@@ -1814,11 +1814,6 @@ class CarrotServ:
           maneuvers.append(maneuver)
 
       instruction.allManeuvers = maneuvers
-    elif not self._external_route_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
-      inst.valid = True
-      inst.navInstructionCarrot = sm['navInstruction']
-      if self.active_kisa_count > 0:
-        inst.navInstructionCarrot.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
     elif getattr(self, "vehicle_navi_tbt_active", False) and self.xTurnInfo > 0:
       navType, navModifier = self._vehicle_navi_tbt_maneuver(
         getattr(self, "vehicle_navi_tbt_display_type", 0), self.xTurnInfo,
@@ -1836,6 +1831,11 @@ class CarrotServ:
           'type': navType,
           'modifier': navModifier,
         }]
+    elif not self._external_route_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
+      inst.valid = True
+      inst.navInstructionCarrot = sm['navInstruction']
+      if self.active_kisa_count > 0:
+        inst.navInstructionCarrot.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
 
     pm.send('navInstructionCarrot', inst)
 
