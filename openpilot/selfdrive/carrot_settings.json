@@ -3070,6 +3070,22 @@
     },
     {
       "group": "조향일반",
+      "name": "AtcLaneCount",
+      "title": "ATC 차로 수 반영(1)",
+      "descr": "표준노드링크 파일(/data/navigation/nodelink/nodelink_kr.nlk)이 있으면 지금 도로의 차로 수로 좌·우회전 ATC 차선변경 시작 거리를 늘립니다\n0: 끄기(원본: 제한속도별 160~350m)\n1(기본): 3차로 이상이면 늘어난 차로 1개당 제한속도로 5초 거리 추가(최대 600m). 파일이 없으면 원본과 같음",
+      "egroup": "LAT",
+      "etitle": "ATC lane count(1)",
+      "edescr": "With the standard node-link file (/data/navigation/nodelink/nodelink_kr.nlk), ATC starts its lane changes for a left or right turn earlier on wide roads\n0: off (original: 160-350 m by road limit)\n1 (default): each lane beyond two adds 5 s of travel at the road limit (up to 600 m); without the file it is the original",
+      "cgroup": "转向",
+      "ctitle": "ATC 车道数(1)",
+      "cdescr": "有标准节点链路文件 (/data/navigation/nodelink/nodelink_kr.nlk) 时, 按当前道路车道数提前开始左右转 ATC 变道\n0: 关闭 (原始: 按限速 160~350m)\n1(默认): 超过两条车道时每多一条车道增加按限速行驶 5 秒的距离 (最多 600m); 无文件时与原始相同",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "ShareData",
       "title": "ONNX 차선·BSD 인식",
       "descr": "켜면 comma 장치에서 차선 종류를 인식합니다. 시각 BSD는 별도 OnnxBsdEnabled 설정을 켠 경우에만 실행되며 기본값은 꺼짐입니다. BSD는 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사합니다. 끄면 비전 서비스가 중지되며 차량 자체 BSD는 유지됩니다. 켜져 있어도 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다.",
