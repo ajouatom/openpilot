@@ -1663,11 +1663,10 @@ class CarState(CarStateBase):
       next_dist_m = float(next_raw)
 
     # Verified EV4/ccNC 0x2A3 TBT_DISPLAY_TYPE -> Carrot xTurnInfo mapping (fail-closed on unknown codes).
-    # Straight/underpass/overpass/waypoint codes (0x54/0x58/0x5B/0x2C/0x2E/0x73/0x77) stay inactive so they
-    # do not trigger ATC steering, speed cuts, or a misleading TG icon.
+    # Verified straight/underpass/overpass/waypoint/highway-continuation codes emit turn_info=9
+    # (straight NOO guidance only; ATC steering/decel stays completely off, no false TG/turn icons).
     # In CarPlay TMap projection (TBT_SIDE_STREET == 0xFFFF), 0x41 means straight continuation (NOT left fork),
-    # so we emit turn_info=9 (straight NOO guidance only; ATC stays completely off), and 0x93/0x95 are right
-    # IC/JC exit/curved ramps (turn_info=4).
+    # so we emit turn_info=9, and 0x93/0x95 are right IC/JC exit/curved ramps (turn_info=4).
     if display_type == 0x46:  # city turn left
       turn_info = 1
     elif display_type == 0x47:  # slight left / left branch
@@ -1684,13 +1683,17 @@ class CarState(CarStateBase):
       elif direction == 0x03 or bar_level in (1, 3):
         turn_info = 4
       else:
-        return None
+        turn_info = 9
     elif display_type in (0xB2, 0x30):  # tollgate (TG)
       turn_info = 6
     elif display_type == 0x48:  # U-turn (Carrot xTurnInfo=7: straight + stop-speed, no left-turn steering)
       turn_info = 7
     elif display_type in (0x70, 0x72):  # destination approach (Carrot xTurnInfo=8: arrive)
       turn_info = 8
+    elif display_type in (0x2C, 0x2E, 0x4C, 0x54, 0x58, 0x5B, 0x73, 0x77, 0xB7):
+      # Stock-navi straight / underpass / overpass / tunnel / waypoint / highway continuation:
+      # keep ATC completely off while exposing straight NOO guidance (same as CarPlay 0x41).
+      turn_info = 9
     else:
       return None
 

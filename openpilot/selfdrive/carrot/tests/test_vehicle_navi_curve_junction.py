@@ -553,14 +553,21 @@ def test_junction_accel_uses_navigation_priority_and_live_service(fault):
   (0x0D, 0x00, 0, 1, 3),  # close branch left
   (0x0D, 0x03, 1, 1, 4),  # close branch right
   (0x0D, 0x03, 3, 1, 4),  # close branch right (JC)
-  (0x0D, 0x01, 0, 1, None),  # ambiguous/straight close graphic -> inactive
+  (0x0D, 0x01, 0, 1, 9),  # ambiguous/straight close graphic -> straight NOO-only (ATC off)
   (0xB2, 0, 0, 1, 6),   # tollgate
   (0x30, 0, 0, 1, 6),   # tollgate close
   (0x48, 0, 0, 5, 7),   # U-turn -> Carrot xTurnInfo=7 (straight + stop speed)
   (0x70, 0, 0, 5, 8),   # destination approach (variant) -> Carrot xTurnInfo=8 (arrive)
   (0x72, 0, 0, 5, 8),   # destination approach -> Carrot xTurnInfo=8 (arrive)
-  (0x54, 0, 0, 5, None),  # underpass straight -> inactive
-  (0x73, 0, 0, 5, None),  # waypoint -> inactive
+  (0x2C, 0, 0, 5, 9),   # underpass straight -> straight NOO-only (ATC off)
+  (0x2E, 0, 0, 5, 9),   # overpass straight -> straight NOO-only (ATC off)
+  (0x4C, 0, 0, 5, 9),   # stock-navi straight continuation -> straight NOO-only (ATC off)
+  (0x54, 0, 0, 5, 9),   # underpass/highway straight -> straight NOO-only (ATC off)
+  (0x58, 0, 0, 1, 9),   # tunnel/JC straight -> straight NOO-only (ATC off)
+  (0x5B, 0, 0, 5, 9),   # straight continuation -> straight NOO-only (ATC off)
+  (0x73, 0, 0, 5, 9),   # waypoint -> straight NOO-only (ATC off)
+  (0x77, 0, 0, 5, 9),   # waypoint -> straight NOO-only (ATC off)
+  (0xB7, 0, 0, 1, 9),   # highway straight continuation (00000373--25..26) -> straight NOO-only (ATC off)
   (0x08, 0, 0, 5, None),  # compass / no route
   (0x09, 0, 0, 5, None),  # recalculating
   (0x03, 0, 0, 5, None),  # arrived
@@ -940,6 +947,77 @@ def test_carplay_tmap_0x2a3_0x41_straight_and_0x93_0x95_ramps(monkeypatch):
   assert nic.valid
   assert nic.navInstructionCarrot.maneuverType == "continue"
   assert nic.navInstructionCarrot.maneuverModifier == "straight"
+
+
+def test_stock_navi_0x2a3_0xb7_straight_enables_noo_without_atc(monkeypatch):
+  """Regression for 00000373--25..26 (2026-11-29 03:03): stock-navi highway straight 0xB7 (13.1 km)
+  must emit turn_info=9, valid continue/straight navInstructionCarrot, and activate mapsd NOO
+  while keeping ATC steering/decel off."""
+  from opendbc.car.hyundai.carstate import CarState
+  from openpilot.selfdrive.carrot import carrot_serv
+  from openpilot.selfdrive.navigation.mapsd import stock_navi_map_active
+  from openpilot.selfdrive.carrot.tests.test_vehicle_speed_camera_control import _car_state
+
+  cs_can, parsers, _ = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  bus = parsers[Bus.pt].bus
+  raw_b7 = bytes.fromhex("86d61d0000000000b70000000d00f11011000d002c010000")
+  ret_can = _step(cs_can, parsers, 1.0, [(Bus.pt, (0x2A3, raw_b7, bus))], v_ego=100 / 3.6)
+  assert ret_can.vehicleNaviTurnInfo == 9
+  assert ret_can.vehicleNaviTurnDisplayType == 0xB7
+  assert ret_can.vehicleNaviTurnDistance == pytest.approx(13100.0)
+
+  values = {
+    "AutoNaviSpeedBumpSpeed": 25, "AutoNaviSpeedBumpTime": 4,
+    "AutoNaviSpeedBumpEndDistance": 200, "AutoNaviSpeedCtrlMode": 2,
+    "AutoNaviSpeedCtrlEnd": 10, "AutoNaviSpeedDecelRate": 120,
+    "AutoNaviRearCameraHoldDistance": 100, "AutoNaviSpeedSafetyFactor": 100,
+    "AutoNaviCountDownMode": 0, "VehicleNaviCanControl": 1,
+    "VehicleNaviAtcControl": 1, "AutoTurnControl": 2,
+    "AutoTurnControlSpeedTurn": 25, "AutoTurnControlTurnEnd": 5,
+    "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1,
+  }
+  class _Params:
+    def __init__(self, *_args): pass
+    def get(self, key): return str(values.get(key, 0))
+    def get_int(self, key): return int(self.get(key))
+    def get_float(self, key): return float(self.get(key))
+    def get_bool(self, key): return bool(self.get_int(key))
+
+  monkeypatch.setattr(carrot_serv, "Params", _Params)
+  serv = carrot_serv.CarrotServ()
+  monkeypatch.setattr(serv, "_update_carrot_navi", lambda _sm: False)
+  monkeypatch.setattr(serv, "_update_gps", lambda *_args: 0.)
+
+  cs = _car_state(speed_limit=100, distance=0, v_ego=100 / 3.6)
+  cs.vehicleNaviActive = cs.vehicleNaviAvailable = True
+  cs.vehicleNaviTurnInfo = ret_can.vehicleNaviTurnInfo
+  cs.vehicleNaviTurnDistance = ret_can.vehicleNaviTurnDistance
+  cs.vehicleNaviTurnDisplayType = ret_can.vehicleNaviTurnDisplayType
+
+  class _SM(dict):
+    alive = {"carState": True, "selfdriveState": True, "navInstruction": False, "carrotNavi": False}
+    valid = {"carState": True, "selfdriveState": True, "navInstruction": False, "carrotNavi": False}
+
+  sm = _SM(carState=cs, selfdriveState=SimpleNamespace(distanceTraveled=0.))
+  sent = {}
+  pm = SimpleNamespace(send=lambda name, msg: sent.update({name: msg}))
+  serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
+
+  cm_msg = sent["carrotMan"].carrotMan
+  nic = sent["navInstructionCarrot"]
+  assert cm_msg.xTurnInfo == -1
+  assert cm_msg.atcType == "none"
+  assert serv.vehicle_navi_straight_active
+  assert nic.valid
+  assert nic.navInstructionCarrot.maneuverType == "continue"
+  assert nic.navInstructionCarrot.maneuverModifier == "straight"
+  assert nic.navInstructionCarrot.maneuverDistance == pytest.approx(13100.0)
+
+  # Confirm mapsd enables local Mapbox NOO rendering for stock-navi straight 0xB7.
+  sm_map = _SM(carrotMan=cm_msg, carState=cs)
+  sm_map.valid = {"carrotMan": True, "carState": True, "carrotNavi": False}
+  sm_map.alive = {"carrotMan": True, "carState": True, "carrotNavi": False}
+  assert stock_navi_map_active(sm_map, route_id=12345, tracker=None, fresh_tbt=True, enabled=True)
 
 
 def test_ev4_098_ramp_tbt_auto_arm_suppression_and_6s_hold(monkeypatch):
