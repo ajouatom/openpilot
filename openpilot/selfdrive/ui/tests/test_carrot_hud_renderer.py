@@ -708,3 +708,125 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
   else:
     badge_draw = next(args for args in draws if args[0] == expected_badge)
     assert badge_draw[1:5] == (390, 465, 24, module.COLORS.VEHICLE_NAVI_LAVENDER)
+
+
+def test_turn_info_hud_uses_cjk_display_font_for_road_and_sdi_texts(hud_module, monkeypatch):
+  module, _ = hud_module
+  renderer = object.__new__(module.HudRenderer)
+  font_bold = object()
+  font_display = object()
+  renderer._font_bold = font_bold
+  renderer._font_display = font_display
+  renderer._draw_round_box = lambda *args, **kwargs: None
+  renderer._draw_turn_icon = lambda *args, **kwargs: None
+  renderer._format_turn_distance_text = lambda d: f"{d}m"
+  renderer._format_eta_text = lambda t: "12:30"
+  renderer._format_go_pos_distance_text = lambda d: "1.2km"
+
+  text_fonts = []
+  measured_fonts = []
+  monkeypatch.setattr(renderer, "_draw_text_left_bottom", lambda text, x, y, size, color, font=None, **kwargs: text_fonts.append((text, font)))
+  monkeypatch.setattr(module, "draw_text_ui_style", lambda *args, **kwargs: None)
+  monkeypatch.setattr(module, "measure_text_cached", lambda font, text, size: measured_fonts.append((text, font)) or SimpleNamespace(x=100, y=30))
+
+  info = {
+    "n_go_pos_dist": 1200,
+    "n_go_pos_time": 120,
+    "tbt_main_text": "下一段路名称",
+    "x_turn_info": 1,
+    "x_dist_to_turn": 200,
+    "atc_type": "",
+    "sdi_descr": "",
+    "road_name": "当前道路名称",
+  }
+  monkeypatch.setattr(renderer, "_get_turn_info_hud_data", lambda: info)
+  rect = module.rl.Rectangle(0, 0, 1920, 1080)
+  renderer._draw_turn_info_hud(rect)
+
+  info["sdi_descr"] = "区间测速"
+  renderer._draw_turn_info_hud(rect)
+
+  fonts_by_text = dict(text_fonts)
+  assert fonts_by_text["下一段路名称"] is font_display
+  assert fonts_by_text["当前道路名称"] is font_display
+  assert fonts_by_text["区间测速"] is font_display
+  assert dict(measured_fonts)["区间测速"] is font_display
+
+
+def test_lane_info_hud_draws_colors_arrows_and_avoids_tbt_overlap(hud_module, monkeypatch):
+  module, fake_ui_state = hud_module
+  renderer = object.__new__(module.HudRenderer)
+  renderer._font_display = object()
+
+  boxes = []
+  arrows = []
+  texts = []
+  monkeypatch.setattr(renderer, "_draw_round_box", lambda x, y, w, h, color, **kwargs: boxes.append((x, y, w, h, color, kwargs)))
+  monkeypatch.setattr(renderer, "_draw_lane_arrow", lambda code, cx, cy, size, color: arrows.append((code, cx, cy, size, color)))
+  monkeypatch.setattr(module, "draw_text_ui_style", lambda text, x, y, size, color, **kwargs: texts.append((text, x, y)))
+  monkeypatch.setattr(module.time, "monotonic", lambda: 100.0)
+
+  class FakeSm(dict):
+    def __init__(self, data, recv_time):
+      super().__init__(data)
+      self.recv_time = recv_time
+
+  fake_ui_state.sm = FakeSm(
+    {
+      "carrotNavi": SimpleNamespace(
+        connected=True,
+        laneCurrent=SimpleNamespace(
+          meta=SimpleNamespace(present=True),
+          visible=True,
+          count=4,
+          currentLane=2,
+          turnInfo=[12, 51, 51, 13],
+          available=[0, 2, 1, 1],
+        ),
+      ),
+    },
+    recv_time={"carrotNavi": 99.0},
+  )
+  # Case 1: TBT card visible -> lane panel must sit cleanly above tbt_top (rect.height - 310)
+  monkeypatch.setattr(renderer, "_get_turn_info_hud_data", lambda: {"n_go_pos_dist": 1200, "n_go_pos_time": 120})
+  rect = module.rl.Rectangle(0, 0, 2160, 1080)
+  renderer._draw_lane_info_hud(rect)
+
+  outer_panel = boxes[0]
+  tbt_top = int(rect.y + rect.height - 250) - 60
+  assert outer_panel[1] + outer_panel[3] < tbt_top
+  assert len(boxes) == 5  # 1 outer + 4 lane cells
+  assert [a[0] for a in arrows] == [12, 51, 51, 13]
+  assert boxes[1][4] == module.rl.Color(105, 112, 125, 165)  # 0 -> grey
+  assert boxes[2][4] == module.rl.Color(125, 225, 145, 195)  # 2 -> light green (recommended)
+  assert boxes[3][4] == module.rl.Color(95, 185, 255, 185)   # 1 -> light blue (available)
+  assert boxes[2][5]["line_thickness"] == 4                   # active currentLane == 2
+  assert boxes[1][5]["line_thickness"] == 2
+  assert texts == [("2/4", outer_panel[0] + outer_panel[2] - 74, outer_panel[1] + outer_panel[3] * 0.5 + 22)]
+
+  # Case 2: unknown currentLane (-1) & TBT hidden -> "-/4" at bottom-right without overflow
+  boxes.clear()
+  texts.clear()
+  fake_ui_state.sm["carrotNavi"] = SimpleNamespace(
+    connected=True,
+    laneCurrent=SimpleNamespace(
+      meta=SimpleNamespace(present=True),
+      visible=True,
+      count=4,
+      currentLane=-1,
+      turnInfo=[],
+      available=[1, 1, 1, 0],
+    ),
+  )
+  monkeypatch.setattr(renderer, "_get_turn_info_hud_data", lambda: {"n_go_pos_dist": 0, "n_go_pos_time": 0})
+  renderer._draw_lane_info_hud(rect)
+  assert texts[0][0] == "-/4"
+  assert boxes[0][1] + boxes[0][3] <= rect.height
+
+  # Case 3: stale data (>5s) does not draw
+  boxes.clear()
+  fake_ui_state.sm.recv_time["carrotNavi"] = 90.0
+  renderer._draw_lane_info_hud(rect)
+  assert boxes == []
+
+

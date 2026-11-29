@@ -1332,6 +1332,211 @@ class HudRenderer(Widget):
         align="center_bottom",
       )
 
+  def _get_lane_info_hud_data(self) -> dict | None:
+    try:
+      navi = ui_state.sm["carrotNavi"]
+    except Exception:
+      return None
+
+    try:
+      if not bool(navi.connected):
+        return None
+      lane = navi.laneCurrent
+      if not bool(lane.meta.present) or not bool(lane.visible):
+        return None
+    except Exception:
+      return None
+
+    try:
+      recv_time = float(ui_state.sm.recv_time.get("carrotNavi", 0.0))
+    except Exception:
+      recv_time = 0.0
+    if recv_time > 0.0 and (time.monotonic() - recv_time) > 5.0:
+      return None
+
+    try:
+      turn_info = [int(v) for v in lane.turnInfo]
+    except Exception:
+      turn_info = []
+
+    try:
+      available = [int(v) for v in lane.available]
+    except Exception:
+      available = []
+
+    try:
+      raw_count = int(lane.count)
+    except Exception:
+      raw_count = 0
+
+    count = min(12, max(raw_count, len(available), len(turn_info)))
+    if count <= 0:
+      return None
+
+    try:
+      current_lane = int(lane.currentLane)
+    except Exception:
+      current_lane = -1
+
+    return {
+      "count": count,
+      "current_lane": current_lane,
+      "turn_info": turn_info,
+      "available": available,
+    }
+
+  def _draw_lane_arrow(self, turn_code: int | None, cx: float, cy: float, size: float, color: rl.Color) -> None:
+    stroke = max(3.5, size * 0.14)
+    head = max(7.0, size * 0.28)
+    half = size * 0.34
+
+    if turn_code in (12, 1):  # Left turn
+      p_bottom = rl.Vector2(cx + half * 0.35, cy + half)
+      p_corner = rl.Vector2(cx + half * 0.35, cy - half * 0.15)
+      p_tip_base = rl.Vector2(cx - half * 0.55, cy - half * 0.15)
+      rl.draw_line_ex(p_bottom, p_corner, stroke, color)
+      rl.draw_line_ex(p_corner, p_tip_base, stroke, color)
+      rl.draw_triangle(
+        rl.Vector2(cx - half, cy - half * 0.15),
+        rl.Vector2(cx - half + head, cy - half * 0.15 + head * 0.65),
+        rl.Vector2(cx - half + head, cy - half * 0.15 - head * 0.65),
+        color,
+      )
+    elif turn_code in (13, 2):  # Right turn
+      p_bottom = rl.Vector2(cx - half * 0.35, cy + half)
+      p_corner = rl.Vector2(cx - half * 0.35, cy - half * 0.15)
+      p_tip_base = rl.Vector2(cx + half * 0.55, cy - half * 0.15)
+      rl.draw_line_ex(p_bottom, p_corner, stroke, color)
+      rl.draw_line_ex(p_corner, p_tip_base, stroke, color)
+      rl.draw_triangle(
+        rl.Vector2(cx + half, cy - half * 0.15),
+        rl.Vector2(cx + half - head, cy - half * 0.15 - head * 0.65),
+        rl.Vector2(cx + half - head, cy - half * 0.15 + head * 0.65),
+        color,
+      )
+    elif turn_code in (14, 7):  # U-turn
+      p_r_bot = rl.Vector2(cx + half * 0.45, cy + half)
+      p_r_top = rl.Vector2(cx + half * 0.45, cy - half * 0.45)
+      p_l_top = rl.Vector2(cx - half * 0.45, cy - half * 0.45)
+      p_l_mid = rl.Vector2(cx - half * 0.45, cy + half * 0.15)
+      rl.draw_line_ex(p_r_bot, p_r_top, stroke, color)
+      rl.draw_line_ex(p_r_top, p_l_top, stroke, color)
+      rl.draw_line_ex(p_l_top, p_l_mid, stroke, color)
+      rl.draw_triangle(
+        rl.Vector2(cx - half * 0.45, cy + half * 0.55),
+        rl.Vector2(cx - half * 0.45 - head * 0.65, cy + half * 0.55 - head),
+        rl.Vector2(cx - half * 0.45 + head * 0.65, cy + half * 0.55 - head),
+        color,
+      )
+    else:  # Straight (51, 0, or unknown fallback)
+      p_bottom = rl.Vector2(cx, cy + half)
+      p_top = rl.Vector2(cx, cy - half * 0.45)
+      rl.draw_line_ex(p_bottom, p_top, stroke, color)
+      rl.draw_triangle(
+        rl.Vector2(cx, cy - half),
+        rl.Vector2(cx - head * 0.65, cy - half + head),
+        rl.Vector2(cx + head * 0.65, cy - half + head),
+        color,
+      )
+
+  def _draw_lane_info_hud(self, rect: rl.Rectangle) -> None:
+    if rect.width < 1200:
+      return
+
+    lane_info = self._get_lane_info_hud_data()
+    if lane_info is None:
+      return
+
+    tbt_info = self._get_turn_info_hud_data()
+    tbt_visible = tbt_info["n_go_pos_dist"] > 0 and tbt_info["n_go_pos_time"] > 0
+
+    panel_w = 790
+    panel_h = 104
+    panel_x = int(rect.x + rect.width - 800)
+    if tbt_visible:
+      tbt_top = int(rect.y + rect.height - 250) - 60
+      panel_y = tbt_top - 12 - panel_h
+    else:
+      panel_y = int(rect.y + rect.height - panel_h - 10)
+
+    self._draw_round_box(
+      panel_x,
+      panel_y,
+      panel_w,
+      panel_h,
+      rl.Color(0, 0, 0, 120),
+      line_color=rl.WHITE,
+      roundness=20.0 / panel_h,
+      segments=10,
+      line_thickness=2,
+    )
+
+    count = lane_info["count"]
+    current_lane = lane_info["current_lane"]
+    turn_info = lane_info["turn_info"]
+    available = lane_info["available"]
+
+    lanes_area_x = panel_x + 16
+    lanes_area_w = panel_w - 150
+    gap = 8.0
+    cell_w = min(68.0, (lanes_area_w - gap * (count - 1)) / count)
+    cell_h = 78.0
+    total_w = cell_w * count + gap * (count - 1)
+    start_x = lanes_area_x + (lanes_area_w - total_w) * 0.5
+    cell_y = panel_y + (panel_h - cell_h) * 0.5
+
+    active_index = current_lane - 1 if 1 <= current_lane <= count else -1
+
+    for idx in range(count):
+      avail_val = available[idx] if idx < len(available) else 0
+      is_active = idx == active_index
+      if avail_val == 2:
+        fill = rl.Color(125, 225, 145, 195)  # 推荐车道：浅绿
+        outline = rl.Color(90, 230, 120, 240)
+        arrow_color = rl.WHITE
+      elif avail_val == 1:
+        fill = rl.Color(95, 185, 255, 185)  # 可行驶车道：浅蓝
+        outline = rl.Color(135, 210, 255, 240)
+        arrow_color = rl.WHITE
+      else:
+        fill = rl.Color(105, 112, 125, 165)  # 不可驶入：灰色
+        outline = rl.Color(150, 158, 170, 200)
+        arrow_color = rl.Color(210, 215, 225, 180)
+
+      if is_active:
+        outline = rl.Color(255, 235, 90, 255)
+
+      cell_x = start_x + idx * (cell_w + gap)
+      self._draw_round_box(
+        cell_x,
+        cell_y,
+        cell_w,
+        cell_h,
+        fill,
+        line_color=outline,
+        roundness=12.0 / cell_h,
+        segments=8,
+        line_thickness=4 if is_active else 2,
+      )
+
+      turn_code = turn_info[idx] if idx < len(turn_info) else None
+      if turn_code is None:
+        arrow_color = rl.Color(arrow_color.r, arrow_color.g, arrow_color.b, min(arrow_color.a, 140))
+      self._draw_lane_arrow(turn_code, cell_x + cell_w * 0.5, cell_y + cell_h * 0.5, min(cell_w, cell_h) * 0.65, arrow_color)
+
+    lane_num_text = f"{current_lane}/{count}" if 1 <= current_lane <= count else f"-/{count}"
+    draw_text_ui_style(
+      lane_num_text,
+      panel_x + panel_w - 74,
+      panel_y + panel_h * 0.5 + 22,
+      42,
+      rl.WHITE,
+      font=self._font_display,
+      border_width=2.0,
+      shadow_offset=4.0,
+      align="center_bottom",
+    )
+
   def _draw_turn_info_hud(self, rect: rl.Rectangle):
     if rect.width < 1200:
       return
@@ -1361,7 +1566,7 @@ class HudRenderer(Widget):
     if info["tbt_main_text"]:
       self._draw_text_left_bottom(
         info["tbt_main_text"], tbt_x + 20, tbt_y - 15, 40, rl.WHITE,
-        font=self._font_bold, border_width=2.0, shadow_offset=4.0,
+        font=self._font_display, border_width=2.0, shadow_offset=4.0,
       )
 
     x_turn_info = info["x_turn_info"]
@@ -1398,7 +1603,7 @@ class HudRenderer(Widget):
     if info["sdi_descr"]:
       label_x = tbt_x + 200
       label_y = tbt_y + 200
-      size = measure_text_cached(self._font_bold, info["sdi_descr"], 40)
+      size = measure_text_cached(self._font_display, info["sdi_descr"], 40)
       box_h = max(48, int(size.y + 13))
       self._draw_round_box(
         label_x - 10,
@@ -1412,12 +1617,12 @@ class HudRenderer(Widget):
       )
       self._draw_text_left_bottom(
         info["sdi_descr"], label_x, label_y, 40, rl.WHITE,
-        font=self._font_bold, border_width=1.5, shadow_offset=3.0,
+        font=self._font_display, border_width=1.5, shadow_offset=3.0,
       )
     elif info["road_name"]:
       self._draw_text_left_bottom(
         info["road_name"], tbt_x + 200, tbt_y + 200, 40, rl.WHITE,
-        font=self._font_bold, border_width=1.5, shadow_offset=3.0,
+        font=self._font_display, border_width=1.5, shadow_offset=3.0,
       )
 
     eta_text = self._format_eta_text(n_go_pos_time)
@@ -1450,6 +1655,7 @@ class HudRenderer(Widget):
     self._draw_carrot_device_state(bx, by)
 
     self._draw_turn_info_hud(rect)
+    self._draw_lane_info_hud(rect)
 
 
 
