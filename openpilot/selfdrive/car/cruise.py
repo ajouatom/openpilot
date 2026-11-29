@@ -565,11 +565,13 @@ class VCruiseCarrot:
           return button_kph, b.type, False
     return button_kph, button_type, self.long_pressed
 
-  @staticmethod
-  def _long_button_speed(speed, button):
-    step = 10
-    remainder = speed % step
-    return speed + step - remainder if button == ButtonType.accelCruise else speed - step + (-remainder % step)
+  def _long_button_speed(self, speed, button):
+    # The stored/control speed stays km/h; snap in the driver's selected unit.
+    factor = 1.0 if self.is_metric else CV.MPH_TO_KPH
+    selected = round(speed / factor, 6)
+    if button == ButtonType.accelCruise:
+      return (math.floor(selected / 10) + 1) * 10 * factor
+    return (math.ceil(selected / 10) - 1) * 10 * factor
 
   def _carrot_command(self, v_cruise_kph, button_type, long_pressed):
     if self.carrot_cmd_index_last != self.carrot_cmd_index:

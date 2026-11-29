@@ -1,5 +1,8 @@
 # Understanding Settings
 
+
+Speed/distance display and entry follow the device metric preference. See [units and cruise long-press behavior](speed-deceleration.md).
+
 [한국어](../ko/settings.md)
 
 With **phone voice** in CarrotAssist 0.2.8, say “Find acceleration settings.” After granting setting access once on the device, say “Set acceleration setting zero to 240.” Direct commands work without ChatGPT or MCP registration. In the same voice session, you can follow a search with “Set the first one to 240”. [Phone voice instructions](carrot-assist.md)

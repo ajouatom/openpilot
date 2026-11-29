@@ -6,6 +6,19 @@ from openpilot.cereal import car
 from openpilot.selfdrive.car.cruise import ButtonType, VCruiseCarrot, is_hold_interlock_active
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
+from openpilot.common.constants import CV
+
+
+@pytest.mark.parametrize('metric', [True, False])
+@pytest.mark.parametrize('speed,button,target', [
+  (63, ButtonType.accelCruise, 70), (63, ButtonType.decelCruise, 60),
+  (60, ButtonType.accelCruise, 70), (60, ButtonType.decelCruise, 50),
+])
+def test_long_press_snaps_in_selected_unit_without_conversion_drift(metric, speed, button, target):
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  helper.is_metric = metric
+  factor = 1 if metric else CV.MPH_TO_KPH
+  assert helper._long_button_speed(speed * factor, button) == pytest.approx(target * factor)
 
 
 def make_cruise_helper(button_kph, cruise_button_mode, carrot_cruise_active, cruise_enabled,
