@@ -130,6 +130,7 @@ VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES = VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CL
 VEHICLE_NAVI_CURVE_SEGMENT_TIMEOUT_NS = 600_000_000_000  # 0x099/0x4B9 ADASIS SEGMENT is event-driven (~300s refresh); 0x364/0x4A3 2s gates liveness
 VEHICLE_NAVI_RAMP_FRWINFO_VALUES = (1, 2, 3, 4)  # Fork warning within ~500 m
 VEHICLE_NAVI_RAMP_HOLD_NS = 6_000_000_000  # Keep armed ramp preview across blinker-off -> ramp-entry handoff
+VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE = 200.0  # Allow TBT rounding and taper/turn-point offsets
 VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE = 500.0  # Arm ramp curves automatically when 0x2A3 TBT exit matches within 500 m
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
 VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE = 0x49
@@ -1565,14 +1566,19 @@ class CarState(CarStateBase):
     blinker_side = 1 if left_blinker else (2 if right_blinker else 0)
     upcoming_exits = [j for j in self.vehicleNaviJunctions
                       if j["type"] == 1 and j["end"] >= self.totalDistance and j["start"] - self.totalDistance <= 600.0]
-    expected_exit_side = next((j["side"] for j in upcoming_exits if j["side"] in (1, 2)), 0)
+    expected_exit = next((j for j in upcoming_exits if j["side"] in (1, 2)), None)
+    expected_exit_side = expected_exit["side"] if expected_exit is not None else 0
 
     tbt_turn_info = int(getattr(ret, "vehicleNaviTurnInfo", 0))
     tbt_turn_dist = float(getattr(ret, "vehicleNaviTurnDistance", 0.0))
     tbt_exit_side = 1 if tbt_turn_info == 3 else (2 if tbt_turn_info == 4 else 0)
     tbt_has_guidance = tbt_turn_info > 0
-    tbt_matches_exit = (tbt_exit_side in (1, 2) and tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE and
-                        (expected_exit_side == 0 or tbt_exit_side == expected_exit_side))
+    # A short TBT exit prompt can overlap the HDA advisory for a different exit.
+    tbt_matches_exit = (tbt_exit_side in (1, 2) and 0 <= tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE and
+                        (expected_exit is None or
+                         (tbt_exit_side == expected_exit_side and
+                          abs(tbt_turn_dist - max(0.0, expected_exit["start"] - self.totalDistance)) <=
+                          VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE)))
     # Suppress highway lane-change blinker false triggers when active 0x2A3 TBT is guiding straight (9) or elsewhere.
     tbt_suppresses_blinker = tbt_has_guidance and not tbt_matches_exit
 
