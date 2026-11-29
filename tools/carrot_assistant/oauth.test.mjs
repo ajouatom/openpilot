@@ -300,6 +300,27 @@ test('driving scope needs explicit consent and cannot be added by refreshing a s
     assert.equal(speeds.vehicle_speed_kph, 64.8);
     assert.equal(speeds.set_speed_kph, 60);
     assert.ok(speeds.sample_age_ms >= 40);
+    for (const args of [{ action: 'gap_set', value: 5 }, { action: 'gap_set' }, { action: 'gap_max', value: 3 }]) {
+      assert.equal((await chat.callTool({ name: 'request_carrot_drive', arguments: args })).isError, true);
+    }
+    for (const [action, value, reply] of [
+      ['lane_left', undefined, '좌측으로 차선변경 요청했습니다.'],
+      ['gap_set', 2, '차간거리 2단계 요청했습니다.'],
+      ['gap_max', undefined, '차간거리 최대 단계 요청했습니다.'],
+      ['gap_min', undefined, '차간거리 최소 단계 요청했습니다.'],
+    ]) {
+      const received = (await chat.callTool({ name: 'request_carrot_drive', arguments: { action, ...(value && { value }) } })).structuredContent;
+      assert.equal(received.voice_reply, reply);
+      assert.equal(received.message, reply);
+      assert.match(received.response_instruction, /end the turn/);
+      await new Promise(resolve => setTimeout(resolve, 910));
+      const delivered = await (await env.browser('poll', browser.browser_token)).json();
+      assert.equal(delivered.drive_command.action, action);
+      const result = action === 'lane_left'
+        ? { status: 'completed', direction: 'left' }
+        : { status: 'applied', current: action === 'gap_min' ? 1 : 2, unit: 'gap_level' };
+      assert.equal((await env.browser('drive_ack', browser.browser_token, { id: received.request_id, result: { id: received.request_id, ...result } })).status, 200);
+    }
   } finally { await Promise.all(clients.map(c => c.close())); await env.close(); }
 });
 

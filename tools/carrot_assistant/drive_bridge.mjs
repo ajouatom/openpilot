@@ -6,6 +6,7 @@ export const driveResult = z.object({
   status: z.enum(['waiting', 'running', 'applied', 'unchanged', 'completed', 'rejected', 'expired', 'interrupted', 'unverified', 'cancelled']),
   direction: z.enum(['left', 'right']).optional(), reason: z.string().max(240).optional(),
   previous: z.number().finite().optional(), current: z.number().finite().optional(),
+  unit: z.literal('gap_level').optional(),
 }).strict();
 export const speedReading = z.discriminatedUnion('status', [
   z.object({ status: z.literal('ok'), vehicle_speed_kph: z.number().finite().nullable(),
@@ -81,7 +82,12 @@ export function createDriveBridge(now = Date.now) {
         if (result.status === 'completed' && !result.direction) throw new Error('Completed lane direction required');
       } else {
         if (['completed', 'running'].includes(result.status)) throw new Error('Invalid speed result');
-        if (['applied', 'unchanged'].includes(result.status) && result.current === undefined) throw new Error('Verified set speed required');
+        if (['applied', 'unchanged'].includes(result.status)) {
+          if (r.action.startsWith('gap_')) {
+            if (result.unit !== 'gap_level' || !Number.isInteger(result.current) || result.current < 1 || result.current > 4 ||
+                (r.action === 'gap_set' && result.current !== r.value) || (r.action === 'gap_min' && result.current !== 1)) throw new Error('Verified gap level required');
+          } else if (result.current === undefined || result.unit) throw new Error('Verified set speed required');
+        }
       }
       r.firstAck ??= now();
       if (r.deviceRoundTripMs === undefined && Number.isFinite(deviceRoundTripMs) && deviceRoundTripMs >= 0 && deviceRoundTripMs < 10000) {

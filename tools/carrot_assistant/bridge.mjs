@@ -122,10 +122,14 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
       const queued = driving.queue(id, fields);
       if (queued.submitted === false) return queued;
       wake(id);
-      const message = { lane_left: '왼쪽 차선 변경 요청했어.', lane_right: '오른쪽 차선 변경 요청했어.',
+      const message = { lane_left: '좌측으로 차선변경 요청했습니다.', lane_right: '우측으로 차선변경 요청했습니다.',
+        gap_set: `차간거리 ${fields.value}단계 요청했습니다.`, gap_min: '차간거리 최소 단계 요청했습니다.',
+        gap_max: '차간거리 최대 단계 요청했습니다.',
         speed_set: `속도 ${fields.value} 전달했어.`, speed_down: `속도 ${fields.value} 낮추도록 전달했어.`,
         speed_up: '속도 올리도록 전달했어.' }[fields.action];
-      return { ...queued, submitted: true, message, timing_ms: { relay_accept: performance.now() - started } };
+      return { ...queued, submitted: true, message, voice_reply: message,
+        response_instruction: 'Say only voice_reply in the user’s language, then end the turn. No additional explanation, verification request, question or status tool call.',
+        timing_ms: { relay_accept: performance.now() - started } };
     },
     accountSettingStatus(id) { this.accountStatus(id); return settings.status(id); },
     accountToolsStatus(id) { this.accountStatus(id); return toolJobs.status(id); },
