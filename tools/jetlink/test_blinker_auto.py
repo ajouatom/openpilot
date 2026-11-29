@@ -522,7 +522,7 @@ def test_tbt_source_preserves_confirmed_hold_through_receiver_override(monkeypat
     sm['selfdriveState'].atcTurnDirection = 'left' if index else 'none'
     sm['carrotMan'].atcType = 'turn left' if index else 'none'
     sm['carState'].leftBlinker = index >= 3
-    sm['carState'].steeringAngleDeg = 60. if 60 <= index < 70 else 20. if 70 <= index < 80 else 0.
+    sm['carState'].steeringAngleDeg = 60. if 60 <= index < 70 else 20.1 if 70 <= index < 80 else 0.
     sm['livePose'].orientationNED.z = -.5 if index >= 60 else 0.
 
   def receive(_):

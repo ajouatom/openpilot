@@ -479,3 +479,44 @@ also reproduces and fixes cache cleanup when output is disabled while idle;
 the cleanup emits no APRK or SPAS frames. Native/full CI is tied
 to the published commit. Private raw evidence and replay outputs are indexed in
 `.analysis/scratch/2026-11-21-indicator-fixes/INDEX.md`.
+
+
+## November 29: brief lane indications and earlier TBT return completion
+
+The latest drive contains three healthy native request endings only115/335/129ms
+after first SPAS submission. The corresponding observer stops on boundary retreat
+or reassignment despite sampled video showing lane movement. Recent close paired
+boundaries now bridge at most250ms of retreat inside an existing manual request.
+A confirmed paired reassignment completes the observation; native outputs use
+their existing two-second minimum from first submission. Rearm starts at the
+confirmed crossing, rather than restarting after that minimum tail. External
+outputs also complete the recovered observation without following the next
+approach. Driver intervention, invalid input, timeout and unconfirmed geometry
+still cancel; no new-admission or automatic-steering policy is relaxed.
+
+TBT normal completion changes wheel return from±15 to±20degrees after confirmed
+measured turn entry, while moving at least1km/h. Pre-turn stops and opposite-zero
+driver cancellation are unchanged. Manual-turn return remains±15: broadening it
+introduced an earlier right request followed by suppression of the recorded next
+left request in a historical fixed-feedback comparison, so that change is held.
+
+The retained corpus now contains518 complete segments across66 routes and580105
+aligned inputs. Native immediate requests change461→459, simulated410ms-delayed
+native460→458, external462→460. No new request is added. One unmatched old request
+becomes continuous with its preceding same-side indication. The other is an old
+195ms right request; its replacement context recognizes the subsequent left turn
+1.449s earlier. That scene lacks retained video, so its removal is not certified
+as a false-positive correction. Latest-drive14 starts are preserved; four native
+holds increase from0.550–0.952s to approximately2s.
+
+Separate TBT component replay preserves82 starts and78 normal completions across
+66 routes.70 completions occur44–900ms earlier,mean131ms; one pending next cue
+hands over642ms earlier. This uses recorded input and simulated decisions, not
+measured physical lamp response or complete source/receiver feedback.
+
+Local isolated checks pass1374 with62 platform skips; Wiki tests pass25. Native
+CI follows publication. Read-only retrieval recovered27 complete rlogs and27
+qcamera files; two older segments were missed when SSH reset, and local file
+hashes were obtained without a recovered source-hash manifest. No vehicle writes
+or physical lamp validation were performed. Private evidence and limitations are
+indexed in `.analysis/scratch/2026-11-29-indicator-fixes/INDEX.md`.

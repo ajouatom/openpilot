@@ -16,11 +16,11 @@ def turn(direction='left'):
 
 
 @pytest.mark.parametrize('direction,sign',[('left',1),('right',-1)])
-def test_actual_turn_returns_at_fifteen_without_waiting_for_post_turn_distance(direction,sign):
+def test_actual_turn_returns_at_twenty_without_waiting_for_post_turn_distance(direction,sign):
   j,s=turn(direction)
   assert s(12.,travel=(0,30.),angle=160*sign,heading=-.5*sign)
-  assert s(13.,travel=(0,42.),angle=15.1*sign,heading=-1.5*sign)
-  assert s(13.05,travel=(0,42.25),angle=15*sign,heading=-1.5*sign) is None
+  assert s(13.,travel=(0,42.),angle=20.1*sign,heading=-1.5*sign)
+  assert s(13.05,travel=(0,42.25),angle=20*sign,heading=-1.5*sign) is None
   assert j.reason=='completed' and j.active is None
   assert s(13.1,travel=(0,42.5),angle=14*sign,heading=-1.5*sign) is None
 

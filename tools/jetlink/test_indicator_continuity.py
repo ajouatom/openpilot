@@ -86,7 +86,104 @@ def test_coherent_persistent_return_is_not_kept_by_geometry_recovery():
   assert movement.update(10.05, cs, md)
   assert movement.geometry_recovery is None
   assert movement.update(10.15, cs, md)
-  assert not movement.update(10.21, cs, md) and movement.reason == 'returned'
+  assert movement.update(10.21, cs, md)
+  assert not movement.update(10.31, cs, md) and movement.reason == 'returned'
+
+
+def recovered_crossing():
+  """Recent near line, retreat, threshold jitter, narrow pair, then reassignment."""
+  cs, md = scene()
+  cs.steeringAngleDeg = 4.
+  lines(md, -.14, 2.86)
+  movement = Movement(10., 1, 'manual', cs, md)
+  # This is not limited to the first 350ms of an otherwise valid request.
+  for i in range(1, 11):
+    assert movement.update(10.+i*.05, cs, md)
+  for now, pair in ((10.55, (-.42, 2.58)), (10.60, (-.33, 2.67)),
+                    (10.65, (-.4, 2.03)), (10.70, (-2.14, .86))):
+    lines(md, *pair)
+    assert movement.update(now, cs, md)
+  assert movement.crossed and movement.recovered_crossing
+  assert movement.crossing_time == 10.70
+  return cs, md, movement
+
+
+def test_late_near_boundary_rebase_survives_threshold_jitter_and_narrow_pair():
+  recovered_crossing()
+
+
+def test_recent_close_pair_recovers_one_line_spike_before_reassignment():
+  cs, md = scene()
+  lines(md, -3., .1)
+  movement = Movement(10., 2, 'manual', cs, md)
+  lines(md, -2.51, .11)
+  assert movement.update(10.05, cs, md)
+  lines(md, -.9, 2.3)
+  assert movement.update(10.10, cs, md)
+  assert movement.recovered_crossing
+
+
+@pytest.mark.parametrize('fault', ['driver', 'unpaired', 'far', 'invalid', 'gap'])
+def test_near_rebase_does_not_hide_unconfirmed_or_cancelled_crossings(fault):
+  cs, md = scene()
+  lines(md, -.8 if fault == 'far' else -.14, 2.86)
+  movement = Movement(10., 1, 'manual', cs, md)
+  if fault == 'driver':
+    cs.steeringPressed, cs.steeringTorque, cs.steeringAngleDeg = True, -200., -1.
+  lines(md, -.45 if fault != 'far' else -1.1, 2.55)
+  if fault == 'invalid':
+    md.laneLines[1].y[0] = math.nan
+  if fault != 'unpaired':
+    assert not movement.update(10.2 if fault == 'gap' else 10.05, cs, md)
+    return
+  assert movement.update(10.05, cs, md)
+  lines(md, -2., 2.5)
+  for i in range(2, 7):
+    alive = movement.update(10.+i*.05, cs, md)
+  assert not alive and not movement.crossed
+
+
+@pytest.mark.parametrize('fault', [None, 'line_jump', 'opposite_driver', 'stalk', 'opposite_lamp', 'invalid', 'geometry', 'busy'])
+@pytest.mark.parametrize('delay', [0., .41])
+def test_recovered_native_crossing_keeps_submitted_minimum_but_obeys_cancellation(fault, delay):
+  cs, md, movement = recovered_crossing()
+  detector, isolation = ModelIndicator(), BoundaryIndicator()
+  detector.active, detector.request_time = movement, 10.
+  cs.steeringPressed = fault == 'opposite_driver'
+  cs.steeringTorque = -200. if fault == 'opposite_driver' else 0.
+  cs.steeringAngleDeg = -1. if fault == 'opposite_driver' else 4.
+  cs.blinkerLever = 2 if fault == 'stalk' else 0
+  cs.rightBlinker = fault == 'opposite_lamp'
+  if fault == 'geometry':
+    md.laneLines[1].y[0] = math.nan
+  for i in range(1, 50):
+    now = 10.70+i*.05
+    if fault == 'line_jump' and i == 3:
+      lines(md, -.8, 2.2)
+    detector.update(now, cs, md, valid=fault != 'invalid', lateral_active=False,
+      desire_enabled=False, path_enabled=False, busy=fault == 'busy', isolation=isolation,
+      manual_minimum=2., feedback={'stamp': now, 'native_start':
+        {'request': 10., 'direction': 'left', 'time': 10.+delay}})
+    if detector.active is None:
+      break
+    assert detector.request_time == 10.
+  assert detector.active is None
+  if fault not in (None, 'line_jump'):
+    assert i == 1
+  else:
+    assert 12.+delay <= now <= 12.051+delay
+    assert detector.reason == 'completed'
+    assert isolation.block_until == pytest.approx(13.70)
+    assert isolation.isolate_until >= now+11.9
+
+
+def test_external_recovered_crossing_finishes_without_tracking_the_next_approach():
+  cs, md, movement = recovered_crossing()
+  detector, isolation = ModelIndicator(), BoundaryIndicator()
+  detector.active, detector.request_time = movement, 10.
+  detector.update(10.75, cs, md, valid=True, lateral_active=False, desire_enabled=False,
+                  path_enabled=False, busy=False, isolation=isolation, manual_minimum=0.)
+  assert detector.active is None and detector.reason == 'completed'
 
 
 @pytest.mark.parametrize('source,started', [('model_path', 10.), ('model_desire', 10.), ('manual', 9.)])
