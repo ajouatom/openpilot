@@ -164,6 +164,9 @@ jobs:
           python -m pytest -o addopts='' -q
           openpilot/common/tests/test_params.py::TestParams::test_temporary_navigation_destination_lifecycle
           openpilot/selfdrive/navigation/tests/test_route_engine.py
+          openpilot/selfdrive/carrot/tests/test_waze_mapbox_navigation.py
+          openpilot/selfdrive/carrot/tests/test_external_navigation_priority.py
+          openpilot/selfdrive/carrot/tests/test_carrot_navi_route_bridge.py
           openpilot/selfdrive/carrot/server/tests/test_navigation_map.py
           openpilot/selfdrive/navd/tests/test_instruction_serialization.py
       - name: Check passive camera SOF diagnostics

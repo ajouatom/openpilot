@@ -1,5 +1,22 @@
 # 7713 / 7714 내비 감속 적용 비교
 
+## 2026-11-29 Waze 속도 정보와 Mapbox 경로 병용
+
+Waze/Kisa 연결은 제한속도·단속 정보만 제공하므로 Mapbox 경로 안내와 함께 사용한다.
+`CarrotServ`는 순정 내비 감속을 배제하는 전체 외부 연결 판정과, 당근내비 7713/7714의
+경로 소유권 판정을 구분한다. `carrotMan.externalRouteActive`를 통해 navd도 같은 소유권을
+사용하며, 경로 계산·geometry 선택·ATC TBT·`navInstructionCarrot`가 일치한다.
+Waze 연결 중 Mapbox 안내 메시지의 제한속도도 Waze 값을 사용한다.
+
+당근내비 연결 중에는 Waze 입력을 적용하지 않고, 안내나 geometry가 없어도 Mapbox로
+대체하지 않는다. 당근내비 종료 후에는 유효한 Mapbox 안내를 사용하며 Waze는 새 수신부터
+적용한다. Waze 수신 만료 시 유효한 Mapbox 제한속도를 다시 사용한다. Mapbox 안내가
+무효 또는 만료되면 현재/다음 ATC 턴을 지우고 Waze 속도 정보는 유지한다.
+
+회귀 테스트는 km/h·mph 입력, 단속 감속과 ATC 동시 출력, 두 당근내비 프로토콜의 우선순위,
+안내 없는 연결, 수신 만료·재연결, navd 중단/재개와 실제 경로 선택을 검증한다.
+기존 순정 내비 배제 조건과 ATC 모드·감속 공식은 유지하며, 실차 주행 검증을 뜻하지 않는다.
+
 ## 2026-09-27 Jetlink 실험의 7714 연결 보호
 
 `carrot-jetlink`에서는 최초 협상에 성공한 제어 WebSocket이 연결된 동안
