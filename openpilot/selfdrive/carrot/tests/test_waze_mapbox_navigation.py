@@ -10,10 +10,10 @@ from openpilot.selfdrive.navigation.source import RouteSource
 
 @pytest.fixture
 def navigation(monkeypatch):
-  values = dict(IsMetric=1, AutoTurnControl=2, AutoTurnControlSpeedTurn=30,
-                AutoTurnControlTurnEnd=5, AutoNaviSpeedDecelRate=150,
-                AutoNaviSpeedCtrlMode=2, AutoNaviSpeedCtrlEnd=6,
-                AutoNaviSpeedSafetyFactor=100, AutoRoadSpeedLimitOffset=-1)
+  values = {'IsMetric': 1, 'AutoTurnControl': 2, 'AutoTurnControlSpeedTurn': 30,
+                'AutoTurnControlTurnEnd': 5, 'AutoNaviSpeedDecelRate': 150,
+                'AutoNaviSpeedCtrlMode': 2, 'AutoNaviSpeedCtrlEnd': 6,
+                'AutoNaviSpeedSafetyFactor': 100, 'AutoRoadSpeedLimitOffset': -1}
 
   class Params:
     def __init__(self, *_):
@@ -43,8 +43,8 @@ def navigation(monkeypatch):
                          distanceRemaining=5000, timeRemaining=300, speedLimit=80 / 3.6,
                          maneuverDistance=250, maneuverPrimaryText='Mapbox right',
                          maneuverType='turn', maneuverModifier='right',
-                         allManeuvers=[dict(type='turn', modifier='right', distance=250)]))
-      self.alive = dict(carState=True, selfdriveState=True, navInstruction=True, carrotNavi=False)
+                         allManeuvers=[{'type': 'turn', 'modifier': 'right', 'distance': 250}]))
+      self.alive = {'carState': True, 'selfdriveState': True, 'navInstruction': True, 'carrotNavi': False}
       self.valid = self.alive.copy()
       self.updated = self.alive.copy()
 
@@ -64,7 +64,7 @@ def test_waze_limit_and_camera_coexist_with_mapbox_turn(navigation, metric):
   values['IsMetric'] = int(metric)
   serv.update_params()
   road_limit = 60 if metric else 40
-  serv.update_kisa(dict(kisawazeroadspdlimit=road_limit, kisawazereportid='camera', kisawazealertdist='100'))
+  serv.update_kisa({'kisawazeroadspdlimit': road_limit, 'kisawazereportid': 'camera', 'kisawazealertdist': '100'})
   result, inst = update()
   expected_limit = 60 if metric else 40 * 1.609344
   assert result.nRoadLimitSpeed == int(expected_limit)
@@ -81,7 +81,7 @@ def test_waze_limit_and_camera_coexist_with_mapbox_turn(navigation, metric):
 
 def test_waze_disconnect_resumes_mapbox_speed_without_losing_turn(navigation):
   serv, _, _, update = navigation
-  serv.update_kisa(dict(kisawazeroadspdlimit=60))
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
   assert update()[0].nRoadLimitSpeed == 60
   serv.active_kisa_count = 1
   result, inst = update()
@@ -93,7 +93,7 @@ def test_waze_disconnect_resumes_mapbox_speed_without_losing_turn(navigation):
 @pytest.mark.parametrize('lost', ['alive', 'valid'])
 def test_mapbox_loss_clears_turn_while_waze_remains(navigation, lost):
   serv, sm, _, update = navigation
-  serv.update_kisa(dict(kisawazeroadspdlimit=60))
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
   assert update()[0].xTurnInfo == 2
   getattr(sm, lost)['navInstruction'] = False
   result, inst = update()
@@ -108,27 +108,27 @@ def test_mapbox_loss_clears_turn_while_waze_remains(navigation, lost):
 @pytest.mark.parametrize('guidance', [True, False])
 def test_carrot_owns_guidance_with_or_without_a_turn(navigation, source, guidance):
   serv, sm, _, update = navigation
-  serv.update_kisa(dict(kisawazeroadspdlimit=60))
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
   update()
   if source == 'legacy':
     # Legacy road-limit debounce is unchanged; supply repeated fresh packets.
     for _ in range(6):
-      serv.update(dict(nRoadLimitSpeed=50, nTBTTurnType=12 if guidance else -1,
-                       nTBTDist=100 if guidance else 0, szTBTMainText='Carrot left',
-                       nTBTDistNext=400, nTBTTurnTypeNext=13))
+      serv.update({'nRoadLimitSpeed': 50, 'nTBTTurnType': 12 if guidance else -1,
+                       'nTBTDist': 100 if guidance else 0, 'szTBTMainText': 'Carrot left',
+                       'nTBTDistNext': 400, 'nTBTTurnTypeNext': 13})
   else:
-    sm['carrotNavi'] = dict(schemaVersion=1, connected=True, sessionId='carrot',
-                           speed=dict(meta=dict(present=True, sequence=1), roadLimitValid=True, roadLimitKph=50),
-                           guidanceCurrent=dict(meta=dict(present=guidance, sequence=1),
-                                                distanceM=100, turnType=12, mainText='Carrot left'),
-                           guidanceNext=dict(meta=dict(present=True, sequence=1), distanceM=400, turnType=13))
+    sm['carrotNavi'] = {'schemaVersion': 1, 'connected': True, 'sessionId': 'carrot',
+                           'speed': {'meta': {'present': True, 'sequence': 1}, 'roadLimitValid': True, 'roadLimitKph': 50},
+                           'guidanceCurrent': {'meta': {'present': guidance, 'sequence': 1},
+                                                'distanceM': 100, 'turnType': 12, 'mainText': 'Carrot left'},
+                           'guidanceNext': {'meta': {'present': True, 'sequence': 1}, 'distanceM': 400, 'turnType': 13}}
     sm.alive['carrotNavi'] = sm.valid['carrotNavi'] = sm.updated['carrotNavi'] = True
   result, inst = update()
   assert result.externalRouteActive
   assert result.nRoadLimitSpeed == 50
   assert result.xTurnInfo == (1 if guidance else -1)
   assert inst.valid and inst.navInstructionCarrot.maneuverPrimaryText != 'Mapbox right'
-  serv.update_kisa(dict(kisawazeroadspdlimit=90, kisawazereportid='camera', kisawazealertdist='50'))
+  serv.update_kisa({'kisawazeroadspdlimit': 90, 'kisawazereportid': 'camera', 'kisawazealertdist': '50'})
   result, _ = update()
   assert result.nRoadLimitSpeed == 50 and result.xSpdType != 101
   if source == 'legacy':
@@ -139,7 +139,7 @@ def test_carrot_owns_guidance_with_or_without_a_turn(navigation, source, guidanc
   assert not result.externalRouteActive
   assert result.xTurnInfo == 2 and serv.xTurnInfoNext == -1
   assert result.nRoadLimitSpeed == 80 and inst.valid
-  serv.update_kisa(dict(kisawazeroadspdlimit=60))
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
   assert update()[0].nRoadLimitSpeed == 60
 
 
@@ -151,7 +151,7 @@ def test_route_geometry_follows_guidance_owner(navigation):
   man.route_source.mapbox = ((37., 127.), (37.1, 127.1))
   published = []
   man.send_routes = lambda points, **_: published.append(points)
-  serv.update_kisa(dict(kisawazeroadspdlimit=60))
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
   update()
   man._select_navigation_route(None)
   assert man.navi_points == [(127., 37.), (127.1, 37.1)]
