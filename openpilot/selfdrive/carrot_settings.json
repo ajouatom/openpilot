@@ -1618,7 +1618,8 @@
       "unit": 50,
       "control": "slider",
       "risk": "high",
-      "detail_parent": "AutoTurnControl"
+      "detail_parent": "AutoTurnControl",
+      "display_unit": "distanceM"
     },
     {
       "group": "조향일반",
@@ -1780,19 +1781,19 @@
       "max": 100,
       "default": 10,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
       "name": "CruiseButtonLongDelay",
       "title": "크루즈버튼롱딜레이(40)",
-      "descr": "버튼을 길게 눌렀을 때 기능이 작동하기 전까지의 지연 시간입니다.",
+      "descr": "버튼을 길게 눌렀을 때 기능이 작동하기 전까지의 지연 시간입니다. 길게 누르는 속도 조절은 미터법에서 10km/h, 영미 단위에서 10mph 경계로 이동합니다.",
       "egroup": "Button Settings",
       "etitle": "Cruise Button Long Delay (40)",
-      "edescr": "Delay before the long-press action is triggered.",
+      "edescr": "Delay before the long-press action is triggered. Long-press speed adjustment moves to 10 km/h boundaries in metric mode or 10 mph boundaries in imperial mode.",
       "cgroup": "按键设置",
       "ctitle": "巡航按键长按延迟(40)",
-      "cdescr": "长按按钮后，功能触发前的延迟时间。",
+      "cdescr": "长按按钮后，功能触发前的延迟时间。 长按调速在公制下按10公里/小时、英制下按10英里/小时的整数边界调整。",
       "min": 30,
       "max": 100,
       "default": 40,
@@ -1813,7 +1814,7 @@
       "max": 100,
       "default": 10,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1830,7 +1831,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1847,7 +1848,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1864,7 +1865,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1881,7 +1882,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1898,7 +1899,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1963,7 +1964,7 @@
       "max": 200,
       "default": 0,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "오토크루즈",
@@ -1980,7 +1981,7 @@
       "max": 200,
       "default": 30,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "오토크루즈",
@@ -2776,7 +2777,7 @@
       "max": 200,
       "default": 0,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "레인모드",
@@ -4037,7 +4038,8 @@
       "max": 300,
       "default": 100,
       "unit": 10,
-      "risk": "high"
+      "risk": "high",
+      "display_unit": "distanceM"
     },
     {
       "group": "감속제어",
@@ -4332,7 +4334,10 @@
       "max": 100,
       "default": -1,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "unit_sentinels": [
+        -1
+      ]
     },
     {
       "group": "감속제어",
@@ -4372,10 +4377,10 @@
       "group": "감속제어",
       "name": "AutoNaviSpeedBumpEndDistance",
       "title": "방지턱 감속 조기 종료 거리(200cm)",
-      "descr": "외부 내비 연결 중에는 외부 내비의 남은 거리만 기준으로 해제하며, 미연결 시에는 순정 내비 거리를 사용합니다. 차량 순정 내비 또는 Carrot Navi가 보낸 방지턱의 남은 거리가 이 값 이하가 되면 방지턱 감속 제한을 먼저 해제합니다. 저장값과 표시 단위는 cm이며 0은 수신 지점까지 유지합니다. 지도상 방지턱 위치가 실제 위치보다 뒤에 있을 때 통과 후 속도 복원이 늦는 현상을 보정합니다. 값을 너무 크게 설정하면 실제 방지턱 전에 가속할 수 있습니다.",
+      "descr": "외부 내비 연결 중에는 외부 내비의 남은 거리만 기준으로 해제하며, 미연결 시에는 순정 내비 거리를 사용합니다. 차량 순정 내비 또는 Carrot Navi가 보낸 방지턱의 남은 거리가 이 값 이하가 되면 방지턱 감속 제한을 먼저 해제합니다. 저장 단위는 cm이며 영미 단위 화면에서는 ft로 환산합니다. 0은 수신 지점까지 유지합니다. 지도상 방지턱 위치가 실제 위치보다 뒤에 있을 때 통과 후 속도 복원이 늦는 현상을 보정합니다. 값을 너무 크게 설정하면 실제 방지턱 전에 가속할 수 있습니다.",
       "egroup": "SPEED",
       "etitle": "Speed Bump Early Release Distance (200 cm)",
-      "edescr": "While external navigation is connected, release uses only its remaining distance; otherwise it uses stock-navigation distance. Release the speed-bump deceleration limit when the remaining distance from stock navigation or Carrot Navi is at or below this value. The stored and displayed unit is cm; 0 keeps control until the received point. This compensates when the mapped bump lies behind the physical bump and speed recovery otherwise starts late. Setting it too high can allow acceleration before the actual bump.",
+      "edescr": "While external navigation is connected, release uses only its remaining distance; otherwise it uses stock-navigation distance. Release the speed-bump deceleration limit when the remaining distance from stock navigation or Carrot Navi is at or below this value. Stored in cm and displayed in ft in imperial mode; 0 keeps control until the received point. This compensates when the mapped bump lies behind the physical bump and speed recovery otherwise starts late. Setting it too high can allow acceleration before the actual bump.",
       "cgroup": "速度控制",
       "ctitle": "减速带减速提前解除距离（200厘米）",
       "cdescr": "外部导航连接期间仅按其剩余距离解除减速，否则使用原车导航距离。 当原车导航或 Carrot Navi 提供的减速带剩余距离小于或等于此值时，提前解除减速限制。保存值和显示单位为厘米；0 表示保持控制直到接收的位置。此设置可补偿地图中的减速带位置晚于实际位置而导致通过后恢复速度过慢的问题。设置过大可能会在实际减速带前开始加速。",

@@ -1,5 +1,15 @@
 # Repository memory
 
+- 2026-11-29: Issue586: distinguish fixed km/h settings from cruise presets,
+  button increments and thresholds already interpreted in the selected speed
+  unit. Web display/edit follows IsMetric; never migrate profiles, raw history
+  or existing stored values. Convert fixed units at the editor boundary only,
+  preserve no-op entry and special -1, round to existing integer precision.
+  Distance uses ft/mi. Long physical/HID/swipe speed steps snap to10mph in
+  imperial mode, retaining10km/h in metric mode. KO/EN guides and settings Wiki
+  explain the distinction. Local250web/180cruise/58schema/25Wiki checks pass;
+  native CI follows publication. No vehicle writes or driving validation.
+
 - 2026-11-29: Latest1231 native short outputs115/335/129ms end healthy with
   source continuation false; sampled video confirms boundary reassignment during
   lane moves. Bound existing manual near-pair retreat by250ms, preserve timer
