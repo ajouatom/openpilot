@@ -158,14 +158,15 @@ def test_known_crc_point_has_ground_speed_and_real_mytrack(radar):
       value = native.update_frame(timestamp * 1e-9, bus, address, data)
       if value is not None:
         expected = value["radarData"]["points"][0]
-  result = radar.update_carrot(15.0, 0.0, 1.0315, packets)
+  calibrated_ego = 15.0 / 0.9865
+  result = radar.update_carrot(calibrated_ego, 0.0, 1.0315, packets)
   assert len(result.points) == len(radar.pts) == len(radar.tracks) == 1
   point = result.points[0]
   assert point.dRel == pytest.approx(expected["dRel"])
   assert point.yRel == pytest.approx(expected["yRel"])
   assert point.vRel == pytest.approx(expected["vRel"])
   assert point.vLead == pytest.approx(expected["v_long_ground"])
-  assert point.vLead == pytest.approx(point.vRel + 15.0)
+  assert point.vLead == pytest.approx(point.vRel + calibrated_ego)
   assert point.vLead != 0.0
   assert str(point.radarSource) == "frontRadar" and point.trackState == 0
   assert point.measured and isinstance(radar.tracks[point.trackId], MyTrack)

@@ -56,11 +56,10 @@ class NativeInterfaceConfig:
     # this many seconds if it starts where that track predicts and the match is one-to-one. 0 disables.
     # Requires min_publish_age >= RELINK_MIN_PUBLISH_AGE so the lost ID has ended (IDs stay unique).
     relink_max_gap_s: float = 0.0
-    # Multiplies the decoded over-ground velocity. Against Toyota 0xB4, steady following reads 0.149 m/s/code
-    # instead of nominal 0.150 in the original fit. This empirical 0.667% profile setting is
-    # separate from physical calibration and the ~1-1.5% discrepancy between ego references (docs/06).
-    # Use 1.0 with a carState.vEgo or GPS ego reference.
+    # Nominal object velocity is 0.15 m/s/code. Correct the ego reference separately.
     vground_scale: float = 1.0
+    # cfd56da: Toyota 0xB4 reads below carState.vEgo; direct set_ego_speed is already m/s.
+    ego_speed_scale: float = 1.0
     # Withhold points whose vRel rests on a stale ego speed.
     drop_unresolved_vrel: bool = False
     # Velocity-aided range: predict dRel with vRel, correct toward measured dRel with this gain (0 disables).
@@ -154,8 +153,9 @@ class NativeInterfaceConfig:
 # Every valid track, radar's own IDs: the decode-level view.
 ALL_TRACKS_CONFIG = NativeInterfaceConfig(min_publish_age=1, relink_max_gap_s=0.0)
 # The unfiltered radar decode with only the validity rules radard needs: the "raw" install profile (docs/08).
+B4_TO_VEGO = 1 / 0.9865
 BASE_CONFIG = NativeInterfaceConfig(
-    min_publish_age=60, relink_max_gap_s=3.5, vground_scale=0.149 / 0.15, drop_unresolved_vrel=True,
+    min_publish_age=60, relink_max_gap_s=3.5, ego_speed_scale=B4_TO_VEGO, drop_unresolved_vrel=True,
     drop_saturated_codes=True,
 )
 # The `fused` install profile (docs/12, docs/11; the default is `acc`): the base decode plus range fusion and one uncertainty-weighted speed
@@ -260,7 +260,7 @@ class Ars510NativeRadarInterface:
         if bus == self.config.ego_speed_bus and addr == TOYOTA_SPEED_ADDR:
             v = parse_toyota_speed_mps(bytes(data))
             if v is not None:
-                self.set_ego_speed(v, time_s)
+                self.set_ego_speed(v * self.config.ego_speed_scale, time_s)
             return None
         if bus == self.config.radar_bus and addr in SUMMARY_ADDRS:
             if self.config.fused_speed_filter and self.config.summary_sigma_mps > 0:

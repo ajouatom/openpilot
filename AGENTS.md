@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-11-29: Issue552: backport ARS510 nominal object velocity/0xB4 ego
+  calibration, six-bit ACC target IDs, CRC-derived lateral wrap and reserved-bit
+  summary rejection from ds-sebastian/ars510-radar. Keep Carrot's fused control
+  profile,60-cycle age gate and receiver/fault/display contracts; upstream ACC
+  one-point profile needs separate Carrot integration evidence. Nine protocol
+  cases expose six baseline failures; related receiver/Toyota suite134 passes.
+  Four uploaded RAV4 segments produce4009 reports with unchanged report timing
+  and errors; moving B4/vEgo medians0.9870..0.9878 support the correction.
+  Published point observations3480->3483, so do not claim identical selection
+  or solved stationary pickup. Native CI and automatic NAS replay deployment
+  follow publication. No live vehicle writes or closed-loop validation.
+
 - 2026-11-29: Issue586: distinguish fixed km/h settings from cruise presets,
   button increments and thresholds already interpreted in the selected speed
   unit. Web display/edit follows IsMetric; never migrate profiles, raw history
