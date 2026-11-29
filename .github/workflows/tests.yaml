@@ -193,6 +193,7 @@ jobs:
           openpilot/selfdrive/car/tests/test_camera_scc_steering_intent.py
           opendbc_repo/opendbc/car/toyota/tests/test_ars510_carrot.py
           opendbc_repo/opendbc/car/toyota/tests/test_ars510_display.py
+          opendbc_repo/opendbc/car/toyota/tests/test_ars510_decoder_fixes.py
           openpilot/selfdrive/car/tests/test_toyota_pcm_mode0.py
           openpilot/selfdrive/carrot/tests/test_radar_forced_scc_gate.py
           openpilot/selfdrive/carrot/tests/test_radar_display_flip.py
