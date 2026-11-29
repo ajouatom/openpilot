@@ -1001,7 +1001,14 @@ impl DesireHelper {
         // AtcLaneChangeNoBsd lets a car without BSD start them by itself anyway.
         self.bsd_seen[0] |= car.left_blindspot;
         self.bsd_seen[1] |= car.right_blindspot;
+        // Never by itself to the left: on an undivided road the lane beyond the
+        // left line may be the oncoming one, and without the line's colour the
+        // model's road edge counts it (00000cf5 segment 83: an "atc left" began
+        // from the lane beside the double yellow line). carrot left it to the
+        // driver's nudge for this reason (c97e48f1); a pocket opening there
+        // (pocket_request, auto_trigger) still starts by itself.
         let atc_auto = atc_only
+            && blinker != 1
             && (self.config.atc_without_bsd
                 || match blinker {
                     1 => self.bsd_seen[0],
@@ -1021,6 +1028,10 @@ impl DesireHelper {
             && !self.pocket_done
             && self.tesla.app_direction == 0
             && matches!(self.atc_type.as_str(), "turn left" | "turn right")
+            // Not inside the junction: the road edge vanishes at the crosswalk and
+            // read as a pocket opening, and a lane change began during a right
+            // turn 21 m from its point (00000cf5 segment 52).
+            && input.navigation.x_dist_to_turn >= POCKET_TURN_MIN_DIST
             && side.is_some_and(|side| {
                 side.edge_available
                     && (side.lane_available_trigger || side.lane_appeared)
@@ -1467,6 +1478,9 @@ impl DesireHelper {
 /// Below `MIN_SPEED` a waiting turn-pocket request starts only at walking pace
 /// or faster, into a lane the model sees (`lane_change_available`), with the
 /// blind spot and side clear. The car's own blind-spot signal counts even when
+/// Metres from the turn point below which the turn phase no longer looks for a pocket.
+const POCKET_TURN_MIN_DIST: f64 = 30.0;
+
 /// `LaneChangeBsd` tells the side state to ignore it.
 fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
     v_ego >= POCKET_MIN_SPEED
@@ -1590,6 +1604,7 @@ mod pocket_tests {
         input.car.drive = true;
         input.car.turn_signal_driver_valid = true;
         input.navigation.atc_type = atc.into();
+        input.navigation.x_dist_to_turn = 45.;
         let line = |y: f64| vec![y; N];
         input.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
         input.model.lane_line_probs = [if pocket_open { 0.9 } else { 0.0 }, 0.9, 0.9, 0.0];
@@ -1771,6 +1786,43 @@ mod pocket_tests {
             started |= helper.lane_change_state == State::Starting;
         }
         assert!(started, "BSD seen working: automatic");
+    }
+
+    #[test]
+    fn an_atc_change_to_an_existing_left_lane_always_waits_for_the_nudge() {
+        let mut helper = DesireHelper::new(false, None);
+        helper.config.atc_without_bsd = true;
+        let mut started = false;
+        for frame in 0..90 {
+            let atc = if frame < 10 { "" } else { "atc left" };
+            step(&mut helper, &middle_lane(60., atc));
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(!started, "the left lane may be the oncoming one");
+        let mut nudge = middle_lane(60., "atc left");
+        nudge.car.steering_pressed = true;
+        nudge.car.steering_torque = 1.;
+        for _ in 0..20 {
+            step(&mut helper, &nudge);
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(started, "the driver's nudge starts it");
+    }
+
+    #[test]
+    fn no_pocket_lane_change_inside_the_junction() {
+        let mut helper = DesireHelper::new(false, None);
+        let mut near = input(20., "turn left", false);
+        near.navigation.x_dist_to_turn = 20.;
+        run(&mut helper, &near, 10);
+        let mut open = input(20., "turn left", true);
+        open.navigation.x_dist_to_turn = 20.;
+        let mut started = false;
+        for _ in 0..40 {
+            step(&mut helper, &open);
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(!started, "20 m from the turn point");
     }
 
     #[test]

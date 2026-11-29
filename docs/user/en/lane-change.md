@@ -139,6 +139,8 @@ The entry condition when automatic turn control (ATC) moves into an **existing**
 
 On a car without BSD, or whose BSD signal does not arrive, the side and rear are judged only by radar side detection and the model's lane geometry (some cars have no radar side detection either). The default `1` assumes the driver knows this and checks; set `0` to be more conservative on a car with BSD. A pocket lane opening beside the last lane, and the car's camera reporting a crossable line, start by themselves with either value as before.
 
+To the **left**, into an existing lane, neither value starts by itself: it needs steering torque in that direction. On an undivided road the lane beyond the left line may be the oncoming one, and without the line's colour the model's road edge includes it (the Seoul round-trip log has a left change starting from the lane beside the double yellow line). carrot left it to the driver for the same reason. A pocket opening on the left still starts by itself, and none starts within 30 m of the turn point (inside the junction).
+
 ### `AtcLaneCount` — ATC lane count
 
 The original ATC starts its lane changes for a turn 160-350 m ahead by road limit, whatever the road's width: at the edge of a five-lane road it must change lanes four times in that distance before a left turn. This setting starts earlier from the direction's lane count in the Korean standard node-link.

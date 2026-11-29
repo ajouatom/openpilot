@@ -127,11 +127,15 @@ impl RouteTracker {
 /// Below this speed (m/s) a GPS heading is unreliable and the map keeps the route pose.
 pub const CAR_HEADING_MIN_SPEED: f64 = 3.0;
 
-/// The map pose for the model with `MapCarHeading`: the car's own fix and heading,
-/// moved `advance` m along it, instead of the route projection headed along the
+/// The map pose for the model with `MapCarHeading`: the route projection (with
+/// its `advance`), headed along the car's own heading instead of the route's
 /// +-50 m chord. The chord turns the map toward a turn up to 50 m before the car
 /// does, so the roads stop matching the camera on the approach; with the car's
 /// heading N16 without desire followed turns 3.61 -> 3.27 m at 4 s (1058 frames).
+/// The position stays on the route: drawn at the car's own fix, a route 4-20 m
+/// to the side (the route over an overpass while the car stays in the lane
+/// beside it, 2026-11-29 00000cf5 segment 120) pulled N16 toward it, lane after
+/// lane, and the driver held the wheel against it.
 /// Falls back to `route_pose` while slow or without a heading.
 pub fn car_pose(
     route_pose: (f64, f64, f64),
@@ -148,14 +152,7 @@ pub fn car_pose(
     {
         return route_pose;
     }
-    let angle = bearing.to_radians();
-    let north = advance.max(0.) * angle.cos();
-    let east = advance.max(0.) * angle.sin();
-    (
-        longitude + east / (111_320. * latitude.to_radians().cos()),
-        latitude + north / 110_540.,
-        bearing.rem_euclid(360.),
-    )
+    (route_pose.0, route_pose.1, bearing.rem_euclid(360.))
 }
 
 /// Which `navRoute` the map follows.
@@ -219,11 +216,9 @@ mod tests {
     #[test]
     fn the_car_heading_replaces_the_route_chord_once_moving() {
         let route = (127.0, 37.0, 90.0);
-        let (lon, lat, bearing) = car_pose(route, 127.001, 37.001, 10.0, 8.0, 0.0);
-        assert!((lon - 127.001).abs() < 1e-12 && (lat - 37.001).abs() < 1e-12);
+        let (lon, lat, bearing) = car_pose(route, 127.001, 37.001, 370.0, 8.0, 0.0);
+        assert_eq!((lon, lat), (127.0, 37.0), "the position stays on the route");
         assert_eq!(bearing, 10.0);
-        let (_, ahead, _) = car_pose(route, 127.0, 37.0, 0.0, 8.0, 11.054);
-        assert!((ahead - 37.0001).abs() < 1e-9, "moved north by the advance");
     }
 
     #[test]

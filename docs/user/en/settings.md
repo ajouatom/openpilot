@@ -181,7 +181,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 
 `ATC lane change without BSD` (`AtcLaneChangeNoBsd`) defaults to `1`. Automatic turn control (ATC) starts by itself when it moves into an existing neighboring lane before a turn, without a BSD check, on the premise that the driver checks the side and rear. With `0` it starts by itself only after that side's BSD has worked this drive. See [the entry conditions](lane-change.md#atclanechangenobsd--atc-lane-change-without-bsd).
 
-`Nav model map car heading` (`MapCarHeading`) defaults to `1`. The black-and-white route map navigation models such as N16 take is drawn at the car's GPS position and heading, so it matches the road in the camera right before a turn. `0` is the original (position on the route, heading along the route 50 m behind and ahead). See [the details](carrot-web.md#navigation-map-and-destination-search-navigation).
+`Nav model map car heading` (`MapCarHeading`) defaults to `1`. The black-and-white route map navigation models such as N16 take is drawn at the position on the route, headed along the car's heading, so it matches the road in the camera right before a turn. `0` is the original (position on the route, heading along the route 50 m behind and ahead). See [the details](carrot-web.md#navigation-map-and-destination-search-navigation).
 
 `ATC lane count` (`AtcLaneCount`) defaults to `1`. From the standard node-link's lane count of the current road, ATC starts its lane changes for a left or right turn earlier on roads of three or more lanes. The node-link file is downloaded after an update; until then it behaves as the original. See [the conditions](lane-change.md#atclanecount--atc-lane-count).
 
