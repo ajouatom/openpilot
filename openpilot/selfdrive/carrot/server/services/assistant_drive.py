@@ -6,7 +6,7 @@ from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import ROOT, IDENTITY, TERMINAL
 from .assistant_settings import AssistantSettings
 
-ACTIONS = {'lane_left', 'lane_right', 'speed_up', 'speed_down', 'speed_set'}
+ACTIONS = {'lane_left', 'lane_right', 'speed_up', 'speed_down', 'speed_set', 'gap_set', 'gap_min', 'gap_max'}
 FINISHED = TERMINAL | {'applied', 'unchanged'}
 
 
@@ -49,6 +49,9 @@ class AssistantDrive:
     if action in ('speed_down', 'speed_set'):
       if type(value) is not int or not 1 <= value <= 199:
         raise ValueError('An explicit integer speed or decrease from 1 to 199 km/h is required')
+    elif action == 'gap_set':
+      if type(value) is not int or not 1 <= value <= 4:
+        raise ValueError('An explicit integer gap level from 1 to 4 is required')
     elif value is not None:
       raise ValueError('This action does not accept a speed')
     if len(self.requests) >= 1000:
@@ -74,6 +77,6 @@ class AssistantDrive:
       stamp = result.get('time')
       if isinstance(stamp, (int, float)) and request['time'] <= stamp <= now:
         if result['status'] in FINISHED or now - stamp < 1:
-          return {key: result[key] for key in ('id', 'status', 'direction', 'reason', 'previous', 'current') if key in result}
+          return {key: result[key] for key in ('id', 'status', 'direction', 'reason', 'previous', 'current', 'unit') if key in result}
     return {'id': request['id'], 'status': 'waiting' if now - request['time'] <= 1 else 'unverified',
             'reason': 'awaiting_vehicle' if now - request['time'] <= 1 else 'vehicle_feedback_unavailable'}

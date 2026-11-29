@@ -118,7 +118,16 @@ and all account grants associated with that web connection.
 
 ## Run and deploy
 
-Relay 0.7.9 adds immediate driving receipts, consecutive distinct requests after
+Relay 0.8.0 adds gap_set (1–4), gap_min and gap_max through the existing
+driving grant and longitudinal controller admission. The device resolves the
+maximum using CruiseGapLevels and LongitudinalPersonalityMax. The stored
+LongitudinalPersonality index is level minus one. An asynchronous write is
+observed for up to 0.5 seconds without repeating it; speed and pedal targets
+are unaffected. Stock longitudinal control follows the existing unsupported gate.
+Successful lane receipts contain the exact one-sentence voice_reply and an
+instruction to end the turn. ChatGPT may retain old tool metadata and still
+generate additional narration, so validate in a new voice chat after refreshing.
+Relay 0.7.9 added immediate driving receipts, consecutive distinct requests after
 verified completion, and explicit live speed reads. Deploy the relay and update
 the device together; refresh ChatGPT tool metadata afterward. No Android APK update
 is required. Validation covers local SDK/HTTP, browser and device consumers;

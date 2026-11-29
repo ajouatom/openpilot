@@ -52,6 +52,15 @@ test('speed reads cannot replace an active command, cross owners, or survive dis
   assert.equal((await interrupted).reason, 'connection_failed');
 });
 
+test('gap results require bounded levels and never masquerade as speed', () => {
+  const bridge = createDriveBridge();
+  const id = bridge.queue('gap', { action: 'gap_set', value: 2 }).request_id;
+  assert.throws(() => bridge.ack('gap', id, { id, status: 'applied', current: 60 }));
+  assert.throws(() => bridge.ack('gap', id, { id, status: 'applied', current: 3, unit: 'gap_level' }));
+  bridge.ack('gap', id, { id, status: 'applied', previous: 1, current: 2, unit: 'gap_level' });
+  assert.equal(bridge.status('gap').result.current, 2);
+});
+
 test('vehicle acknowledgement switches to observation and requires credible action-specific results', () => {
   let time = 10000;
   const b = createDriveBridge(() => time);

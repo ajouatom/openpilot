@@ -435,7 +435,7 @@ class VCruiseCarrot:
     self.enabled_last = CC.enabled
     finish_start, finish_cpu_start = time.monotonic_ns(), time.thread_time_ns()
     try:
-      self.assistant_speed.finish(self.v_cruise_kph)
+      self.assistant_speed.finish(self.v_cruise_kph, gap_current=lambda: self.params.get_int('LongitudinalPersonality') + 1)
     except (OSError, ValueError, TypeError):
       pass
     cruise_end, cruise_cpu_end = time.monotonic_ns(), time.thread_time_ns()
@@ -617,7 +617,9 @@ class VCruiseCarrot:
                  self._soft_hold_active == 0 and minimum <= v_cruise_kph <= self._cruise_speed_max and
                  not (self.CP.pcmCruise and (self.speed_from_pcm == 1 or (self.speed_from_pcm == 3 and self.CP.brand == 'toyota'))) and
                  self.carrot_cmd_index_last == self.carrot_cmd_index)
-      voice_speed = self.assistant_speed.read(allowed=allowed, current=v_cruise_kph, minimum=minimum, maximum=self._cruise_speed_max)
+      voice_speed = self.assistant_speed.read(allowed=allowed, current=v_cruise_kph, minimum=minimum, maximum=self._cruise_speed_max,
+                                             gap_state=lambda: (self.params.get_int('LongitudinalPersonality') + 1,
+                                               cruise_gap_levels(self.params.get_int('CruiseGapLevels'), self.params.get_int('LongitudinalPersonalityMax'))))
       return voice_speed
     except (OSError, ValueError, TypeError):
       return None
@@ -637,6 +639,11 @@ class VCruiseCarrot:
       'cruise_assistant_ms': (assistant_end - bluetooth_end) / 1e6,
       'cruise_assistant_cpu_ms': (assistant_cpu_end - bluetooth_cpu_end) / 1e6,
     }
+    if voice_speed and 'gap_target' in voice_speed:
+      try:
+        self.params.put_int_nonblocking('LongitudinalPersonality', voice_speed['gap_target'] - 1)
+      except (OSError, ValueError, TypeError):
+        self.assistant_speed.publish('unverified', 'gap_write_failed')
     if voice_speed and voice_speed['action'] == 'speed_up':
       remote = 'accelCruise'  # Same RES/+ handling, without driver-attention input.
     button_kph, button_type, long_pressed = self._prepare_buttons(CS, v_cruise_kph, remote)
