@@ -90,8 +90,8 @@ class TurnJourney:
     complete = a['centred'] is not None and now-a['centred'] >= .4
     # Only a turn with measured rotation and selected-side steering can finish
     # on wheel return. Approach/traffic-light waits must not end at a straight
-    # wheel. No settling delay after return within 15 degrees while moving.
-    returned = a['entered'] and a['peak_angle'] > 30 and abs(angle) <= 15 and speed >= 1/3.6
+    # wheel. No settling delay after return within 20 degrees while moving.
+    returned = a['entered'] and a['peak_angle'] > 30 and abs(angle) <= 20 and speed >= 1/3.6
     expired = travel[1] >= a['end'] and (complete or travel[1] >= a['end']+30)
     if returned or expired:
       self.active, self.reason = None, 'completed'

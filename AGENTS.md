@@ -1,5 +1,22 @@
 # Repository memory
 
+- 2026-11-29: Latest1231 native short outputs115/335/129ms end healthy with
+  source continuation false; sampled video confirms boundary reassignment during
+  lane moves. Bound existing manual near-pair retreat by250ms, preserve timer
+  across threshold jitter, confirm paired translation before normal completion.
+  Keep native2s first-submission minimum; rearm from confirmed crossing, retaining
+  dark/fresh intent and steering isolation. External completion avoids following
+  next approach.518segments/66routes/580105inputs: native461->459, delayed460->458,
+  external462->460, no added requests. One removed is merged continuous same-side;
+  one195ms old right disappears before earlier left, video unavailable. Latest14
+  starts retained, four short holds reach~2s. TBT return15->20deg:82starts unchanged,
+  70ends mean131ms earlier; approach/stop/opposite-zero unchanged. Hold manual-turn
+  15deg:18/20 produced next-left suppression under fixed historical lamp feedback.
+  1374localpass/62platformskip,25Wiki pass; native CI follows.27rlogs+27qcamera
+  recovered after interrupted read-only fetch; source hashes unavailable, two older
+  segments missing. No vehicle writes/physical proof. See replay doc and private
+  scratch2026-11-29-indicator-fixes/INDEX.md.
+
 - 2026-11-27: Review PR588..591 before applying to carrot-wip. Preserve first
   interrupted-build cutoff, reject failed clean/sync and clock rollback, and only
   certify unchanged build inputs. Share observed CAN-FD brake bit50, SI yaw,
@@ -1498,7 +1515,7 @@
   CAN actuation, Jetson runtime change or road acceptance. Both retired remote
   branches carrot-nav and carrot-nav-blink deleted with exact-tip leases after
   ancestor and vehicle checks. Do not recreate them. Local historic worktrees remain.
-  CI40466713725 passes1728/56skip+232/62/94/119/11/11 and Windows; signal
+  CI40466713745 passes1728/56skip+232/62/94/119/11/11 and Windows; signal
   40466713799 passes1275/40skip/362subtests; eGPU/native/startup checks pass.
   NAS automatic updater SOURCE3c025cb4f5 and actual1196-frame served replay hash
   verified; Wiki068c7f6 published manual regions, auto-sync40467192717 passes.
