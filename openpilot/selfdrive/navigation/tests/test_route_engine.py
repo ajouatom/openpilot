@@ -123,3 +123,32 @@ def test_arrival_clears_temporary_destination_without_restarting_route(engine, m
   assert engine.destination_from_params() == (None, None)
   engine.recompute_route()
   assert engine.route is None and engine.pending is None
+
+
+def test_waze_does_not_pause_mapbox_but_carrot_route_owner_does(engine, monkeypatch):
+  engine, _, published = engine
+
+  class SM(dict):
+    updated = {'managerState': False}
+    valid = {'carrotMan': True}
+    alive = {'carrotMan': True}
+
+    def update(self, _timeout):
+      pass
+
+  engine.sm = SM(carrotMan=NS(activeCarrot=2, externalRouteActive=False))
+  engine.gps_ok = True
+  monkeypatch.setattr(engine, 'update_location', lambda: None)
+  calls = []
+  monkeypatch.setattr(engine, 'recompute_route', lambda: calls.append('compute'))
+  monkeypatch.setattr(engine, 'send_instruction', lambda: calls.append('instruction'))
+  engine.update()
+  assert calls == ['compute', 'instruction']
+  engine.sm['carrotMan'].externalRouteActive = True
+  calls.clear()
+  engine.update()
+  assert not calls and not published[-1][1].valid
+  engine.sm['carrotMan'].externalRouteActive = False
+  engine.update()
+  assert calls == ['compute', 'instruction']
+  assert not engine.was_external

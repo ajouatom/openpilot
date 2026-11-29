@@ -1,5 +1,16 @@
 # Repository memory
 
+- 2026-11-29: Restore Mapbox TBT/geometry with Waze speed-only input. Separate
+  external speed connection from Carrot route ownership across CarrotServ,
+  route selection and navd via appended CarrotMan.externalRouteActive. Carrot
+  7713/7714 retain priority even without guidance/geometry; ignore Waze while
+  connected and require new Waze input after disconnect. Clear unavailable
+  Mapbox turns and old next-TBT; preserve stock-navigation exclusion. Four
+  targeted cases fail on34932eb, corrected navigation suite121 passes locally
+  with real cereal and isolated Params/IPC. KO/EN guides and ATC Wiki updated;
+  Wiki25 tests pass. Native Linux CI follows push. No vehicle writes or road
+  validation. Private scratch work/check_waze_baseline.txt and navigation runner.
+
 - 2026-11-29: Issue552: backport ARS510 nominal object velocity/0xB4 ego
   calibration, six-bit ACC target IDs, CRC-derived lateral wrap and reserved-bit
   summary rejection from ds-sebastian/ars510-radar. Keep Carrot's fused control
