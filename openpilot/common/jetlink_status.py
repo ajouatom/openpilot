@@ -91,7 +91,7 @@ def preparation_text(link, model):
             'transport-selection': '연결 장치 확인 중'}.get(phase, '연결 대기')
   if link.get('state') == 'loading':
     if phase == 'resident-wait':
-      return '모델 준비 대기 · USB 유지'
+      return '시동 끄고 모델 준비 필요'
     if phase == 'waiting':
       message = str((link.get('preparation') or {}).get('message') or '')
       if 'ignition off' in message.lower():
