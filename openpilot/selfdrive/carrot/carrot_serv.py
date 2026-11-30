@@ -20,6 +20,7 @@ from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
+from openpilot.selfdrive.carrot.signal_road_policy import ROAD_TIMEOUT, navi_motorway
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
 nav_type_mapping = {
@@ -138,6 +139,7 @@ class CarrotServ:
     self.vpPosPointLat = 0.0
     self.vpPosPointLon = 0.0
     self.roadcate = 8
+    self.legacy_atc_highway_time = 0.0
 
     self.nPosSpeed = 0.0
     self.nPosAngle = 0.0
@@ -255,12 +257,14 @@ class CarrotServ:
     self.mapTurnSpeedFactor= self.params.get_float("MapTurnSpeedFactor") * 0.01
 
     self.autoTurnControlSpeedTurn = self.params.get_int("AutoTurnControlSpeedTurn")
+    self.autoTurnControlHighwaySpeed = min(120, max(0, self._get_int_param("AutoTurnControlHighwaySpeed", 0)))
     self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
     self.vehicleNaviAtcSeparateSettings = self._get_bool_param("VehicleNaviAtcSeparateSettings", False)
     self.vehicleNaviAtcMode = self._get_int_param("VehicleNaviAtcMode", 0)
     self.vehicleNaviAtcTurnSpeed = self._get_int_param("VehicleNaviAtcTurnSpeed", 20)
+    self.vehicleNaviAtcHighwaySpeed = min(120, max(0, self._get_int_param("VehicleNaviAtcHighwaySpeed", 0)))
     self.vehicleNaviAtcTurnEnd = self._get_int_param("VehicleNaviAtcTurnEnd", 6)
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -1018,6 +1022,7 @@ class CarrotServ:
     self.carrot_navi_road_limit_valid = False
     self.carrot_navi_off_route = False
     self.carrot_navi_control = None
+    self.legacy_atc_highway_time = 0.0
     self._reset_carrot_navi_sequences("")
 
     self.nSdiType = self.nSdiBlockType = self.nSdiPlusType = self.nSdiPlusBlockType = -1
@@ -1278,12 +1283,17 @@ class CarrotServ:
   def _use_vehicle_navi_atc_settings(self):
     return self.vehicle_navi_tbt_active and getattr(self, "vehicleNaviAtcSeparateSettings", False)
 
-  def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False):
+  def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False):
     use_stock_settings = self._use_vehicle_navi_atc_settings()
     turn_speed = self.vehicleNaviAtcTurnSpeed if use_stock_settings else self.autoTurnControlSpeedTurn
     turn_end = self.vehicleNaviAtcTurnEnd if use_stock_settings else self.autoTurnControlTurnEnd
     map_change = self.vehicleNaviAtcMapChange if use_stock_settings else self.autoTurnMapChange
-    fork_speed = self.nRoadLimitSpeed
+    road_speed = self.nRoadLimitSpeed
+    fork_speed = road_speed
+    if highway:
+      highway_speed = self.vehicleNaviAtcHighwaySpeed if use_stock_settings else self.autoTurnControlHighwaySpeed
+      if highway_speed > 0:
+        turn_speed = fork_speed = highway_speed
     stop_speed = 1
     turn_dist_for_speed = turn_end * turn_speed / 3.6 # 5
     fork_dist_for_speed = turn_end * fork_speed / 3.6 # 5
@@ -1296,7 +1306,7 @@ class CarrotServ:
         5: {"type": "straight", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_turn_dist},
         3: {"type": "fork left", "speed": fork_speed, "dist": fork_dist_for_speed, "start": start_fork_dist},
         4: {"type": "fork right", "speed": fork_speed, "dist": fork_dist_for_speed, "start": start_fork_dist},
-        6: {"type": "straight", "speed": fork_speed, "dist": fork_dist_for_speed, "start": start_fork_dist},
+        6: {"type": "straight", "speed": road_speed, "dist": turn_end * road_speed / 3.6, "start": start_fork_dist},
         7: {"type": "straight", "speed": stop_speed, "dist": stop_dist_for_speed, "start": 1000},
         8: {"type": "straight", "speed": stop_speed, "dist": stop_dist_for_speed, "start": 1000},
     }
@@ -1658,8 +1668,18 @@ class CarrotServ:
 
     #print(f"sdi_speed: {sdi_speed}, vehicle_speed_camera_active: {vehicle_speed_camera_active}, xSpdType: {self.xSpdType}, xSpdDist: {self.xSpdDist}, active_carrot: {self.active_carrot}, v_ego_kph: {v_ego_kph}, nRoadLimitSpeed: {self.nRoadLimitSpeed}")
     ### TBT 속도제어
-    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego*3.6, sm, self.xTurnInfo, self.xDistToTurn, True)
-    atc_desired_next, _, _, _ = self.update_auto_turn(v_ego*3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False)
+    now = time.monotonic()
+    if self.carrot_navi_active:
+      atc_highway = navi_motorway(sm, now) is True
+    elif self._external_route_connected():
+      atc_highway = (self.legacy_atc_highway_time > 0
+                     and 0 <= now - self.legacy_atc_highway_time <= ROAD_TIMEOUT)
+    else:
+      atc_highway = sm.valid['carState'] and getattr(CS, "vehicleNaviControlledAccessRoad", False)
+    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
+      v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway)
+    atc_desired_next, _, _, _ = self.update_auto_turn(
+      v_ego * 3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False, highway=atc_highway)
 
     if self.nSdiType  >= 0: # or self.active_carrot > 0:
       pass
@@ -2016,6 +2036,7 @@ class CarrotServ:
       self.nSdiPlusBlockSpeed = _i(json.get("nSdiPlusBlockSpeed"), 0)
       self.nSdiPlusBlockDist = _i(json.get("nSdiPlusBlockDist"), 0)
       self.roadcate = _i(json.get("roadcate"), 0)
+      self.legacy_atc_highway_time = now if _i(json.get("roadcate"), 8) in (0, 1) else 0.0
 
       ## GuidePoint
       self.nTBTDist = int(json.get("nTBTDist", 0))

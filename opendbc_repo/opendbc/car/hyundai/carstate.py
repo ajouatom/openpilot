@@ -2632,6 +2632,15 @@ class CarState(CarStateBase):
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
+    segment_age = now_ns - self.vehicleNaviSegmentTimestamp
+    ret.vehicleNaviControlledAccessRoad = hda_fresh and (
+      link_class == 1 or
+      (position_recent and self.vehicleNaviSegmentTimestamp > 0
+       and 0 <= segment_age <= VEHICLE_NAVI_HDA_TIMEOUT_NS
+       and self.vehicleNaviRouteState in (0, 1) and self.navi_segment_4b9 is not None
+       and self._decode_vehicle_navi_segment(self.navi_segment_4b9)["functional_road_class"]
+       in VEHICLE_NAVI_CONTROLLED_ACCESS_ROAD_CLASSES)
+    )
     on_controlled_access_road = self._vehicle_navi_is_controlled_access_road()
     if on_controlled_access_road:
       self._clear_vehicle_navi_school_zone()

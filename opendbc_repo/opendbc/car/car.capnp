@@ -317,6 +317,7 @@ struct CarState {
   vehicleNaviTurnDistance @134 :Float32; # dead-reckoned distance to upcoming stock-navi 0x2A3 turn point, m
   vehicleNaviTurnNextDistance @135 :Float32; # distance to 2nd upcoming stock-navi 0x2A3 turn point, m
   vehicleNaviTurnDisplayType @136 :UInt8; # raw 0x2A3 TBT_DISPLAY_TYPE byte 8 (0 when inactive)
+  vehicleNaviControlledAccessRoad @137 :Bool;
 
   struct TeslaTrafficControl {
     available @0 :Bool;

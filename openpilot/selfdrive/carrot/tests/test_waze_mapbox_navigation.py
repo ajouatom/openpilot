@@ -193,3 +193,52 @@ def test_stock_atc_applies_separate_settings_only_to_stock_guidance(
   if not external:
     assert (result.desiredSource == "hda_atc") == (not separate or stock_mode in (2, 3))
     assert (result.carrotCmd == "DISPLAY" and result.carrotArg == "MAP") == separate
+
+
+@pytest.mark.parametrize("separate,stock_highway,stock_speed,expected", [
+  (True, True, 70, 70),
+  (True, True, 0, 15),
+  (True, False, 70, 15),
+  (False, True, 70, 65),
+  (False, False, 70, 30),
+])
+def test_stock_atc_highway_speed_follows_road_class_and_settings(
+    navigation, separate, stock_highway, stock_speed, expected):
+  serv, sm, values, update = navigation
+  values.update(AutoTurnControlHighwaySpeed=65, VehicleNaviAtcControl=1,
+                VehicleNaviAtcSeparateSettings=int(separate), VehicleNaviAtcMode=2,
+                VehicleNaviAtcTurnSpeed=15, VehicleNaviAtcHighwaySpeed=stock_speed)
+  state = sm["carState"]
+  state.vehicleNaviControlledAccessRoad = stock_highway
+  state.vehicleNaviTurnInfo = 2
+  state.vehicleNaviTurnDistance = 20
+  state.vehicleNaviTurnDisplayType = 0x43
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
+  update()
+  assert serv.atcSpeed == expected
+
+
+@pytest.mark.parametrize("turn_info,expected", [(4, 65), (6, 100), (9, 0)])
+def test_highway_speed_changes_forks_but_preserves_tollgates_and_straight_guidance(navigation, turn_info, expected):
+  serv, sm, values, _ = navigation
+  values["AutoTurnControlHighwaySpeed"] = 65
+  serv.update_params()
+  serv.nRoadLimitSpeed = 100
+  assert serv.update_auto_turn(100, sm, turn_info, 100, highway=True)[2] == expected
+
+
+@pytest.mark.parametrize("roadcate,age,expected", [(0, 0, 65), (1, 0, 65), (5, 0, 30),
+                                                   (None, 0, 30), (1, 11, 30)])
+def test_legacy_atc_requires_explicit_recent_road_category(navigation, monkeypatch, roadcate, age, expected):
+  serv, sm, values, update = navigation
+  values["AutoTurnControlHighwaySpeed"] = 65
+  now = 100.
+  monkeypatch.setattr(carrot_serv.time, "monotonic", lambda: now)
+  payload = {"nRoadLimitSpeed": 100}
+  if roadcate is not None:
+    payload["roadcate"] = roadcate
+  serv.update(payload)
+  serv.xTurnInfo, serv.xDistToTurn = 2, 100
+  now += age
+  update()
+  assert serv.atcSpeed == expected

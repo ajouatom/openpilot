@@ -175,6 +175,7 @@
                 "AutoTurnControl",
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
+                "AutoTurnControlHighwaySpeed",
                 "AutoTurnControlTurnEnd",
                 "AutoTurnMapChange"
               ]
@@ -453,6 +454,7 @@
             "VehicleNaviAtcSeparateSettings",
             "VehicleNaviAtcMode",
             "VehicleNaviAtcTurnSpeed",
+            "VehicleNaviAtcHighwaySpeed",
             "VehicleNaviAtcTurnEnd",
             "VehicleNaviAtcMapChange",
             "VehicleNaviAtcRightLaneChange"
@@ -1679,6 +1681,23 @@
     },
     {
       "group": "조향일반",
+      "name": "AutoTurnControlHighwaySpeed",
+      "title": "ATC 고속도로·자동차전용도로 속도",
+      "descr": "확인된 고속도로·자동차전용도로에서 ATC 회전·분기 목표속도에 적용합니다. 0은 기존 속도 설정을 따릅니다.",
+      "egroup": "LATSET",
+      "etitle": "ATC motorway/expressway speed",
+      "edescr": "Sets the ATC turn and fork target on confirmed motorways and expressways. Zero uses the existing speed behavior.",
+      "cgroup": "转向设置",
+      "ctitle": "ATC 高速公路及快速路速度",
+      "cdescr": "在确认的高速公路和快速路上设置 ATC 转弯与分岔目标速度。设为 0 时沿用原有速度逻辑。",
+      "min": 0,
+      "max": 120,
+      "default": 0,
+      "unit": 5,
+      "display_unit": "speedKph"
+    },
+    {
+      "group": "조향일반",
       "name": "AutoTurnControlTurnEnd",
       "title": "ATC: 시간거리(3)",
       "descr": "NOO완료 시간거리(속도*시간)",
@@ -1757,6 +1776,23 @@
       "min": 0,
       "max": 100,
       "default": 20,
+      "unit": 5,
+      "display_unit": "speedKph"
+    },
+    {
+      "group": "순정 내비 (vNAVI)",
+      "name": "VehicleNaviAtcHighwaySpeed",
+      "title": "vNAVI ATC 고속도로·자동차전용도로 속도",
+      "descr": "확인된 고속도로·자동차전용도로에서 ATC 회전·분기 목표속도에 적용합니다. 0은 기존 속도 설정을 따릅니다.",
+      "egroup": "Stock Navi (vNAVI)",
+      "etitle": "vNAVI ATC motorway/expressway speed",
+      "edescr": "Sets the ATC turn and fork target on confirmed motorways and expressways. Zero uses the existing speed behavior.",
+      "cgroup": "原车导航 (vNAVI)",
+      "ctitle": "vNAVI ATC 高速公路及快速路速度",
+      "cdescr": "在确认的高速公路和快速路上设置 ATC 转弯与分岔目标速度。设为 0 时沿用原有速度逻辑。",
+      "min": 0,
+      "max": 120,
+      "default": 0,
       "unit": 5,
       "display_unit": "speedKph"
     },
