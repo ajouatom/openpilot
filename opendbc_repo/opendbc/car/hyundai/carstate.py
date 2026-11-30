@@ -82,6 +82,15 @@ CANFD_NAVI_RAMP_MSG = "CANFD_NAVI_RAMP_098"
 CANFD_NAVI_STUB_MSG = "CANFD_NAVI_STUB_09A"
 CANFD_NAVI_TBT_MSG = "CANFD_NAVI_TBT_2A3"
 VEHICLE_NAVI_TBT_TIMEOUT_NS = 2_000_000_000  # 0x2A3 runs at ~5.1 Hz on EV4/ccNC Bus 0
+# Stock-navi 0x2A3 distances are rounded to the nearest display step (100 m above 300 m, 10 m below), so right
+# after the value steps down to X the true remaining distance is ~X + step/2. Measured on EV4 stock-navi routes
+# (00000356/357/35d, 834 step-downs vs. the accurate final 10 m countdown): >=1 km +24 m, 300-999 m +42 m at
+# <70 km/h / +34 m above, 10-299 m +4.5 m, <10 m ~0 m. CarPlay TMap (1 m steps, -3 m) needs no correction.
+VEHICLE_NAVI_TBT_STOCK_KM_BIAS_M = 25.0
+VEHICLE_NAVI_TBT_STOCK_100M_BIAS_M = 50.0
+VEHICLE_NAVI_TBT_STOCK_100M_LAG_S = 0.6
+VEHICLE_NAVI_TBT_STOCK_100M_MIN_BIAS_M = 30.0
+VEHICLE_NAVI_TBT_STOCK_10M_BIAS_M = 4.5
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
@@ -1721,7 +1730,20 @@ class CarState(CarStateBase):
       "step_m": step_m,
       "next_dist_m": next_dist_m,
       "display_type": display_type,
+      "carplay": is_carplay_tbt,
     }
+
+  @staticmethod
+  def _stock_vehicle_navi_tbt_bias(raw_dist, v_ego):
+    """Expected true-minus-displayed distance right after a stock-navi 0x2A3 value steps down."""
+    if raw_dist >= 1000.0:
+      return VEHICLE_NAVI_TBT_STOCK_KM_BIAS_M
+    if raw_dist >= 300.0:
+      return max(VEHICLE_NAVI_TBT_STOCK_100M_MIN_BIAS_M,
+                 VEHICLE_NAVI_TBT_STOCK_100M_BIAS_M - VEHICLE_NAVI_TBT_STOCK_100M_LAG_S * max(0.0, v_ego))
+    if raw_dist >= 10.0:
+      return VEHICLE_NAVI_TBT_STOCK_10M_BIAS_M
+    return 0.0
 
   def _update_vehicle_navi_tbt(self, cp, ret, link_class):
     navi_tbt = getattr(self, "navi_tbt_2a3", None)
@@ -1745,8 +1767,15 @@ class CarState(CarStateBase):
     raw_dist = decoded["dist_m"]
     key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)))
     if key != self.vehicleNaviTbtAnchorKey:
+      prev_key = self.vehicleNaviTbtAnchorKey
+      # Only a genuine step-down of the same maneuver marks a rounding boundary; a fresh or changed maneuver
+      # (or CarPlay's 1 m countdown) is anchored at the displayed value.
+      stepped_down = prev_key is not None and prev_key[:2] == key[:2] and prev_key[2] > key[2]
+      bias = 0.0
+      if stepped_down and not decoded["carplay"]:
+        bias = self._stock_vehicle_navi_tbt_bias(raw_dist, float(getattr(ret, "vEgo", 0.0)))
       self.vehicleNaviTbtAnchorKey = key
-      self.vehicleNaviTbtAnchorDist = raw_dist
+      self.vehicleNaviTbtAnchorDist = raw_dist + bias
       self.vehicleNaviTbtAnchorOdom = self.totalDistance
     traveled = max(0.0, self.totalDistance - self.vehicleNaviTbtAnchorOdom)
     floor_dist = max(0.0, raw_dist - decoded["step_m"])
