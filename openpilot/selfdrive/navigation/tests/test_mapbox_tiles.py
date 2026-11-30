@@ -28,3 +28,68 @@ def test_mapbox_network_error_never_exposes_key(monkeypatch):
   monkeypatch.setattr(requests, 'Session', lambda: NS(get=fail))
   with pytest.raises(OSError, match='^Mapbox tiles unavailable$'):
     MapboxTiles('secret').get(15, 0, 0)
+
+
+class _Resp:
+  def __init__(self, body):
+    self.body = body
+  def __enter__(self):
+    return self
+  def __exit__(self, *a):
+    return False
+  def raise_for_status(self):
+    pass
+  def iter_content(self, n):
+    yield self.body
+
+
+def _session(monkeypatch, calls, *, fail=False):
+  def get(url, **kwargs):
+    calls.append(url)
+    if fail:
+      raise requests.ConnectionError('url?access_token=secret')
+    return _Resp(b'tile:' + url.rsplit('/', 3)[-3].encode() + url.rsplit('/', 1)[-1].encode())
+  monkeypatch.setattr(requests, 'Session', lambda: NS(get=get, close=lambda: None))
+
+
+def test_disk_cache_serves_downloaded_tile_through_network_outage(monkeypatch, tmp_path):
+  calls = []
+  _session(monkeypatch, calls)
+  first = MapboxTiles('secret', cache_dir=tmp_path).get(14, 13970, 6344)
+  assert len(calls) == 1 and (tmp_path / '14' / '13970' / '6344.mvt').read_bytes() == first
+  # A fresh process with the network down still renders the road from disk, without a request.
+  _session(monkeypatch, calls, fail=True)
+  assert MapboxTiles('secret', cache_dir=tmp_path).get(14, 13970, 6344) == first
+  assert len(calls) == 1
+  # Uncached tiles still fail closed without exposing the token.
+  with pytest.raises(OSError, match='^Mapbox tiles unavailable$'):
+    MapboxTiles('secret', cache_dir=tmp_path).get(14, 1, 1)
+  assert not any('secret' in p.name for p in tmp_path.rglob('*'))
+
+
+def test_disk_cache_expires_and_prunes_oldest(tmp_path):
+  from openpilot.selfdrive.navigation import mapbox_tiles as mt
+  now = [1_000_000.0]
+  cache = mt.TileDiskCache(tmp_path, max_age=100, max_bytes=25, clock=lambda: now[0])
+  for i in range(3):
+    cache.put(15, i, 0, b'x' * 10)
+    os = __import__('os')
+    os.utime(cache.path(15, i, 0), (now[0] + i, now[0] + i))
+  assert cache.get(15, 0, 0) == b'x' * 10
+  cache.prune()   # 30 bytes > 25: the oldest download goes first
+  assert cache.get(15, 0, 0) is None and cache.get(15, 2, 0) == b'x' * 10
+  now[0] += 150   # every tile now older than max_age: never served, removed
+  assert cache.get(15, 2, 0) is None and not cache.path(15, 2, 0).exists()
+  cache.prune()
+  assert list(tmp_path.rglob('*.mvt')) == []
+
+
+def test_default_cache_only_on_device(monkeypatch, tmp_path):
+  from openpilot.selfdrive.navigation import mapbox_tiles as mt
+  monkeypatch.delenv(mt.CACHE_DIR_ENV, raising=False)
+  monkeypatch.setattr(mt.Path, 'is_file', lambda self: False)
+  assert mt.default_cache_dir() is None
+  monkeypatch.setenv(mt.CACHE_DIR_ENV, str(tmp_path))
+  assert mt.default_cache_dir() == tmp_path
+  monkeypatch.setenv(mt.CACHE_DIR_ENV, '')
+  assert mt.default_cache_dir() is None
