@@ -648,6 +648,7 @@ def test_vehicle_navigation_profile_does_not_force_speed_with_cruise_off(hud_mod
   assert not override.force_persist
 
 
+@pytest.mark.parametrize("desired_source", ["hda", "hda_curve", "hda_ramp", "vturn"])
 @pytest.mark.parametrize(
   ("curve_speed_kph", "is_ramp", "is_metric", "jtype", "jside", "jdist", "expected_label", "expected_text", "expected_badge"),
   (
@@ -659,7 +660,7 @@ def test_vehicle_navigation_profile_does_not_force_speed_with_cruise_off(hud_mod
 )
 def test_conditional_curve_ramp_and_junction_hud_draws(
   hud_module, monkeypatch, curve_speed_kph, is_ramp, is_metric, jtype, jside, jdist,
-  expected_label, expected_text, expected_badge,
+  expected_label, expected_text, expected_badge, desired_source,
 ):
   module, fake_ui_state = hud_module
   renderer = object.__new__(module.HudRenderer)
@@ -680,7 +681,7 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
     "carState": SimpleNamespace(),
     "carrotMan": SimpleNamespace(
       desiredSpeed=70.0,
-      desiredSource="hda_ramp" if is_ramp else "hda_curve",
+      desiredSource=desired_source,
       vehicleNaviCurveCurrentSpeed=curve_speed_kph,
       vehicleNaviCurveIsRamp=is_ramp,
       vehicleNaviJunctionType=jtype,
@@ -695,7 +696,7 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
   renderer._draw_carrot_speed_panel(140, 600)
 
   preview_draws = [args for args in draws if args[1] == 485]
-  if expected_text is None:
+  if expected_text is None or desired_source != "hda":
     assert preview_draws == []
   else:
     speed_draw = next(args for args in preview_draws if args[0] == expected_text)

@@ -780,7 +780,7 @@ class HudRenderer(Widget):
       curve_is_ramp = False
       junction_badge = ""
 
-    if 0.0 < curve_speed < 250.0:
+    if 0.0 < curve_speed < 250.0 and not (ov.active and ov.label in ("curve", "ramp", "vturn")):
       disp_curve = curve_speed if ui_state.is_metric else curve_speed * KM_TO_MILE
       curve_label = "ramp" if curve_is_ramp else "curve"
       draw_text_ui_style(

@@ -875,7 +875,7 @@ class HudRenderer(Widget):
         junction_badge = ""
 
       navi_lavender = rl.Color(199, 125, 255, 230)
-      if 0.0 < curve_speed < 250.0:
+      if 0.0 < curve_speed < 250.0 and not (ov.active and ov.label in ("curve", "ramp", "vturn")):
         disp_curve = curve_speed if ui_state.is_metric else curve_speed * KM_TO_MILE
         curve_text = str(int(round(disp_curve)))
         curve_label = "ramp" if curve_is_ramp else "curve"
