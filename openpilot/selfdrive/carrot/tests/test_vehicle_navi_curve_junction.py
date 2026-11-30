@@ -1085,7 +1085,7 @@ def test_carplay_tmap_0x2a3_0x41_straight_and_0x93_0x95_ramps(monkeypatch):
 
   assert sent["carrotMan"].carrotMan.xTurnInfo == -1
   assert sent["carrotMan"].carrotMan.atcType == "none"
-  assert serv.vehicle_navi_straight_active
+  assert serv.vehicle_navi_guidance is not None
   nic = sent["navInstructionCarrot"]
   assert nic.valid
   assert nic.navInstructionCarrot.maneuverType == "continue"
@@ -1150,7 +1150,7 @@ def test_stock_navi_0x2a3_0xb7_straight_enables_noo_without_atc(monkeypatch):
   nic = sent["navInstructionCarrot"]
   assert cm_msg.xTurnInfo == -1
   assert cm_msg.atcType == "none"
-  assert serv.vehicle_navi_straight_active
+  assert serv.vehicle_navi_guidance is not None
   assert nic.valid
   assert nic.navInstructionCarrot.maneuverType == "continue"
   assert nic.navInstructionCarrot.maneuverModifier == "straight"

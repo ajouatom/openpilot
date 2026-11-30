@@ -1752,6 +1752,10 @@ class CarState(CarStateBase):
       turn_info = 1
     elif display_type == 0x47:  # slight left / left branch
       turn_info = 3 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 1
+    elif is_carplay_tbt and display_type in (0x44, 0x45, 0x66):
+      # TMap roundabout guidance: right bypass, left exit, or traverse. Publish
+      # the maneuver for navigation without arming ordinary turn/fork control.
+      turn_info = 10
     elif display_type == 0x43:  # city turn right
       turn_info = 2
     elif display_type == 0x41:  # CarPlay TMap straight continuation vs stock-navi highway fork left

@@ -383,7 +383,9 @@ class _LocalRoadGraph:
     return pts
 
   def trace_straight(self, start_edge: _Edge, start_pt: np.ndarray, initial_remaining: float,
-                     target_dist: float) -> list[np.ndarray]:
+                     target_dist: float, *, clip_end: bool = False) -> list[np.ndarray]:
+    if clip_end and target_dist < initial_remaining:
+      return [start_pt, start_pt + (start_edge.p1 - start_pt) * (target_dist / initial_remaining)]
     pts: list[np.ndarray] = [start_pt, start_edge.p1]
     traveled = initial_remaining
     cur = start_edge
@@ -391,6 +393,9 @@ class _LocalRoadGraph:
     while traveled < target_dist:
       nxt = self._straightest_next(cur, visited=visited)
       if nxt is None:
+        break
+      if clip_end and traveled + nxt.length > target_dist:
+        pts.append(nxt.p0 + (nxt.p1 - nxt.p0) * ((target_dist - traveled) / nxt.length))
         break
       visited.add(nxt.idx)
       pts.append(nxt.p1)
@@ -540,7 +545,10 @@ class VehicleNaviRouteSynthesizer:
       self.reset()
       return None
     mtype, mmod, mdist = maneuver
-    if mdist < -40.0:
+    # The roundabout direction alone cannot select a tile-graph exit. Limit the
+    # route to the approach, allowing for error in the reported junction distance.
+    trace_distance = min(STRAIGHT_TRACE_M, mdist - JUNCTION_EARLY_WINDOW_M) if mtype == 'roundabout' else STRAIGHT_TRACE_M
+    if mdist < -40.0 or trace_distance <= 0.0:
       self.reset()
       return None
 
@@ -583,7 +591,7 @@ class VehicleNaviRouteSynthesizer:
       else:
         fwd_pts = graph.trace_straight(edge, ego_proj, initial_remaining, max(60.0, mdist - 15.0))
     else:
-      fwd_pts = graph.trace_straight(edge, ego_proj, initial_remaining, STRAIGHT_TRACE_M)
+      fwd_pts = graph.trace_straight(edge, ego_proj, initial_remaining, trace_distance, clip_end=mtype == 'roundabout')
 
     route_enu = _dedup_polyline(back_pts + fwd_pts)
     if len(route_enu) < 2:

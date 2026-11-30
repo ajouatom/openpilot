@@ -301,7 +301,8 @@ def test_navd_ignores_vehicle_navi_bump_and_curve_active_carrot():
   assert engine._external_nav_active()
 
 
-def test_carplay_tmap_straight_guidance_enables_mapsd_noo_without_atc():
+@pytest.mark.parametrize('turn_info', [9, 10])
+def test_carplay_tmap_guidance_enables_mapsd_noo_without_atc(turn_info):
   class RealLikeSubMaster:
     """Mimics cereal.messaging.SubMaster: defines __getitem__ without __contains__."""
     def __init__(self, data):
@@ -315,7 +316,7 @@ def test_carplay_tmap_straight_guidance_enables_mapsd_noo_without_atc():
   sm = RealLikeSubMaster({
     'carrotMan': NS(vehicleNaviAvailable=True, xTurnInfo=-1, remote='', nGoPosDist=0, nGoPosTime=0, activeCarrot=0),
     'carrotNavi': NS(connected=False),
-    'carState': NS(vehicleNaviTurnInfo=9),
+    'carState': NS(vehicleNaviTurnInfo=turn_info),
   })
   assert stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
   sm['carState'].vehicleNaviTurnInfo = -1
@@ -324,3 +325,13 @@ def test_carplay_tmap_straight_guidance_enables_mapsd_noo_without_atc():
   engine = navd.RouteEngine.__new__(navd.RouteEngine)
   engine.sm = sm
   assert not engine._external_nav_active()
+
+
+def test_stock_navi_roundabout_renders_approach_without_inventing_exit():
+  renderer = MapRenderer(_FakeMapboxArchive(_cross_roads()))
+  synth = VehicleNaviRouteSynthesizer()
+  assert synth.synthesize(_gps(), _inst('roundabout', 'left', 450.0), renderer, now=10.0) is not None
+  route, _ = synth.synthesize(_gps(), _inst('roundabout', 'left', 80.0), renderer, now=10.1)
+  assert route[:, 1].max() == pytest.approx(_enu_point_to_lonlat(0, 30)[1], abs=0.00002)
+  assert synth.synthesize(_gps(), _inst('roundabout', 'left', 40.0), renderer, now=10.2) is None
+  assert synth.synthesize(_gps(), _inst('continue', 'straight', 80.0), renderer, now=10.3) is not None

@@ -58,6 +58,28 @@ def navigation(monkeypatch):
   return serv, sm, values, update
 
 
+@pytest.mark.parametrize('code, modifier', [(0x44, 'right'), (0x45, 'left'), (0x66, '')])
+def test_carplay_roundabout_guidance_does_not_enable_atc(navigation, code, modifier):
+  serv, sm, values, update = navigation
+  values['VehicleNaviAtcControl'] = 1
+  sm.alive['navInstruction'] = sm.valid['navInstruction'] = False
+  sm['carState'].vehicleNaviTurnInfo = 10
+  sm['carState'].vehicleNaviTurnDisplayType = code
+  sm['carState'].vehicleNaviTurnDistance = 12
+
+  result, inst = update()
+  assert result.xTurnInfo == -1 and result.atcType == 'none' and not result.vehicleNaviAtcActive
+  assert inst.valid
+  assert inst.navInstructionCarrot.maneuverType == 'roundabout'
+  assert inst.navInstructionCarrot.maneuverModifier == modifier
+  assert inst.navInstructionCarrot.maneuverDistance == 12
+  assert inst.navInstructionCarrot.maneuverPrimaryText
+
+  sm['carState'].vehicleNaviTurnInfo = -1
+  assert not update()[1].valid
+  assert serv.vehicle_navi_guidance is None
+
+
 @pytest.mark.parametrize('metric', [True, False])
 def test_waze_limit_and_camera_coexist_with_mapbox_turn(navigation, metric):
   serv, sm, values, update = navigation

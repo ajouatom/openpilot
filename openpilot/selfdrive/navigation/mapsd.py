@@ -24,11 +24,11 @@ def stock_navi_map_active(sm, route_id: int, tracker, fresh_tbt: bool, enabled: 
   if not sm.valid.get('carrotMan', False):
     return False
   cm = sm['carrotMan']
-  straight_guidance = (
+  guidance_only = (
     sm.valid.get('carState', False) and
-    getattr(sm['carState'], 'vehicleNaviTurnInfo', -1) == 9
+    getattr(sm['carState'], 'vehicleNaviTurnInfo', -1) in (9, 10)
   )
-  if not (cm.vehicleNaviAvailable and (cm.xTurnInfo > 0 or straight_guidance)):
+  if not (cm.vehicleNaviAvailable and (cm.xTurnInfo > 0 or guidance_only)):
     return False
   if cm.remote or cm.nGoPosDist > 0 or cm.nGoPosTime > 0:
     return False

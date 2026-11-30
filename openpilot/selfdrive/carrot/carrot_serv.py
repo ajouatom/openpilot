@@ -23,6 +23,12 @@ from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.signal_road_policy import ROAD_TIMEOUT, navi_motorway
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
+CARPLAY_ROUNDABOUT_GUIDANCE = {
+  0x44: ("right", {"ko": "회전교차로 우측 연결로", "en": "Roundabout right bypass", "zh": "环岛右侧连接道"}),
+  0x45: ("left", {"ko": "회전교차로 좌측 방향 출구", "en": "Roundabout exit to the left", "zh": "环岛左侧出口"}),
+  0x66: ("", {"ko": "회전교차로 통과", "en": "Continue through roundabout", "zh": "通过环岛"}),
+}
+
 nav_type_mapping = {
   12: ("turn", "left", 1),
   16: ("turn", "sharp left", 1),
@@ -174,6 +180,7 @@ class CarrotServ:
     self.xDistToTurnNext = 0
     self.vehicleNaviAtcControl = False
     self.vehicle_navi_tbt_active = False
+    self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
     self.vehicle_navi_tbt_hold = None
 
@@ -1408,12 +1415,11 @@ class CarrotServ:
     }.get(int(turn_info), ("invalid", ""))
 
   def _apply_vehicle_navi_tbt(self, CS, delta_dist=0.0):
+    self.vehicle_navi_guidance = None
     if (not getattr(self, "vehicleNaviAtcControl", False) or self.external_navigation_active
         or self.xTurnInfo >= 0 or getattr(self, "nGoPosDist", 0) > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
       self.vehicle_navi_tbt_display_type = 0
-      self.vehicle_navi_straight_active = False
-      self.vehicle_navi_straight_dist = 0.0
       if getattr(self, "vehicle_navi_tbt_active", False):
         if not self.external_navigation_active and self.xTurnInfo < 0:
           self.szTBTMainText = ""
@@ -1442,7 +1448,6 @@ class CarrotServ:
           self.vehicle_navi_tbt_display_type = hold["display_type"]
           self.szTBTMainText = self._vehicle_navi_tbt_label(hold["display_type"], hold["turn_info"])
           self.vehicle_navi_tbt_active = True
-          self.vehicle_navi_straight_active = False
           return
       self.vehicle_navi_tbt_hold = None
 
@@ -1452,8 +1457,6 @@ class CarrotServ:
       self.vehicle_navi_tbt_display_type = display_type
       self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
       self.vehicle_navi_tbt_active = True
-      self.vehicle_navi_straight_active = False
-      self.vehicle_navi_straight_dist = 0.0
       if turn_info in (1, 2) and turn_dist <= 35.0:
         self.vehicle_navi_tbt_hold = {
           "turn_info": turn_info,
@@ -1461,22 +1464,16 @@ class CarrotServ:
           "dist_m": turn_dist,
           "expires": now + 8.0,
         }
-    elif turn_info == 9 and turn_dist >= 0.0:
-      # Straight continuation (e.g., CarPlay TMap 0x41): keep ATC steering/decel off,
-      # but expose straight guidance so Mapbox NOO continues drawing the current road route.
-      if getattr(self, "vehicle_navi_tbt_active", False):
-        self.szTBTMainText = ""
-        self.vehicle_navi_tbt_active = False
-      self.vehicle_navi_tbt_display_type = display_type
-      self.vehicle_navi_straight_active = True
-      self.vehicle_navi_straight_dist = turn_dist
     else:
-      self.vehicle_navi_straight_active = False
-      self.vehicle_navi_straight_dist = 0.0
       if getattr(self, "vehicle_navi_tbt_active", False):
         self.szTBTMainText = ""
-        self.vehicle_navi_tbt_display_type = 0
         self.vehicle_navi_tbt_active = False
+      self.vehicle_navi_tbt_display_type = 0
+      if turn_info == 9 and turn_dist >= 0.0:
+        self.vehicle_navi_guidance = ("continue", "straight", turn_dist, "")
+      elif turn_info == 10 and turn_dist >= 0.0 and display_type in CARPLAY_ROUNDABOUT_GUIDANCE:
+        modifier, labels = CARPLAY_ROUNDABOUT_GUIDANCE[display_type]
+        self.vehicle_navi_guidance = ("roundabout", modifier, turn_dist, labels.get(self.lang, labels["en"]))
 
   def update_nav_instruction(self, sm):
     if self._external_route_connected():
@@ -1884,18 +1881,19 @@ class CarrotServ:
           'type': navType,
           'modifier': navModifier,
         }]
-    elif getattr(self, "vehicle_navi_straight_active", False):
+    elif self.vehicle_navi_guidance is not None:
       inst.valid = True
       instruction = inst.navInstructionCarrot
       instruction.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
-      straight_dist = float(max(0.0, getattr(self, "vehicle_navi_straight_dist", 0.0)))
-      instruction.maneuverDistance = straight_dist
-      instruction.maneuverType = "continue"
-      instruction.maneuverModifier = "straight"
+      nav_type, modifier, distance, label = self.vehicle_navi_guidance
+      instruction.maneuverDistance = distance
+      instruction.maneuverType = nav_type
+      instruction.maneuverModifier = modifier
+      instruction.maneuverPrimaryText = label
       instruction.allManeuvers = [{
-        'distance': straight_dist,
-        'type': 'continue',
-        'modifier': 'straight',
+        'distance': distance,
+        'type': nav_type,
+        'modifier': modifier,
       }]
     elif not self._external_route_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
       inst.valid = True
