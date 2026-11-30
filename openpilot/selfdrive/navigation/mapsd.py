@@ -35,6 +35,24 @@ def stock_navi_map_active(sm, route_id: int, tracker, fresh_tbt: bool, enabled: 
   return cm.activeCarrot not in (1, 2, 3)
 
 
+MAP_RETRY_MIN_SECONDS = 2.
+MAP_RETRY_MAX_SECONDS = 30.
+MAP_RESET_AFTER_FAILURES = 5
+
+
+def map_retry_policy(exc: BaseException, failures: int) -> tuple[float, bool]:
+  """(retry delay, discard renderer) after the failures-th consecutive map failure.
+
+  A tile download failure (OSError) on a patchy hotspot used to discard the renderer, and with it every decoded
+  tile, and publish a black map for 30 s. On 0000039c (2026-11-30) every stock-route render failed this way, so the
+  nav model drove 25 minutes on an empty map. Keep the cache across network errors and retry quickly; rebuild
+  only for non-network errors or a persistent outage.
+  """
+  delay = min(MAP_RETRY_MAX_SECONDS, MAP_RETRY_MIN_SECONDS * 2 ** max(0, failures - 1))
+  reset = not isinstance(exc, OSError) or failures >= MAP_RESET_AFTER_FAILURES
+  return delay, reset
+
+
 def render_interval(cpu_seconds):
   # At most 10 Hz / approximately 10% of one CPU. A >40 ms render can cause
   # the model's unchanged 500 ms freshness gate to reject the map.
@@ -74,6 +92,7 @@ def main():
   route, tracker, archive, renderer = np.empty((0, 2)), None, None, None
   synthesizer = VehicleNaviRouteSynthesizer()
   retry_at = next_render = next_preview = 0.
+  map_failures = 0
   was_ready = False
   route_id = 0
   image = np.zeros((SIZE, SIZE), np.uint8)
@@ -143,13 +162,18 @@ def main():
                       else 'route_position' if pose is None else 'tiles')
             if valid:
               image = result.image
-        except (OSError, ValueError, RuntimeError):
-          cloudlog.warning('mapsd: map unavailable; retry in 30 seconds')
-          if archive is not None:
-            archive.close()
-          archive = renderer = None
-          synthesizer.reset()
-          retry_at = time.monotonic() + 30.
+              map_failures = 0
+        except (OSError, ValueError, RuntimeError) as exc:
+          map_failures += 1
+          delay, reset = map_retry_policy(exc, map_failures)
+          cloudlog.warning(f'mapsd: map unavailable ({type(exc).__name__}: {exc}); '
+                           f'retry in {delay:.0f} seconds, failures={map_failures}, reset={reset}')
+          if reset:
+            if archive is not None:
+              archive.close()
+            archive = renderer = None
+            synthesizer.reset()
+          retry_at = time.monotonic() + delay
         finished = time.monotonic()
         if finished - started >= .5:
           image.fill(0)
