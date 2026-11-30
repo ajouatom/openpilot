@@ -5,7 +5,7 @@ use crate::{
         observer::{ModelIndicator, ObserverInput},
     },
     lever::{
-        lever_maneuver, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
+        lever_maneuver, DriverPress, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
         LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     side::SideState,
@@ -65,6 +65,14 @@ pub struct DesireHelper {
     queued_wait: f64,
     #[serde(skip)]
     lever_wait: LeverRequestWait,
+    #[serde(skip)]
+    driver_press: DriverPress,
+    /// The lamp mask in force comes from a source that does not move the lever.
+    #[serde(skip)]
+    own_lamp_solo: bool,
+    /// This frame's driver lamp is visible only through `driver_press`.
+    #[serde(skip)]
+    press_unmasked: bool,
     #[serde(skip)]
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
@@ -180,6 +188,9 @@ impl Default for DesireHelper {
             finishing_timer: 0.0,
             queued_wait: 0.0,
             lever_wait: LeverRequestWait::default(),
+            driver_press: DriverPress::default(),
+            own_lamp_solo: false,
+            press_unmasked: false,
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
             blinker_hold_direction: 0,
@@ -543,6 +554,7 @@ impl DesireHelper {
                     && matches!(direction, 1..=3)
                 {
                     self.boundary_indicator.own(now, direction as u8);
+                    self.own_lamp_solo = indicator.journal_solo;
                     self.indicator_journal_time = stamp;
                 }
             }
@@ -631,6 +643,29 @@ impl DesireHelper {
     }
     /// Side of a lever press since the last update. The lamp cannot show a press while
     /// already flashing; the counters can, and never miss a press between updates.
+    /// A lever press that can only be the driver's: no comma lamp is being
+    /// masked, or the masked one was lit without moving the lever. Read before
+    /// `stalk_press`, which consumes the count. Kick and Tesla cars have their
+    /// own verified lever.
+    fn driver_lever_press(&self, car: &crate::types::Car) -> u8 {
+        let trusted = !self.tesla.enabled
+            && !self.kick_supported
+            && car.can_valid
+            && self.assistant.signal_id().is_empty()
+            && (self.boundary_indicator.blocked == 0 || self.own_lamp_solo);
+        let Some(last) = self.stalk_counts.filter(|_| trusted) else {
+            return 0;
+        };
+        match (
+            car.stalk_counts[0] != last[0],
+            car.stalk_counts[1] != last[1],
+        ) {
+            (true, false) => 1,
+            (false, true) => 2,
+            _ => 0,
+        }
+    }
+
     fn stalk_press(&mut self, car: &crate::types::Car, valid: bool) -> u8 {
         let counts = car.stalk_counts;
         let Some(last) = self.stalk_counts.replace(counts) else {
@@ -724,7 +759,9 @@ impl DesireHelper {
         }
         if driver != 0 && blinker != 0 && driver != blinker {
             blinker = 0;
-            self.atc_active = 2;
+            if !self.press_unmasked {
+                self.atc_active = 2;
+            }
         }
         let mut enabled = matches!(blinker, 1 | 2);
         if tesla && app != 0 && !matches!(self.lane_change_state, State::Off | State::PreLaneChange)
@@ -826,7 +863,21 @@ impl DesireHelper {
             self.turn_disable_count = self.turn_disable_count.saturating_sub(1);
         }
         let raw_lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
-        let lamp = self.boundary_indicator.filter_lamp(raw_lamps);
+        let physical_press = self.driver_lever_press(car);
+        let press_side =
+            self.driver_press
+                .update(physical_press, car.blinker_lever, self.lane_change_state);
+        // The driver's own press is not hidden by the comma keeping its lamp
+        // lit. Only for a lane change at lane-change speed: a masked lamp never
+        // asks for a turn (below) and never cancels ATC for good (atc_blinker).
+        let filtered = self.boundary_indicator.filter_lamp(raw_lamps);
+        self.press_unmasked =
+            filtered == 0 && press_side != 0 && raw_lamps == press_side && !below_speed;
+        let lamp = if self.press_unmasked {
+            press_side
+        } else {
+            filtered
+        };
         // carrot 6393f9518: on a Kick car the verified lever, not the masked
         // lamp, says what the driver asked for while the lamp is owned.
         let driver_input_valid = !self.kick_supported || (input.indicator.valid && car.can_valid);
@@ -847,7 +898,9 @@ impl DesireHelper {
         let mut driver_enabled = matches!(driver, 1 | 2) && self.config.need_torque >= 0;
         let previous_state = self.lane_change_state;
         let physical_stalk_press = self.stalk_press(car, driver_input_valid);
-        let stalk_press = if self.kick_supported && car.turn_signal_driver_valid {
+        let stalk_press = if (self.kick_supported && car.turn_signal_driver_valid)
+            || (physical_press != 0 && physical_press == physical_stalk_press)
+        {
             physical_stalk_press
         } else {
             self.boundary_indicator.filter_lamp(physical_stalk_press)
@@ -902,6 +955,7 @@ impl DesireHelper {
             {
                 // Unexplained opposite/hazard feedback must not re-enter as a driver request.
                 self.boundary_indicator.own(now, raw_lamps);
+                self.own_lamp_solo = false;
                 driver = 0;
                 driver_changed = false;
                 driver_enabled = false;
@@ -1124,6 +1178,9 @@ impl DesireHelper {
                 Some(LeverChoice::LaneChange) => new_type = Maneuver::LaneChange,
                 None => {}
             }
+            if self.press_unmasked && new_type == Maneuver::Turn && atc != blinker {
+                new_type = Maneuver::LaneChange;
+            }
             lever_decided_turn = lever_type == Some(LeverChoice::Turn);
             if self.maneuver_type == Maneuver::LaneChange
                 && new_type == Maneuver::Turn
@@ -1253,6 +1310,7 @@ impl DesireHelper {
                                     // Reserve our lamp before publishing its intent: a
                                     // delayed blink must never become driver input.
                                     self.boundary_indicator.own(now, blinker);
+                                    self.own_lamp_solo = false;
                                     let d = assistant_direction.clone().unwrap_or_default();
                                     can_start = self.assistant.request_signal(now, &d, car);
                                 } else if !self.assistant.signal_id().is_empty() {
@@ -1531,6 +1589,13 @@ impl DesireHelper {
 /// blind spot and side clear. The car's own blind-spot signal counts even when
 /// Metres from the turn point below which the turn phase no longer looks for a pocket.
 const POCKET_TURN_MIN_DIST: f64 = 30.0;
+/// In the turn phase with no lane beside the car the turn desire starts below
+/// this speed and this close to the turn point. A lane or a bus bay beside the
+/// car leaves more than CURB_LANE_EDGE_M to the edge (00000cf5 segment 70: 1.4 m
+/// and more in lane 4 of 5; the curb lanes of segments 74, 114, 186: 0.5-1.1 m).
+const CURB_TURN_MAX_KPH: f64 = 40.0;
+const CURB_TURN_MAX_DIST: f64 = 20.0;
+const CURB_LANE_EDGE_M: f64 = 1.2;
 /// An ATC request whose lane change ended unfinished waits again after this long.
 const ATC_RETRY_S: f64 = 3.0;
 /// After this many driver cancels the ATC request is left to the driver.
@@ -1573,7 +1638,18 @@ fn classify(
         // only mean a turn - waited 1.5-3 s for the edge to recede while the
         // model kept following the lane (route 00000cb1: 7 of 9 turns, the
         // driver steering each). Below MIN_SPEED the edge no longer gates it.
-        if side.dist_to_edge_far > 4.0 || speed < crate::types::MIN_SPEED * 3.6 {
+        // Navigation's turn phase with no lane beside the car (already in the
+        // curb lane): there is no lane change to wait for, so the near edge does
+        // not hold the turn back either (00000cf5 segment 114: 0.7 m from the
+        // curb, waiting for a right lane change until 4 m past the turn point).
+        let curb_lane_turn = matches!(atc, "turn left" | "turn right")
+            && !side.lane_available
+            && !side.edge_available
+            && side.dist_to_edge < CURB_LANE_EDGE_M
+            && side.bsd_hold_counter == 0
+            && input.navigation.x_dist_to_turn < CURB_TURN_MAX_DIST
+            && speed < CURB_TURN_MAX_KPH;
+        if side.dist_to_edge_far > 4.0 || speed < crate::types::MIN_SPEED * 3.6 || curb_lane_turn {
             Maneuver::Turn
         } else {
             old
@@ -1631,6 +1707,26 @@ mod classify_tests {
             let got = classify(&input, &side, true, "", Maneuver::None);
             assert_eq!(got, expected, "{kph}");
         }
+        // already in the curb lane in navigation's turn phase: turns below 40
+        // km/h near the turn point, unless a lane, a bay or a car is beside it
+        for (kph, distance, lane, edge, bsd, expected) in [
+            (35., 15., false, 0.7, 0, Maneuver::Turn),
+            (45., 15., false, 0.7, 0, Maneuver::LaneChange),
+            (35., 30., false, 0.7, 0, Maneuver::LaneChange),
+            (35., 15., true, 0.7, 0, Maneuver::LaneChange),
+            (35., 15., false, 1.6, 0, Maneuver::LaneChange),
+            (35., 15., false, 0.7, 20, Maneuver::LaneChange),
+        ] {
+            input.car.v_ego = kph / 3.6;
+            input.navigation.x_dist_to_turn = distance;
+            side.lane_available = lane;
+            side.dist_to_edge = edge;
+            side.bsd_hold_counter = bsd;
+            let got = classify(&input, &side, false, "turn right", Maneuver::LaneChange);
+            assert_eq!(got, expected, "{kph} {distance} lane {lane} {edge} {bsd}");
+        }
+        side.lane_available = false;
+        side.bsd_hold_counter = 0;
         side.dist_to_edge_far = 5.;
         input.car.v_ego = 35. / 3.6;
         assert_eq!(
@@ -1752,6 +1848,123 @@ mod pocket_tests {
             started |= helper.lane_change_state == State::Starting && helper.desire == 3;
         }
         assert!(started, "laneChangeLeft without a steering nudge");
+    }
+
+    /// Route 00000cf5, 120 s: a one-touch to the right beside a car. The card's
+    /// SPAS took over the lamp as the lever came back and journalled it; the
+    /// request was dropped 0.2 s after the press and the driver steered across.
+    fn tapped(solo: bool, frames: usize, alongside: usize) -> (DesireHelper, Option<usize>) {
+        let mut helper = DesireHelper::new(true, None);
+        run(&mut helper, &middle_lane(60., ""), 10);
+        let mut started = None;
+        for i in 0..frames {
+            let mut input = middle_lane(60., "");
+            input.indicator.now = 100. + i as f64 * 0.05;
+            input.indicator.valid = true;
+            input.indicator.journal_solo = solo;
+            // pressed for 0.15 s; the comma journals the lamp as it is released
+            input.car.stalk_counts = [0, 1];
+            input.car.blinker_lever = u8::from(i < 3);
+            input.car.right_blinker = i >= 1;
+            input.car.can_valid = true;
+            input.car.right_blindspot = i < alongside;
+            input.indicator.journal = (i >= 3).then_some((100.15, 2));
+            step(&mut helper, &input);
+            if helper.lane_change_state == State::Starting && started.is_none() {
+                started = Some(i);
+            }
+        }
+        (helper, started)
+    }
+
+    #[test]
+    fn the_drivers_press_survives_the_comma_keeping_its_lamp_lit() {
+        // the car alongside leaves after 1 s: the change starts
+        let (_, started) = tapped(true, 75, 20);
+        assert!(started.is_some_and(|i| i > 20), "{started:?}");
+        // it stays alongside: the request ends with the one-touch, 4 s on
+        let (helper, started) = tapped(true, 75, 999);
+        assert_eq!(started, None);
+        assert_eq!(helper.lane_change_state, State::PreLaneChange);
+        let (helper, started) = tapped(true, 100, 999);
+        assert_eq!(started, None);
+        assert_eq!(helper.lane_change_state, State::Off);
+        // and does not come back while the lamp is still the comma's
+        assert_eq!(tapped(true, 140, 110).1, None);
+    }
+
+    #[test]
+    fn one_press_is_one_lane_change() {
+        // the lamp stays lit by the comma after the change: no second one
+        let (helper, started) = tapped(true, 160, 0);
+        assert!(started.is_some());
+        assert_ne!(helper.lane_change_state, State::PreLaneChange);
+    }
+
+    #[test]
+    fn an_unmasked_press_never_turns_and_never_cancels_atc_for_good() {
+        let frame = |i: usize, kph: f64, atc: &str, side: u8| {
+            let mut input = middle_lane(kph, atc);
+            input.indicator.now = 100. + i as f64 * 0.05;
+            input.indicator.valid = true;
+            input.indicator.journal_solo = true;
+            input.indicator.journal = Some((99.9, 3));
+            input.car.can_valid = true;
+            input.car.stalk_counts = [u8::from(side == 1), u8::from(side == 2)];
+            input.car.left_blinker = side == 1;
+            input.car.right_blinker = side == 2;
+            input
+        };
+        // 29 km/h: hidden, no turn; 31 km/h braking: a lane change waits, no turn
+        for (kph, waits) in [(29., false), (31., true)] {
+            let mut helper = DesireHelper::new(true, None);
+            step(&mut helper, &frame(0, kph, "", 0));
+            for i in 1..20 {
+                let mut input = frame(i, kph, "", 2);
+                input.car.a_ego = -1.5;
+                input.model.desire_state[2] = 0.5;
+                input.model.road_edges[1] = vec![2.2; N];
+                input.model.lane_line_probs[3] = 0.;
+                step(&mut helper, &input);
+                assert!(!matches!(helper.desire, 1 | 2), "{kph} turned");
+            }
+            assert_eq!(
+                helper.lane_change_state == State::PreLaneChange,
+                waits,
+                "{kph}"
+            );
+        }
+        // a left tap just before "atc right": ATC yields, then asks again
+        let mut helper = DesireHelper::new(true, None);
+        step(&mut helper, &frame(0, 60., "", 0));
+        let mut left = frame(1, 60., "", 1);
+        left.car.left_blindspot = true;
+        step(&mut helper, &left);
+        let mut left = frame(2, 60., "atc right", 1);
+        left.car.left_blindspot = true;
+        step(&mut helper, &left);
+        assert_ne!(helper.atc_active, 2);
+    }
+
+    #[test]
+    fn a_press_seen_while_the_comma_may_move_the_lever_is_not_the_drivers() {
+        // the masked lamp was lit by tapping the lever on B-CAN: its echo
+        // raises the counter too
+        for (solo, expected) in [(false, 0), (true, 2)] {
+            let mut helper = DesireHelper::new(true, None);
+            let mut input = middle_lane(60., "");
+            input.indicator.now = 100.;
+            input.indicator.valid = true;
+            input.indicator.journal_solo = solo;
+            input.indicator.journal = Some((99.99, 2));
+            input.car.can_valid = true;
+            step(&mut helper, &input);
+            input.indicator.now = 100.1;
+            input.car.stalk_counts = [0, 1];
+            input.car.right_blinker = true;
+            step(&mut helper, &input);
+            assert_eq!(helper.driver_blinker_state, expected, "solo {solo}");
+        }
     }
 
     #[test]
@@ -2044,11 +2257,18 @@ mod pocket_tests {
     #[test]
     fn an_atc_change_cancelled_by_the_driver_waits_again_twice_at_most() {
         let mut helper = atc_ready();
+        // step() would reload the defaults (no change without BSD) at frame 100
+        let keep = || Config {
+            atc_without_bsd: true,
+            ..Config::default()
+        };
         let mut cancels = 0;
         for _ in 0..3 {
             let mut started = false;
             for _ in 0..200 {
-                step(&mut helper, &middle_lane(60., "atc right"));
+                helper
+                    .update(&middle_lane(60., "atc right"), keep, |_| None)
+                    .expect("valid model");
                 if helper.lane_change_state == State::Starting {
                     started = true;
                     break;
@@ -2068,7 +2288,11 @@ mod pocket_tests {
             cancels, 2,
             "retried once after 3 s, then left to the driver"
         );
-        run(&mut helper, &middle_lane(60., "atc right"), 300);
+        for _ in 0..300 {
+            helper
+                .update(&middle_lane(60., "atc right"), keep, |_| None)
+                .expect("valid model");
+        }
         assert_eq!(helper.lane_change_state, State::Off);
     }
 }

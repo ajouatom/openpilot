@@ -139,6 +139,40 @@ impl LeverRequestWait {
     }
 }
 
+/// The lamp session a physical lever press opened. The comma may light the same
+/// lamp to keep it on while the request waits (SPAS on a car with no stock SPAS)
+/// and then journals it as its own, which hid the driver's request: 22 of 45
+/// presses on route 00000cf5 started nothing. A press stays the driver's request
+/// for a one-touch's LEVER_REQUEST_WAIT_S after the lever is released, until the
+/// lane change it asked for starts.
+#[derive(Debug, Default)]
+pub struct DriverPress {
+    side: u8,
+    timer: f64,
+    starting: bool,
+}
+
+impl DriverPress {
+    /// `press`: the side of a trusted press this frame. `state`: last frame's.
+    /// Returns the side whose lamp is the driver's (0 = none).
+    pub fn update(&mut self, press: u8, lever: u8, state: State) -> u8 {
+        let starting = state == State::Starting;
+        if press != 0 {
+            self.side = press;
+            self.timer = 0.;
+        } else if starting && !self.starting {
+            self.side = 0;
+        } else if lever == 0 {
+            self.timer += DT;
+        }
+        self.starting = starting;
+        if self.timer >= LEVER_REQUEST_WAIT_S {
+            self.side = 0;
+        }
+        self.side
+    }
+}
+
 /// Seconds since the car centre crossed the line toward the change side (-1 before).
 #[derive(Debug)]
 pub struct LaneCrossing {

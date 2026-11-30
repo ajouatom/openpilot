@@ -263,6 +263,9 @@ pub struct Indicator {
     pub feedback: Option<serde_json::Value>,
     /// `boundary-indicator.json` `(time, mask)`, read every frame.
     pub journal: Option<(f64, i64)>,
+    /// The journalled lamp was lit without moving the lever (SPAS), so a lever
+    /// press seen while it is on is the driver's.
+    pub journal_solo: bool,
     /// Observer switches, read every 20 frames.
     pub config: Option<IndicatorConfig>,
     /// `valid` plus fresh radarState: voice-owned lamp masks expire on it.
