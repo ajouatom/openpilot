@@ -444,6 +444,7 @@ pub fn run(
                 Sources {
                     car: sources.car,
                     navigation: sources.navigation,
+                    lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
                     radar: sources.radar,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),

@@ -700,7 +700,11 @@ impl DesireHelper {
                 self.blinker_ignore = false;
             }
         } else if matches!(kind, "fork left" | "fork right" | "atc left" | "atc right") {
-            if self.atc_active != 2 {
+            // TMAP says this lane already keeps to the route (both lanes of an
+            // overpass go straight, a right turn allowed from lanes 3-4): stay.
+            if navigation.in_route_lane() {
+                self.atc_active = 0;
+            } else if self.atc_active != 2 {
                 blinker = if matches!(kind, "fork left" | "atc left") {
                     1
                 } else {
@@ -1001,14 +1005,16 @@ impl DesireHelper {
         // AtcLaneChangeNoBsd lets a car without BSD start them by itself anyway.
         self.bsd_seen[0] |= car.left_blindspot;
         self.bsd_seen[1] |= car.right_blindspot;
-        // Never by itself to the left: on an undivided road the lane beyond the
-        // left line may be the oncoming one, and without the line's colour the
-        // model's road edge counts it (00000cf5 segment 83: an "atc left" began
-        // from the lane beside the double yellow line). carrot left it to the
-        // driver's nudge for this reason (c97e48f1); a pocket opening there
-        // (pocket_request, auto_trigger) still starts by itself.
+        // To the left only by itself when TMAP's lane guidance puts the car in
+        // lane 2 or beyond: on an undivided road the lane beyond the left line
+        // may be the oncoming one, and without the line's colour the model's
+        // road edge counts it (00000cf5 segment 83: an "atc left" began from the
+        // lane beside the double yellow line, TMAP said lane 1 of 2). Without
+        // that, the driver's nudge starts it, as carrot did (c97e48f1); a pocket
+        // opening there (pocket_request, auto_trigger) still starts by itself.
         let atc_auto = atc_only
-            && blinker != 1
+            && (blinker != 1
+                || (input.navigation.lane_guides_turn() && input.navigation.current_lane > 1))
             && (self.config.atc_without_bsd
                 || match blinker {
                     1 => self.bsd_seen[0],
@@ -1807,6 +1813,68 @@ mod pocket_tests {
             started |= helper.lane_change_state == State::Starting;
         }
         assert!(started, "the driver's nudge starts it");
+    }
+
+    fn guided(mut input: Input, count: i64, current: i64, on_route: &[i64]) -> Input {
+        input.navigation.lane_count = count;
+        input.navigation.current_lane = current;
+        input.navigation.lanes_on_route = on_route.to_vec();
+        input.navigation.lane_distance = 150.;
+        input.navigation.x_dist_to_turn = 150.;
+        input
+    }
+
+    fn starts_by_itself(helper: &mut DesireHelper, make: impl Fn(&str) -> Input) -> bool {
+        let mut started = false;
+        for frame in 0..90 {
+            step(helper, &make(if frame < 10 { "" } else { "atc left" }));
+            started |= helper.lane_change_state == State::Starting;
+        }
+        started
+    }
+
+    #[test]
+    fn tmap_lane_two_or_more_lets_a_left_atc_change_start_by_itself() {
+        let mut helper = DesireHelper::new(false, None);
+        helper.config.atc_without_bsd = true;
+        assert!(starts_by_itself(&mut helper, |atc| guided(
+            middle_lane(60., atc),
+            3,
+            2,
+            &[1]
+        )));
+    }
+
+    #[test]
+    fn tmap_lane_one_keeps_a_left_atc_change_waiting_for_the_nudge() {
+        let mut helper = DesireHelper::new(false, None);
+        helper.config.atc_without_bsd = true;
+        assert!(!starts_by_itself(&mut helper, |atc| guided(
+            middle_lane(60., atc),
+            2,
+            1,
+            &[2]
+        )));
+    }
+
+    #[test]
+    fn already_in_a_route_lane_no_atc_lane_change_is_requested() {
+        let mut helper = DesireHelper::new(false, None);
+        helper.config.atc_without_bsd = true;
+        for frame in 0..90 {
+            let atc = if frame < 10 { "" } else { "atc left" };
+            step(&mut helper, &guided(middle_lane(60., atc), 3, 2, &[1, 2]));
+            assert_eq!(helper.lane_change_state, State::Off, "frame {frame}");
+        }
+        // guidance about another point (300 m away from the turn) is not used
+        let mut far = DesireHelper::new(false, None);
+        far.config.atc_without_bsd = true;
+        let started = starts_by_itself(&mut far, |atc| {
+            let mut input = guided(middle_lane(60., atc), 3, 2, &[1, 2]);
+            input.navigation.lane_distance = 450.;
+            input
+        });
+        assert!(!started, "unmatched guidance: left still needs the nudge");
     }
 
     #[test]

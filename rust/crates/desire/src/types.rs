@@ -199,6 +199,37 @@ pub struct Navigation {
     pub argument: String,
     pub x_turn_info: i32,
     pub x_dist_to_turn: f64,
+    /// TMAP lane guidance (carrotNavi.laneCurrent) while fresh and visible:
+    /// the lane count, the car's lane from the left (1-based), the lanes that
+    /// keep to the route (`available` non-zero) and the distance to the guided
+    /// point. Zero or empty when unknown. On the Seoul round trip TMAP's lane
+    /// was the right one where the camera's count (right road edge) was not.
+    pub lane_count: i64,
+    pub current_lane: i64,
+    pub lanes_on_route: Vec<i64>,
+    pub lane_distance: f64,
+}
+
+/// Metres between TMAP's guided point and the navigation turn for the lane
+/// guidance to count as being about that turn.
+pub const LANE_GUIDANCE_MATCH_M: f64 = 80.;
+
+impl Navigation {
+    pub fn lane_known(&self) -> bool {
+        self.lane_count >= 2 && (1..=self.lane_count).contains(&self.current_lane)
+    }
+
+    /// The lane guidance is about the turn ATC is working toward.
+    pub fn lane_guides_turn(&self) -> bool {
+        self.lane_known()
+            && !self.lanes_on_route.is_empty()
+            && (self.lane_distance - self.x_dist_to_turn).abs() <= LANE_GUIDANCE_MATCH_M
+    }
+
+    /// Already in a lane that keeps to the route: no ATC lane change needed.
+    pub fn in_route_lane(&self) -> bool {
+        self.lane_guides_turn() && self.lanes_on_route.contains(&self.current_lane)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

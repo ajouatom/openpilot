@@ -33,6 +33,7 @@ pub fn desire_input(
     car: car_state::Reader<'_>,
     model: model_data_v2::Reader<'_>,
     navigation: carrot_man::Reader<'_>,
+    lane: Option<&crate::bus::NavLane>,
     radar: radar_state::Reader<'_>,
     lateral_active: bool,
     indicator: Indicator,
@@ -120,6 +121,10 @@ pub fn desire_input(
             argument: navigation.get_carrot_arg()?.to_str()?.to_owned(),
             x_turn_info: navigation.get_x_turn_info(),
             x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
+            lane_count: lane.map_or(0, |l| l.count),
+            current_lane: lane.map_or(0, |l| l.current),
+            lanes_on_route: lane.map_or_else(Vec::new, |l| l.on_route.clone()),
+            lane_distance: lane.map_or(0., |l| l.distance),
         },
         leads: [lead(radar.get_lead_left()?), lead(radar.get_lead_right()?)],
         objects: [

@@ -22,6 +22,7 @@ pub const TOPICS: &[&str] = &[
     "carrotMan",
     "radarState",
     "livePose",
+    "carrotNavi",
 ];
 pub const OUTPUTS: &[&str] = &["modelV2", "drivingModelData", "cameraOdometry"];
 
@@ -112,4 +113,39 @@ impl<'a> Inputs<'a> {
         })?;
         Ok(())
     }
+}
+
+/// TMAP lane guidance (carrotNavi.laneCurrent) for the desire helper.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NavLane {
+    pub count: i64,
+    pub current: i64,
+    pub on_route: Vec<i64>,
+    pub distance: f64,
+}
+
+/// The lane guidance while carrotNavi is alive and valid and the guidance is
+/// present and visible; `None` without a navigation app.
+pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
+    let topic = state.topic("carrotNavi")?;
+    if !(topic.seen && topic.alive && topic.valid) {
+        return Ok(None);
+    }
+    let event::CarrotNavi(value) = topic.event()?.which()? else {
+        return Ok(None);
+    };
+    let lane = value?.get_lane_current()?;
+    if !lane.get_meta()?.get_present() || !lane.get_visible() {
+        return Ok(None);
+    }
+    let available = lane.get_available()?;
+    Ok(Some(NavLane {
+        count: lane.get_count().into(),
+        current: lane.get_current_lane().into(),
+        on_route: (0..available.len())
+            .filter(|&i| available.get(i) != 0)
+            .map(|i| i64::from(i) + 1)
+            .collect(),
+        distance: f64::from(lane.get_distance_m()),
+    }))
 }
