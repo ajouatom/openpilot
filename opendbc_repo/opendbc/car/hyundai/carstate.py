@@ -131,6 +131,7 @@ VEHICLE_NAVI_CURVE_SEGMENT_TIMEOUT_NS = 600_000_000_000  # 0x099/0x4B9 ADASIS SE
 VEHICLE_NAVI_RAMP_FRWINFO_VALUES = (1, 2, 3, 4)  # Fork warning within ~500 m
 VEHICLE_NAVI_RAMP_HOLD_NS = 6_000_000_000  # Keep armed ramp preview across blinker-off -> ramp-entry handoff
 VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE = 200.0  # Allow TBT rounding and taper/turn-point offsets
+VEHICLE_NAVI_RAMP_TBT_HOLD_POSITION_TOLERANCE = 60.0
 VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE = 500.0  # Arm ramp curves automatically when 0x2A3 TBT exit matches within 500 m
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
 VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE = 0x49
@@ -334,6 +335,7 @@ class CarState(CarStateBase):
     self.vehicleNaviJunctions = []
     self.vehicleNaviRampHoldSide = 0
     self.vehicleNaviRampHoldUntilNanos = 0
+    self.vehicleNaviRampHoldTbtPosition = None
     self.vehicleNaviCurveRouteActive = False
     self.vehicleNaviCurveRouteState = 3
     self.vehicleNaviCurvePathIndex = None
@@ -1234,6 +1236,7 @@ class CarState(CarStateBase):
     self.vehicleNaviJunctions = []
     self.vehicleNaviRampHoldSide = 0
     self.vehicleNaviRampHoldUntilNanos = 0
+    self.vehicleNaviRampHoldTbtPosition = None
 
   @staticmethod
   def _decode_hyundai_navi_curvature(value):
@@ -1586,11 +1589,19 @@ class CarState(CarStateBase):
     blinker_matches_exit = (not tbt_suppresses_blinker and single_blinker and
                             expected_exit_side in (1, 2) and blinker_side == expected_exit_side)
 
+    # Compare odometer-relative turn points so the countdown alone cannot invalidate the hold.
+    tbt_position = self.totalDistance + tbt_turn_dist
+    same_held_tbt_exit = (
+      self.vehicleNaviRampHoldTbtPosition is not None and
+      tbt_exit_side == self.vehicleNaviRampHoldSide and
+      abs(tbt_position - self.vehicleNaviRampHoldTbtPosition) <= VEHICLE_NAVI_RAMP_TBT_HOLD_POSITION_TOLERANCE
+    )
+
     if not self.vehicleNaviRampCurveControl or both_blinkers:
       self.vehicleNaviRampHoldSide = 0
       self.vehicleNaviRampHoldUntilNanos = 0
     elif self.vehicleNaviRampHoldSide in (1, 2):
-      if (single_blinker and blinker_side != self.vehicleNaviRampHoldSide) or (
+      if (single_blinker and blinker_side != self.vehicleNaviRampHoldSide and not same_held_tbt_exit) or (
           expected_exit_side in (1, 2) and expected_exit_side != self.vehicleNaviRampHoldSide):
         self.vehicleNaviRampHoldSide = 0
         self.vehicleNaviRampHoldUntilNanos = 0
@@ -1598,6 +1609,7 @@ class CarState(CarStateBase):
     direct_arm = bool(self.vehicleNaviRampCurveControl and not both_blinkers and in_ramp_zone and
                       (tbt_matches_exit or blinker_matches_exit))
     if direct_arm:
+      self.vehicleNaviRampHoldTbtPosition = tbt_position if tbt_matches_exit else None
       self.vehicleNaviRampHoldSide = tbt_exit_side if tbt_matches_exit else blinker_side
       self.vehicleNaviRampHoldUntilNanos = (now_ns + VEHICLE_NAVI_RAMP_HOLD_NS) if now_ns > 0 else 0
       ramp_armed = True

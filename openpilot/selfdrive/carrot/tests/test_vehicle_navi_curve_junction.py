@@ -1073,6 +1073,11 @@ def test_ev4_098_ramp_tbt_auto_arm_suppression_and_6s_hold(monkeypatch):
   assert ret.vehicleNaviCurveIsRamp is True
   assert ret.vehicleNaviCurveSpeed > 0.0
 
+  # The same confirmed exit survives loss of Frwinfo during an opposite blinker.
+  ret = _step(CS, parsers, 3.0, [hda_clear, tbt_exit_right], v_ego=20.0, left_blinker=True)
+  assert ret.vehicleNaviTurnInfo == 4
+  assert ret.vehicleNaviCurveIsRamp is True
+
   # 4. At ramp entry, Frwinfo drops (3 -> 0) and 0x2A3 advances to next straight maneuver: 6s hold bridges cleanly.
   ret = _step(CS, parsers, 5.5, [hda_clear, tbt_straight], v_ego=20.0, right_blinker=False)
   assert ret.vehicleNaviCurveIsRamp is True
