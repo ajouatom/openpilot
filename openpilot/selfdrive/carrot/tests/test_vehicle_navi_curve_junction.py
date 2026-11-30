@@ -656,6 +656,44 @@ def test_ev4_2a3_carplay_frozen_distance_keeps_dead_reckoning(monkeypatch):
   assert _step(cs, parsers, 1.2, [hda, stock], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(190.0)
 
 
+@pytest.mark.parametrize("previous_icon", [0x41, 0x45])
+def test_ev4_carplay_new_turn_waits_for_its_distance(monkeypatch, previous_icon):
+  cs, parsers, packer = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  bus = parsers[Bus.pt].bus
+  hda = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 1}))
+
+  def tbt(icon, distance, *, scale=0, side=0xFFFF):
+    return (Bus.pt, packer.make_can_msg("CANFD_NAVI_TBT_2A3", bus, {
+      "TBT_DISPLAY_TYPE": icon, "TBT_SIDE_STREET": side,
+      "TBT_DISTANCE_TURN_POINT": distance, "TBT_SCALE": scale,
+    }))
+
+  _step(cs, parsers, 1.0, [hda, tbt(previous_icon, 9)])
+  mixed = _step(cs, parsers, 1.2, [tbt(0x42, 9)])
+  assert mixed.vehicleNaviTurnInfo == -1
+  assert mixed.vehicleNaviTurnDisplayType == 0x42
+  assert cs.vehicleNaviTbtExitNearOdom is None
+  corrected = _step(cs, parsers, 1.226, [tbt(0x42, 24, scale=1)])
+  assert corrected.vehicleNaviTurnInfo == 4
+  assert corrected.vehicleNaviTurnDistance == 24000
+  assert cs.vehicleNaviTbtExitNearOdom is None
+
+  # A close distance change for the same icon is accepted immediately.
+  assert _step(cs, parsers, 1.4, [tbt(0x42, 20)]).vehicleNaviTurnDistance == 20
+  close_left = tbt(0x47, 20)
+  assert _step(cs, parsers, 1.6, [close_left]).vehicleNaviTurnInfo == -1
+  # A cached CAN frame cannot confirm its own distance, even after 150 ms.
+  assert _step(cs, parsers, 1.8).vehicleNaviTurnInfo == -1
+  confirmed = _step(cs, parsers, 1.81, [close_left])
+  assert confirmed.vehicleNaviTurnInfo == 3
+  assert confirmed.vehicleNaviTurnDistance == 20
+
+  _step(cs, parsers, 2.0, [tbt(0x08, 20)])
+  # A new CarPlay route starts immediately after cancellation.
+  assert _step(cs, parsers, 2.2, [tbt(0x42, 20)]).vehicleNaviTurnInfo == 4
+  assert _step(cs, parsers, 2.4, [tbt(0x41, 20, side=0)]).vehicleNaviTurnInfo == 3
+
+
 def _curve_ret(link_class_ok=True):
   return SimpleNamespace(vEgo=25.0, leftBlinker=False, rightBlinker=False, vehicleNaviTurnInfo=-1, vehicleNaviTurnDistance=0.0,
                          vehicleNaviCurveDistance=0.0, vehicleNaviCurveSpeed=0.0, vehicleNaviCurveTargetSpeed=0.0,

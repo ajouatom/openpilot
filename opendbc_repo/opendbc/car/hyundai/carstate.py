@@ -100,6 +100,10 @@ VEHICLE_NAVI_TBT_STOCK_10M_BIAS_M = 4.5
 # while the car keeps moving (000003a2: 416 m held for 787 m; 0000038a: 667 m held for 534 m, resuming at 135 m vs.
 # 126 m dead-reckoned). Once the car has travelled this far past the anchor, keep dead-reckoning past raw - step.
 VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M = 60.0
+VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M = 100.0
+# The new maneuver icon can arrive 15–76 ms before its distance in recorded CarPlay TMap frames.
+VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS = 150_000_000
+VEHICLE_NAVI_TBT_INACTIVE_TYPES = (0x00, 0x02, 0x03, 0x08, 0x09)
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
@@ -348,6 +352,9 @@ class CarState(CarStateBase):
     self.vehicleNaviTbtAnchorKey = None
     self.vehicleNaviTbtAnchorDist = 0.0
     self.vehicleNaviTbtAnchorOdom = 0.0
+    self.vehicleNaviCarPlayTbtKey = None
+    self.vehicleNaviCarPlayTbtTimestamp = 0
+    self.vehicleNaviCarPlayTbtConfirmAfter = 0
     self.vehicleNaviProshortTimestamp = 0
     self.vehicleNaviProshort4b7Timestamp = 0
     self.vehicleNaviCurveSegmentTimestamp = 0
@@ -1589,7 +1596,7 @@ class CarState(CarStateBase):
       ret.vehicleNaviJunctionDistance = 500.0
       ret.vehicleNaviJunctionLane = 0
 
-  def _update_vehicle_navi_curve_output(self, ret, link_class, frw_info, hda_fresh, now_ns=0):
+  def _update_vehicle_navi_curve_output(self, ret, link_class, frw_info, hda_fresh, now_ns=0, *, tbt_pending=False):
     self.vehicleNaviCurves = [
       curve for curve in self.vehicleNaviCurves if curve["target"] + curve.get("span", 0.0) >= self.totalDistance
     ]
@@ -1637,7 +1644,7 @@ class CarState(CarStateBase):
       abs(tbt_turn_dist - max(0.0, expected_exit["start"] - self.totalDistance)) <= VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE
     )
     # Suppress highway lane-change blinker false triggers when active 0x2A3 TBT is guiding straight (9) or elsewhere.
-    tbt_suppresses_blinker = tbt_has_guidance and not tbt_matches_exit
+    tbt_suppresses_blinker = tbt_pending or (tbt_has_guidance and not tbt_matches_exit)
 
     in_ramp_zone = frw_info in VEHICLE_NAVI_RAMP_FRWINFO_VALUES
     blinker_matches_exit = (not tbt_suppresses_blinker and single_blinker and
@@ -1714,7 +1721,7 @@ class CarState(CarStateBase):
     next_dec = int(values.get("TBT_NEXT_DIST_DECIMAL", 0))
 
     # 0x08=compass(no route), 0x09=recalculating, 0x03=arrived, 0x02=off-route/unmapped
-    if display_type in (0x00, 0x02, 0x03, 0x08, 0x09) or raw_dist == 0xFFFF or scale not in (0, 1):
+    if display_type in VEHICLE_NAVI_TBT_INACTIVE_TYPES or raw_dist == 0xFFFF or scale not in (0, 1):
       return None
 
     if scale == 1:
@@ -1795,25 +1802,49 @@ class CarState(CarStateBase):
       return VEHICLE_NAVI_TBT_STOCK_10M_BIAS_M
     return 0.0
 
+  def _vehicle_navi_carplay_tbt_pending(self, values, timestamp):
+    display_type = int(values.get("TBT_DISPLAY_TYPE", 0))
+    distance = int(values.get("TBT_DISTANCE_TURN_POINT", 0xFFFF))
+    key = (display_type, distance) if (
+      int(values.get("TBT_SIDE_STREET", 0)) == 0xFFFF and int(values.get("TBT_SCALE", 0)) == 0 and
+      display_type not in VEHICLE_NAVI_TBT_INACTIVE_TYPES and 0 <= distance <= VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M
+    ) else None
+
+    previous = self.vehicleNaviCarPlayTbtKey
+    if key != previous:
+      # A reused short distance belongs to the previous icon until the distance changes or
+      # another CAN frame confirms it. Track unknown icons too: they can precede a known turn.
+      reused_distance = (key is not None and previous is not None and key[1] == previous[1] and
+                         0 < timestamp - self.vehicleNaviCarPlayTbtTimestamp <= VEHICLE_NAVI_TBT_TIMEOUT_NS)
+      self.vehicleNaviCarPlayTbtConfirmAfter = timestamp + VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS if reused_distance else 0
+      self.vehicleNaviCarPlayTbtKey = key
+    self.vehicleNaviCarPlayTbtTimestamp = timestamp
+    return key is not None and timestamp < self.vehicleNaviCarPlayTbtConfirmAfter
+
   def _update_vehicle_navi_tbt(self, cp, ret, link_class):
     navi_tbt = getattr(self, "navi_tbt_2a3", None)
     if navi_tbt is None or CANFD_NAVI_TBT_MSG not in cp.ts_nanos:
       self.vehicleNaviTbtAnchorKey = None
-      return
+      self.vehicleNaviCarPlayTbtKey = None
+      return False
     dat = cp.dat.get(0x2A3, b"")
     if len(dat) != 24 or dat[3:8] != b"\x00\x00\x00\x00\x00" or dat[22:24] != b"\x00\x00":
       self.vehicleNaviTbtAnchorKey = None
-      return
+      self.vehicleNaviCarPlayTbtKey = None
+      return False
     ts = self._vehicle_navi_message_timestamp(cp, CANFD_NAVI_TBT_MSG)
     now = getattr(cp, "_last_update_nanos", ts)
     if ts <= 0 or not (0 <= now - ts <= VEHICLE_NAVI_TBT_TIMEOUT_NS):
       self.vehicleNaviTbtAnchorKey = None
-      return
+      self.vehicleNaviCarPlayTbtKey = None
+      return False
+    pending = self._vehicle_navi_carplay_tbt_pending(navi_tbt, ts)
     decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
-    if decoded is None:
+    if pending or decoded is None:
       self.vehicleNaviTbtAnchorKey = None
+      # Keep the raw icon available to CarrotServ's existing hold for a prior city turn.
       ret.vehicleNaviTurnDisplayType = int(navi_tbt.get("TBT_DISPLAY_TYPE", 0))
-      return
+      return pending
     raw_dist = decoded["dist_m"]
     key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)))
     if key != self.vehicleNaviTbtAnchorKey:
@@ -1838,6 +1869,7 @@ class CarState(CarStateBase):
     ret.vehicleNaviTurnDistance = float(interp_dist)
     ret.vehicleNaviTurnNextDistance = float(decoded["next_dist_m"])
     ret.vehicleNaviTurnDisplayType = decoded["display_type"]
+    return False
 
   def _clear_vehicle_navi_route_filtered_events(self):
     if self.vehicleNaviCanControl < 2:
@@ -2723,8 +2755,8 @@ class CarState(CarStateBase):
 
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
-    self._update_vehicle_navi_tbt(cp, ret, link_class)
-    self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns)
+    tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
+    self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
     segment_age = now_ns - self.vehicleNaviSegmentTimestamp
