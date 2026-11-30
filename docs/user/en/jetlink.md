@@ -37,6 +37,14 @@ When the phone is connected and its model is ready, the C3X moves to the phone m
 
 After the move these conditions are not checked again while driving.
 
+On a highway the car rarely stops and the driver rarely holds the wheel, so the internal model may drive for a long time while the phone model is ready; on one Seoul round trip it did for 53 minutes. With `Jetlink join while driving` (`JetlinkJoinDriving`, default `0`) set to `1`, the C3X also moves while driving when all of these hold:
+
+- The first two conditions above.
+- At least about 11 km/h, the wheel under 5°, no blinker, no lane-change or turn desire.
+- The phone answered its shadow frames (frames it also gets while the internal model drives) within 0.05 s for 5 s (100 frames) in a row.
+
+Such a move keeps the history: the phone already stepped it with the shadow frames and carries on. A move at the stop or wheel condition clears the history first, as the original does. The steering may change by the difference between the two models' paths at the moment of the move, so keep a hand on the wheel the first times.
+
 While the phone model is used, the C3X's internal model does not run. The C3X shrinks the camera images to the model's input size, sends them to the phone and publishes the phone's answer. It waits up to 0.15 s per frame. A frame slower than 0.05 s is still used and is logged as `Jetlink slow frame`.
 
 If the phone keeps answering later than the frame period (0.05 s), the frame rate falls below 20 per second. Below 16 a communication-issue warning appears and openpilot disengages. This happens when the phone gets hot and its inference slows down. Cool the phone.

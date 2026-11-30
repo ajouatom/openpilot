@@ -252,6 +252,33 @@ pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
         || failure::gpu_bootloader_timeout(detail, "load")
         || pcie
 }
+/// JetlinkJoinDriving: the peer may also join while driving straight and
+/// steady: fresh controls, moving, the wheel within WARM_JOIN_STEER_DEG, no
+/// blinker and no desire (lane change or turn). The runtime adds that its
+/// shadow frames kept the peer's history warm.
+pub const WARM_JOIN_STEER_DEG: f64 = 5.;
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn may_join_warm(
+    enabled: bool,
+    now: f64,
+    valid: [bool; 3],
+    received: [f64; 3],
+    v_ego: f64,
+    steering_angle_deg: f64,
+    blinker: bool,
+    desire: u8,
+) -> bool {
+    enabled
+        && valid
+            .into_iter()
+            .zip(received)
+            .all(|(valid, received)| valid && (0. ..0.25).contains(&(now - received)))
+        && v_ego > 3.
+        && steering_angle_deg.abs() < WARM_JOIN_STEER_DEG
+        && !blinker
+        && desire == 0
+}
 #[must_use]
 pub fn may_join(
     now: f64,
@@ -266,4 +293,26 @@ pub fn may_join(
         .zip(received)
         .all(|(valid, received)| valid && (0. ..0.25).contains(&(now - received)))
         && ((standstill && v_ego.abs() < 0.01) || steering_pressed)
+}
+
+#[cfg(test)]
+mod warm_join_tests {
+    use super::may_join_warm;
+
+    #[test]
+    fn joins_warm_only_driving_straight_with_the_setting() {
+        let ok = |enabled, v, angle, blinker, desire| {
+            may_join_warm(enabled, 10., [true; 3], [9.9; 3], v, angle, blinker, desire)
+        };
+        assert!(ok(true, 25., 1.5, false, 0));
+        assert!(!ok(false, 25., 1.5, false, 0), "setting off");
+        assert!(!ok(true, 25., 8., false, 0), "in a curve");
+        assert!(!ok(true, 25., 1.5, true, 0), "blinker");
+        assert!(!ok(true, 25., 1.5, false, 3), "lane change desire");
+        assert!(!ok(true, 1., 1.5, false, 0), "creeping");
+        assert!(
+            !may_join_warm(true, 10., [true; 3], [9.5; 3], 25., 1.5, false, 0),
+            "stale controls"
+        );
+    }
 }
