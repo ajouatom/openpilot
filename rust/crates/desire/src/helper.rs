@@ -1074,9 +1074,10 @@ impl DesireHelper {
         // lane beside the double yellow line, TMAP said lane 1 of 2). Without
         // that, the driver's nudge starts it, as carrot did (c97e48f1); a pocket
         // opening there (pocket_request, auto_trigger) still starts by itself.
+        let left_guided = blinker != 1
+            || (input.navigation.lane_guides_turn() && input.navigation.current_lane > 1);
         let atc_auto = atc_only
-            && (blinker != 1
-                || (input.navigation.lane_guides_turn() && input.navigation.current_lane > 1))
+            && left_guided
             && (self.config.atc_without_bsd
                 || match blinker {
                     1 => self.bsd_seen[0],
@@ -1218,7 +1219,11 @@ impl DesireHelper {
                                     // alongside); carrot never re-armed it and the car
                                     // passed the turn (00000cf5 segment 79: one
                                     // cancel at 326 m, nothing to the turn).
+                                    // To the left only with TMAP: the edge opening
+                                    // before a junction reads as a pocket
+                                    // (00000cf5 segment 54, from lane 1 of 4).
                                     || (atc_only
+                                        && left_guided
                                         && self.atc_retry_timer >= ATC_RETRY_S
                                         && self.atc_cancels < ATC_CANCELS_MAX))
                                 && (!below_speed || pocket || remote_low || pocket_request)
@@ -2252,6 +2257,30 @@ mod pocket_tests {
         pushed.car.steering_torque = -1.;
         run(&mut helper, &pushed, 3);
         assert_eq!(helper.lane_change_state, State::Starting);
+    }
+
+    #[test]
+    fn a_left_atc_change_is_retried_only_with_tmap_guidance() {
+        for (current, expected) in [(0, false), (1, false), (3, true)] {
+            let make = || {
+                let input = middle_lane(60., "atc left");
+                if current == 0 {
+                    input
+                } else {
+                    guided(input, 4, current, &[2])
+                }
+            };
+            let mut helper = atc_ready();
+            run(&mut helper, &make(), 2);
+            helper.lane_change_state = State::Off;
+            helper.prev_desire_enabled = true;
+            let mut waited = false;
+            for _ in 0..70 {
+                step(&mut helper, &make());
+                waited |= helper.lane_change_state != State::Off;
+            }
+            assert_eq!(waited, expected, "lane {current}");
+        }
     }
 
     #[test]
