@@ -195,7 +195,8 @@
                 "UseLaneLineCurveSpeed",
                 "AdjustLaneOffset",
                 "LanelessCentering",
-                "JetlinkLaneChangeBoost"
+                "JetlinkLaneChangeBoost",
+                "PocketLaneHold"
               ]
             },
             {
@@ -3000,6 +3001,23 @@
       "min": 100,
       "max": 250,
       "default": 100,
+      "unit": 10,
+      "display_unit": "percent"
+    },
+    {
+      "group": "레인모드",
+      "name": "PocketLaneHold",
+      "title": "포켓차로 앞 차로 유지 (0)%",
+      "descr": "1차로 왼쪽에 좌회전 포켓차로가 열려 차로가 벌어질 때, 모델이 벌어진 폭의 가운데로 가는 것을 오른쪽 차선 기준으로 잡아 줍니다. 0: 사용안함, 100: 추가 횡가속 최대 0.5m/s². 오른쪽으로만 보정하며 30km/h 이상, 양쪽 차선과 오른쪽 옆 차로가 보이고 차로 변경·회전·ATC·깜빡이·핸들 조작이 없고 내비가 왼쪽을 안내하지 않을 때만 동작합니다.",
+      "egroup": "LANE",
+      "etitle": "Keep lane at a pocket (0)%",
+      "edescr": "Where a left-turn pocket opens beside lane 1 and the lane widens, keeps the car by the right line instead of the middle of the widened lane. 0: off, 100: up to 0.5 m/s² added lateral acceleration. Only ever steers right; above 30 km/h with both lines and the right neighbour lane seen, no lane change, turn, ATC, blinker or driver steering, and navigation not asking for the left.",
+      "cgroup": "转向",
+      "ctitle": "左转待转车道口保持车道 (0)%",
+      "cdescr": "最左车道左侧出现左转附加车道、车道变宽时, 以右侧车道线为准保持原车道, 而不是驶向变宽后的中央。0: 关闭, 100: 额外横向加速度最大0.5m/s²。只向右修正; 30km/h以上、可见两侧车道线及右侧相邻车道、无变道·转弯·ATC·转向灯·驾驶员转向且导航未引导向左时工作。",
+      "min": 0,
+      "max": 100,
+      "default": 0,
       "unit": 10,
       "display_unit": "percent"
     },

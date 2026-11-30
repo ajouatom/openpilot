@@ -71,6 +71,10 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         if probs.len() > 2 {
             value.right_prob = f64::from(probs.get(2));
         }
+        if lines.len() > 3 && probs.len() > 3 {
+            value.outer_y = floats(lines.get(3).get_y()?);
+            value.outer_prob = f64::from(probs.get(3));
+        }
         let position = model.get_position()?;
         value.path_x = floats(position.get_x()?);
         value.path_y = floats(position.get_y()?);
@@ -92,6 +96,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         steer_rate: f64::from(car.get_steering_rate_deg()),
         steer_torque: f64::from(car.get_steering_torque()),
         steering_pressed: car.get_steering_pressed(),
+        blinker: car.get_left_blinker() || car.get_right_blinker(),
         can_valid: car.get_can_valid(),
         can_timeout: car.get_can_timeout(),
         drive: matches!(car.get_gear_shifter(), Ok(GearShifter::Drive)),

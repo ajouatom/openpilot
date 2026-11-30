@@ -6,6 +6,8 @@ pub struct CarState {
     pub steer_rate: f64,
     pub steer_torque: f64,
     pub steering_pressed: bool,
+    /// Either indicator lamp.
+    pub blinker: bool,
     pub can_valid: bool,
     pub can_timeout: bool,
     pub drive: bool,
@@ -70,6 +72,9 @@ pub struct Model {
     pub right_y: Vec<f64>,
     pub left_prob: f64,
     pub right_prob: f64,
+    /// laneLines[3], for PocketLaneHold.
+    pub outer_y: Vec<f64>,
+    pub outer_prob: f64,
     pub path_x: Vec<f64>,
     pub path_y: Vec<f64>,
 }
