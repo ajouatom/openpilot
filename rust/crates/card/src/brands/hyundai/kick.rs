@@ -33,6 +33,10 @@ use serde_json::json;
 use std::collections::VecDeque;
 
 const LEVER: u32 = 0x3c1;
+/// Parked Kick test (1 left, 2 right): the same output path as a driving
+/// request, 3 s in P with the car standing and not engaged.
+pub const TEST_KEY: &str = "CanfdBlinkerKickTest";
+const TEST_LENGTH: f64 = 3.0;
 /// `10 03`: extended session; `28 83 01`: communication control off,
 /// no response requested; `10 01`: default session.
 const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
@@ -95,6 +99,13 @@ pub struct Kick {
     kick_setting: bool,
     onroad: bool,
     kick_mode: i32,
+    /// `CanfdBlinkerKickTest`: 1 left / 2 right, one parked 3 s run.
+    test_setting: i32,
+    test_armed: bool,
+    test_until: f64,
+    test_serial: u32,
+    /// `idle`, `test_running`, `test_done`, `test_stopped`, `test_refused`.
+    pub test_status: &'static str,
     // CAN timing for the APRK handshake (carstate `_update_aprk`).
     can_at: f64,
     stock_at: f64,
@@ -150,6 +161,11 @@ impl Kick {
             kick_setting: false,
             onroad: false,
             kick_mode: 1,
+            test_setting: 0,
+            test_armed: true,
+            test_until: 0.,
+            test_serial: 0,
+            test_status: "idle",
             can_at: 0.,
             stock_at: 0.,
             ack_at: 0.,
@@ -176,6 +192,22 @@ impl Kick {
         self.onroad = settings.get_bool("IsOnroad").unwrap_or(false);
         self.kick_mode =
             super::parameters::setting_int(settings, "CanfdBlinkerKickMode").unwrap_or(1);
+        self.test_setting = super::parameters::setting_int(settings, TEST_KEY).unwrap_or(0);
+    }
+
+    /// The parked test runs (or is winding down) this cycle.
+    pub fn testing(&self) -> bool {
+        self.test_until > 0.
+    }
+
+    fn end_test(&mut self, status: &'static str, settings: &Params) {
+        self.test_status = status;
+        self.test_until = 0.;
+        self.request_id = None;
+        self.request_side = 0;
+        self.accepted_id = None;
+        self.direction = 0;
+        let _ = settings.put(TEST_KEY, b"0");
     }
 
     fn enabled(&self) -> bool {
@@ -368,6 +400,18 @@ impl Kick {
             .get_gear_shifter()
             .unwrap_or(car_state::GearShifter::Unknown);
         let (left, right) = (cs.get_left_blinker(), cs.get_right_blinker());
+        // Parked test: P, standing, not engaged. Panda's Kick checks look at
+        // the SPAS content only, so this is the driving path with the gear
+        // gate opened for 3 s; nothing can change lanes at a standstill.
+        let parked = gear == car_state::GearShifter::Park
+            && cs.get_v_ego() == 0.
+            && cs.get_standstill()
+            && cs.get_can_valid()
+            && initialized
+            && !cs.get_cruise_state().map_or(true, |c| c.get_enabled());
+        if let Some(direction) = self.park_test(enabled, parked, (left, right), now, settings) {
+            return Ok(direction);
+        }
         self.ready = enabled
             && self.output_ready
             && initialized
@@ -435,6 +479,49 @@ impl Kick {
         Ok(self.direction)
     }
 
+    /// `CanfdBlinkerKickTest`: start on the setting's edge when parked and
+    /// ready, run 3 s, stop on leaving that or hazards. `Some(direction)`
+    /// while the test owns this cycle.
+    fn park_test(
+        &mut self,
+        enabled: bool,
+        parked: bool,
+        (left, right): (bool, bool),
+        now: f64,
+        settings: &Params,
+    ) -> Option<u8> {
+        if !matches!(self.test_setting, 1 | 2) {
+            self.test_armed = true;
+        } else if self.test_armed {
+            self.test_armed = false;
+            if enabled && self.output_ready && parked && !(left || right) && !self.testing() {
+                self.test_serial += 1;
+                self.request_id = Some(format!("kick-park-test:{}", self.test_serial));
+                self.request_side = if self.test_setting == 1 { 3 } else { 4 };
+                self.request_started = now;
+                self.tapping = false;
+                self.first_sent = None;
+                self.accepted_id = None;
+                self.test_until = now + TEST_LENGTH;
+                self.test_status = "test_running";
+            } else {
+                self.end_test("test_refused", settings);
+            }
+        }
+        if !self.testing() {
+            return None;
+        }
+        if now >= self.test_until {
+            self.end_test("test_done", settings);
+        } else if !(enabled && self.output_ready && parked) || (left && right) {
+            self.end_test("test_stopped", settings);
+        } else {
+            self.ready = true;
+            self.direction = self.request_side;
+        }
+        Some(self.direction)
+    }
+
     /// carcontroller `aprk_blinkers`, every 10 ms on a CAN-FD car.
     pub fn aprk_blinkers(
         &mut self,
@@ -453,8 +540,11 @@ impl Kick {
             .get_gear_shifter()
             .unwrap_or(car_state::GearShifter::Unknown)
             == car_state::GearShifter::Drive;
-        let want =
-            self.enabled() && self.output_ready && matches!(direction, 3 | 4) && drive && !opposite;
+        let want = self.enabled()
+            && self.output_ready
+            && matches!(direction, 3 | 4)
+            && (drive || self.testing())
+            && !opposite;
         let uds = |data: [u8; 8], buses: &[u8]| {
             buses
                 .iter()
@@ -553,7 +643,9 @@ impl Kick {
         isolation_mask: Option<u8>,
         now: f64,
     ) -> Vec<Frame> {
-        if !self.configured {
+        if !self.configured || self.testing() {
+            // The parked test needs no lamp isolation: nothing can change
+            // lanes at a standstill in P.
             return frames;
         }
         let directions: Vec<u8> = frames
@@ -727,6 +819,83 @@ mod tests {
         let (kick, field) = drive(false);
         assert!(!kick.output_ready, "the verified-lever Kick still needs 0x3C1");
         assert!(!field, "and owns the lever fields");
+    }
+
+    fn tester() -> (Kick, tempfile::TempDir, Params) {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        let mut kick = Kick::new(true, bus());
+        kick.kick_setting = true;
+        kick.onroad = true;
+        kick.output_ready = true;
+        (kick, temp, settings)
+    }
+
+    fn set(kick: &mut Kick, settings: &Params, value: i32) {
+        settings.put(TEST_KEY, value.to_string().as_bytes()).unwrap();
+        kick.test_setting = value;
+    }
+
+    #[test]
+    fn park_test_runs_three_seconds_on_the_edge_then_clears() {
+        let (mut kick, _t, settings) = tester();
+        assert_eq!(kick.park_test(true, true, (false, false), 10., &settings), None);
+        set(&mut kick, &settings, 2);
+        assert_eq!(kick.park_test(true, true, (false, false), 10., &settings), Some(4));
+        assert_eq!(kick.test_status, "test_running");
+        assert!(kick.request_id.is_some());
+        assert_eq!(kick.park_test(true, true, (false, true), 11.5, &settings), Some(4), "own lamp is fine");
+        assert_eq!(kick.park_test(true, true, (false, false), 13.0, &settings), Some(0));
+        assert_eq!(kick.test_status, "test_done");
+        assert!(kick.request_id.is_none());
+        assert_eq!(settings.get(TEST_KEY).unwrap().unwrap(), b"0");
+        // the setting still reads 2 until refresh: no second run without a new edge
+        assert_eq!(kick.park_test(true, true, (false, false), 13.1, &settings), None);
+        set(&mut kick, &settings, 0);
+        assert_eq!(kick.park_test(true, true, (false, false), 13.2, &settings), None);
+        set(&mut kick, &settings, 1);
+        assert_eq!(kick.park_test(true, true, (false, false), 13.3, &settings), Some(3));
+    }
+
+    #[test]
+    fn park_test_refuses_or_stops_outside_the_parked_ready_state() {
+        for (enabled, ready, parked, lamps) in [
+            (false, true, true, (false, false)),
+            (true, false, true, (false, false)),
+            (true, true, false, (false, false)),
+            (true, true, true, (true, false)),
+        ] {
+            let (mut kick, _t, settings) = tester();
+            kick.output_ready = ready;
+            set(&mut kick, &settings, 1);
+            assert_eq!(kick.park_test(enabled, parked, lamps, 10., &settings), None);
+            assert_eq!(kick.test_status, "test_refused");
+            assert_eq!(settings.get(TEST_KEY).unwrap().unwrap(), b"0");
+        }
+        for stop in ["gear", "hazard", "ready"] {
+            let (mut kick, _t, settings) = tester();
+            set(&mut kick, &settings, 1);
+            assert_eq!(kick.park_test(true, true, (false, false), 10., &settings), Some(3));
+            let (parked, lamps) = match stop {
+                "gear" => (false, (true, false)),
+                "hazard" => (true, (true, true)),
+                _ => {
+                    kick.output_ready = false;
+                    (true, (true, false))
+                }
+            };
+            assert_eq!(kick.park_test(true, parked, lamps, 10.5, &settings), Some(0), "{stop}");
+            assert_eq!(kick.test_status, "test_stopped");
+        }
+    }
+
+    #[test]
+    fn park_test_frames_skip_the_isolation_wait() {
+        let (mut kick, _t, settings) = tester();
+        set(&mut kick, &settings, 1);
+        kick.park_test(true, true, (false, false), 10., &settings);
+        let frame = spas::frame(0x16a, 1, Some(spas::Direction::Left), 0);
+        assert_eq!(kick.isolate(vec![frame], None, 10.1).len(), 1);
     }
 
     #[test]

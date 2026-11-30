@@ -461,6 +461,7 @@
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
                 "CanfdBlinkerKickNoLever",
+                "CanfdBlinkerKickTest",
                 "CanfdBlinkerControl",
                 "CanfdBlinkerTest"
               ]
@@ -2197,6 +2198,23 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBlinkerKickTest",
+      "title": "Panda/SPAS 깜박이 P단 시험",
+      "descr": "「Panda/SPAS 깜박이 출력」을 켜고 재시동한 뒤 사용합니다. P단 정차, 크루즈 해제, 깜박이 꺼짐 상태에서 1 왼쪽 / 2 오른쪽을 주행 때와 같은 경로로 3초 보냅니다. 끝나면 0으로 돌아갑니다.\n바깥 램프가 점멸하면 주행 중 자동 점등도 같은 경로로 동작합니다. 깜박이 출력 모드가 0이면 주차 ECU가 응답하지 않는 차에서는 켜지지 않으니 1로 두세요.",
+      "egroup": "START",
+      "etitle": "Panda/SPAS indicator P test",
+      "edescr": "Use after turning on Panda/SPAS Indicator Output and restarting. In P, not engaged, indicators off: 1 left / 2 right for 3 s through the same path as while driving, then it returns to 0.\nIf the exterior lamps flash, automatic indication while driving uses the same path. With output mode 0 nothing lights on a car whose parking ECU does not answer; keep it at 1.",
+      "cgroup": "启动设置",
+      "ctitle": "Panda/SPAS转向灯P挡测试",
+      "cdescr": "开启Panda/SPAS转向灯输出并重启后使用。P挡停车、未接合、转向灯关闭时，1左/2右通过与行驶时相同的路径发送3秒，结束后回到0。\n外部灯闪烁则行驶中的自动点亮也走同一路径。输出模式为0时，在泊车ECU不应答的车辆上不会点亮，请设为1。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
       "risk": "high"
     },
     {
