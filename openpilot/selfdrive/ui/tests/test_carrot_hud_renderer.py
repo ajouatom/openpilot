@@ -696,7 +696,14 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
   renderer._draw_carrot_speed_panel(140, 600)
 
   preview_draws = [args for args in draws if args[1] == 485]
-  if expected_text is None or desired_source != "hda":
+  override_draws = [args for args in draws if args[1] == 390 and args[2] in (555, 500)]
+  curve_source = desired_source in ("hda_curve", "hda_ramp", "vturn")
+  if curve_source:
+    # Curve-family overrides always render in the right-hand curve slot (one number, fixed position), never at x=390.
+    assert not any(args[0] in ("curve", "ramp", "vturn") for args in override_draws)
+    assert len([args for args in preview_draws if args[2] == 555]) == 1
+    assert any(args[0] in ("curve", "ramp", "vturn") and args[2] == 504 for args in preview_draws)
+  elif expected_text is None:
     assert preview_draws == []
   else:
     speed_draw = next(args for args in preview_draws if args[0] == expected_text)

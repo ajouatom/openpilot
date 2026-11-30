@@ -161,6 +161,9 @@ class SetSpeedOverride:
     )
 
 
+CURVE_SLOT_LABELS = ("curve", "ramp", "vturn")
+
+
 class HudRenderer(Widget):
   def __init__(self):
     super().__init__()
@@ -728,6 +731,11 @@ class HudRenderer(Widget):
       align="center_bottom",
     )
 
+    # Curve-family values (vNAVI curve/ramp, vision vturn) always occupy the right-hand curve slot so the number does
+    # not hop between the override slot and the preview slot as the deciding source changes.
+    ov_is_curve = ov.active and ov.label in CURVE_SLOT_LABELS
+    ov_color = rl.GREEN
+    ov_text = ov_label = ""
     if ov.active:
       ov_speed = float(ov.speed_kph)
       if not ui_state.is_metric:
@@ -750,6 +758,7 @@ class HudRenderer(Widget):
         ov_text = "111"
         ov_label = "vturn"
 
+    if ov.active and not ov_is_curve:
       draw_text_ui_style(
         ov_text, bx + 250, by - 50 + 5, 50, ov_color,
         font=self._font_display,
@@ -780,18 +789,23 @@ class HudRenderer(Widget):
       curve_is_ramp = False
       junction_badge = ""
 
-    if 0.0 < curve_speed < 250.0 and not (ov.active and ov.label in ("curve", "ramp", "vturn")):
+    curve_slot = None
+    if ov_is_curve:
+      curve_slot = (ov_text, ov_label, ov_color)
+    elif 0.0 < curve_speed < 250.0:
       disp_curve = curve_speed if ui_state.is_metric else curve_speed * KM_TO_MILE
-      curve_label = "ramp" if curve_is_ramp else "curve"
+      curve_slot = (str(int(round(disp_curve))), "ramp" if curve_is_ramp else "curve", COLORS.VEHICLE_NAVI_LAVENDER)
+    if curve_slot is not None:
+      curve_text, curve_label, curve_color = curve_slot
       draw_text_ui_style(
-        str(int(round(disp_curve))), bx + 345, by - 50 + 5, 44, COLORS.VEHICLE_NAVI_LAVENDER,
+        curve_text, bx + 345, by - 50 + 5, 44, curve_color,
         font=self._font_display,
         border_width=1.0,
         shadow_offset=5.0,
         align="center_bottom",
       )
       draw_text_ui_style(
-        curve_label, bx + 345, by - 96, 26, COLORS.VEHICLE_NAVI_LAVENDER,
+        curve_label, bx + 345, by - 96, 26, curve_color,
         font=self._font_display,
         border_width=1.0,
         shadow_offset=5.0,
