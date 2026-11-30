@@ -203,6 +203,9 @@ impl RouteState {
 pub(crate) fn curve_speed(path: &[Point], v_ego: f64, deceleration: f64) -> f64 {
     const STEP: f64 = 2.;
     const SIGMA: f64 = 6.;
+    const SIGMA_MAX: f64 = 60.;
+    const SPACING_SHARE: f64 = 0.25;
+    const SPREAD_MAX_TURN: f64 = 40.;
     const LATERAL: f64 = 1.8;
     const RESPONSE_S: f64 = 1.;
     const NONE: f64 = 300.;
@@ -250,20 +253,59 @@ pub(crate) fn curve_speed(path: &[Point], v_ego: f64, deceleration: f64) -> f64 
         }
         heading.push(angle);
     }
-    let radius = (3. * SIGMA / STEP) as isize;
-    let weights: Vec<f64> = (-radius..=radius)
-        .map(|k| (-0.5 * (k as f64 * STEP / SIGMA).powi(2)).exp())
+    // Spread each corner over its polyline: a route vertex between long
+    // segments stands for a long gentle curve, not a kink. TMAP's polyline
+    // has vertices 130-530 m apart on open roads: a 28 deg vertex on the ramp
+    // from 중부대로 to 성남이천로 (00000cf5 segment 8, driven at a 365 m
+    // radius) became a 31 m corner and a 24 km/h limit with a fixed 6 m
+    // sigma. Each vertex now smooths over SPACING_SHARE of its shorter
+    // segment (6..60 m); the car's projection and the 300 m cut end are not
+    // real vertices, so their truncated segments are not counted. A vertex
+    // turning more than SPREAD_MAX_TURN is a junction turn and keeps 6 m.
+    let n = path.len();
+    let scale: Vec<f64> = (0..n)
+        .map(|v| {
+            if v == 0 || v + 1 >= n {
+                return f64::INFINITY;
+            }
+            let prev = along[v] - along[v - 1];
+            let next = along[v + 1] - along[v];
+            // A junction turn stays a corner however long its segments are.
+            let heading_in = (path[v].1 - path[v - 1].1).atan2(path[v].0 - path[v - 1].0);
+            let heading_out = (path[v + 1].1 - path[v].1).atan2(path[v + 1].0 - path[v].0);
+            let turn = (heading_out - heading_in)
+                .sin()
+                .atan2((heading_out - heading_in).cos());
+            if turn.abs() > SPREAD_MAX_TURN.to_radians() {
+                return 0.;
+            }
+            match (v == 1, v + 2 == n) {
+                (true, true) => prev.max(next),
+                (true, false) => next,
+                (false, true) => prev,
+                (false, false) => prev.min(next),
+            }
+        })
         .collect();
-    let norm: f64 = weights.iter().sum();
+    let sigma_at = |s: f64| -> f64 {
+        let nearest = (1..n.saturating_sub(1))
+            .min_by(|a, b| (along[*a] - s).abs().total_cmp(&(along[*b] - s).abs()));
+        nearest.map_or(SIGMA, |v| {
+            (SPACING_SHARE * scale[v]).clamp(SIGMA, SIGMA_MAX)
+        })
+    };
     let last = heading.len() as isize - 1;
     let smooth: Vec<f64> = (0..heading.len() as isize)
         .map(|i| {
-            weights
-                .iter()
-                .zip(-radius..=radius)
-                .map(|(w, k)| w * heading[(i + k).clamp(0, last) as usize])
-                .sum::<f64>()
-                / norm
+            let sigma = sigma_at((i as f64 + 0.5) * STEP);
+            let radius = (3. * sigma / STEP) as isize;
+            let (mut sum, mut norm) = (0., 0.);
+            for k in -radius..=radius {
+                let w = (-0.5 * (k as f64 * STEP / sigma).powi(2)).exp();
+                sum += w * heading[(i + k).clamp(0, last) as usize];
+                norm += w;
+            }
+            sum / norm
         })
         .collect();
     let mut best = f64::INFINITY;
@@ -302,6 +344,34 @@ mod curve_speed_tests {
             ));
         }
         path
+    }
+
+    #[test]
+    fn a_junction_turn_stays_sharp_between_long_segments() {
+        // One 90 deg vertex 6 m ahead, 200 m of straight after it: the long
+        // segment must not spread the junction turn.
+        let path = [(0., 0.), (6., 0.), (6., 200.)];
+        let limit = super::curve_speed(&path, 30. / 3.6, 1.);
+        assert!(limit < 30., "junction turn: {limit:.0} km/h");
+    }
+
+    #[test]
+    fn a_sparse_route_vertex_is_a_gentle_curve_not_a_kink() {
+        // 00000cf5 segment 8: vertices 487, 131 and 286 m apart turning 27.6
+        // and 25.4 deg (a ramp driven at a 365 m radius); the car 100 m before
+        // the first one at 50 km/h. The fixed 6 m sigma allowed 24 km/h.
+        let mut path = vec![(0., 0.), (100., 0.)];
+        let mut heading: f64 = 0.;
+        for (length, turn) in [(131., 27.6), (286., 25.4), (233., 0.)] {
+            heading += f64::to_radians(turn);
+            let last = *path.last().unwrap();
+            path.push((
+                last.0 + length * heading.cos(),
+                last.1 + length * heading.sin(),
+            ));
+        }
+        let limit = super::curve_speed(&path, 50. / 3.6, 1.);
+        assert!(limit > 55., "gentle ramp: {limit:.0} km/h");
     }
 
     #[test]

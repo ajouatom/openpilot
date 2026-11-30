@@ -298,6 +298,8 @@ Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. op
 
 **Corner exit:** once the wheel unwinds more than 20 % from a corner's peak of at least 45°, the curve limits (vision curve speed, route turn speed, ATC turn speed) no longer ask for less than the current speed. They read the curve still ahead, so the car kept braking past the apex, was slowest at the exit and re-accelerated late enough for a following car to close in. They still cap the acceleration as they rise; winding the wheel again (a tightening corner) or straightening below 15° returns to normal.
 
+**Sparse route lines:** on open roads the navigation polyline has vertices 130-530 m apart, so a gentle curve arrives as one bent vertex. A vertex bending 40° or less is spread over a quarter of its shorter neighbouring segment (6-60 m) instead of read as a kink; a sharper one (a junction turn) stays a corner. The ramp from 중부대로 up to 성남이천로 (a real radius of about 365 m) had been read as a 31 m corner and limited to 24 km/h.
+
 ### `AutoCurveSpeedFactor`
 
 The code divides predicted yaw rate by velocity at the same point to obtain curvature. It divides the 1.9 m/s² reference lateral-acceleration budget by the setting ratio, so a higher factor produces a lower curve target. Predicted future velocity is not used directly as a driving-speed target.
