@@ -130,6 +130,8 @@ Vehicle BSD is an assistive signal. It cannot cover every fast-closing vehicle, 
 
 ### `AtcLaneChangeNoBsd` — ATC lane change without BSD
 
+When the target side's BSD lights after a lane change started but before the car's centre crossed the line, the change waits again unless the driver is pushing toward it. An ATC lane change that ends unfinished (driver cancel, a car alongside) waits again after 3 s while the same guidance lasts; after two driver cancels that guidance is left to the driver.
+
 The entry condition when automatic turn control (ATC) moves into an **existing** neighboring lane before a turn.
 
 | Value | Behavior |

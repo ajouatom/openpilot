@@ -50,6 +50,11 @@ pub struct DesireHelper {
     pub lane_change_available_right: bool,
     /// 이번 회전(ATC turn 단계)에서 포켓차로로 이미 한 번 옮겼는지
     pub pocket_done: bool,
+    /// Seconds an ATC request has waited in Off since its lane change ended
+    /// unfinished; ATC_RETRY_S re-arms it (see the Off state).
+    pub atc_retry_timer: f64,
+    /// Driver torque cancels of this ATC request; ATC_CANCELS_MAX stops the retries.
+    pub atc_cancels: u8,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     #[serde(skip)]
@@ -168,6 +173,8 @@ impl Default for DesireHelper {
             lane_change_available_left: false,
             lane_change_available_right: false,
             pocket_done: false,
+            atc_retry_timer: 0.0,
+            atc_cancels: 0,
             stalk_counts: None,
             queued_lane_change: 0,
             finishing_timer: 0.0,
@@ -735,6 +742,7 @@ impl DesireHelper {
         if self.atc_type != kind && !(tesla && app != 0) {
             enabled = false;
             self.pocket_done = false;
+            self.atc_cancels = 0;
         }
         self.atc_type.clone_from(&navigation.atc_type);
         (blinker, enabled)
@@ -1147,7 +1155,15 @@ impl DesireHelper {
                                 && (!self.prev_desire_enabled
                                     || pocket_request
                                     || (driver_enabled
-                                        && (driver_changed || stalk_press == blinker)))
+                                        && (driver_changed || stalk_press == blinker))
+                                    // An ATC request stays on while its change ended
+                                    // unfinished (the driver cancelled it, a car came
+                                    // alongside); carrot never re-armed it and the car
+                                    // passed the turn (00000cf5 segment 79: one
+                                    // cancel at 326 m, nothing to the turn).
+                                    || (atc_only
+                                        && self.atc_retry_timer >= ATC_RETRY_S
+                                        && self.atc_cancels < ATC_CANCELS_MAX))
                                 && (!below_speed || pocket || remote_low || pocket_request)
                         }) {
                             self.lane_change_state = State::PreLaneChange;
@@ -1269,6 +1285,27 @@ impl DesireHelper {
                         let since = self
                             .crossing
                             .update(&input.model.lane_lines, self.lane_change_direction == 1);
+                        // A car in the target side's blind spot before the car's
+                        // centre crossed the line: wait again instead of going on
+                        // (00000cf5 segment 79: the right BSD lit 0.25 s into an
+                        // ATC change and the driver had to steer it back).
+                        let target_bsd = if self.lane_change_direction == 1 {
+                            car.left_blindspot
+                        } else {
+                            car.right_blindspot
+                        };
+                        // The driver pushing towards the change overrides it, as the
+                        // driver's push overrides BSD at the start.
+                        let pushing = car.steering_pressed
+                            && if self.lane_change_direction == 1 {
+                                car.steering_torque > 0.0
+                            } else {
+                                car.steering_torque < 0.0
+                            };
+                        if target_bsd && since < 0.0 && self.config.bsd >= 0 && !pushing {
+                            self.lane_change_state = State::PreLaneChange;
+                            self.lane_change_ll_prob = 1.0;
+                        }
                         if stalk_press != 0 && since >= 0.0 {
                             self.queued_lane_change = stalk_press;
                         }
@@ -1308,6 +1345,11 @@ impl DesireHelper {
         } else {
             self.lane_change_timer += DT;
         }
+        self.atc_retry_timer = if self.lane_change_state == State::Off && atc_only {
+            self.atc_retry_timer + DT
+        } else {
+            0.0
+        };
         self.left.commit_last();
         self.right.commit_last();
         self.prev_desire_enabled = enabled;
@@ -1318,6 +1360,9 @@ impl DesireHelper {
             self.lane_change_direction = 0;
             self.lane_change_state = State::Off;
             self.blinker_ignore = true;
+            if atc_only {
+                self.atc_cancels = self.atc_cancels.saturating_add(1);
+            }
         }
         if matches!(self.lane_change_state, State::Off | State::PreLaneChange) {
             self.crossing = LaneCrossing::default();
@@ -1486,6 +1531,10 @@ impl DesireHelper {
 /// blind spot and side clear. The car's own blind-spot signal counts even when
 /// Metres from the turn point below which the turn phase no longer looks for a pocket.
 const POCKET_TURN_MIN_DIST: f64 = 30.0;
+/// An ATC request whose lane change ended unfinished waits again after this long.
+const ATC_RETRY_S: f64 = 3.0;
+/// After this many driver cancels the ATC request is left to the driver.
+const ATC_CANCELS_MAX: u8 = 2;
 
 /// `LaneChangeBsd` tells the side state to ignore it.
 fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
@@ -1953,6 +2002,73 @@ mod pocket_tests {
         run(&mut helper, &input(65., "fork left", false), 40);
         assert_eq!(helper.lane_change_state, State::PreLaneChange);
         run(&mut helper, &input(29., "fork left", false), 5);
+        assert_eq!(helper.lane_change_state, State::Off);
+    }
+
+    fn atc_ready() -> DesireHelper {
+        let mut helper = DesireHelper::new(false, None);
+        helper.config.atc_without_bsd = true;
+        run(&mut helper, &middle_lane(60., ""), 10);
+        helper
+    }
+
+    #[test]
+    fn a_car_alongside_before_the_line_makes_the_change_wait_again() {
+        let mut helper = atc_ready();
+        let mut started = false;
+        for _ in 0..80 {
+            step(&mut helper, &middle_lane(60., "atc right"));
+            started |= helper.lane_change_state == State::Starting;
+            if started {
+                break;
+            }
+        }
+        assert!(started, "a clear right lane starts by itself");
+        let mut alongside = middle_lane(60., "atc right");
+        alongside.car.right_blindspot = true;
+        step(&mut helper, &alongside);
+        assert_eq!(
+            helper.lane_change_state,
+            State::PreLaneChange,
+            "waits, no desire"
+        );
+        assert_eq!(helper.desire, 0);
+        // the driver pushing right overrides it, as at the start
+        let mut pushed = alongside.clone();
+        pushed.car.steering_pressed = true;
+        pushed.car.steering_torque = -1.;
+        run(&mut helper, &pushed, 3);
+        assert_eq!(helper.lane_change_state, State::Starting);
+    }
+
+    #[test]
+    fn an_atc_change_cancelled_by_the_driver_waits_again_twice_at_most() {
+        let mut helper = atc_ready();
+        let mut cancels = 0;
+        for _ in 0..3 {
+            let mut started = false;
+            for _ in 0..200 {
+                step(&mut helper, &middle_lane(60., "atc right"));
+                if helper.lane_change_state == State::Starting {
+                    started = true;
+                    break;
+                }
+            }
+            if !started {
+                break;
+            }
+            let mut back = middle_lane(60., "atc right");
+            back.car.steering_pressed = true;
+            back.car.steering_torque = 1.;
+            step(&mut helper, &back);
+            assert_eq!(helper.lane_change_state, State::Off);
+            cancels += 1;
+        }
+        assert_eq!(
+            cancels, 2,
+            "retried once after 3 s, then left to the driver"
+        );
+        run(&mut helper, &middle_lane(60., "atc right"), 300);
         assert_eq!(helper.lane_change_state, State::Off);
     }
 }
