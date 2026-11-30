@@ -1063,3 +1063,37 @@ def test_ev4_atc_controlled_access_requires_fresh_road_evidence(ev4):
 
   receive(state, parsers, 8., [_hda_lc_frame(packer, parser.bus, 50, link_class=5)])
   assert not output(state, parser).vehicleNaviControlledAccessRoad
+
+
+@pytest.mark.parametrize('lead_m', [684., 690.])
+def test_ev4_camera_warning_matches_exact_093_profile_at_real_warning_lead(ev4, lead_m):
+  # EV4 0x364 MapSource=2 starts speed * 7.6 m before the camera (90 km/h -> 684-689 m on 00000371/0000035d/
+  # 00000373). The 6.0 s virtual window (540 m) used to miss the exact 0x093 profile, clamping the cap 150 m early.
+  state, parsers, packer = ev4
+  state.controls_ready_count = 122
+  bus = parsers[Bus.pt].bus
+  state.totalDistance = 0.
+  receive(state, parsers, 1.0, [(0x93, EV4_PROFILE_093_END90, bus)])  # kind=0 90 km/h @ 1998 m
+  ret = SimpleNamespace(speedLimit=0., vEgo=25.)
+  state._update_vehicle_navi_events(parsers[Bus.pt], ret, False, parsers[Bus.alt])
+  assert [e['target'] for e in state.vehicleNaviEvents if e['type'] == 'camera'] == [1998.0]
+
+  state.totalDistance = 1998. - lead_m
+  receive(state, parsers, 1.2, [_hda_frame(packer, bus, 90, map_source=2)])
+  ret = SimpleNamespace(speedLimit=90., vEgo=25.)
+  assert state._update_vehicle_navi_events(parsers[Bus.pt], ret, True, parsers[Bus.alt])
+  assert state.vehicleNaviCameraStatusEvent is not None
+  assert state.vehicleNaviCameraStatusEvent['target'] == 1998.0
+  assert state.vehicleNaviCameraTarget == 1998.0
+  assert ret.speedLimit == 90
+
+
+def test_ev4_camera_warning_lead_keeps_longer_user_distance_time(ev4):
+  state, _, _ = ev4
+  state.vehicleSpeedCameraDistanceTime = 6.0
+  assert state._vehicle_navi_camera_status_lead_time() == carstate.VEHICLE_NAVI_EV4_CAMERA_WARNING_LEAD_S
+  state.vehicleSpeedCameraDistanceTime = 12.0
+  assert state._vehicle_navi_camera_status_lead_time() == 12.0
+  state.canfd_ev4_navi = False
+  state.vehicleSpeedCameraDistanceTime = 6.0
+  assert state._vehicle_navi_camera_status_lead_time() == 6.0

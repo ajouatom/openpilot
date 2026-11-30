@@ -38,6 +38,11 @@ VEHICLE_SPEED_CAMERA_PARAM_UPDATE_FRAMES = round(1.0 / DT_CTRL)
 VEHICLE_NAVI_MAX_EVENT_DISTANCE = 2500.0
 VEHICLE_NAVI_PASSED_EVENT_DISTANCE = 30.0
 VEHICLE_NAVI_CAMERA_MATCH_MARGIN = 40.0
+# EV4 0x364 MapSource=2 starts a fixed lead before the physical camera: speed_kph * 7.6 m
+# (60->459, 70->528, 80->611-618, 90->684-689, 100->755-757 m on 16 EV4 warnings, 11/17-11/30).
+# A shorter speed * VehicleSpeedCameraDistanceTime window (6.0 s -> 540 m at 90) never reached the
+# exact 0x093 camera profile, so the cap clamped to the camera 100-160 m before the real camera.
+VEHICLE_NAVI_EV4_CAMERA_WARNING_LEAD_S = 7.6
 VEHICLE_NAVI_MAX_EVENTS = 32
 VEHICLE_NAVI_CAMERA_KINDS = (0, 1, 2)
 VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES = (1, 2, 3)  # Freeway, IC, JC
@@ -991,6 +996,12 @@ class CarState(CarStateBase):
   def _vehicle_navi_can_control_mode(raw_value):
     return min(3, max(0, raw_value))
 
+  def _vehicle_navi_camera_status_lead_time(self):
+    # Virtual camera endpoint behind a fresh warning, in seconds of the warning speed (km/h -> m).
+    if getattr(self, "canfd_ev4_navi", False):
+      return max(self.vehicleSpeedCameraDistanceTime, VEHICLE_NAVI_EV4_CAMERA_WARNING_LEAD_S)
+    return self.vehicleSpeedCameraDistanceTime
+
   def _update_vehicle_speed_camera_params(self):
     self.vehicleSpeedCameraParamsCounter += 1
     if self.vehicleSpeedCameraParamsCounter < VEHICLE_SPEED_CAMERA_PARAM_UPDATE_FRAMES:
@@ -1002,7 +1013,7 @@ class CarState(CarStateBase):
     changed = distance_time != self.vehicleSpeedCameraDistanceTime
     self.vehicleSpeedCameraDistanceTime = distance_time
     if changed and self.vehicleNaviCameraStatusTarget is not None:
-      self.vehicleNaviCameraStatusTarget = self.totalDistance + self.vehicleNaviCameraStatusSpeed * distance_time
+      self.vehicleNaviCameraStatusTarget = self.totalDistance + self.vehicleNaviCameraStatusSpeed * self._vehicle_navi_camera_status_lead_time()
     vehicle_navi_can_control = self._vehicle_navi_can_control_mode(self.op_params.get_int("VehicleNaviCanControl"))
     if vehicle_navi_can_control != self.vehicleNaviCanControl:
       self.vehicleNaviCanControl = vehicle_navi_can_control
@@ -2476,7 +2487,7 @@ class CarState(CarStateBase):
     # warning must not inherit a distant preview's virtual-distance origin.
     camera_status_speed = ret.speedLimit if speed_limit_cam else 0
     if camera_status_speed != self.vehicleNaviCameraStatusSpeed:
-      self.vehicleNaviCameraStatusTarget = (self.totalDistance + camera_status_speed * self.vehicleSpeedCameraDistanceTime
+      self.vehicleNaviCameraStatusTarget = (self.totalDistance + camera_status_speed * self._vehicle_navi_camera_status_lead_time()
                                             if camera_status_speed > 0 else None)
       self.vehicleNaviCameraStatusSpeed = camera_status_speed
 
