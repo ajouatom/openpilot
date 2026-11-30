@@ -175,7 +175,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
 | [Jetlink 폰 모델](jetlink.md) | `JetlinkJoinDriving` | 준비된 폰 모델이 주행 중 직진에서도 넘어갈지 |
 | [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
-| 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
+| 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
@@ -195,6 +195,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 `UseLaneLineSpeed`로 레인모드를 사용하더라도 모델 속도 궤적의 시작값이 실제 차속의 70% 미만이거나 끝값이 시작값의 70% 미만이면 일시적으로 레인리스로 전환합니다. 속도 조건이 약 1초간 연속으로 정상이고 기존 차선·속도 조건도 충족해야 레인모드로 복귀합니다.
 
 `LanelessCentering`(레인리스: 차선중앙 보정)은 레인모드를 쓰지 않고, 레인리스 주행에서 모델이 한쪽으로 치우칠 때 차선 중앙으로 살짝 당기는 보정입니다. 기본값 `0`은 꺼짐이고, `100`은 최대 횡가속 0.15m/s², `200`은 0.30m/s²까지 씁니다. 모델 경로가 약 2초 앞에서 차선 중앙과 어긋난 만큼 바로 보정하고, 남은 차량 위치 오차는 몇 초에 걸쳐 천천히 줄입니다. 30km/h 이상, 양쪽 차선이 모두 보이고(폭 2.6~4.3m), 차로 변경·회전·ATC·핸들 조작이 없고, 반경 200m보다 완만한 길에서만 동작하며 켜질 때 1초, 꺼질 때 0.5초에 걸쳐 바뀝니다. 레인모드가 동작 중이면 쓰지 않습니다. 모델이 자기 위치로 얼마나 강하게 되돌아가는지에 따라 효과가 달라지므로 `100`부터 시작하고, 여전히 치우치면 `150~200`으로 올리세요.
+
+`JetlinkLaneChangeBoost`(Jetlink 차선변경 보강)는 기본값 `100`(사용 안 함)입니다. 폰 모델(N16·LS2-nav)이 운전하는 동안 차선변경 시작 단계에서, 모델 조향 곡률 중 길이 굽은 만큼(차선에서 구한 곡률)을 뺀 차선변경 조향분을 (설정 ÷ 100 − 1)배 더합니다. `170`이면 차선변경 조향이 1.7배가 됩니다. 서울 왕복 기록에서 폰 모델은 차선변경 첫 2초 동안 내부 모델의 55~60%만 옆으로 계획했고, 운전자가 39번 중 10번을 더 넘겨 줬습니다(내부 모델 15번 중 1번). 그래서 `170`이 내부 모델과 비슷한 정도이며, 같은 기록에 적용하면 추가 횡가속은 대부분 0.2m/s² 이하입니다. 차선이 한쪽 이상 보이고 20km/h 이상이며 핸들 조작이 없을 때만 동작합니다. 반경 150m보다 급한 커브에서는 동작하지 않고, 추가 횡가속은 최대 0.6m/s²입니다. 차선변경 시작 단계가 끝나면 초당 1.5m/s²의 속도로 사라집니다. 레인모드가 켜져 있을 때는 동작하지 않습니다.
 
 `SteerActuatorDelay`는 높을수록 더 일찍 조향하도록 보상하고, `LatSmoothSec`는 높을수록 부드러워지는 대신 반응이 늦어질 수 있습니다. 두 값을 동시에 바꾸면 원인을 구분하기 어렵습니다.
 

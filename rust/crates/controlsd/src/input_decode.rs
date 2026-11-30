@@ -32,6 +32,8 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         jetlink_latched: jetlink.get_loss_latched(),
         jetlink: jetlink.get_source() == Ok(log_capnp::jetlink_frame_status::Source::Jetlink),
         lane_change: meta.get_lane_change_state() != Ok(log_capnp::LaneChangeState::Off),
+        lane_change_starting: meta.get_lane_change_state()
+            == Ok(log_capnp::LaneChangeState::LaneChangeStarting),
         lane_left: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Left),
         lane_right: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Right),
         assistant_id: meta

@@ -52,6 +52,8 @@ pub struct Model {
     pub jetlink_latched: bool,
     pub jetlink: bool,
     pub lane_change: bool,
+    /// laneChangeStarting (JetlinkLaneChangeBoost).
+    pub lane_change_starting: bool,
     pub lane_left: bool,
     pub lane_right: bool,
     /// meta.assistantLaneSignalId / Route (carrot voice_indicator).

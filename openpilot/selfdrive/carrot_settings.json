@@ -194,7 +194,8 @@
                 "UseLaneLineSpeed",
                 "UseLaneLineCurveSpeed",
                 "AdjustLaneOffset",
-                "LanelessCentering"
+                "LanelessCentering",
+                "JetlinkLaneChangeBoost"
               ]
             },
             {
@@ -2982,6 +2983,23 @@
       "min": 0,
       "max": 200,
       "default": 0,
+      "unit": 10,
+      "display_unit": "percent"
+    },
+    {
+      "group": "레인모드",
+      "name": "JetlinkLaneChangeBoost",
+      "title": "Jetlink 차선변경 보강 (100)%",
+      "descr": "폰 모델(N16·LS2-nav)의 차선변경 조향(길 굽음을 뺀 부분)을 키웁니다. 100: 사용안함, 170: 1.7배(서울 주행 기록상 내부 모델 수준), 250: 최대. 차선변경 시작 단계에서만, 차선이 보이고 20km/h 이상이며 핸들 조작이 없을 때 동작합니다. 반경 150m보다 급한 커브에서는 끄고 추가 횡가속은 최대 0.6m/s²입니다.",
+      "egroup": "LANE",
+      "etitle": "Jetlink lane-change boost (100)%",
+      "edescr": "Strengthens a phone model's (N16, LS2-nav) lane-change steering (beyond the road's bend). 100: off, 170: 1.7 times (about the internal model on a Seoul drive log), 250: maximum. Only while the change is starting, with a lane line seen, above 20 km/h and no driver steering; off in curves tighter than a 150 m radius, at most 0.6 m/s² added lateral acceleration.",
+      "cgroup": "转向",
+      "ctitle": "Jetlink 变道增强 (100)%",
+      "cdescr": "增强手机模型(N16·LS2-nav)的变道转向(去除道路弯曲部分)。100: 关闭, 170: 1.7倍(约等于内部模型), 250: 最大。仅在变道开始阶段、可见车道线、20km/h以上且无驾驶员转向时工作; 半径小于150m的弯道关闭, 额外横向加速度最大0.6m/s²。",
+      "min": 100,
+      "max": 250,
+      "default": 100,
       "unit": 10,
       "display_unit": "percent"
     },
