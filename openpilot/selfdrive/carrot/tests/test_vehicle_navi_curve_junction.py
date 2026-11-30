@@ -557,6 +557,8 @@ def test_junction_accel_uses_navigation_priority_and_live_service(fault):
   (0xB2, 0, 0, 1, 6),   # tollgate
   (0x30, 0, 0, 1, 6),   # tollgate close
   (0x48, 0, 0, 5, 7),   # U-turn -> Carrot xTurnInfo=7 (straight + stop speed)
+  (0x48, 0, 0, 2, 9),   # 0x48 on an IC/JC ramp is a loop connector (0000039c): NOO only, no stop-speed U-turn
+  (0x48, 0, 0, 1, 9),
   (0x70, 0, 0, 5, 8),   # destination approach (variant) -> Carrot xTurnInfo=8 (arrive)
   (0x72, 0, 0, 5, 8),   # destination approach -> Carrot xTurnInfo=8 (arrive)
   (0x2C, 0, 0, 5, 9),   # underpass straight -> straight NOO-only (ATC off)
@@ -652,6 +654,48 @@ def test_ev4_2a3_carplay_frozen_distance_keeps_dead_reckoning(monkeypatch):
   _step(cs, parsers, 1.0, [hda, stock], v_ego=0.0)
   cs.totalDistance += 300.0
   assert _step(cs, parsers, 1.2, [hda, stock], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(190.0)
+
+
+def _curve_ret(link_class_ok=True):
+  return SimpleNamespace(vEgo=25.0, leftBlinker=False, rightBlinker=False, vehicleNaviTurnInfo=-1, vehicleNaviTurnDistance=0.0,
+                         vehicleNaviCurveDistance=0.0, vehicleNaviCurveSpeed=0.0, vehicleNaviCurveTargetSpeed=0.0,
+                         vehicleNaviCurveCurvature=0.0, vehicleNaviCurveIsRamp=False)
+
+
+@pytest.mark.parametrize("exit_near_back_m,expect_promoted", [(50.0, True), (None, False), (450.0, False)])
+def test_ev4_taken_exit_horizon_reset_promotes_armed_ramp_curves(monkeypatch, exit_near_back_m, expect_promoted):
+  # 0000039c 11/30 21:52: taking the JC exit reset the stock horizon (0x099 CalculatedRoute=2) and discarded the armed
+  # 0x098 profile that already held the loop (60 km/h, 155-225 m ahead); the new path's 0x094 showed it 20-40 m out.
+  cs, _, _ = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  cs.totalDistance = 6565.0
+  cs.vehicleNaviCurveRouteState = 0
+  cs.vehicleNaviRampCurves = [
+    {"target": 6644.0, "span": 10.0, "curvature": 0.004, "speed": 79.0},
+    {"target": 6790.0, "span": 20.0, "curvature": 0.012, "speed": 60.0},
+    {"target": 6400.0, "span": 10.0, "curvature": 0.004, "speed": 71.0},  # already behind: dropped
+  ]
+  cs.vehicleNaviRampHoldSide = 2
+  cs.vehicleNaviRampHoldUntilNanos = 10_000_000_000
+  cs.vehicleNaviTbtExitNearOdom = None if exit_near_back_m is None else cs.totalDistance - exit_near_back_m
+  cs._apply_vehicle_navi_curve_segment({"calculated_route": 2, "path_index": 0}, 5_000_000_000)
+  assert cs.vehicleNaviCurveRouteState == 2 and cs.vehicleNaviRampCurves == []
+  ret = _curve_ret()
+  cs._update_vehicle_navi_curve_output(ret, 2, 0, True, now_ns=5_100_000_000)
+  if expect_promoted:
+    assert [c["target"] for c in cs.vehicleNaviPromotedCurves] == [6644.0, 6790.0]
+    assert ret.vehicleNaviCurveSpeed in (79.0, 60.0) and not ret.vehicleNaviCurveIsRamp
+    # The promoted loop survives the new path's first 0x099 (route 0) and still drives the curve target.
+    cs._apply_vehicle_navi_curve_segment({"calculated_route": 0, "path_index": 8}, 5_200_000_000)
+    cs.totalDistance = 6700.0
+    ret = _curve_ret()
+    cs._update_vehicle_navi_curve_output(ret, 3, 0, True, now_ns=5_300_000_000)
+    assert ret.vehicleNaviCurveSpeed == 60.0
+    # Leaving controlled-access roads drops the promoted profile.
+    cs._update_vehicle_navi_curve_output(_curve_ret(), 0, 0, True, now_ns=5_400_000_000)
+    assert cs.vehicleNaviPromotedCurves == []
+  else:
+    assert cs.vehicleNaviPromotedCurves == []
+    assert ret.vehicleNaviCurveSpeed == 0.0
 
 
 def test_ev4_2a3_dead_reckoning_counter_burst_guards_and_timeout(monkeypatch):

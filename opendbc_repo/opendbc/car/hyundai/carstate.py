@@ -151,6 +151,12 @@ VEHICLE_NAVI_RAMP_HOLD_NS = 6_000_000_000  # Keep armed ramp preview across blin
 VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE = 200.0  # Allow TBT rounding and taper/turn-point offsets
 VEHICLE_NAVI_RAMP_TBT_HOLD_POSITION_TOLERANCE = 60.0
 VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE = 500.0  # Arm ramp curves automatically when 0x2A3 TBT exit matches within 500 m
+# Taking an exit makes the stock navi reset its horizon (0x099 CalculatedRoute=2) and resend the new path's 0x094
+# curves from just ahead of the car (0000039c 11/30 21:52: the JC loop's 44 km/h target first appeared 20-40 m before
+# it). The armed 0x098 ramp profile already described that loop 155-225 m ahead, so when the reset follows a confirmed
+# exit, keep those ramp curves as the new path's curves instead of discarding them.
+VEHICLE_NAVI_RAMP_PROMOTE_TBT_NEAR_M = 60.0  # TBT exit counted down to within this distance ...
+VEHICLE_NAVI_RAMP_PROMOTE_WINDOW_M = 200.0  # ... no more than this far back when the horizon reset arrives
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
 VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE = 0x49
 VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE = 0x01
@@ -354,6 +360,8 @@ class CarState(CarStateBase):
     self.vehicleNaviRampHoldSide = 0
     self.vehicleNaviRampHoldUntilNanos = 0
     self.vehicleNaviRampHoldTbtPosition = None
+    self.vehicleNaviPromotedCurves = []
+    self.vehicleNaviTbtExitNearOdom = None
     self.vehicleNaviCurveRouteActive = False
     self.vehicleNaviCurveRouteState = 3
     self.vehicleNaviCurvePathIndex = None
@@ -1446,17 +1454,30 @@ class CarState(CarStateBase):
       self.vehicleNaviCurveRouteActive = False
       self.vehicleNaviCurvePathIndex = path_index
     elif route == 2:
+      promoted = self._vehicle_navi_ramp_curves_for_taken_exit(timestamp)
       self.vehicleNaviRouteResetTimestamp = timestamp
       self.vehicleNaviCurveRouteState = 2
       self.vehicleNaviCurveRouteActive = False
       self.vehicleNaviCurvePathIndex = None
       self._clear_vehicle_navi_curves()
+      if promoted:
+        self.vehicleNaviPromotedCurves = promoted
     else:
       self.vehicleNaviRouteResetTimestamp = timestamp
       self.vehicleNaviCurveRouteState = 3
       self.vehicleNaviCurveRouteActive = False
       self.vehicleNaviCurvePathIndex = None
       self._clear_vehicle_navi_curves()
+
+  def _vehicle_navi_ramp_curves_for_taken_exit(self, timestamp):
+    # Promote the armed ramp profile only when the car is demonstrably taking that exit: the ramp preview is armed
+    # for a side (TBT exit or matching blinker) and the TBT exit itself was counted down to the diverge point.
+    armed = self.vehicleNaviRampHoldSide in (1, 2) and (timestamp <= 0 or timestamp <= self.vehicleNaviRampHoldUntilNanos)
+    near = getattr(self, "vehicleNaviTbtExitNearOdom", None)
+    if not armed or near is None or not 0.0 <= self.totalDistance - near <= VEHICLE_NAVI_RAMP_PROMOTE_WINDOW_M:
+      return []
+    return [dict(curve) for curve in self.vehicleNaviRampCurves
+            if curve["target"] + curve.get("span", 0.0) >= self.totalDistance]
 
   @staticmethod
   def _decode_ev4_navi_section(values):
@@ -1575,17 +1596,26 @@ class CarState(CarStateBase):
     self.vehicleNaviRampCurves = [
       curve for curve in self.vehicleNaviRampCurves if curve["target"] + curve.get("span", 0.0) >= self.totalDistance
     ]
+    self.vehicleNaviPromotedCurves = [
+      curve for curve in getattr(self, "vehicleNaviPromotedCurves", [])
+      if curve["target"] + curve.get("span", 0.0) >= self.totalDistance
+    ]
     curve_road_allowed = hda_fresh and link_class in VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES
     ret.vehicleNaviCurveRoadAllowed = curve_road_allowed
     ret.vehicleNaviCurveRouteActive = self.vehicleNaviCurveRouteActive
     ret.vehicleNaviCurveRouteState = self.vehicleNaviCurveRouteState
     ret.vehicleNaviFrwInfo = frw_info if curve_road_allowed else 0
+    if not curve_road_allowed:
+      self.vehicleNaviPromotedCurves = []
     if not curve_road_allowed or self.vehicleNaviCurveRouteState not in (0, 1):
       self.vehicleNaviRampHoldSide = 0
       self.vehicleNaviRampHoldUntilNanos = 0
+      if curve_road_allowed and self.vehicleNaviPromotedCurves:
+        # Between the exit's horizon reset and the new path's 0x099/0x094, the promoted ramp profile is all we know.
+        self._emit_vehicle_navi_curve(ret, [(curve, False) for curve in self.vehicleNaviPromotedCurves])
       return
 
-    candidates_raw = [(curve, False) for curve in self.vehicleNaviCurves]
+    candidates_raw = [(curve, False) for curve in self.vehicleNaviCurves + self.vehicleNaviPromotedCurves]
     left_blinker = bool(getattr(ret, "leftBlinker", False))
     right_blinker = bool(getattr(ret, "rightBlinker", False))
     both_blinkers = left_blinker and right_blinker
@@ -1646,7 +1676,9 @@ class CarState(CarStateBase):
       ramp_armed = hold_active
     if ramp_armed:
       candidates_raw.extend((curve, True) for curve in self.vehicleNaviRampCurves)
+    self._emit_vehicle_navi_curve(ret, candidates_raw)
 
+  def _emit_vehicle_navi_curve(self, ret, candidates_raw):
     candidates = []
     for curve, is_ramp in candidates_raw:
       if curve["speed"] >= 250.0:
@@ -1729,7 +1761,10 @@ class CarState(CarStateBase):
     elif display_type in (0xB2, 0x30):  # tollgate (TG)
       turn_info = 6
     elif display_type == 0x48:  # U-turn (Carrot xTurnInfo=7: straight + stop-speed, no left-turn steering)
-      turn_info = 7
+      # On a freeway/IC/JC link a 0x48 is a ~180 deg loop connector, never a stop-and-turn U-turn: 0000039c (11/30
+      # 21:55) braked to a 1 km/h target and 7 km/h actual on an IC ramp. Keep NOO guidance and let curve control
+      # (vNAVI 0x094/0x098, vision) set the loop speed.
+      turn_info = 9 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 7
     elif display_type in (0x70, 0x72):  # destination approach (Carrot xTurnInfo=8: arrive)
       turn_info = 8
     elif display_type in (0x2C, 0x2E, 0x4C, 0x54, 0x58, 0x5B, 0x73, 0x77, 0xB7):
@@ -1797,6 +1832,8 @@ class CarState(CarStateBase):
     if decoded["carplay"] and traveled > max(VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M, 2.0 * decoded["step_m"]):
       floor_dist = 0.0  # frozen CarPlay distance: the displayed value no longer bounds the real one
     interp_dist = max(floor_dist, self.vehicleNaviTbtAnchorDist - traveled)
+    if decoded["turn_info"] in (3, 4) and interp_dist <= VEHICLE_NAVI_RAMP_PROMOTE_TBT_NEAR_M:
+      self.vehicleNaviTbtExitNearOdom = self.totalDistance
     ret.vehicleNaviTurnInfo = decoded["turn_info"]
     ret.vehicleNaviTurnDistance = float(interp_dist)
     ret.vehicleNaviTurnNextDistance = float(decoded["next_dist_m"])
