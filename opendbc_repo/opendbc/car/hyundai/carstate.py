@@ -1573,12 +1573,12 @@ class CarState(CarStateBase):
     tbt_turn_dist = float(getattr(ret, "vehicleNaviTurnDistance", 0.0))
     tbt_exit_side = 1 if tbt_turn_info == 3 else (2 if tbt_turn_info == 4 else 0)
     tbt_has_guidance = tbt_turn_info > 0
-    # A short TBT exit prompt can overlap the HDA advisory for a different exit.
-    tbt_matches_exit = (tbt_exit_side in (1, 2) and 0 <= tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE and
-                        (expected_exit is None or
-                         (tbt_exit_side == expected_exit_side and
-                          abs(tbt_turn_dist - max(0.0, expected_exit["start"] - self.totalDistance)) <=
-                          VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE)))
+    # FrwInfo alone cannot identify the exit associated with a short TBT prompt.
+    tbt_matches_exit = (
+      expected_exit is not None and tbt_exit_side == expected_exit_side and
+      0 <= tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE and
+      abs(tbt_turn_dist - max(0.0, expected_exit["start"] - self.totalDistance)) <= VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE
+    )
     # Suppress highway lane-change blinker false triggers when active 0x2A3 TBT is guiding straight (9) or elsewhere.
     tbt_suppresses_blinker = tbt_has_guidance and not tbt_matches_exit
 
