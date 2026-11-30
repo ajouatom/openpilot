@@ -68,6 +68,7 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         brake_pressed: reader.get_brake_pressed(),
         steering_pressed: reader.get_steering_pressed(),
         steering_torque: f64::from(reader.get_steering_torque()),
+        steering_angle_deg: f64::from(reader.get_steering_angle_deg()),
         can_valid: reader.get_can_valid(),
         can_timeout: reader.get_can_timeout(),
     })

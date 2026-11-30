@@ -22,6 +22,7 @@ pub struct CarState {
     pub brake_pressed: bool,
     pub steering_pressed: bool,
     pub steering_torque: f64,
+    pub steering_angle_deg: f64,
     pub can_valid: bool,
     pub can_timeout: bool,
 }
