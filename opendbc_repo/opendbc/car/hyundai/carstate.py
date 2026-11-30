@@ -96,6 +96,10 @@ VEHICLE_NAVI_TBT_STOCK_100M_BIAS_M = 50.0
 VEHICLE_NAVI_TBT_STOCK_100M_LAG_S = 0.6
 VEHICLE_NAVI_TBT_STOCK_100M_MIN_BIAS_M = 30.0
 VEHICLE_NAVI_TBT_STOCK_10M_BIAS_M = 4.5
+# CarPlay TMap normally refreshes 0x2A3 every ~1 s (1 m steps below 1 km). It occasionally freezes on one value
+# while the car keeps moving (000003a2: 416 m held for 787 m; 0000038a: 667 m held for 534 m, resuming at 135 m vs.
+# 126 m dead-reckoned). Once the car has travelled this far past the anchor, keep dead-reckoning past raw - step.
+VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M = 60.0
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
@@ -1790,6 +1794,8 @@ class CarState(CarStateBase):
       self.vehicleNaviTbtAnchorOdom = self.totalDistance
     traveled = max(0.0, self.totalDistance - self.vehicleNaviTbtAnchorOdom)
     floor_dist = max(0.0, raw_dist - decoded["step_m"])
+    if decoded["carplay"] and traveled > max(VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M, 2.0 * decoded["step_m"]):
+      floor_dist = 0.0  # frozen CarPlay distance: the displayed value no longer bounds the real one
     interp_dist = max(floor_dist, self.vehicleNaviTbtAnchorDist - traveled)
     ret.vehicleNaviTurnInfo = decoded["turn_info"]
     ret.vehicleNaviTurnDistance = float(interp_dist)

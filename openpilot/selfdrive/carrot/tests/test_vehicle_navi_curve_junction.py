@@ -623,6 +623,37 @@ def test_ev4_2a3_stock_rounding_bias_vs_carplay(monkeypatch):
   assert _step(cs, parsers, 1.2, [hda, tbt(2, 598, side=0xFFFF)], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(598.0)
 
 
+def test_ev4_2a3_carplay_frozen_distance_keeps_dead_reckoning(monkeypatch):
+  # 000003a2 seg 30-31: CarPlay TMap held 0x93 (right exit) at 416 m for 28 s / 787 m while the car took the exit.
+  cs, parsers, packer = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  bus = parsers[Bus.pt].bus
+  hda = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 1}))
+  frozen = (Bus.pt, packer.make_can_msg("CANFD_NAVI_TBT_2A3", bus, {
+    "ALIVE_COUNTER": 1, "TBT_DISPLAY_TYPE": 0x93, "TBT_SIDE_STREET": 0xFFFF,
+    "TBT_DISTANCE_TURN_POINT": 416, "TBT_SCALE": 0,
+  }))
+  ret = _step(cs, parsers, 1.0, [hda, frozen], v_ego=0.0)
+  assert ret.vehicleNaviTurnInfo == 4 and ret.vehicleNaviTurnDistance == pytest.approx(416.0)
+  # Normal CarPlay jitter: a few metres without a refresh stays bounded at raw - 5 m.
+  cs.totalDistance += 40.0
+  assert _step(cs, parsers, 1.2, [hda, frozen], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(411.0)
+  # Frozen for 300 m: keep counting down instead of sticking at 411 m.
+  cs.totalDistance += 260.0
+  assert _step(cs, parsers, 1.4, [hda, frozen], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(116.0)
+  cs.totalDistance += 500.0
+  assert _step(cs, parsers, 1.6, [hda, frozen], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(0.0)
+
+  # Stock navi (not CarPlay) keeps its raw - step bound.
+  cs, parsers, packer = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  bus = parsers[Bus.pt].bus
+  hda = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 1}))
+  stock = (Bus.pt, packer.make_can_msg("CANFD_NAVI_TBT_2A3", bus, {
+    "ALIVE_COUNTER": 1, "TBT_DISPLAY_TYPE": 0x42, "TBT_DISTANCE_TURN_POINT": 200, "TBT_SCALE": 0}))
+  _step(cs, parsers, 1.0, [hda, stock], v_ego=0.0)
+  cs.totalDistance += 300.0
+  assert _step(cs, parsers, 1.2, [hda, stock], v_ego=0.0).vehicleNaviTurnDistance == pytest.approx(190.0)
+
+
 def test_ev4_2a3_dead_reckoning_counter_burst_guards_and_timeout(monkeypatch):
   cs, parsers, packer = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
   bus = parsers[Bus.pt].bus
