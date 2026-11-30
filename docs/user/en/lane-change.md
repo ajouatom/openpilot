@@ -143,6 +143,8 @@ To the **left**, into an existing lane, it starts by itself only when TMAP's lan
 
 ### `AtcLaneCount` — ATC lane count
 
+When TMAP's lane guidance for that turn point (within 80 m) arrives, it is used before the node-link. TMAP tells the car's lane and the route lanes, so the lane changes start at **the changes to the nearest route lane × 5 s of travel at the road limit + the turn-desire distance** (never shorter than the original, at most 600 m). Already in a route lane, ATC does not change lanes. The number of changes is logged at the end of `carrotMan.atcLanes` as `,t<changes>`.
+
 The original ATC starts its lane changes for a turn 160-350 m ahead by road limit, whatever the road's width: at the edge of a five-lane road it must change lanes four times in that distance before a left turn. This setting starts earlier from the direction's lane count in the Korean standard node-link.
 
 | Value | Behavior |

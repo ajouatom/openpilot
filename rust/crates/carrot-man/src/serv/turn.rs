@@ -53,6 +53,18 @@ const LANE_START_MAX: f64 = 600.;
 /// a turn by road limit whatever the road's width; on a road of `lanes` lanes
 /// (node-link, AtcLaneCount) each lane beyond two adds LANE_CHANGE_S of travel
 /// at the road limit (4 lanes at 50 km/h: 200 -> 339 m).
+/// Where a turn's ATC lane changes start from TMAP's lane guidance: `changes`
+/// lane changes to the nearest route lane, each LANE_CHANGE_S of travel at the
+/// road limit, finished by `turn_start` (where the turn desire begins); never
+/// before carrot's `fork_start`, at most LANE_START_MAX.
+pub fn guided_start(fork_start: f64, changes: u8, road_limit: f64, turn_start: f64) -> f64 {
+    if changes == 0 {
+        return fork_start;
+    }
+    (f64::from(changes) * road_limit.max(30.) / 3.6 * LANE_CHANGE_S + turn_start)
+        .clamp(fork_start, LANE_START_MAX.max(fork_start))
+}
+
 pub fn lane_start(fork_start: f64, lanes: Option<u8>, road_limit: f64) -> f64 {
     match lanes {
         Some(n) if n >= 3 => (fork_start
@@ -93,7 +105,23 @@ impl CarrotServ {
         } else {
             None
         };
-        let turn_lane_start = lane_start(fork_start, lanes, self.nav.road_limit);
+        let changes = if check && self.settings.atc_lane_count {
+            self.nav
+                .lane_guide
+                .as_ref()
+                .and_then(|guide| guide.changes_for(distance))
+        } else {
+            None
+        };
+        if check {
+            self.nav.atc_lane_changes = changes;
+        }
+        // TMAP's lane guidance knows the car's lane; the node-link only the
+        // lane count, so it assumes the far side.
+        let turn_lane_start = match changes {
+            Some(k) => guided_start(fork_start, k, self.nav.road_limit, turn_start),
+            None => lane_start(fork_start, lanes, self.nav.road_limit),
+        };
         let (kind, speed, end, start) = match turn_info {
             1 => (
                 "turn left",
@@ -280,5 +308,37 @@ mod uturn_arrive_tests {
             assert!(result.kind.starts_with("none"), "{}", result.kind);
             assert_eq!(result.desired, 250.);
         }
+    }
+}
+
+#[cfg(test)]
+mod guided_start_tests {
+    use super::guided_start;
+    use crate::serv::types::LaneGuide;
+
+    #[test]
+    fn tmap_lanes_set_how_early_the_lane_changes_start() {
+        // lane 1 of 4, a right turn from lane 4: three changes at 50 km/h
+        let guide = LaneGuide::from_tmap(true, 4, 1, 300, &[0, 0, 0, 16]).unwrap();
+        assert_eq!(guide.changes_for(320.), Some(3));
+        let start = guided_start(200., 3, 50., 50.);
+        assert!((start - 258.3).abs() < 0.1, "{start}");
+        assert_eq!(
+            guided_start(200., 1, 50., 50.),
+            200.,
+            "one change fits carrot's window"
+        );
+        assert_eq!(guided_start(200., 0, 50., 50.), 200.);
+        assert_eq!(guided_start(350., 6, 100., 60.), 600.);
+    }
+
+    #[test]
+    fn guidance_for_another_point_or_without_the_lane_is_not_used() {
+        let guide = LaneGuide::from_tmap(true, 4, 2, 150, &[8, 8, 0, 0]).unwrap();
+        assert_eq!(guide.changes_for(140.), Some(0), "already in a route lane");
+        assert_eq!(guide.changes_for(400.), None, "another point");
+        assert!(LaneGuide::from_tmap(true, 4, -1, 150, &[8, 8, 0, 0]).is_none());
+        assert!(LaneGuide::from_tmap(false, 4, 2, 150, &[8, 8, 0, 0]).is_none());
+        assert!(LaneGuide::from_tmap(true, 4, 2, 150, &[0, 0, 0, 0]).is_none());
     }
 }

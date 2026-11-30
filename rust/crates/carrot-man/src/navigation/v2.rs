@@ -54,6 +54,14 @@ pub struct Status {
 pub struct Lane {
     pub meta: Meta,
     pub road_category: i64,
+    /// TMAP lane guidance: visible, lane count, the car's lane from the left
+    /// (1-based, -1 unknown), distance to the guided point and per-lane
+    /// `available` flags (non-zero = the lane keeps to the route).
+    pub visible: bool,
+    pub count: i64,
+    pub current_lane: i64,
+    pub distance_m: i64,
+    pub available: Vec<i64>,
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]

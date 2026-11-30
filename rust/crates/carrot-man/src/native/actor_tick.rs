@@ -26,6 +26,8 @@ const PARAMS_EVERY: u32 = 20;
 static PARAMS_TICK: AtomicU32 = AtomicU32::new(0);
 static CURVE_FACTOR_BITS: AtomicU64 = AtomicU64::new(0);
 static ONROAD: AtomicBool = AtomicBool::new(false);
+/// When the last carrotNavi lane record arrived; older than 3 s is dropped.
+static LANE_GUIDE_AT: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Tick<'a> {
     pub owner: &'a mut Owner,
     pub sub: &'a mut SubMaster,
@@ -80,9 +82,27 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         )?;
     }
     if let Some(payload) = inputs.v2.clone() {
+        let lane = &payload.lane_current;
+        owner.serv.nav.lane_guide = lane
+            .meta
+            .present
+            .then(|| {
+                crate::serv::types::LaneGuide::from_tmap(
+                    lane.visible,
+                    lane.count,
+                    lane.current_lane,
+                    lane.distance_m,
+                    &lane.available,
+                )
+            })
+            .flatten();
+        LANE_GUIDE_AT.store(mono.to_bits(), Ordering::Relaxed);
         owner.navigation.accept_v2(payload, mono);
     } else if !inputs.v2_alive {
         owner.navigation.v2_transport_lost(mono);
+    }
+    if mono - f64::from_bits(LANE_GUIDE_AT.load(Ordering::Relaxed)) > 3. {
+        owner.serv.nav.lane_guide = None;
     }
     let projected = owner.navigation.select(mono).map_err(Error::Contract)?;
     let action = owner.serv.project(projected.clone());
