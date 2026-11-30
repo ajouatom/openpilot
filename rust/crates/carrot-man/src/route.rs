@@ -207,7 +207,10 @@ pub(crate) fn curve_speed(path: &[Point], v_ego: f64, deceleration: f64) -> f64 
     const SPACING_SHARE: f64 = 0.25;
     const SPREAD_MAX_TURN: f64 = 40.;
     const LATERAL: f64 = 1.8;
-    const RESPONSE_S: f64 = 1.;
+    // The planner only brakes once this cap falls below the speed, so it trails
+    // the ramp: at 00000cf5 segment 190 the car reached the right turn at
+    // 37 km/h with a 30 km/h cap and was slowest at the exit. 2 s, not 1.
+    const RESPONSE_S: f64 = 2.;
     const NONE: f64 = 300.;
     let Some(start) = (0..path.len()).min_by(|a, b| {
         path[*a]
