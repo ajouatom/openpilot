@@ -323,8 +323,8 @@ impl LaneGuide {
             .filter(|(_, flag)| **flag != 0)
             .map(|(lane, _)| lane)
             .collect();
-        (visible && count >= 2 && (1..=count).contains(&current) && !on_route.is_empty()).then(
-            || Self {
+        (visible && count >= 2 && (1..=count).contains(&current) && !on_route.is_empty()).then_some(
+            Self {
                 count,
                 current,
                 on_route,
