@@ -164,3 +164,32 @@ def test_route_geometry_follows_guidance_owner(navigation):
   serv.active_count = 0
   man._select_navigation_route(None)
   assert man.navi_points == [(127., 37.), (127.1, 37.1)]
+
+
+@pytest.mark.parametrize("separate,external,stock_mode,expected_turn,expected_speed", [
+  (False, False, 0, True, 30),
+  (True, False, 0, False, 15),
+  (True, False, 1, True, 15),
+  (True, False, 2, True, 15),
+  (True, False, 3, False, 15),
+  (True, True, 3, True, 30),
+])
+def test_stock_atc_applies_separate_settings_only_to_stock_guidance(
+    navigation, separate, external, stock_mode, expected_turn, expected_speed):
+  serv, sm, values, update = navigation
+  values.update(VehicleNaviAtcControl=1, VehicleNaviAtcSeparateSettings=int(separate),
+                VehicleNaviAtcMode=stock_mode, VehicleNaviAtcTurnSpeed=15,
+                VehicleNaviAtcTurnEnd=12, VehicleNaviAtcMapChange=1)
+  sm["carState"].vehicleNaviTurnInfo = 2
+  sm["carState"].vehicleNaviTurnDistance = 35
+  sm["carState"].vehicleNaviTurnDisplayType = 0x43
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = external
+  serv.atc_activate_count = 1
+  result, _ = update()
+  assert result.vehicleNaviAtcActive == (not external)
+  assert (result.atcType != "none") == expected_turn
+  assert serv.atcSpeed == expected_speed
+  assert serv.atcDist == pytest.approx((12 if separate and not external else 5) * expected_speed / 3.6)
+  if not external:
+    assert (result.desiredSource == "hda_atc") == (not separate or stock_mode in (2, 3))
+    assert (result.carrotCmd == "DISPLAY" and result.carrotArg == "MAP") == separate
