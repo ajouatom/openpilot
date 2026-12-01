@@ -105,8 +105,8 @@ def test_rear_camera_hold_uses_meter_values_and_persistent_default(settings, par
   assert (hold["min"], hold["max"], hold["default"], hold["unit"]) == (0, 300, 100, 10)
   assert '"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
-  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
-  cameras = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
+  speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
+  cameras = next(group for group in speed["groups"] if group["id"] == "SPEED_CAMERA")
   assert hold["name"] in cameras["params"]
 
 
@@ -437,28 +437,30 @@ def test_driver_monitoring_setting_is_default_on_search_only_and_session_state_i
   assert '{"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}}' in params_keys
 
 
-def test_vnavi_and_shared_settings_have_one_card_with_three_sections(settings):
+def test_vnavi_settings_are_separate_and_master_switch_is_first(settings):
   _, by_name, _ = group_index(settings)
   categories = build_menu_categories(settings, by_name)
-  assert all(category["id"] != "VNAVI" for category in categories)
-  cards = [(category["id"], group) for category in categories for group in category["groups"]]
-  [card] = [group for category_id, group in cards if category_id == "DRIVING" and group["id"] == "VNAVI"]
-  camera, curve, tbt = card["sections"]
-  assert [section["id"] for section in (camera, curve, tbt)] == ["VNAVI_CAMERA", "VNAVI_CURVE", "VNAVI_TBT"]
-  by_section = [set(section["items"]) for section in card["sections"]]
-  [camera_items, _, tbt_items] = by_section
-  assert {name for name in by_name if name.startswith("AutoNavi")} <= camera_items
-  assert {name for name in by_name if name.startswith("AutoTurn")} | {"AtcPreLaneChange"} <= tbt_items
-  assert {name for name in by_name if name.startswith(("VehicleNavi", "VehicleSpeedCamera"))} <= set.union(*by_section)
+  driving = next(category for category in categories if category["id"] == "DRIVING")
+  [card] = [group for group in driving["groups"] if group["id"] == "VNAVI"]
+  master, camera, curve, tbt = card["sections"]
+  assert [section["id"] for section in card["sections"]] == ["VNAVI_SETTINGS", "VNAVI_CAMERA", "VNAVI_CURVE", "VNAVI_TBT"]
+  assert master["items"] == ["VehicleNaviAtcSeparateSettings"]
+  assert by_name[master["items"][0]]["default"] == 0
+  assert "VehicleNaviAtcPreLaneChange" in tbt["items"]
+  assert by_name["VehicleNaviAtcPreLaneChange"]["default"] == 0
+  assert '{"VehicleNaviAtcPreLaneChange", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
   names = [name for section in card["sections"] for name in section["items"]]
   assert len(names) == len(set(names))
-  for name in names:
-    parent = by_name[name].get("detail_parent")
-    if parent:
-      assert any({name, parent} <= section for section in by_section)
-  elsewhere = {name for _, group in cards if group is not card for section in group["sections"] for name in section["items"]}
+  assert set(names) == {name for name in by_name if name.startswith(("VehicleNavi", "VehicleSpeedCamera"))}
+  elsewhere = {name for category in categories for group in category["groups"] if group is not card
+               for section in group["sections"] for name in section["items"]}
   assert not elsewhere.intersection(names)
+  steering = next(group for group in driving["groups"] if group["id"] == "STEER")
+  lane_change = next(section for section in steering["sections"] if section["id"] == "STEER_LANECHANGE")
+  assert {"AutoTurnControl", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd", "AutoTurnMapChange",
+          "AtcPreLaneChange"} <= set(lane_change["items"])
+  assert "AutoTurnControlRightLaneChange" in elsewhere
 
 
 def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):
@@ -488,8 +490,8 @@ def test_speed_bump_early_release_distance_is_exposed_in_centimeters(settings, p
   assert distance["risk"] == "high"
 
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
-  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
-  bump = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
+  speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
+  bump = next(group for group in speed["groups"] if group["id"] == "SPEED_BUMP")
   assert "AutoNaviSpeedBumpEndDistance" in bump["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")

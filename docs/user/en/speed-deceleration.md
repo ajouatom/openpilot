@@ -7,7 +7,7 @@
 
 This page explains all **speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
 
-Use **Carrot Web → Settings → Driving → Stock Navi (vNAVI)** for stock navigation and shared camera, speed bump and ATC settings. Road speed limits, general curve speed and traffic light settings are under **Settings → Driving → Speed & Decel**.
+Shared camera and speed bump settings are under **Settings → Driving → Speed & Decel**. Carrot navigation ATC settings are under **Settings → Driving → Steering**. The first switch in the **Stock Navi (vNAVI)** card selects dedicated vNAVI ATC values when on and Carrot navigation ATC values when off.
 
 ### Speed and distance units
 

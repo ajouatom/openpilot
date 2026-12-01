@@ -90,6 +90,8 @@ class DesireHelper:
     self.atc_type = ""
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
     self.atcPreLaneChange = False
+    self.vehicleNaviAtcSeparateSettings = False
+    self.vehicleNaviAtcPreLaneChange = False
     self.atc_pre_lane_move = False
 
     # auto lane change
@@ -169,6 +171,8 @@ class DesireHelper:
     if self.frame % 100 == 0:
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.atcPreLaneChange = self.params.get_bool("AtcPreLaneChange")
+      self.vehicleNaviAtcSeparateSettings = self.params.get_bool("VehicleNaviAtcSeparateSettings")
+      self.vehicleNaviAtcPreLaneChange = self.params.get_bool("VehicleNaviAtcPreLaneChange")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
@@ -274,9 +278,9 @@ class DesireHelper:
     return bool(getattr(carstate, "vehicleNaviControlledAccessRoad", False) or getattr(carstate, "naviMotorway", False) or
                 getattr(carstate, "vehicleNaviCurveRoadAllowed", False))
 
-  def _atc_pre_lane_direction(self, carstate, carrotMan, lateral_active):
+  def _atc_pre_lane_direction(self, carstate, carrotMan, lateral_active, pre_lane_enabled):
     """Side to move toward ahead of a freeway fork/exit, or BLINKER_NONE once already in the last lane there."""
-    if not getattr(self, "atcPreLaneChange", False) or not lateral_active or not self._controlled_access_road(carstate):
+    if not pre_lane_enabled or not lateral_active or not self._controlled_access_road(carstate):
       return BLINKER_NONE
     atc_type = str(getattr(carrotMan, "atcType", ""))
     if atc_type.endswith(" canceled"):
@@ -562,7 +566,9 @@ class DesireHelper:
       assistant_direction = None
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
-    pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active)
+    stock_atc_settings = self.vehicleNaviAtcSeparateSettings and getattr(carrotMan, "vehicleNaviAtcActive", False)
+    pre_lane_enabled = self.vehicleNaviAtcPreLaneChange if stock_atc_settings else self.atcPreLaneChange
+    pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active, pre_lane_enabled)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote, pre_lane_direction)
     # A pre-lane move is an ordinary one-lane change into an existing lane (not a newly appearing exit lane).
     self.atc_pre_lane_move = bool(atc_enabled and not driver_enabled and pre_lane_direction != BLINKER_NONE and
@@ -577,12 +583,12 @@ class DesireHelper:
       atc_enabled and not self._auto_app_direction and
       self.atc_type in ("fork left", "fork right", "atc left", "atc right")
     )
-    # With AtcPreLaneChange on, left ATC lane changes are automatic on every road (same gates as right ones).
+    # When the selected ATC settings allow it, left lane changes use the same gates as right ones.
     atc_lane_change_manual_only = (
       atc_lane_change_requested and
       not driver_enabled and
       self.atc_type in ("fork left", "atc left") and
-      not getattr(self, "atcPreLaneChange", False)
+      not pre_lane_enabled
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Do not treat a blocked->available retry as permission to cross solid/unknown lines.

@@ -133,10 +133,11 @@ class TestAtcPreLaneMove:
       side.lane_appeared = False
       side.lane_exist_count.counter = 10    # a lane exists on that side -> not the last lane
 
-  def run(self, atc_type, dist, *, highway=True, frames=3):
+  def run(self, atc_type, dist, *, highway=True, frames=3, stock_atc=False):
     car = make_car_state()
     car.vehicleNaviControlledAccessRoad = highway
     carrot_man = SimpleNamespace(atcType=atc_type, xDistToTurn=dist, carrotCmdIndex=0, carrotCmd="", carrotArg="")
+    carrot_man.vehicleNaviAtcActive = stock_atc
     for _ in range(frames):
       self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
     return self.helper.lane_change_state, self.helper.lane_change_direction
@@ -150,6 +151,21 @@ class TestAtcPreLaneMove:
   def test_moves_toward_fork_within_2km_on_freeway(self, atc_type, direction):
     state, lc_dir = self.run(atc_type, 1500)
     assert state == log.LaneChangeState.laneChangeStarting and lc_dir == direction
+
+  @pytest.mark.parametrize('stock,separate,shared,stock_pre_move,expected', [
+    (False, True, True, False, True),
+    (False, True, False, True, False),
+    (True, False, True, False, True),
+    (True, False, False, True, False),
+    (True, True, True, False, False),
+    (True, True, False, True, True),
+  ])
+  def test_pre_lane_move_uses_settings_for_active_navigation(self, stock, separate, shared, stock_pre_move, expected):
+    self.helper.atcPreLaneChange = shared
+    self.helper.vehicleNaviAtcSeparateSettings = separate
+    self.helper.vehicleNaviAtcPreLaneChange = stock_pre_move
+    state, _ = self.run('fork left prepare', 1500, stock_atc=stock)
+    assert (state == log.LaneChangeState.laneChangeStarting) == expected
 
   @pytest.mark.parametrize('kwargs', [
     {'atc_type': 'fork right prepare', 'dist': 2500},                    # beyond 2 km
