@@ -163,6 +163,14 @@ VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE = 500.0  # Arm ramp curves automatically when
 VEHICLE_NAVI_RAMP_PROMOTE_TBT_NEAR_M = 60.0  # TBT exit counted down to within this distance ...
 VEHICLE_NAVI_RAMP_PROMOTE_WINDOW_M = 200.0  # ... no more than this far back when the horizon reset arrives
 VEHICLE_NAVI_RAMP_ENTRY_NEAR_M = 25.0
+# Some exits (0000039c 11/30 21:55 JC loop, 000003a2 CarPlay exits) carry no 0x094 lane zone or 0x09A stub, so the
+# TBT exit could never be matched and the 0x098 ramp profile (which already held the loop, 60 km/h 155-225 m ahead)
+# was never armed or carried over the exit's horizon reset; the new path then showed the loop only ~20 m before it.
+# On the MPP horizon path 9 is the other branch at the next diverge: when the route's TBT says exit there, Frwinfo
+# warns of that diverge and the ramp profile starts at the TBT point, that branch is the exit.
+VEHICLE_NAVI_RAMP_TBT_ONLY_MAX_DISTANCE = 300.0
+VEHICLE_NAVI_RAMP_TBT_ONLY_START_BEFORE_M = 100.0  # first ramp curve may start this far before the TBT point ...
+VEHICLE_NAVI_RAMP_TBT_ONLY_START_AFTER_M = 250.0   # ... or this far after it
 VEHICLE_NAVI_RAMP_ENTRY_YAW_RAD_S = 0.018  # About 1 deg/s, toward the matched exit
 VEHICLE_NAVI_RAMP_PROMOTED_TIMEOUT_NS = 12_000_000_000
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
@@ -1671,6 +1679,13 @@ class CarState(CarStateBase):
       0 <= tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_MAX_DISTANCE and
       abs(tbt_turn_dist - max(0.0, expected_exit["start"] - self.totalDistance)) <= VEHICLE_NAVI_RAMP_TBT_JUNCTION_TOLERANCE
     )
+    if not tbt_matches_exit and expected_exit is None and tbt_exit_side in (1, 2):
+      # No lane zone/stub for this exit: accept the TBT exit when the MPP ramp profile starts at its diverge.
+      tbt_point = self.totalDistance + tbt_turn_dist
+      ramp_starts_at_tbt = any(tbt_point - VEHICLE_NAVI_RAMP_TBT_ONLY_START_BEFORE_M <= curve["target"] <=
+                               tbt_point + VEHICLE_NAVI_RAMP_TBT_ONLY_START_AFTER_M for curve in self.vehicleNaviRampCurves)
+      tbt_matches_exit = (self.vehicleNaviCurveRouteState == 0 and frw_info in VEHICLE_NAVI_RAMP_FRWINFO_VALUES and
+                          0 <= tbt_turn_dist <= VEHICLE_NAVI_RAMP_TBT_ONLY_MAX_DISTANCE and ramp_starts_at_tbt)
     # Suppress highway lane-change blinker false triggers when active 0x2A3 TBT is guiding straight (9) or elsewhere.
     tbt_suppresses_blinker = tbt_pending or (tbt_has_guidance and not tbt_matches_exit)
 

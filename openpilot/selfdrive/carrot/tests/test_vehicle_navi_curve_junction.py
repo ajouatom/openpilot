@@ -703,6 +703,30 @@ def _curve_ret(link_class_ok=True):
                          vehicleNaviCurveCurvature=0.0, vehicleNaviCurveIsRamp=False)
 
 
+@pytest.mark.parametrize("route_state,ramp_offset,frw,tbt_dist,expect_armed", [
+  (0, 36.0, 3, 66.0, True),     # 0000039c s17: TBT exit 66 m, ramp profile starts at the diverge -> armed
+  (1, 36.0, 3, 66.0, False),    # destination route active: path 8 already follows the exit
+  (0, 36.0, 0, 66.0, False),    # no fork warning
+  (0, 900.0, 3, 66.0, False),   # ramp profile belongs to a later diverge
+  (0, 36.0, 3, 450.0, False),   # TBT exit still too far
+])
+def test_ev4_tbt_exit_arms_ramp_profile_without_lane_zone(monkeypatch, route_state, ramp_offset, frw, tbt_dist, expect_armed):
+  cs, _, _ = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  cs.totalDistance = 1150.0
+  cs.vehicleNaviCurveRouteState = route_state
+  cs.vehicleNaviCurveRouteActive = route_state == 1
+  cs.vehicleNaviJunctions = [{"type": 1, "start": 2598.0, "end": 2628.0, "side": 2, "lane": 0}]  # only a far exit
+  cs.vehicleNaviRampCurves = [
+    {"target": 1150.0 + tbt_dist + ramp_offset, "span": 10.0, "curvature": 0.002, "speed": 175.0},
+    {"target": 1150.0 + tbt_dist + ramp_offset + 160.0, "span": 20.0, "curvature": 0.012, "speed": 60.0},
+  ]
+  ret = _curve_ret()
+  ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = 4, tbt_dist
+  cs._update_vehicle_navi_curve_output(ret, 1, frw, True, now_ns=1_000_000_000)
+  assert (cs.vehicleNaviRampHoldSide == 2) == expect_armed
+  assert (ret.vehicleNaviCurveIsRamp and ret.vehicleNaviCurveSpeed == 60.0) == expect_armed
+
+
 @pytest.mark.parametrize("exit_near_back_m,expect_promoted", [(50.0, True), (None, False), (450.0, False)])
 def test_ev4_taken_exit_horizon_reset_promotes_armed_ramp_curves(monkeypatch, exit_near_back_m, expect_promoted):
   # 0000039c 11/30 21:52: taking the JC exit reset the stock horizon (0x099 CalculatedRoute=2) and discarded the armed
