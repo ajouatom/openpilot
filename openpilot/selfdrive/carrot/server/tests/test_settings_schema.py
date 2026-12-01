@@ -105,8 +105,8 @@ def test_rear_camera_hold_uses_meter_values_and_persistent_default(settings, par
   assert (hold["min"], hold["max"], hold["default"], hold["unit"]) == (0, 300, 100, 10)
   assert '"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
-  speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
-  cameras = next(group for group in speed["groups"] if group["id"] == "SPEED_CAMERA")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
+  cameras = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
   assert hold["name"] in cameras["params"]
 
 
@@ -437,6 +437,30 @@ def test_driver_monitoring_setting_is_default_on_search_only_and_session_state_i
   assert '{"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}}' in params_keys
 
 
+def test_vnavi_and_shared_settings_have_one_card_with_three_sections(settings):
+  _, by_name, _ = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  assert all(category["id"] != "VNAVI" for category in categories)
+  cards = [(category["id"], group) for category in categories for group in category["groups"]]
+  [card] = [group for category_id, group in cards if category_id == "DRIVING" and group["id"] == "VNAVI"]
+  camera, curve, tbt = card["sections"]
+  assert [section["id"] for section in (camera, curve, tbt)] == ["VNAVI_CAMERA", "VNAVI_CURVE", "VNAVI_TBT"]
+  by_section = [set(section["items"]) for section in card["sections"]]
+  [camera_items, _, tbt_items] = by_section
+  assert {name for name in by_name if name.startswith("AutoNavi")} <= camera_items
+  assert {name for name in by_name if name.startswith("AutoTurn")} | {"AtcPreLaneChange"} <= tbt_items
+  assert {name for name in by_name if name.startswith(("VehicleNavi", "VehicleSpeedCamera"))} <= set.union(*by_section)
+
+  names = [name for section in card["sections"] for name in section["items"]]
+  assert len(names) == len(set(names))
+  for name in names:
+    parent = by_name[name].get("detail_parent")
+    if parent:
+      assert any({name, parent} <= section for section in by_section)
+  elsewhere = {name for _, group in cards if group is not card for section in group["sections"] for name in section["items"]}
+  assert not elsewhere.intersection(names)
+
+
 def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):
   by_name = {p["name"]: p for p in params}
   control = by_name["VehicleNaviCanControl"]
@@ -447,7 +471,8 @@ def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):
   assert "calculated route" in control["edescr"]
   assert "VehicleSpeedCameraControlMode" in control["edescr"]
 
-  vnavi = next(category for category in settings["menu"] if category["id"] == "VNAVI")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   camera = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
   assert "VehicleNaviCanControl" in camera["params"]
 
@@ -463,8 +488,8 @@ def test_speed_bump_early_release_distance_is_exposed_in_centimeters(settings, p
   assert distance["risk"] == "high"
 
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
-  speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
-  bump = next(group for group in speed["groups"] if group["id"] == "SPEED_BUMP")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
+  bump = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
   assert "AutoNaviSpeedBumpEndDistance" in bump["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
@@ -480,7 +505,8 @@ def test_vehicle_navi_school_zone_control_is_opt_in(settings, params):
   assert "PV5에서는 아직 동작하지 않습니다" in control["descr"]
   assert "not yet supported on the PV5" in control["edescr"]
 
-  vnavi = next(category for category in settings["menu"] if category["id"] == "VNAVI")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   camera = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
   assert "VehicleNaviSchoolZoneControl" in camera["params"]
 
@@ -506,7 +532,8 @@ def test_speedcam_decel_cancel_and_section_average_settings_are_opt_in(settings,
              for name in (*children, "VehicleNaviDecelCancelUnknown",
                           "VehicleNaviDecelCancelEarlyWarning"))
 
-  vnavi = next(category for category in settings["menu"] if category["id"] == "VNAVI")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   camera = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CAMERA")
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   for name, default in defaults.items():
@@ -518,7 +545,8 @@ def test_speedcam_decel_cancel_and_section_average_settings_are_opt_in(settings,
 
 
 def test_vehicle_navi_curve_control_settings_present(settings):
-  vnavi = next(category for category in settings["menu"] if category["id"] == "VNAVI")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   curve = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_CURVE")
   expected = [
     "VehicleNaviCurveControl",
@@ -539,7 +567,8 @@ def test_vehicle_navi_atc_control_setting_present(settings, params):
   by_name = {p["name"]: p for p in params}
   atc = by_name["VehicleNaviAtcControl"]
   assert (atc["control"], atc["min"], atc["max"], atc["default"]) == ("toggle", 0, 1, 0)
-  vnavi = next(category for category in settings["menu"] if category["id"] == "VNAVI")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   tbt = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_TBT")
   assert "VehicleNaviAtcControl" in tbt["params"]
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
