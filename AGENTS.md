@@ -7,7 +7,7 @@
   Reject invalid/stale publisher receipts, invalid counts and excess arrays;
   retain unchanged items under fresh heartbeats and honor clear/disconnect.
   Reserve left/header/TPMS regions and fix U-turn triangle winding. Related
-  UI tests155 pass/5 native-extension skips locally, including real cereal
+  UI tests155 pass/5 Linux scheduler skips locally, including real cereal
   bridge input. Windows Raylib previews confirm source-font CJK glyphs and
   lane layout at1200..2160 widths; native Linux CI follows publication.
   No settings changes, vehicle writes or on-device rendering validation.
