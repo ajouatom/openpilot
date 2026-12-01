@@ -25,6 +25,7 @@ from opendbc.car.pedal_interceptor import (PEDAL_INTERCEPTOR_BUS,
                                          PEDAL_INTERCEPTOR_RX_FREQUENCY, PedalInterceptorState)
 
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -375,6 +376,8 @@ class CarState(CarStateBase):
     self.ev4Section = None  # {"start", "end", "speed", "entered", "end_snapped", "start_cam_seen", "hda_seen_before_start"}
     self.ev4NextSection = None
     self.ev4SectionMismatchNanos = None
+    self.ev4SectionNotice = None
+    self.ev4SectionControlSpeed = 0.0
     self.ev4NaviStatus = None
     self.ev4_map_cam_active = False
     self.ev4_map_cam_speed = 0.0
@@ -1519,8 +1522,11 @@ class CarState(CarStateBase):
           self._add_vehicle_navi_junction(junction)
       elif allow_ev4_section and self.canfd_wrapped_navi_full:
         section = self._decode_ev4_navi_section(values)
-        if section is not None and self._vehicle_navi_profile_allowed("camera", {"path_index": section[3]}):
-          self._latch_ev4_navi_section(section)
+        if section is not None:
+          accepted = self._vehicle_navi_profile_allowed("camera", {"path_index": section[3]})
+          self._log_ev4_section_notice(section, timestamp, accepted)
+          if accepted:
+            self._latch_ev4_navi_section(section)
 
   def _consume_vehicle_navi_proshort(self, cp):
     if self.navi_proshort_094 is not None and self.navi_proshort_msg in cp.ts_nanos:
@@ -1897,6 +1903,7 @@ class CarState(CarStateBase):
   def _update_ev4_navi_status(self, cp, cp_alt):
     # EV4 never reports MapSource=2 for school zones on E-CAN 0x364. Its A-CAN
     # 0x380/24B shows the cluster limit (byte 12) and warning code (byte 10).
+    previous = getattr(self, "ev4NaviStatus", None)
     self.ev4NaviStatus = None
     if not self.canfd_ev4_navi or not self.is_metric:
       return
@@ -1904,6 +1911,37 @@ class CarState(CarStateBase):
       return
     raw = cp_alt.dat.get(0x380, b"")
     self.ev4NaviStatus = (raw[12], raw[10])
+    if raw[10] == EV4_NAVI_SECTION_ALERT and self.ev4NaviStatus != previous:
+      now_ns = cp._last_update_nanos
+      cam_pass_ns = getattr(self, "vehicleNaviLastCamPassNanos", 0)
+      notice = getattr(self, "ev4SectionNotice", None)
+      self._log_ev4_section("status_alert", now_ns, speed_kph=raw[12],
+                           camera_end_ns=cam_pass_ns or None, camera_speed_kph=getattr(self, "vehicleNaviLastCamPassSpeed", 0.0),
+                           merge_pending=getattr(self, "vehicleNaviMergePending", False),
+                           last_merge_ns=getattr(self, "vehicleNaviMergeNanos", 0) or None,
+                           last_notice_ns=notice[2] if notice is not None else None,
+                           has_candidate=self.ev4Section is not None)
+
+  def _log_ev4_section(self, action, now_ns, **fields):
+    cloudlog.event("ev4_vnavi_section", action=action, can_mono_ns=now_ns,
+                   distance_m=round(self.totalDistance, 1), **fields)
+
+  def _log_ev4_section_notice(self, section, timestamp, accepted):
+    offset, length, speed, path = section
+    key = (length, speed, path, accepted)
+    start = self.totalDistance + offset
+    previous = getattr(self, "ev4SectionNotice", None)
+    if previous is None or previous[0] != key or abs(previous[1] - start) > EV4_SECTION_START_SYNC_MARGIN:
+      self._log_ev4_section("announcement", timestamp, start_in_m=offset, length_m=length,
+                           speed_kph=speed, path_index=path, accepted=accepted)
+    self.ev4SectionNotice = (key, start, timestamp)
+
+  def _log_ev4_section_control(self, now_ns, speed):
+    previous = getattr(self, "ev4SectionControlSpeed", 0.0)
+    if speed != previous:
+      self._log_ev4_section("control_started" if speed else "control_ended", now_ns,
+                           speed_kph=speed or previous)
+      self.ev4SectionControlSpeed = speed
 
   def _clear_vehicle_navi_speed_zone(self):
     self.vehicleNaviSpeedZoneActive = False
@@ -1919,6 +1957,9 @@ class CarState(CarStateBase):
       if prev_lc is not None and prev_lc != link_class:
         ramp_to_main = prev_lc in (2, 3) and link_class not in (2, 3)
         non_freeway_to_freeway = prev_lc in (0, 4, 5) and link_class == 1
+        if self.canfd_ev4_navi:
+          self._log_ev4_section("link_changed", now_ns, from_class=prev_lc, to_class=link_class,
+                               merge=ramp_to_main or non_freeway_to_freeway, left_freeway=prev_lc == 1 and link_class != 1)
         if ramp_to_main or non_freeway_to_freeway:
           self.vehicleNaviMergePending = True
           self.vehicleNaviMergeDistance = self.totalDistance
@@ -1947,6 +1988,10 @@ class CarState(CarStateBase):
       if cam_speed > 0:
         self.vehicleNaviCamWarnSpeed = cam_speed
     elif prev_cam_active:
+      if self.canfd_ev4_navi:
+        # A falling warning is evidence to correlate with the route, not proof of passage.
+        self._log_ev4_section("camera_warning_ended", now_ns, speed_kph=prev_cam_speed,
+                             hda_fresh=hda_fresh, link_class=link_class, merge_pending=getattr(self, "vehicleNaviMergePending", False))
       self.vehicleNaviLastCamPassDist = self.totalDistance
       self.vehicleNaviLastCamPassSpeed = prev_cam_speed
       self.vehicleNaviLastCamPassNanos = now_ns
@@ -2054,9 +2099,11 @@ class CarState(CarStateBase):
     if self.navi_proshort_094 is not None and timestamp > self.vehicleNaviProshortTimestamp:
       self.vehicleNaviProshortTimestamp = timestamp
       section = self._decode_ev4_navi_section(self.navi_proshort_094)
-      if (section is not None and timestamp > self.vehicleNaviRouteResetTimestamp and
-          self._vehicle_navi_profile_allowed("camera", {"path_index": section[3]})):
-        self._latch_ev4_navi_section(section)
+      if section is not None:
+        accepted = timestamp > self.vehicleNaviRouteResetTimestamp and self._vehicle_navi_profile_allowed("camera", {"path_index": section[3]})
+        self._log_ev4_section_notice(section, timestamp, accepted)
+        if accepted:
+          self._latch_ev4_navi_section(section)
 
     if self.ev4Section is None:
       return False
@@ -2776,6 +2823,8 @@ class CarState(CarStateBase):
     if on_controlled_access_road:
       self._clear_vehicle_navi_school_zone()
     if not (self.vehicleNaviCanControl or self.vehicleNaviSchoolZoneControl):
+      if self.canfd_ev4_navi:
+        self._log_ev4_section_control(now_ns, 0.0)
       return False
 
     # Both addresses use the same policy. Consume each new profile once and
@@ -2933,6 +2982,8 @@ class CarState(CarStateBase):
         school_zone_pre_active = True
 
     if self.vehicleNaviSchoolZoneControl and (self.vehicleNaviSchoolZoneActive or school_zone_pre_active) and not on_controlled_access_road:
+      if self.canfd_ev4_navi:
+        self._log_ev4_section_control(now_ns, 0.0)
       ret.schoolZoneActive = True
       ret.speedLimit = 30
       if self.vehicleNaviCanControl:
@@ -2950,6 +3001,8 @@ class CarState(CarStateBase):
       ret.vehicleNaviActive = True
       ret.vehicleNaviSectionActive = True
       ret.vehicleNaviSpeed = self.ev4Section["speed"] if ev4_section_active else self.vehicleNaviSpeedZoneSpeed
+    if self.canfd_ev4_navi:
+      self._log_ev4_section_control(now_ns, ret.vehicleNaviSpeed if ret.vehicleNaviSectionActive else 0.0)
 
     cameras = [event for event in upcoming if event["type"] == "camera"]
     # PV5 previews have no current-route proof: never promote one to control
