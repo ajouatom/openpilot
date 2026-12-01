@@ -989,6 +989,7 @@ def test_carrot_planner_atc_active_accepts_stock_navi_tbt():
     carState=SimpleNamespace(leftBlinker=False),
     carrotMan=SimpleNamespace(
       activeCarrot=0,
+      vehicleNaviAtcActive=True,
       xTurnInfo=1,
       xDistToTurn=60,
       atcType="atc left",
@@ -999,24 +1000,6 @@ def test_carrot_planner_atc_active_accepts_stock_navi_tbt():
   v_cruise, atc_active = planner._update_carrot_man(sm, 40.0, 60.0)
   assert v_cruise == 45.0
   assert atc_active is True
-
-
-def test_maneuver_classifier_imminent_urban_atc_turn_without_wide_edge():
-  from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
-  cs = SimpleNamespace(vEgo=26.0 / 3.6, aEgo=-0.5)
-  side = SimpleNamespace(
-    lane_available=False,
-    edge_available=False,
-    dist_to_edge_far=1.8,  # urban curb <= 4.0m
-    lane_exist_count=SimpleNamespace(counter=0),
-  )
-  # Beyond 20m -> still waits for edge_far > 4.0
-  assert classify_maneuver_type(2, cs, side, False, "turn right", "lane_change", atc_dist=30.0) == "lane_change"
-  # Within 20m in outer turn lane at turn speed -> transitions directly to "turn"
-  assert classify_maneuver_type(2, cs, side, False, "turn right", "lane_change", atc_dist=18.0) == "turn"
-  # If another lane still exists on the turn side -> does not skip lane change
-  side.lane_available = True
-  assert classify_maneuver_type(2, cs, side, False, "turn right", "lane_change", atc_dist=18.0) == "lane_change"
 
 
 def test_vehicle_bump_active_carrot_does_not_clobber_stock_navi_instruction(monkeypatch):

@@ -4,7 +4,6 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-from openpilot.selfdrive.navd import navd
 from openpilot.selfdrive.navigation.helpers import NavigationPosition
 from openpilot.selfdrive.navigation.map_client import MapInput
 from openpilot.selfdrive.navigation.mapsd import stock_navi_map_active
@@ -242,7 +241,7 @@ def test_route_source_stock_navi_priority_and_map_input_handshake(monkeypatch):
     pass
 
   sm = SM(
-    carrotMan=NS(vehicleNaviAvailable=True, xTurnInfo=2, remote='', nGoPosDist=0, nGoPosTime=0, activeCarrot=5),
+    carrotMan=NS(vehicleNaviAvailable=True, vehicleNaviAtcActive=True, externalRouteActive=False, xTurnInfo=2, remote='', nGoPosDist=0, nGoPosTime=0, activeCarrot=5),
     carrotNavi=NS(connected=False),
     navInstructionCarrot=_inst('turn', 'right', 80.0),
     navRoute=NS(carrotRouteId=777),
@@ -253,9 +252,9 @@ def test_route_source_stock_navi_priority_and_map_input_handshake(monkeypatch):
 
   assert stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
   assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=False)
-  sm['carrotMan'].remote = '192.168.1.10'
+  sm['carrotMan'].externalRouteActive = True
   assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
-  sm['carrotMan'].remote = ''
+  sm['carrotMan'].externalRouteActive = False
   sm['carrotNavi'].connected = True
   assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
   sm['carrotNavi'].connected = False
@@ -272,35 +271,6 @@ def test_route_source_stock_navi_priority_and_map_input_handshake(monkeypatch):
   assert out['navigation'][10] == 1.0  # Valhalla 'right' turn
 
 
-def test_navd_ignores_vehicle_navi_bump_and_curve_active_carrot():
-  class SM(dict):
-    pass
-
-  sm = SM(
-    carrotMan=NS(activeCarrot=5, remote='', vehicleNaviAvailable=True),
-    carrotNavi=NS(connected=False),
-  )
-  sm.valid = {'carrotMan': True, 'carrotNavi': True}
-  sm.alive = {'carrotMan': True, 'carrotNavi': True}
-  engine = navd.RouteEngine.__new__(navd.RouteEngine)
-  engine.sm = sm
-  assert not engine._external_nav_active()
-
-  sm['carrotMan'].activeCarrot = 6
-  assert not engine._external_nav_active()
-
-  sm['carrotMan'].activeCarrot = 2
-  assert engine._external_nav_active()
-
-  sm['carrotMan'].activeCarrot = 5
-  sm['carrotMan'].remote = '192.168.1.50'
-  assert engine._external_nav_active()
-
-  sm['carrotMan'].remote = ''
-  sm['carrotNavi'].connected = True
-  assert engine._external_nav_active()
-
-
 @pytest.mark.parametrize('turn_info', [9, 10])
 def test_carplay_tmap_guidance_enables_mapsd_noo_without_atc(turn_info):
   class RealLikeSubMaster:
@@ -314,7 +284,7 @@ def test_carplay_tmap_guidance_enables_mapsd_noo_without_atc(turn_info):
       return self.data[key]
 
   sm = RealLikeSubMaster({
-    'carrotMan': NS(vehicleNaviAvailable=True, xTurnInfo=-1, remote='', nGoPosDist=0, nGoPosTime=0, activeCarrot=0),
+    'carrotMan': NS(vehicleNaviAvailable=True, vehicleNaviAtcActive=False, externalRouteActive=False, xTurnInfo=-1, remote='', nGoPosDist=0, nGoPosTime=0, activeCarrot=0),
     'carrotNavi': NS(connected=False),
     'carState': NS(vehicleNaviTurnInfo=turn_info),
   })
@@ -322,9 +292,6 @@ def test_carplay_tmap_guidance_enables_mapsd_noo_without_atc(turn_info):
   sm['carState'].vehicleNaviTurnInfo = -1
   assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
 
-  engine = navd.RouteEngine.__new__(navd.RouteEngine)
-  engine.sm = sm
-  assert not engine._external_nav_active()
 
 
 def test_stock_navi_roundabout_renders_approach_without_inventing_exit():

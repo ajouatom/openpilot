@@ -20,7 +20,6 @@ from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
-from openpilot.selfdrive.carrot.signal_road_policy import ROAD_TIMEOUT, navi_motorway
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
 CARPLAY_ROUNDABOUT_GUIDANCE = {
@@ -158,7 +157,6 @@ class CarrotServ:
     self.vpPosPointLat = 0.0
     self.vpPosPointLon = 0.0
     self.roadcate = 8
-    self.legacy_atc_highway_time = 0.0
 
     self.nPosSpeed = 0.0
     self.nPosAngle = 0.0
@@ -278,7 +276,6 @@ class CarrotServ:
     self.mapTurnSpeedFactor= self.params.get_float("MapTurnSpeedFactor") * 0.01
 
     self.autoTurnControlSpeedTurn = self.params.get_int("AutoTurnControlSpeedTurn")
-    self.autoTurnControlHighwaySpeed = min(120, max(0, self._get_int_param("AutoTurnControlHighwaySpeed", 0)))
     self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
@@ -1044,7 +1041,6 @@ class CarrotServ:
     self.carrot_navi_road_limit_valid = False
     self.carrot_navi_off_route = False
     self.carrot_navi_control = None
-    self.legacy_atc_highway_time = 0.0
     self._reset_carrot_navi_sequences("")
 
     self.nSdiType = self.nSdiBlockType = self.nSdiPlusType = self.nSdiPlusBlockType = -1
@@ -1331,8 +1327,7 @@ class CarrotServ:
     road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
     controlled_access = highway if controlled_access is None else (controlled_access or highway)
-    highway_speed = (getattr(self, "vehicleNaviAtcHighwaySpeed", 0) if use_stock_settings
-                     else getattr(self, "autoTurnControlHighwaySpeed", 0))
+    highway_speed = getattr(self, "vehicleNaviAtcHighwaySpeed", 0) if use_stock_settings else 0
     if highway and highway_speed > 0:
       turn_speed = fork_speed = highway_speed
     elif controlled_access and x_turn_info in (1, 2, 3, 4):
@@ -1707,17 +1702,11 @@ class CarrotServ:
 
     #print(f"sdi_speed: {sdi_speed}, vehicle_speed_camera_active: {vehicle_speed_camera_active}, xSpdType: {self.xSpdType}, xSpdDist: {self.xSpdDist}, active_carrot: {self.active_carrot}, v_ego_kph: {v_ego_kph}, nRoadLimitSpeed: {self.nRoadLimitSpeed}")
     ### TBT 속도제어
-    now = time.monotonic()
-    if self.carrot_navi_active:
-      atc_highway = navi_motorway(sm, now) is True
-    elif self._external_route_connected():
-      atc_highway = (self.legacy_atc_highway_time > 0
-                     and 0 <= now - self.legacy_atc_highway_time <= ROAD_TIMEOUT)
-    else:
-      atc_highway = sm.valid['carState'] and getattr(CS, "vehicleNaviControlledAccessRoad", False)
-    # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
-    atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
-                                                 getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
+    stock_atc = self.vehicle_navi_tbt_active and sm.valid['carState']
+    atc_highway = stock_atc and getattr(CS, "vehicleNaviControlledAccessRoad", False)
+    atc_controlled_access = stock_atc and (atc_highway or getattr(CS, "vehicleNaviCurveRoadAllowed", False))
+    if not stock_atc:
+      self.atc_approach = None
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
       v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
       controlled_access=atc_controlled_access)
@@ -2081,7 +2070,6 @@ class CarrotServ:
       self.nSdiPlusBlockSpeed = _i(json.get("nSdiPlusBlockSpeed"), 0)
       self.nSdiPlusBlockDist = _i(json.get("nSdiPlusBlockDist"), 0)
       self.roadcate = _i(json.get("roadcate"), 0)
-      self.legacy_atc_highway_time = now if _i(json.get("roadcate"), 8) in (0, 1) else 0.0
 
       ## GuidePoint
       self.nTBTDist = int(json.get("nTBTDist", 0))

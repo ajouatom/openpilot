@@ -21,18 +21,16 @@ def stock_navi_map_active(sm, route_id: int, tracker, fresh_tbt: bool, enabled: 
   if (sm.alive.get('carrotNavi', False) and sm.valid.get('carrotNavi', False) and
       getattr(sm['carrotNavi'], 'connected', False)):
     return False
-  if not sm.valid.get('carrotMan', False):
+  if not (sm.alive.get('carrotMan', False) and sm.valid.get('carrotMan', False)):
     return False
   cm = sm['carrotMan']
   guidance_only = (
     sm.valid.get('carState', False) and
     getattr(sm['carState'], 'vehicleNaviTurnInfo', -1) in (9, 10)
   )
-  if not (cm.vehicleNaviAvailable and (cm.xTurnInfo > 0 or guidance_only)):
+  if cm.externalRouteActive or cm.nGoPosDist > 0 or cm.nGoPosTime > 0:
     return False
-  if cm.remote or cm.nGoPosDist > 0 or cm.nGoPosTime > 0:
-    return False
-  return cm.activeCarrot not in (1, 2, 3)
+  return cm.vehicleNaviAvailable and (cm.vehicleNaviAtcActive or guidance_only)
 
 
 MAP_RETRY_MIN_SECONDS = 2.
