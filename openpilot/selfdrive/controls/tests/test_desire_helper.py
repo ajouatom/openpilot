@@ -173,3 +173,22 @@ class TestAtcPreLaneMove:
     self.helper.atcPreLaneChange = False
     assert self.run('fork right prepare', 1500)[0] == log.LaneChangeState.off
     assert self.run('fork left', 150)[0] != log.LaneChangeState.laneChangeStarting   # left stays manual-only
+
+
+  def test_city_left_atc_lane_change_is_automatic(self):
+    # Left-turn pocket appearing on a city road: same automatic gate as a right one, no driver blinker needed.
+    self.helper.left.lane_exist_count.counter = 0
+    self.helper.left.lane_change_available_geom = False
+    self.helper.left.lane_appeared = True
+    self.helper.left.edge_available = True
+    car = make_car_state()
+    car.vehicleNaviControlledAccessRoad = False
+    carrot_man = SimpleNamespace(atcType="atc left", xDistToTurn=120, carrotCmdIndex=0, carrotCmd="", carrotArg="")
+    for _ in range(2):
+      self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+    self.helper.left.lane_change_available_geom = True
+    self.helper.left.lane_change_available = True
+    self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    assert self.helper.lane_change_direction == log.LaneChangeDirection.left

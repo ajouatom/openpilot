@@ -577,12 +577,12 @@ class DesireHelper:
       atc_enabled and not self._auto_app_direction and
       self.atc_type in ("fork left", "fork right", "atc left", "atc right")
     )
-    # Left forks/exits change lanes automatically on freeways when the pre-lane move is enabled.
+    # With AtcPreLaneChange on, left ATC lane changes are automatic on every road (same gates as right ones).
     atc_lane_change_manual_only = (
       atc_lane_change_requested and
       not driver_enabled and
       self.atc_type in ("fork left", "atc left") and
-      not (getattr(self, "atcPreLaneChange", False) and self._controlled_access_road(carstate))
+      not getattr(self, "atcPreLaneChange", False)
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Do not treat a blocked->available retry as permission to cross solid/unknown lines.
