@@ -359,3 +359,27 @@ def test_stock_city_turn_uses_measured_angle_and_latches_sharpest(navigation, mo
   monkeypatch.setattr(carrot_serv, "read_turn_status", lambda: None)
   now[0] += 1.
   assert serv.update_auto_turn(50., sm, 1, 300, True)[2] == 25
+
+
+@pytest.mark.parametrize("disp_type,expected", [
+  (0x11, 84.0),  # Dunnae IC right off-ramp exit: 80% of 105 km/h approach (not raised back to 100 km/h mainline limit)
+  (0xA4, 84.0),
+  (0x51, 84.0),
+  (0x93, 84.0),
+  (0x95, 84.0),
+  (0x2C, 84.0),  # close-range off-ramp exit (turn_info=4)
+  (0x42, 100.0), # mainline highway fork stays at posted 100 km/h
+])
+def test_stock_off_ramp_exit_uses_adaptive_speed_below_mainline_limit(navigation, disp_type, expected):
+  serv, sm, values, _ = navigation
+  values["AutoTurnControlHighwaySpeed"] = 0
+  serv.update_params()
+  serv.atc_approach = None
+  serv.vehicle_navi_tbt_active = True
+  serv.vehicle_navi_tbt_display_type = disp_type
+  serv.nRoadLimitSpeed = 100
+  serv.update_auto_turn(105., sm, 4, 600, True, highway=True, controlled_access=True)
+  assert serv.update_auto_turn(105., sm, 4, 300, True, highway=True, controlled_access=True)[2] == pytest.approx(expected)
+  # When a 40 km/h ramp sign appears near the fork, adaptive speed is still held (no panic drop to 40 km/h).
+  serv.nRoadLimitSpeed = 40
+  assert serv.update_auto_turn(80., sm, 4, 150, True, highway=True, controlled_access=True)[2] == pytest.approx(84.0)

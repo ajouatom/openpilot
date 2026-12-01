@@ -134,7 +134,8 @@ VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES = round(3.0 / DT_CTRL)  # 3초 (100H
 VEHICLE_NAVI_GV80_BUMP_PAIR_CHAIN_GAP = 60.0        # 회전 리셋 시 생존 방지턱 뒤 60m 이내 연속 쌍은 함께 보존
 VEHICLE_NAVI_GV80_BUMP_PAIR_MAX_KEEP = 180.0        # 연속 쌍 보존 절대 상한 거리
 VEHICLE_NAVI_SCHOOL_ZONE_PRE_DISTANCE = 150.0       # 0x4B8 kind=9 스쿨존 시작점 사전 감속 진입 거리(m)
-VEHICLE_NAVI_MAX_CURVES = 64
+VEHICLE_NAVI_MAX_CURVES = 128
+VEHICLE_NAVI_CURVE_MAX_STORED_SPEED = 150.0  # R >= 800 m straight/ultra-gentle samples never trigger decel
 VEHICLE_NAVI_CURVE_MAX_DISTANCE = 8190.0  # 13-bit offset; 8191 is the invalid sentinel
 VEHICLE_NAVI_CURVE_RADIUS_SCALE = 3.8  # Empirical Hyundai/Kia CAN-FD scale: R ~= 3.8 * |v0 - 511| m (calibrated against EV4 IMU)
 VEHICLE_NAVI_CURVE_DISTANCE_FACTOR = 2.0
@@ -1366,6 +1367,10 @@ class CarState(CarStateBase):
   def _add_vehicle_navi_curve(self, target_list, curve, *, is_ramp=False):
     target = self.totalDistance + curve["offset"]
     reference_speed = self._vehicle_navi_curve_reference_speed(curve["curvature"])
+    # Straight / ultra-gentle highway samples (R >= 800 m, ref >= 150 km/h) never constrain speed;
+    # storing them clogged the 64-slot buffer and evicted distant IC/JC loop ramps on arrival (000003a8 Dunnae IC).
+    if reference_speed >= VEHICLE_NAVI_CURVE_MAX_STORED_SPEED:
+      return
     # Ignore isolated sub-10 m turn-node discontinuities on main road, while keeping dense 10 m (dist=5) ramp samples on 0x098.
     short_spot = not is_ramp and 0.0 < curve["span"] < VEHICLE_NAVI_CURVE_SHORT_SPOT_MAX_DISTANCE
     if short_spot and reference_speed <= VEHICLE_NAVI_CURVE_SHORT_SPOT_MAX_SPEED:
@@ -1381,7 +1386,10 @@ class CarState(CarStateBase):
         "speed": reference_speed,
       })
     target_list.sort(key=lambda item: item["target"])
-    del target_list[VEHICLE_NAVI_MAX_CURVES:]
+    while len(target_list) > VEHICLE_NAVI_MAX_CURVES:
+      # Evict the gentlest (highest reference speed, farthest on ties) entry so sharp upcoming ramps are never dropped.
+      drop_idx = max(range(len(target_list)), key=lambda i: (target_list[i]["speed"], target_list[i]["target"]))
+      target_list.pop(drop_idx)
 
   @staticmethod
   def _decode_vehicle_navi_junction_zone(values):
@@ -1843,7 +1851,7 @@ class CarState(CarStateBase):
       # TMap roundabout guidance: right bypass, left exit, or traverse. Publish
       # the maneuver for navigation without arming ordinary turn/fork control.
       turn_info = 10
-    elif display_type == 0x43:  # city turn right
+    elif display_type in (0x43, 0x63):  # city turn right (0x63: compound right-then-left, verified 000003a8 seg7)
       turn_info = 2
     elif display_type == 0x51 or (display_type == 0x2C and direction == 0x0C):
       # Stock-navi overpass right side-road exit (0x51 far -> 0x2C dir=0x0C close, verified 000003a6 seg2..7):

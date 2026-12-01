@@ -24,7 +24,10 @@ T_JUNCTION_MIN_END_DIST_M = 1.0
 MAX_MATCH_DIST_M = 25.0
 MAX_MATCH_HEADING_DEG = 55.0
 BACK_TRACE_M = 75.0
-STRAIGHT_TRACE_M = 250.0
+STRAIGHT_TRACE_M = 340.0
+STRAIGHT_CACHE_MIN_AHEAD_M = 195.0  # nav_map covers 192 m ahead of ego; rebuild before the line falls short
+STRAIGHT_CACHE_TIMEOUT_S = 10.0
+STRAIGHT_CACHE_MAX_HEADING_DEG = 35.0
 POST_TURN_TRACE_M = 200.0
 TURN_LOOKAHEAD_M = 225.0
 TURN_FAIL_CLOSED_M = 175.0
@@ -576,11 +579,36 @@ class VehicleNaviRouteSynthesizer:
 
   def __init__(self):
     self._locked = None
+    self._straight = None
     self.turn_status: dict | None = None
 
   def reset(self):
     self._locked = None
+    self._straight = None
     self.turn_status = None
+
+  def _try_straight_cache(self, gps, lon: float, lat: float, bearing: float, renderer: MapRenderer,
+                          now: float) -> tuple[np.ndarray, tuple[float, float, float]] | None:
+    cache = self._straight
+    if cache is None:
+      return None
+    if now >= cache['expires'] or cache['renderer_id'] != id(renderer):
+      self._straight = None
+      return None
+    tracker: RouteTracker = cache['tracker']
+    dt = min(0.5, max(0.0, now - float(getattr(gps, 'time', now))))
+    advance = max(0.0, float(getattr(gps, 'speed', 0.0)) * dt)
+    pose = tracker.update_pose(lon, lat, advance, max_distance=MAX_MATCH_DIST_M + advance)
+    if pose is None:
+      self._straight = None
+      return None
+    if float(tracker.distance[-1]) - (tracker.progress + advance) < STRAIGHT_CACHE_MIN_AHEAD_M:
+      self._straight = None
+      return None
+    if abs(angle_diff_deg(bearing, pose[2])) > STRAIGHT_CACHE_MAX_HEADING_DEG:
+      self._straight = None
+      return None
+    return cache['route'], pose
 
   def _update_turn_status(self, maneuver_key: tuple[str, str], mdist: float, angle: float | None, now: float):
     """Keep the sharpest angle measured for this maneuver; a failed match keeps the earlier measurement."""
@@ -654,11 +682,26 @@ class VehicleNaviRouteSynthesizer:
     if spec is not None:
       locked_result = self._try_locked(gps, lon, lat, bearing, (mtype, mmod), mdist, now)
       if locked_result is not None:
+        self._straight = None
         if side != 0:
           self._update_turn_status((mtype, mmod), mdist, None, now)
         return locked_result
     else:
       self._locked = None
+
+    can_cache_straight = (
+      mtype != 'roundabout'
+      and not (spec is not None and mdist <= TURN_LOOKAHEAD_M)
+      and not (side != 0 and mdist <= TURN_LOOKAHEAD_M)
+    )
+    if can_cache_straight:
+      cached_straight = self._try_straight_cache(gps, lon, lat, bearing, renderer, now)
+      if cached_straight is not None:
+        if side != 0:
+          self._update_turn_status((mtype, mmod), mdist, None, now)
+        return cached_straight
+    else:
+      self._straight = None
 
     merc_roads, complete = renderer.view_roads(lon, lat)
     if not complete or not merc_roads:
@@ -724,5 +767,15 @@ class VehicleNaviRouteSynthesizer:
         'last_mdist': mdist,
         'expires': now + LOCK_TIMEOUT_S,
       }
+      self._straight = None
+    elif can_cache_straight and float(tracker.distance[-1]) - (tracker.progress + advance) >= STRAIGHT_CACHE_MIN_AHEAD_M:
+      self._straight = {
+        'route': route_lonlat,
+        'tracker': tracker,
+        'renderer_id': id(renderer),
+        'expires': now + STRAIGHT_CACHE_TIMEOUT_S,
+      }
+    else:
+      self._straight = None
 
     return route_lonlat, pose

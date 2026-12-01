@@ -1177,6 +1177,7 @@ def test_ev4_far_lookahead_frc1_segment_does_not_clear_surface_bump(ev4):
   (0x2C, 0x0C, 1, 4),   # controlled-access close-range right exit
   (0x2C, 0x24, 0, 9),   # straight overpass entry (0x58 -> 0x2C dir=0x24, 00000356/0000035d) stays straight
   (0x2C, 0x00, 0, 9),   # default/unmarked 0x2C stays straight
+  (0x63, 0x00, 0, 2),   # compound right-then-left city turn (000003a8 seg7)
 ])
 def test_ev4_tbt_overpass_right_exit_0x51_and_0x2c_direction(display_type, direction, link_class, expected_turn):
   decoded = carstate.CarState._decode_vehicle_navi_tbt({
@@ -1193,3 +1194,23 @@ def test_ev4_tbt_overpass_right_exit_0x51_and_0x2c_direction(display_type, direc
   }, link_class=link_class)
   assert decoded is not None
   assert decoded['turn_info'] == expected_turn
+
+
+def test_ev4_curve_buffer_skips_straight_samples_and_preserves_distant_tight_ramp(ev4):
+  # Real 000003a8 Dunnae IC bug: 63/64 buffer slots were filled with R >= 800 m (>=150 km/h)
+  # straight/ultra-gentle samples, so the R=49 m (36.6 km/h) IC loop ramp 1700 m ahead was evicted on arrival.
+  state, _, _ = ev4
+  state.totalDistance = 3750.0
+  curves = []
+  # 1. Straight / ultra-gentle samples (R >= 800 m -> ref >= 150 km/h) must not consume buffer slots.
+  for i in range(100):
+    state._add_vehicle_navi_curve(curves, {"offset": 10.0 + i * 15.0, "span": 20.0, "curvature": 1.0 / (800.0 + i * 10.0)})
+  assert curves == []
+
+  # 2. Even when > VEHICLE_NAVI_MAX_CURVES genuine gentle curves (R=700 m -> ~127 km/h) fill the buffer,
+  # a sharp upcoming IC loop ramp (R=49 m -> 36.6 km/h) farther ahead must survive severity-based eviction.
+  for i in range(carstate.VEHICLE_NAVI_MAX_CURVES + 20):
+    state._add_vehicle_navi_curve(curves, {"offset": 10.0 + i * 10.0, "span": 20.0, "curvature": 1.0 / 700.0})
+  state._add_vehicle_navi_curve(curves, {"offset": 1708.0, "span": 100.0, "curvature": 1.0 / 49.4})
+  assert len(curves) == carstate.VEHICLE_NAVI_MAX_CURVES
+  assert any(abs(c["target"] - (3750.0 + 1708.0)) < 1.0 and c["speed"] < 40.0 for c in curves)

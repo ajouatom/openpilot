@@ -346,3 +346,43 @@ def test_city_turn_status_keeps_sharpest_and_clears_for_other_maneuvers():
   assert synth.turn_status is None   # new maneuver too far ahead to measure
   synth.synthesize(_gps(0, 0, bearing=0.0), _inst('fork', 'right', 80.0), renderer, now=12.0)
   assert synth.turn_status is None
+
+
+def test_straight_cruise_caches_route_and_invalidates_for_turns_or_heading(monkeypatch):
+  roads = [
+    ([(0, -150), (0, 80), (0, 500)], 'primary', 'none', False),
+    ([(-220, 80), (0, 80), (220, 80)], 'secondary', 'none', False),
+  ]
+  renderer = MapRenderer(_FakeMapboxArchive(roads))
+  calls = []
+  orig_view_roads = renderer.view_roads
+
+  def counting_view_roads(lon, lat):
+    calls.append((lon, lat))
+    return orig_view_roads(lon, lat)
+
+  monkeypatch.setattr(renderer, 'view_roads', counting_view_roads)
+  synth = VehicleNaviRouteSynthesizer()
+
+  # Initial straight synthesis builds the road graph once.
+  res0 = synth.synthesize(_gps(0, 0, bearing=0.0, t=10.0), _inst('turn', 'right', 600.0), renderer, now=10.0)
+  assert res0 is not None
+  assert len(calls) == 1
+
+  # Moving straight ahead while >= 195 m of cached route remains reuses the route without rebuilding the graph.
+  res1 = synth.synthesize(_gps(0, 40, bearing=0.0, t=12.0), _inst('turn', 'right', 560.0), renderer, now=12.0)
+  res2 = synth.synthesize(_gps(0, 80, bearing=0.0, t=14.0), _inst('continue', 'straight', 500.0), renderer, now=14.0)
+  assert res1 is not None and res2 is not None
+  assert np.array_equal(res1[0], res0[0]) and np.array_equal(res2[0], res0[0])
+  assert len(calls) == 1
+
+  # Heading deviation > 35 deg invalidates the cache and forces a graph rebuild.
+  synth.synthesize(_gps(0, 80, bearing=50.0, t=15.0), _inst('continue', 'straight', 500.0), renderer, now=15.0)
+  assert len(calls) == 2
+
+  # Entering TURN_LOOKAHEAD_M invalidates straight cache so the turn branch is matched and angle is measured.
+  res_turn = synth.synthesize(_gps(0, 0, bearing=0.0, t=16.0), _inst('turn', 'right', 80.0), renderer, now=16.0)
+  assert res_turn is not None
+  assert res_turn[0][-1, 0] > ORIGIN_LON + 0.0012
+  assert synth.turn_status is not None and synth.turn_status['angle'] == pytest.approx(90.0, abs=3.0)
+  assert len(calls) == 3

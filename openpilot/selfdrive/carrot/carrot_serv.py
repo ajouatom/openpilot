@@ -101,6 +101,7 @@ ATC_ADAPTIVE_MAIN_LIMIT_RATIO = 0.6
 ATC_APPROACH_LATCH_DIST_M = 400.0    # approach speed is frozen inside this distance (before ATC braking starts)
 ATC_SLIGHT_TURN_MIN_KPH = 40.0       # stock/CarPlay 0x47/0x0D slight left & 0x51/0x2C overpass right exit are not 90 deg corners
 ATC_SLIGHT_TURN_DISPLAY_TYPES = (0x47, 0x51, 0x2C, 0x0D)
+ATC_OFF_RAMP_DISPLAY_TYPES = (0xA4, 0x11, 0x51, 0x93, 0x95)  # stock/CarPlay highway off-ramp exits (never raise back to mainline limit)
 # City turns follow the real junction angle mapsd measures on the Mapbox road graph (stock navi only):
 # >= SHARP keeps the configured turn speed, SHARP..MODERATE eases toward MODERATE_KPH, and below SHALLOW the car
 # barely slows (KEEP_RATIO of its approach speed). No measurement keeps the configured speed.
@@ -1385,7 +1386,12 @@ class CarrotServ:
       approach, main_limit = self._atc_approach_speed(x_turn_info, x_dist_to_turn, v_ego_kph, check_steer)
       floor = max(ATC_ADAPTIVE_MIN_KPH, ATC_ADAPTIVE_MAIN_LIMIT_RATIO * main_limit)
       adaptive = max(floor, ATC_ADAPTIVE_KEEP_RATIO * approach)
-      turn_speed = fork_speed = max(road_speed, adaptive)
+      disp_type = getattr(self, "vehicle_navi_tbt_display_type", 0)
+      is_off_ramp_exit = (
+        self.vehicle_navi_tbt_active
+        and (disp_type in ATC_OFF_RAMP_DISPLAY_TYPES or (disp_type == 0x2C and x_turn_info in (2, 4)))
+      )
+      turn_speed = fork_speed = adaptive if is_off_ramp_exit else max(road_speed, adaptive)
     elif x_turn_info in (1, 2) and self.vehicle_navi_tbt_active:
       configured = turn_speed
       if getattr(self, "vehicle_navi_tbt_display_type", 0) in ATC_SLIGHT_TURN_DISPLAY_TYPES:
