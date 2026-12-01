@@ -176,7 +176,8 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "AtcPreLaneChange"
               ]
             },
             {
@@ -1829,6 +1830,22 @@
       "control": "slider",
       "risk": "high",
       "display_unit": "distanceM"
+    },
+    {
+      "group": "조향일반",
+      "name": "AtcPreLaneChange",
+      "title": "ATC 분기 사전 차로 이동(1)",
+      "descr": "고속도로·자동차전용도로에서 ATC 분기·출구까지 2km 이내이고 그쪽이 맨 끝 차선이 아니면, 분기 방향으로 한 차선씩 자동 차선변경합니다. 왼쪽·오른쪽 분기 모두 동작합니다. 점선·후측방·옆 차량·최저속도 등 기존 차선변경 안전 조건은 그대로 적용됩니다. 맨 끝 차선에 도착하면 기존처럼 감속차로가 열릴 때 진입합니다.",
+      "egroup": "LATSET",
+      "etitle": "ATC pre-lane move before forks(1)",
+      "edescr": "On freeways and motorway-only roads, within 2 km of an ATC fork or exit and not yet in the last lane on that side, changes one lane at a time toward it. Works for left and right forks. The usual lane-change safety gates (dashed line, blind spot, side vehicles, minimum speed) still apply. In the last lane it enters the exit lane as it opens, as before.",
+      "cgroup": "转向设置",
+      "ctitle": "ATC 分岔提前变道(1)",
+      "cdescr": "在高速公路/汽车专用道路上，距ATC分岔或出口2公里以内且尚未处于该侧最外车道时，向分岔方向逐条自动变道。左右分岔均适用。原有变道安全条件（虚线、后侧盲区、旁车、最低车速）仍然适用。到达最外车道后，按原方式在减速车道出现时驶入。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
     },
     {
       "group": "조향일반",
