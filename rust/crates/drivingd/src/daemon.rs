@@ -259,7 +259,7 @@ pub fn run(
         }
         let (lateral, longitudinal) = state.action_times();
         let model_controls = openpilot_driving_modeld::usb_model::Controls {
-            desire: i32::from(publication.desire.desire),
+            desire: i32::from(publication.desire.model_desire()),
             is_rhd: sources.monitoring.get_is_r_h_d(),
             lateral_time: lateral,
             longitudinal_time: longitudinal,
@@ -292,7 +292,7 @@ pub fn run(
             ),
         };
         let mut desire = [0.0; 8];
-        let desire_index = usize::from(u16::from(publication.desire.desire));
+        let desire_index = usize::from(u16::from(publication.desire.model_desire()));
         if let Some(value) = desire.get_mut(desire_index) {
             *value = 1.0;
         }

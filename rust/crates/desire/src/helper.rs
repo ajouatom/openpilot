@@ -94,6 +94,9 @@ pub struct DesireHelper {
     /// `laneLeft/laneRight` (not navigation `LANECHANGE`, not voice).
     #[serde(skip)]
     pub remote_lane: bool,
+    /// Turn desire re-pulse for the driving model (see `model_desire`).
+    #[serde(skip)]
+    pub turn_pulse: TurnPulse,
     /// Tesla automatic turn signals (carrot `tesla_auto_signals`).
     #[serde(skip)]
     pub tesla: Tesla,
@@ -177,13 +180,74 @@ impl Default for DesireHelper {
             auto_turn_signal: 0,
             auto_turn_signal_lane_change: false,
             remote_lane: false,
+            turn_pulse: TurnPulse::default(),
             tesla: Tesla::default(),
             assistant: crate::indicator::assistant::AssistantLane::default(),
         }
     }
 }
 
+/// The driving model sees a desire only as a pulse on its rising edge and
+/// forgets it about 6.6 s later (EV6 route 00000071, 12-01: ATC turns asked
+/// 40 m ahead at 20 km/h faded at +6.6/+6.7/+6.6 s and the car went straight
+/// or the driver turned). While a turn desire is held, the model has dropped
+/// it and the car has not begun the turn, the model input goes dark for one
+/// frame so the next frame is a fresh pulse. Never after the turn began: a
+/// finished turn must not be asked again.
+#[derive(Clone, Debug, Default)]
+pub struct TurnPulse {
+    held: u8,
+    since_pulse: f64,
+    peak_angle: f64,
+    gap: bool,
+}
+
+impl TurnPulse {
+    /// At least this long between pulses, so the model has answered the last.
+    pub const MIN_INTERVAL: f64 = 1.0;
+    /// Steering past this since the desire began means the turn is under way.
+    pub const TURN_BEGUN_DEG: f64 = 45.0;
+
+    pub fn update(&mut self, desire: u8, desire_state: &[f64; 8], steering_angle_deg: f64) {
+        if !matches!(desire, 1 | 2) || desire != self.held {
+            *self = Self {
+                held: if matches!(desire, 1 | 2) { desire } else { 0 },
+                ..Self::default()
+            };
+            return;
+        }
+        self.since_pulse += DT;
+        if steering_angle_deg.is_finite() {
+            self.peak_angle = self.peak_angle.max(steering_angle_deg.abs());
+        }
+        let forgotten = desire_state[usize::from(desire)] < 0.5;
+        self.gap = !self.gap
+            && forgotten
+            && self.since_pulse >= Self::MIN_INTERVAL
+            && self.peak_angle < Self::TURN_BEGUN_DEG;
+        if self.gap {
+            self.since_pulse = 0.;
+        }
+    }
+
+    /// One dark frame before a re-pulse.
+    pub fn gap(&self) -> bool {
+        self.gap
+    }
+}
+
 impl DesireHelper {
+    /// The desire fed to the driving model: `desire`, except one dark frame
+    /// that re-arms a held turn the model forgot (`TurnPulse`). Publications
+    /// (modelV2.meta.desire, lamps) keep using `desire`.
+    pub fn model_desire(&self) -> u8 {
+        if self.turn_pulse.gap() {
+            0
+        } else {
+            self.desire
+        }
+    }
+
     /// carrot's `DesireHelper(boundary_indicator_supported=...)`; `journal`
     /// is `boundary-indicator.json` as `(time, direction, mask)`.
     pub fn new(supported: bool, journal: Option<(f64, i64, Option<i64>)>) -> Self {
@@ -1206,6 +1270,11 @@ impl DesireHelper {
         } else {
             0
         };
+        self.turn_pulse.update(
+            self.desire,
+            &input.model.desire_state,
+            car.steering_angle_deg,
+        );
         if self.tesla.enabled {
             self.tesla_auto_signal(input, atc_enabled, atc, driver, previous_state);
             if self.lane_change_state == State::Off || self.tesla.lane_completed {
@@ -1521,7 +1590,9 @@ mod remote_lane_tests {
     fn press(input: &Input) -> (bool, bool, Option<(u8, bool)>) {
         let mut helper = DesireHelper::new(true, None);
         for _ in 0..40 {
-            helper.update(input, Config::default, |_| None).expect("valid model");
+            helper
+                .update(input, Config::default, |_| None)
+                .expect("valid model");
         }
         let mut pending = true;
         let (mut started, mut turned, mut lamp) = (false, false, None);
@@ -1545,7 +1616,11 @@ mod remote_lane_tests {
         let (started, turned, lamp) = press(&input(20., true));
         assert!(started, "20 km/h, left lane seen");
         assert!(!turned, "never the low-speed turn guess");
-        assert_eq!(lamp, Some((1, true)), "left lamp requested as a lane change");
+        assert_eq!(
+            lamp,
+            Some((1, true)),
+            "left lamp requested as a lane change"
+        );
     }
 
     #[test]
@@ -1568,5 +1643,80 @@ mod remote_lane_tests {
             assert!(!started, "{why}");
             assert!(!turned, "{why}: no turn desire either");
         }
+    }
+}
+
+#[cfg(test)]
+mod turn_pulse_tests {
+    use super::TurnPulse;
+
+    fn state(turn: u8, believed: bool) -> [f64; 8] {
+        let mut s = [0.; 8];
+        s[if believed { usize::from(turn) } else { 0 }] = 1.;
+        s
+    }
+
+    /// Frames (20 Hz) on which the model input goes dark.
+    fn gaps(
+        turn: u8,
+        frames: usize,
+        believed: impl Fn(usize) -> bool,
+        angle: impl Fn(usize) -> f64,
+    ) -> Vec<usize> {
+        let mut pulse = TurnPulse::default();
+        (0..frames)
+            .filter(|&k| {
+                pulse.update(turn, &state(turn, believed(k)), angle(k));
+                pulse.gap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_the_model_still_believes_is_never_repulsed() {
+        assert!(gaps(2, 400, |k| k > 0, |_| 0.).is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_turn_gets_one_dark_frame_then_waits_a_second() {
+        // The 00000071 shape: believed from the first output, dropped at +6.6 s.
+        let got = gaps(2, 200, |k| (1..132).contains(&k), |_| 0.);
+        assert_eq!(
+            got,
+            vec![132, 152, 172, 192],
+            "first gap when forgotten, then 1 s apart"
+        );
+    }
+
+    #[test]
+    fn the_first_second_never_counts_as_forgotten() {
+        // The model output lags the pulse; no gap while it catches up.
+        assert!(gaps(1, 19, |_| false, |_| 0.).is_empty());
+        assert_eq!(gaps(1, 21, |_| false, |_| 0.), vec![20]);
+    }
+
+    #[test]
+    fn once_the_turn_has_begun_it_is_never_asked_again() {
+        let got = gaps(
+            1,
+            300,
+            |k| k < 100,
+            |k| if (60..80).contains(&k) { 90. } else { 5. },
+        );
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn other_desires_and_a_new_turn_start_over() {
+        assert!(
+            gaps(3, 300, |_| false, |_| 0.).is_empty(),
+            "lane change is not re-pulsed"
+        );
+        let mut pulse = TurnPulse::default();
+        for _ in 0..30 {
+            pulse.update(1, &state(1, false), 0.);
+        }
+        pulse.update(2, &state(2, false), 0.);
+        assert!(!pulse.gap(), "a new turn starts its own interval");
     }
 }
