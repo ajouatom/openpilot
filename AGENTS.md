@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-01: Review PR592 before applying its CJK navigation font and lane HUD.
+  TMAP laneTurnInfo uses direction bits 1/2/4/8/16/32, not TBT maneuver codes;
+  laneAvailableInfo carries direction bits and laneEtcInfo bit0x80 recommends
+  a lane. Preserve combined arrows and avoid guessing currentLane index base.
+  Reject invalid/stale publisher receipts, invalid counts and excess arrays;
+  retain unchanged items under fresh heartbeats and honor clear/disconnect.
+  Reserve left/header/TPMS regions and fix U-turn triangle winding. Related
+  UI tests155 pass/5 native-extension skips locally, including real cereal
+  bridge input. Windows Raylib previews confirm source-font CJK glyphs and
+  lane layout at1200..2160 widths; native Linux CI follows publication.
+  No settings changes, vehicle writes or on-device rendering validation.
+
 - 2026-11-29: Restore Mapbox TBT/geometry with Waze speed-only input. Separate
   external speed connection from Carrot route ownership across CarrotServ,
   route selection and navd via appended CarrotMan.externalRouteActive. Carrot
