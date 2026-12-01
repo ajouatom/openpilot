@@ -515,6 +515,7 @@ class CarState(CarStateBase):
     self.vehicleNaviRouteState = 0
     self.vehicleNaviRoutePathIndex = None
     self.vehicleNaviRoadClass = 7
+    self.vehicleNaviSegmentRoadHorizon = []  # (start_distance, functional_road_class) for 0x099/0x4B9 lookahead segments
     self.vehicleNaviCameraTarget = None
     self.vehicleNaviCameraStatusEvent = None
     self.vehicleNaviCameraStatusSpeed = 0.0
@@ -1844,6 +1845,10 @@ class CarState(CarStateBase):
       turn_info = 10
     elif display_type == 0x43:  # city turn right
       turn_info = 2
+    elif display_type == 0x51 or (display_type == 0x2C and direction == 0x0C):
+      # Stock-navi overpass right side-road exit (0x51 far -> 0x2C dir=0x0C close, verified 000003a6 seg2..7):
+      # fork right on controlled-access roads, city slight-right branch on surface roads (same pattern as 0x47).
+      turn_info = 4 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 2
     elif display_type == 0x41:  # CarPlay TMap straight continuation vs stock-navi highway fork left
       turn_info = 9 if is_carplay_tbt else 3
     elif display_type in (0x42, 0x93, 0x95, 0xA1, 0xA4, 0x11):  # highway JC/IC fork right, entry/exit/loop ramp right
@@ -2477,6 +2482,54 @@ class CarState(CarStateBase):
       "functional_road_class": (raw >> 24) & 0x7,
     }
 
+  def _update_vehicle_navi_segment_road_horizon(self, segment, *, reset=False, path_changed=False):
+    # 0x099/0x4B9 ADASIS SEGMENT streams future horizon segments up to ~2 km ahead (offset m).
+    # Track functional_road_class by distance so a distant expressway segment (e.g. offset=1248 m, FRC=1)
+    # does not mark the car's current surface road as controlled-access and purge upcoming speed bumps.
+    road_class = segment["functional_road_class"]
+    offset = segment["offset"]
+    horizon = getattr(self, "vehicleNaviSegmentRoadHorizon", None)
+    if horizon is None:
+      horizon = []
+      self.vehicleNaviSegmentRoadHorizon = horizon
+    if reset:
+      self.vehicleNaviSegmentRoadHorizon = [(self.totalDistance, road_class)] if road_class != 7 else []
+      self.vehicleNaviRoadClass = road_class if road_class != 7 else 7
+      return
+    if path_changed:
+      self.vehicleNaviSegmentRoadHorizon = []
+      self.vehicleNaviRoadClass = 7
+      horizon = self.vehicleNaviSegmentRoadHorizon
+    if road_class == 7 or offset == VEHICLE_NAVI_POSITION_INVALID_OFFSET:
+      return
+    start_distance = self.totalDistance + max(0.0, float(offset))
+    cover = None
+    for entry in horizon:
+      if entry[0] <= self.totalDistance:
+        cover = entry
+    new_horizon = [entry for entry in horizon if entry[0] < start_distance - 15.0]
+    if cover is not None and cover[0] < start_distance and cover not in new_horizon:
+      new_horizon.append(cover)
+    new_horizon.append((start_distance, road_class))
+    new_horizon.sort(key=lambda entry: entry[0])
+    behind = [i for i, entry in enumerate(new_horizon) if entry[0] <= self.totalDistance]
+    if len(behind) > 1:
+      new_horizon = new_horizon[behind[-1]:]
+    if len(new_horizon) > 32:
+      new_horizon = new_horizon[:32]
+    self.vehicleNaviSegmentRoadHorizon = new_horizon
+
+  def _sync_vehicle_navi_segment_road_class(self):
+    horizon = getattr(self, "vehicleNaviSegmentRoadHorizon", None)
+    if not horizon:
+      return
+    behind = [i for i, entry in enumerate(horizon) if entry[0] <= self.totalDistance]
+    if not behind:
+      return
+    if len(behind) > 1:
+      horizon[:] = horizon[behind[-1]:]
+    self.vehicleNaviRoadClass = horizon[0][1]
+
   def _vehicle_navi_is_controlled_access_road(self):
     link_class = int(self.hda_info_4a3.get("LinkClass", 0)) if self.hda_info_4a3 is not None else 0
     return (link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES or
@@ -2737,8 +2790,14 @@ class CarState(CarStateBase):
         self.vehicleNaviRouteState = segment["calculated_route"]
         self.vehicleNaviRoutePathIndex = (segment["path_index"]
                                           if segment["calculated_route"] in (0, 1) else None)
-        if segment["functional_road_class"] != 7:
-          self.vehicleNaviRoadClass = segment["functional_road_class"]
+        path_changed = (previous_path_index is not None and
+                        self.vehicleNaviRoutePathIndex is not None and
+                        previous_path_index != self.vehicleNaviRoutePathIndex)
+        self._update_vehicle_navi_segment_road_horizon(
+          segment,
+          reset=(segment["calculated_route"] == 2),
+          path_changed=path_changed,
+        )
         if segment["calculated_route"] == 2:
           self.vehicleNaviRouteResetTimestamp = timestamp
           self._clear_vehicle_navi_events(keep_entered_section=True)
@@ -2899,14 +2958,14 @@ class CarState(CarStateBase):
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
+    self._sync_vehicle_navi_segment_road_class()
     segment_age = now_ns - self.vehicleNaviSegmentTimestamp
     ret.vehicleNaviControlledAccessRoad = hda_fresh and (
       link_class == 1 or
       (position_recent and self.vehicleNaviSegmentTimestamp > 0
        and 0 <= segment_age <= VEHICLE_NAVI_HDA_TIMEOUT_NS
        and self.vehicleNaviRouteState in (0, 1) and self.navi_segment_4b9 is not None
-       and self._decode_vehicle_navi_segment(self.navi_segment_4b9)["functional_road_class"]
-       in VEHICLE_NAVI_CONTROLLED_ACCESS_ROAD_CLASSES)
+       and self.vehicleNaviRoadClass in VEHICLE_NAVI_CONTROLLED_ACCESS_ROAD_CLASSES)
     )
     on_controlled_access_road = self._vehicle_navi_is_controlled_access_road()
     if on_controlled_access_road:

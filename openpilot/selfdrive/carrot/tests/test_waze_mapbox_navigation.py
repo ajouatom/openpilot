@@ -280,6 +280,12 @@ def test_city_turns_keep_configured_speed_and_slight_turns_are_eased(navigation)
   serv.vehicle_navi_tbt_active = True
   serv.vehicle_navi_tbt_display_type = 0x47                              # bear left
   assert serv.update_auto_turn(50., sm, 1, 100, True)[2] == 40
+  for exit_disp in (0x51, 0x2C):                                         # overpass right side-road exit (0x51 -> 0x2C dir=0x0C)
+    serv.vehicle_navi_tbt_display_type = exit_disp
+    assert serv.update_auto_turn(55., sm, 2, 100, True)[2] == 40
+    assert serv._vehicle_navi_tbt_label(exit_disp, 2) in ("Right exit", "우측 출구", "右侧出口")
+    assert serv._vehicle_navi_tbt_maneuver(exit_disp, 2) == ("off ramp", "right")
+  serv.vehicle_navi_tbt_display_type = 0x47
   serv.nRoadLimitSpeed = 30
   assert serv.update_auto_turn(50., sm, 1, 100, True)[2] == 30          # never above the posted limit
   # A fixed highway ATC speed still wins on freeways.
