@@ -300,7 +300,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 수동 차선변경 감지에서 순간적인 차로 폭 오류는 마지막 유효 관측부터 0.15초 이내에 정상 관측이 돌아올 때 기존 추적을 이어갑니다. 송신 단계는 감지 단계가 확정한 차선 판단을 사용합니다. [자세한 동작](lane-change.md)
 
-설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickTest`, `CanfdBlinkerControl`, `CanfdBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LaneChangeLeverWait`가 있습니다.
+설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `CanfdBlinkerControl`, `CanfdBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LaneChangeLeverWait`가 있습니다.
 
 **Panda/SPAS 깜박이 출력** (`CanfdBlinkerKick`)은 공통 판단이 만든 깜박이 요청을 Panda로 송신합니다. 차종명 제한 없이 ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1(8바이트)가 확인된 카메라 SCC CAN-FD 구성에서 지원합니다. 수동 차로변경·수동 회전·모델 관찰·내비 회전·음성 차로변경의 시작과 유지, 종료는 기존 공통 설정을 따릅니다. 실제 레버 조작과 오래된 입력은 출력을 중단하며, 종료된 요청은 새 요청 없이 재개하지 않습니다.
 
@@ -313,6 +313,8 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 자동 램프 피드백은 조향 요청과 격리합니다. 독점 소유권 중 검증된 실제 레버의 새 조작은 보호시간 중에도 일반 차로변경 조건에 전달되며 Kick 출력을 중단합니다.
 
 **레버 신호 없는 차 허용(시험)** (`CanfdBlinkerKickNoLever`)은 `CanfdBlinkerKick`과 함께 켜는 시험 기능이며 기본 꺼짐입니다. ECAN에 순정 SPAS `0x165`(24바이트)·`0x16A`(32바이트)는 있지만 레버 `0x3C1`이 없는 카메라 SCC CAN-FD 차량(예: 투싼 HDA1)에서만 다음 OnRoad 시작부터 Kick을 켭니다. 레버 `0x3C1`이 있는 차량은 기존 조건 그대로입니다. 레버를 확인할 수 없으므로 자체 점등 기록과 램프 격리를 확인한 뒤에만 송신하고, 비상등이나 반대쪽 램프가 켜지면 즉시 멈춥니다. 같은 방향의 레버 조작은 구분하지 못합니다. Panda 펌웨어는 바뀌지 않습니다. P단에서 블루투스 깜박이 버튼으로 점등을 먼저 확인한 뒤 주행 시험을 하세요.
+
+**순정 SPAS 없는 차 허용(시험)** (`CanfdBlinkerKickNoStock`)은 `CanfdBlinkerKick`과 함께 켜는 시험 기능이며 기본 꺼짐입니다. ECAN에 순정 SPAS `0x165`·`0x16A`가 아예 없는(주차보조 ECU 없는) 카메라 SCC CAN-FD 차량(예: 니로 하이브리드 2세대)에서 다음 OnRoad 시작부터 Kick을 켜며, 켜면 `CanfdBlinkerControl`은 꺼집니다. 순정 SPAS가 보이지 않는 동안에만 50Hz로 직접 보내고, 끝날 때마다 방향 0을 0.3초 보내 마무리합니다. 레버 신호 대신 자체 점등 기록과 램프 격리를 확인합니다. Panda 펌웨어는 바뀌지 않습니다.
 
 **Panda/SPAS 깜박이 P단 시험** (`CanfdBlinkerKickTest`)은 Kick이 켜진 상태(재시동 후)에서 P단 정차, 크루즈 해제, 깜박이 꺼짐일 때 `1` 왼쪽 / `2` 오른쪽을 주행 때와 같은 경로로 3초 보내고 `0`으로 돌아갑니다. 레버가 있는 차는 레버가 중립이어야 합니다. 바깥 램프가 점멸하면 주행 중 자동 점등도 같은 경로로 동작합니다. `CanfdBlinkerKickMode`가 `0`이면 주차 ECU가 응답하지 않는 차에서는 아무것도 보내지 않으니 `1`로 두세요. 비상등이 켜지거나 P단을 벗어나면 바로 멈춥니다.
 

@@ -57,6 +57,7 @@ impl Hyundai {
             state.config.bus,
         );
         kick.no_lever = state.config.kick_no_lever;
+        kick.no_stock = state.config.kick_no_stock;
         Ok(Self {
             state,
             controller,

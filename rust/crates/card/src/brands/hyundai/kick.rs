@@ -37,6 +37,10 @@ const LEVER: u32 = 0x3c1;
 /// request, 3 s in P with the car standing and not engaged.
 pub const TEST_KEY: &str = "CanfdBlinkerKickTest";
 const TEST_LENGTH: f64 = 3.0;
+/// No-stock Kick: no stock SPAS frame for this long before and while sending.
+const NO_STOCK_QUIET: f64 = 1.0;
+/// Zero-direction tail after each no-stock session: 0.3 s of 10 ms calls.
+const NO_STOCK_TAIL_CALLS: u32 = 30;
 /// `10 03`: extended session; `28 83 01`: communication control off,
 /// no response requested; `10 01`: default session.
 const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
@@ -128,6 +132,14 @@ pub struct Kick {
     /// back as the driver by the ownership journal + isolation mask (`isolate`,
     /// unchanged), and drivingd treats the car as an external-output car.
     pub no_lever: bool,
+    /// `CanfdBlinkerKickNoStock` on a car with no stock SPAS sender at all
+    /// (Niro HEV 2nd gen, 12-01): no APRK handshake, SPAS sent directly at
+    /// the stock 50 Hz while no stock frame is seen, and every session ends
+    /// with zero-direction frames (the body controller replays the last
+    /// direction it saw otherwise; owner's IONIQ 5 PE, 11-16).
+    pub no_stock: bool,
+    /// aprk_blinkers calls (10 ms) of zero-direction tail left to send.
+    tail_left: u32,
 }
 
 impl Kick {
@@ -182,6 +194,8 @@ impl Kick {
             direction: 0,
             output_ready: false,
             no_lever: false,
+            no_stock: false,
+            tail_left: 0,
         }
     }
 
@@ -363,8 +377,13 @@ impl Kick {
         // Ten advancing CRC-valid stock frames before a new request. During
         // an admitted session the ECU may go quiet; the independent lever
         // message must stay fresh throughout.
-        let stock_ready = self.contract.stock_ready(now);
-        if self.request_id.is_none() {
+        // No stock sender: nothing to collide with as long as none appears.
+        let stock_ready = if self.no_stock {
+            !fresh(self.stock_at, now, NO_STOCK_QUIET)
+        } else {
+            self.contract.stock_ready(now)
+        };
+        if self.request_id.is_none() || (self.no_stock && !stock_ready) {
             self.contract_admitted = stock_ready;
         }
         let driver_active = self.driver_direction.is_some_and(|d| d != 0)
@@ -574,6 +593,34 @@ impl Kick {
             self.aprk_buses.clear();
             self.aprk_request_id.clone_from(&self.request_id);
         }
+        if self.no_stock {
+            // Direct at 50 Hz (every other 10 ms call), as the stock sender
+            // would; then the zero tail. No parking ECU to ask.
+            self.aprk_buses.clear();
+            if want {
+                self.aprk = Aprk::Active;
+                self.aprk_acked = false;
+                self.tail_left = NO_STOCK_TAIL_CALLS;
+                if frame.is_multiple_of(2) {
+                    out.extend(canfd_maintenance::spas(
+                        writer,
+                        self.bus,
+                        [direction == 3, direction == 4],
+                    )?);
+                }
+            } else if self.tail_left > 0 {
+                self.tail_left -= 1;
+                if frame.is_multiple_of(2) {
+                    out.extend(canfd_maintenance::spas(writer, self.bus, [false, false])?);
+                }
+                if self.tail_left == 0 {
+                    self.aprk = Aprk::Idle;
+                }
+            } else {
+                self.aprk = Aprk::Idle;
+            }
+            return Ok(out);
+        }
         let side = if want { direction } else { 0 };
         let now = self.can_at;
         let give_back = |kick: &mut Self, mut out: Vec<Frame>| {
@@ -659,7 +706,7 @@ impl Kick {
 
     /// Whether the APRK path still has to run (or give the ECU back).
     pub fn aprk_running(&self) -> bool {
-        self.enabled() || self.aprk != Aprk::Idle
+        self.enabled() || self.aprk != Aprk::Idle || self.tail_left > 0
     }
 
     /// carrot `isolate`: SPAS frames go out only after modeld acknowledged
@@ -1003,6 +1050,71 @@ mod tests {
         let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
         kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
         assert_eq!(kick.aprk, Aprk::WaitQuiet, "no refusal, still inside the 0.4 s");
+    }
+
+    fn no_stock_kick() -> (Kick, CanWriter) {
+        let writer = CanWriter::new(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc"),
+        )
+        .unwrap();
+        let mut kick = Kick::new(true, bus());
+        kick.kick_setting = true;
+        kick.onroad = true;
+        kick.no_lever = true;
+        kick.no_stock = true;
+        (kick, writer)
+    }
+
+    #[test]
+    fn no_stock_is_ready_only_while_no_stock_frame_is_seen() {
+        let (mut kick, _) = no_stock_kick();
+        let dir = std::env::temp_dir().join(format!("kick-nostock-{}", std::process::id()));
+        kick.owner = Owner::with_directory("CANFD Kick", dir.clone());
+        kick.update(true, 10.);
+        assert!(kick.update(true, 10.06), "lease held, no stock sender, no lever check");
+        kick.stock_at = 10.07;
+        kick.request_id = Some("lane".into());
+        assert!(!kick.update(true, 10.12), "a stock frame appeared: stop, even mid-request");
+        // the broken request stays down until it ends (request() drops it),
+        // then a quiet bus admits the next one
+        kick.stock_at = 8.0;
+        assert!(!kick.update(true, 10.2), "same request: no restart");
+        kick.request_id = None;
+        assert!(kick.update(true, 10.3));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn no_stock_sends_directly_at_50_hz_then_a_zero_tail() {
+        let (mut kick, mut writer) = no_stock_kick();
+        kick.output_ready = true;
+        kick.direction = 4;
+        kick.request_id = Some("turn".into());
+        kick.aprk_request_id = Some("turn".into());
+        let message = drive_cs();
+        let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let mut sent = Vec::new();
+        for frame in 0..10u32 {
+            sent.extend(kick.aprk_blinkers(&mut writer, cs, frame).unwrap());
+        }
+        assert!(sent.iter().all(|f| f.address != spas::APRK), "no parking ECU to ask");
+        let right: Vec<&Frame> = sent.iter().filter(|f| f.address == 0x16a).collect();
+        assert_eq!(right.len(), 5, "every other 10 ms call");
+        assert!(right.iter().all(|f| f.data[16] >> 5 == 4));
+        assert_eq!(sent.iter().filter(|f| f.address == 0x165).count(), 5);
+        // the request ends: 0.3 s of zero direction, then nothing
+        kick.direction = 0;
+        kick.request_id = None;
+        let mut tail = Vec::new();
+        for frame in 10..60u32 {
+            tail.extend(kick.aprk_blinkers(&mut writer, cs, frame).unwrap());
+        }
+        let zero: Vec<&Frame> = tail.iter().filter(|f| f.address == 0x16a).collect();
+        assert_eq!(zero.len(), 15, "0.3 s at 50 Hz");
+        assert!(zero.iter().all(|f| f.data[16] == 0));
+        assert_eq!(kick.aprk, Aprk::Idle);
+        assert!(!kick.aprk_running() || kick.enabled());
     }
 
     #[test]

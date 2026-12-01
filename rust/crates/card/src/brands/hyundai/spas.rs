@@ -207,6 +207,16 @@ pub fn kick_compatible_with(
     camera_scc && bus % 4 == 0 && compatible_with(&size) && size(0x3c1) == Some(8)
 }
 
+/// No stock SPAS sender at all on ECAN (no APRK: Niro HEV 2nd gen, the
+/// owner's IONIQ 5 PE). The lever is not used on this path.
+pub fn kick_no_stock_with(
+    size: impl Fn(u32) -> Option<usize>,
+    bus: u8,
+    camera_scc: bool,
+) -> bool {
+    camera_scc && bus.is_multiple_of(4) && absent_with(&size)
+}
+
 /// The Kick's stock SPAS contract with no 0x3C1 lever message at all on
 /// ECAN (Tucson HDA1). A 0x3C1 of any other size is not this case.
 pub fn kick_no_lever_with(

@@ -51,6 +51,9 @@ pub mod ext {
     /// no 0x3C1 lever message; drivingd must not treat it as a verified-lever
     /// Kick car (it isolates the lamp through the ownership journal instead).
     pub const KICK_NO_LEVER: u32 = 1 << 20;
+    /// `CanfdBlinkerKickNoStock`: the Kick runs on a car with no stock SPAS
+    /// sender (no APRK); always together with `KICK_NO_LEVER`.
+    pub const KICK_NO_STOCK: u32 = 1 << 21;
 }
 
 pub mod safety {

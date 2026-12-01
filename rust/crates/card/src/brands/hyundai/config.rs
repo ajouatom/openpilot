@@ -18,6 +18,8 @@ pub struct CarConfig {
     pub kick: bool,
     /// The Kick runs without a lever message (`ext::KICK_NO_LEVER`).
     pub kick_no_lever: bool,
+    /// The Kick runs on a car with no stock SPAS sender (`ext::KICK_NO_STOCK`).
+    pub kick_no_stock: bool,
 }
 
 impl CarConfig {
@@ -47,6 +49,7 @@ impl CarConfig {
                     .iter()
                     .any(|config| config.get_safety_param() & f::safety::CANFD_BLINKER_KICK != 0),
             kick_no_lever: cp.get_ext_flags() & f::ext::KICK_NO_LEVER != 0,
+            kick_no_stock: cp.get_ext_flags() & f::ext::KICK_NO_STOCK != 0,
             bus: CanBus::with_offset(
                 offset,
                 flags & f::HDA2 != 0,
