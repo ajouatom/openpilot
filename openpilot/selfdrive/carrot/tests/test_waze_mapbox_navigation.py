@@ -219,7 +219,7 @@ def test_stock_atc_applies_separate_settings_only_to_stock_guidance(
 
 @pytest.mark.parametrize("separate,stock_highway,stock_speed,expected", [
   (True, True, 70, 70),
-  (True, True, 0, 15),
+  (True, True, 0, 57.6), # no fixed highway speed: adaptive, 80% of the 72 km/h approach (floor 50)
   (True, False, 70, 15),
   (False, True, 70, 65),
   (False, False, 70, 30),
@@ -237,7 +237,7 @@ def test_stock_atc_highway_speed_follows_road_class_and_settings(
   state.vehicleNaviTurnDisplayType = 0x43
   sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
   update()
-  assert serv.atcSpeed == expected
+  assert serv.atcSpeed == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("turn_info,expected", [(4, 65), (6, 100), (9, 0)])
@@ -264,3 +264,42 @@ def test_legacy_atc_requires_explicit_recent_road_category(navigation, monkeypat
   now += age
   update()
   assert serv.atcSpeed == expected
+
+
+@pytest.mark.parametrize("approach,road,expected", [
+  (79., 40., 63.2),   # 00000380 s30: ramp fork, 40 km/h sign, nearly straight -> keep 80% of 79 km/h
+  (68., 40., 54.4),   # 0000039c s11
+  (76., 40., 60.8),   # 000003a2 s8
+  (55., 40., 50.0),   # slow approach: 50 km/h floor
+  (104., 100., 100.), # main-line fork at the posted 100: unchanged
+])
+def test_adaptive_highway_fork_speed_keeps_approach_speed(navigation, approach, road, expected):
+  serv, sm, values, _ = navigation
+  values["AutoTurnControlHighwaySpeed"] = 0
+  serv.update_params()
+  serv.nRoadLimitSpeed = road
+  serv.atc_approach = None
+  # Approach speed is tracked until 400 m and frozen inside it, so the car's own braking does not lower the target.
+  serv.update_auto_turn(approach, sm, 4, 600, True, highway=False, controlled_access=True)
+  speed = serv.update_auto_turn(approach, sm, 4, 380, True, highway=False, controlled_access=True)[2]
+  assert speed == pytest.approx(expected)
+  assert serv.update_auto_turn(45., sm, 4, 120, True, highway=False, controlled_access=True)[2] == pytest.approx(expected)
+  # A new maneuver restarts the approach measurement.
+  assert serv.update_auto_turn(45., sm, 3, 900, True, highway=False, controlled_access=True)[2] == pytest.approx(max(road, 50.))
+
+
+def test_city_turns_keep_configured_speed_and_slight_turns_are_eased(navigation):
+  serv, sm, values, _ = navigation
+  values.update(AutoTurnControlSpeedTurn=25, AutoTurnControlHighwaySpeed=0)
+  serv.update_params()
+  serv.nRoadLimitSpeed = 60
+  assert serv.update_auto_turn(50., sm, 2, 100, True)[2] == 25          # 90 deg city turn: unchanged
+  serv.vehicle_navi_tbt_active = True
+  serv.vehicle_navi_tbt_display_type = 0x47                              # bear left
+  assert serv.update_auto_turn(50., sm, 1, 100, True)[2] == 40
+  serv.nRoadLimitSpeed = 30
+  assert serv.update_auto_turn(50., sm, 1, 100, True)[2] == 30          # never above the posted limit
+  # A fixed highway ATC speed still wins on freeways.
+  values["AutoTurnControlHighwaySpeed"] = 70
+  serv.update_params()
+  assert serv.update_auto_turn(100., sm, 4, 100, True, highway=True)[2] == 70

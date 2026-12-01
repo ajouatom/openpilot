@@ -88,6 +88,16 @@ nav_type_mapping = {
 import collections
 
 COUNTDOWN_NEW_TARGET_MIN_JUMP_M = 20.0
+# Adaptive ATC speed on freeways and their IC/JC ramps (used when no fixed highway ATC speed is set).
+# A fork used to take the posted limit as its target, i.e. the ramp's 40 km/h sign: 00000380/0000039c/000003a2
+# dropped 68-79 km/h to 40-50 km/h at forks whose road afterwards was nearly straight (max lateral accel
+# 0.3-1.2 m/s^2). The fork itself now keeps most of the approach speed; the geometry after it is slowed by the
+# curve sources (vNAVI 0x094/0x098 curve and ramp speeds, vision vturn), which use the real radius.
+ATC_ADAPTIVE_KEEP_RATIO = 0.8        # keep at least 80% of the approach speed through the maneuver
+ATC_ADAPTIVE_MIN_KPH = 50.0          # never target below this on controlled-access roads
+ATC_APPROACH_LATCH_DIST_M = 400.0    # approach speed is frozen inside this distance (before ATC braking starts)
+ATC_SLIGHT_TURN_MIN_KPH = 40.0       # stock/CarPlay 0x47 "slight left/bear left" is not a 90 deg corner
+ATC_SLIGHT_TURN_DISPLAY_TYPES = (0x47,)
 SCHOOL_ZONE_GAS_OVERRIDE_TIMEOUT_S = 3.0
 
 
@@ -209,6 +219,7 @@ class CarrotServ:
 
     self.atc_paused = False
     self.atc_activate_count = 0
+    self.atc_approach = None
     self.gas_override_speed = 0
     self.gas_pressed_state = False
     self.speed_event_gas_pressed = False
@@ -1291,17 +1302,40 @@ class CarrotServ:
   def _use_vehicle_navi_atc_settings(self):
     return self.vehicle_navi_tbt_active and getattr(self, "vehicleNaviAtcSeparateSettings", False)
 
-  def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False):
+  def _atc_approach_speed(self, x_turn_info, x_dist_to_turn, v_ego_kph, latch):
+    # Speed the car carried into the maneuver, frozen once it is close enough that ATC braking may have begun,
+    # so the target does not chase the car's own deceleration down to the floor.
+    if not latch:
+      return v_ego_kph
+    prev = self.atc_approach
+    if prev is None or prev[0] != x_turn_info or x_dist_to_turn <= 0 or x_dist_to_turn > prev[1] + 50.0:
+      self.atc_approach = [x_turn_info, x_dist_to_turn, v_ego_kph]
+    else:
+      prev[1] = x_dist_to_turn
+      if x_dist_to_turn > ATC_APPROACH_LATCH_DIST_M:
+        prev[2] = v_ego_kph
+    return self.atc_approach[2]
+
+  def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
+                       controlled_access=None):
     use_stock_settings = self._use_vehicle_navi_atc_settings()
     turn_speed = self.vehicleNaviAtcTurnSpeed if use_stock_settings else self.autoTurnControlSpeedTurn
     turn_end = self.vehicleNaviAtcTurnEnd if use_stock_settings else self.autoTurnControlTurnEnd
     map_change = self.vehicleNaviAtcMapChange if use_stock_settings else self.autoTurnMapChange
     road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
-    if highway:
-      highway_speed = self.vehicleNaviAtcHighwaySpeed if use_stock_settings else self.autoTurnControlHighwaySpeed
-      if highway_speed > 0:
-        turn_speed = fork_speed = highway_speed
+    controlled_access = highway if controlled_access is None else (controlled_access or highway)
+    highway_speed = (getattr(self, "vehicleNaviAtcHighwaySpeed", 0) if use_stock_settings
+                     else getattr(self, "autoTurnControlHighwaySpeed", 0))
+    if highway and highway_speed > 0:
+      turn_speed = fork_speed = highway_speed
+    elif controlled_access and x_turn_info in (1, 2, 3, 4):
+      approach = self._atc_approach_speed(x_turn_info, x_dist_to_turn, v_ego_kph, check_steer)
+      adaptive = max(ATC_ADAPTIVE_MIN_KPH, ATC_ADAPTIVE_KEEP_RATIO * approach)
+      turn_speed = fork_speed = max(road_speed, adaptive)
+    elif (x_turn_info in (1, 2) and self.vehicle_navi_tbt_active and
+          getattr(self, "vehicle_navi_tbt_display_type", 0) in ATC_SLIGHT_TURN_DISPLAY_TYPES):
+      turn_speed = max(turn_speed, min(road_speed, ATC_SLIGHT_TURN_MIN_KPH))
     stop_speed = 1
     turn_dist_for_speed = turn_end * turn_speed / 3.6 # 5
     fork_dist_for_speed = turn_end * fork_speed / 3.6 # 5
@@ -1674,10 +1708,15 @@ class CarrotServ:
                      and 0 <= now - self.legacy_atc_highway_time <= ROAD_TIMEOUT)
     else:
       atc_highway = sm.valid['carState'] and getattr(CS, "vehicleNaviControlledAccessRoad", False)
+    # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
+    atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
+                                                 getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
-      v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway)
+      v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
+      controlled_access=atc_controlled_access)
     atc_desired_next, _, _, _ = self.update_auto_turn(
-      v_ego * 3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False, highway=atc_highway)
+      v_ego * 3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False, highway=atc_highway,
+      controlled_access=atc_controlled_access)
 
     if self.nSdiType  >= 0: # or self.active_carrot > 0:
       pass
