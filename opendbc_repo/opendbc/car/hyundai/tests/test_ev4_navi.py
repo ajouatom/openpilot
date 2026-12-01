@@ -1097,3 +1097,26 @@ def test_ev4_camera_warning_lead_keeps_longer_user_distance_time(ev4):
   state.canfd_ev4_navi = False
   state.vehicleSpeedCameraDistanceTime = 6.0
   assert state._vehicle_navi_camera_status_lead_time() == 6.0
+
+
+@pytest.mark.parametrize('display_type,tbt_m,expect_section', [
+  (0x42, 3000, False),   # route exits right 3 km into the 7.94 km section: no average can be measured -> no cap
+  (0x43, 3000, False),   # city right turn before the end
+  (0x42, 7850, True),    # exit only 80 m before the end camera (inside the 200 m margin): keep the cap
+  (0xB7, 3000, True),    # straight continuation guidance: still on the section road
+  (0xB2, 3000, True),    # tollgate on the section road
+])
+def test_ev4_section_cap_skipped_when_route_exits_before_end(ev4, display_type, tbt_m, expect_section):
+  state, parsers, packer = ev4
+  state.controls_ready_count = 122
+  section_094_receive(state, parsers, 1.0, 1000., proshort=EV4_SECTION_094_7940)  # 2990..10930 m, 90 km/h
+  assert section_094_receive(state, parsers, 1.5, 3000.).vehicleNaviSectionActive
+  tbt = packer.make_can_msg(carstate.CANFD_NAVI_TBT_2A3 if hasattr(carstate, 'CANFD_NAVI_TBT_2A3') else 'CANFD_NAVI_TBT_2A3',
+                            parsers[Bus.pt].bus, {'ALIVE_COUNTER': 1, 'TBT_DISPLAY_TYPE': display_type,
+                                                  'TBT_DISTANCE_TURN_POINT': tbt_m, 'TBT_SCALE': 0})
+  state.totalDistance = 3100.
+  receive(state, parsers, 2.0, [(0x380, EV4_STATUS[(0, 90)], parsers[Bus.alt].bus), tbt])
+  ret = school_output(state, parsers)
+  assert ret.vehicleNaviSectionActive == expect_section
+  assert state.vehicleNaviSectionRouteExit == (not expect_section)
+  assert state.ev4Section is not None   # the section itself is still tracked; only its cap is skipped

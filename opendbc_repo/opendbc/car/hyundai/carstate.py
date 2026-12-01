@@ -169,6 +169,11 @@ VEHICLE_NAVI_RAMP_ENTRY_NEAR_M = 25.0
 # On the MPP horizon path 9 is the other branch at the next diverge: when the route's TBT says exit there, Frwinfo
 # warns of that diverge and the ramp profile starts at the TBT point, that branch is the exit.
 VEHICLE_NAVI_RAMP_TBT_ONLY_MAX_DISTANCE = 300.0
+# Section-average enforcement needs the end camera. When the route's next maneuver leaves the road (turn, fork/exit,
+# U-turn or arrival) at least this far before a known EV4 section end, the section cap is not applied at all; the
+# start/end cameras keep their spot-speed control through the existing section-ignored path.
+VEHICLE_NAVI_SECTION_ROUTE_EXIT_TURN_INFOS = (1, 2, 3, 4, 7, 8)
+VEHICLE_NAVI_SECTION_ROUTE_EXIT_MARGIN_M = 200.0
 VEHICLE_NAVI_RAMP_TBT_ONLY_START_BEFORE_M = 100.0  # first ramp curve may start this far before the TBT point ...
 VEHICLE_NAVI_RAMP_TBT_ONLY_START_AFTER_M = 250.0   # ... or this far after it
 VEHICLE_NAVI_RAMP_ENTRY_YAW_RAD_S = 0.018  # About 1 deg/s, toward the matched exit
@@ -408,6 +413,7 @@ class CarState(CarStateBase):
     self.vehicleNaviLastCamPassDist = None
     self.vehicleNaviLastCamPassSpeed = 0.0
     self.vehicleNaviLastCamPassNanos = 0
+    self.vehicleNaviSectionRouteExit = False
     self.vehicleNaviSectionMergeIgnored = False
     self.vehicleNaviPrevRangeSectionActive = False
     self.pv5_section_start_prev = False
@@ -1953,6 +1959,17 @@ class CarState(CarStateBase):
     ret.vehicleNaviTurnDisplayType = decoded["display_type"]
     return False
 
+  def _vehicle_navi_section_route_exits_early(self, ret):
+    # The route leaves a known EV4 section before its end camera: no average can be measured, so no cap.
+    section = getattr(self, "ev4Section", None)
+    if section is None or "end" not in section:
+      return False
+    turn_info = int(getattr(ret, "vehicleNaviTurnInfo", -1))
+    if turn_info not in VEHICLE_NAVI_SECTION_ROUTE_EXIT_TURN_INFOS:
+      return False
+    turn_point = self.totalDistance + max(0.0, float(getattr(ret, "vehicleNaviTurnDistance", 0.0)))
+    return turn_point <= section["end"] - VEHICLE_NAVI_SECTION_ROUTE_EXIT_MARGIN_M
+
   def _clear_vehicle_navi_route_filtered_events(self):
     if self.vehicleNaviCanControl < 2:
       return
@@ -3066,7 +3083,9 @@ class CarState(CarStateBase):
     ev4_section_active = (ev4_in_section and not getattr(self, "vehicleNaviSpeedZoneUsesPosition", False) and
                           getattr(self, "ev4Section", None) is not None)
     any_section_active = self.vehicleNaviSpeedZoneActive or ev4_section_active
-    section_ignored = (not self.speedcamSectionAvgControl) or getattr(self, "vehicleNaviSectionMergeIgnored", False)
+    self.vehicleNaviSectionRouteExit = self._vehicle_navi_section_route_exits_early(ret)
+    section_ignored = ((not self.speedcamSectionAvgControl) or getattr(self, "vehicleNaviSectionMergeIgnored", False) or
+                       self.vehicleNaviSectionRouteExit)
     section_control_enabled = self.vehicleNaviCanControl and any_section_active and not section_ignored
     section_suppressed = self.vehicleNaviCanControl and any_section_active and section_ignored
     if section_control_enabled:
@@ -3110,7 +3129,8 @@ class CarState(CarStateBase):
       speed_limit_cam = False
     self.totalDistance += ret.vEgo * DT_CTRL
     section_suppressed = (self.vehicleNaviCanControl and self.vehicleNaviSpeedZoneActive and
-                          (not self.speedcamSectionAvgControl or getattr(self, "vehicleNaviSectionMergeIgnored", False)))
+                          (not self.speedcamSectionAvgControl or getattr(self, "vehicleNaviSectionMergeIgnored", False) or
+                           getattr(self, "vehicleNaviSectionRouteExit", False)))
     if section_suppressed:
       # 구간단속 설정 OFF 시 구간 내부에서는 전방 실물 카메라(target > totalDistance)에만 감속하고
       # 통과 직후 즉시 0.0으로 해제한다 (0x4A3 상시 경고의 1.0m 가상거리 유지 차단).
