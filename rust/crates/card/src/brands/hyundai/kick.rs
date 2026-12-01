@@ -110,6 +110,9 @@ pub struct Kick {
     can_at: f64,
     stock_at: f64,
     ack_at: f64,
+    /// The parking ECU refused communication control (`7F 28`): it keeps its
+    /// own SPAS stream (EV6 HDA2 11-30/12-01: `7F 28 22`, conditionsNotCorrect).
+    nack_at: f64,
     // carcontroller `aprk_blinkers`.
     pub aprk: Aprk,
     aprk_frame: u32,
@@ -169,6 +172,7 @@ impl Kick {
             can_at: 0.,
             stock_at: 0.,
             ack_at: 0.,
+            nack_at: 0.,
             aprk: Aprk::Idle,
             aprk_frame: 0,
             aprk_at: 0.,
@@ -238,6 +242,13 @@ impl Kick {
                     && frame.data[2] == 0x03
                 {
                     self.ack_at = self.ack_at.max(received);
+                } else if frame.address == spas::RESPONSE
+                    && (frame.bus == ecan || frame.bus == self.bus.acan)
+                    && frame.data.len() >= 3
+                    && frame.data[1] == 0x7f
+                    && frame.data[2] == 0x28
+                {
+                    self.nack_at = self.nack_at.max(received);
                 }
             }
         }
@@ -606,8 +617,24 @@ impl Kick {
                     self.aprk_frame = frame;
                     self.aprk_at = now;
                     self.aprk_acked = true;
-                } else if frame.wrapping_sub(self.aprk_frame) >= APRK_REPLY_FRAMES {
-                    return Ok(give_back(self, out));
+                } else if (self.nack_at >= self.aprk_at && self.nack_at > 0.)
+                    || frame.wrapping_sub(self.aprk_frame) >= APRK_REPLY_FRAMES
+                {
+                    if self.kick_mode == 0 {
+                        // Mode 0 lights only behind a silenced ECU.
+                        return Ok(give_back(self, out));
+                    }
+                    // The ECU took the session but refused to go quiet, or
+                    // stayed on the bus (EV6 HDA2: 7F 28 22, stock SPAS kept
+                    // coming; every request ended here with no lamp). Hand
+                    // the session back now and send behind the stock frames,
+                    // as when it never answers.
+                    out.extend(uds(spas::DEFAULT, &self.aprk_buses));
+                    self.aprk_buses.clear();
+                    self.aprk = Aprk::Active;
+                    self.aprk_frame = frame;
+                    self.aprk_at = now;
+                    self.aprk_acked = false;
                 }
             }
             Aprk::Active => {
@@ -896,6 +923,86 @@ mod tests {
         kick.park_test(true, true, (false, false), 10., &settings);
         let frame = spas::frame(0x16a, 1, Some(spas::Direction::Left), 0);
         assert_eq!(kick.isolate(vec![frame], None, 10.1).len(), 1);
+    }
+
+    fn waiting_after_a_refused_quiet(mode: i32) -> (Kick, CanWriter) {
+        let writer = CanWriter::new(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc"),
+        )
+        .unwrap();
+        let mut kick = Kick::new(true, bus());
+        kick.kick_setting = true;
+        kick.onroad = true;
+        kick.output_ready = true;
+        kick.kick_mode = mode;
+        kick.direction = 3;
+        kick.request_id = Some("lane".into());
+        kick.aprk_request_id = Some("lane".into());
+        kick.aprk = Aprk::WaitQuiet;
+        kick.aprk_buses = vec![0, 1];
+        kick.aprk_frame = 0;
+        kick.aprk_at = 1.0;
+        // EV6 HDA2 12-01: 50 03 to the session, 7F 28 22 to the quiet
+        // request, the stock SPAS stream never stops.
+        kick.ack_at = 1.01;
+        kick.nack_at = 1.02;
+        kick.stock_at = 1.05;
+        kick.can_at = 1.05;
+        (kick, writer)
+    }
+
+    fn drive_cs() -> capnp::message::Builder<capnp::message::HeapAllocator> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        cs.set_gear_shifter(car_state::GearShifter::Drive);
+        message
+    }
+
+    #[test]
+    fn a_refused_quiet_falls_back_to_the_piggyback_in_mode_1() {
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
+        let message = drive_cs();
+        let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        assert_eq!(kick.aprk, Aprk::Active);
+        assert!(!kick.aprk_acked);
+        assert!(kick.aprk_buses.is_empty(), "no tester present keeps it in session");
+        let back: Vec<u8> = out
+            .iter()
+            .filter(|f| f.address == spas::APRK && f.data[..3] == [0x02, 0x10, 0x01])
+            .map(|f| f.bus)
+            .collect();
+        assert_eq!(back, vec![0, 1], "the session is handed back on both buses");
+        let out = kick.aprk_blinkers(&mut writer, cs, 4).unwrap();
+        let spas2: Vec<&Frame> = out.iter().filter(|f| f.address == 0x16a).collect();
+        assert_eq!(spas2.len(), 1, "SPAS goes out behind the stock frames");
+        assert_eq!(spas2[0].data[16] >> 5, 3, "left");
+        assert!(out.iter().all(|f| f.address != spas::APRK));
+    }
+
+    #[test]
+    fn a_refused_quiet_still_gives_up_in_mode_0() {
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(0);
+        let message = drive_cs();
+        let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        assert_eq!(kick.aprk, Aprk::Failed);
+        assert!(kick
+            .aprk_blinkers(&mut writer, cs, 4)
+            .unwrap()
+            .iter()
+            .all(|f| f.address != 0x16a && f.address != 0x165));
+    }
+
+    #[test]
+    fn an_answered_quiet_still_waits_for_the_stream_to_stop() {
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
+        kick.nack_at = 0.;
+        let message = drive_cs();
+        let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        assert_eq!(kick.aprk, Aprk::WaitQuiet, "no refusal, still inside the 0.4 s");
     }
 
     #[test]
