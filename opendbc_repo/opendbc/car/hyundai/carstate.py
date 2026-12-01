@@ -10,7 +10,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
-from opendbc.car.hyundai.section_average import DISTANCE_SCALE as SECTION_DISTANCE_SCALE, SectionAverage
+from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
 from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd
@@ -179,6 +179,7 @@ VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE = 0x01
 VEHICLE_NAVI_JUNCTION_MAX_DISTANCE = 2500.0
 VEHICLE_NAVI_MAX_JUNCTIONS = 16
 EV4_SECTION_DISTANCE_SCALE = 20.0
+EV4_SECTION_END_CAMERA_APPROACH_M = 1000.0
 CANFD_NAVI_CAMERA_ACTIVE_BIT = 0x40
 CANFD_NAVI_STATUS_TIMEOUT_NS = 1_000_000_000
 STANDSTILL_THRESHOLD = 12 * 0.03125 * CV.KPH_TO_MS
@@ -488,6 +489,7 @@ class CarState(CarStateBase):
     self.speedcam_decel_hold = False         # cruise - held back from cruise.py while a section is unlocked
     self.speedcam_decel_long_fired = False   # that held press reached the long press (section relocked)
     self.speedcam_time = 0.0
+    self.section_clu_ratio = 0.0
     self.section_average = SectionAverage()
     self._read_speedcam_params()
     self.vehicleNaviSegmentTimestamp = 0
@@ -1191,37 +1193,64 @@ class CarState(CarStateBase):
     self.speedcam_gas_tok_consumed = gas_tok and not accel_rising
 
   def _apply_section_average(self, ret, accel_rising, gas_tok, decel_long_press):
-    """Section cap stays at limit x factor until + / gas tap unlocks it; then spend banked time up to the set speed."""
+    """Always-on flexible section-average speed control.
+
+    Target running average is the safety-factored limit (section_speed * speedcamSafetyFactor,
+    cluster speed). Time banked below that target is spent automatically up to the cruise set
+    speed while preserving spot deceleration for start, intermediate, and end cameras.
+    """
     self.speedcam_time += DT_CTRL
-    active = (not self.canfd_wrapped_navi and self.speedcamSectionAvgControl and self.vehicleNaviCanControl and
+    if ret.vEgo > 3.0 and 0.5 < ret.vCluRatio < 1.2:
+      self.section_clu_ratio = ret.vCluRatio
+    cached_clu_ratio = getattr(self, "section_clu_ratio", 0.0)
+    clu_ratio = (cached_clu_ratio if cached_clu_ratio > 0.5
+                 else (ret.vCluRatio if ret.vCluRatio > 0.5 else 1.0))
+
+    active = (self.speedcamSectionAvgControl and self.vehicleNaviCanControl and
               ret.vehicleNaviSectionActive and ret.vehicleNaviSpeed > 0)
     section_speed = int(round(ret.vehicleNaviSpeed)) if active else 0
+    safety_factor = max(self.speedcamSafetyFactor, 0.5)
+    target_ego_kph = section_speed * safety_factor * clu_ratio if active else 0.0
+
     section = self.section_average
-    section.update(active, section_speed, self.speedcam_time, self.totalDistance)
+    section.update(active, target_ego_kph, self.speedcam_time, self.totalDistance,
+                   section_key=section_speed, auto_unlock=True)
     if not active:
       return
 
-    cap_kph = section_speed * self.speedcamSafetyFactor
-    if (not section.unlocked and not self.speedcam_input_consumed and (accel_rising or gas_tok) and self.speedcam_engaged and
-        ret.vEgo > SPEEDCAM_SKIP_MIN_SPEED and self.speedcam_v_cruise > cap_kph):
-      section.unlock()
-      self._consume_speedcam_input(accel_rising, gas_tok)
-    elif section.unlocked and decel_long_press:
-      section.lock()
-    if not section.unlocked:
-      return  # existing section cap and camera distances, unchanged
+    ev4_sec = getattr(self, "ev4Section", None)
+    ev4_rem = None
+    if ev4_sec is not None and ev4_sec.get("entered") and ev4_sec.get("end", 0.0) > self.totalDistance:
+      ev4_rem = ev4_sec["end"] - self.totalDistance
 
-    # allowance is a true speed; carrot_serv caps at vehicleNaviSpeed x factor as a cluster speed and
-    # the planner drives cluster x vCluRatio in vEgo units, so invert that chain (else ~+3.6 % over).
-    allowance = section.allowance_kph(self.speedcam_time, self.totalDistance)
-    clu_ratio = ret.vCluRatio if ret.vCluRatio > 0.5 else 1.0
-    navi_speed = allowance / SECTION_DISTANCE_SCALE / clu_ratio / max(self.speedcamSafetyFactor, 0.5)
-    if navi_speed > section_speed:
-      ret.vehicleNaviSpeed = navi_speed
-    # Keep spot deceleration only for a same-speed camera ahead (the end camera); no virtual distance.
-    ahead = [event["target"] - self.totalDistance for event in self.vehicleNaviEvents
-             if event["type"] == "camera" and event["speed"] == section_speed and event["target"] > self.totalDistance]
-    ret.speedLimitDistance = min(ahead) if ahead else 0.0
+    allowance_ego = section.allowance_kph(self.speedcam_time, self.totalDistance, remaining_distance=ev4_rem)
+    if allowance_ego > 0.0:
+      desired_cluster_kph = allowance_ego / clu_ratio
+      if 0.0 < self.speedcam_v_cruise < 250.0:
+        desired_cluster_kph = min(desired_cluster_kph, self.speedcam_v_cruise)
+      navi_speed = desired_cluster_kph / safety_factor
+      if navi_speed > section_speed:
+        ret.vehicleNaviSpeed = navi_speed
+
+    # Preserve spot deceleration for start, intermediate, and end cameras so cameras are passed
+    # at limit * safety_factor while allowing flexible speed inside the section.
+    ret_speed_limit = float(getattr(ret, "speedLimit", 0.0))
+    other_camera_active = (ret_speed_limit > 0 and abs(ret_speed_limit - section_speed) >= 1.0 and
+                           ret.speedLimitDistance > 0.0)
+    if not other_camera_active:
+      ahead = [event["target"] - self.totalDistance for event in self.vehicleNaviEvents
+               if event["type"] == "camera" and event["speed"] == section_speed and event["target"] > self.totalDistance]
+      if ev4_rem is not None and ev4_rem <= EV4_SECTION_END_CAMERA_APPROACH_M:
+        ahead.append(ev4_rem)
+      if self.canfd_ev4_navi:
+        if ahead:
+          best = min(ahead)
+          if ret.speedLimitDistance <= 0.0 or best < ret.speedLimitDistance:
+            ret.speedLimitDistance = best
+          if ret_speed_limit <= 0.0 and hasattr(ret, "speedLimit"):
+            ret.speedLimit = section_speed
+      else:
+        ret.speedLimitDistance = min(ahead) if ahead else 0.0
 
   def _swallow_speedcam_accel(self, button_events):
     if not self.speedcam_accel_swallow:
@@ -1251,27 +1280,10 @@ class CarState(CarStateBase):
     ret.rightBlinkerStalkCount = self.right_blinker_stalk_count
 
   def _hold_speedcam_decel(self, button_events, decel_long_press):
-    """While a section is unlocked, cruise - goes to carstate only: a long press relocks the section
-    without cruise.py's -10 step, and a short press is handed to cruise.py at release (where it acts)."""
-    if decel_long_press and self.speedcam_decel_hold:
-      self.speedcam_decel_long_fired = True
-    kept = []
-    for event in button_events:
-      if event.type != ButtonType.decelCruise:
-        kept.append(event)
-      elif event.pressed:
-        if self.section_average.unlocked:
-          self.speedcam_decel_hold = True
-          self.speedcam_decel_long_fired = False
-        else:
-          kept.append(event)
-      elif self.speedcam_decel_hold:
-        if not self.speedcam_decel_long_fired:
-          kept += [structs.CarState.ButtonEvent(pressed=True, type=ButtonType.decelCruise), event]
-        self.speedcam_decel_hold = False
-      else:
-        kept.append(event)
-    return kept
+    """Always-on flexible section mode does not intercept cruise -; pass all events straight to cruise.py."""
+    self.speedcam_decel_hold = False
+    self.speedcam_decel_long_fired = False
+    return button_events
 
   def _clear_vehicle_navi_events(self, *, keep_entered_section=False):
     self.vehicleNaviEvents = []
