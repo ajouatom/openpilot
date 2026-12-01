@@ -1853,10 +1853,14 @@ class CarState(CarStateBase):
       turn_info = 9 if is_carplay_tbt else 3
     elif display_type in (0x42, 0x93, 0x95, 0xA1, 0xA4, 0x11):  # highway JC/IC fork right, entry/exit/loop ramp right
       turn_info = 4
-    elif display_type == 0x0D:  # close-range highway/ramp branch graphic
-      if direction == 0x00 and bar_level == 0:
+    elif display_type == 0x0D:  # close-range highway/ramp branch graphic (direction = 7.5 deg steps clockwise)
+      # TBT_BAR_GRAPH_LEVEL is a distance progress bar (0..15), NOT fork side: 000003a6 seg43 sent
+      # dir=0x2D (-22.5 deg, left fork after 0x47) with bar_level=3, which previously flipped left -> right.
+      if direction == 0x00:
         turn_info = 3
-      elif direction == 0x03 or bar_level in (1, 3):
+      elif 0x20 <= direction <= 0x2F:  # left-side branch (verified 0x2A=-45 deg, 0x2D=-22.5 deg after 0x47)
+        turn_info = 3 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 1
+      elif direction == 0x03:  # right-side branch (+22.5 deg after 0x42/0xA1/0x30)
         turn_info = 4
       else:
         turn_info = 9

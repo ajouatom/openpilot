@@ -553,10 +553,15 @@ def test_junction_accel_uses_navigation_priority_and_live_service(fault):
   (0xA1, 0, 0, 2, 4),   # highway entry right
   (0xA4, 0, 0, 1, 4),   # IC exit right
   (0x11, 0, 0, 1, 4),   # IC exit right close
-  (0x0D, 0x00, 0, 1, 3),  # close branch left
+  (0x0D, 0x00, 0, 1, 3),  # close branch left (after 0x41)
+  (0x0D, 0x00, 3, 1, 3),  # close branch left with progress bar_level=3 must stay left
+  (0x0D, 0x2D, 3, 1, 3),  # close branch slight left (-22.5 deg, 000003a6 seg43) with bar_level=3 must NOT flip right
+  (0x0D, 0x2D, 0, 2, 3),  # ramp merge/fork left (-22.5 deg)
+  (0x0D, 0x2A, 0, 0, 1),  # surface slight left (-45 deg, after 0x47)
   (0x0D, 0x03, 1, 1, 4),  # close branch right
   (0x0D, 0x03, 3, 1, 4),  # close branch right (JC)
   (0x0D, 0x01, 0, 1, 9),  # ambiguous/straight close graphic -> straight NOO-only (ATC off)
+  (0x0D, 0x01, 3, 1, 9),  # bar_level=3 alone never forces right fork
   (0xB2, 0, 0, 1, 6),   # tollgate
   (0x30, 0, 0, 1, 6),   # tollgate close
   (0x48, 0, 0, 5, 7),   # U-turn -> Carrot xTurnInfo=7 (straight + stop speed)

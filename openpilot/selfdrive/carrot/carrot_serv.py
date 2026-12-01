@@ -99,8 +99,8 @@ ATC_ADAPTIVE_MIN_KPH = 50.0          # never target below this on controlled-acc
 # is taken faster than a motorway-only road fork (70-90): 110 -> 66, 100 -> 60, 90 -> 54, <=83 -> 50 km/h.
 ATC_ADAPTIVE_MAIN_LIMIT_RATIO = 0.6
 ATC_APPROACH_LATCH_DIST_M = 400.0    # approach speed is frozen inside this distance (before ATC braking starts)
-ATC_SLIGHT_TURN_MIN_KPH = 40.0       # stock/CarPlay 0x47 slight left & 0x51/0x2C overpass right exit are not 90 deg corners
-ATC_SLIGHT_TURN_DISPLAY_TYPES = (0x47, 0x51, 0x2C)
+ATC_SLIGHT_TURN_MIN_KPH = 40.0       # stock/CarPlay 0x47/0x0D slight left & 0x51/0x2C overpass right exit are not 90 deg corners
+ATC_SLIGHT_TURN_DISPLAY_TYPES = (0x47, 0x51, 0x2C, 0x0D)
 # City turns follow the real junction angle mapsd measures on the Mapbox road graph (stock navi only):
 # >= SHARP keeps the configured turn speed, SHARP..MODERATE eases toward MODERATE_KPH, and below SHALLOW the car
 # barely slows (KEEP_RATIO of its approach speed). No measurement keeps the configured speed.
@@ -1469,7 +1469,7 @@ class CarrotServ:
 
   def _vehicle_navi_tbt_label(self, display_type, turn_info):
     lang = getattr(self, "lang", "en")
-    if display_type == 0x47 and turn_info == 1:
+    if display_type in (0x47, 0x0D) and turn_info == 1:
       labels = {"ko": "좌측 방향", "en": "Slight left", "zh": "向左前方"}
       return labels.get(lang, labels["en"])
     if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
@@ -1492,7 +1492,7 @@ class CarrotServ:
 
   @staticmethod
   def _vehicle_navi_tbt_maneuver(display_type, turn_info):
-    if display_type == 0x47 and turn_info == 1:
+    if display_type in (0x47, 0x0D) and turn_info == 1:
       return "turn", "slight left"
     if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
       return "off ramp", "right"
