@@ -689,8 +689,9 @@ class VehicleNaviRouteSynthesizer:
     else:
       self._locked = None
 
+    roundabout_clipping = mtype == 'roundabout' and mdist <= STRAIGHT_TRACE_M + JUNCTION_EARLY_WINDOW_M
     can_cache_straight = (
-      mtype != 'roundabout'
+      not roundabout_clipping
       and not (spec is not None and mdist <= TURN_LOOKAHEAD_M)
       and not (side != 0 and mdist <= TURN_LOOKAHEAD_M)
     )

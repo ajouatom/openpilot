@@ -386,3 +386,32 @@ def test_straight_cruise_caches_route_and_invalidates_for_turns_or_heading(monke
   assert res_turn[0][-1, 0] > ORIGIN_LON + 0.0012
   assert synth.turn_status is not None and synth.turn_status['angle'] == pytest.approx(90.0, abs=3.0)
   assert len(calls) == 3
+
+
+def test_carplay_roundabout_far_approach_caches_and_clips_when_close(monkeypatch):
+  roads = [
+    ([(0, -150), (0, 80), (0, 500)], 'primary', 'none', False),
+    ([(-220, 80), (0, 80), (220, 80)], 'secondary', 'none', False),
+  ]
+  renderer = MapRenderer(_FakeMapboxArchive(roads))
+  calls = []
+  orig_view_roads = renderer.view_roads
+
+  def counting_view_roads(lon, lat):
+    calls.append((lon, lat))
+    return orig_view_roads(lon, lat)
+
+  monkeypatch.setattr(renderer, 'view_roads', counting_view_roads)
+  synth = VehicleNaviRouteSynthesizer()
+
+  # CarPlay TMap roundabout > 390 m ahead uses the straight cache instead of rebuilding every frame.
+  r0 = synth.synthesize(_gps(0, 0, bearing=0.0, t=10.0), _inst('roundabout', 'left', 900.0), renderer, now=10.0)
+  r1 = synth.synthesize(_gps(0, 40, bearing=0.0, t=12.0), _inst('roundabout', 'left', 860.0), renderer, now=12.0)
+  assert r0 is not None and r1 is not None and np.array_equal(r1[0], r0[0])
+  assert len(calls) == 1
+
+  # Once inside the clipping window (<= 390 m), cache invalidates and clips at mdist - JUNCTION_EARLY_WINDOW_M.
+  r2 = synth.synthesize(_gps(0, 0, bearing=0.0, t=13.0), _inst('roundabout', 'left', 80.0), renderer, now=13.0)
+  assert r2 is not None
+  assert len(calls) == 2
+  assert r2[0][:, 1].max() == pytest.approx(_enu_point_to_lonlat(0, 30)[1], abs=0.00002)
