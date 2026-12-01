@@ -95,6 +95,9 @@ COUNTDOWN_NEW_TARGET_MIN_JUMP_M = 20.0
 # curve sources (vNAVI 0x094/0x098 curve and ramp speeds, vision vturn), which use the real radius.
 ATC_ADAPTIVE_KEEP_RATIO = 0.8        # keep at least 80% of the approach speed through the maneuver
 ATC_ADAPTIVE_MIN_KPH = 50.0          # never target below this on controlled-access roads
+# The floor also scales with the main road's posted limit seen before the maneuver, so an expressway fork (100-110)
+# is taken faster than a motorway-only road fork (70-90): 110 -> 66, 100 -> 60, 90 -> 54, <=83 -> 50 km/h.
+ATC_ADAPTIVE_MAIN_LIMIT_RATIO = 0.6
 ATC_APPROACH_LATCH_DIST_M = 400.0    # approach speed is frozen inside this distance (before ATC braking starts)
 ATC_SLIGHT_TURN_MIN_KPH = 40.0       # stock/CarPlay 0x47 "slight left/bear left" is not a 90 deg corner
 ATC_SLIGHT_TURN_DISPLAY_TYPES = (0x47,)
@@ -1305,16 +1308,19 @@ class CarrotServ:
   def _atc_approach_speed(self, x_turn_info, x_dist_to_turn, v_ego_kph, latch):
     # Speed the car carried into the maneuver, frozen once it is close enough that ATC braking may have begun,
     # so the target does not chase the car's own deceleration down to the floor.
+    # The main road's posted limit is latched the same way (it changes to the ramp's sign once the car exits).
+    road = float(self.nRoadLimitSpeed)
     if not latch:
-      return v_ego_kph
+      return v_ego_kph, road
     prev = self.atc_approach
     if prev is None or prev[0] != x_turn_info or x_dist_to_turn <= 0 or x_dist_to_turn > prev[1] + 50.0:
-      self.atc_approach = [x_turn_info, x_dist_to_turn, v_ego_kph]
+      self.atc_approach = [x_turn_info, x_dist_to_turn, v_ego_kph, road]
     else:
       prev[1] = x_dist_to_turn
       if x_dist_to_turn > ATC_APPROACH_LATCH_DIST_M:
         prev[2] = v_ego_kph
-    return self.atc_approach[2]
+        prev[3] = max(prev[3], road)
+    return self.atc_approach[2], self.atc_approach[3]
 
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
                        controlled_access=None):
@@ -1330,8 +1336,9 @@ class CarrotServ:
     if highway and highway_speed > 0:
       turn_speed = fork_speed = highway_speed
     elif controlled_access and x_turn_info in (1, 2, 3, 4):
-      approach = self._atc_approach_speed(x_turn_info, x_dist_to_turn, v_ego_kph, check_steer)
-      adaptive = max(ATC_ADAPTIVE_MIN_KPH, ATC_ADAPTIVE_KEEP_RATIO * approach)
+      approach, main_limit = self._atc_approach_speed(x_turn_info, x_dist_to_turn, v_ego_kph, check_steer)
+      floor = max(ATC_ADAPTIVE_MIN_KPH, ATC_ADAPTIVE_MAIN_LIMIT_RATIO * main_limit)
+      adaptive = max(floor, ATC_ADAPTIVE_KEEP_RATIO * approach)
       turn_speed = fork_speed = max(road_speed, adaptive)
     elif (x_turn_info in (1, 2) and self.vehicle_navi_tbt_active and
           getattr(self, "vehicle_navi_tbt_display_type", 0) in ATC_SLIGHT_TURN_DISPLAY_TYPES):

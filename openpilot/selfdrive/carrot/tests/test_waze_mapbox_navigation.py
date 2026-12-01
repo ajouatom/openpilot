@@ -303,3 +303,22 @@ def test_city_turns_keep_configured_speed_and_slight_turns_are_eased(navigation)
   values["AutoTurnControlHighwaySpeed"] = 70
   serv.update_params()
   assert serv.update_auto_turn(100., sm, 4, 100, True, highway=True)[2] == 70
+
+
+@pytest.mark.parametrize("main_limit,approach,expected", [
+  (110., 70., 66.0),  # expressway, slowed by traffic: floor 0.6 x 110
+  (100., 70., 60.0),  # expressway: floor 60
+  (80., 70., 56.0),   # motorway-only road: 80% of approach (floor 50)
+  (100., 100., 80.0), # expressway at 100 km/h: 80 km/h at the ramp fork
+  (80., 80., 64.0),   # motorway-only road at 80 km/h: 64 km/h
+])
+def test_adaptive_fork_floor_is_higher_on_expressways(navigation, main_limit, approach, expected):
+  serv, sm, values, _ = navigation
+  values["AutoTurnControlHighwaySpeed"] = 0
+  serv.update_params()
+  serv.atc_approach = None
+  serv.nRoadLimitSpeed = main_limit
+  serv.update_auto_turn(approach, sm, 4, 700, True, controlled_access=True)
+  serv.nRoadLimitSpeed = 40     # the ramp's sign appears as the car reaches the fork
+  assert serv.update_auto_turn(approach, sm, 4, 300, True, controlled_access=True)[2] == pytest.approx(expected)
+  assert serv.update_auto_turn(45., sm, 4, 80, True, controlled_access=True)[2] == pytest.approx(expected)
