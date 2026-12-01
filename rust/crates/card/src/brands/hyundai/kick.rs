@@ -39,8 +39,12 @@ pub const TEST_KEY: &str = "CanfdBlinkerKickTest";
 const TEST_LENGTH: f64 = 3.0;
 /// No-stock Kick: no stock SPAS frame for this long before and while sending.
 const NO_STOCK_QUIET: f64 = 1.0;
-/// Zero-direction tail after each no-stock session: 0.3 s of 10 ms calls.
-const NO_STOCK_TAIL_CALLS: u32 = 30;
+/// Zero-direction tail after each no-stock session: 0.3 s at 50 Hz.
+const NO_STOCK_TAIL_FRAMES: u32 = 15;
+/// No-stock SPAS2 runs: at most 0.45 s on, then at least 0.1 s off
+/// (10 ms calls). 20 ms gaps do not reset the ESC's timer, 0.1 s does.
+const BURST_ON_CALLS: u32 = 45;
+const BURST_OFF_CALLS: u32 = 10;
 /// `10 03`: extended session; `28 83 01`: communication control off,
 /// no response requested; `10 01`: default session.
 const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
@@ -138,8 +142,11 @@ pub struct Kick {
     /// with zero-direction frames (the body controller replays the last
     /// direction it saw otherwise; owner's IONIQ 5 PE, 11-16).
     pub no_stock: bool,
-    /// aprk_blinkers calls (10 ms) of zero-direction tail left to send.
+    /// Zero-direction SPAS2 frames left to send after a no-stock session.
     tail_left: u32,
+    /// The current SPAS2 run started / the last SPAS2 went out (10 ms calls).
+    burst_start: u32,
+    last_spas2: Option<u32>,
 }
 
 impl Kick {
@@ -196,6 +203,8 @@ impl Kick {
             no_lever: false,
             no_stock: false,
             tail_left: 0,
+            burst_start: 0,
+            last_spas2: None,
         }
     }
 
@@ -594,25 +603,23 @@ impl Kick {
             self.aprk_request_id.clone_from(&self.request_id);
         }
         if self.no_stock {
-            // Direct at 50 Hz (every other 10 ms call), as the stock sender
-            // would; then the zero tail. No parking ECU to ask.
+            // SPAS2 only, direct at 50 Hz, in 0.45 s bursts with 0.1 s gaps,
+            // then the zero tail under the same rule. The ESC raises TCS
+            // ACCEnable ("check forward safety", accFaulted) after ~0.5 s
+            // of continuous SPAS2 (Niro HEV 12-01, every session; Sorento
+            // 11-19/20, cleared by the same bursts, joongyu01 67c78a653).
             self.aprk_buses.clear();
             if want {
                 self.aprk = Aprk::Active;
                 self.aprk_acked = false;
-                self.tail_left = NO_STOCK_TAIL_CALLS;
-                if frame.is_multiple_of(2) {
-                    out.extend(canfd_maintenance::spas(
-                        writer,
-                        self.bus,
-                        [direction == 3, direction == 4],
-                    )?);
-                }
+                self.tail_left = NO_STOCK_TAIL_FRAMES;
+                out.extend(self.burst_spas2(writer, frame, direction)?);
             } else if self.tail_left > 0 {
-                self.tail_left -= 1;
-                if frame.is_multiple_of(2) {
-                    out.extend(canfd_maintenance::spas(writer, self.bus, [false, false])?);
+                let sent = self.burst_spas2(writer, frame, 0)?;
+                if !sent.is_empty() {
+                    self.tail_left -= 1;
                 }
+                out.extend(sent);
                 if self.tail_left == 0 {
                     self.aprk = Aprk::Idle;
                 }
@@ -702,6 +709,32 @@ impl Kick {
             Aprk::Failed => {}
         }
         Ok(out)
+    }
+
+    /// One SPAS2 (BLINKER_CONTROL `direction`: 0, 3 or 4) at 50 Hz inside
+    /// the burst rule; nothing while a run is spent and its gap not over.
+    fn burst_spas2(
+        &mut self,
+        writer: &mut CanWriter,
+        frame: u32,
+        direction: u8,
+    ) -> Result<Vec<Frame>, Error> {
+        let since_last = self
+            .last_spas2
+            .map_or(u32::MAX, |last| frame.wrapping_sub(last));
+        if since_last >= BURST_OFF_CALLS {
+            self.burst_start = frame; // the gap reset the ESC timer: new run
+        }
+        if frame.wrapping_sub(self.burst_start) >= BURST_ON_CALLS
+            || !frame.wrapping_sub(self.burst_start).is_multiple_of(2)
+        {
+            return Ok(Vec::new());
+        }
+        self.last_spas2 = Some(frame);
+        Ok(canfd_maintenance::spas(writer, self.bus, [direction == 3, direction == 4])?
+            .into_iter()
+            .filter(|f| f.address == 0x16a)
+            .collect())
     }
 
     /// Whether the APRK path still has to run (or give the ECU back).
@@ -1102,7 +1135,7 @@ mod tests {
         let right: Vec<&Frame> = sent.iter().filter(|f| f.address == 0x16a).collect();
         assert_eq!(right.len(), 5, "every other 10 ms call");
         assert!(right.iter().all(|f| f.data[16] >> 5 == 4));
-        assert_eq!(sent.iter().filter(|f| f.address == 0x165).count(), 5);
+        assert_eq!(sent.iter().filter(|f| f.address == 0x165).count(), 0, "SPAS2 only");
         // the request ends: 0.3 s of zero direction, then nothing
         kick.direction = 0;
         kick.request_id = None;
@@ -1115,6 +1148,57 @@ mod tests {
         assert!(zero.iter().all(|f| f.data[16] == 0));
         assert_eq!(kick.aprk, Aprk::Idle);
         assert!(!kick.aprk_running() || kick.enabled());
+    }
+
+    /// (first call, last call, frames) of each continuous SPAS2 run.
+    fn runs(calls: &[u32]) -> Vec<(u32, u32, usize)> {
+        let mut out: Vec<(u32, u32, usize)> = Vec::new();
+        for &c in calls {
+            match out.last_mut() {
+                Some(run) if c - run.1 < BURST_OFF_CALLS => {
+                    run.1 = c;
+                    run.2 += 1;
+                }
+                _ => out.push((c, c, 1)),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_stock_spas2_never_runs_half_a_second() {
+        let (mut kick, mut writer) = no_stock_kick();
+        kick.output_ready = true;
+        kick.direction = 3;
+        kick.request_id = Some("park".into());
+        kick.aprk_request_id = Some("park".into());
+        let message = drive_cs();
+        let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let mut calls = Vec::new();
+        for frame in 0..300u32 {
+            // the request ends at 2.0 s; the zero tail follows the same rule
+            if frame == 200 {
+                kick.direction = 0;
+                kick.request_id = None;
+            }
+            for f in kick.aprk_blinkers(&mut writer, cs, frame).unwrap() {
+                assert_eq!(f.address, 0x16a);
+                calls.push(frame);
+            }
+        }
+        let runs = runs(&calls);
+        assert!(runs.len() >= 4, "{runs:?}");
+        for (a, b, n) in &runs {
+            assert!(b - a < 45, "run of {} ms", (b - a) * 10);
+            assert!(*n <= 23);
+        }
+        for w in runs.windows(2) {
+            assert!(w[1].0 - w[0].1 >= BURST_OFF_CALLS, "gap {} ms", (w[1].0 - w[0].1) * 10);
+        }
+        let on = calls.iter().filter(|&&c| c < 200).count();
+        assert!(on >= 70, "about 80 % of 2 s at 50 Hz: {on}");
+        assert_eq!(calls.iter().filter(|&&c| c >= 200).count(), 15, "0.3 s of zero tail");
+        assert_eq!(kick.aprk, Aprk::Idle);
     }
 
     #[test]
