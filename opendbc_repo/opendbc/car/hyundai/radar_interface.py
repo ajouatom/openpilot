@@ -42,6 +42,14 @@ CORNER_OBJECT_180_MSG_COUNT = 5
 CORNER_OBJECT_180_SLOTS_PER_MSG = 2
 CORNER_OBJECT_180_TRACK_ID_OFFSET = 240
 CORNER_OBJECT_180_DBC = 'hyundai_canfd_corner_radar_180_generated'
+CORNER_OBJECT_241_LEFT_START_ADDR = 0x241
+CORNER_OBJECT_241_RIGHT_START_ADDR = 0x279
+CORNER_OBJECT_241_MSG_COUNT_PER_SIDE = 15
+CORNER_OBJECT_241_TRACK_ID_OFFSET = 260
+CORNER_OBJECT_241_DBC = 'hyundai_canfd_corner_radar_241_generated'
+CORNER_OBJECT_241_CROSS_BANK_MAX_DREL_DELTA = 2.0
+CORNER_OBJECT_241_CROSS_BANK_MAX_YREL_DELTA = 1.5
+CORNER_OBJECT_241_CROSS_BANK_MAX_VREL_DELTA = 2.0
 CORNER_OBJECT_430_LEFT_START_ADDR = 0x430
 CORNER_OBJECT_430_RIGHT_START_ADDR = 0x440
 CORNER_OBJECT_430_MSG_COUNT_PER_SIDE = 8
@@ -232,6 +240,22 @@ def get_corner_object_180_can_parser(CP, enabled):
   CAN = CanBus(CP)
   messages = [(f"CORNER_RADAR_180_OBJECTS_{addr:x}", 33) for addr in range(CORNER_OBJECT_180_START_ADDR, CORNER_OBJECT_180_START_ADDR + CORNER_OBJECT_180_MSG_COUNT)]
   return CANParser(CORNER_OBJECT_180_DBC, messages, CAN.ACAN)
+
+def get_corner_object_241_can_parser(CP, enabled):
+  if not enabled or not (CP.flags & HyundaiFlags.CANFD):
+    return None
+
+  dbc_path = os.path.join(DBC_PATH, f"{CORNER_OBJECT_241_DBC}.dbc")
+  if not os.path.exists(dbc_path):
+    print(f"RadarInterface: missing {CORNER_OBJECT_241_DBC}.dbc, 0x241/0x279 corner radar disabled")
+    return None
+
+  CAN = CanBus(CP)
+  messages = [(f"CORNER_RADAR_241_OBJECTS_{addr:x}", 20)
+              for addr in range(CORNER_OBJECT_241_LEFT_START_ADDR, CORNER_OBJECT_241_LEFT_START_ADDR + CORNER_OBJECT_241_MSG_COUNT_PER_SIDE)]
+  messages += [(f"CORNER_RADAR_241_OBJECTS_{addr:x}", 20)
+               for addr in range(CORNER_OBJECT_241_RIGHT_START_ADDR, CORNER_OBJECT_241_RIGHT_START_ADDR + CORNER_OBJECT_241_MSG_COUNT_PER_SIDE)]
+  return CANParser(CORNER_OBJECT_241_DBC, messages, CAN.ACAN)
 
 def get_corner_object_430_can_parser(CP, enabled):
   if not enabled or not (CP.flags & HyundaiFlags.CANFD):
@@ -591,6 +615,7 @@ class RadarInterface(RadarInterfaceBase):
       self._bosch_make_points = bosch_make_points
     self.corner_object_tracks = bool(CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value) and self.params.get_int("EnableCornerRadar") > 0
     self.corner_object_180_tracks = bool(CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value) and self.params.get_int("EnableCornerRadar") > 0
+    self.corner_object_241_tracks = bool(CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_241.value) and self.params.get_int("EnableCornerRadar") > 0
     # The 0x430/0x440 DBC exposes unvalidated range-bin candidates rather than
     # confirmed objects. Promoting them can create false side tracks and unsafe
     # lead selection, so retain the decoder for offline analysis only.
@@ -599,9 +624,11 @@ class RadarInterface(RadarInterfaceBase):
     self.updated_scc = set()
     self.updated_corner_objects = set()
     self.updated_corner_objects_180 = set()
+    self.updated_corner_objects_241 = set()
     self.updated_corner_objects_430 = set()
     self.corner_object_missed_updates = 0
     self.corner_object_180_missed_updates = 0
+    self.corner_object_241_missed_updates = 0
     self.corner_object_430_missed_updates = 0
     self.corner_object_track_ids = CornerObjectTrackIdManager()
     self.rcp_tracks = get_radar_can_parser(
@@ -610,6 +637,7 @@ class RadarInterface(RadarInterfaceBase):
     )
     self.rcp_corner_objects = get_corner_object_can_parser(CP, self.corner_object_tracks)
     self.rcp_corner_objects_180 = get_corner_object_180_can_parser(CP, self.corner_object_180_tracks)
+    self.rcp_corner_objects_241 = get_corner_object_241_can_parser(CP, self.corner_object_241_tracks)
     self.rcp_corner_objects_430 = get_corner_object_430_can_parser(CP, self.corner_object_430_tracks)
     # Enabling raw radar tracks on legacy CAN disables the stock SCC11 stream on
     # some Hyundai/Kia platforms. Camera-SCC cars may still use SCC11.
@@ -620,17 +648,23 @@ class RadarInterface(RadarInterfaceBase):
     self.trigger_msg_tracks = self.radar_start_addr + self.radar_required_msg_count - 1
     self.trigger_msg_corner_objects = CORNER_OBJECT_235_START_ADDR + CORNER_OBJECT_235_MSG_COUNT - 1
     self.trigger_msg_corner_objects_180 = CORNER_OBJECT_180_START_ADDR + CORNER_OBJECT_180_MSG_COUNT - 1
+    self.trigger_msg_corner_objects_241 = CORNER_OBJECT_241_RIGHT_START_ADDR + CORNER_OBJECT_241_MSG_COUNT_PER_SIDE - 1
     self.trigger_msg_corner_objects_430 = CORNER_OBJECT_430_RIGHT_START_ADDR + CORNER_OBJECT_430_MSG_COUNT_PER_SIDE - 1
     self.track_id = 0
 
-    self.corner_objects_available = self.rcp_corner_objects is not None or self.rcp_corner_objects_180 is not None or self.rcp_corner_objects_430 is not None
+    self.corner_objects_available = (
+      self.rcp_corner_objects is not None or
+      self.rcp_corner_objects_180 is not None or
+      self.rcp_corner_objects_241 is not None or
+      self.rcp_corner_objects_430 is not None
+    )
     self.radar_off_can = CP.radarUnavailable and not self.corner_objects_available and self.bosch is None
     print(
       "RadarInterface: "
       f"radarUnavailable={CP.radarUnavailable} radarTracks={self.radar_tracks} "
       f"group4={self.radar_group4} "
       f"corner235={self.rcp_corner_objects is not None} corner180={self.rcp_corner_objects_180 is not None} "
-      f"corner430={self.rcp_corner_objects_430 is not None} "
+      f"corner241={self.rcp_corner_objects_241 is not None} corner430={self.rcp_corner_objects_430 is not None} "
       f"radarOffCan={self.radar_off_can}"
     )
 
@@ -673,6 +707,13 @@ class RadarInterface(RadarInterfaceBase):
         self.pts[t_id].measured = False
         self.pts[t_id].trackId = t_id
         self.pts[t_id].radarSource = "corner180"
+    if self.rcp_corner_objects_241 is not None:
+      for slot in range(CORNER_OBJECT_241_MSG_COUNT_PER_SIDE * 2):
+        t_id = CORNER_OBJECT_241_TRACK_ID_OFFSET + slot
+        self.pts[t_id] = structs.RadarData.RadarPoint()
+        self.pts[t_id].measured = False
+        self.pts[t_id].trackId = t_id
+        self.pts[t_id].radarSource = "corner241"
     if self.rcp_corner_objects_430 is not None:
       for slot in range(CORNER_OBJECT_430_MSG_COUNT_PER_SIDE * 2 * CORNER_OBJECT_430_SLOTS_PER_MSG):
         t_id = CORNER_OBJECT_430_TRACK_ID_OFFSET + slot
@@ -769,7 +810,7 @@ class RadarInterface(RadarInterfaceBase):
 
   def update(self, can_strings):
     self.frame += 1
-    if self.radar_off_can or (self.bosch is None and self.rcp_tracks is None and self.rcp_scc is None and self.rcp_corner_objects is None and self.rcp_corner_objects_180 is None and self.rcp_corner_objects_430 is None):
+    if self.radar_off_can or (self.bosch is None and self.rcp_tracks is None and self.rcp_scc is None and self.rcp_corner_objects is None and self.rcp_corner_objects_180 is None and self.rcp_corner_objects_241 is None and self.rcp_corner_objects_430 is None):
       return super().update(None)
 
     if self.rcp_scc is not None:
@@ -806,6 +847,12 @@ class RadarInterface(RadarInterfaceBase):
       self.updated_corner_objects_180.update(vls_180)
       corner_180_ready = self.trigger_msg_corner_objects_180 in self.updated_corner_objects_180
 
+    corner_241_ready = False
+    if self.rcp_corner_objects_241 is not None:
+      vls_241 = self.rcp_corner_objects_241.update(can_strings)
+      self.updated_corner_objects_241.update(vls_241)
+      corner_241_ready = self.trigger_msg_corner_objects_241 in self.updated_corner_objects_241
+
     corner_430_ready = False
     if self.rcp_corner_objects_430 is not None:
       vls_430 = self.rcp_corner_objects_430.update(can_strings)
@@ -827,6 +874,11 @@ class RadarInterface(RadarInterfaceBase):
       self._update_corner_objects_180(self.updated_corner_objects_180)
       self.corner_object_180_missed_updates = 0
       self.updated_corner_objects_180.clear()
+
+    if corner_241_ready:
+      self._update_corner_objects_241(self.updated_corner_objects_241)
+      self.corner_object_241_missed_updates = 0
+      self.updated_corner_objects_241.clear()
 
     if corner_430_ready:
       self._update_corner_objects_430(self.updated_corner_objects_430)
@@ -861,6 +913,14 @@ class RadarInterface(RadarInterfaceBase):
         self.corner_object_180_missed_updates += 1
         if self.corner_object_180_missed_updates > 10:
           self._clear_corner_objects_180()
+    if self.rcp_corner_objects_241 is not None:
+      if self.updated_corner_objects_241:
+        self._update_corner_objects_241(self.updated_corner_objects_241)
+        self.corner_object_241_missed_updates = 0
+      else:
+        self.corner_object_241_missed_updates += 1
+        if self.corner_object_241_missed_updates > 10:
+          self._clear_corner_objects_241()
     if self.rcp_corner_objects_430 is not None:
       if self.updated_corner_objects_430:
         self._update_corner_objects_430(self.updated_corner_objects_430)
@@ -872,6 +932,7 @@ class RadarInterface(RadarInterfaceBase):
     self.updated_scc.clear()
     self.updated_corner_objects.clear()
     self.updated_corner_objects_180.clear()
+    self.updated_corner_objects_241.clear()
     self.updated_corner_objects_430.clear()
 
     ret = structs.RadarData()
@@ -882,6 +943,7 @@ class RadarInterface(RadarInterfaceBase):
         (self.rcp_scc is not None and not bosch_front_only and not self.corner_objects_available and not self.rcp_scc.can_valid) or
         (self.rcp_corner_objects is not None and not self.rcp_corner_objects.can_valid) or
         (self.rcp_corner_objects_180 is not None and not self.rcp_corner_objects_180.can_valid) or
+        (self.rcp_corner_objects_241 is not None and not self.rcp_corner_objects_241.can_valid) or
         (self.rcp_corner_objects_430 is not None and not self.rcp_corner_objects_430.can_valid)):
       ret.errors.canError = True
     ret.points = [point for point in self.pts.values() if point.measured]
@@ -1071,6 +1133,68 @@ class RadarInterface(RadarInterfaceBase):
     self._apply_corner_objects("corner180", candidates,
                                range(CORNER_OBJECT_180_TRACK_ID_OFFSET,
                                      CORNER_OBJECT_180_TRACK_ID_OFFSET + CORNER_OBJECT_180_MSG_COUNT * CORNER_OBJECT_180_SLOTS_PER_MSG))
+
+  def _update_corner_objects_241(self, updated_messages):
+    if self.rcp_corner_objects_241 is None:
+      return
+
+    if not updated_messages:
+      self._clear_corner_objects_241()
+      return
+
+    # 좌측(0x241~0x24F) 및 우측(0x279~0x287) 24바이트 코너레이더 객체 파싱.
+    # LONG_DIST는 차량 중심 기준 부호 있는 거리(-102.4~+102.3m)이므로,
+    # 전방/측면 객체(x >= 0)만 Group3 방식(x - length*0.5 - 0.1)으로 범퍼 거리로 변환해 반영한다.
+    raw_candidates = []
+    banks = (
+      (0, CORNER_OBJECT_241_LEFT_START_ADDR, 0),
+      (1, CORNER_OBJECT_241_RIGHT_START_ADDR, CORNER_OBJECT_241_MSG_COUNT_PER_SIDE),
+    )
+    for bank, start_addr, slot_offset in banks:
+      for slot_index, addr in enumerate(range(start_addr, start_addr + CORNER_OBJECT_241_MSG_COUNT_PER_SIDE)):
+        msg = self.rcp_corner_objects_241.vl[f"CORNER_RADAR_241_OBJECTS_{addr:x}"]
+        object_id = int(msg["OBJECT_ID"])
+        if not (0 < object_id < 128):
+          continue
+        x = msg["LONG_DIST"]
+        y_rel = msg["LAT_DIST"]
+        v_rel = msg["REL_SPEED"]
+        obj_len = msg["OBJECT_LENGTH"]
+        if not all(math.isfinite(val) for val in (x, y_rel, v_rel, obj_len)):
+          continue
+        if x < 0.0 or v_rel <= -99.0:
+          continue
+        d_rel = max(0.0, x - obj_len * 0.5 - 0.1)
+        if not corner_object_position_valid(d_rel, y_rel):
+          continue
+        t_id = CORNER_OBJECT_241_TRACK_ID_OFFSET + slot_offset + slot_index
+        # 좌·우 뱅크의 OBJECT_ID가 서로 충돌하지 않도록 뱅크 비트를 상위 비트에 결합
+        bank_object_id = (bank << 7) | object_id
+        # 좌측 뱅크는 y >= 0, 우측 뱅크는 y < 0에 우선권 부여
+        side_preferred = 1 if ((bank == 0 and y_rel >= 0.0) or (bank == 1 and y_rel < 0.0)) else 0
+        raw_candidates.append((t_id, bank_object_id, 0, side_preferred, d_rel, y_rel, v_rel, 0.0, float("nan")))
+
+    # 좌·우 뱅크가 동일 차량을 중복 관측한 경우 해당 측면 레이더 관측치 1개만 유지
+    candidates = []
+    for cand in raw_candidates:
+      cand_bank = cand[1] >> 7
+      dup_idx = None
+      for idx, prev in enumerate(candidates):
+        if (prev[1] >> 7) == cand_bank:
+          continue
+        if (abs(cand[4] - prev[4]) <= CORNER_OBJECT_241_CROSS_BANK_MAX_DREL_DELTA and
+            abs(cand[5] - prev[5]) <= CORNER_OBJECT_241_CROSS_BANK_MAX_YREL_DELTA and
+            abs(cand[6] - prev[6]) <= CORNER_OBJECT_241_CROSS_BANK_MAX_VREL_DELTA):
+          dup_idx = idx
+          break
+      if dup_idx is None:
+        candidates.append(cand)
+      elif cand[3] > candidates[dup_idx][3]:
+        candidates[dup_idx] = cand
+
+    self._apply_corner_objects("corner241", candidates,
+                               range(CORNER_OBJECT_241_TRACK_ID_OFFSET,
+                                     CORNER_OBJECT_241_TRACK_ID_OFFSET + CORNER_OBJECT_241_MSG_COUNT_PER_SIDE * 2))
 
   def _apply_corner_objects(self, source, candidates, slot_ids):
     for t_id in slot_ids:
@@ -1334,6 +1458,11 @@ class RadarInterface(RadarInterfaceBase):
     for slot in range(CORNER_OBJECT_180_MSG_COUNT * CORNER_OBJECT_180_SLOTS_PER_MSG):
       self._clear_point(CORNER_OBJECT_180_TRACK_ID_OFFSET + slot)
     self.corner_object_track_ids.clear_source("corner180")
+
+  def _clear_corner_objects_241(self):
+    for slot in range(CORNER_OBJECT_241_MSG_COUNT_PER_SIDE * 2):
+      self._clear_point(CORNER_OBJECT_241_TRACK_ID_OFFSET + slot)
+    self.corner_object_track_ids.clear_source("corner241")
 
   def _clear_corner_objects_430(self):
     self.corner_object_430_prev_d_rel.clear()
