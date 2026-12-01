@@ -302,3 +302,47 @@ def test_stock_navi_roundabout_renders_approach_without_inventing_exit():
   assert route[:, 1].max() == pytest.approx(_enu_point_to_lonlat(0, 30)[1], abs=0.00002)
   assert synth.synthesize(_gps(), _inst('roundabout', 'left', 40.0), renderer, now=10.2) is None
   assert synth.synthesize(_gps(), _inst('continue', 'straight', 80.0), renderer, now=10.3) is not None
+
+
+def _fork_roads(branch_deg):
+  """North primary road with a secondary branch leaving at branch_deg (clockwise) from (0, 80)."""
+  rad = math.radians(branch_deg)
+  end = (240 * math.sin(rad), 80 + 240 * math.cos(rad))
+  return [
+    ([(0, -150), (0, 80), (0, 320)], 'primary', 'none', False),
+    ([(0, 80), end], 'secondary', 'none', False),
+  ]
+
+
+@pytest.mark.parametrize("roads,inst,expected", [
+  (_cross_roads(), ('turn', 'right', 80.0), 90.0),
+  (_cross_roads(), ('turn', 'left', 80.0), 90.0),
+  (_fork_roads(20.0), ('turn', 'right', 80.0), 20.0),   # stock navi says "turn right" at a near-straight fork
+  (_fork_roads(45.0), ('turn', 'right', 95.0), 45.0),
+])
+def test_city_turn_status_reports_real_junction_angle(roads, inst, expected, tmp_path):
+  from openpilot.selfdrive.navigation.vehicle_navi_route import read_turn_status, write_turn_status
+  renderer = MapRenderer(_FakeMapboxArchive(roads))
+  synth = VehicleNaviRouteSynthesizer()
+  synth.synthesize(_gps(0, 0, bearing=0.0), _inst(*inst), renderer, now=10.0)
+  status = synth.turn_status
+  assert status is not None and status['modifier'] == inst[1] and status['mono'] == 10.0
+  assert status['angle'] == pytest.approx(expected, abs=3.0)
+  path = str(tmp_path / 'turn.json')
+  write_turn_status(status, path)
+  assert read_turn_status(path) == status
+  write_turn_status(None, path)
+  assert read_turn_status(path) is None
+
+
+def test_city_turn_status_keeps_sharpest_and_clears_for_other_maneuvers():
+  roads = _fork_roads(20.0) + [([(0, 110), (200, 110)], 'secondary', 'none', False)]
+  renderer = MapRenderer(_FakeMapboxArchive(roads))
+  synth = VehicleNaviRouteSynthesizer()
+  synth.synthesize(_gps(0, 0, bearing=0.0), _inst('turn', 'right', 80.0), renderer, now=10.0)
+  # A 90 deg side street 30 m past the fork is inside the window: keep the full slowdown.
+  assert synth.turn_status['angle'] == pytest.approx(90.0, abs=3.0)
+  synth.synthesize(_gps(0, 0, bearing=0.0), _inst('turn', 'right', 400.0), renderer, now=11.0)
+  assert synth.turn_status is None   # new maneuver too far ahead to measure
+  synth.synthesize(_gps(0, 0, bearing=0.0), _inst('fork', 'right', 80.0), renderer, now=12.0)
+  assert synth.turn_status is None

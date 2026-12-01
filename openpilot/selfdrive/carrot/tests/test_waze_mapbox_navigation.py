@@ -304,3 +304,52 @@ def test_adaptive_fork_floor_is_higher_on_expressways(navigation, main_limit, ap
   serv.nRoadLimitSpeed = 40     # the ramp's sign appears as the car reaches the fork
   assert serv.update_auto_turn(approach, sm, 4, 300, True, controlled_access=True)[2] == pytest.approx(expected)
   assert serv.update_auto_turn(45., sm, 4, 80, True, controlled_access=True)[2] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("angle,road,approach,expected", [
+  (None, 60., 60., 25.),  # no map measurement: configured speed
+  (90., 60., 60., 25.),   # real 90 deg corner
+  (70., 60., 60., 25.),
+  (50., 60., 60., 32.5),  # halfway between 40 and 25
+  (30., 60., 60., 40.),
+  (22.5, 60., 60., 44.),  # blend toward 80% of approach
+  (10., 60., 60., 48.),   # near-straight "turn": 80% of 60 km/h
+  (10., 30., 60., 30.),   # never above the posted limit
+  (10., 60., 40., 40.),   # slow approach keeps the moderate 40 km/h
+])
+def test_atc_city_turn_speed_follows_junction_angle(angle, road, approach, expected):
+  assert carrot_serv.atc_city_turn_speed(angle, 25., road, approach) == pytest.approx(expected)
+
+
+def test_stock_city_turn_uses_measured_angle_and_latches_sharpest(navigation, monkeypatch):
+  serv, sm, values, _ = navigation
+  values.update(AutoTurnControlSpeedTurn=25, AutoTurnControlHighwaySpeed=0)
+  serv.update_params()
+  serv.nRoadLimitSpeed = 60
+  serv.vehicle_navi_tbt_active = True
+  serv.vehicle_navi_tbt_display_type = 0x43
+  now = [100.]
+  status = {"type": "turn", "modifier": "right", "distance": 180., "angle": 12., "mono": now[0]}
+  monkeypatch.setattr(carrot_serv.time, "monotonic", lambda: now[0])
+  monkeypatch.setattr(carrot_serv, "read_turn_status", lambda: dict(status))
+
+  serv.update_auto_turn(62., sm, 2, 500, True)                     # approach measured before braking
+  assert serv.update_auto_turn(62., sm, 2, 180, True)[2] == pytest.approx(49.6)
+  # The measurement for the other side, a stale one, or a far-off distance is ignored (latched value kept).
+  status.update(modifier="left", angle=90.)
+  now[0] += 1.
+  assert serv.update_auto_turn(50., sm, 2, 120, True)[2] == pytest.approx(49.6)
+  status.update(modifier="right", angle=85., distance=100., mono=now[0] - 5.)
+  now[0] += 1.
+  assert serv.update_auto_turn(45., sm, 2, 100, True)[2] == pytest.approx(49.6)
+  # A sharper junction found closer in wins and never relaxes again.
+  status.update(mono=now[0] + .5, distance=80.)
+  now[0] += 1.
+  assert serv.update_auto_turn(40., sm, 2, 80, True)[2] == 25
+  status.update(angle=10., mono=now[0] + .5, distance=60.)
+  now[0] += 1.
+  assert serv.update_auto_turn(35., sm, 2, 60, True)[2] == 25
+  # A new turn starts over; without a measurement the configured speed is used.
+  monkeypatch.setattr(carrot_serv, "read_turn_status", lambda: None)
+  now[0] += 1.
+  assert serv.update_auto_turn(50., sm, 1, 300, True)[2] == 25

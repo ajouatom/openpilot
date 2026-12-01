@@ -11,7 +11,7 @@ from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.preview import write_preview, preview_fresh, WEB_DEMAND_PATH
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer, Position
 from openpilot.selfdrive.navigation.route import RouteTracker, route_coordinates
-from openpilot.selfdrive.navigation.vehicle_navi_route import VehicleNaviRouteSynthesizer
+from openpilot.selfdrive.navigation.vehicle_navi_route import VehicleNaviRouteSynthesizer, write_turn_status
 
 
 def stock_navi_map_active(sm, route_id: int, tracker, fresh_tbt: bool, enabled: bool) -> bool:
@@ -49,6 +49,10 @@ def map_retry_policy(exc: BaseException, failures: int) -> tuple[float, bool]:
   delay = min(MAP_RETRY_MAX_SECONDS, MAP_RETRY_MIN_SECONDS * 2 ** max(0, failures - 1))
   reset = not isinstance(exc, OSError) or failures >= MAP_RESET_AFTER_FAILURES
   return delay, reset
+
+
+# ATC needs the city-turn angle even when no consumer wants the nav map image (no Jetson/USB GPU attached).
+TURN_PROBE_INTERVAL_S = .5
 
 
 def render_interval(cpu_seconds):
@@ -89,7 +93,8 @@ def main():
   rk = Ratekeeper(10., print_delay_threshold=None)
   route, tracker, archive, renderer = np.empty((0, 2)), None, None, None
   synthesizer = VehicleNaviRouteSynthesizer()
-  retry_at = next_render = next_preview = 0.
+  retry_at = next_render = next_preview = next_turn_probe = 0.
+  last_turn_status = None
   map_failures = 0
   was_ready = False
   route_id = 0
@@ -126,6 +131,25 @@ def main():
       if not stock_navi_mode:
         synthesizer.reset()
       ready = demand and (tracker is not None or stock_navi_mode) and gps is not None and fresh_tbt
+      if stock_navi_mode and not ready and gps is not None and now >= next_turn_probe and now >= retry_at:
+        next_turn_probe = now + TURN_PROBE_INTERVAL_S
+        try:
+          if renderer is None:
+            archive = MapboxTiles(mapbox_token) if mapbox_token else PMTiles(RemoteTiles())
+            archive_created = now
+            renderer = MapRenderer(archive)
+          synthesizer.synthesize(gps, sm['navInstructionCarrot'], renderer, now=now)
+        except (OSError, ValueError, RuntimeError) as exc:
+          map_failures += 1
+          delay, reset = map_retry_policy(exc, map_failures)
+          cloudlog.warning(f'mapsd: turn probe map unavailable ({type(exc).__name__}: {exc}); '
+                           f'retry in {delay:.0f} seconds, failures={map_failures}, reset={reset}')
+          if reset:
+            if archive is not None:
+              archive.close()
+            archive = renderer = None
+            synthesizer.reset()
+          retry_at = time.monotonic() + delay
       if now >= next_render or (was_ready and not ready):
         started, cpu_started = time.monotonic(), time.process_time()
         image.fill(0)
@@ -188,6 +212,10 @@ def main():
         diagnostics.record(render_ms=(finished - started) * 1000, cpu_ms=cpu * 1000,
                            context={'map_valid': valid, 'route_points': rendered_route_points, 'interval': render_interval(cpu),
                                     'parked_position_hold': position.held, 'stock_navi_route': stock_navi_mode})
+      turn_status = synthesizer.turn_status if stock_navi_mode else None
+      if turn_status != last_turn_status:
+        write_turn_status(turn_status)
+        last_turn_status = turn_status
       was_ready = ready
       rk.keep_time()
   finally:
