@@ -176,6 +176,10 @@ Hyundai CAN-FD cars also read the lever itself (`0x3C1`), separate from the lamp
 - `BlinkerLatchedTurn` (km/h, `0` = off): at or below the set speed a one-touch press, then latching the lever after the lamp has lit, gone dark and lit again (about 0.8 s), is a left/right turn; a plain latch or a one-touch press is a lane change (a latch can hold the signal for the next lane); no lane change starts while the lever is still in the one-touch position (a latch passes through it for about 0.1 s). Above the set speed a latched lever is a lane change only. While the turn model is active, however it was started (lever or automatic turn), the cluster background flashes red, the same display as a held paddle.
 - `LaneChangeLeverWait` (default off): when a one-touch lane change is not approved at once (BSD, side vehicle, lane lines: the existing checks), the turn signal is held and the request waits for 5 flashes (about 4 s) from the press. If it clears in time the change starts; otherwise the request is dropped and the remaining flashes do not start it. A latched lever keeps waiting as before.
 
+### Bluetooth remote lane change
+
+A remote button mapped to `laneLeft/laneRight` (lane change left/right) asks for a lane change that way (`blinkerLeft/Right` only lights the indicator and changes no lane). It is taken with active lateral control at 10 km/h or above; slower, or without lateral control, the press is dropped silently. Below 30 km/h it is always a lane change, never a turn, and starts only when the model sees that lane and BSD and the side are clear (the same rule as a navigation turn pocket); otherwise the request ends without starting. Cars with an indicator output (Panda/SPAS, Kick, USB2CAN, BLE with `AutoBlinkerControl=1` or `2`) light that side's indicator when the change starts.
+
 ## What these settings do not change
 
 - `LaneChangeDelay` delays **entry**; it does not make an active lane change slower.
