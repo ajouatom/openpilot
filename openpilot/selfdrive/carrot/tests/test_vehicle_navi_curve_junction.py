@@ -224,8 +224,11 @@ def test_ev4_094_simultaneous_section_taper_curve_and_conditional_098_ramp(monke
   assert _step(CS, parsers, 1.1, left_blinker=True, right_blinker=True).vehicleNaviCurveSpeed == 0.0
   assert _step(CS, parsers, 1.2, left_blinker=True, right_blinker=False).vehicleNaviCurveSpeed == 0.0
 
-  # 3. Single right blinker matching STUB right exit + Frwinfo=2 -> 0x098 arms cleanly!
+  # A right indicator at this fork can also be a mainline lane change.
   ret_right = _step(CS, parsers, 1.3, left_blinker=False, right_blinker=True)
+  assert ret_right.vehicleNaviCurveIsRamp is False
+  hda_ramp = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 2, "Frwinfo": 2}))
+  ret_right = _step(CS, parsers, 1.35, [hda_ramp], right_blinker=True)
   assert ret_right.vehicleNaviCurveIsRamp is True
   assert ret_right.vehicleNaviCurveSpeed > 0.0
 
@@ -721,7 +724,12 @@ def test_ev4_taken_exit_horizon_reset_promotes_armed_ramp_curves(monkeypatch, ex
   cs._update_vehicle_navi_curve_output(ret, 2, 0, True, now_ns=5_100_000_000)
   if expect_promoted:
     assert [c["target"] for c in cs.vehicleNaviPromotedCurves] == [6644.0, 6790.0]
-    assert ret.vehicleNaviCurveSpeed in (79.0, 60.0) and not ret.vehicleNaviCurveIsRamp
+    assert ret.vehicleNaviCurveSpeed in (79.0, 60.0) and ret.vehicleNaviCurveIsRamp
+    serv = _make_serv(1)
+    serv.vehicleNaviRampCurveControl = serv.vehicleNaviCurveMppControl = True
+    assert serv._vehicle_navi_curve_enabled(ret)
+    serv.vehicleNaviRampCurveControl = False
+    assert not serv._vehicle_navi_curve_enabled(ret)
     # The promoted loop survives the new path's first 0x099 (route 0) and still drives the curve target.
     cs._apply_vehicle_navi_curve_segment({"calculated_route": 0, "path_index": 8}, 5_200_000_000)
     cs.totalDistance = 6700.0
@@ -734,6 +742,35 @@ def test_ev4_taken_exit_horizon_reset_promotes_armed_ramp_curves(monkeypatch, ex
   else:
     assert cs.vehicleNaviPromotedCurves == []
     assert ret.vehicleNaviCurveSpeed == 0.0
+
+
+def test_ev4_loop_handoff_survives_preview_expiration_before_route_reset(monkeypatch):
+  cs, _, _ = _make_hyundai_state(monkeypatch, CAR.KIA_EV4)
+  cs.totalDistance = 1000.0
+  cs.vehicleNaviCurveRouteState = 0
+  cs.vehicleNaviRampHoldSide = 2
+  cs.vehicleNaviRampHoldTbtPosition = 1005.0
+  cs.vehicleNaviRampHoldUntilNanos = 2_000_000_000
+  cs.vehicleNaviRampCurves = [{"target": 1100.0, "span": 15.0, "curvature": -0.01, "speed": 50.0}]
+
+  ret = _curve_ret()
+  ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance, ret.yawRate = 4, 5.0, -0.025
+  cs._update_vehicle_navi_curve_output(ret, 1, 0, True, now_ns=1_900_000_000)
+  assert ret.vehicleNaviCurveIsRamp
+
+  cs.totalDistance += 30.0
+  ret = _curve_ret()
+  ret.vehicleNaviTurnInfo = 9
+  cs._update_vehicle_navi_curve_output(ret, 1, 0, True, now_ns=3_400_000_000)
+  assert ret.vehicleNaviCurveIsRamp and ret.vehicleNaviCurveDistance == 70.0
+
+  cs._apply_vehicle_navi_curve_segment({"calculated_route": 2, "path_index": 0}, 4_000_000_000)
+  ret = _curve_ret()
+  cs._update_vehicle_navi_curve_output(ret, 1, 0, True, now_ns=4_100_000_000)
+  assert ret.vehicleNaviCurveIsRamp and ret.vehicleNaviCurveRouteState == 2
+  ret = _curve_ret()
+  cs._update_vehicle_navi_curve_output(ret, 1, 0, True, now_ns=16_100_000_000)
+  assert not ret.vehicleNaviCurveIsRamp
 
 
 def test_ev4_2a3_dead_reckoning_counter_burst_guards_and_timeout(monkeypatch):
@@ -1168,6 +1205,8 @@ def test_ev4_098_ramp_tbt_auto_arm_suppression_and_6s_hold(monkeypatch):
   bus = parsers[Bus.pt].bus
   seg_frame = (Bus.pt, packer.make_can_msg("CANFD_NAVI_SEGMENT_099", bus, _segment_values(calc_route=0, path_idx=8)))
   hda_fork = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 1, "Frwinfo": 3}))
+  hda_ramp_fork = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 2, "Frwinfo": 3}))
+  hda_ramp_clear = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 2, "Frwinfo": 0}))
   hda_clear = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 1, "Frwinfo": 0}))
   hda_local = (Bus.pt, packer.make_can_msg("CANFD_HDA_INFO_364", bus, {"LinkClass": 0, "Frwinfo": 0}))
   ramp_curve = (Bus.pt, packer.make_can_msg("CANFD_NAVI_RAMP_098", bus, {
@@ -1230,19 +1269,21 @@ def test_ev4_098_ramp_tbt_auto_arm_suppression_and_6s_hold(monkeypatch):
   ret = _step(CS, parsers, 8.6, [hda_clear, tbt_straight], v_ego=20.0, right_blinker=False)
   assert ret.vehicleNaviCurveIsRamp is False
 
-  # 5. Free driving (0x08 compass / no TBT): right blinker arms, blinker-off holds for 6s, opposite blinker cancels immediately.
+  # 5. Free driving needs a ramp link before a blinker can arm the profile.
   ret = _step(CS, parsers, 10.0, [hda_fork, tbt_no_route], v_ego=20.0, right_blinker=True)
+  assert ret.vehicleNaviCurveIsRamp is False
+  ret = _step(CS, parsers, 10.1, [hda_ramp_fork, tbt_no_route], v_ego=20.0, right_blinker=True)
   assert ret.vehicleNaviCurveIsRamp is True
-  ret = _step(CS, parsers, 13.0, [hda_clear, tbt_no_route], v_ego=20.0, right_blinker=False)
+  ret = _step(CS, parsers, 13.0, [hda_ramp_clear, tbt_no_route], v_ego=20.0, right_blinker=False)
   assert ret.vehicleNaviCurveIsRamp is True
   # Opposite blinker immediately cancels hold.
-  ret = _step(CS, parsers, 13.5, [hda_clear, tbt_no_route], v_ego=20.0, left_blinker=True)
+  ret = _step(CS, parsers, 13.5, [hda_ramp_clear, tbt_no_route], v_ego=20.0, left_blinker=True)
   assert ret.vehicleNaviCurveIsRamp is False
 
   # 6. Re-arm and verify hazards or leaving controlled-access road cancels hold immediately.
-  assert _step(CS, parsers, 14.0, [hda_fork, tbt_no_route], v_ego=20.0, right_blinker=True).vehicleNaviCurveIsRamp is True
+  assert _step(CS, parsers, 14.0, [hda_ramp_fork, tbt_no_route], v_ego=20.0, right_blinker=True).vehicleNaviCurveIsRamp is True
   assert _step(CS, parsers, 14.5, [hda_clear, tbt_no_route], v_ego=20.0, left_blinker=True, right_blinker=True).vehicleNaviCurveIsRamp is False
-  assert _step(CS, parsers, 15.0, [hda_fork, tbt_no_route], v_ego=20.0, right_blinker=True).vehicleNaviCurveIsRamp is True
+  assert _step(CS, parsers, 15.0, [hda_ramp_fork, tbt_no_route], v_ego=20.0, right_blinker=True).vehicleNaviCurveIsRamp is True
   assert _step(CS, parsers, 15.5, [hda_local, tbt_no_route], v_ego=20.0).vehicleNaviCurveIsRamp is False
   assert _step(CS, parsers, 16.0, [hda_clear, tbt_no_route], v_ego=20.0).vehicleNaviCurveIsRamp is False
 

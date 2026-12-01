@@ -479,7 +479,8 @@ class CarrotServ:
     curvature = float(getattr(CS, "vehicleNaviCurveCurvature", 0.0))
     route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
     route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
-    return road_allowed and (route_active or route_state in (0, 1)) and reference_speed > 0.0 and abs(curvature) >= 1e-7
+    handed_off_ramp = route_state == 2 and bool(getattr(CS, "vehicleNaviCurveIsRamp", False))
+    return road_allowed and (route_active or route_state in (0, 1) or handed_off_ramp) and reference_speed > 0.0 and abs(curvature) >= 1e-7
 
   def _vehicle_navi_curve_enabled(self, CS):
     if self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
@@ -492,7 +493,7 @@ class CarrotServ:
       return False
     route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
     route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
-    return route_active or (self.vehicleNaviCurveMppControl and route_state == 0)
+    return route_active or (self.vehicleNaviCurveMppControl and (route_state == 0 or (is_ramp and route_state == 2)))
 
   def _vehicle_navi_curve_calculated_speed(self, CS):
     if self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
