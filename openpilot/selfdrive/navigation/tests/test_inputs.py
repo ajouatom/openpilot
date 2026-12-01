@@ -57,6 +57,22 @@ def test_unknown_tbt_does_not_become_straight_and_distance_is_finite():
     assert not navigation_input([NS(type='turn', modifier='right', distance=distance)], 0).any()
 
 
+def test_notification_and_distant_maneuvers_do_not_feed_ood_navigation():
+  # Notification maneuvers must not map to Valhalla enum 28 (kFerryEnter) and should fall through.
+  assert not navigation_input([NS(type='notification', modifier='straight', distance=500)], 0).any()
+  fallthrough = navigation_input([
+    NS(type='notification', modifier='straight', distance=500),
+    NS(type='off ramp', modifier='right', distance=1200),
+  ], 0)
+  assert fallthrough[20] == 1 and fallthrough[-1] == 12.0
+
+  # Distant maneuvers beyond MAX_NAVIGATION_DISTANCE_M (3000 m) must emit zeros instead of huge distance / 100.
+  assert not navigation_input([NS(type='continue', modifier='straight', distance=15000)], 0).any()
+  assert not navigation_input([NS(type='fork', modifier='right', distance=3001)], 0).any()
+  boundary = navigation_input([NS(type='fork', modifier='right', distance=3000)], 0)
+  assert boundary[23] == 1 and boundary[-1] == 30.0
+
+
 def test_source_priority_no_route_mixing_and_disconnect_resumes_saved_mapbox():
   source = RouteSource()
   source.mapbox = ((37., 127.), (37.1, 127.1))
