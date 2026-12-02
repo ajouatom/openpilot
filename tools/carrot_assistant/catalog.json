@@ -150,6 +150,9 @@
                 "LaneChangeNeedTorque",
                 "LaneChangeDelay",
                 "LaneChangeBsd",
+                "AtcLaneChangeNoBsd",
+                "AtcLaneCount",
+                "AtcTurnPointShift",
                 "LaneLineCheck",
                 "AutoBlinkerControl",
                 "ManualLaneChangeIndicator",
@@ -161,7 +164,9 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "MapCarHeading",
+                "JetlinkJoinDriving"
               ]
             },
             {
@@ -281,6 +286,7 @@
               "params": [
                 "AutoCurveSpeedFactor",
                 "AutoCurveSpeedLowerLimit",
+                "AutoCurveSpeedTurnLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
                 "ApplyModelSpeed"
@@ -1588,6 +1594,38 @@
       "unit": 1
     },
     {
+      "group": "조향일반",
+      "name": "MapCarHeading",
+      "title": "내비 모델 지도 차량 방향(1)",
+      "descr": "N16 같은 내비 모델이 받는 흑백 경로 지도의 기준\n0: 원본(경로에 붙인 위치, 앞뒤 50m 경로 방향. 회전 50m 전부터 지도가 미리 돌아감)\n1(기본): 경로에 붙인 위치와 차량 진행 방향(약 11km/h 미만은 원본). 회전 직전 지도가 카메라와 맞아 모델이 경로를 더 잘 따름",
+      "egroup": "LATSET",
+      "etitle": "Nav model map car heading(1)",
+      "edescr": "The reference of the black-and-white route map navigation models such as N16 take\n0: original (position on the route, heading along the route 50 m behind and ahead; the map turns up to 50 m before a turn)\n1 (default): the position on the route with the car's heading (original below about 11 km/h); the map matches the camera on the approach, so the model follows the route better",
+      "cgroup": "转向设置",
+      "ctitle": "导航模型地图车辆方向(1)",
+      "cdescr": "N16 等导航模型接收的黑白路线地图基准\n0: 原始 (路线上的位置, 前后 50m 路线方向; 转弯前 50m 地图就会转动)\n1(默认): 路线上的位置与车辆行驶方向 (约 11km/h 以下用原始)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "JetlinkJoinDriving",
+      "title": "Jetlink 주행 중 합류(0)",
+      "descr": "폰 모델(Jetlink)이 준비됐을 때 언제 넘어갈지\n0(기본): 원본. 정차 중이거나 운전자가 핸들을 잡고 있을 때만(고속도로에서는 오래 내부 모델로 달릴 수 있음)\n1: 주행 중에도 직진(조향각 5° 미만)·깜빡이 없음·차선변경 없음이고 폰이 5초 연속 제때 답했으면 넘어감. 폰이 이미 돌린 이력을 그대로 써서 리셋하지 않음",
+      "egroup": "LATSET",
+      "etitle": "Jetlink join while driving(0)",
+      "edescr": "When a ready phone model (Jetlink) takes over\n0 (default): original, only while stopped or with the driver holding the wheel (on a highway the internal model may drive for a long time)\n1: also while driving straight (wheel under 5°), without a blinker or lane change, once the phone answered in time for 5 s in a row; the phone's history is kept, not reset",
+      "cgroup": "转向设置",
+      "ctitle": "Jetlink 行驶中接管(0)",
+      "cdescr": "手机模型(Jetlink)准备好后何时接管\n0(默认): 原始, 仅在停车或驾驶员握方向盘时\n1: 行驶中直行(方向盘小于 5°)、无转向灯、无变道且手机连续 5 秒及时应答时接管, 保留手机已有的历史",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
+    },
+    {
       "group": "버튼설정",
       "name": "CruiseButtonMode",
       "title": "크루즈버튼작동모드(0)",
@@ -2678,6 +2716,54 @@
     },
     {
       "group": "조향일반",
+      "name": "AtcLaneChangeNoBsd",
+      "title": "ATC 차선변경 BSD 없이 허용",
+      "descr": "0: 그쪽 BSD가 이번 주행에서 작동한 뒤에만 ATC가 기존 차로로 자동 차선변경(그 전에는 조향토크 필요, 기본)\n1: BSD 없이도 자동 차선변경(BSD 없는 차, 운전자가 직접 확인)\n포켓차로(새 차로가 생김)는 둘 다 자동",
+      "egroup": "LAT",
+      "etitle": "ATC lane change without BSD",
+      "edescr": "0: ATC changes into an existing lane by itself only after that side's BSD has worked this drive (a steering nudge before then; default)\n1: by itself without BSD (cars without BSD, the driver watches)\nA turn pocket opening beside the last lane starts by itself either way",
+      "cgroup": "转向",
+      "ctitle": "ATC 变道无需 BSD",
+      "cdescr": "0: 该侧 BSD 本次行驶中工作过后, ATC 才自动变入已有车道 (此前需要转向力矩)\n1: 无 BSD 也自动变道 (无 BSD 车辆, 驾驶员负责)\n转弯专用车道出现时两者都自动",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "AtcLaneCount",
+      "title": "ATC 차로 수 반영(1)",
+      "descr": "표준노드링크(업데이트 뒤 자동으로 받음)로 지금 도로의 차로 수로 좌·우회전 ATC 차선변경 시작 거리를 늘립니다\n0: 끄기(원본: 제한속도별 160~350m)\n1(기본): 3차로 이상이면 늘어난 차로 1개당 제한속도로 5초 거리 추가(최대 600m). 받기 전에는 원본과 같음",
+      "egroup": "LAT",
+      "etitle": "ATC lane count(1)",
+      "edescr": "With the standard node-link (downloaded after an update), ATC starts its lane changes for a left or right turn earlier on wide roads\n0: off (original: 160-350 m by road limit)\n1 (default): each lane beyond two adds 5 s of travel at the road limit (up to 600 m); the original until it is downloaded",
+      "cgroup": "转向",
+      "ctitle": "ATC 车道数(1)",
+      "cdescr": "根据标准节点链路 (更新后自动下载), 按当前道路车道数提前开始左右转 ATC 变道\n0: 关闭 (原始: 按限速 160~350m)\n1(默认): 超过两条车道时每多一条车道增加按限速行驶 5 秒的距离 (最多 600m); 下载前与原始相同",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "AtcTurnPointShift",
+      "title": "ATC 회전 지점 보정(1)",
+      "descr": "TMAP 회전 지점 대신 차가 실제로 도는 곳을 기준으로 ATC 회전 단계·회전 감속·회전 끝을 맞춥니다\n0: 끄기(TMAP 지점 그대로)\n1(기본): 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 봄 (주행 기록 30회전: 좌회전은 TMAP 지점 약 11m 전, 우회전은 약 6m 뒤에서 꺾기 시작)",
+      "egroup": "LAT",
+      "etitle": "ATC turn point shift(1)",
+      "edescr": "Places ATC's turn phase, turn speed and turn end where the car turns rather than at TMAP's turn point\n0: off (TMAP's point)\n1 (default): a left turn's point 10 m earlier, a right turn's 7 m later (30 logged turns: left turns began about 11 m before TMAP's point, right turns about 6 m after)",
+      "cgroup": "转向",
+      "ctitle": "ATC 转弯点修正(1)",
+      "cdescr": "以车辆实际转弯位置而非 TMAP 转弯点来安排 ATC 转弯阶段、转弯速度和转弯结束\n0: 关闭\n1(默认): 左转提前 10m, 右转推后 7m",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "ShareData",
       "title": "ONNX 차선·BSD 인식",
       "descr": "켜면 comma 장치에서 차선 종류를 인식합니다. 시각 BSD는 별도 OnnxBsdEnabled 설정을 켠 경우에만 실행되며 기본값은 꺼짐입니다. BSD는 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사합니다. 끄면 비전 서비스가 중지되며 차량 자체 BSD는 유지됩니다. 켜져 있어도 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다.",
@@ -3585,6 +3671,23 @@
       "max": 200,
       "default": 30,
       "unit": 10,
+      "display_unit": "speedKph"
+    },
+    {
+      "group": "감속제어",
+      "name": "AutoCurveSpeedTurnLowerLimit",
+      "title": "교차로 회전 최저속도(0)",
+      "descr": "ATC가 교차로 좌/우회전 단계(회전 지점 약 43~60m 전부터 지난 뒤 8초)일 때만 커브·경로 감속의 최저속도를 이 값으로 낮춥니다. 0이면 끔(커브속도 최저속도를 그대로 사용). 일반 커브에는 영향이 없습니다.",
+      "egroup": "FDIST",
+      "etitle": "Intersection turn minimum speed(0)",
+      "edescr": "Only while ATC is in an intersection left/right turn (from about 43-60 m before the turn point until 8 s after), the curve and route slowing floor drops to this value. 0 = off (the curve minimum speed applies). Ordinary curves are unchanged.",
+      "cgroup": "跟车距离",
+      "ctitle": "路口转弯最低速度 (0)",
+      "cdescr": "仅在 ATC 处于路口左/右转阶段（转弯点前约 43-60 米至通过后 8 秒）时，将弯道与路线减速的最低速度降至此值。0 为关闭（沿用弯道最低速度）。普通弯道不受影响。",
+      "min": 0,
+      "max": 200,
+      "default": 0,
+      "unit": 1,
       "display_unit": "speedKph"
     },
     {

@@ -98,6 +98,11 @@ pub struct FrameInput {
 pub const FRAME_BUDGET_NS: u64 = 150_000_000;
 /// A shadow frame slower than this does not qualify the peer for joining.
 pub const PROBE_BUDGET: Duration = Duration::from_millis(100);
+/// A warm join (JetlinkJoinDriving) needs this many shadow frames in a row
+/// answered within a frame period (5 s): a later answer skips the next frame
+/// and the peer's history runs unevenly.
+pub const WARM_JOIN_FRAMES: u32 = 100;
+pub const WARM_FRAME: Duration = Duration::from_millis(50);
 
 /// The peer's frame times over the last two seconds, judged against the
 /// comma's 20 Hz. A recurrent graph (N16, Cinque Terre V3) steps its own
@@ -166,6 +171,8 @@ pub struct Runtime {
     /// within `PROBE_BUDGET` since the last loss. Joining waits for it, so a
     /// peer that stopped answering never blocks the frame thread.
     probe_passed: bool,
+    /// Shadow frames in a row answered within WARM_FRAME.
+    shadow_streak: u32,
     /// The connected graph takes N16 navigation inputs.
     navigation_model: bool,
     speed: SpeedGate,
@@ -209,11 +216,13 @@ impl Runtime {
             small_runs: 0,
             controls: ControlState {
                 join_allowed: false,
+                warm_join: false,
             },
             deadline: Deadline(0),
             started: now,
             slow_logged: None,
             probe_passed: false,
+            shadow_streak: 0,
             navigation_model: false,
             speed: SpeedGate::default(),
             last_stages: None,
@@ -258,6 +267,7 @@ impl Runtime {
         }
         self.detail = error.to_string().chars().take(240).collect();
         self.probe_passed = false;
+        self.shadow_streak = 0;
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
@@ -305,6 +315,11 @@ impl Runtime {
                 self.speed.record(elapsed.as_secs_f64() * 1000.0);
                 if self.status.decision.source != Source::Jetlink {
                     self.probe_passed = elapsed <= PROBE_BUDGET && self.speed.may_join();
+                    self.shadow_streak = if elapsed <= WARM_FRAME {
+                        self.shadow_streak.saturating_add(1)
+                    } else {
+                        0
+                    };
                 } else if let Some(mean) = self.speed.too_slow() {
                     // Leaves at the next `begin`; the link stays up.
                     self.probe_passed = false;
@@ -397,6 +412,10 @@ impl Runtime {
         // (dropped frames, commIssue at a standstill). Join only after a
         // shadow frame answered in time; until then frames still go to the
         // peer without being waited for.
+        let controls = ControlState {
+            warm_join: controls.warm_join && self.shadow_streak >= WARM_JOIN_FRAMES,
+            ..controls
+        };
         self.status.decision =
             self.transition
                 .update(ready && self.probe_passed, controls, Outcome::None);

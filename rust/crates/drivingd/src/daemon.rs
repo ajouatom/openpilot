@@ -290,6 +290,16 @@ pub fn run(
                 f64::from(sources.car.get_v_ego()),
                 sources.car.get_steering_pressed(),
             ),
+            warm_join: openpilot_driving_modeld::recovery::may_join_warm(
+                state.settings.jetlink_join_driving,
+                join_now,
+                join_valid,
+                join_received,
+                f64::from(sources.car.get_v_ego()),
+                f64::from(sources.car.get_steering_angle_deg()),
+                sources.car.get_left_blinker() || sources.car.get_right_blinker(),
+                publication.desire.desire,
+            ),
         };
         let mut desire = [0.0; 8];
         let desire_index = usize::from(u16::from(publication.desire.model_desire()));
@@ -444,6 +454,7 @@ pub fn run(
                 Sources {
                     car: sources.car,
                     navigation: sources.navigation,
+                    lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
                     radar: sources.radar,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),

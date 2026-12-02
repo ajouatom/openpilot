@@ -294,6 +294,14 @@ There are three distinct sources:
 - **Route-turn speed** from route/turn input
 - **Applied model driving speed** from the model's overall desired velocity
 
+Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. openpilot cannot steer a U-turn, so the driver turns: ATC chimes the turn sound once 150 m before it and slows only to the turn speed (`AutoTurnControlSpeedTurn`); the original slowed to 1 km/h, a crawl in the middle of the lane. Arrival does not slow the car: the destination may be mid-lane or inside a car park, so the navigation announces it and the driver decides where to stop.
+
+**Corner exit:** once the wheel unwinds more than 20 % from a corner's peak of at least 45°, the curve limits (vision curve speed, route turn speed, ATC turn speed) no longer ask for less than the current speed. They read the curve still ahead, so the car kept braking past the apex, was slowest at the exit and re-accelerated late enough for a following car to close in. They still cap the acceleration as they rise; winding the wheel again (a tightening corner) or straightening below 15° returns to normal.
+
+**Accelerator before a turn:** pressing the accelerator under a curve limit keeps that speed as a floor. Within 150 m of a navigation left, right or U-turn the floor, once the pedal is released, follows the curve limit down at no more than 1.3 times it and does not rise again for that limit. While the pedal is pressed it is not limited. Forks and curves away from a turn are unchanged.
+
+**Sparse route lines:** on open roads the navigation polyline has vertices 130-530 m apart, so a gentle curve arrives as one bent vertex. A vertex bending 40° or less is spread over a quarter of its shorter neighbouring segment (6-60 m) instead of read as a kink; a sharper one (a junction turn) stays a corner. The ramp from 중부대로 up to 성남이천로 (a real radius of about 365 m) had been read as a 31 m corner and limited to 24 km/h.
+
 ### `AutoCurveSpeedFactor`
 
 The code divides predicted yaw rate by velocity at the same point to obtain curvature. It divides the 1.9 m/s² reference lateral-acceleration budget by the setting ratio, so a higher factor produces a lower curve target. Predicted future velocity is not used directly as a driving-speed target.
@@ -307,6 +315,16 @@ The relationship is approximately inverse-square-root: changing 100% to 120% pro
 ### `AutoCurveSpeedLowerLimit`
 
 This floor applies to vision-curve and route-turn candidates. For vision curves, it applies to the curve target before remaining distance determines the current approach ceiling. Raising it prevents those sources from selecting a lower speed, which can leave insufficient slowing for a sharp curve. It is not an automatically safe minimum.
+
+### `AutoCurveSpeedTurnLowerLimit`
+
+An intersection-turn floor (km/h, default `0` = off). Only while ATC is in a left/right turn (`turn left`/`turn right`, from about 43-60 m before the turn point) and for 8 s afterwards, the vision-curve and route-turn candidates use this floor instead of `AutoCurveSpeedLowerLimit`. The 8 s keep it through the turn after the navigation has already moved on to the next instruction.
+
+- Ordinary curves, ramps and the ATC approach speed (`AutoTurnControlSpeedTurn`) are unchanged.
+- A value above `AutoCurveSpeedLowerLimit` has no effect.
+- Example: with `AutoCurveSpeedLowerLimit` 22, a 10 m-radius intersection taken at 22 km/h asks 3-4 m/s² of lateral acceleration and can saturate the steering. At 12 the turn slows further, to about 12-17 km/h depending on the model curvature and route shape.
+
+It is not an automatically safe minimum either; the driver still checks following traffic and the road.
 
 ### `TurnSpeedControlMode`
 
@@ -323,6 +341,8 @@ In mode 2, route-turn speed enters only when turn distance is roughly between -5
 > Mode `0` does not disable every model-derived speed function. `ApplyModelSpeed` changes cruise set speed separately.
 
 Route-based deceleration uses the actual path up to 300m ahead of the current position projected onto the route. A first map segment longer than 300m is clipped within that horizon; the following segment is not extended backwards. This route-clipping correction does not change the curve-speed floor, ATC target or accelerator-override settings.
+
+The route speed comes from the curvature of that path resampled every 2m with its heading smoothed over about 6m, so a sharp vertex of the route line is treated as the arc a car actually drives. Each point allows `√(1.8m/s² ÷ curvature)`, and the limit at the current position lets the car reach it after about 2 seconds of response at the `AutoNaviSpeedDecelRate` deceleration (the planner brakes only once the ceiling falls below the speed, so it trails the ramp). For example, a 560m-radius curve allows about 114km/h and a 10m-radius intersection turn about 15km/h.
 
 ### `MapTurnSpeedFactor`
 

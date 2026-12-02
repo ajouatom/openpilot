@@ -6,6 +6,8 @@ pub struct Settings {
     pub longitudinal_delay: f64,
     pub v_ego_stopping: f64,
     pub camera_yaw_trim: f64,
+    /// JetlinkJoinDriving == 1.
+    pub jetlink_join_driving: bool,
 }
 
 pub struct State {
@@ -29,6 +31,7 @@ impl State {
                 longitudinal_delay: longitudinal_actuator_delay + 0.3,
                 v_ego_stopping,
                 camera_yaw_trim,
+                jetlink_join_driving: false,
             },
             lateral_delay: 0.0,
             previous_action: Action::default(),

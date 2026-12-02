@@ -64,6 +64,7 @@ pub fn settings(params: &Params) -> Result<Settings, Error> {
         longitudinal_delay: float(params, "LongActuatorDelay")? * 0.01,
         v_ego_stopping: float(params, "VEgoStopping")? * 0.01,
         camera_yaw_trim: float(params, "CameraYawTrimDeg")? * 0.01,
+        jetlink_join_driving: integer(params, "JetlinkJoinDriving")? == 1,
     })
 }
 
@@ -71,6 +72,9 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
     Ok(Config {
         need_torque: integer(params, "LaneChangeNeedTorque")?,
         bsd: integer(params, "LaneChangeBsd")?,
+        // default 0: without BSD seen this drive, an ATC change into an existing lane
+        // waits for the driver's nudge; cars without BSD set 1 (driver watches).
+        atc_without_bsd: integer(params, "AtcLaneChangeNoBsd")? == 1,
         line_check: integer(params, "LaneLineCheck")?,
         delay_tenths: float(params, "LaneChangeDelay")?,
         latched_turn: f64::from(integer(params, "BlinkerLatchedTurn")?) * (1. / 3.6),

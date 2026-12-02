@@ -234,6 +234,23 @@ for directory in "${link_dirs[@]}"; do
 done
 export RUSTFLAGS
 
+# A power cut while a compile writes its library leaves a zero-length file that
+# cargo still trusts, and every later build fails on it ("memory map must have
+# a non-zero length", libopenpilot_cluster, 2026-11-29); a zero-length binary
+# (journald-rs) was installed as is and the manager exited on it. Drop every
+# such library or binary with its fingerprint so only those units rebuild.
+deps=$store/target/aarch64-unknown-linux-gnu/release/deps
+if [[ -d $deps ]]; then
+  while IFS= read -r -d '' broken; do
+    unit=$(basename "$broken"); unit=${unit#lib}; unit=${unit%.*}
+    hash=${unit##*-}
+    [[ -n $hash && $hash != "$unit" ]] || continue
+    rm -f "$deps"/*-"$hash".* "$deps"/*-"$hash"
+    rm -rf "$store"/target/aarch64-unknown-linux-gnu/release/.fingerprint/*-"$hash"
+    status "Removed a broken build output: ${unit%-*}"
+  done < <(find "$deps" -maxdepth 1 -type f -size 0 ! -name '*.d' -print0)
+fi
+
 mapfile -t arguments < <(python3 -I -c '
 import json
 args = json.load(open("rust/ci/runtime/build-args.json"))

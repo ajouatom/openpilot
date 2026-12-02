@@ -209,6 +209,8 @@ impl CarrotServ {
             car,
             false,
         );
+        self.note_turn(&atc.kind, input.now);
+        let curve_floor = self.curve_floor(input.now);
         if !matches!(self.settings.auto_turn_control, 2 | 3) {
             atc.desired = 250.;
             next_atc.desired = 250.;
@@ -243,22 +245,22 @@ impl CarrotServ {
             (limit_speed, "road"),
         ];
         if matches!(self.settings.turn_speed_mode, 1 | 2) {
-            candidates.push((
-                input
-                    .vision_speed
-                    .abs()
-                    .max(self.settings.curve_lower_limit),
-                "vturn",
-            ));
+            candidates.push((input.vision_speed.abs().max(curve_floor), "vturn"));
         }
-        let route_speed = (input.route_speed * self.settings.map_turn_factor)
-            .max(self.settings.curve_lower_limit);
+        let route_speed = (input.route_speed * self.settings.map_turn_factor).max(curve_floor);
         if (self.settings.turn_speed_mode == 2
             && self.nav.x_turn_distance > -500.
             && self.nav.x_turn_distance < 500.)
             || matches!(self.settings.turn_speed_mode, 3 | 4)
         {
             candidates.push((route_speed, "route"));
+        }
+        if let Some(car) = car {
+            if self.corner_exit(car.steering_angle_deg) {
+                release_curve_limits(&mut candidates, cluster_kph(car));
+            }
+        } else {
+            self.corner_peak = 0.;
         }
         let (desired, source) = candidates
             .into_iter()
@@ -368,5 +370,114 @@ impl CarrotServ {
             debug_text,
             position_speed: v_ego * 3.6,
         }
+    }
+}
+
+/// A wheel angle (deg) at and above which a corner counts, the share of its
+/// peak below which the wheel is unwinding toward the exit, and the angle
+/// below which the car is straight again.
+const CORNER_PEAK_MIN_DEG: f64 = 45.;
+const CORNER_UNWIND: f64 = 0.8;
+const CORNER_STRAIGHT_DEG: f64 = 15.;
+
+/// The ego speed in the speed targets' units (cluster km/h), as actor_tick
+/// gives the vision curve speed.
+fn cluster_kph(car: &super::types::CarState) -> f64 {
+    let ratio = if car.v_clu_ratio > 0.5 && car.v_clu_ratio <= 1.2 {
+        car.v_clu_ratio
+    } else {
+        1.
+    };
+    car.v_ego * 3.6 / ratio
+}
+
+/// Past a corner's apex the curve limits (vision curve, route curve, ATC turn)
+/// no longer ask for less than the current speed: they still cap the
+/// acceleration as they rise, but the car stops slowing. They read the curve
+/// still ahead, so the car kept braking after the apex and was slowest at the
+/// exit, two seconds after the wheel began to unwind (00000cf5 segment 190:
+/// 37 km/h at the turn point, 22 km/h at the exit, 11 s of braking).
+fn release_curve_limits(candidates: &mut [(f64, &str)], ego_kph: f64) {
+    for (value, name) in candidates.iter_mut() {
+        if matches!(*name, "vturn" | "route" | "atc" | "atc2") && ego_kph.is_finite() {
+            *value = value.max(ego_kph);
+        }
+    }
+}
+
+impl CarrotServ {
+    /// Unwinding from a corner's peak: the wheel came back below CORNER_UNWIND
+    /// of a peak of at least CORNER_PEAK_MIN_DEG. Winding again past that share
+    /// (a tightening corner) or straightening resets it.
+    pub(super) fn corner_exit(&mut self, angle_deg: f64) -> bool {
+        let angle = angle_deg.abs();
+        if !angle.is_finite() || angle < CORNER_STRAIGHT_DEG {
+            self.corner_peak = 0.;
+            return false;
+        }
+        self.corner_peak = self.corner_peak.max(angle);
+        self.corner_peak >= CORNER_PEAK_MIN_DEG && angle < self.corner_peak * CORNER_UNWIND
+    }
+}
+
+#[cfg(test)]
+mod corner_exit_tests {
+    use super::release_curve_limits;
+    use crate::serv::{settings::Settings, CarrotServ};
+
+    fn serv() -> CarrotServ {
+        let settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":0.,"bump_time":0.,"bump_end_distance":0.,"control_end":0.,"rear_hold_distance":0.,"control_mode":0,"vehicle_can_control":0,"school_control":false,"camera_control_mode":0,"safety_factor":0.,"deceleration":0.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
+        CarrotServ::new(settings)
+    }
+
+    #[test]
+    fn the_exit_begins_once_the_wheel_unwinds_from_the_apex() {
+        let mut s = serv();
+        // segment 190: -23, -68, -113, -137, -138 (apex), -95, -16
+        let exits: Vec<bool> = [-23., -68., -113., -137., -138., -95., -16., -3.]
+            .iter()
+            .map(|a| s.corner_exit(*a))
+            .collect();
+        assert_eq!(
+            exits,
+            [false, false, false, false, false, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_tightening_corner_or_a_small_bend_is_not_an_exit() {
+        let mut s = serv();
+        assert!(
+            !s.corner_exit(40.) && !s.corner_exit(35.),
+            "never past 45 deg"
+        );
+        let mut t = serv();
+        for a in [60., 100., 75.] {
+            t.corner_exit(a);
+        }
+        assert!(t.corner_exit(75.), "unwinding: 75 < 80");
+        assert!(!t.corner_exit(110.), "tightening again");
+    }
+
+    #[test]
+    fn only_curve_limits_are_raised_to_the_current_speed() {
+        let mut c = vec![
+            (23., "vturn"),
+            (25., "route"),
+            (20., "atc"),
+            (30., "cam"),
+            (50., "road"),
+        ];
+        release_curve_limits(&mut c, 27.);
+        assert_eq!(
+            c,
+            [
+                (27., "vturn"),
+                (27., "route"),
+                (27., "atc"),
+                (30., "cam"),
+                (50., "road")
+            ]
+        );
     }
 }

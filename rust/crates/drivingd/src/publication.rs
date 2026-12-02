@@ -34,6 +34,8 @@ impl Publication {
 pub struct Sources<'a> {
     pub car: car_state::Reader<'a>,
     pub navigation: carrot_man::Reader<'a>,
+    /// TMAP lane guidance, when a navigation app sends it.
+    pub lane: Option<crate::bus::NavLane>,
     pub radar: radar_state::Reader<'a>,
     pub lateral_active: bool,
     pub live_lateral_delay: f64,
@@ -104,6 +106,7 @@ impl Publication {
             sources.car,
             data?,
             sources.navigation,
+            sources.lane.as_ref(),
             sources.radar,
             sources.lateral_active,
             indicator,

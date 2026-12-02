@@ -6,6 +6,8 @@ pub struct CarState {
     pub steer_rate: f64,
     pub steer_torque: f64,
     pub steering_pressed: bool,
+    /// Either indicator lamp.
+    pub blinker: bool,
     pub can_valid: bool,
     pub can_timeout: bool,
     pub drive: bool,
@@ -52,6 +54,8 @@ pub struct Model {
     pub jetlink_latched: bool,
     pub jetlink: bool,
     pub lane_change: bool,
+    /// laneChangeStarting (JetlinkLaneChangeBoost).
+    pub lane_change_starting: bool,
     pub lane_left: bool,
     pub lane_right: bool,
     /// meta.assistantLaneSignalId / Route (carrot voice_indicator).
@@ -68,6 +72,9 @@ pub struct Model {
     pub right_y: Vec<f64>,
     pub left_prob: f64,
     pub right_prob: f64,
+    /// laneLines[3], for PocketLaneHold.
+    pub outer_y: Vec<f64>,
+    pub outer_prob: f64,
     pub path_x: Vec<f64>,
     pub path_y: Vec<f64>,
 }

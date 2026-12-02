@@ -128,6 +128,39 @@ This setting changes only the wait **before the lane change starts**. It does no
 
 Vehicle BSD is an assistive signal. It cannot cover every fast-closing vehicle, motorcycle, object outside its sensing area, adverse condition, or sensor fault. Never interpret the absence of a BSD warning as proof that no vehicle is behind you.
 
+### `AtcLaneChangeNoBsd` — ATC lane change without BSD
+
+When the target side's BSD lights after a lane change started but before the car's centre crossed the line, the change waits again unless the driver is pushing toward it. An ATC lane change that ends unfinished (driver cancel, a car alongside) waits again after 3 s while the same guidance lasts; after two driver cancels that guidance is left to the driver.
+
+The entry condition when automatic turn control (ATC) moves into an **existing** neighboring lane before a turn.
+
+| Value | Behavior |
+|---:|---|
+| `0` (default) | Starts by itself only after that side's vehicle BSD signal has lit **at least once this drive**. Before then it needs steering torque in the same direction |
+| `1` | Starts by itself without having seen the BSD signal. For cars without BSD, on the premise that the driver checks the side and rear |
+
+On a car without BSD, or whose BSD signal does not arrive, the side and rear are judged only by radar side detection and the model's lane geometry (some cars have no radar side detection either). To use automatic ATC lane changes on a car without BSD, set `1` and check the side and rear yourself. A pocket lane opening beside the last lane, and the car's camera reporting a crossable line, start by themselves with either value as before.
+
+To the **left**, into an existing lane, it starts by itself only when TMAP's lane guidance for that turn puts the car in lane 2 or beyond; in lane 1 or without guidance either value needs steering torque in that direction. When TMAP's lane guidance marks the current lane as one that keeps to the route, ATC does not change lanes: on an overpass reached from lanes 1 and 2, the car stays in lane 2. On an undivided road the lane beyond the left line may be the oncoming one, and without the line's colour the model's road edge includes it (the Seoul round-trip log has a left change starting from the lane beside the double yellow line). carrot left it to the driver for the same reason. A pocket opening on the left still starts by itself, and none starts within 30 m of the turn point (inside the junction).
+
+In the turn phase, when the car is already in the lane at the edge (no lane on that side, less than 1.2 m to the edge, no BSD there), the turn starts within 20 m of the turn point below 40 km/h instead of waiting for a lane change.
+
+### `AtcLaneCount` — ATC lane count
+
+When TMAP's lane guidance for that turn point (within 80 m) arrives, it is used before the node-link. TMAP tells the car's lane and the route lanes, so the lane changes start at **the changes to the nearest route lane × 5 s of travel at the road limit + the turn-desire distance** (never shorter than the original, at most 600 m). Already in a route lane, ATC does not change lanes. The number of changes is logged at the end of `carrotMan.atcLanes` as `,t<changes>`.
+
+The original ATC starts its lane changes for a turn 160-350 m ahead by road limit, whatever the road's width: at the edge of a five-lane road it must change lanes four times in that distance before a left turn. This setting starts earlier from the direction's lane count in the Korean standard node-link.
+
+| Value | Behavior |
+|---:|---|
+| `0` | The original distance |
+| `1` (default) | On a road of three or more lanes, each lane beyond two adds 5 s of travel at the road limit (up to 600 m): four lanes at 50 km/h, 200 m → 339 m |
+
+The node-link file (about 32 MB for the country) is not in the repository: after an update carrot-man downloads it once from the GitHub release `nodelink-20261128` when `/data/navigation/nodelink/nodelink_kr.nlk` is missing or its hash differs. Until then, or if the download fails, `1` behaves as the original; a failed download is retried after an hour. The file is built with `tools/navigation/nodelink_nlk.py` from `MOCT_LINK.shp` of the ITS National Transport Information Center. Once a second the lane counts are looked up on the link matching the heading where the car is and 30 m before the turn, and logged in `carrotMan.atcLanes` as `here,before the turn`.
+
+### `AtcTurnPointShift` — ATC turn point shift
+
+TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With the default `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. `0` uses TMAP's point, as the original did.
 ### `ShareData` — ONNX lane and BSD detection
 
 Enable **Carrot Web → Settings → Driving → Steering → ONNX Lane & BSD → ONNX Lane and BSD Detection**. This setting runs the lane-type ONNX. Camera BSD has a separate `OnnxBsdEnabled` switch in the detail screen and defaults to off; an existing saved `ShareData` value is preserved. The service starts after onroad initialization and model/CAN/Panda readiness have settled for 0.5 seconds. Engaging cruise is not required. It stops offroad and waits again at the next onroad start.
@@ -175,6 +208,7 @@ Hyundai CAN-FD cars also read the lever itself (`0x3C1`), separate from the lamp
 - A press after the car centre has crossed the line during a lane change (from the model lane lines) asks for the next change; a press before the crossing is ignored, so it never crosses two lanes at once. Without a detected crossing only a press in the finishing phase counts. The queued request keeps the turn signal on until the next change starts, which needs no steering torque but still passes the existing lane-line and BSD checks; if it stays blocked it is dropped after 5 flashes (about 4 s).
 - `BlinkerLatchedTurn` (km/h, `0` = off): at or below the set speed a one-touch press, then latching the lever after the lamp has lit, gone dark and lit again (about 0.8 s), is a left/right turn; a plain latch or a one-touch press is a lane change (a latch can hold the signal for the next lane); no lane change starts while the lever is still in the one-touch position (a latch passes through it for about 0.1 s). Above the set speed a latched lever is a lane change only. While the turn model is active, however it was started (lever or automatic turn), the cluster background flashes red, the same display as a held paddle.
 - `LaneChangeLeverWait` (default off): when a one-touch lane change is not approved at once (BSD, side vehicle, lane lines: the existing checks), the turn signal is held and the request waits for 5 flashes (about 4 s) from the press. If it clears in time the change starts; otherwise the request is dropped and the remaining flashes do not start it. A latched lever keeps waiting as before.
+- On a car with no stock SPAS, where the comma keeps the lamp lit over SPAS, a lane change the driver asked for with the lever stays asked for about 4 s after the lever is released (30 km/h and above). It is only ever a lane change, never a turn, and ends when the change starts.
 
 ### Bluetooth remote lane change
 

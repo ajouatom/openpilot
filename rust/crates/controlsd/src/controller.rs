@@ -51,6 +51,10 @@ pub struct Controls {
     pub lat_err_frames: u32,
     /// LanelessCentering's state (see `centering.rs`).
     pub centering: Centering,
+    /// JetlinkLaneChangeBoost's state (see `lane_change_boost.rs`).
+    pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
+    /// PocketLaneHold's state (see `pocket_hold.rs`).
+    pub pocket_hold: crate::pocket_hold::PocketHold,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
@@ -108,6 +112,8 @@ impl Controls {
             lane_lines: false,
             lat_err_frames: 0,
             centering: Centering::default(),
+            lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
+            pocket_hold: crate::pocket_hold::PocketHold::default(),
             turn_speed,
             calibration: [0.; 3],
             pose: None,
@@ -237,10 +243,52 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
-            smooth(model.desired_curvature + correction, self.desired, 0.1)
+            let boost = self
+                .lane_change_boost
+                .update(&crate::lane_change_boost::Sample {
+                    gain: f64::from(params.integer("JetlinkLaneChangeBoost")?) * 0.01,
+                    speed: cs.speed,
+                    jetlink: model.jetlink,
+                    starting: model.lane_change_starting && !cs.steering_pressed,
+                    model_curvature: model.desired_curvature,
+                    lane_x: &model.lane_x,
+                    left_y: &model.left_y,
+                    right_y: &model.right_y,
+                    left_prob: model.left_prob,
+                    right_prob: model.right_prob,
+                });
+            let pocket = self.pocket_hold.update(&crate::pocket_hold::Sample {
+                strength: f64::from(params.integer("PocketLaneHold")?) * 0.01,
+                allowed: !model.lane_change
+                    && !turn_or_lane
+                    && atc_idle
+                    // the pocket is where navigation wants the car
+                    && !atc.contains("left")
+                    && !atc.starts_with("uturn")
+                    && !cs.blinker
+                    && !cs.steering_pressed,
+                speed: cs.speed,
+                model_curvature: model.desired_curvature,
+                lane_x: &model.lane_x,
+                left_y: &model.left_y,
+                right_y: &model.right_y,
+                outer_y: &model.outer_y,
+                left_prob: model.left_prob,
+                right_prob: model.right_prob,
+                outer_prob: model.outer_prob,
+                path_x: &model.path_x,
+                path_y: &model.path_y,
+            });
+            smooth(
+                model.desired_curvature + correction + boost + pocket,
+                self.desired,
+                0.1,
+            )
         };
         if !lateral || self.lane_lines || self.config.meb() {
             self.centering = Centering::default();
+            self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
+            self.pocket_hold = crate::pocket_hold::PocketHold::default();
         }
         let (desired, curvature_limited) =
             drive::clip_curvature(cs.speed, self.desired, new, live.roll)?;

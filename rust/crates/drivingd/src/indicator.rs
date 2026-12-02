@@ -75,10 +75,16 @@ pub fn startup_journal() -> Option<(f64, i64, Option<i64>)> {
     ))
 }
 
-fn periodic_journal() -> Option<(f64, i64)> {
+/// `boundary-indicator.json` as `(time, mask)`, and whether the lamp was lit
+/// without moving the lever (the card's SPAS on a car with no stock SPAS).
+fn periodic_journal() -> (Option<(f64, i64)>, bool) {
     let journal = read("boundary-indicator.json");
-    let mask = journal.get("mask").or_else(|| journal.get("direction"))?;
-    Some((journal.get("time")?.as_f64()?, mask.as_i64()?))
+    let solo = journal.get("source").and_then(Value::as_str) == Some("spas_solo");
+    let record = || {
+        let mask = journal.get("mask").or_else(|| journal.get("direction"))?;
+        Some((journal.get("time")?.as_f64()?, mask.as_i64()?))
+    };
+    (record(), solo)
 }
 
 fn flag(params: &Params, key: &str) -> Result<bool, Error> {
@@ -216,6 +222,11 @@ pub fn inputs(
     // The helper increments its frame before reading these.
     let frame = helper.frame.wrapping_add(1);
     let periodic = helper.indicator_supported && (frame == 1 || frame.is_multiple_of(20));
+    let (journal, journal_solo) = if helper.indicator_supported {
+        periodic_journal()
+    } else {
+        (None, false)
+    };
     Ok(Indicator {
         now,
         valid,
@@ -226,7 +237,10 @@ pub fn inputs(
             .active
             .is_some()
             .then(|| read("physical-hold.json")),
-        journal: if periodic { periodic_journal() } else { None },
+        // Every frame: the comma's own lamp (SPAS solo) lights ~40 ms after
+        // the card records it, well inside one 20-frame config period.
+        journal,
+        journal_solo,
         config: if periodic {
             // A Kick car is never passive, so `external` equals "any".
             Some(config(

@@ -14,6 +14,11 @@ pub enum Outcome {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct ControlState {
     pub join_allowed: bool,
+    /// JetlinkJoinDriving: driving straight with the peer's shadow frames
+    /// answered in time (see Runtime), the peer joins with the history it
+    /// already stepped instead of a reset.
+    #[serde(default)]
+    pub warm_join: bool,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -48,9 +53,11 @@ impl Transition {
         if self.active && (lost || !ready) {
             self.active = false;
         }
-        if !self.active && !lost && ready && controls.join_allowed {
+        if !self.active && !lost && ready && (controls.join_allowed || controls.warm_join) {
             self.active = true;
-            reset = true;
+            // The usual gate (stopped, or the driver steering) restarts the
+            // history as carrot does; a warm join keeps the shadowed one.
+            reset = controls.join_allowed;
         }
         Decision {
             source: if self.active {
@@ -79,7 +86,10 @@ mod tests {
     #[test]
     fn joins_at_the_gate_and_rejoins_after_loss() {
         let mut t = Transition::default();
-        let gate = |join_allowed| ControlState { join_allowed };
+        let gate = |join_allowed| ControlState {
+            join_allowed,
+            warm_join: false,
+        };
         assert_eq!(
             t.update(true, gate(false), Outcome::None).source,
             Source::Native
@@ -100,6 +110,30 @@ mod tests {
         assert_eq!(
             t.update(true, gate(true), Outcome::None).source,
             Source::Jetlink
+        );
+    }
+
+    #[test]
+    fn a_warm_join_keeps_the_shadowed_history() {
+        let mut t = Transition::default();
+        let warm = ControlState {
+            join_allowed: false,
+            warm_join: true,
+        };
+        let joined = t.update(true, warm, Outcome::None);
+        assert_eq!(joined.source, Source::Jetlink);
+        assert!(!joined.reset_required);
+        let mut t = Transition::default();
+        let both = ControlState {
+            join_allowed: true,
+            warm_join: true,
+        };
+        assert!(t.update(true, both, Outcome::None).reset_required);
+        let mut t = Transition::default();
+        assert_eq!(
+            t.update(false, warm, Outcome::None).source,
+            Source::Native,
+            "not ready"
         );
     }
 }

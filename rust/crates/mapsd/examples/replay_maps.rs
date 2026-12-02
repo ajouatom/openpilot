@@ -3,10 +3,12 @@
 //! and Mapbox tiles (fetched once, then kept in TILE_DIR):
 //! cargo run --release --features native --example replay_maps -- POSITIONS.json OUT.bin TILE_DIR
 //! Token from MAPBOX_TOKEN. OUT.bin: per frame u32 frame id, u8 valid, 65536 bytes.
+//! MAP_CAR_HEADING=1 heads the map like the device's MapCarHeading (route::car_pose:
+//! the route-projected position with the car's bearing); frames then need "speed".
 use openpilot_mapsd::{
     remote::Mapbox,
     renderer::{MapRenderer, Position},
-    route::RouteTracker,
+    route::{car_pose, RouteTracker},
     tiles::HybridTiles,
 };
 use std::io::Write;
@@ -22,6 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Mapbox::new(std::env::var("MAPBOX_TOKEN")?)),
         clock,
     )?;
+    let car_heading = std::env::var("MAP_CAR_HEADING").is_ok_and(|v| v == "1");
     let mut renderer = MapRenderer::default();
     let mut out = std::fs::File::create(&args[2])?;
     let (mut tracker, mut current) = (None::<RouteTracker>, usize::MAX);
@@ -42,6 +45,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some((plon, plat, bearing)) = tracker
             .as_mut()
             .and_then(|t| t.update_pose(lon, lat, adv, 50.))
+            .map(|pose| {
+                if car_heading {
+                    car_pose(
+                        pose,
+                        lon,
+                        lat,
+                        f["bearing"].as_f64().unwrap_or(f64::NAN),
+                        f["speed"].as_f64().unwrap_or(f64::NAN),
+                        adv,
+                    )
+                } else {
+                    pose
+                }
+            })
         {
             let result = renderer.render(
                 &mut tiles,

@@ -22,6 +22,7 @@ pub struct CarState {
     pub brake_pressed: bool,
     pub steering_pressed: bool,
     pub steering_torque: f64,
+    pub steering_angle_deg: f64,
     pub can_valid: bool,
     pub can_timeout: bool,
 }
@@ -107,6 +108,12 @@ pub struct NavigationState {
     pub turn_info: i64,
     pub next_turn_info: i64,
     pub x_turn_distance: f64,
+    /// Node-link lanes (here, 30 m before the turn; 0 = unknown), AtcLaneCount.
+    pub atc_lanes: Option<(u8, u8)>,
+    /// TMAP lane guidance while fresh (see LaneGuide).
+    pub lane_guide: Option<LaneGuide>,
+    /// Lane changes the current turn needs by TMAP, when known (logged).
+    pub atc_lane_changes: Option<u8>,
     pub x_next_turn_distance: f64,
     pub main_text: String,
     pub next_main_text: String,
@@ -152,6 +159,9 @@ impl Default for NavigationState {
             turn_info: -1,
             next_turn_info: -1,
             x_turn_distance: 0.,
+            atc_lanes: None,
+            lane_guide: None,
+            atc_lane_changes: None,
             x_next_turn_distance: 0.,
             main_text: String::new(),
             next_main_text: String::new(),
@@ -285,4 +295,55 @@ pub struct InstructionInput {
     pub primary_text: String,
     pub kind: String,
     pub modifier: String,
+}
+
+/// TMAP lane guidance (carrotNavi.laneCurrent) for ATC.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct LaneGuide {
+    pub count: i64,
+    pub current: i64,
+    /// Lanes (1-based) that keep to the route.
+    pub on_route: Vec<i64>,
+    /// Metres to the guided point.
+    pub distance: f64,
+}
+
+impl LaneGuide {
+    /// Usable guidance from a lane record: visible, the car's lane known, a
+    /// route lane marked.
+    pub fn from_tmap(
+        visible: bool,
+        count: i64,
+        current: i64,
+        distance_m: i64,
+        available: &[i64],
+    ) -> Option<Self> {
+        let on_route: Vec<i64> = (1..)
+            .zip(available)
+            .filter(|(_, flag)| **flag != 0)
+            .map(|(lane, _)| lane)
+            .collect();
+        (visible && count >= 2 && (1..=count).contains(&current) && !on_route.is_empty()).then_some(
+            Self {
+                count,
+                current,
+                on_route,
+                distance: distance_m as f64,
+            },
+        )
+    }
+
+    /// Lane changes from the car's lane to the nearest route lane when the
+    /// guided point is the turn `distance` m ahead (within 80 m).
+    pub fn changes_for(&self, distance: f64) -> Option<u8> {
+        if !distance.is_finite() || (self.distance - distance).abs() > 80. {
+            return None;
+        }
+        let k = self
+            .on_route
+            .iter()
+            .map(|lane| (lane - self.current).abs())
+            .min()?;
+        u8::try_from(k).ok()
+    }
 }

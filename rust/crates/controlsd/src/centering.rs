@@ -245,7 +245,7 @@ fn car_offset(sample: &Sample<'_>) -> Option<f64> {
 }
 
 /// Linear interpolation of y at x along increasing xs; None outside the data.
-fn at(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
+pub(crate) fn at(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
     if xs.len() < 2 || xs.len() != ys.len() || !x.is_finite() {
         return None;
     }

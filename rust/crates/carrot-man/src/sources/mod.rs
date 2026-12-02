@@ -1,3 +1,4 @@
+pub mod hold;
 mod owner;
 mod projection;
 pub mod safety;
@@ -21,6 +22,9 @@ pub struct SourceStore {
     pending_owner_expiry: Option<(Source, String)>,
     projection_key: Option<(Source, String, u64, [bool; 13])>,
     projection_revision: u64,
+    /// Keeps the turn guidance and route while the car stands still (see
+    /// `hold.rs`).
+    pub guidance_hold: hold::GuidanceHold,
 }
 
 impl SourceStore {
@@ -121,6 +125,11 @@ impl SourceStore {
         if candidate.lifecycle.terminal() {
             self.terminal_sessions.insert(key);
         }
+        self.guidance_hold.keep_near_turn(
+            now,
+            self.snapshots.get(&candidate.source),
+            &mut candidate,
+        );
         self.snapshots.insert(candidate.source, candidate);
         true
     }
