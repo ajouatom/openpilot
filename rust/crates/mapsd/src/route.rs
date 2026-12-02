@@ -145,7 +145,8 @@ pub fn car_pose(
     speed: f64,
     advance: f64,
 ) -> (f64, f64, f64) {
-    if !(speed >= CAR_HEADING_MIN_SPEED)
+    if speed.is_nan()
+        || speed < CAR_HEADING_MIN_SPEED
         || ![longitude, latitude, bearing, advance]
             .iter()
             .all(|v| v.is_finite())
