@@ -3155,6 +3155,22 @@
     },
     {
       "group": "조향일반",
+      "name": "AtcTurnPointShift",
+      "title": "ATC 회전 지점 보정(1)",
+      "descr": "TMAP 회전 지점 대신 차가 실제로 도는 곳을 기준으로 ATC 회전 단계·회전 감속·회전 끝을 맞춥니다\n0: 끄기(TMAP 지점 그대로)\n1(기본): 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 봄 (주행 기록 30회전: 좌회전은 TMAP 지점 약 11m 전, 우회전은 약 6m 뒤에서 꺾기 시작)",
+      "egroup": "LAT",
+      "etitle": "ATC turn point shift(1)",
+      "edescr": "Places ATC's turn phase, turn speed and turn end where the car turns rather than at TMAP's turn point\n0: off (TMAP's point)\n1 (default): a left turn's point 10 m earlier, a right turn's 7 m later (30 logged turns: left turns began about 11 m before TMAP's point, right turns about 6 m after)",
+      "cgroup": "转向",
+      "ctitle": "ATC 转弯点修正(1)",
+      "cdescr": "以车辆实际转弯位置而非 TMAP 转弯点来安排 ATC 转弯阶段、转弯速度和转弯结束\n0: 关闭\n1(默认): 左转提前 10m, 右转推后 7m",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "ShareData",
       "title": "ONNX 차선·BSD 인식",
       "descr": "켜면 comma 장치에서 차선 종류를 인식합니다. 시각 BSD는 별도 OnnxBsdEnabled 설정을 켠 경우에만 실행되며 기본값은 꺼짐입니다. BSD는 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사합니다. 끄면 비전 서비스가 중지되며 차량 자체 BSD는 유지됩니다. 켜져 있어도 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다.",

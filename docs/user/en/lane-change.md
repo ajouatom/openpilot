@@ -158,6 +158,9 @@ The original ATC starts its lane changes for a turn 160-350 m ahead by road limi
 
 The node-link file (about 32 MB for the country) is not in the repository: after an update carrot-man downloads it once from the GitHub release `nodelink-20261128` when `/data/navigation/nodelink/nodelink_kr.nlk` is missing or its hash differs. Until then, or if the download fails, `1` behaves as the original; a failed download is retried after an hour. The file is built with `tools/navigation/nodelink_nlk.py` from `MOCT_LINK.shp` of the ITS National Transport Information Center. Once a second the lane counts are looked up on the link matching the heading where the car is and 30 m before the turn, and logged in `carrotMan.atcLanes` as `here,before the turn`.
 
+### `AtcTurnPointShift` — ATC turn point shift
+
+TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With the default `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. `0` uses TMAP's point, as the original did.
 ### `ShareData` — ONNX lane and BSD detection
 
 Enable **Carrot Web → Settings → Driving → Steering → ONNX Lane & BSD → ONNX Lane and BSD Detection**. This setting runs the lane-type ONNX. Camera BSD has a separate `OnnxBsdEnabled` switch in the detail screen and defaults to off; an existing saved `ShareData` value is preserved. The service starts after onroad initialization and model/CAN/Panda readiness have settled for 0.5 seconds. Engaging cruise is not required. It stops offroad and waits again at the next onroad start.

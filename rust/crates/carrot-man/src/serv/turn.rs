@@ -65,6 +65,23 @@ pub fn guided_start(fork_start: f64, changes: u8, road_limit: f64, turn_start: f
         .clamp(fork_start, LANE_START_MAX.max(fork_start))
 }
 
+/// Over 30 turns on 10 drives (2026-11/12) the car's heading change began
+/// about 11 m before TMAP's turn point on a left turn and about 6 m after it on
+/// a right turn (half the turn done +2 m and -8 m). The turn phase, the turn
+/// speed and its end are placed by this point, so a right turn's came early and
+/// a left turn's late.
+pub const LEFT_TURN_EARLY_M: f64 = 10.;
+pub const RIGHT_TURN_LATE_M: f64 = 7.;
+
+/// TMAP's distance to the turn, moved to where the car turns (AtcTurnPointShift).
+pub fn shifted_turn_distance(turn_info: i64, distance: f64) -> f64 {
+    match turn_info {
+        1 => distance - LEFT_TURN_EARLY_M,
+        2 => distance + RIGHT_TURN_LATE_M,
+        _ => distance,
+    }
+}
+
 pub fn lane_start(fork_start: f64, lanes: Option<u8>, road_limit: f64) -> f64 {
     match lanes {
         Some(n) if n >= 3 => (fork_start
@@ -116,6 +133,13 @@ impl CarrotServ {
         if check {
             self.nav.atc_lane_changes = changes;
         }
+        // Turn phase and turn speed from where the car turns rather than
+        // TMAP's turn point (TMAP's lane guidance above keeps its own distance).
+        let distance = if self.settings.atc_turn_point_shift {
+            shifted_turn_distance(turn_info, distance)
+        } else {
+            distance
+        };
         // TMAP's lane guidance knows the car's lane; the node-link only the
         // lane count, so it assumes the far side.
         let turn_lane_start = match changes {
@@ -308,6 +332,25 @@ mod uturn_arrive_tests {
             assert!(result.kind.starts_with("none"), "{}", result.kind);
             assert_eq!(result.desired, 250.);
         }
+    }
+
+    #[test]
+    fn the_turn_phase_follows_where_the_car_turns() {
+        let mut s = serv();
+        s.settings.atc_turn_point_shift = true;
+        // turn desire from 43 m (a narrow next road): a left turn 50 m from
+        // TMAP's point is 40 m from where the car turns
+        assert_eq!(s.auto_turn((1, 50.), None, false).kind, "turn left");
+        // a right turn 40 m from TMAP's point is 47 m from where the car turns
+        assert_eq!(s.auto_turn((2, 40.), None, false).kind, "atc right");
+        s.settings.atc_turn_point_shift = false;
+        assert_eq!(s.auto_turn((1, 50.), None, false).kind, "atc left");
+        assert_eq!(s.auto_turn((2, 40.), None, false).kind, "turn right");
+        assert_eq!(
+            crate::serv::turn::shifted_turn_distance(3, 100.),
+            100.,
+            "forks keep TMAP's point"
+        );
     }
 }
 

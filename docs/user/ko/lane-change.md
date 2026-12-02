@@ -158,6 +158,9 @@ TMAP 차로 안내가 그 회전 지점(80m 이내)에 대해 들어오면 노�
 
 표준노드링크 파일(전국 약 32MB)은 저장소에 넣지 않고, 업데이트 뒤 carrot-man이 `/data/navigation/nodelink/nodelink_kr.nlk`가 없거나 해시가 다르면 GitHub Release(`nodelink-20261128`)에서 한 번 받아 둡니다. 받기 전이나 받지 못하면 `1`이어도 원본과 같고, 실패하면 1시간 뒤 다시 시도합니다. 파일은 ITS 국가교통정보센터의 `MOCT_LINK.shp`로 `tools/navigation/nodelink_nlk.py`를 실행해 만듭니다. 차로 수는 1초마다 지금 위치와 회전 30m 앞 지점에서 진행 방향이 맞는 링크로 찾고, `carrotMan.atcLanes`에 `지금,회전 앞` 형태로 기록합니다.
 
+### `AtcTurnPointShift` — ATC 회전 지점 보정
+
+TMAP의 회전 지점은 교차로의 한 점이라 차가 실제로 도는 곳과 다릅니다. 주행 기록 30회전에서 좌회전은 TMAP 지점보다 약 11m 앞에서, 우회전은 약 6m 뒤에서 꺾기 시작했습니다. 그래서 우회전은 회전 단계(깜빡이·회전 desire)와 회전 감속이 일찍, 좌회전은 늦게 맞춰졌습니다. 기본값 `1`이면 ATC가 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 보고 회전 단계 시작, 회전 속도까지의 감속, 회전 끝을 정합니다. TMAP 차로 안내와 화면 거리 표시는 TMAP 거리를 그대로 씁니다. `0`은 원본처럼 TMAP 지점을 씁니다.
 ### `ShareData` — ONNX 차선·BSD 인식
 
 Carrot Web의 **설정 → 주행 제어 → 차량 조향 → ONNX 차선·BSD → ONNX 차선·BSD 인식**에서 켭니다. 이 설정이 켜지면 차선 종류 ONNX가 실행됩니다. 시각 BSD는 상세 화면의 별도 `OnnxBsdEnabled` 스위치로 관리하며 기본값은 꺼짐입니다. 기존 `ShareData` 저장값은 유지됩니다. 서비스는 onroad 초기화 후 모델·CAN·Panda가 준비된 상태로 0.5초 유지되면 시작하며, 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다.
