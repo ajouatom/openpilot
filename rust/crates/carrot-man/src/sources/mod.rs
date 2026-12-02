@@ -125,6 +125,11 @@ impl SourceStore {
         if candidate.lifecycle.terminal() {
             self.terminal_sessions.insert(key);
         }
+        self.guidance_hold.keep_near_turn(
+            now,
+            self.snapshots.get(&candidate.source),
+            &mut candidate,
+        );
         self.snapshots.insert(candidate.source, candidate);
         true
     }
