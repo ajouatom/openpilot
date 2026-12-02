@@ -45,6 +45,10 @@ VEHICLE_NAVI_CAMERA_MATCH_MARGIN = 40.0
 # exact 0x093 camera profile, so the cap clamped to the camera 100-160 m before the real camera.
 VEHICLE_NAVI_EV4_CAMERA_WARNING_LEAD_S = 7.6
 VEHICLE_NAVI_MAX_EVENTS = 32
+EV4_DEFERRED_BUMP_APPROACH_M = 100.0
+EV4_DEFERRED_BUMP_TURN_MARGIN_M = 20.0
+EV4_DEFERRED_BUMP_TIMEOUT_NS = 240_000_000_000
+EV4_DEFERRED_BUMP_ROUTE_TIMEOUT_NS = 90_000_000_000
 VEHICLE_NAVI_CAMERA_KINDS = (0, 1, 2)
 VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES = (1, 2, 3)  # Freeway, IC, JC
 VEHICLE_NAVI_CONTROLLED_ACCESS_ROAD_CLASSES = (1, 2)  # Freeway, arterial/city freeway
@@ -173,7 +177,7 @@ VEHICLE_NAVI_RAMP_TBT_ONLY_MAX_DISTANCE = 300.0
 # Section-average enforcement needs the end camera. When the route's next maneuver leaves the road (turn, fork/exit,
 # U-turn or arrival) at least this far before a known EV4 section end, the section cap is not applied at all; the
 # start/end cameras keep their spot-speed control through the existing section-ignored path.
-VEHICLE_NAVI_SECTION_ROUTE_EXIT_TURN_INFOS = (1, 2, 3, 4, 7, 8)
+VEHICLE_NAVI_ROUTE_EXIT_TURN_INFOS = (1, 2, 3, 4, 7, 8)
 VEHICLE_NAVI_SECTION_ROUTE_EXIT_MARGIN_M = 200.0
 VEHICLE_NAVI_RAMP_TBT_ONLY_START_BEFORE_M = 100.0  # first ramp curve may start this far before the TBT point ...
 VEHICLE_NAVI_RAMP_TBT_ONLY_START_AFTER_M = 250.0   # ... or this far after it
@@ -483,6 +487,7 @@ class CarState(CarStateBase):
     self.vehicleNaviSchoolZoneControl = self.op_params.get_bool("VehicleNaviSchoolZoneControl")
     self.vehicleSpeedCameraParamsCounter = 0
     self.vehicleNaviEvents = []
+    self.ev4DeferredBumps = []
     self._read_vehicle_navi_curve_params()
     # joongyu01/speedcam: stock-navigation camera-kind policy (mobile zones, +-button skip, section average)
     self.speedcam_policy = SpeedcamPolicy()
@@ -1063,6 +1068,7 @@ class CarState(CarStateBase):
     vehicle_navi_can_control = self._vehicle_navi_can_control_mode(self.op_params.get_int("VehicleNaviCanControl"))
     if vehicle_navi_can_control != self.vehicleNaviCanControl:
       self.vehicleNaviCanControl = vehicle_navi_can_control
+      self.ev4DeferredBumps = []
       if not vehicle_navi_can_control:
         self._clear_vehicle_navi_events()
         self._clear_vehicle_navi_speed_zone()
@@ -1295,6 +1301,7 @@ class CarState(CarStateBase):
 
   def _clear_vehicle_navi_events(self, *, keep_entered_section=False):
     self.vehicleNaviEvents = []
+    self.ev4DeferredBumps = []
     ev4_section = getattr(self, "ev4Section", None)
     if not (keep_entered_section and ev4_section is not None and ev4_section.get("entered")):
       self.ev4Section = None
@@ -1982,7 +1989,7 @@ class CarState(CarStateBase):
     if section is None or "end" not in section:
       return False
     turn_info = int(getattr(ret, "vehicleNaviTurnInfo", -1))
-    if turn_info not in VEHICLE_NAVI_SECTION_ROUTE_EXIT_TURN_INFOS:
+    if turn_info not in VEHICLE_NAVI_ROUTE_EXIT_TURN_INFOS:
       return False
     turn_point = self.totalDistance + max(0.0, float(getattr(ret, "vehicleNaviTurnDistance", 0.0)))
     return turn_point <= section["end"] - VEHICLE_NAVI_SECTION_ROUTE_EXIT_MARGIN_M
@@ -2684,6 +2691,10 @@ class CarState(CarStateBase):
         if (self._is_alt_legacy_navi_arch() and self.vehicleNaviSchoolZoneControl and
             not on_controlled_access_road and self._vehicle_navi_profile_allowed(event[0], profile)):
           self._add_vehicle_navi_event(*event, profile["offset"])
+      elif (event[0] == "bump" and self.canfd_ev4_navi and on_controlled_access_road and hda_fresh and
+            self.vehicleNaviCanControl and self.vehicleNaviRouteState == 1 and
+            profile["path_index"] not in (0, 63) and profile["path_index"] == self.vehicleNaviRoutePathIndex):
+        self._defer_ev4_speed_bump(profile["path_index"], profile["offset"], timestamp)
       elif self._vehicle_navi_profile_allowed(event[0], profile) and (not on_controlled_access_road or
                                                                       (event[0] != "bump" and not (event[0] == "camera" and event[1] == 30))):
         self._add_vehicle_navi_event(*event, profile["offset"])
@@ -2695,10 +2706,57 @@ class CarState(CarStateBase):
             self.ev4Section["end"] = target
             self.ev4Section["end_snapped"] = True
 
-  def _add_vehicle_navi_event(self, event_type, speed, kind, offset):
+  def _defer_ev4_speed_bump(self, path, offset, timestamp):
+    target = self.totalDistance + offset
+    self.ev4DeferredBumps = [bump for bump in self.ev4DeferredBumps
+                            if bump[0] != path or abs(bump[1] - target) >= 20]
+    self.ev4DeferredBumps.append((path, target, timestamp))
+    self.ev4DeferredBumps.sort(key=lambda bump: bump[1])
+    self.ev4DeferredBumps = self.ev4DeferredBumps[:VEHICLE_NAVI_MAX_EVENTS]
+
+  def _update_ev4_deferred_bumps(self, ret, now_ns, hda_fresh, on_controlled_access_road):
+    path = self.vehicleNaviRoutePathIndex
+    route_age = now_ns - self.vehicleNaviSegmentTimestamp
+    active_route = (self.vehicleNaviCanControl and self.vehicleNaviRouteState == 1 and path not in (None, 0, 63) and
+                    self.vehicleNaviSegmentTimestamp > 0 and 0 <= route_age <= EV4_DEFERRED_BUMP_ROUTE_TIMEOUT_NS)
+    if not active_route:
+      self.ev4DeferredBumps = []
+    surface = hda_fresh and not on_controlled_access_road and self.vehicleNaviRoadClass in (3, 4, 5, 6)
+    # Keep restored bumps bound to the route and current road class. The ordinary
+    # queue still handles target distance and driver cancellation.
+    # If a maneuver lies before the bump, wait until the car has committed to
+    # that maneuver. A reused path index alone cannot resolve a pending fork.
+    turn_info = getattr(ret, "vehicleNaviTurnInfo", -1)
+    turn_distance = getattr(ret, "vehicleNaviTurnDistance", 0.0)
+    approach_limit = EV4_DEFERRED_BUMP_APPROACH_M
+    if turn_info in VEHICLE_NAVI_ROUTE_EXIT_TURN_INFOS:
+      approach_limit = min(approach_limit, turn_distance - EV4_DEFERRED_BUMP_TURN_MARGIN_M)
+    self.vehicleNaviEvents = [event for event in self.vehicleNaviEvents
+                              if "deferred_path" not in event or
+                              (active_route and surface and event["deferred_path"] == path and
+                               event["target"] - self.totalDistance <= approach_limit)]
+    waiting = []
+    for bump in self.ev4DeferredBumps:
+      source_path, target, timestamp = bump
+      remaining = target - self.totalDistance
+      if source_path != path or remaining <= 0 or not 0 <= now_ns - timestamp <= EV4_DEFERRED_BUMP_TIMEOUT_NS:
+        continue
+      if surface and remaining <= approach_limit:
+        # A new direct report, including a cancelled event, takes precedence.
+        if any(event["type"] == "bump" and abs(event["target"] - target) < 20 for event in self.vehicleNaviEvents):
+          continue
+        if len(self.vehicleNaviEvents) < VEHICLE_NAVI_MAX_EVENTS:
+          self._add_vehicle_navi_event("bump", 0, 6, remaining, deferred_path=path)
+          continue
+      waiting.append(bump)
+    self.ev4DeferredBumps = waiting
+
+  def _add_vehicle_navi_event(self, event_type, speed, kind, offset, *, deferred_path=None):
     target = self.totalDistance + offset
     for event in self.vehicleNaviEvents:
       if event["type"] == event_type and event["speed"] == speed and event["kind"] == kind and abs(event["target"] - target) < 20:
+        if deferred_path is None:
+          event.pop("deferred_path", None)
         event["target"] = target
         if event_type == "bump":
           prev_min = event.get("min_offset", offset)
@@ -2710,6 +2768,8 @@ class CarState(CarStateBase):
     new_event = {"type": event_type, "speed": speed, "kind": kind, "target": target}
     if event_type == "bump":
       new_event["min_offset"] = offset
+      if deferred_path is not None:
+        new_event["deferred_path"] = deferred_path
     self.vehicleNaviEvents.append(new_event)
     self.vehicleNaviEvents.sort(key=lambda event: event["target"])
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
@@ -3065,6 +3125,9 @@ class CarState(CarStateBase):
                               if event["target"] >= self.totalDistance - VEHICLE_NAVI_PASSED_EVENT_DISTANCE and
                               (not on_controlled_access_road or
                                (event["type"] != "bump" and not (event["type"] == "camera" and event["speed"] == 30)))]
+
+    if self.canfd_ev4_navi:
+      self._update_ev4_deferred_bumps(ret, now_ns, hda_fresh, on_controlled_access_road)
 
     # Legacy 0x4BE offsets can point 30-40 m beyond the physical camera, so
     # legacy 0x4A3 status ends its matching event. PV5 notification pulses

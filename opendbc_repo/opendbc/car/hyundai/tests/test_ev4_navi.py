@@ -75,6 +75,56 @@ def test_ev4_bump_uses_existing_mode_and_route_admission(ev4, mode, route, expec
   assert ret.speedBumpDistance == (150 if expected else 0)
 
 
+@pytest.mark.parametrize('ending', ['surface', 'ramp', 'path_change', 'reset', 'stale_hda', 'turn_before_bump'])
+def test_ev4_retains_route_bump_preview_until_a_confirmed_surface_approach(ev4, ending):
+  state, parsers, packer = ev4
+  parser = parsers[Bus.pt]
+  bus = parser.bus
+  state.controls_ready_count = 122
+
+  def segment(path=8, road=1, route=1, offset=0):
+    raw = offset | (path << 13) | (route << 22) | (road << 24)
+    return packer.make_can_msg(carstate.CANFD_NAVI_SEGMENT_MSG, bus,
+                                {f'BYTE_{i+1}': (raw >> (8*i)) & 255 for i in range(8)})
+
+  receive(state, parsers, 1., [
+    _hda_lc_frame(packer, bus, 100),
+    segment(),
+    packer.make_can_msg(carstate.CANFD_NAVI_PROFILE_MSG, bus,
+                        {'PROLONG_VALUE': 6, 'PROLONG_OFFSET': 1993, 'PROLONG_PATH_INDEX': 8, 'PROLONG_PROFILE_TYPE': 16}),
+  ])
+  assert output(state, parser).speedBumpDistance == 0
+  receive(state, parsers, 1.1, [packer.make_can_msg(carstate.CANFD_NAVI_PROFILE_MSG, bus,
+                                 {'PROLONG_VALUE': 6, 'PROLONG_OFFSET': 1999,
+                                  'PROLONG_PATH_INDEX': 9, 'PROLONG_PROFILE_TYPE': 16})])
+  assert output(state, parser).speedBumpDistance == 0
+
+  # Observing a future surface segment does not authorize a bump from the motorway.
+  receive(state, parsers, 2., [segment(road=5, offset=1400), _hda_lc_frame(packer, bus, 100)])
+  state.totalDistance = 1900.
+  assert output(state, parser).speedBumpDistance == 0
+
+  if ending == 'reset':
+    receive(state, parsers, 3., [segment(route=2), _hda_lc_frame(packer, bus, 40, link_class=5)])
+    assert output(state, parser).speedBumpDistance == 0
+  frames = [segment(path=9 if ending == 'path_change' else 8, road=5)]
+  if ending != 'stale_hda':
+    frames.append(_hda_lc_frame(packer, bus, 40, link_class=2 if ending == 'ramp' else 5))
+  if ending == 'turn_before_bump':
+    frames.append(packer.make_can_msg(carstate.CANFD_NAVI_TBT_MSG, bus,
+                                    {'TBT_DISPLAY_TYPE': 0x43, 'TBT_DISTANCE_TURN_POINT': 10}))
+  receive(state, parsers, 5., frames)
+  ret = output(state, parser)
+  if ending == 'turn_before_bump':
+    assert ret.vehicleNaviTurnInfo == 2 and ret.vehicleNaviTurnDistance == 10
+  assert ret.speedBumpDistance == (93. if ending == 'surface' else 0.)
+
+  if ending == 'surface':
+    # A restored candidate must disappear on a subsequent switch back to a ramp.
+    receive(state, parsers, 6., [_hda_lc_frame(packer, bus, 40, link_class=2)])
+    assert output(state, parser).speedBumpDistance == 0
+
+
 def test_ev4_padding_does_not_refresh_route_or_keep_bump_after_timeout(ev4):
   state, parsers, packer = ev4
   parser = parsers[Bus.pt]
