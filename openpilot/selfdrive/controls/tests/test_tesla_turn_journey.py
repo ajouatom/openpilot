@@ -164,8 +164,9 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
   sm['livePose'].angularVelocityDevice.valid = True
   sm['livePose'].angularVelocityDevice.z = -.2
   sm['carrotMan'], sm['radarState'] = None, None
-  sm.valid['radarState'] = sm.alive['radarState'] = True
-  sm.recv_time['radarState'] = 10.
+  for service in ('carrotMan', 'radarState'):
+    sm.valid[service] = sm.alive[service] = True
+    sm.recv_time[service] = 10.
   received = []
   namespace = {"DH": NS(tesla_auto_signals=True, update=lambda *args, **kwargs: received.append(kwargs)), "sm": sm,
                "indicator_now": 10., "indicator_valid": True, "turn_signal_context": turn_signal_context,
@@ -177,10 +178,27 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
   assert received[-1]["turn_hold_allowed"]
   assert received[-1]["turn_pose"] == (N, .5)
   assert received[-1]["assistant_valid"]
+  assert received[-1]['atc_valid']
   assert received[-1]['indicator_yaw_rate'] == pytest.approx(-.2)
+  for service in ('carrotMan', 'radarState'):
+    for flag in (sm.valid, sm.alive):
+      flag[service] = False
+      exec(code, namespace)
+      assert not received[-1]['atc_valid']
+      flag[service] = True
+    for stamp in (9.6, 10.1):
+      sm.recv_time[service] = stamp
+      exec(code, namespace)
+      assert not received[-1]['atc_valid']
+    sm.recv_time[service] = 10.
+  namespace['indicator_valid'] = False
+  exec(code, namespace)
+  assert not received[-1]['atc_valid']
+  namespace['indicator_valid'] = True
   sm.recv_time['radarState'] -= .4
   exec(code, namespace)
   assert not received[-1]["assistant_valid"]
+  assert not received[-1]['atc_valid']
   assert received[-1]["turn_hold_allowed"] and received[-1]["turn_pose"] == (N, .5)
   sm.logMonoTime['livePose'] -= 400_000_000
   exec(code, namespace)
