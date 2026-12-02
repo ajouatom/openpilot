@@ -58,17 +58,24 @@ def navigation(monkeypatch):
   return serv, sm, values, update
 
 
-@pytest.mark.parametrize('code, modifier', [(0x44, 'right'), (0x45, 'left'), (0x66, '')])
-def test_carplay_roundabout_guidance_does_not_enable_atc(navigation, code, modifier):
+@pytest.mark.parametrize('code, modifier', [(0x44, 'right'), (0x45, 'left'), (0x66, ''),
+                                           (0x43, 'right'), (0x60, ''), (0x69, '')])
+def test_roundabout_guidance_does_not_enable_atc(navigation, code, modifier):
   serv, sm, values, update = navigation
   values['VehicleNaviAtcControl'] = 1
   sm.alive['navInstruction'] = sm.valid['navInstruction'] = False
+  if code in (0x43, 0x60, 0x69):
+    sm['carState'].vehicleNaviTurnInfo = 2
+    sm['carState'].vehicleNaviTurnDisplayType = 0x43
+    sm['carState'].vehicleNaviTurnDistance = 15
+    assert update()[0].desiredSource == 'hda_atc'
   sm['carState'].vehicleNaviTurnInfo = 10
   sm['carState'].vehicleNaviTurnDisplayType = code
   sm['carState'].vehicleNaviTurnDistance = 12
 
   result, inst = update()
   assert result.xTurnInfo == -1 and result.atcType == 'none' and not result.vehicleNaviAtcActive
+  assert result.desiredSource != 'hda_atc'
   assert inst.valid
   assert inst.navInstructionCarrot.maneuverType == 'roundabout'
   assert inst.navInstructionCarrot.maneuverModifier == modifier

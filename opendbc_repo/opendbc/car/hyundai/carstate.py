@@ -109,6 +109,11 @@ VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M = 100.0
 # The new maneuver icon can arrive 15–76 ms before its distance in recorded CarPlay TMap frames.
 VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS = 150_000_000
 VEHICLE_NAVI_TBT_INACTIVE_TYPES = (0x00, 0x02, 0x03, 0x08, 0x09)
+VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES = (0x60, 0x69)
+VEHICLE_NAVI_ROUNDABOUT_LINK_CLASS = 6
+VEHICLE_NAVI_ROUNDABOUT_ENTRY_MAX_M = 35.0
+VEHICLE_NAVI_ROUNDABOUT_EXIT_MAX_M = 60.0
+VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M = 20.0
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
@@ -1856,6 +1861,8 @@ class CarState(CarStateBase):
       turn_info = 1
     elif display_type == 0x47:  # slight left / left branch
       turn_info = 3 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 1
+    elif not is_carplay_tbt and display_type in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES:
+      turn_info = 10
     elif is_carplay_tbt and display_type in (0x44, 0x45, 0x66):
       # TMap roundabout guidance: right bypass, left exit, or traverse. Publish
       # the maneuver for navigation without arming ordinary turn/fork control.
@@ -1956,12 +1963,23 @@ class CarState(CarStateBase):
       return False
     pending = self._vehicle_navi_carplay_tbt_pending(navi_tbt, ts)
     decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+    if decoded is not None and decoded["display_type"] in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES and not self.canfd_ev4_navi:
+      decoded = None
     if pending or decoded is None:
       self.vehicleNaviTbtAnchorKey = None
       # Keep the raw icon available to CarrotServ's existing hold for a prior city turn.
       ret.vehicleNaviTurnDisplayType = int(navi_tbt.get("TBT_DISPLAY_TYPE", 0))
       return pending
     raw_dist = decoded["dist_m"]
+    previous = self.vehicleNaviTbtAnchorKey
+    if not decoded["carplay"] and decoded["display_type"] == 0x43 and previous is not None and previous[0] == 10:
+      # EV4 000003ac: stock guidance switches from 0x60/0x69 to a short 0x43 at the roundabout entry.
+      # Keep the same exit guidance through the link-class transition. A distance jump starts a new turn.
+      entering = (previous[1] in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES and
+                  previous[2] <= VEHICLE_NAVI_ROUNDABOUT_ENTRY_MAX_M and link_class == VEHICLE_NAVI_ROUNDABOUT_LINK_CLASS)
+      exiting = previous[1] == 0x43 and raw_dist < previous[2] + VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M
+      if raw_dist <= VEHICLE_NAVI_ROUNDABOUT_EXIT_MAX_M and (entering or exiting):
+        decoded["turn_info"] = 10
     key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)))
     if key != self.vehicleNaviTbtAnchorKey:
       prev_key = self.vehicleNaviTbtAnchorKey

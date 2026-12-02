@@ -23,7 +23,13 @@ from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 from openpilot.selfdrive.navigation.vehicle_navi_route import read_turn_status, turn_side
 
-CARPLAY_ROUNDABOUT_GUIDANCE = {
+STOCK_ROUNDABOUT_GUIDANCE = {
+  0x43: ("right", {"ko": "회전교차로 출구", "en": "Roundabout exit", "zh": "环岛出口"}),
+  0x60: ("", {"ko": "회전교차로 진입", "en": "Enter roundabout", "zh": "进入环岛"}),
+  0x69: ("", {"ko": "회전교차로 진입", "en": "Enter roundabout", "zh": "进入环岛"}),
+}
+ROUNDABOUT_GUIDANCE = {
+  **STOCK_ROUNDABOUT_GUIDANCE,
   0x44: ("right", {"ko": "회전교차로 우측 연결로", "en": "Roundabout right bypass", "zh": "环岛右侧连接道"}),
   0x45: ("left", {"ko": "회전교차로 좌측 방향 출구", "en": "Roundabout exit to the left", "zh": "环岛左侧出口"}),
   0x66: ("", {"ko": "회전교차로 통과", "en": "Continue through roundabout", "zh": "通过环岛"}),
@@ -1538,11 +1544,12 @@ class CarrotServ:
     cancel_display_types = (0x00, 0x02, 0x03, 0x08, 0x09)
     hold = getattr(self, "vehicle_navi_tbt_hold", None)
     if hold is not None:
+      stock_roundabout_near = turn_info == 10 and display_type in STOCK_ROUNDABOUT_GUIDANCE and turn_dist <= 60.0
       advanced_same_route = (
         display_type not in cancel_display_types and
         (turn_info != hold["turn_info"] or turn_dist > max(45.0, hold["dist_m"] + 40.0))
       )
-      if advanced_same_route:
+      if advanced_same_route and not stock_roundabout_near:
         hold["dist_m"] -= max(0.0, float(delta_dist))
         if hold["dist_m"] > -35.0 and now < hold["expires"]:
           self.xTurnInfo = hold["turn_info"]
@@ -1573,8 +1580,8 @@ class CarrotServ:
       self.vehicle_navi_tbt_display_type = 0
       if turn_info == 9 and turn_dist >= 0.0:
         self.vehicle_navi_guidance = ("continue", "straight", turn_dist, "")
-      elif turn_info == 10 and turn_dist >= 0.0 and display_type in CARPLAY_ROUNDABOUT_GUIDANCE:
-        modifier, labels = CARPLAY_ROUNDABOUT_GUIDANCE[display_type]
+      elif turn_info == 10 and turn_dist >= 0.0 and display_type in ROUNDABOUT_GUIDANCE:
+        modifier, labels = ROUNDABOUT_GUIDANCE[display_type]
         self.vehicle_navi_guidance = ("roundabout", modifier, turn_dist, labels.get(self.lang, labels["en"]))
 
   def update_nav_instruction(self, sm):

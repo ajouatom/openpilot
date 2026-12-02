@@ -1246,6 +1246,35 @@ def test_ev4_tbt_overpass_right_exit_0x51_and_0x2c_direction(display_type, direc
   assert decoded['turn_info'] == expected_turn
 
 
+@pytest.mark.parametrize("approach", [0x60, 0x69])
+@pytest.mark.parametrize("exit_link,side,expected", [(6, 0, 10), (5, 0, 2), (6, 0xFFFF, 2)])
+def test_ev4_stock_roundabout_tbt_preserves_confirmed_exit(ev4, approach, exit_link, side, expected):
+  state, parsers, packer = ev4
+  parser = parsers[Bus.pt]
+  state.controls_ready_count = 122
+
+  def tbt(time_s, code, distance, link=5, source=0):
+    receive(state, parsers, time_s, [
+      _hda_lc_frame(packer, parser.bus, 50, link_class=link),
+      packer.make_can_msg(carstate.CANFD_NAVI_TBT_MSG, parser.bus, {
+        "TBT_DISPLAY_TYPE": code, "TBT_SIDE_STREET": source, "TBT_DISTANCE_TURN_POINT": distance,
+      }),
+    ])
+    return output(state, parser).vehicleNaviTurnInfo
+
+  assert tbt(1.0, approach, 700, source=0xFFFF) == -1
+  assert tbt(1.2, approach, 700) == 10
+  assert tbt(1.4, approach, 5) == 10
+  assert tbt(1.6, 0x43, 30, exit_link, side) == expected
+  assert tbt(1.8, 0x43, 5) == expected  # HDA link class has left the roundabout.
+  assert tbt(2.0, 0x43, 45) == 2        # A fresh right turn replaces the roundabout exit.
+  assert tbt(2.2, approach, 5) == 10
+  assert tbt(2.4, 0x09, 0) == -1
+  assert tbt(2.6, 0x43, 30, 6) == 2     # Reroute clears roundabout context.
+  state.canfd_ev4_navi = False
+  assert tbt(2.8, approach, 700) == -1  # The stock icons are validated for EV4.
+
+
 def test_ev4_curve_buffer_skips_straight_samples_and_preserves_distant_tight_ramp(ev4):
   # Real 000003a8 Dunnae IC bug: 63/64 buffer slots were filled with R >= 800 m (>=150 km/h)
   # straight/ultra-gentle samples, so the R=49 m (36.6 km/h) IC loop ramp 1700 m ahead was evicted on arrival.
