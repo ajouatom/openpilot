@@ -363,6 +363,7 @@
                 "VehicleNaviAtcMode",
                 "VehicleNaviAtcTurnSpeed",
                 "VehicleNaviAtcHighwaySpeed",
+                "UseHiPass",
                 "VehicleNaviAtcTurnEnd",
                 "VehicleNaviAtcMapChange",
                 "VehicleNaviAtcRightLaneChange",
@@ -1687,6 +1688,23 @@
       "default": 20,
       "unit": 5,
       "display_unit": "speedKph"
+    },
+    {
+      "group": "조향일반",
+      "name": "UseHiPass",
+      "title": "하이패스 사용",
+      "descr": "켜면 톨게이트 구간에서 ATC 강제 감속을 끕니다(앞차·커브·운전자 속도에 맡김). 끄면 기존처럼 톨게이트 제한속도에 맞춰 ATC 감속합니다.",
+      "egroup": "LATSET",
+      "etitle": "Use Hi-Pass (skip tollgate ATC decel)",
+      "edescr": "When enabled, disables ATC deceleration at tollgates so speed is left to lead following, curve control, and the driver. When off, uses the existing road-limit tollgate deceleration.",
+      "cgroup": "转向设置",
+      "ctitle": "使用 ETC / Hi-Pass（跳过收费站 ATC 减速）",
+      "cdescr": "开启后在收费站关闭 ATC 强制减速，由前车跟随、弯道控制和驾驶员控制车速。关闭时沿用原有收费站限速减速。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "조향일반",

@@ -452,7 +452,7 @@ def test_vnavi_settings_are_separate_and_master_switch_is_first(settings):
 
   names = [name for section in card["sections"] for name in section["items"]]
   assert len(names) == len(set(names))
-  assert set(names) == {name for name in by_name if name.startswith(("VehicleNavi", "VehicleSpeedCamera"))}
+  assert set(names) == {name for name in by_name if name == "UseHiPass" or name.startswith(("VehicleNavi", "VehicleSpeedCamera"))}
   elsewhere = {name for category in categories for group in category["groups"] if group is not card
                for section in group["sections"] for name in section["items"]}
   assert not elsewhere.intersection(names)
@@ -460,6 +460,11 @@ def test_vnavi_settings_are_separate_and_master_switch_is_first(settings):
   lane_change = next(section for section in steering["sections"] if section["id"] == "STEER_LANECHANGE")
   assert {"AutoTurnControl", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd", "AutoTurnMapChange",
           "AtcPreLaneChange"} <= set(lane_change["items"])
+  assert "UseHiPass" in tbt["items"]
+  assert "UseHiPass" not in lane_change["items"]
+  assert by_name["UseHiPass"]["default"] == 0
+  assert by_name["UseHiPass"]["control"] == "toggle"
+  assert '{"UseHiPass", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert "AutoTurnControlRightLaneChange" in elsewhere
 
 
