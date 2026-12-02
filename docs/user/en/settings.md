@@ -180,7 +180,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
 | Steering limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
 
-`ATC lane change without BSD` (`AtcLaneChangeNoBsd`) defaults to `1`. Automatic turn control (ATC) starts by itself when it moves into an existing neighboring lane before a turn, without a BSD check, on the premise that the driver checks the side and rear. With `0` it starts by itself only after that side's BSD has worked this drive. See [the entry conditions](lane-change.md#atclanechangenobsd--atc-lane-change-without-bsd).
+`ATC lane change without BSD` (`AtcLaneChangeNoBsd`) defaults to `0`. When automatic turn control (ATC) moves into an existing neighboring lane before a turn, it starts by itself only after that side's BSD has worked this drive. On a car without BSD, set `1` to start without a BSD check; the driver must then check the side and rear. See [the entry conditions](lane-change.md#atclanechangenobsd--atc-lane-change-without-bsd).
 
 `Nav model map car heading` (`MapCarHeading`) defaults to `1`. The black-and-white route map navigation models such as N16 take is drawn at the position on the route, headed along the car's heading, so it matches the road in the camera right before a turn. `0` is the original (position on the route, heading along the route 50 m behind and ahead). See [the details](carrot-web.md#navigation-map-and-destination-search-navigation).
 

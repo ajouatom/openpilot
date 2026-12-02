@@ -136,10 +136,10 @@ The entry condition when automatic turn control (ATC) moves into an **existing**
 
 | Value | Behavior |
 |---:|---|
-| `0` | Starts by itself only after that side's vehicle BSD signal has lit **at least once this drive**. Before then it needs steering torque in the same direction |
-| `1` (default) | Starts by itself without having seen the BSD signal, on the premise that the driver checks the side and rear |
+| `0` (default) | Starts by itself only after that side's vehicle BSD signal has lit **at least once this drive**. Before then it needs steering torque in the same direction |
+| `1` | Starts by itself without having seen the BSD signal. For cars without BSD, on the premise that the driver checks the side and rear |
 
-On a car without BSD, or whose BSD signal does not arrive, the side and rear are judged only by radar side detection and the model's lane geometry (some cars have no radar side detection either). The default `1` assumes the driver knows this and checks; set `0` to be more conservative on a car with BSD. A pocket lane opening beside the last lane, and the car's camera reporting a crossable line, start by themselves with either value as before.
+On a car without BSD, or whose BSD signal does not arrive, the side and rear are judged only by radar side detection and the model's lane geometry (some cars have no radar side detection either). To use automatic ATC lane changes on a car without BSD, set `1` and check the side and rear yourself. A pocket lane opening beside the last lane, and the car's camera reporting a crossable line, start by themselves with either value as before.
 
 To the **left**, into an existing lane, it starts by itself only when TMAP's lane guidance for that turn puts the car in lane 2 or beyond; in lane 1 or without guidance either value needs steering torque in that direction. When TMAP's lane guidance marks the current lane as one that keeps to the route, ATC does not change lanes: on an overpass reached from lanes 1 and 2, the car stays in lane 2. On an undivided road the lane beyond the left line may be the oncoming one, and without the line's colour the model's road edge includes it (the Seoul round-trip log has a left change starting from the lane beside the double yellow line). carrot left it to the driver for the same reason. A pocket opening on the left still starts by itself, and none starts within 30 m of the turn point (inside the junction).
 

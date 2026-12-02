@@ -180,7 +180,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
 
-`ATC 차선변경 BSD 없이 허용`(`AtcLaneChangeNoBsd`)은 기본값 `1`입니다. 내비 자동 턴(ATC)이 회전 전에 이미 있는 옆 차로로 옮길 때 BSD 확인 없이 스스로 시작하며, 운전자가 옆·뒤를 직접 확인한다는 전제입니다. `0`이면 그쪽 BSD가 이번 주행에서 작동한 뒤에만 스스로 시작합니다. [동작 조건](lane-change.md#atclanechangenobsd--atc-차선변경-bsd-없이-허용)을 참고하세요.
+`ATC 차선변경 BSD 없이 허용`(`AtcLaneChangeNoBsd`)은 기본값 `0`입니다. 내비 자동 턴(ATC)이 회전 전에 이미 있는 옆 차로로 옮길 때, 그쪽 BSD가 이번 주행에서 작동한 뒤에만 스스로 시작합니다. BSD가 없는 차는 `1`로 켜면 BSD 확인 없이 스스로 시작하며, 운전자가 옆·뒤를 직접 확인해야 합니다. [동작 조건](lane-change.md#atclanechangenobsd--atc-차선변경-bsd-없이-허용)을 참고하세요.
 
 `내비 모델 지도 차량 방향`(`MapCarHeading`)은 기본값 `1`입니다. N16 같은 내비 모델이 받는 흑백 경로 지도를 경로에 붙인 위치와 차량 진행 방향 기준으로 그려, 회전 직전에도 지도가 카메라에 보이는 도로와 맞습니다. `0`은 원본 방식(경로에 붙인 위치, 경로 앞뒤 50m 방향)입니다. [자세한 설명](carrot-web.md#내비-지도와-목적지-검색-navigation)을 참고하세요.
 
