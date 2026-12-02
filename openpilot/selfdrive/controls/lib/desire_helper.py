@@ -576,7 +576,8 @@ class DesireHelper:
     pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active, pre_lane_enabled)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote, pre_lane_direction)
     # A pre-lane move is an ordinary one-lane change into an existing lane (not a newly appearing exit lane).
-    self.atc_pre_lane_move = bool(atc_enabled and not driver_enabled and pre_lane_direction != BLINKER_NONE and
+    self.atc_pre_lane_move = bool(atc_enabled and not driver_enabled and not self._auto_app_direction and
+                                  self.carrot_lane_change_count == 0 and pre_lane_direction != BLINKER_NONE and
                                   atc_st == pre_lane_direction)
 
     desire_enabled = driver_enabled or atc_enabled
@@ -599,11 +600,13 @@ class DesireHelper:
     # Re-evaluate the complete admission, not just the one-frame dashed edge.
     # A yellow dashed -> white dashed transition otherwise loses that edge, as
     # does a dashed line reached while BSD/geometry still blocks the maneuver.
-    # Only an executing right ATC may repeat; manual blinkers retain torque confirmation.
+    # Right ATC uses the same checks during optional pre-lane moves. Manual blinkers retain torque confirmation.
+    right_atc_lane_change = ((atc_lane_change_only or self.atc_pre_lane_move) and blinker_state == BLINKER_RIGHT and
+                             self.atc_type in ("fork right", "atc right", "fork right prepare", "atc right prepare"))
     line_stamp = getattr(carstate, 'laneLineInfoMonoTime', 0) * 1e-9
     atc_now = time.monotonic()
     atc_dashed_clear = (
-      atc_lane_change_only and self.atc_type in ('fork right', 'atc right') and
+      right_atc_lane_change and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
       (not self.next_lane_change or self.atc_repeat_crossed) and
       atc_valid and lateral_active and carstate.canValid and not trailer_maneuver_blocked and
@@ -818,9 +821,7 @@ class DesireHelper:
                       can_start = True
               # The old line-edge/last-lane shortcuts must not bypass the new
               # admission when ATC starts across a dashed boundary without torque.
-              automatic_left_atc = pre_lane_enabled and self.atc_type in ("fork left", "atc left")
-              if (can_start and atc_lane_change_only and not torque_applied and side.lane_line_info_mod == 5
-                  and not automatic_left_atc):
+              if can_start and right_atc_lane_change and not torque_applied and side.lane_line_info_mod == 5:
                 can_start = atc_dashed_ready
               if can_start and self.atc_pre_lane_move and not torque_applied:
                 can_start = (side.lane_line_info_mod in (0, 5) and self.lane_change_delay == 0 and
