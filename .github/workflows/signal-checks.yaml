@@ -62,6 +62,8 @@ jobs:
             openpilot/selfdrive/controls/tests/test_tesla_turn_journey.py \
             openpilot/selfdrive/controls/tests/test_tesla_traffic_stop.py \
             openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py \
+            openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py \
+            openpilot/selfdrive/selfdrived/tests/test_atc_lane_audio.py \
             openpilot/selfdrive/controls/tests/test_assistant_lane.py \
             openpilot/selfdrive/car/tests/test_assistant_speed.py \
             openpilot/selfdrive/car/tests/test_cruise_timing.py \
@@ -71,6 +73,8 @@ jobs:
             tools/signal_validation/test_trial_integration.py \
             tools/signal_validation/test_lane_line_time.py \
             tools/jetlink/test_blinker.py tools/jetlink/test_blinker_auto.py
+      - name: Lane announcement playback without live audio or IPC
+        run: python tools/signal_validation/run.py openpilot/selfdrive/ui/tests/test_soundd.py -k 'not timeout'
       - name: Pedal protocol on the Python CAN backend
         env:
           CARROT_NATIVE_CPU: '0'
