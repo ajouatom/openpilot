@@ -104,7 +104,11 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     if mono - f64::from_bits(LANE_GUIDE_AT.load(Ordering::Relaxed)) > 3. {
         owner.serv.nav.lane_guide = None;
     }
-    let projected = owner.navigation.select(mono).map_err(Error::Contract)?;
+    let odometer = inputs.selfdrive_alive.then_some(inputs.distance_traveled);
+    let projected = owner
+        .navigation
+        .select(mono, odometer)
+        .map_err(Error::Contract)?;
     let action = owner.serv.project(projected.clone());
     if let Some(action) = action {
         writes.send(Write::Traffic(action))?;

@@ -251,10 +251,12 @@ mod tests {
         assert_eq!(after(&mut learnt(), &sample(&r), 200), 0., "path right");
     }
 
+    type Case = (&'static str, fn(&mut Sample<'_>));
+
     #[test]
     fn nothing_when_not_allowed_slow_curved_unsure_or_off() {
         let r = road(1.2, 0., 0.);
-        let cases: [(&str, fn(&mut Sample<'_>)); 7] = [
+        let cases: [Case; 7] = [
             ("not allowed", |s| s.allowed = false),
             ("slow", |s| s.speed = 25. / 3.6),
             ("curve", |s| s.model_curvature = 1. / 100.),

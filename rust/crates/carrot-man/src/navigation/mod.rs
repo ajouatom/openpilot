@@ -30,7 +30,10 @@ impl NavigationRuntime {
         self.store.accept(snapshot, now)
     }
 
-    pub fn select(&mut self, now: f64) -> Result<Projected, &'static str> {
+    /// `odometer`: the car's distance travelled (m), which keeps the turn
+    /// guidance and route while the car stands still (`sources::hold`).
+    pub fn select(&mut self, now: f64, odometer: Option<f64>) -> Result<Projected, &'static str> {
+        self.store.guidance_hold.set_odometer(odometer);
         let selection = self.store.select(now)?;
         Ok(self.projector.project(selection))
     }

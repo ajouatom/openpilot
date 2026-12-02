@@ -306,13 +306,18 @@ mod tests {
 
     #[test]
     fn the_published_target_descends_from_the_current_speed_at_the_fall_rate() {
-        let mut vision = VisionCurveSpeed::default();
-        vision.ego_kph = Some(76.);
+        let mut vision = VisionCurveSpeed {
+            ego_kph: Some(76.),
+            ..Default::default()
+        };
         // A step from no limit to 60 km/h starts at the current speed (+3).
         let first = vision.update_nanos(curve(60.), 0.0, Some(1));
         assert!((first - 79.).abs() < 1e-9, "{first}");
         let second = vision.update_nanos(curve(60.), 0.05, Some(2));
-        assert!((second - (79. - FALL_RATE * 3.6 * 0.05)).abs() < 1e-9, "{second}");
+        assert!(
+            (second - (79. - FALL_RATE * 3.6 * 0.05)).abs() < 1e-9,
+            "{second}"
+        );
         // It never falls below the raw target and rises again at once.
         for i in 3..200 {
             vision.update_nanos(curve(60.), f64::from(i) * 0.05, Some(i as u64));

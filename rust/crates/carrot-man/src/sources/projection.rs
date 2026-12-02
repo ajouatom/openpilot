@@ -27,14 +27,20 @@ impl SourceStore {
                 .map(|s| age(now, s.received_mono_s));
             selection.road_category_age_s = c.road_category_received_mono_s.map(|t| age(now, t));
             let fresh = |receipt: Option<f64>| receipt.is_some_and(|t| age(now, t) < lease);
-            let current = c.current.present && fresh(c.current.received_mono_s);
-            let next = c.next.present && fresh(c.next.received_mono_s);
+            // Every receipt goes through the hold each time, so it notes the
+            // odometer when the receipt is new.
+            let mut held = |receipt: Option<f64>| self.guidance_hold.holds(now, receipt);
+            let current_held = held(c.current.received_mono_s);
+            let next_held = held(c.next.received_mono_s);
+            let route_held = held(c.route_received_mono_s);
+            let current = c.current.present && (fresh(c.current.received_mono_s) || current_held);
+            let next = c.next.present && (fresh(c.next.received_mono_s) || next_held);
             let safety = selection.safety_age_s.is_some_and(|a| a < lease);
             let secondary = selection.secondary_safety_age_s.is_some_and(|a| a < lease);
             let speed = c.speed_present && fresh(c.speed_received_mono_s);
             let road = c.road_limit_kph.is_some() && fresh(c.road_limit_received_mono_s);
             let category = c.road_category.is_some() && fresh(c.road_category_received_mono_s);
-            let route = c.route_present && fresh(c.route_received_mono_s);
+            let route = c.route_present && (fresh(c.route_received_mono_s) || route_held);
             let status = c.status_present && fresh(c.status_received_mono_s);
             let destination = c.destination_present
                 && c.destination.is_some()
