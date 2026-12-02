@@ -1264,3 +1264,19 @@ def test_ev4_curve_buffer_skips_straight_samples_and_preserves_distant_tight_ram
   state._add_vehicle_navi_curve(curves, {"offset": 1708.0, "span": 100.0, "curvature": 1.0 / 49.4})
   assert len(curves) == carstate.VEHICLE_NAVI_MAX_CURVES
   assert any(abs(c["target"] - (3750.0 + 1708.0)) < 1.0 and c["speed"] < 40.0 for c in curves)
+
+
+def test_ev4_segment_road_horizon_preserves_future_boundary_on_nearer_update(ev4):
+  state, _, _ = ev4
+  state.totalDistance = 1000.0
+  state._update_vehicle_navi_segment_road_horizon({"offset": 0, "functional_road_class": 5}, reset=True)
+  state._update_vehicle_navi_segment_road_horizon({"offset": 1800, "functional_road_class": 6})
+  state._update_vehicle_navi_segment_road_horizon({"offset": 500, "functional_road_class": 4})
+  assert (2800.0, 6) in state.vehicleNaviSegmentRoadHorizon
+  assert (1500.0, 4) in state.vehicleNaviSegmentRoadHorizon
+  state.totalDistance = 1600.0
+  state._sync_vehicle_navi_segment_road_class()
+  assert state.vehicleNaviRoadClass == 4
+  state.totalDistance = 2850.0
+  state._sync_vehicle_navi_segment_road_class()
+  assert state.vehicleNaviRoadClass == 6

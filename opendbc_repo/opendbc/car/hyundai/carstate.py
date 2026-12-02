@@ -130,8 +130,10 @@ VEHICLE_NAVI_POSITION_INVALID_AVG_SPEED = 511
 VEHICLE_NAVI_GV80_BUMP_MAX_OFFSET = 700.0          # 이보다 먼 방지턱 예고는 등록하지 않음
 VEHICLE_NAVI_GV80_BUMP_RESET_KEEP_DISTANCE = 120.0  # 경로 리셋 때 이 거리 이내 방지턱은 보존
 VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_MIN_OFFSET = 250.0  # FRC 5는 250m 이내 근거리 재확인된 지점만 허용
-VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED = 55.0 * CV.KPH_TO_MS  # FRC 5 비고속(55 km/h 이하) 주행에서만 허용
-VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT = 60.0  # 제한속도 60 km/h 이상 간선도로에서는 FRC 5 방지턱 차단
+VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED = 55.0 * CV.KPH_TO_MS  # FRC 4·5 비고속(55 km/h 이하) 주행에서만 허용
+VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT = 60.0  # 제한속도 60 km/h 이상 간선도로에서는 FRC 4·5 방지턱 차단
+VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_THRESHOLD = 700.0  # 원거리 1회 송출 방지턱 거리 적분 오차 보정 기준(m)
+VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_SCALE = 0.994      # 2km 원거리 적분 지연(-0.6%, 약 -12m) 선행 보정 계수
 VEHICLE_NAVI_GV80_BUMP_RECONFIRM_DELTA = 20.0       # 단일 버스트(3프레임)와 구분하기 위한 최소 접근 재확인 거리차(m)
 VEHICLE_NAVI_GV80_RESET_TURN_STEER_DEG = 60.0       # 0x4B4 리셋 시 직전 3초 최대 |조향각| >= 60°일 때만 회전 리셋 판정
 VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES = round(3.0 / DT_CTRL)  # 3초 (100Hz 기준 300프레임)
@@ -2311,7 +2313,7 @@ class CarState(CarStateBase):
     for entry in self.vehicleNaviRoadHorizon:
       if entry[0] <= self.totalDistance:
         cover = entry
-    horizon = [entry for entry in self.vehicleNaviRoadHorizon if entry[0] < start_distance - 15.0]
+    horizon = [entry for entry in self.vehicleNaviRoadHorizon if abs(entry[0] - start_distance) >= 15.0]
     if cover is not None and cover not in horizon:
       horizon.append(cover)
     horizon.append((start_distance, road_class))
@@ -2343,21 +2345,17 @@ class CarState(CarStateBase):
     return self._gv80_current_road_class() == 6
 
   def _gv80_bump_event_allowed(self, event, v_ego, on_controlled_access_road, speed_limit=0.0):
-    # 기본 허용(등급 6 또는 스쿨존) 외에, 보조간선/해안도로 등 등급 5(FRC 5)에서는
-    # 비고속·비자동차전용도로·제한속도 60 미만이며 250m 이내로 근접 재확인(reconfirmed)된
-    # 실물 방지턱만 허용한다. 단일 버스트 유령(9/9건)을 차단하고 재확인 실물(3/3건)만 통과
-    # (2026-11-26 217세그먼트 IMU 충격 실측).
+    # 기본 허용(등급 6 또는 스쿨존) 외에, 지방도/보조간선(FRC 4·5)에서는
+    # 비자동차전용도로 + 제한속도 60 미만 + 주행속도 55 km/h 이하 조건에서만 허용한다.
+    # (robo80 75be4d9 52개 루트 405건 IMU 충격 전수 리플레이 검증: FRC 1~3 유령 차단 유지,
+    #  FRC 4·5 2km 단일 버스트 실물·서행 +71건 복구.)
     if self._gv80_bump_output_allowed():
       return True
-    if on_controlled_access_road or self._gv80_current_road_class() != 5:
+    if on_controlled_access_road or self._gv80_current_road_class() not in (4, 5):
       return False
     if speed_limit >= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT:
       return False
-    if not event.get("reconfirmed", False):
-      return False
-    min_offset = event.get("min_offset", event["target"] - self.totalDistance)
-    return (v_ego <= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED and
-            min_offset <= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_MIN_OFFSET)
+    return v_ego <= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED
 
   def _gv80_prune_bumps_on_reset(self, road_class_4b4):
     # 0x4B4 path_index == 0 리셋 시 직진·완만 주행(직전 3초 최대 |조향각| < 60°)이고
@@ -2526,7 +2524,7 @@ class CarState(CarStateBase):
     for entry in horizon:
       if entry[0] <= self.totalDistance:
         cover = entry
-    new_horizon = [entry for entry in horizon if entry[0] < start_distance - 15.0]
+    new_horizon = [entry for entry in horizon if abs(entry[0] - start_distance) >= 15.0]
     if cover is not None and cover[0] < start_distance and cover not in new_horizon:
       new_horizon.append(cover)
     new_horizon.append((start_distance, road_class))
@@ -2752,7 +2750,11 @@ class CarState(CarStateBase):
     self.ev4DeferredBumps = waiting
 
   def _add_vehicle_navi_event(self, event_type, speed, kind, offset, *, deferred_path=None):
-    target = self.totalDistance + offset
+    adj_offset = offset
+    if (event_type == "bump" and self._is_alt_legacy_navi_arch() and
+        offset >= VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_THRESHOLD):
+      adj_offset = offset * VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_SCALE
+    target = self.totalDistance + adj_offset
     for event in self.vehicleNaviEvents:
       if event["type"] == event_type and event["speed"] == speed and event["kind"] == kind and abs(event["target"] - target) < 20:
         if deferred_path is None:
@@ -3172,7 +3174,7 @@ class CarState(CarStateBase):
     bumps = [event for event in upcoming if event["type"] == "bump"]
     if alt_navi_arch and bumps:
       # 0x4B5/0x4B8/0x4DE 계열 방지턱 게이팅: 생활·이면도로(등급 6)·스쿨존은 전 지점 허용,
-      # 등급 5(보조간선·해안도로)는 비고속·제한속도 60 미만·250m 이내 재확인 지점만 허용.
+      # 등급 4·5(지방도·보조간선)는 비자동차전용·제한속도 60 미만·55 km/h 이하 비고속 주행에서 허용.
       v_ego = float(getattr(ret, "vEgo", 0.0))
       speed_limit = float(getattr(ret, "speedLimit", 0.0))
       bumps = [event for event in bumps
