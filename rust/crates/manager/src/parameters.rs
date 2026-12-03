@@ -156,6 +156,19 @@ pub fn migrate_lateral_geometry(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// JetlinkJoinDriving became 1 by default (2026-12-03): users wondered why the
+/// internal model kept driving with the phone ready. A device that already
+/// stored the old default 0 is switched to 1 once; a later choice of 0 stays.
+pub fn migrate_jetlink_join(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "JetlinkJoinDrivingDefaulted";
+    if params.get(MARKER)?.is_none() {
+        // The value first, so an interruption leaves the migration retryable.
+        params.put("JetlinkJoinDriving", b"1")?;
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
 pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error> {
     params.put_bool("IsOnroad", started)?;
     params.put_bool("IsOffroad", !started)
@@ -275,5 +288,24 @@ mod tests {
             Some(&b"44"[..])
         );
         assert_eq!(on.value("CenterToFrontRatio").as_deref(), Some(&b"44"[..]));
+    }
+
+    #[test]
+    fn jetlink_join_turns_on_once_and_a_later_zero_stays() {
+        let old = Store::with(&[("JetlinkJoinDriving", b"0")]);
+        migrate_jetlink_join(&old).unwrap();
+        assert_eq!(old.value("JetlinkJoinDriving").as_deref(), Some(&b"1"[..]));
+        assert_eq!(
+            old.value("JetlinkJoinDrivingDefaulted").as_deref(),
+            Some(&b"1"[..])
+        );
+        // the driver switches it off again: the next start keeps that
+        old.put("JetlinkJoinDriving", b"0").unwrap();
+        migrate_jetlink_join(&old).unwrap();
+        assert_eq!(old.value("JetlinkJoinDriving").as_deref(), Some(&b"0"[..]));
+        // a new device
+        let new = Store::with(&[]);
+        migrate_jetlink_join(&new).unwrap();
+        assert_eq!(new.value("JetlinkJoinDriving").as_deref(), Some(&b"1"[..]));
     }
 }

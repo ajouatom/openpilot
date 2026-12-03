@@ -249,7 +249,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"MapCarHeading", {PERSISTENT, INT, "1"}},
-    {"JetlinkJoinDriving", {PERSISTENT, INT, "0"}},
+    {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
+    {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}},

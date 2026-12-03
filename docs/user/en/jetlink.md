@@ -37,7 +37,7 @@ When the phone is connected and its model is ready, the C3X moves to the phone m
 
 After the move these conditions are not checked again while driving.
 
-On a highway the car rarely stops and the driver rarely holds the wheel, so the internal model may drive for a long time while the phone model is ready; on one Seoul round trip it did for 53 minutes. With `Jetlink join while driving` (`JetlinkJoinDriving`, default `0`) set to `1`, the C3X also moves while driving when all of these hold:
+On a highway the car rarely stops and the driver rarely holds the wheel, so the internal model may drive for a long time while the phone model is ready; on one Seoul round trip it did for 53 minutes. `Jetlink join while driving` (`JetlinkJoinDriving`) is `1` by default, so the C3X also moves while driving when all of these hold. With `0` it moves only while stopped or with the driver holding the wheel, as before. The default changed on 2026-12-03; a device that already stored `0` is switched to `1` once, at the first start after the update, and a later `0` is kept.
 
 - The first two conditions above.
 - At least about 11 km/h, the wheel under 5°, no blinker, no lane-change or turn desire.
