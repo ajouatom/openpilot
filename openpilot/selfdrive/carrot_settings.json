@@ -176,7 +176,11 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "AtcLaneChangeNoBsd",
+                "AtcLaneCount",
+                "AtcTurnPointShift",
+                "MapCarHeading"
               ]
             },
             {
@@ -196,7 +200,8 @@
                 "AdjustLaneOffset",
                 "LanelessCentering",
                 "JetlinkLaneChangeBoost",
-                "PocketLaneHold"
+                "PocketLaneHold",
+                "JetlinkJoinDriving"
               ]
             },
             {

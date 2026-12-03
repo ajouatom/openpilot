@@ -533,3 +533,14 @@ def test_declared_numeric_bounds_stay_intact(params):
   assert (by_name["ApplyModelSpeed"]["min"], by_name["ApplyModelSpeed"]["max"]) == (-120, 120)
   assert by_name["ApplyModelSpeed"]["default"] == 0
   assert by_name["TFollowDecelBoost"]["unit"] == 10
+
+
+def test_every_setting_is_reachable_from_the_menu(settings, params):
+  """A setting missing from the menu is invisible in the settings page and its search."""
+  def names(node):
+    for group in node.get("groups", []):
+      yield from group.get("params", [])
+      yield from names(group)
+
+  listed = {name for category in settings["menu"] for name in names(category)}
+  assert [p["name"] for p in params if p["name"] not in listed] == []
