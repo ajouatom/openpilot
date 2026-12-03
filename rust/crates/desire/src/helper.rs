@@ -224,23 +224,31 @@ impl Default for DesireHelper {
 /// 40 m ahead at 20 km/h faded at +6.6/+6.7/+6.6 s and the car went straight
 /// or the driver turned). While a turn desire is held, the model has dropped
 /// it and the car has not begun the turn, the model input goes dark for one
-/// frame so the next frame is a fresh pulse. Never after the turn began: a
-/// finished turn must not be asked again.
+/// frame so the next frame is a fresh pulse. Never once the car has turned
+/// `TURN_DONE_DEG`: a finished turn must not be asked again.
+///
+/// That limit was first the steering wheel past 45°, which a slow turn reaches
+/// long before the car has turned: EV6 12-03 (routes 00000074 seg 3-4,
+/// 0000007a seg 17) asked the turn 51/52 m ahead, the model began it (wheel
+/// 127°/58°) and forgot it after 6.4/6.7 s, 16/11 m before the turn point,
+/// with the car only 36°/28° round; the wheel unwound and the driver turned.
 #[derive(Clone, Debug, Default)]
 pub struct TurnPulse {
     held: u8,
     since_pulse: f64,
-    peak_angle: f64,
+    /// Degrees the car has turned since the desire began (model yaw rate).
+    heading: f64,
     gap: bool,
 }
 
 impl TurnPulse {
     /// At least this long between pulses, so the model has answered the last.
     pub const MIN_INTERVAL: f64 = 1.0;
-    /// Steering past this since the desire began means the turn is under way.
-    pub const TURN_BEGUN_DEG: f64 = 45.0;
+    /// The car turned this far since the desire began: the turn is done.
+    pub const TURN_DONE_DEG: f64 = 45.0;
 
-    pub fn update(&mut self, desire: u8, desire_state: &[f64; 8], steering_angle_deg: f64) {
+    /// `yaw_rate`: the model's orientation rate now (rad/s).
+    pub fn update(&mut self, desire: u8, desire_state: &[f64; 8], yaw_rate: f64) {
         if !matches!(desire, 1 | 2) || desire != self.held {
             *self = Self {
                 held: if matches!(desire, 1 | 2) { desire } else { 0 },
@@ -249,14 +257,14 @@ impl TurnPulse {
             return;
         }
         self.since_pulse += DT;
-        if steering_angle_deg.is_finite() {
-            self.peak_angle = self.peak_angle.max(steering_angle_deg.abs());
+        if yaw_rate.is_finite() {
+            self.heading += yaw_rate.abs().to_degrees() * DT;
         }
         let forgotten = desire_state[usize::from(desire)] < 0.5;
         self.gap = !self.gap
             && forgotten
             && self.since_pulse >= Self::MIN_INTERVAL
-            && self.peak_angle < Self::TURN_BEGUN_DEG;
+            && self.heading < Self::TURN_DONE_DEG;
         if self.gap {
             self.since_pulse = 0.;
         }
@@ -1461,7 +1469,12 @@ impl DesireHelper {
         self.turn_pulse.update(
             self.desire,
             &input.model.desire_state,
-            car.steering_angle_deg,
+            input
+                .model
+                .orientation_rate_z
+                .first()
+                .copied()
+                .unwrap_or(0.0),
         );
         if self.tesla.enabled {
             self.tesla_auto_signal(input, atc_enabled, atc, driver, previous_state);
@@ -2428,12 +2441,12 @@ mod turn_pulse_tests {
         turn: u8,
         frames: usize,
         believed: impl Fn(usize) -> bool,
-        angle: impl Fn(usize) -> f64,
+        yaw_rate: impl Fn(usize) -> f64,
     ) -> Vec<usize> {
         let mut pulse = TurnPulse::default();
         (0..frames)
             .filter(|&k| {
-                pulse.update(turn, &state(turn, believed(k)), angle(k));
+                pulse.update(turn, &state(turn, believed(k)), yaw_rate(k));
                 pulse.gap()
             })
             .collect()
@@ -2463,14 +2476,27 @@ mod turn_pulse_tests {
     }
 
     #[test]
-    fn once_the_turn_has_begun_it_is_never_asked_again() {
+    fn once_the_car_has_turned_it_is_never_asked_again() {
+        // 0.5 rad/s for 2 s: 57° round before the model forgets at 5 s
         let got = gaps(
             1,
             300,
             |k| k < 100,
-            |k| if (60..80).contains(&k) { 90. } else { 5. },
+            |k| if (40..80).contains(&k) { -0.5 } else { 0. },
         );
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn a_turn_forgotten_half_way_round_is_asked_again() {
+        // 0000007a seg 17: wheel 58°, the car 28° round when the model forgot
+        let got = gaps(
+            1,
+            200,
+            |k| (1..134).contains(&k),
+            |k| if (40..134).contains(&k) { 0.1 } else { 0. },
+        );
+        assert_eq!(got.first(), Some(&134), "{got:?}");
     }
 
     #[test]
