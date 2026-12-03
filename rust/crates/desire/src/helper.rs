@@ -5,8 +5,8 @@ use crate::{
         observer::{ModelIndicator, ObserverInput},
     },
     lever::{
-        lever_maneuver, DriverPress, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
-        LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
+        lever_maneuver, DriverPress, LaneCrossing, LaneSettled, LeverChoice, LeverForcedTurn,
+        LeverRequestWait, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     side::SideState,
     types::{
@@ -77,6 +77,8 @@ pub struct DesireHelper {
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
     crossing: LaneCrossing,
+    #[serde(skip)]
+    settled: LaneSettled,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -193,6 +195,7 @@ impl Default for DesireHelper {
             press_unmasked: false,
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
+            settled: LaneSettled::default(),
             blinker_hold_direction: 0,
             lever_turn: false,
             turn_hold_side: 0,
@@ -1382,7 +1385,16 @@ impl DesireHelper {
                         }
                         self.lane_change_ll_prob =
                             maximum(self.lane_change_ll_prob - 2.0 * DT, 0.0);
-                        if input.lane_change_prob < 0.02 && self.lane_change_ll_prob < 0.01 {
+                        // In the next lane for LANE_SETTLED_S: one change is done,
+                        // whatever the model's probability says. A further lane is
+                        // a new request with its own checks (ATC asks again).
+                        let settled = self
+                            .settled
+                            .update(&input.model.lane_lines, &input.model.lane_line_probs)
+                            .is_some_and(|s| s >= LANE_SETTLED_S);
+                        if (input.lane_change_prob < 0.02 && self.lane_change_ll_prob < 0.01)
+                            || settled
+                        {
                             self.lane_change_state = State::Finishing;
                             self.finishing_timer = 0.0;
                         }
@@ -1437,6 +1449,7 @@ impl DesireHelper {
         }
         if matches!(self.lane_change_state, State::Off | State::PreLaneChange) {
             self.crossing = LaneCrossing::default();
+            self.settled = LaneSettled::default();
         }
         if self.lane_change_state == State::PreLaneChange && self.queued_lane_change != 0 {
             self.queued_wait += DT;
@@ -1607,6 +1620,10 @@ impl DesireHelper {
 /// blind spot and side clear. The car's own blind-spot signal counts even when
 /// Metres from the turn point below which the turn phase no longer looks for a pocket.
 const POCKET_TURN_MIN_DIST: f64 = 30.0;
+/// Seconds in the next lane after which a change ends even if the model's
+/// lane-change probability stays up (phone models: normal changes finished a
+/// median 1.3 s, 90 % 2.1 s after the crossing; the second lane came 2.2-4.5 s).
+const LANE_SETTLED_S: f64 = 1.5;
 /// In the turn phase with no lane beside the car the turn desire starts below
 /// this speed and this close to the turn point. A lane or a bus bay beside the
 /// car leaves more than CURB_LANE_EDGE_M to the edge (00000cf5 segment 70: 1.4 m
@@ -2270,6 +2287,49 @@ mod pocket_tests {
         pushed.car.steering_torque = -1.;
         run(&mut helper, &pushed, 3);
         assert_eq!(helper.lane_change_state, State::Starting);
+    }
+
+    /// A left change the model keeps asking for: its probability stays 0.5.
+    /// The car's lane centre is `centre(k)` m right of it on frame k.
+    fn keeps_going(centre: impl Fn(usize) -> f64, only_left_line: bool) -> Vec<State> {
+        let mut helper = atc_ready();
+        let mut states = Vec::new();
+        for k in 0..140 {
+            let mut input = middle_lane(60., "");
+            input.car.left_blinker = k < 60;
+            input.car.steering_pressed = (2..4).contains(&k);
+            input.car.steering_torque = 1.;
+            input.lane_change_prob = 0.5;
+            let c = centre(k);
+            input.model.lane_lines[1] = vec![c - 1.75; N];
+            input.model.lane_lines[2] = vec![if only_left_line { 1.75 } else { c + 1.75 }; N];
+            helper
+                .update(&input, Config::default, |_| None)
+                .expect("valid model");
+            states.push(helper.lane_change_state);
+        }
+        states
+    }
+
+    #[test]
+    fn a_change_ends_in_the_next_lane_even_if_the_model_keeps_asking() {
+        // the car drifts left 1.5 m/s: the centre flips at frame 30
+        let drift = |k: usize| {
+            if k < 30 {
+                0.05 * k as f64
+            } else {
+                0.05 * k as f64 - 3.5
+            }
+        };
+        let states = keeps_going(drift, false);
+        let started = states.iter().position(|s| *s == State::Starting).unwrap();
+        let finished = states.iter().position(|s| *s == State::Finishing).unwrap();
+        assert!(started < 30, "{started}");
+        // 1.5 s (30 frames) after the flip
+        assert!((59..=62).contains(&finished), "{finished}");
+        // one line jumping alone (a misread) keeps the change going
+        let states = keeps_going(drift, true);
+        assert!(!states.contains(&State::Finishing), "{states:?}");
     }
 
     #[test]

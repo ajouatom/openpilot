@@ -173,6 +173,56 @@ impl DriverPress {
     }
 }
 
+/// Seconds since both ego lines jumped a lane's worth the same way within
+/// `WINDOW_S` and the lane centre flipped side, both lines seen (None before):
+/// the car is in the next lane. A phone model can keep its lane-change
+/// probability up after the crossing, and the change went on into a second
+/// lane (Niro 0000098f seg 89, 52.6 s and 57.0 s: one 3-flash request, two
+/// lines crossed; IONIQ 5 00000cf5 seg 41). One line jumping alone, a misread,
+/// does not count.
+#[derive(Debug, Default)]
+pub struct LaneSettled {
+    recent: std::collections::VecDeque<(f64, f64)>,
+    pub since: Option<f64>,
+}
+
+impl LaneSettled {
+    const WINDOW_S: f64 = 0.3;
+    const JUMP_M: f64 = 2.0;
+    const PROB_MIN: f64 = 0.3;
+
+    pub fn update(&mut self, lane_lines: &[Vec<f64>; 4], probs: &[f64; 4]) -> Option<f64> {
+        if let Some(since) = &mut self.since {
+            *since += DT;
+            return self.since;
+        }
+        let (Some(&left), Some(&right)) = (lane_lines[1].first(), lane_lines[2].first()) else {
+            return None;
+        };
+        if !(left.is_finite() && right.is_finite()) {
+            return None;
+        }
+        let frames = (Self::WINDOW_S / DT).round() as usize + 1;
+        while self.recent.len() >= frames {
+            self.recent.pop_front();
+        }
+        if let Some(&(l0, r0)) = self.recent.front() {
+            let (dl, dr) = (left - l0, right - r0);
+            if dl * dr > 0.
+                && dl.abs() > Self::JUMP_M
+                && dr.abs() > Self::JUMP_M
+                && (l0 + r0) * (left + right) < 0.
+                && probs[1] >= Self::PROB_MIN
+                && probs[2] >= Self::PROB_MIN
+            {
+                self.since = Some(0.);
+            }
+        }
+        self.recent.push_back((left, right));
+        self.since
+    }
+}
+
 /// Seconds since the car centre crossed the line toward the change side (-1 before).
 #[derive(Debug)]
 pub struct LaneCrossing {
