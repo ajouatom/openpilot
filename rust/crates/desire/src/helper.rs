@@ -92,6 +92,12 @@ pub struct DesireHelper {
     pub turn_hold_heading: f64,
     #[serde(skip)]
     turn_hold_time: f64,
+    /// 내비 회전(ATC)의 회전 desire 를 회전 지점 가까이에서만 낸다: 기다리는 쪽(0 없음),
+    /// 한 번 열리면 이 안내가 끝날 때까지 연 채로 둔다
+    #[serde(skip)]
+    turn_near_wait: u8,
+    #[serde(skip)]
+    turn_near_open: bool,
     /// Physical-indicator observers (carrot `boundary_indicator_supported`:
     /// any non-passive car, or a Kick car).
     #[serde(skip)]
@@ -202,6 +208,8 @@ impl Default for DesireHelper {
             bsd_seen: [false; 2],
             turn_hold_heading: 0.0,
             turn_hold_time: 0.0,
+            turn_near_wait: 0,
+            turn_near_open: false,
             indicator_supported: false,
             kick_supported: false,
             indicator_config: IndicatorConfig::default(),
@@ -487,7 +495,8 @@ impl DesireHelper {
             match self.desire {
                 1 => 1,
                 2 => 2,
-                _ => 0,
+                // The turn desire waits for the turn point; the lamp does not.
+                _ => self.turn_near_wait,
             }
         } else {
             0
@@ -787,6 +796,9 @@ impl DesireHelper {
             blinker = 0;
             enabled = false;
         }
+        if self.atc_type != kind {
+            self.turn_near_open = false;
+        }
         if self.atc_type != kind && !(tesla && app != 0) {
             enabled = false;
             self.pocket_done = false;
@@ -931,6 +943,7 @@ impl DesireHelper {
             driver_changed = false;
         }
         let mut lever_decided_turn = false;
+        self.turn_near_wait = 0;
         // A remote lane change is the driver's explicit request: it is taken
         // from walking pace (POCKET_MIN_SPEED) and, below MIN_SPEED, starts
         // only under the turn-pocket conditions (`remote_low` below).
@@ -1208,11 +1221,31 @@ impl DesireHelper {
             }
             if enabled && self.maneuver_type == Maneuver::Turn && self.enable_turn_desires {
                 self.lane_change_state = State::Off;
+                let side = if blinker == 1 { 1 } else { 2 };
+                // Navigation's own turn: not the driver's lever, not the app.
+                let atc_turn = atc_enabled
+                    && !driver_enabled
+                    && self.tesla.app_direction == 0
+                    && matches!(self.atc_type.as_str(), "turn left" | "turn right");
+                if !atc_turn {
+                    self.turn_near_open = true;
+                } else if !self.turn_near_open {
+                    self.turn_near_open = turn_near(&input.navigation, side, car.v_ego);
+                }
                 if self.turn_disable_count > 0 {
                     self.turn_direction = 0;
                     self.lane_change_direction = 0;
+                } else if !self.turn_near_open {
+                    // Navigation's turn phase starts 43-70 m out; the model,
+                    // given the turn desire there, turned at once and crossed
+                    // the centre line (00000cf5 segment 54: 31 deg of wheel at
+                    // 34 m, 20 m before a driver starts a left turn). Blinker
+                    // now, the desire near the turn point.
+                    self.turn_direction = 0;
+                    self.lane_change_direction = 0;
+                    self.turn_near_wait = side;
                 } else {
-                    self.turn_direction = if blinker == 1 { 1 } else { 2 };
+                    self.turn_direction = side;
                     self.lane_change_direction = self.turn_direction;
                 }
             } else {
@@ -1649,6 +1682,28 @@ fn last_lane(side: &SideState) -> bool {
     side.lane_exist_count.counter <= 0 && !side.lane_change_available_geom
 }
 
+/// A driver begins a left turn about 11 m before TMAP's turn point and a right
+/// turn about 6 m after it (30 turns, 10 drives). The navigation turn desire
+/// starts within these distances of TMAP's point (or `TURN_NEAR_S` of travel,
+/// if longer), so TMAP's ±10 m still gives the desire before the driver's
+/// onset, and never 40-70 m early. The blinker is not delayed.
+const TURN_LEFT_NEAR_M: f64 = 20.0;
+const TURN_RIGHT_NEAR_M: f64 = 10.0;
+const TURN_NEAR_S: f64 = 1.2;
+
+fn turn_near(nav: &crate::types::Navigation, side: u8, v_ego: f64) -> bool {
+    let distance = nav.x_dist_to_turn;
+    let base = if side == 1 {
+        TURN_LEFT_NEAR_M
+    } else {
+        TURN_RIGHT_NEAR_M
+    };
+    // No usable distance for this side's turn: do not hold the turn back.
+    nav.x_turn_info != i32::from(side)
+        || !distance.is_finite()
+        || distance <= base.max(v_ego.max(0.0) * TURN_NEAR_S)
+}
+
 fn classify(
     input: &Input,
     side: &SideState,
@@ -2015,6 +2070,29 @@ mod pocket_tests {
         }
         assert!(started, "pocket lane change in the turn phase");
         assert!(helper.pocket_done);
+    }
+
+    #[test]
+    fn a_navigation_turn_desire_waits_for_the_turn_point_but_the_blinker_does_not() {
+        for (kind, info, side, far, near) in
+            [("turn left", 1, 1, 34., 18.), ("turn right", 2, 2, 15., 9.)]
+        {
+            let mut helper = DesireHelper::new(false, None);
+            let mut wait = input(20., kind, false);
+            wait.navigation.x_turn_info = info;
+            wait.navigation.x_dist_to_turn = far;
+            run(&mut helper, &wait, 40);
+            assert_eq!(helper.desire, 0, "{kind}: no desire at {far} m");
+            assert_eq!(helper.turn_near_wait, side, "{kind}: waiting side");
+            let mut near_input = wait.clone();
+            near_input.navigation.x_dist_to_turn = near;
+            run(&mut helper, &near_input, 5);
+            assert_eq!(helper.desire, side, "{kind}: desire at {near} m");
+            // TMAP's distance jumps back out (00000cfa segment 2: 9 m -> 26 m):
+            // the open turn stays open.
+            run(&mut helper, &wait, 5);
+            assert_eq!(helper.desire, side, "{kind}: kept after a distance jump");
+        }
     }
 
     #[test]
