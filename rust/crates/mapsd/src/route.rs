@@ -4,6 +4,12 @@
 pub const MAX_LATITUDE: f64 = 85.051_128_78;
 const WINDOW: (f64, f64) = (-30., 100.);
 const HEADING_HALF_WINDOW: f64 = 50.;
+/// `MapCarHeading` 2 keeps this much of the route (m behind, ahead of the map centre).
+pub const ALIGN_WINDOW: (f64, f64) = (-30., 260.);
+/// `MapCarHeading` 2 turns the route's first this-many metres onto the map heading.
+pub const ALIGN_AHEAD: f64 = 10.;
+/// Metres per degree on the renderer's sphere (`renderer::EARTH_CIRCUMFERENCE` / 360).
+const METERS_PER_DEGREE: f64 = 40_075_016.685_578_49 / 360.;
 
 pub fn cumulative_distance(route: &[[f64; 2]]) -> Vec<f64> {
     let mut out = vec![0.; route.len()];
@@ -21,6 +27,7 @@ pub struct RouteTracker {
     route: Vec<[f64; 2]>,
     distance: Vec<f64>,
     progress: f64,
+    center: f64,
 }
 
 impl RouteTracker {
@@ -31,6 +38,7 @@ impl RouteTracker {
                 distance: cumulative_distance(&route),
                 route,
                 progress: f64::NEG_INFINITY,
+                center: 0.,
             })
     }
 
@@ -58,31 +66,89 @@ impl RouteTracker {
         self.progress.max(reached)
     }
 
+    fn end(&self) -> f64 {
+        *self.distance.last().expect("two points")
+    }
+
+    /// (longitude, latitude) `distance` metres along the route (clamped to it).
+    fn point_at(&self, distance: f64) -> [f64; 2] {
+        let distance = distance.clamp(0., self.end());
+        let right = self.distance.partition_point(|&v| v <= distance);
+        if right == self.route.len() {
+            return self.route[right - 1];
+        }
+        if right == 0 {
+            return self.route[0];
+        }
+        let left = right - 1;
+        let fraction =
+            (distance - self.distance[left]) / (self.distance[right] - self.distance[left]);
+        std::array::from_fn(|axis| {
+            self.route[left][axis] + fraction * (self.route[right][axis] - self.route[left][axis])
+        })
+    }
+
+    /// Route distance (m) of the map centre of the last committed pose.
+    pub fn center(&self) -> f64 {
+        self.center
+    }
+
+    /// `MapCarHeading` 2: the route from `ALIGN_WINDOW.0` to `ALIGN_WINDOW.1` m
+    /// around `center`, turned about the map centre so its first `ALIGN_AHEAD` m
+    /// head along `bearing` (the map heading). Replays of 117 held-out drives
+    /// (N16's own map encoder, navigation zeroed): nav turns at 4 s 3.60 m with
+    /// the whole route on the map -> 3.44 m with only this window -> 3.36 m also
+    /// turned. The full route drew stretches the car will not drive near the
+    /// junction, and with the car's heading the route near the car pointed off
+    /// the road ahead by the GPS heading error.
+    pub fn aligned_window(&self, center: f64, bearing: f64) -> Vec<[f64; 2]> {
+        let end = self.end();
+        let center = center.clamp(0., end);
+        let (from, to) = (
+            (center + ALIGN_WINDOW.0).max(0.),
+            (center + ALIGN_WINDOW.1).min(end),
+        );
+        let mut points = vec![self.point_at(from)];
+        let inside = self.distance.partition_point(|&d| d <= from)
+            ..self.distance.partition_point(|&d| d < to);
+        points.extend_from_slice(&self.route[inside]);
+        points.push(self.point_at(to));
+        let origin = self.point_at(center);
+        let east_scale = METERS_PER_DEGREE * origin[1].to_radians().cos();
+        let local = |p: [f64; 2]| {
+            [
+                (p[0] - origin[0]) * east_scale,
+                (p[1] - origin[1]) * METERS_PER_DEGREE,
+            ]
+        };
+        let ahead = local(self.point_at(center + ALIGN_AHEAD));
+        let turn = if ahead[0].hypot(ahead[1]) >= 1. && bearing.is_finite() {
+            (bearing - ahead[0].atan2(ahead[1]).to_degrees()).to_radians()
+        } else {
+            0.
+        };
+        let (sin, cos) = turn.sin_cos();
+        points
+            .into_iter()
+            .map(|p| {
+                let [east, north] = local(p);
+                let (east, north) = (east * cos + north * sin, -east * sin + north * cos);
+                [
+                    origin[0] + east / east_scale,
+                    origin[1] + north / METERS_PER_DEGREE,
+                ]
+            })
+            .collect()
+    }
+
     /// (longitude, latitude, bearing) on the route at `progress`.
     pub fn pose(&self, progress: f64) -> (f64, f64, f64) {
-        let end = *self.distance.last().expect("two points");
-        let ends = [
+        let [behind, center, ahead] = [
             progress - HEADING_HALF_WINDOW,
             progress,
             progress + HEADING_HALF_WINDOW,
         ]
-        .map(|v| v.clamp(0., end));
-        let [behind, center, ahead] = ends.map(|distance| {
-            let right = self.distance.partition_point(|&v| v <= distance);
-            if right == self.route.len() {
-                return self.route[right - 1];
-            }
-            if right == 0 {
-                return self.route[0];
-            }
-            let left = right - 1;
-            let fraction =
-                (distance - self.distance[left]) / (self.distance[right] - self.distance[left]);
-            std::array::from_fn(|axis| {
-                self.route[left][axis]
-                    + fraction * (self.route[right][axis] - self.route[left][axis])
-            })
-        });
+        .map(|distance| self.point_at(distance));
         let bearing = ((ahead[0] - behind[0]) * behind[1].to_radians().cos())
             .atan2(ahead[1] - behind[1])
             .to_degrees()
@@ -117,6 +183,7 @@ impl RouteTracker {
                 .hypot((pose.1 - latitude) * 110_540.);
             if distance <= max_distance {
                 self.progress = progress;
+                self.center = (progress + advance).clamp(0., self.end());
                 return Some(pose);
             }
         }
@@ -266,6 +333,89 @@ mod tests {
         assert!(tracker.update_pose(128., 37.004, 0., 50.).is_none());
         let (_, lat, _) = tracker.update_pose(127., 37.004, 0., 50.).unwrap();
         assert!((lat - 37.004).abs() < 1e-6);
+    }
+
+    /// Distance (m) of a route point from (lon0, lat0) and its bearing (deg).
+    fn polar(p: [f64; 2], lon0: f64, lat0: f64) -> (f64, f64) {
+        let east = (p[0] - lon0) * METERS_PER_DEGREE * lat0.to_radians().cos();
+        let north = (p[1] - lat0) * METERS_PER_DEGREE;
+        (
+            east.hypot(north),
+            east.atan2(north).to_degrees().rem_euclid(360.),
+        )
+    }
+
+    #[test]
+    fn aligned_window_keeps_30_m_behind_to_260_m_ahead() {
+        // A 2 km northbound route; the map centre 1 km along it.
+        let route = (0..=200)
+            .map(|i| [127., 37. + f64::from(i) * 0.0001])
+            .collect();
+        let mut tracker = RouteTracker::new(route).unwrap();
+        tracker.update_pose(127., 37.009, 0., 50.).unwrap();
+        let center = tracker.center();
+        assert!((center - 0.009 * 110_574.).abs() < 20.);
+        let window = tracker.aligned_window(center, 0.);
+        let origin = tracker.point_at(center);
+        let (first, first_bearing) = polar(window[0], origin[0], origin[1]);
+        let (last, last_bearing) = polar(*window.last().unwrap(), origin[0], origin[1]);
+        assert!(
+            (first - 30.).abs() < 1. && (first_bearing - 180.).abs() < 1.,
+            "{first} {first_bearing}"
+        );
+        assert!(
+            (last - 260.).abs() < 2. && last_bearing.min(360. - last_bearing) < 1.,
+            "{last} {last_bearing}"
+        );
+    }
+
+    #[test]
+    fn aligned_window_turns_the_near_route_onto_the_map_heading() {
+        // Route heading 30 deg (north-east) then turning east; the car heads 20 deg.
+        let mut route = Vec::new();
+        for i in 0..=40 {
+            let d = f64::from(i) * 5.;
+            route.push([
+                127. + d * 0.5 / (METERS_PER_DEGREE * 37f64.to_radians().cos()),
+                37. + d * 0.866 / METERS_PER_DEGREE,
+            ]);
+        }
+        let corner = *route.last().unwrap();
+        for i in 1..=20 {
+            route.push([
+                corner[0] + f64::from(i) * 5. / (METERS_PER_DEGREE * 37f64.to_radians().cos()),
+                corner[1],
+            ]);
+        }
+        let mut tracker = RouteTracker::new(route).unwrap();
+        tracker.update_pose(127., 37., 0., 50.).unwrap();
+        let center = tracker.center();
+        let window = tracker.aligned_window(center, 20.);
+        let origin = tracker.point_at(center);
+        let near = window
+            .iter()
+            .map(|p| polar(*p, origin[0], origin[1]))
+            .find(|(d, _)| *d > 20.)
+            .unwrap();
+        assert!(
+            (near.1 - 20.).abs() < 0.5,
+            "near route now heads with the car: {near:?}"
+        );
+        // The turn keeps its shape: the leg after the corner is 90 deg right of the first.
+        let n = window.len();
+        let (a, b) = (window[n - 3], window[n - 1]);
+        let leg = (b[0] - a[0]) * 37f64.to_radians().cos();
+        let leg_bearing = leg.atan2(b[1] - a[1]).to_degrees().rem_euclid(360.);
+        assert!((leg_bearing - 80.).abs() < 1., "{leg_bearing}");
+        // Without a heading the route is left as it is (as headed along itself).
+        let (plain, own) = (
+            tracker.aligned_window(center, f64::NAN),
+            tracker.aligned_window(center, 30.),
+        );
+        assert!(plain
+            .iter()
+            .zip(&own)
+            .all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
     }
 
     #[test]

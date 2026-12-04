@@ -5,6 +5,8 @@
 //! Token from MAPBOX_TOKEN. OUT.bin: per frame u32 frame id, u8 valid, 65536 bytes.
 //! MAP_CAR_HEADING=1 heads the map like the device's MapCarHeading (route::car_pose:
 //! the route-projected position with the car's bearing); frames then need "speed".
+//! MAP_CAR_HEADING=2 also draws only the route window turned onto the map heading
+//! (route::RouteTracker::aligned_window), as MapCarHeading 2.
 use openpilot_mapsd::{
     remote::Mapbox,
     renderer::{MapRenderer, Position},
@@ -24,7 +26,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Mapbox::new(std::env::var("MAPBOX_TOKEN")?)),
         clock,
     )?;
-    let car_heading = std::env::var("MAP_CAR_HEADING").is_ok_and(|v| v == "1");
+    let mode = std::env::var("MAP_CAR_HEADING").unwrap_or_default();
+    let (car_heading, route_align) = (mode == "1" || mode == "2", mode == "2");
     let mut renderer = MapRenderer::default();
     let mut out = std::fs::File::create(&args[2])?;
     let (mut tracker, mut current) = (None::<RouteTracker>, usize::MAX);
@@ -60,6 +63,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             })
         {
+            let aligned = route_align
+                .then(|| {
+                    tracker
+                        .as_ref()
+                        .map(|t| t.aligned_window(t.center(), bearing))
+                })
+                .flatten();
             let result = renderer.render(
                 &mut tiles,
                 Position {
@@ -67,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     longitude: plon,
                     bearing,
                 },
-                Some(&routes[r]),
+                Some(aligned.as_deref().unwrap_or(&routes[r])),
             )?;
             if result.valid() {
                 valid = true;

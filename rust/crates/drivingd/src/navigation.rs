@@ -7,18 +7,50 @@ use openpilot_cereal::log_capnp::event;
 use openpilot_mapsd::output::DEMAND_PATH;
 use openpilot_messaging::{runtime::SubMaster, state::Options as SubscriberOptions};
 use openpilot_modeld::navigation::{navigation_input, Maneuver, NAVIGATION_LEN};
+use openpilot_params::Params;
 use std::time::Duration;
+
+/// `NavModelCommand`: 1 sends the next maneuver (the original input), otherwise
+/// the command half stays zero and only the map (mapsd) carries the route.
+/// Replays of 117 held-out drives: N16 reads the 47 floats as noise (each
+/// command moves the plan 1-3 deg, left and right alike), and nav turns at 4 s
+/// went 3.92 -> 3.60 m with desire and 4.11 -> 3.81 m without once zeroed.
+const COMMAND_PARAM: &str = "NavModelCommand";
 
 #[derive(Default)]
 pub struct NavigationInput {
     subscriber: Option<SubMaster>,
     demand_at: f64,
+    params: Option<Params>,
+    commands: bool,
+}
+
+impl NavigationInput {
+    fn read_commands(&mut self) -> bool {
+        if self.params.is_none() {
+            self.params = Params::for_runtime().ok();
+        }
+        self.params
+            .as_ref()
+            .and_then(|params| params.get(COMMAND_PARAM).ok().flatten())
+            .is_some_and(|value| String::from_utf8_lossy(&value).trim() == "1")
+    }
 }
 
 impl NavigationInput {
     /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists.
     pub fn update(&mut self, wanted: bool, speed: f64) -> Result<[f32; NAVIGATION_LEN], Error> {
         if !wanted {
+            self.subscriber = None;
+            return Ok([0.; NAVIGATION_LEN]);
+        }
+        let now = crate::clock::monotonic();
+        if now - self.demand_at >= 1. {
+            self.demand_at = now;
+            let _ = std::fs::write(DEMAND_PATH, b"1");
+            self.commands = self.read_commands();
+        }
+        if !self.commands {
             self.subscriber = None;
             return Ok([0.; NAVIGATION_LEN]);
         }
@@ -30,11 +62,6 @@ impl NavigationInput {
             )?),
         };
         subscriber.update(Duration::ZERO)?;
-        let now = crate::clock::monotonic();
-        if now - self.demand_at >= 1. {
-            self.demand_at = now;
-            let _ = std::fs::write(DEMAND_PATH, b"1");
-        }
         let topic = subscriber.state.topic("navInstructionCarrot")?;
         let age = now - topic.receive_time;
         if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
