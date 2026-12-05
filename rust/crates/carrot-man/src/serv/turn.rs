@@ -242,26 +242,19 @@ impl CarrotServ {
             }
         }
         if check {
-            if distance >= 0.
+            let armed = distance >= 0.
                 && distance < start
-                && matches!(kind.as_str(), "fork left" | "fork right")
-            {
-                if !self.speed.atc_paused {
-                    if let Some(car) = car {
-                        if car.steering_pressed
-                            && ((car.steering_torque < 0.
-                                && matches!(kind.as_str(), "fork left" | "atc left"))
-                                || (car.steering_torque > 0.
-                                    && matches!(kind.as_str(), "fork right" | "atc right")))
-                        {
-                            self.speed.atc_paused = true;
-                        }
-                    }
-                }
-            } else {
-                self.speed.atc_paused = false;
-            }
-            if self.speed.atc_paused {
+                && matches!(kind.as_str(), "fork left" | "fork right");
+            let (pressed, torque) = car.map_or((false, 0.), |car| {
+                (car.steering_pressed, car.steering_torque)
+            });
+            if self.speed.fork_cancel.update(
+                self.speed.tick_now,
+                armed,
+                kind == "fork left",
+                pressed,
+                torque,
+            ) {
                 kind.push_str(" canceled");
             }
         }
