@@ -86,7 +86,7 @@ class HyundaiSafetyFlags(IntFlag):
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CANFD_CLUSTER_DIRECT_TX = 2048
-  CANFD_SPAS_BLINKERS = 4096
+  CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
   PEDAL_INTERCEPTOR = 8192
   PEDAL_INTERCEPTOR_RAY = 16384
   CANFD_BLINKER_KICK = 32768  # Observed SPAS + stalk contract on the camera-SCC harness
@@ -146,7 +146,7 @@ class HyundaiFlags(IntFlag):
   ALT_LIMITS_2 = 2 ** 26
   CANFD_CLUSTER_DIRECT_TX = 2 ** 27
 
-  CANFD_SPAS_BLINKERS = 2 ** 28
+  CANFD_SPAS_BLINKERS = 2 ** 28  # Retired; reserved for recorded CarParams
 
   PEDAL_INTERCEPTOR = 2 ** 29
 

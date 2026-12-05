@@ -2,7 +2,6 @@
 
 #include "safety_declarations.h"
 #include "safety_hyundai_common.h"
-#include "safety_hyundai_spas.h"
 
 const TorqueSteeringLimits HYUNDAI_CANFD_STEERING_LIMITS = {
   .max_steer = 512, //270,
@@ -225,7 +224,7 @@ bool hyundai_canfd_buffered_fwd = false;
 const int HYUNDAI_PARAM_CANFD_CLUSTER_DIRECT_TX = 2048;
 bool hyundai_canfd_cluster_rx_forwarding = false;
 // CanfdBlinkerKick (HyundaiSafetyFlags.CANFD_BLINKER_KICK, camera-SCC harness only, see hyundai_canfd_init). Without it
-// 0x7B1/0x165/0x16A are handled exactly as in carrot-wip: only through the CANFD_SPAS_BLINKERS lease.
+// APRK/SPAS output is admitted only by the separate Panda/Kick policy below.
 const int HYUNDAI_PARAM_CANFD_BLINKER_KICK = 32768;
 static bool hyundai_canfd_kick = false;
 
@@ -420,6 +419,7 @@ typedef struct {
   uint32_t push_us;
   uint32_t stock_us;
 } HyundaiSpasPiggyback;
+static CanMsg hyundai_kick_tx_list[128];
 static HyundaiSpasPiggyback hyundai_spas_pb[2];  // 0x165, 0x16A
 #define HYUNDAI_SPAS_PB_STOCK_US 100000U  // stock stream counts as present this long after its last frame
 #define HYUNDAI_SPAS_PB_HOLD_US 50000U    // a held frame older than this is dropped, not sent
@@ -575,7 +575,6 @@ static bool canfd_bfwd_reuse_last(CanfdBufferedFwd* st, CANPacket_t* pkt) {
 
 
 static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
-  hyundai_spas_rx(to_push, microsecond_timer_get());
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
 
@@ -683,11 +682,10 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   int addr = GET_ADDR(to_send);
   bool violation = false;
 
-  if (addr == 0x3C1) { return hyundai_stalk_tx(to_send, microsecond_timer_get()); }
-  // Without CANFD_BLINKER_KICK these ids take carrot-wip's path: the CANFD_SPAS_BLINKERS lease, which rejects them
-  // unless that flag is set. With it (never together with the lease) the CanfdBlinkerKick checks below apply.
+  // Retired host SPAS/parked-stalk output has no TX admission.
+  if (addr == 0x3C1) { return false; }
   if (!hyundai_canfd_kick && ((addr == 0x7B1) || (addr == 0x165) || (addr == 0x16A))) {
-    return hyundai_spas_tx(to_send, microsecond_timer_get());
+    return false;
   }
 
   if (addr == 0x10B) {
@@ -983,9 +981,8 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   }
 
   hyundai_common_init(param);
-  hyundai_spas_init(GET_FLAG(param, 4096), (hyundai_canfd_hda2 && !hyundai_camera_scc) ? 1 : 0);
-  // Kick buses are the camera-SCC harness's; the CANFD_SPAS_BLINKERS lease owns the same ids when it is on
-  hyundai_canfd_kick = GET_FLAG(param, HYUNDAI_PARAM_CANFD_BLINKER_KICK) && hyundai_camera_scc && !hyundai_spas_enabled;
+  // Bit4096 is retired and stays reserved: old/mixed configs cannot enable Kick.
+  hyundai_canfd_kick = GET_FLAG(param, HYUNDAI_PARAM_CANFD_BLINKER_KICK) && hyundai_camera_scc && !GET_FLAG(param, 4096);
 
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
@@ -1079,29 +1076,17 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     }
   }
 
-  if (hyundai_spas_enabled && (ret.tx_msgs_len + 4 <= 128)) {
-    int count = ret.tx_msgs_len;
-    for (int i = 0; i < count; i++) {
-      hyundai_spas_tx_list[i] = ret.tx_msgs[i];
-    }
-    hyundai_spas_tx_list[count++] = (CanMsg){0x3C1, hyundai_spas_bus, 8};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x7B1, hyundai_spas_bus, 8};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x165, hyundai_spas_bus, 24};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x16A, hyundai_spas_bus, 32};
-    ret.tx_msgs = hyundai_spas_tx_list;
-    ret.tx_msgs_len = count;
-  }
-  // CanfdBlinkerKick (exclusive with the lease above): APRK UDS on ECAN bus 0 and ACAN bus 1, SPAS1/SPAS2 on ECAN bus 0
+  // Kick: APRK on ECAN0/ACAN1 and SPAS on ECAN0.
   if (hyundai_canfd_kick && (ret.tx_msgs_len + 4 <= 128)) {
     int count = ret.tx_msgs_len;
     for (int i = 0; i < count; i++) {
-      hyundai_spas_tx_list[i] = ret.tx_msgs[i];
+      hyundai_kick_tx_list[i] = ret.tx_msgs[i];
     }
-    hyundai_spas_tx_list[count++] = (CanMsg){0x7B1, 0, 8};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x7B1, 1, 8};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x165, 0, 24};
-    hyundai_spas_tx_list[count++] = (CanMsg){0x16A, 0, 32};
-    ret.tx_msgs = hyundai_spas_tx_list;
+    hyundai_kick_tx_list[count++] = (CanMsg){0x7B1, 0, 8};
+    hyundai_kick_tx_list[count++] = (CanMsg){0x7B1, 1, 8};
+    hyundai_kick_tx_list[count++] = (CanMsg){0x165, 0, 24};
+    hyundai_kick_tx_list[count++] = (CanMsg){0x16A, 0, 32};
+    ret.tx_msgs = hyundai_kick_tx_list;
     ret.tx_msgs_len = count;
   }
   return ret;

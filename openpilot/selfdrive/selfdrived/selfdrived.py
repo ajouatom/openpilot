@@ -744,9 +744,11 @@ class SelfdriveD:
       if (meta.laneChangeState == LaneChangeState.laneChangeStarting and
           self.atc_lane_change_state_last in (LaneChangeState.off, LaneChangeState.preLaneChange) and
           self.sm.alive['carrotMan'] and self.sm.valid['carrotMan']):
-        direction = {LaneChangeDirection.left: 'left', LaneChangeDirection.right: 'right'}.get(meta.laneChangeDirection)
+        # Cereal enum readers compare equal to integer constants but hash by
+        # their string name, so integer-key dictionary lookup drops real cues.
+        direction = str(meta.laneChangeDirection)
         atc_type = self.sm['carrotMan'].atcType.removesuffix(' prepare')
-        if direction is not None and atc_type in (f'fork {direction}', f'atc {direction}', f'turn {direction}'):
+        if direction in ('left', 'right') and atc_type in (f'fork {direction}', f'atc {direction}', f'turn {direction}'):
           self.events.add(EventName.audioLaneChange)
       self.atc_lane_change_state_last = meta.laneChangeState
     if self.sm.alive['carrotMan']:
