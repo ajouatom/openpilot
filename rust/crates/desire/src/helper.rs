@@ -61,6 +61,9 @@ pub struct DesireHelper {
     queued_lane_change: u8,
     #[serde(skip)]
     finishing_timer: f64,
+    /// Seconds the driver has been steering against an ATC fork change.
+    #[serde(skip)]
+    fork_against: f64,
     #[serde(skip)]
     queued_wait: f64,
     #[serde(skip)]
@@ -191,6 +194,7 @@ impl Default for DesireHelper {
             pocket_done: false,
             atc_retry_timer: 0.0,
             atc_cancels: 0,
+            fork_against: 0.0,
             stalk_counts: None,
             queued_lane_change: 0,
             finishing_timer: 0.0,
@@ -1487,9 +1491,20 @@ impl DesireHelper {
         self.left.commit_last();
         self.right.commit_last();
         self.prev_desire_enabled = enabled;
-        let cancel = car.steering_pressed
+        let against = car.steering_pressed
             && ((car.steering_torque < 0.0 && blinker == 1)
                 || (car.steering_torque > 0.0 && blinker == 2));
+        // An ATC fork change ends only on a held push (carrot-man fork_cancel.rs uses
+        // the same 0.5 s): a one-frame touch on the wheel at the start of the change
+        // dropped the 문막 exit (00000d0e 75:09, closed-loop lane sim). A driver's own
+        // lane change still ends on the first push.
+        let fork = atc_only && self.atc_type.starts_with("fork");
+        self.fork_against = if against && fork {
+            self.fork_against + DT
+        } else {
+            0.0
+        };
+        let cancel = against && (!fork || self.fork_against >= FORK_CANCEL_HOLD_S);
         if cancel && self.lane_change_state != State::Off {
             self.lane_change_direction = 0;
             self.lane_change_state = State::Off;
@@ -1702,6 +1717,8 @@ fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
 /// the legal 30 m before the turn with room to spare. At 100 m the Hanam
 /// queue still blinked toward the curb for 28 s (00000d0c 116 min, 90 m).
 const LAST_LANE_WAIT_M: f64 = 60.0;
+/// A driver push against an ATC fork change must last this long to end it.
+const FORK_CANCEL_HOLD_S: f64 = 0.5;
 
 /// No lane to change into on this side now: the last lane, or less than a
 /// lane's width (2.5 m, held over frames) to the road edge.
@@ -2516,6 +2533,43 @@ mod pocket_tests {
             }
             assert_eq!(waited, expected, "lane {current}");
         }
+    }
+
+    #[test]
+    fn a_fork_change_ends_only_on_a_held_push() {
+        let keep = || Config {
+            atc_without_bsd: true,
+            ..Config::default()
+        };
+        let start = |helper: &mut DesireHelper| {
+            for _ in 0..200 {
+                helper
+                    .update(&middle_lane(300., "fork right"), keep, |_| None)
+                    .expect("valid model");
+                if helper.lane_change_state == State::Starting {
+                    return;
+                }
+            }
+            panic!("the fork change never started");
+        };
+        let mut back = middle_lane(300., "fork right");
+        back.car.steering_pressed = true;
+        back.car.steering_torque = 1.;
+        // 00000d0e 75:09: one frame on the wheel at the start of the change
+        let mut helper = atc_ready();
+        start(&mut helper);
+        helper.update(&back, keep, |_| None).expect("valid model");
+        helper
+            .update(&middle_lane(300., "fork right"), keep, |_| None)
+            .expect("valid model");
+        assert_eq!(helper.lane_change_state, State::Starting);
+        // a held push still ends it
+        let mut helper = atc_ready();
+        start(&mut helper);
+        for _ in 0..12 {
+            helper.update(&back, keep, |_| None).expect("valid model");
+        }
+        assert_eq!(helper.lane_change_state, State::Off);
     }
 
     #[test]
