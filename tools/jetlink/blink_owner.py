@@ -11,6 +11,7 @@ GRACE = .9  # Longer than the old receiver's command lease and in-flight send.
 
 
 def external_output_allowed(params):
+  # Retired legacy selection remains a block, never an automatic USB/BLE migration.
   return (params.get_bool('IsOnroad') and not params.get_bool('CanfdBlinkerControl')
           and not params.get_bool('CanfdBlinkerKick'))
 

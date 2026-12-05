@@ -1,5 +1,7 @@
 # CAN-FD SPAS indicators — carrot-nav-blink trial
 
+> Historical review: the legacy host SPAS output and parked trials were removed on 2026-12-05. Current output is Panda/SPAS (`CanfdBlinkerKick`); this document records the earlier experiments.
+
 The supplied f8448120/04dd4119 patch is adapted rather than applied verbatim.
 `CanfdBlinkerControl` defaults off and takes effect after reboot. Selection stops
 the comma-side Jetson USB2CAN sender before its BEGIN handshake. The existing

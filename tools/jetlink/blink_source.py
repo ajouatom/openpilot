@@ -76,8 +76,8 @@ class Events:
     return result[-4:]
 
 
-def main(fd, spas=False, ble=False, kick=False):
-  if spas or kick:
+def main(fd, ble=False, kick=False):
+  if kick:
     import os
     try:
       os.sched_setaffinity(0, {0, 1, 2, 3})
@@ -92,17 +92,13 @@ def main(fd, spas=False, ble=False, kick=False):
   with car.CarParams.from_bytes(Params().get('CarParams')) as cp:
     fingerprint = cp.carFingerprint
     front_radar_available = not getattr(cp, 'radarUnavailable', True)
-    native_hold = native_hold_supported(cp) and not (spas or kick)
+    native_hold = native_hold_supported(cp) and not kick
     if getattr(cp, 'passive', False):
       return
     if kick:
       from opendbc.car.hyundai.values import HyundaiSafetyFlags
       if (cp.brand != 'hyundai' or cp.passive or not any(
           cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in cp.safetyConfigs)):
-        return
-    if spas:
-      from opendbc.car.hyundai.values import HyundaiFlags
-      if cp.brand != 'hyundai' or not cp.flags & HyundaiFlags.CANFD_SPAS_BLINKERS or cp.passive:
         return
   sock = socket.socket(fileno=fd)
   sock.setblocking(False)
@@ -188,7 +184,7 @@ def main(fd, spas=False, ble=False, kick=False):
     # The shared road policy requires an explicit, fresh motorway/expressway
     # category. Missing road class or lane count alone never extends the window.
     tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
-    tbt_enabled = (not spas and mode == 2 and params.get_int('AutoTurnControl') in (1, 2) and
+    tbt_enabled = (mode == 2 and params.get_int('AutoTurnControl') in (1, 2) and
                    tbt_distance > 0)
     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
@@ -214,7 +210,7 @@ def main(fd, spas=False, ble=False, kick=False):
     own_tap = (observation.owned is not None and tap_echo.matches(
       now, cs, observation.owned[1], observation.owned[0], observation_feedback.value))
     observe_auto = observation.update(now, meta,
-      allowed=(not auto_paused and not spas and mode in (1, 2) and observation_enabled and ok and model_fresh and
+      allowed=(not auto_paused and mode in (1, 2) and observation_enabled and ok and model_fresh and
                observation_allowed(cs, sm['carControl'], sm['modelV2'], observed_source, now, observation.owned is not None, own_tap) and
                (observation.owned is not None or fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'ready')),
       busy=bool(commands) or auto is not None or (policy.hold is not None and policy.hold['source'] != 'observation') or
@@ -225,13 +221,13 @@ def main(fd, spas=False, ble=False, kick=False):
     peer_fresh = fresh(feedback.get('stamp'), now, .35)
     # Only a worker with live receiver feedback for this vehicle advertises a path.
     # Bind a request to that worker for its lifetime, even across adapter handoff.
-    voice.advertise(now, fingerprint, ok and mode == 2 and peer_fresh and (not spas or feedback.get('available') is True) and feedback.get('state') in
+    voice.advertise(now, fingerprint, ok and mode == 2 and peer_fresh and feedback.get('state') in
       ('ready', 'waiting', 'sending', 'waiting_previous_signal', 'driver_override'),
       lambda record: atomic_json(ASSISTANT_LANE_ROOT/'indicator-device.json', record))
     voice_auto = voice.select(meta, cs,
       allowed=(mode == 2 and auto_valid and sm['carControl'].latActive),
       peer_ready=peer_fresh and not feedback.get('lamps') and not feedback.get('accepted_id') and (
-        feedback.get('state') == 'ready' or (spas and feedback.get('state') == 'waiting')), hold=policy.hold,
+        feedback.get('state') == 'ready'), hold=policy.hold,
       busy=(auto is not None or bool(commands) or not peer_fresh or feedback.get('state') == 'driver_override'))
     if voice_auto:
       auto = voice_auto
@@ -248,7 +244,7 @@ def main(fd, spas=False, ble=False, kick=False):
     receiver_override = fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'
     # Kick reports a verified physical lever override; external receiver echoes
     # retain their existing confirmed-turn exception.
-    tbt_turn_hold = bool(not spas and not kick and native_hold and hold and hold['source'] == 'turn' and automatic.journey.active)
+    tbt_turn_hold = bool(not kick and native_hold and hold and hold['source'] == 'turn' and automatic.journey.active)
     # A confirmed TBT lamp is maintained by the comma-side lease. Receiver
     # one-touch ownership ending must not erase the ongoing turn. This cannot
     # activate a hold whose initial send and lamp were never acknowledged.
@@ -268,12 +264,12 @@ def main(fd, spas=False, ble=False, kick=False):
     activated_id = observation_feedback.activation(now, hold, cs, feedback, acknowledged, activated_id, ok)
     if feedback.get('state') == 'driver_override' and not continuing_turn:
       release_until = 0.
-    if commands or ((spas or not native_hold) and feedback.get('state') == 'driver_override'):
+    if commands or (not native_hold and feedback.get('state') == 'driver_override'):
       automatic.pending = None
       automatic.journey.pending = None
       automatic.journey.active = None
       automatic.journey.cancelled_until = now+3.
-    if not spas and policy.relight(now, activated_id, acknowledged and not receiver_override, cs.leftBlinker, cs.rightBlinker,
+    if policy.relight(now, activated_id, acknowledged and not receiver_override, cs.leftBlinker, cs.rightBlinker,
                                   retry_unlit=auto_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
       hold, activated_id = policy.hold, None
     model_fresh = ('modelV2' in sm.services and sm.valid['modelV2'] and sm.alive['modelV2'] and fresh(sm.recv_time['modelV2'], now, .35))
@@ -281,7 +277,7 @@ def main(fd, spas=False, ble=False, kick=False):
     boundary_direction = {'left':1, 'right':2}.get(str(getattr(meta, 'manualLaneIndicator', 'none')), 0)
     boundary_commands = boundary.read(now, boundary_direction,
       getattr(meta, 'manualLaneIndicatorMonoTime', 0)/1e9,
-      allowed=(not auto_paused and not hasattr(meta, 'observedIndicator') and not spas and mode in (1, 2) and params.get_bool('ManualLaneChangeIndicator') and
+      allowed=(not auto_paused and not hasattr(meta, 'observedIndicator') and mode in (1, 2) and params.get_bool('ManualLaneChangeIndicator') and
                ok and model_fresh and not commands and not hold and
                boundary_vehicle_allowed(cs, boundary_direction) and
                adjacent_lane(cs, sm['modelV2'], boundary_direction, now) and
@@ -335,7 +331,7 @@ def main(fd, spas=False, ble=False, kick=False):
         'id': voice.request, 'route': voice.route, 'direction': voice.direction, 'time': now, 'confirmed': bool(confirmation),
         'board_lamp': bool(ble and confirmation and feedback.get('lamps') is not None),
         'tap': voice_tap.sent(now, feedback, submitted and ok)})
-    if mode and not spas:
+    if mode:
       native_start = {}
       if (kick and submitted and ok and hold and hold['source'] == 'observation' and
           fresh(feedback.get('stamp'), now, .15) and feedback.get('accepted_id') == hold['id'] and
@@ -351,4 +347,6 @@ def main(fd, spas=False, ble=False, kick=False):
 
 
 if __name__ == '__main__':
-  main(int(sys.argv[1]), 'spas' in sys.argv[2:], 'ble' in sys.argv[2:], 'kick' in sys.argv[2:])
+  if 'spas' in sys.argv[2:]:
+    raise SystemExit('Retired SPAS output is unavailable')
+  main(int(sys.argv[1]), ble='ble' in sys.argv[2:], kick='kick' in sys.argv[2:])
