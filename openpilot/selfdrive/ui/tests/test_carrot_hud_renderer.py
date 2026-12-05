@@ -648,6 +648,7 @@ def test_vehicle_navigation_profile_does_not_force_speed_with_cruise_off(hud_mod
   assert not override.force_persist
 
 
+@pytest.mark.parametrize("desired_source", ["hda", "hda_curve", "hda_ramp", "vturn"])
 @pytest.mark.parametrize(
   ("curve_speed_kph", "is_ramp", "is_metric", "jtype", "jside", "jdist", "expected_label", "expected_text", "expected_badge"),
   (
@@ -659,7 +660,7 @@ def test_vehicle_navigation_profile_does_not_force_speed_with_cruise_off(hud_mod
 )
 def test_conditional_curve_ramp_and_junction_hud_draws(
   hud_module, monkeypatch, curve_speed_kph, is_ramp, is_metric, jtype, jside, jdist,
-  expected_label, expected_text, expected_badge,
+  expected_label, expected_text, expected_badge, desired_source,
 ):
   module, fake_ui_state = hud_module
   renderer = object.__new__(module.HudRenderer)
@@ -680,7 +681,7 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
     "carState": SimpleNamespace(),
     "carrotMan": SimpleNamespace(
       desiredSpeed=70.0,
-      desiredSource="hda_ramp" if is_ramp else "hda_curve",
+      desiredSource=desired_source,
       vehicleNaviCurveCurrentSpeed=curve_speed_kph,
       vehicleNaviCurveIsRamp=is_ramp,
       vehicleNaviJunctionType=jtype,
@@ -695,7 +696,14 @@ def test_conditional_curve_ramp_and_junction_hud_draws(
   renderer._draw_carrot_speed_panel(140, 600)
 
   preview_draws = [args for args in draws if args[1] == 485]
-  if expected_text is None:
+  override_draws = [args for args in draws if args[1] == 390 and args[2] in (555, 500)]
+  curve_source = desired_source in ("hda_curve", "hda_ramp", "vturn")
+  if curve_source:
+    # Curve-family overrides always render in the right-hand curve slot (one number, fixed position), never at x=390.
+    assert not any(args[0] in ("curve", "ramp", "vturn") for args in override_draws)
+    assert len([args for args in preview_draws if args[2] == 555]) == 1
+    assert any(args[0] in ("curve", "ramp", "vturn") and args[2] == 504 for args in preview_draws)
+  elif expected_text is None:
     assert preview_draws == []
   else:
     speed_draw = next(args for args in preview_draws if args[0] == expected_text)
@@ -974,3 +982,73 @@ def test_lane_hud_reads_real_cereal_bridge_and_clears(lane_hud):
   message.carrotNavi = build_carrot_navi_payload(snapshot, publish_mono_ns=100_000_000_000)
   sm['carrotNavi'] = message.carrotNavi
   assert renderer._get_lane_info_hud_data() is None
+def test_turn_info_hud_renders_compact_stock_navi_atc_without_goal_eta(hud_module, monkeypatch):
+  module, fake_ui_state = hud_module
+  renderer = object.__new__(module.HudRenderer)
+  renderer._font_display = object()
+  renderer._font_bold = object()
+  renderer._ic_turn_l = object()
+  renderer._draw_texture_rect = lambda *args, **kwargs: None
+  boxes = []
+  renderer._draw_round_box = lambda *args, **kwargs: boxes.append((args[:5], kwargs.get("line_color")))
+  texts = []
+  monkeypatch.setattr(module, "draw_text_ui_style", lambda *args, **kwargs: texts.append((args[0], args[4])))
+
+  fake_ui_state.is_metric = True
+  fake_ui_state.sm = {
+    "carrotMan": SimpleNamespace(
+      activeCarrot=0,
+      xTurnInfo=1,
+      xDistToTurn=1232,
+      nGoPosDist=0,
+      nGoPosTime=0,
+      atcType="turn left prepare",
+      szSdiDescr="",
+      szPosRoadName="",
+      szTBTMainText="좌회전",
+    ),
+  }
+
+  renderer._draw_turn_info_hud(module.rl.Rectangle(0, 0, 2160, 1080))
+  assert boxes[0][0][2] == 360  # compact card width
+  assert boxes[0][1] == module.rl.WHITE  # original white card border
+  assert boxes[1][0][4] == module.rl.Color(0, 255, 0, 100)  # original green prepare fill
+  assert ("좌회전", module.rl.WHITE) in texts
+  assert ("1.2 km", module.rl.WHITE) in texts
+  assert ("ATC 준비", module.rl.Color(180, 255, 180, 255)) in texts
+
+  # Inactive TBT without goal distance stays hidden
+  boxes.clear()
+  texts.clear()
+  fake_ui_state.sm["carrotMan"].xTurnInfo = -1
+  fake_ui_state.sm["carrotMan"].atcType = "none"
+  renderer._draw_turn_info_hud(module.rl.Rectangle(0, 0, 2160, 1080))
+  assert boxes == []
+  assert texts == []
+
+
+def test_gas_override_uses_vnavi_purple_only_while_vnavi_is_active(hud_module):
+  module, _ = hud_module
+  sm_vnavi = {
+    "longitudinalPlan": SimpleNamespace(cruiseTarget=0.0),
+    "carrotMan": SimpleNamespace(
+      desiredSpeed=45,
+      desiredSource="gas",
+      vehicleNaviAvailable=True,
+      remote="",
+    ),
+  }
+  ov_vnavi = module.SetSpeedOverride().compute(sm_vnavi, set_speed_kph=60)
+  assert (ov_vnavi.active, ov_vnavi.label, ov_vnavi.speed_color_mode) == (True, "gas", 3)
+
+  sm_ext = {
+    "longitudinalPlan": SimpleNamespace(cruiseTarget=0.0),
+    "carrotMan": SimpleNamespace(
+      desiredSpeed=45,
+      desiredSource="gas",
+      vehicleNaviAvailable=True,
+      remote="192.168.1.10",
+    ),
+  }
+  ov_ext = module.SetSpeedOverride().compute(sm_ext, set_speed_kph=60)
+  assert (ov_ext.active, ov_ext.label, ov_ext.speed_color_mode) == (True, "gas", 2)

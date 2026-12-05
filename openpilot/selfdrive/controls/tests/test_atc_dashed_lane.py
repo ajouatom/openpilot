@@ -89,6 +89,26 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   assert drive.h.lane_change_state == LCS.laneChangeStarting
 
 
+def test_right_pre_lane_move_waits_for_fresh_admission_and_confirmed_crossing(drive):
+  drive.h.atcPreLaneChange = True
+  drive.cs.vehicleNaviControlledAccessRoad = True
+  drive.cs.rightLaneLine = 15
+  drive.nav.atcType = 'fork right prepare'
+  drive.nav.xDistToTurn = 1500
+  drive.valid = False
+  assert drive.step(20) == LCS.preLaneChange
+  drive.valid = True
+  assert drive.step(2) == LCS.preLaneChange
+  assert drive.step(8) == LCS.laneChangeStarting
+
+  for _ in range(50):
+    if drive.step(probability=0.0) == LCS.preLaneChange:
+      break
+  assert drive.h.next_lane_change
+  assert not drive.h.atc_repeat_crossed
+  assert drive.step(20) == LCS.preLaneChange
+
+
 @pytest.mark.parametrize('raw', [0, 5, 11, 14, 20, 21, 25, 31, 45, -1])
 def test_retry_does_not_treat_solid_yellow_or_unknown_as_permitted_dashed(drive, raw):
   drive.cs.rightLaneLine = 25

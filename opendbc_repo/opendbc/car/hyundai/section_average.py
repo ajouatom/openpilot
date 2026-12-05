@@ -1,23 +1,23 @@
-"""Section-camera average-speed allowance for stock-navigation CAN (joongyu01/speedcam).
+"""Always-on flexible section-camera average-speed allowance for stock-navigation CAN.
 
-A section stays capped at its limit (the existing behaviour) until the driver
-unlocks it with one cruise + press or gas tap. Once unlocked, time banked below
-the limit (e.g. in congestion) may be spent up to the cruise set speed:
-B = elapsed_time - distance / limit, and B >= 0 keeps the running average at or
-below the limit whatever the remaining length is. The allowance spends B over a
-fixed horizon and falls back to the limit cap as B runs out. A long press of
-cruise - locks the section again; leaving the section resets it.
+Inside a speed-camera section, the running average target is the safety-factored limit
+(section_speed * safety_factor in cluster units, converted to vEgo units via vCluRatio).
+Time banked below that target (e.g. in congestion or behind slower traffic):
 
-Distances are carstate's vEgo odometer. vEgo reads about 0.6 % below GPS speed on
-this car (1.0054-1.0074 in five drives, p90 1.012; 2026-09-30), so the bank scales
-them by DISTANCE_SCALE and the allowance is an estimate of true (camera) speed.
+  bank = (allowed_distance - actual_distance) / target_speed_ms
+
+is spent automatically up to the driver's cruise set speed once traffic clears, while
+spot deceleration for start, intermediate, and end cameras stays intact. Because
+actual_distance <= allowed_distance is preserved throughout the section, the running
+average never exceeds the safety-factored target regardless of the remaining length.
 """
 
 SECTION_END_DEBOUNCE_S = 3.0
 SPEND_HORIZON_M = 1000.0
-MIN_BANK_S = 0.5
+MIN_HORIZON_M = 250.0
+MIN_BANK_S = 0.2
 MAX_ALLOWANCE_KPH = 250.0
-DISTANCE_SCALE = 1.015  # vEgo odometer -> true distance, with margin over the measured 1.006
+DISTANCE_SCALE = 1.015  # retained for external callers/tests
 
 
 class SectionAverage:
@@ -27,20 +27,41 @@ class SectionAverage:
   def reset(self):
     self.active = False
     self.unlocked = False
+    self.section_key = None
     self.limit_kph = 0.0
     self.start_time = 0.0
     self.start_distance = 0.0
+    self.last_time = 0.0
+    self.last_distance = 0.0
+    self.allowed_distance = 0.0
+    self.actual_distance = 0.0
     self.inactive_since = None
 
-  def update(self, section_active, limit_kph, now, total_distance):
+  def update(self, section_active, limit_kph, now, total_distance, *, section_key=None, auto_unlock=True):
     if section_active and limit_kph > 0:
       self.inactive_since = None
-      if not self.active or limit_kph != self.limit_kph:
+      key = section_key if section_key is not None else limit_kph
+      if not self.active or key != self.section_key:
         self.reset()
         self.active = True
-        self.limit_kph = limit_kph
+        self.section_key = key
+        self.limit_kph = float(limit_kph)
         self.start_time = now
         self.start_distance = total_distance
+        self.last_time = now
+        self.last_distance = total_distance
+        self.allowed_distance = 0.0
+        self.actual_distance = 0.0
+      else:
+        dt = max(0.0, now - self.last_time)
+        dd = max(0.0, total_distance - self.last_distance)
+        self.limit_kph = float(limit_kph)
+        self.allowed_distance += self._limit_ms() * dt
+        self.actual_distance += dd
+        self.last_time = now
+        self.last_distance = total_distance
+      if auto_unlock:
+        self.unlocked = True
     elif self.active:
       # 0x4B4 can drop for a frame; a real section end or exit lasts longer.
       if self.inactive_since is None:
@@ -61,16 +82,24 @@ class SectionAverage:
   def bank_seconds(self, now, total_distance):
     if not self.active:
       return 0.0
-    return (now - self.start_time) - (total_distance - self.start_distance) * DISTANCE_SCALE / self._limit_ms()
+    v_ms = self._limit_ms()
+    dt = max(0.0, now - self.last_time)
+    dd = max(0.0, total_distance - self.last_distance)
+    allowed = self.allowed_distance + v_ms * dt
+    actual = self.actual_distance + dd
+    return (allowed - actual) / v_ms
 
-  def allowance_kph(self, now, total_distance):
-    """True speed (km/h) that spends the bank over SPEND_HORIZON_M; 0 when locked or without bank."""
+  def allowance_kph(self, now, total_distance, *, remaining_distance=None):
+    """Target vEgo speed (km/h) that spends banked time over horizon; 0 when locked or without bank."""
     if not self.unlocked:
       return 0.0
     bank = self.bank_seconds(now, total_distance)
     if bank <= MIN_BANK_S:
       return 0.0
-    remaining_time = SPEND_HORIZON_M / self._limit_ms() - bank
-    if remaining_time <= SPEND_HORIZON_M / (MAX_ALLOWANCE_KPH / 3.6):
+    horizon_m = SPEND_HORIZON_M
+    if remaining_distance is not None and remaining_distance > 0.0:
+      horizon_m = min(SPEND_HORIZON_M, max(MIN_HORIZON_M, float(remaining_distance)))
+    remaining_time = horizon_m / self._limit_ms() - bank
+    if remaining_time <= horizon_m / (MAX_ALLOWANCE_KPH / 3.6):
       return MAX_ALLOWANCE_KPH
-    return min(MAX_ALLOWANCE_KPH, SPEND_HORIZON_M / remaining_time * 3.6)
+    return min(MAX_ALLOWANCE_KPH, horizon_m / remaining_time * 3.6)
