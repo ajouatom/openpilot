@@ -1,5 +1,18 @@
 # Repository memory
 
+- 2026-12-05: Owner124c/7 on66a728a starts ATC at27.148s but waits after
+ completion34.299s despite clear space/BSD/front inputs. Hyundai type0 means
+ ordinary dashed, not unknown; the12/02 retry mistakenly accepted only type5.
+ Admit known white/blue type0 and5 under the same fresh/full safety gates;
+ retain geometry admission on cars without OEM marking metadata. Crossing
+ was correctly confirmed in this case. Also replace integer-key enum lookup
+ for audio direction: real cereal enums have different hashes, dropping every
+ recorded cue. Serialized-reader tests now reproduce it.22 baseline failures;
+ related1359 pass,26 native cases defer to Linux. Six SHA-matched read-only
+ rlog/video files; same-input next admission34.546s without torque versus
+ recorded39.395s with torque. No closed-loop/physical guarantee or device writes.
+ Private at/work/atc-124c; preserve previous input histories in replay comparisons.
+
 - 2026-12-02: I5PE1233/1237 miss yellow-dashed -> white-dashed ATC admission;
  1237 also waits for next-lane torque. Recheck right executing ATC after0.2s
  fresh permitted dashed/geometry/front-list/BSD input, respecting torque mode,

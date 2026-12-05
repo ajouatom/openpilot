@@ -27,7 +27,12 @@ def audio():
   class SM(dict):
     pass
 
-  sm = SM(carrotMan=NS(atcType='fork right prepare'), modelV2=NS(meta=NS(laneChangeState=LCS.off, laneChangeDirection=LCD.right)))
+  # Use real cereal enums: their equality with integer constants does not imply
+  # matching dictionary hashes. Integer-only stand-ins missed dropped cues.
+  model = log.ModelDataV2.new_message()
+  model.meta.laneChangeState = 'off'
+  model.meta.laneChangeDirection = 'right'
+  sm = SM(carrotMan=NS(atcType='fork right prepare'), modelV2=model)
   sm.alive, sm.valid, sm.updated = (dict.fromkeys(sm, True) for _ in range(3))
   cues = []
   obj = NS(sm=sm, atc_type_last='', atc_lane_change_state_last=None, atc_turn_start=0, atc_turn_direction=LCD.none, events=NS(add=cues.append))
@@ -37,7 +42,12 @@ def audio():
       sm['modelV2'].meta.laneChangeState = state
     if nav is not None:
       sm['carrotMan'].atcType = nav
-    scope['update_atc_events'](obj)
+    # Match the SubMaster reader boundary, including serialized enum values.
+    with log.ModelDataV2.from_bytes(sm['modelV2'].as_reader().as_builder().to_bytes()) as decoded:
+      current = sm['modelV2']
+      sm['modelV2'] = decoded
+      scope['update_atc_events'](obj)
+      sm['modelV2'] = current
 
   step()
   return NS(sm=sm, obj=obj, cues=cues, step=step)
