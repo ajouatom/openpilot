@@ -12,6 +12,9 @@
 //! line_check, delay_tenths, latched_turn, lever_wait).
 //! REPLAY_FORK_CANCEL=1 drops the recorded " canceled" from atcType and
 //! applies carrot-man's current fork cancel (`serv/fork_cancel.rs`) instead.
+//! REPLAY_DUMP=PATH also writes each frame's desire input as one JSON line
+//! (`{"t": seconds, "input": Input}`, recorded comma lamp already dropped)
+//! for the closed-loop lane simulator (`examples/desire_step.rs`).
 use capnp::message::ReaderOptions;
 use openpilot_cereal::log_capnp::event;
 use openpilot_desire::{
@@ -80,6 +83,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut own_until = [0u64; 2];
     let refork = env::var("REPLAY_FORK_CANCEL").is_ok_and(|v| v == "1");
+    let mut dump = match env::var("REPLAY_DUMP") {
+        Ok(path) => Some(std::io::BufWriter::new(fs::File::create(path)?)),
+        Err(_) => None,
+    };
     let mut cancel = fork_cancel::ForkCancel::default();
     for path in &args[2..] {
         let bytes = fs::read(path)?;
@@ -159,6 +166,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         || (input.car.right_blinker && !own_right);
                     input.car.left_blinker &= !own_left;
                     input.car.right_blinker &= !own_right;
+                    if let Some(dump) = dump.as_mut() {
+                        writeln!(
+                            dump,
+                            "{{\"t\":{},\"input\":{}}}",
+                            now as f64 * 1e-9,
+                            serde_json::to_string(&input)?
+                        )?;
+                    }
                     let (pressed, torque) = (input.car.steering_pressed, input.car.steering_torque);
                     if refork {
                         let kind = input
