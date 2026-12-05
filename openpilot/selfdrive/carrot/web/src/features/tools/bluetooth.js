@@ -123,7 +123,12 @@ const buttonLabel = (base) => {
   return t(base);
 };
 const tokenLabel = (token) => { const [base, gesture] = splitGesture(token); return `${buttonLabel(base)} · ${t(gesture)}`; };
-const b1StateLabel = (value) => (value ? t(`b1State_${value}`) : "");
+const b1StateLabel = (value) => {
+  if (!value) return "";
+  const [state, ...details] = value.split(" · ");
+  const key = `b1State_${state}`, label = t(key);
+  return [label === key ? state : label, ...details].join(" · ");
+};
 let seenEvents = new Set();
 const element = (tag, text, className) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (className) e.className = className; return e; };
 const part = (id) => dialog.querySelector(`[data-bt="${id}"]`);
