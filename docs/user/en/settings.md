@@ -550,7 +550,7 @@ A hold-start request without confirmed lamp activation expires after four second
 
 `AutoTurnControlRightLaneChange` under ATC details adds to modes 1 and 2 and triggers the physical right indicator before a TBT right turn or right fork, at 10km/h or above and within the configured distance, until turning starts. It requires the supported USB2CAN indicator setup, a right lane, fresh OEM BSD and right-front gaps of at least 5 m both now and after three seconds; existing manual/Bluetooth lane-change behavior is unchanged. The maximum setting is 2000m, with a 500m cap on local roads or when road information is unknown. See [lane changes](lane-change.md).
 
-Right ATC waiting rechecks valid dashed-line, space, BSD and traffic conditions and can start without torque (`LaneChangeNeedTorque=0`). Each next lane requires an observed previous crossing/completion and a fresh check; the lane-change announcement follows the actual start.
+Right ATC waiting rechecks valid ordinary/composite dashed-line, space, BSD and traffic conditions and can start without torque (`LaneChangeNeedTorque=0`). Each next lane requires an observed previous crossing/completion and a fresh check; the lane-change announcement follows the actual start.
 
 `ManualTurnIndicator` requests an indicator when driver steering and vehicle rotation agree. The wheel must reach 42 degrees and move at least 22 degrees from the start of steering. Detection resumes two seconds after the previous indication last renewed its hold, once both lamps have also been off for one continuous second. The setting defaults to off and can detect parking turns. [Manual turn conditions](lane-change.md)
 

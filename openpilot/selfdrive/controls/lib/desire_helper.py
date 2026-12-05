@@ -564,7 +564,9 @@ class DesireHelper:
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
       line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
-      side.lane_line_info_raw in (15, 35) and side.lane_change_available and
+      # Hyundai type 0 is an ordinary dashed line; type 5 is DLM inner-dashed.
+      # Color 0 is unknown. Keep both dashed types for known white/blue lines.
+      side.lane_line_info_raw in (10, 15, 30, 35) and side.lane_change_available and
       side.bsd_hold_counter == 0 and not side.side_object_detected and
       not getattr(carstate, 'rightBlindspot', True) and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not getattr(carstate, 'tbtRightRearBlocked', True) and right_front_clear(radarState)
@@ -769,7 +771,12 @@ class DesireHelper:
                       can_start = True
               # The old line-edge/last-lane shortcuts must not bypass the new
               # admission when ATC starts across a dashed boundary without torque.
-              if can_start and atc_lane_change_only and not torque_applied and side.lane_line_info_mod == 5:
+              # Raw 0 also occurs on cars without OEM lane-type input; retain
+              # their existing geometry-based admission rather than requiring
+              # Hyundai-only lane/BSD metadata from those cars.
+              if can_start and atc_lane_change_only and not torque_applied and (
+                side.lane_line_info_mod == 5 or side.lane_line_info_raw in (10, 30)
+              ):
                 can_start = atc_dashed_ready
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
                 # Reserve our lamp before publishing its intent. A delayed blink must never become driver input.

@@ -45,18 +45,20 @@ def drive(monkeypatch):
   yield state
 
 
-def test_yellow_dashed_to_white_dashed_starts_without_torque(drive):
+@pytest.mark.parametrize('line', [10, 15, 30, 35])
+def test_yellow_dashed_to_permitted_dashed_starts_without_torque(drive, line):
   drive.cs.rightLaneLine = 25
   assert drive.step(10) == LCS.preLaneChange
-  drive.cs.rightLaneLine = 15
+  drive.cs.rightLaneLine = line
   assert drive.step(2) == LCS.preLaneChange
   assert drive.step(8) == LCS.laneChangeStarting
   assert not drive.cs.steeringPressed
 
 
 @pytest.mark.parametrize('previous_line', [21, 25])
+@pytest.mark.parametrize('line', [10, 15])
 @pytest.mark.parametrize('block', ['object', 'bsd', 'rear', 'narrow', 'stale_line', 'inputs', 'radar_fault'])
-def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, block, previous_line):
+def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, block, previous_line, line):
   drive.cs.rightLaneLine = previous_line
   drive.step(2)
   if block == 'object':
@@ -75,7 +77,7 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   else:
     drive.radar.radarErrors.radarFault = True
   drive.step(40)
-  drive.cs.rightLaneLine = 15
+  drive.cs.rightLaneLine = line
   assert drive.step(40) == LCS.preLaneChange
   drive.radar.leadsRight = []
   drive.radar.radarErrors.radarFault = False
@@ -87,7 +89,7 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   assert drive.h.lane_change_state == LCS.laneChangeStarting
 
 
-@pytest.mark.parametrize('raw', [0, 5, 10, 11, 14, 21, 25, 31, 45, -1])
+@pytest.mark.parametrize('raw', [0, 5, 11, 14, 20, 21, 25, 31, 45, -1])
 def test_retry_does_not_treat_solid_yellow_or_unknown_as_permitted_dashed(drive, raw):
   drive.cs.rightLaneLine = 25
   drive.step(3)
@@ -96,13 +98,20 @@ def test_retry_does_not_treat_solid_yellow_or_unknown_as_permitted_dashed(drive,
 
 
 @pytest.mark.parametrize('crossed', [True, False])
-def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed):
+@pytest.mark.parametrize('next_line', [10, 15, 30, 35])
+def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed, next_line):
   drive.cs.rightLaneLine = 15
   drive.cs.steeringPressed, drive.cs.steeringTorque = True, -500.0
   assert drive.step(3) == LCS.laneChangeStarting
   drive.cs.steeringPressed, drive.cs.steeringTorque = False, 0.0
+  drive.cs.rightLaneLine = next_line
   if crossed:
-    drive.h.crossing.since = 0.5
+    drive.md.laneLines[2].y[0] = 0.3
+    drive.step()
+    drive.md.laneLines[2].y[0] = 2.1
+    drive.step()
+    assert drive.h.crossing.since >= 0.
+    drive.md.laneLines[2].y[0] = 1.8
   for _ in range(50):
     if drive.step(probability=0.0) == LCS.preLaneChange:
       break
@@ -110,6 +119,29 @@ def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed):
   assert drive.h.atc_dashed_count == 0
   assert drive.step(2) == LCS.preLaneChange
   assert drive.step(8) == (LCS.laneChangeStarting if crossed else LCS.preLaneChange)
+
+
+def test_three_atc_lanes_each_require_crossing_finish_and_new_admission(drive):
+  drive.cs.rightLaneLine = 15
+  assert drive.step(10) == LCS.laneChangeStarting
+  for _ in range(2):
+    drive.md.laneLines[2].y[0] = 0.3
+    drive.step()
+    drive.md.laneLines[2].y[0] = 2.1
+    drive.step()
+    drive.md.laneLines[2].y[0] = 1.8
+    drive.cs.rightLaneLine = 10
+    for _ in range(50):
+      if drive.step(probability=0.) == LCS.preLaneChange:
+        break
+    assert drive.h.lane_change_state == LCS.preLaneChange
+    assert drive.h.next_lane_change and drive.h.atc_repeat_crossed
+    drive.cs.tbtRightRearBlocked = True
+    assert drive.step(10) == LCS.preLaneChange
+    drive.cs.tbtRightRearBlocked = False
+    assert drive.step(2) == LCS.preLaneChange
+    assert drive.step(8) == LCS.laneChangeStarting
+    assert not drive.cs.steeringPressed
 
 
 @pytest.mark.parametrize(
@@ -130,7 +162,8 @@ def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed):
     'opposite_torque',
   ],
 )
-def test_retry_keeps_configuration_driver_and_vehicle_guards(drive, block):
+@pytest.mark.parametrize('line', [10, 15])
+def test_retry_keeps_configuration_driver_and_vehicle_guards(drive, block, line):
   drive.cs.rightLaneLine = 25
   drive.step(3)
   if block == 'torque_setting':
@@ -159,7 +192,7 @@ def test_retry_keeps_configuration_driver_and_vehicle_guards(drive, block):
     drive.lateral = False
   else:
     drive.cs.steeringPressed, drive.cs.steeringTorque = True, 500.0
-  drive.cs.rightLaneLine = 15
+  drive.cs.rightLaneLine = line
   for _ in range(20):
     assert drive.step() != LCS.laneChangeStarting
 
