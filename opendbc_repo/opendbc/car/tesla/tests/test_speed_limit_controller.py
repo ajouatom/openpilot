@@ -64,38 +64,15 @@ def test_controller_runs_when_carrot_speed_control_is_inactive(active_carrot):
   assert len(controller.update(fake_control(active_carrot), state, 2_500_000_000)) == 1
 
 
-@pytest.mark.parametrize("active_carrot", [2, 3, 4, 5, 6])
-def test_controller_waits_while_carrot_speed_control_is_active(active_carrot):
+@pytest.mark.parametrize("active_carrot", [0, 1, 2, 3, 4, 5, 6])
+def test_controller_runs_regardless_of_carrot_navigation_state(active_carrot):
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlags.AUTO_SPEED_LIMIT))
   state = fake_state()
 
   assert controller.update(fake_control(active_carrot), state, 2_000_000_000) == []
-  state.tesla_speed_limit_target_nanos = 3_000_000_000
-  assert controller.update(fake_control(active_carrot), state, 3_000_000_000) == []
-
-  state.tesla_speed_limit_target_nanos = 3_100_000_000
-  assert controller.update(fake_control(1), state, 3_100_000_000) == []
-  state.tesla_speed_limit_target_nanos = 3_600_000_000
-  state.tesla_speed_button_template_nanos = 3_600_000_000
-  assert len(controller.update(fake_control(1), state, 3_600_000_000)) == 1
-
-
-def test_navigation_clears_pending_feedback_and_requires_a_stable_target_on_return():
-  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlags.AUTO_SPEED_LIMIT))
-  state = fake_state()
-  assert controller.update(fake_control(), state, 2_000_000_000) == []
-  assert len(controller.update(fake_control(), state, 2_500_000_000)) == 1
-  assert controller.pending_direction == 1
-
-  state.tesla_speed_limit_target_nanos = 2_600_000_000
-  assert controller.update(fake_control(3), state, 2_600_000_000) == []
-  assert controller.pending_direction == 0
-
-  state.tesla_speed_limit_target_nanos = 2_700_000_000
-  assert controller.update(fake_control(), state, 2_700_000_000) == []
-  state.tesla_speed_limit_target_nanos = 3_199_999_999
-  assert len(controller.update(fake_control(), state, 3_199_999_999)) == 0
-  assert len(controller.update(fake_control(), state, 3_200_000_000)) == 1
+  state.tesla_speed_limit_target_nanos = 2_500_000_000
+  state.tesla_speed_button_template_nanos = 2_500_000_000
+  assert len(controller.update(fake_control(active_carrot), state, 2_500_000_000)) == 1
 
 
 @pytest.mark.parametrize("gate", ["sensors", "can", "future_target", "zero_target", "future_template", "zero_template"])
