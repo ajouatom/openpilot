@@ -5,7 +5,7 @@ from openpilot.common.tbt_signal import lane_request
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.stalk_trial import crc
-from opendbc.car.hyundai.spas import Session, SPAS
+from opendbc.car.hyundai.spas import StockMonitor, SPAS
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json, RUNTIME
 from tools.jetlink.blink_owner import Owner  # noqa: TID251 -- shared physical output lease
 from tools.jetlink.blink_protocol import Process, fresh  # noqa: TID251 -- common indicator policy worker
@@ -19,7 +19,7 @@ class KickOutput:
     self.event = event
     self.owner = Owner('CANFD Kick')
     self.bus = CanBus(cp).ECAN if self.configured else None
-    self.contract = Session(self.bus)
+    self.contract = StockMonitor(self.bus)
     self.contract_admitted = False
     self.next_update = self.last_journal = 0.
     self.direction = 0
@@ -98,7 +98,7 @@ class KickOutput:
       self.owner.acquire(enabled)
       self.next_update = now + .05
     if not enabled or not self.owner.held:
-      self.contract = Session(self.bus)
+      self.contract = StockMonitor(self.bus)
       self.contract_admitted = False
     # Require ten advancing CRC-valid stock frames before a new request.
     # During an admitted session the ECU may deliberately go quiet; the

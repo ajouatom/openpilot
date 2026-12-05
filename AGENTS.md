@@ -1,5 +1,18 @@
 # Repository memory
 
+- 2026-12-05: Owner retires duplicate CanfdBlinkerControl and its parked trials.
+  Remove catalog entries, card sender, source mode and legacy firmware TX lease;
+  preserve Panda/Kick ACK and piggyback behavior. Reserve old flag4096 and reject
+  old/mixed TX configurations. Keep old selection only as an external-output block,
+  cleared by explicit compatible Kick selection; never auto-enable a new output.
+  Non-camera legacy coverage is not automatically migrated. Kick send-mode now
+  shows explicit0/1 choices, saved values unchanged. Extract receive-only stock
+  monitor:8000 observations exact;96 synthetic source-loop comparisons/768 packets
+  exact across USB/BLE/Kick.22 baseline interface retirement failures,48 corrected
+  combinations pass;1485 related local checks/62 skips,250 web and25Wiki pass.
+  One broader Windows check lacks fcntl; native safety/build CI follows publication.
+  No vehicle writes/flash or physical validation. Private scratch2026-12-05-retire-spas.
+
 - 2026-12-05: Owner124c/7 on66a728a starts ATC at27.148s but waits after
  completion34.299s despite clear space/BSD/front inputs. Hyundai type0 means
  ordinary dashed, not unknown; the12/02 retry mistakenly accepted only type5.
