@@ -174,7 +174,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg` | 레인모드 경로의 좌우 위치와 카메라 YAW 미세 보정 |
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
 | [Jetlink 폰 모델](jetlink.md) | `JetlinkJoinDriving` | 준비된 폰 모델이 주행 중 직진에서도 넘어갈지 (기본 1) |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcTurnPointShift`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
+| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcTurnPointShift`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
@@ -182,7 +182,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 `ATC 차선변경 BSD 없이 허용`(`AtcLaneChangeNoBsd`)은 기본값 `0`입니다. 내비 자동 턴(ATC)이 회전 전에 이미 있는 옆 차로로 옮길 때, 그쪽 BSD가 이번 주행에서 작동한 뒤에만 스스로 시작합니다. BSD가 없는 차는 `1`로 켜면 BSD 확인 없이 스스로 시작하며, 운전자가 옆·뒤를 직접 확인해야 합니다. [동작 조건](lane-change.md#atclanechangenobsd--atc-차선변경-bsd-없이-허용)을 참고하세요.
 
-`내비 모델 지도 차량 방향`(`MapCarHeading`)은 기본값 `1`입니다. N16 같은 내비 모델이 받는 흑백 경로 지도를 경로에 붙인 위치와 차량 진행 방향 기준으로 그려, 회전 직전에도 지도가 카메라에 보이는 도로와 맞습니다. `0`은 원본 방식(경로에 붙인 위치, 경로 앞뒤 50m 방향)입니다. [자세한 설명](carrot-web.md#내비-지도와-목적지-검색-navigation)을 참고하세요.
+`내비 모델 지도 차량 방향`(`MapCarHeading`)은 기본값 `2`입니다. N16 같은 내비 모델이 받는 흑백 경로 지도를 경로에 붙인 위치와 차량 진행 방향 기준으로 그리고(`1`), 경로선은 차 뒤 30m부터 앞 260m까지만 그리며 차 앞 10m 경로가 차 진행 방향을 향하도록 맞춥니다(`2`). `0`은 원본 방식(경로에 붙인 위치, 경로 앞뒤 50m 방향)입니다. `내비 모델 안내 명령`(`NavModelCommand`)은 기본값 `0`으로, 다음 회전 종류·거리(47칸)를 모델에 넣지 않고 경로는 지도로만 전달합니다. N16은 이 값을 방향 정보로 쓰지 못해 넣으면 오히려 경로가 흔들립니다. `1`은 원본처럼 넣습니다. [자세한 설명](carrot-web.md#내비-지도와-목적지-검색-navigation)을 참고하세요.
 
 `ATC 차로 수 반영`(`AtcLaneCount`)은 기본값 `1`입니다. 표준노드링크로 지금 도로의 차로 수를 알아, 3차로 이상이면 좌·우회전 ATC 차선변경을 더 일찍 시작합니다. 노드링크 파일은 업데이트 뒤 자동으로 받으며, 받기 전에는 원본과 같습니다. [동작 조건](lane-change.md#atclanecount--atc-차로-수-반영)을 참고하세요.
 
