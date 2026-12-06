@@ -110,10 +110,23 @@ pub fn styled(
     )
 }
 
-pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
+pub(crate) fn badge(
+    context: &Context,
+    jetson: &mut super::jetson::JetsonHud,
+    draw: &mut dyn Draw,
+    rect: Rect,
+) -> Result<(), Error> {
     let ui = context.ui.borrow();
     let status = &ui.slow;
-    if !(status.jetlink_badge.is_some()
+    let mici = context.device_type == "mici";
+    let jetlink = if mici {
+        jetson.refresh(context);
+        jetson.badge.as_ref().map(|b| (b.text.as_str(), b.style.as_str()))
+    } else {
+        status.jetlink_badge.as_ref().map(|b| (b.text.as_str(), b.style.as_str()))
+    };
+    if !(jetlink.is_some()
+        || status.recovery_badge.is_some()
         || status.delivery_badge.is_some()
         || status.usbgpu_present
         || status.usbgpu_active
@@ -162,14 +175,20 @@ pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), E
         }
     }
     if !status.usbgpu_active {
-        for badge in [&status.jetlink_badge, &status.recovery_badge]
-            .into_iter()
-            .flatten()
-        {
+        if let Some((label, tone)) = jetlink {
+            text = label;
+            style = tone;
+        }
+        if let Some(badge) = &status.recovery_badge {
             text = &badge.text;
             style = &badge.style;
         }
     }
+    let timing = if mici && !status.usbgpu_active && status.recovery_badge.is_none() {
+        jetson.timing.as_ref()
+    } else {
+        None
+    };
     let big = context.big;
     let tint = match style {
         "active" => color(0, 255, 0, if big { 210 } else { 230 }),
@@ -194,7 +213,10 @@ pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), E
     };
     let (pad_x, pad_y) = if big { (18.0, 8.0) } else { (10.0, 5.0) };
     let size = text_layout::measure(draw, font, text, font_size, 0.0);
-    let width = f64::from(size.x) + pad_x * 2.0;
+    let extra = timing.map_or(0.0, |(value, _)| {
+        pad_x + f64::from(text_layout::measure(draw, font, value, font_size, 0.0).x)
+    });
+    let width = f64::from(size.x) + pad_x * 2.0 + extra;
     let badge = Rect {
         x: math::float(
             f64::from(rect.x) + f64::from(rect.width)
@@ -229,5 +251,22 @@ pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), E
             spacing: 0.0,
             color: tint,
         },
-    )
+    )?;
+    if let Some((value, color)) = timing {
+        crate::paint::text(
+            draw,
+            openpilot_ui_framework::geometry::Point {
+                x: math::float(f64::from(badge.x) + 2.0 * pad_x + f64::from(size.x)),
+                y: math::float(f64::from(badge.y) + pad_y),
+            },
+            crate::paint::Text {
+                value,
+                font,
+                size: font_size,
+                spacing: 0.0,
+                color: *color,
+            },
+        )?;
+    }
+    Ok(())
 }

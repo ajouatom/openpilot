@@ -36,6 +36,7 @@ type OverlayKey = (
     bool,
 );
 pub struct Hud {
+    jetson: crate::onroad::hud::jetson::JetsonHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
     overlay_state: Option<crate::overlay_state::Shared>,
     traffic: Option<TrafficInfo>,
@@ -71,6 +72,7 @@ pub struct Hud {
 impl Hud {
     pub fn new(context: Context, canvas: &mut Canvas, fps: f64) -> Result<Self, Error> {
         Ok(Self {
+            jetson: Default::default(),
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(1),
             overlay_state: None,
             traffic: None,
@@ -286,7 +288,7 @@ impl Widget for Hud {
             |draw| {
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
-                common::badge(&self.context, draw, self.state.rect)
+                common::badge(&self.context, &mut self.jetson, draw, self.state.rect)
             },
         );
         self.overlay = overlay;
