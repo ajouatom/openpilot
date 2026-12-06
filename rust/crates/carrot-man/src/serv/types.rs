@@ -224,7 +224,9 @@ pub struct SpeedState {
     pub max_left_seconds: i64,
     pub carrot_left_seconds: i64,
     pub sdi_inform: bool,
-    pub atc_paused: bool,
+    pub fork_cancel: super::fork_cancel::ForkCancel,
+    /// Monotonic time of the current tick (s), for the fork cancel.
+    pub tick_now: f64,
     pub atc_activate_count: i64,
 }
 impl Default for SpeedState {
@@ -247,7 +249,8 @@ impl Default for SpeedState {
             max_left_seconds: 100,
             carrot_left_seconds: 100,
             sdi_inform: false,
-            atc_paused: false,
+            fork_cancel: Default::default(),
+            tick_now: 0.,
             atc_activate_count: 0,
         }
     }

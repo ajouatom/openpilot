@@ -203,6 +203,7 @@ impl CarrotServ {
                 self.nav.active_carrot = 4;
             }
         }
+        self.speed.tick_now = input.now;
         let mut atc = self.auto_turn((self.nav.turn_info, self.nav.x_turn_distance), car, true);
         let mut next_atc = self.auto_turn(
             (self.nav.next_turn_info, self.nav.x_next_turn_distance),

@@ -61,6 +61,9 @@ pub struct DesireHelper {
     queued_lane_change: u8,
     #[serde(skip)]
     finishing_timer: f64,
+    /// Seconds the driver has been steering against an ATC fork change.
+    #[serde(skip)]
+    fork_against: f64,
     #[serde(skip)]
     queued_wait: f64,
     #[serde(skip)]
@@ -191,6 +194,7 @@ impl Default for DesireHelper {
             pocket_done: false,
             atc_retry_timer: 0.0,
             atc_cancels: 0,
+            fork_against: 0.0,
             stalk_counts: None,
             queued_lane_change: 0,
             finishing_timer: 0.0,
@@ -765,6 +769,24 @@ impl DesireHelper {
             // TMAP says this lane already keeps to the route (both lanes of an
             // overpass go straight, a right turn allowed from lanes 3-4): stay.
             if navigation.in_route_lane() {
+                self.atc_active = 0;
+            } else if matches!(kind, "atc left" | "atc right")
+                && navigation.x_dist_to_turn > LAST_LANE_WAIT_M
+                && no_lane_yet(if kind == "atc left" {
+                    &self.left
+                } else {
+                    &self.right
+                })
+            {
+                // No lane on that side yet (the last lane, or no lane-wide room
+                // to the road edge even where a curb or parking line reads as
+                // an outer line, 00000d0e 94 min) and still far from the
+                // turn: nothing to change into yet. Blinking here waits for a
+                // pocket that is not there; on the Hanam drive it blinked 75-190 m before a right
+                // turn in a queue beside the curb (00000d0c 107-116 min). Wait
+                // silently: a pocket that opens ends `no_lane_yet` and the
+                // request resumes; within LAST_LANE_WAIT_M the request blinks
+                // and waits for the pocket as before.
                 self.atc_active = 0;
             } else if self.atc_active != 2 {
                 blinker = if matches!(kind, "fork left" | "atc left") {
@@ -1469,9 +1491,20 @@ impl DesireHelper {
         self.left.commit_last();
         self.right.commit_last();
         self.prev_desire_enabled = enabled;
-        let cancel = car.steering_pressed
+        let against = car.steering_pressed
             && ((car.steering_torque < 0.0 && blinker == 1)
                 || (car.steering_torque > 0.0 && blinker == 2));
+        // An ATC fork change ends only on a held push (carrot-man fork_cancel.rs uses
+        // the same 0.5 s): a one-frame touch on the wheel at the start of the change
+        // dropped the 문막 exit (00000d0e 75:09, closed-loop lane sim). A driver's own
+        // lane change still ends on the first push.
+        let fork = atc_only && self.atc_type.starts_with("fork");
+        self.fork_against = if against && fork {
+            self.fork_against + DT
+        } else {
+            0.0
+        };
+        let cancel = against && (!fork || self.fork_against >= FORK_CANCEL_HOLD_S);
         if cancel && self.lane_change_state != State::Off {
             self.lane_change_direction = 0;
             self.lane_change_state = State::Off;
@@ -1678,6 +1711,21 @@ fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
         && !blindspot
 }
 
+/// Distance to the turn within which an ATC lane request with no lane on its
+/// side yet blinks and waits for the turn pocket. Farther out it waits without
+/// the lamp and starts once the pocket is seen; 60 m keeps the lamp on through
+/// the legal 30 m before the turn with room to spare. At 100 m the Hanam
+/// queue still blinked toward the curb for 28 s (00000d0c 116 min, 90 m).
+const LAST_LANE_WAIT_M: f64 = 60.0;
+/// A driver push against an ATC fork change must last this long to end it.
+const FORK_CANCEL_HOLD_S: f64 = 0.5;
+
+/// No lane to change into on this side now: the last lane, or less than a
+/// lane's width (2.5 m, held over frames) to the road edge.
+fn no_lane_yet(side: &SideState) -> bool {
+    last_lane(side) || (!side.lane_available && !side.edge_available)
+}
+
 fn last_lane(side: &SideState) -> bool {
     side.lane_exist_count.counter <= 0 && !side.lane_change_available_geom
 }
@@ -1746,6 +1794,59 @@ fn classify(
         }
     } else {
         Maneuver::LaneChange
+    }
+}
+
+#[cfg(test)]
+mod atc_last_lane_tests {
+    use super::DesireHelper;
+    use crate::types::Navigation;
+
+    fn blink(kind: &str, right_last: bool, distance: f64) -> u8 {
+        let mut helper = DesireHelper::new(false, None);
+        // last_lane: no outer line for a while and no room to the edge
+        helper.right.lane_exist_count.counter = if right_last { -5 } else { 5 };
+        helper.right.lane_available = !right_last;
+        helper.right.lane_change_available_geom = !right_last;
+        let navigation = Navigation {
+            atc_type: kind.into(),
+            x_dist_to_turn: distance,
+            ..Navigation::default()
+        };
+        helper.atc_blinker(&navigation, 0, None).0
+    }
+
+    #[test]
+    fn no_early_pre_turn_lane_change_blink_toward_the_curb() {
+        assert_eq!(blink("atc right", true, 190.), 0);
+        assert_eq!(blink("atc right", true, 90.), 0);
+        assert_eq!(blink("atc right", false, 190.), 2);
+    }
+
+    #[test]
+    fn a_curb_line_read_as_a_lane_line_is_not_a_lane() {
+        let mut helper = DesireHelper::new(false, None);
+        helper.right.lane_exist_count.counter = 5; // an outer "line" is seen
+        helper.right.lane_available = false; // but 1 m to the road edge
+        helper.right.edge_available = false;
+        let navigation = Navigation {
+            atc_type: "atc right".into(),
+            x_dist_to_turn: 190.,
+            ..Navigation::default()
+        };
+        assert_eq!(helper.atc_blinker(&navigation, 0, None).0, 0);
+    }
+
+    #[test]
+    fn near_the_turn_the_last_lane_blinks_and_waits_for_the_pocket() {
+        assert_eq!(blink("atc right", true, 45.), 2);
+        assert_eq!(blink("atc left", false, 45.), 1);
+    }
+
+    #[test]
+    fn the_turn_and_forks_still_blink_from_the_last_lane() {
+        assert_eq!(blink("turn right", true, 190.), 2);
+        assert_eq!(blink("fork right", true, 190.), 2);
     }
 }
 
@@ -2432,6 +2533,43 @@ mod pocket_tests {
             }
             assert_eq!(waited, expected, "lane {current}");
         }
+    }
+
+    #[test]
+    fn a_fork_change_ends_only_on_a_held_push() {
+        let keep = || Config {
+            atc_without_bsd: true,
+            ..Config::default()
+        };
+        let start = |helper: &mut DesireHelper| {
+            for _ in 0..200 {
+                helper
+                    .update(&middle_lane(300., "fork right"), keep, |_| None)
+                    .expect("valid model");
+                if helper.lane_change_state == State::Starting {
+                    return;
+                }
+            }
+            panic!("the fork change never started");
+        };
+        let mut back = middle_lane(300., "fork right");
+        back.car.steering_pressed = true;
+        back.car.steering_torque = 1.;
+        // 00000d0e 75:09: one frame on the wheel at the start of the change
+        let mut helper = atc_ready();
+        start(&mut helper);
+        helper.update(&back, keep, |_| None).expect("valid model");
+        helper
+            .update(&middle_lane(300., "fork right"), keep, |_| None)
+            .expect("valid model");
+        assert_eq!(helper.lane_change_state, State::Starting);
+        // a held push still ends it
+        let mut helper = atc_ready();
+        start(&mut helper);
+        for _ in 0..12 {
+            helper.update(&back, keep, |_| None).expect("valid model");
+        }
+        assert_eq!(helper.lane_change_state, State::Off);
     }
 
     #[test]
