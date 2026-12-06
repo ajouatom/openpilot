@@ -87,13 +87,18 @@ class CarInterface(CarInterfaceBase):
       elif 0x400 in fingerprint[CAN.ACAN] and 0x41D in fingerprint[CAN.ACAN]:
         print("##### Radar Group 3 detected (0x400-0x41D)")
         ret.extFlags |= HyundaiExtFlags.RADAR_GROUP3.value
-      if all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x235, 0x249)):
+      has_corner_radar_235 = all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x235, 0x249))
+      has_corner_radar_180 = all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x180, 0x185))
+      if has_corner_radar_235:
         ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value
         print("##### Corner radar objects 0x235 group detected")
-      if all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x180, 0x185)):
+      if has_corner_radar_180:
         ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value
         print("##### Corner radar objects 0x180 group detected")
-      if (all(fingerprint[CAN.ACAN].get(addr) == 24 for addr in range(0x241, 0x250)) and
+      # 0x241은 235/180과 상호배타: 둘 중 하나라도 있으면 241을 켜지 않는다.
+      # 기존 차종의 코너레이더 동작을 바꾸지 않고, 241이 없는 차에 우연히 켜지는 것을 막는다.
+      if (not has_corner_radar_235 and not has_corner_radar_180 and
+          all(fingerprint[CAN.ACAN].get(addr) == 24 for addr in range(0x241, 0x250)) and
           all(fingerprint[CAN.ACAN].get(addr) == 24 for addr in range(0x279, 0x288))):
         ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_241.value
         print("##### Corner radar objects 0x241/0x279 group detected")
