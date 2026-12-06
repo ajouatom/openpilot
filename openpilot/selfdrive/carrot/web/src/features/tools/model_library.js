@@ -30,6 +30,7 @@ async function action(kind, model) {
 }
 function hostModel(library, host) {
   if (!host?.sha256) return "";
+  if (host.sha256 === "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e") return `N16 KR v8 · ${t("noo")}`;
   const known = library.models.find(m => m.jetson_sha256 === host.sha256);
   return known ? `${known.name} · ${t(known.noo ? "noo" : "no_noo")}` : host.sha256.slice(0, 12);
 }
@@ -103,7 +104,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, internal,
+    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
     host?.sha256, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
@@ -157,6 +158,23 @@ export function renderLibrary(library, force = false, host = null) {
     select.disabled = false;
   });
   editor.append(label);
+  if (library.orin_model) {
+    const orinLabel = text("label", "Jetson Orin USB · 주차 후 재연결");
+    const orin = document.createElement("select");
+    for (const [id, name] of [["default", "기존 연결 방식"], ["n16", "N16 Nav"], ["n16-kr-v8", "N16 KR v8 (시험)"]]) {
+      const option = text("option", name);
+      option.value = id;
+      orin.append(option);
+    }
+    orin.value = library.orin_model;
+    orin.addEventListener("change", async () => {
+      orin.disabled = true;
+      if (!await action("orin", orin.value)) renderLibrary(library, true, host);
+      orin.disabled = false;
+    });
+    orinLabel.append(orin);
+    editor.append(orinLabel);
+  }
   if (hostText) editor.append(text("p", hostText));
   const picked = library.models.find(m => m.id === library.app_pick?.model);
   if (picked) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));

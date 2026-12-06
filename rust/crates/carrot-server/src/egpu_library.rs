@@ -131,6 +131,8 @@ pub fn status(repository: &Path) -> serde_json::Value {
         .status(monotonic())
         .unwrap_or_else(|error| serde_json::json!({"error": error.to_string()}));
     value["internal_model"] = internal_status(repository);
+    value["orin_model"] =
+        serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
     let cache = jetlink_cache();
     if let Some(pick) = openpilot_jetlink::app_pick::read(&cache) {
         let failed = openpilot_jetlink::app_pick::current(&cache).is_none();
@@ -174,10 +176,17 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let library = Library::for_runtime(&repository);
         let key = body["model"].as_str().unwrap_or_default();
+        if body["action"] == "orin" {
+            openpilot_jetlink::jetson_pick::save(&jetlink_cache(), key)
+                .map_err(|e| e.to_string())?;
+            return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
+        }
         if body["action"] == "internal" {
             select_internal(key)?;
             let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
             status["internal_model"] = internal_status(&repository);
+            status["orin_model"] =
+                serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
             return Ok(serde_json::json!({"ok": true, "library": status}));
         }
         let available = library.available().map_err(|e| e.to_string())?;
@@ -191,6 +200,8 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
         status["internal_model"] = internal_status(&repository);
+        status["orin_model"] =
+            serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
         if app_pick.is_ok() {
             status["app_pick"] = serde_json::json!({"model": key});
         }

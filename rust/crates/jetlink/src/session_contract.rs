@@ -20,8 +20,8 @@ impl SessionContract {
     }
     pub fn parse(raw: Value, version: Version) -> Result<Self, Error> {
         let spec = ModelSpec::parse(&serde_json::to_vec(&raw)?)?;
-        // Only the existing, separately validated native contract retains its
-        // historic stateful-v2 exception. Source Cinque v2 has another SHA.
+        // The native contract keeps its historic v2 layout. Approved Orin
+        // navigation models use the same local scalar layout as v3.
         let packed = if version == Version::V2 && raw == contract::contract()? {
             contract::PACKED_FLOATS
         } else {

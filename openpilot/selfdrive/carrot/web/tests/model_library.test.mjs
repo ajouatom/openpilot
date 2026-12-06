@@ -181,3 +181,23 @@ test('internal model choices include POPv2 and an uninstalled model is not selec
   assert.match(select.children[1].textContent, /not installed/);
   assert.match(root.querySelector('p').textContent, /^Internal model: CD210 · POPv2 failed/);
 });
+
+test('Orin trial selection and rollback use the dedicated host preference', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const calls = [];
+  globalThis.postJson = async (_url, body) => {
+    calls.push(body);
+    return { library: { ...data, orin_model: body.model } };
+  };
+  const selector = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  renderLibrary({ ...data, orin_model: 'default' });
+  for (const id of ['n16-kr-v8', 'n16', 'default']) {
+    const select = selector();
+    select.value = id;
+    await select.events.change();
+    assert.equal(selector().value, id);
+  }
+  assert.deepEqual(calls, ['n16-kr-v8', 'n16', 'default'].map(model => ({ action: 'orin', model })));
+});

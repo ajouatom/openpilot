@@ -582,7 +582,33 @@ impl<T: Transport> Client<T> {
         // The App answers with the newer of its pick and ours; when that is
         // ours, ask for it whatever the App has loaded (hot swap), else
         // follow the App's own choice.
-        let ours = pick.filter(|pick| follows_app && pick.won(&hello));
+        let orin = if path == "usb"
+            && hello["carrot_host"] == "jetson"
+            && hello["backend"] == "trt"
+            && crate::physical::legacy_usb_peer(&hello)
+        {
+            let app = self
+                .app
+                .as_ref()
+                .ok_or(Error::Contract("missing Orin selection"))?;
+            crate::jetson_pick::resolve(&app.cache)?
+        } else {
+            None
+        };
+        if let Some(model) = &orin {
+            if self.transport.version() == wire::Version::V2
+                && (hello["stateful_v2"] != true || hello["carrot_nav_u8_v1"] != true)
+            {
+                return Err(Error::Contract("Orin host lacks v2 navigation support"));
+            }
+            let app = self.app.as_ref().ok_or(Error::Closed)?;
+            if hello["loaded"] != model.spec.sha256 && !(app.parked)() && !crate::park::in_park() {
+                return Err(Error::Contract("park before preparing the Orin model"));
+            }
+        }
+        let ours = orin
+            .as_ref()
+            .or_else(|| pick.as_ref().filter(|pick| follows_app && pick.won(&hello)));
         if follows_app && ours.is_none() {
             let until = Deadline::after(Duration::from_secs(300))?;
             while hello["loaded"].is_null() {
@@ -653,11 +679,14 @@ impl<T: Transport> Client<T> {
             serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?;
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
+                if orin.is_some() && pick.spec.sha256 == crate::jetson_pick::KR_V8_SHA {
+                    return Err(Error::Contract("N16 KR v8 requires its prepared engine in the Jetson cache"));
+                }
                 state = match self.upload_picked_model(pick) {
                     // A cable pulled mid-way is not the pick's fault.
                     Err(Error::Closed) => return Err(Error::Closed),
                     Err(error) => {
-                        if let Some(app) = &self.app {
+                        if let (None, Some(app)) = (&orin, &self.app) {
                             crate::app_pick::failed(&app.cache, pick);
                         }
                         return Err(error);
@@ -673,7 +702,7 @@ impl<T: Transport> Client<T> {
             match state["state"].as_str() {
                 Some("ready") => break,
                 Some("failed" | "need_upload") => {
-                    if let (Some(pick), Some(app)) = (&ours, &self.app) {
+                    if let (None, Some(pick), Some(app)) = (&orin, &ours, &self.app) {
                         crate::app_pick::failed(&app.cache, pick);
                     }
                     return Err(Error::Contract("App engine unavailable"));
@@ -697,8 +726,31 @@ impl<T: Transport> Client<T> {
             state["spec"].clone(),
             self.transport.version(),
         )?;
+        if self.transport.version() == wire::Version::V2
+            && crate::jetson_pick::supports_v2(&session.spec)
+            && orin.is_none()
+        {
+            return Err(Error::Contract(
+                "v2 navigation requires an Orin model selection",
+            ));
+        }
         if session.spec.sha256 != selected || bytes != 0 && session.spec.nbytes != bytes {
             return Err(Error::Contract("App engine identity/extent changed"));
+        }
+        if let Some(model) = &orin {
+            // Sidecars may encode full Python slices with a third null step.
+            if session.spec.input_shapes != model.spec.input_shapes
+                || session.spec.output_shapes != model.spec.output_shapes
+                || session.spec.checkpoint != model.spec.checkpoint
+                || session.spec.output_slices.len() != model.spec.output_slices.len()
+                || model
+                    .spec
+                    .output_slices
+                    .keys()
+                    .any(|k| session.spec.range(k).ok() != model.spec.range(k).ok())
+            {
+                return Err(Error::Contract("Orin N16 graph contract mismatch"));
+            }
         }
         if selected == fallback.sha256 && session.spec != fallback {
             return Err(Error::Contract("source Cinque v2 model contract changed"));
@@ -887,7 +939,12 @@ impl<T: Transport> Client<T> {
         if want_state {
             self.telemetry_at = crate::now_ns().saturating_add(1_000_000_000);
         }
-        let map = if self.session_contract().spec.navigation() {
+        let v2_map = self.transport.version() == wire::Version::V2
+            && self.session_contract().spec.navigation();
+        let map = if v2_map {
+            // The Jetson v2 codec expects the image on every inference.
+            openpilot_mapsd::output::changed_image(&mut None, crate::now_ns())
+        } else if self.session_contract().spec.navigation() {
             if reset {
                 self.map_sent = None; // RESET_QUEUES clears the server's map
             }
@@ -908,11 +965,17 @@ impl<T: Transport> Client<T> {
             | if map.is_some() { NAV_MAP_FLAG } else { 0 };
         payload.extend(flags.to_le_bytes());
         payload.extend(warped);
-        for value in packed {
-            payload.extend(value.to_le_bytes());
-        }
-        if let Some(map) = map {
-            payload.extend_from_slice(&map);
+        if let (true, Some(image)) = (v2_map, &map) {
+            // The v2 codec expects compact map pixels before the navigation vector.
+            let (controls, navigation) = packed.split_at(12);
+            payload.extend(controls.iter().flat_map(|value| value.to_le_bytes()));
+            payload.extend_from_slice(image);
+            payload.extend(navigation.iter().flat_map(|value| value.to_le_bytes()));
+        } else {
+            payload.extend(packed.iter().flat_map(|value| value.to_le_bytes()));
+            if let Some(image) = map {
+                payload.extend_from_slice(&image);
+            }
         }
         let seq = self.send(8, &payload, deadline)?;
         if self.phase_enabled {
@@ -1205,13 +1268,14 @@ mod tests {
         }
     }
     struct AppWire {
+        version: wire::Version,
         replies: VecDeque<Message>,
         sent: Vec<Vec<u8>>,
         closed: bool,
     }
     impl Transport for AppWire {
         fn version(&self) -> wire::Version {
-            wire::Version::V3
+            self.version
         }
         fn send(&mut self, bytes: &[u8], _: Deadline) -> Result<(), Error> {
             self.sent.push(bytes.to_vec());
@@ -1240,6 +1304,7 @@ mod tests {
     fn app_wire(spec: &Value, version: u16) -> AppWire {
         let hello = json!({"protocol":version,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":spec["sha256"],"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});
         let mut transport = AppWire {
+            version: wire::Version::V3,
             replies: vec![
                 json_reply(2, 1, hello.clone()),
                 json_reply(13, 2, json!({"loaded":spec["sha256"]})),
@@ -1444,6 +1509,88 @@ mod tests {
         assert!(crate::selection::approved(cache.path()).unwrap().is_none());
     }
     #[test]
+    fn orin_override_requests_the_verified_model_only_while_parked() {
+        for parked in [true, false] {
+            let cache = tempfile::tempdir().unwrap();
+            crate::jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
+            let hello = json!({"protocol":3,"backend":"trt","device":"NVIDIA Orin",
+                "carrot_host":"jetson","loaded":null});
+            let wire = AppWire {
+                version: wire::Version::V3,
+                replies: [json_reply(2, 1, hello)].into(),
+                sent: vec![],
+                closed: false,
+            };
+            let mut client = Client::app(wire, cache.path().to_owned());
+            client.app.as_mut().unwrap().parked = std::sync::Arc::new(move || parked);
+            assert!(client.connect().is_err()); // Fixture ends before the engine responds.
+            assert_eq!(client.transport.sent.len(), if parked { 2 } else { 1 });
+            if parked {
+                let packet = &client.transport.sent[1];
+                let h = Header::decode_version(packet[..32].try_into().unwrap(), wire::Version::V3)
+                    .unwrap();
+                let request: Value =
+                    serde_json::from_slice(&packet[32..32 + h.length as usize]).unwrap();
+                assert_eq!(request["sha256"], crate::jetson_pick::KR_V8_SHA);
+                assert_eq!(request["nbytes"], 814591107);
+            }
+        }
+    }
+    #[test]
+    fn orin_v2_ready_sends_compact_map_before_navigation() {
+        let cache = tempfile::tempdir().unwrap();
+        crate::jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
+        let spec = crate::jetson_pick::resolve(cache.path())
+            .unwrap()
+            .unwrap()
+            .spec;
+        let sha = &spec.sha256;
+        let hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
+            "carrot_nav_u8_v1": true,
+        });
+        let output = vec![0.; spec.output_count().unwrap()];
+        let mut wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":spec})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..=10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &output));
+        }
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.connect().unwrap();
+        let mut packed = vec![0.0_f32; client.session_contract().packed_count()];
+        packed[11] = 2.0;
+        packed[12] = 3.0;
+        client
+            .infer(
+                10,
+                &vec![0; contract::WARPED_BYTES],
+                &packed,
+                Deadline::after(Duration::from_secs(1)).unwrap(),
+                true,
+            )
+            .unwrap();
+        let packet = client.transport.sent.last().unwrap();
+        let header =
+            Header::decode_version(packet[..32].try_into().unwrap(), wire::Version::V2).unwrap();
+        let payload = &packet[32..32 + header.length as usize];
+        assert_eq!(wire::word(payload, 4) & NAV_MAP_FLAG, NAV_MAP_FLAG);
+        let controls = 8 + contract::WARPED_BYTES;
+        let image = controls + 12 * 4;
+        let navigation = image + openpilot_mapsd::output::MAP_BYTES;
+        assert_eq!(payload.len(), navigation + 47 * 4);
+        assert_eq!(&payload[image - 4..image], &2.0_f32.to_le_bytes());
+        assert_eq!(&payload[navigation..navigation + 4], &3.0_f32.to_le_bytes());
+    }
+    #[test]
     fn comma_pick_that_wins_is_requested_downloaded_and_uploaded() {
         let cache = tempfile::tempdir().unwrap();
         let data = b"carrot-n16-onnx-fixture";
@@ -1494,6 +1641,7 @@ mod tests {
         }
         let mut client = Client::app(
             AppWire {
+                version: wire::Version::V3,
                 replies,
                 sent: Vec::new(),
                 closed: false,

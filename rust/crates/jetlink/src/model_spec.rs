@@ -88,11 +88,16 @@ impl ModelSpec {
         Ok(result)
     }
     pub fn packed_count(&self, version: Version) -> Result<usize, Error> {
-        if self.stateful() && version == Version::V2 {
+        if self.stateful() && version == Version::V2 && !crate::jetson_pick::supports_v2(self) {
             return Err(Error::Contract("stateful graph requires protocol 3"));
         }
-        if version == Version::V3 {
-            return Ok(12 + if self.navigation() { NAVIGATION_FLOATS } else { 0 });
+        if version == Version::V3 || self.stateful() {
+            return Ok(12
+                + if self.navigation() {
+                    NAVIGATION_FLOATS
+                } else {
+                    0
+                });
         }
         let shape = self
             .input_shapes
