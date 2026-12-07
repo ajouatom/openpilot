@@ -21,7 +21,6 @@
               "params": [
                 "CanfdBlinkerMenuTest",
                 "CanfdBlinkerSpas2Only",
-                "CanfdBlinkerTest",
                 "CanfdAprkDiag"
               ]
             },
@@ -69,15 +68,6 @@
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
                 "CanfdBlinkerKickModelMode"
-              ]
-            },
-            {
-              "id": "LAB_BLINKER_SPAS",
-              "ko": "[CAN-FD] SPAS 주차ECU 경유",
-              "en": "[CAN-FD] SPAS via parking ECU",
-              "zh": "[CAN-FD] SPAS 经泊车ECU",
-              "params": [
-                "CanfdBlinkerControl"
               ]
             },
             {
@@ -477,7 +467,13 @@
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
-                "ApplyModelSpeed"
+                "ApplyModelSpeed",
+                "VehicleNaviCurveControl",
+                "VehicleNaviCurveMppControl",
+                "VehicleNaviRampCurveControl",
+                "VehicleNaviCurveSpeedFactor",
+                "VehicleNaviCurveCtrlEnd",
+                "VehicleNaviJunctionAssist"
               ]
             },
             {
@@ -1678,13 +1674,13 @@
       "group": "Joongyu Lab",
       "name": "ManualLaneChangeIndicator",
       "title": "수동 차선변경 Turnlight (시험)",
-      "descr": "수동 차선변경 자동깜박이는 좌측 차선 색상·중앙선 분류와 우측 로드에지 거리로 점등을 제한하지 않습니다. 5km/h 이상, 같은 방향 조향 의도와 실제 차선 접근, 차로 폭·경계 연속성·최근 차선 신뢰도 조건은 유지합니다. 자동조향은 요청하지 않습니다. 2초 이내 끝난 접근 신호 뒤에도 같은 방향의 실제 수동 턴을 별도로 확인해 새 요청을 만들며, 반대 방향의 새 차선접근은 연속 1초 소등 후 다시 확인할 수 있습니다. 운전자 레버·반대 램프·입력 오류·취소가 우선하며 자동조향 피드백 격리는 유지합니다. 중앙선 접근이나 도로 밖으로 움직이는 경우에도 표시될 수 있습니다.",
+      "descr": "수동 차선변경 자동깜박이는 좌측 차선 색상·중앙선 분류와 우측 로드에지 거리로 점등을 제한하지 않습니다. 5km/h 이상, 같은 방향 조향 의도와 실제 차선 접근, 차로 폭·경계 연속성·최근 차선 신뢰도 조건은 유지합니다. 자동조향은 요청하지 않습니다. 2초 이내 끝난 접근 신호 뒤에도 같은 방향의 실제 수동 턴을 별도로 확인해 새 요청을 만들며, 반대 방향의 새 차선접근은 연속 1초 소등 후 다시 확인할 수 있습니다. 운전자 레버·반대 램프·입력 오류·취소가 우선하며 자동조향 피드백 격리는 유지합니다. 중앙선 접근이나 도로 밖으로 움직이는 경우에도 표시될 수 있습니다.\n기존 수동 점등 중 최근 0.25초 안에 경계 0.5m 이내까지 접근했다면, 경계가 잠깐 물러나는 현상을 최대 0.25초 확인합니다. 양쪽 차선의 같은 방향 재배정이 확인된 Panda/SPAS 요청은 기존 첫 송신 기준 최소 2초를 적용하고, 재점등 대기는 확인된 차선 넘김 시점을 기준으로 계산합니다. 실제 반대 조향·레버·입력 오류는 즉시 취소합니다.",
       "egroup": "Joongyu Lab",
       "etitle": "Manual lane change Turnlight (test)",
-      "edescr": "Manual lane-change indication no longer excludes OEM left marking colours or centre-line classifications, or right road-edge clearance. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Centre-line approaches and movements beyond the road can also indicate.",
+      "edescr": "Manual lane-change indication no longer excludes OEM left marking colours or centre-line classifications, or right road-edge clearance. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Centre-line approaches and movements beyond the road can also indicate.\nDuring an existing manual indication, a boundary observed within 0.5m in the last 0.25s can bridge up to 0.25s of retreat. A confirmed paired lane reassignment on Panda/SPAS uses the existing two-second minimum from first submission, with rearm measured from the confirmed crossing. Opposite driver steering, stalk intervention and invalid inputs still cancel immediately.",
       "cgroup": "Joongyu Lab",
       "ctitle": "手动变道 Turnlight (测试)",
-      "cdescr": "手动变道转向灯不再以左侧线色或中央线分类、右侧道路边缘间距限制点灯。仍要求车速至少5km/h、驾驶员意图、实际边界接近、有效车道宽度、连续性和近期目标线可信度，不请求自动转向。两秒内结束的接近请求后，独立确认的同向手动转弯可发出新请求；新的反向边界接近在双灯连续熄灭一秒后可重新确认。拨杆、反向灯、无效输入和取消仍优先，保留转向反馈隔离。接近中央线或驶向路外也可能点灯。",
+      "cdescr": "手动变道转向灯不再以左侧线色或中央线分类、右侧道路边缘间距限制点灯。仍要求车速至少5km/h、驾驶员意图、实际边界接近、有效车道宽度、连续性和近期目标线可信度，不请求自动转向。两秒内结束的接近请求后，独立确认的同向手动转弯可发出新请求；新的反向边界接近在双灯连续熄灭一秒后可重新确认。拨杆、反向灯、无效输入和取消仍优先，保留转向反馈隔离。接近中央线或驶向路外也可能点灯。\n已有手动指示期间，若最近0.25秒内接近边界至0.5米以内，可等待最多0.25秒确认短暂回退。Panda/SPAS确认双侧车道同向重新分配后，沿用首次发送起至少两秒的保持，重新允许点灯的等待从确认跨线时计算。驾驶员反向转向、拨杆操作和无效输入仍立即取消。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -1763,7 +1759,8 @@
       "unit": 50,
       "control": "slider",
       "risk": "high",
-      "detail_parent": "AutoTurnControl"
+      "detail_parent": "AutoTurnControl",
+      "display_unit": "distanceM"
     },
     {
       "group": "조향일반",
@@ -1925,19 +1922,19 @@
       "max": 100,
       "default": 10,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
       "name": "CruiseButtonLongDelay",
       "title": "크루즈버튼롱딜레이(40)",
-      "descr": "버튼을 길게 눌렀을 때 기능이 작동하기 전까지의 지연 시간입니다.",
+      "descr": "버튼을 길게 눌렀을 때 기능이 작동하기 전까지의 지연 시간입니다. 길게 누르는 속도 조절은 미터법에서 10km/h, 영미 단위에서 10mph 경계로 이동합니다.",
       "egroup": "Button Settings",
       "etitle": "Cruise Button Long Delay (40)",
-      "edescr": "Delay before the long-press action is triggered.",
+      "edescr": "Delay before the long-press action is triggered. Long-press speed adjustment moves to 10 km/h boundaries in metric mode or 10 mph boundaries in imperial mode.",
       "cgroup": "按键设置",
       "ctitle": "巡航按键长按延迟(40)",
-      "cdescr": "长按按钮后，功能触发前的延迟时间。",
+      "cdescr": "长按按钮后，功能触发前的延迟时间。 长按调速在公制下按10公里/小时、英制下按10英里/小时的整数边界调整。",
       "min": 30,
       "max": 100,
       "default": 40,
@@ -1958,7 +1955,7 @@
       "max": 100,
       "default": 10,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1975,7 +1972,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -1992,7 +1989,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -2009,7 +2006,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -2026,7 +2023,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -2043,7 +2040,7 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "버튼설정",
@@ -2108,7 +2105,7 @@
       "max": 200,
       "default": 0,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "오토크루즈",
@@ -2125,7 +2122,7 @@
       "max": 200,
       "default": 30,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "오토크루즈",
@@ -2196,13 +2193,13 @@
       "group": "시작",
       "name": "TeslaAutoSpeedLimit",
       "title": "Tesla 자동 속도 휠",
-      "descr": "기본 꺼짐, 변경 후 전체 재시작. 추가 차량 CAN과 alpha 종제어가 있는 지원 Tesla에서 크루즈·carrotpilot 작동 중 차량 DAS 제한속도에 맞춰 설정속도를 1km/h 또는 1mph씩 조절합니다. 끄면 자동 휠 송신과 해당 Panda 권한을 설정하지 않으며 수동 휠은 유지됩니다. 기존 자동 활성화도 이제 이 설정을 켜야 합니다. 내비·Carrot 속도 제어 중에는 일시 중지합니다. 수동 휠은 자동 조절을 중지하고 1초 안에 반대 방향까지 돌리거나 해제·재진입하면 재개합니다. 브레이크·오래된 입력·응답 없음 보호는 유지하며 실차·도로 검증을 뜻하지 않습니다.",
+      "descr": "기본 꺼짐, 변경 후 전체 재시작. 추가 차량 CAN과 alpha 종제어가 있는 지원 Tesla에서 크루즈·carrotpilot 작동 중 차량 DAS 제한속도에 맞춰 설정속도를 1km/h 또는 1mph씩 조절합니다. 끄면 자동 휠 송신과 해당 Panda 권한을 설정하지 않으며 수동 휠은 유지됩니다. 기존 자동 활성화도 이제 이 설정을 켜야 합니다. 내비·Carrot 속도 제어 중에도 설정속도를 조절하며 실제 주행 목표에는 기존 내비 감속 제한을 유지합니다. 수동 휠은 자동 조절을 중지하고 1초 안에 반대 방향까지 돌리거나 해제·재진입하면 재개합니다. 브레이크·오래된 입력·응답 없음 보호는 유지하며 실차·도로 검증을 뜻하지 않습니다.",
       "egroup": "START",
       "etitle": "Tesla Automatic Speed Wheel",
-      "edescr": "Default OFF; full restart required. On supported Tesla with additional vehicle CAN and alpha longitudinal control, follows the vehicle DAS speed limit while cruise and carrotpilot are engaged, adjusting set speed by 1 km/h or 1 mph per step. OFF omits automatic wheel output and its Panda permission; manual scrolling remains. Previously automatic activation now also requires this switch. Active navigation/Carrot speed control pauses it. Manual scrolling pauses it; scroll in opposite directions within one second or disengage/re-engage to resume. Existing braking, stale-input and missing-feedback protections remain. Not vehicle or road acceptance.",
+      "edescr": "Default OFF; full restart required. On supported Tesla with additional vehicle CAN and alpha longitudinal control, follows the vehicle DAS speed limit while cruise and carrotpilot are engaged, adjusting set speed by 1 km/h or 1 mph per step. OFF omits automatic wheel output and its Panda permission; manual scrolling remains. Previously automatic activation now also requires this switch. Set-speed adjustment continues during navigation/Carrot speed control; existing navigation slowdown limits still constrain the actual driving target. Manual scrolling pauses it; scroll in opposite directions within one second or disengage/re-engage to resume. Existing braking, stale-input and missing-feedback protections remain. Not vehicle or road acceptance.",
       "cgroup": "启动设置",
       "ctitle": "特斯拉自动滚轮调速",
-      "cdescr": "默认关闭，修改后需完整重启。支持的 Tesla 需额外车辆 CAN 及 alpha 纵向控制；巡航与 carrotpilot 已激活时，按原车 DAS 限速以每次1km/h或1mph调整巡航设定速度。关闭不配置自动滚轮发送及对应 Panda 权限，手动滚轮保留。此前自动启用的车辆现在也必须打开此开关。导航／Carrot 速度控制激活时暂停。手动滚轮暂停自动调速；1秒内先向一侧再向反侧滚动，或退出后重新激活可恢复。保留刹车、输入过期及无反馈保护；不代表实车或道路验收。",
+      "cdescr": "默认关闭，修改后需完整重启。支持的 Tesla 需额外车辆 CAN 及 alpha 纵向控制；巡航与 carrotpilot 已激活时，按原车 DAS 限速以每次1km/h或1mph调整巡航设定速度。关闭不配置自动滚轮发送及对应 Panda 权限，手动滚轮保留。此前自动启用的车辆现在也必须打开此开关。导航／Carrot 速度控制激活时仍调整设定速度，实际行驶目标仍受现有导航减速限制约束。手动滚轮暂停自动调速；1秒内先向一侧再向反侧滚动，或退出后重新激活可恢复。保留刹车、输入过期及无反馈保护；不代表实车或道路验收。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -2272,40 +2269,6 @@
       "cgroup": "启动设置",
       "ctitle": "特斯拉模型路径灯",
       "cdescr": "独立且默认关闭的路径预测灯：需特斯拉自动转向灯、数据共享、横向控制激活、30km/h 以上、相对车道曲率连续预测越线及新鲜 ONNX 虚线和相邻车道证据。可能提前或错误亮灯；不恢复导航转弯提前亮灯，不增加掉头逻辑或转向权限。修改后重启，需封闭场地验证。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1,
-      "risk": "high"
-    },
-    {
-      "group": "Joongyu Lab",
-      "name": "CanfdBlinkerTest",
-      "title": "CANFD(SPAS 차, 3~18은 I5 PE) SPAS Turnlight",
-      "descr": "기어·속도와 상관없이 하는 깜빡이 시험입니다(「주차ECU 경유 Turnlight」를 켜고 다시 시동, Kick은 끔).\n홀수 왼쪽·짝수 오른쪽. 3~18은 아이오닉5 PE만.\n1/2: ECU 멈춘 뒤 3초 · 3/4: 짧게+유지 · 5/6: ECU 두고 3초\n7/8: 0.2초+10초 · 9/10: 0.2초 · 11/12: 점등까지+10초\n13/14: SPAS만 · 15/16: 원본 패치 · 17/18: 레버 재생\n주의: 5~14는 순정 SPAS와 같은 ID를 직접 보내 주행 중 CAN 오류가 날 수 있습니다.",
-      "egroup": "Joongyu Lab",
-      "etitle": "CANFD(SPAS cars, 3-18 I5 PE) SPAS Turnlight",
-      "edescr": "Blinker test in any gear or speed (turn on \"Turnlight via parking ECU\" and restart the car, Kick off).\nOdd left, even right. 3–18 IONIQ 5 PE only.\n1/2: 3 s after stopping the ECU · 3/4: short + hold · 5/6: ECU left on, 3 s\n7/8: 0.2 s + 10 s · 9/10: 0.2 s · 11/12: until lit + 10 s\n13/14: SPAS only · 15/16: stock patch · 17/18: lever replay\nCaution: 5–14 send the stock SPAS IDs directly, so CAN errors can occur while driving.",
-      "cgroup": "Joongyu Lab",
-      "ctitle": "CANFD(SPAS 车型, 3~18 仅 I5 PE) SPAS Turnlight",
-      "cdescr": "不限挡位和车速的转向灯测试(开启「经泊车ECU Turnlight」并重新启动，关闭 Kick)。\n奇数左、偶数右。3–18 仅限 IONIQ 5 PE。\n1/2: 停止 ECU 后 3 秒 · 3/4: 短闪+保持 · 5/6: 不停 ECU 3 秒\n7/8: 0.2 秒+10 秒 · 9/10: 0.2 秒 · 11/12: 直到点亮+10 秒\n13/14: 仅 SPAS · 15/16: 原厂补丁 · 17/18: 拨杆重放\n注意: 5–14 直接发送与原厂 SPAS 相同的 ID，行驶中可能出现 CAN 错误。",
-      "min": 0,
-      "max": 18,
-      "default": 0,
-      "unit": 1,
-      "risk": "high"
-    },
-    {
-      "group": "Joongyu Lab",
-      "name": "CanfdBlinkerControl",
-      "title": "CANFD(SPAS 차) 주차ECU 경유 Turnlight (시험)",
-      "descr": "「외부장치 Turnlight 자동제어」 단계대로 콤마가 주차 ECU 경로로 깜빡이를 켭니다. SPAS가 있는 CAN-FD 차용입니다.\n다음 시동부터 적용됩니다.\n주의: 켜진 동안 젯슨 깜빡이·「Kick Turnlight 명령」은 멈춥니다.",
-      "egroup": "Joongyu Lab",
-      "etitle": "CANFD(SPAS cars) Turnlight via parking ECU (test)",
-      "edescr": "The comma lights the blinker through the parking ECU, following the \"External device Turnlight auto control\" level. For CAN-FD cars with SPAS.\nApplies from the next ignition.\nCaution: while on, the Jetson blinker and \"Kick Turnlight command\" stop.",
-      "cgroup": "Joongyu Lab",
-      "ctitle": "CANFD(SPAS 车型) 经泊车ECU Turnlight (测试)",
-      "cdescr": "按「外部设备 Turnlight 自动控制」等级，由 comma 经泊车 ECU 打开转向灯。适用于带 SPAS 的 CAN-FD 车型。\n下次启动后生效。\n注意: 开启期间 Jetson 转向灯和「Kick Turnlight 命令」停止。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -2461,13 +2424,13 @@
       "group": "Joongyu Lab",
       "name": "SpasSteerTest",
       "title": "자동주차 경로로 핸들 각도 요청",
-      "descr": "테스트용. 0: 끔. P단 정차·손 뗀 상태에서 순정 자동주차 ECU를 잠재우고(bus 0·1) 그 조향 요청(SPAS1)으로 이 각도를 요청합니다. + 왼쪽, - 오른쪽, 최대 450도, 초당 100도. 핸들을 잡거나 P를 벗어나면 멈춤. 「CANFD(SPAS 차) 주차ECU 경유 Turnlight (시험)」이 켜져 있으면 동작하지 않습니다. 재부팅하면 0.",
+      "descr": "테스트용. 0: 끔. P단 정차·손 뗀 상태에서 순정 자동주차 ECU를 잠재우고(bus 0·1) 그 조향 요청(SPAS1)으로 이 각도를 요청합니다. + 왼쪽, - 오른쪽, 최대 450도, 초당 100도. 핸들을 잡거나 P를 벗어나면 멈춤. 재부팅하면 0.",
       "egroup": "Joongyu Lab",
       "etitle": "Steering Request via Parking Assist",
-      "edescr": "Test only. 0: off. Parked in P and hands off, silences the stock parking ECU (bus 0 and 1) and requests this angle through its steering request (SPAS1): + left, - right, up to 450 deg at 100 deg/s. Stops when the wheel is held or out of P. Does nothing while CANFD(SPAS cars) Turnlight via parking ECU (test) is on. Resets to 0 on reboot.",
+      "edescr": "Test only. 0: off. Parked in P and hands off, silences the stock parking ECU (bus 0 and 1) and requests this angle through its steering request (SPAS1): + left, - right, up to 450 deg at 100 deg/s. Stops when the wheel is held or out of P. Resets to 0 on reboot.",
       "cgroup": "Joongyu Lab",
       "ctitle": "通过泊车辅助请求方向盘角度",
-      "cdescr": "仅用于测试。0: 关闭。P 挡停车且松手时，让原厂泊车 ECU 静默（bus 0 和 1），并通过其转向请求（SPAS1）请求该角度：+ 左，- 右，最大 450 度，每秒 100 度。握住方向盘或离开 P 挡时停止。「CANFD(SPAS 车型) 经泊车ECU Turnlight (测试)」开启时无效。重启后恢复为 0。",
+      "cdescr": "仅用于测试。0: 关闭。P 挡停车且松手时，让原厂泊车 ECU 静默（bus 0 和 1），并通过其转向请求（SPAS1）请求该角度：+ 左，- 右，最大 450 度，每秒 100 度。握住方向盘或离开 P 挡时停止。重启后恢复为 0。",
       "min": -450,
       "max": 450,
       "default": 0,
@@ -3033,7 +2996,7 @@
       "max": 200,
       "default": 0,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedSelected"
     },
     {
       "group": "레인모드",
@@ -3499,13 +3462,13 @@
       "group": "Joongyu Lab",
       "name": "CanfdBlinkerKick",
       "title": "CANFD(HDA1·HDA2)·CAN(CGW1) Turnlight 자동",
-      "descr": "깜빡이 없이 핸들로 차선을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단).\nCAN-FD(HDA2)·CGW1 일반 CAN 차용입니다(아이오닉5 PE·팰리세이드 확인).\n켜면 「주차ECU 경유 Turnlight」는 꺼집니다.\n주의: 다른 차종은 실차 미확인이며 CAN 오류가 날 수 있습니다.",
+      "descr": "깜빡이 없이 핸들로 차선을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단).\nCAN-FD(HDA2)·CGW1 일반 CAN 차용입니다(아이오닉5 PE·팰리세이드 확인).\n주의: 다른 차종은 실차 미확인이며 CAN 오류가 날 수 있습니다.",
       "egroup": "Joongyu Lab",
       "etitle": "CANFD(HDA1·HDA2)·CAN(CGW1) Turnlight auto",
-      "edescr": "When you steer across a lane line without the blinker, flashes that side's blinker for about 1 s (in D).\nFor CAN-FD (HDA2) and classic CAN cars with CGW1 (seen on IONIQ 5 PE and Palisade).\nTurning it on switches off \"Turnlight via parking ECU\".\nCaution: unverified on other cars; CAN errors are possible.",
+      "edescr": "When you steer across a lane line without the blinker, flashes that side's blinker for about 1 s (in D).\nFor CAN-FD (HDA2) and classic CAN cars with CGW1 (seen on IONIQ 5 PE and Palisade).\nCaution: unverified on other cars; CAN errors are possible.",
       "cgroup": "Joongyu Lab",
       "ctitle": "CANFD(HDA1·HDA2)·CAN(CGW1) Turnlight 自动",
-      "cdescr": "未打转向灯而用方向盘开始越过车道线时，打开该侧转向灯约1秒(D挡)。\n适用于 CAN-FD(HDA2) 及带 CGW1 的普通 CAN 车型(IONIQ 5 PE、Palisade 已确认)。\n开启后「经泊车ECU Turnlight」会关闭。\n注意: 其他车型尚未实车验证，可能出现 CAN 错误。",
+      "cdescr": "未打转向灯而用方向盘开始越过车道线时，打开该侧转向灯约1秒(D挡)。\n适用于 CAN-FD(HDA2) 及带 CGW1 的普通 CAN 车型(IONIQ 5 PE、Palisade 已确认)。\n注意: 其他车型尚未实车验证，可能出现 CAN 错误。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -4327,6 +4290,108 @@
       "display_unit": "speedKph"
     },
     {
+      "group": "감속제어",
+      "name": "VehicleNaviCurveControl",
+      "title": "차량 내비 커브 감속 제어",
+      "descr": "외부 내비가 연결되지 않았을 때, 지원되는 현대·기아·제네시스 순정 내비의 커브 정보를 사용해 고속도로·램프에서 미리 감속합니다. 유효한 경로와 최신 도로 정보가 필요하며 기본값은 꺼짐입니다.",
+      "egroup": "FDIST",
+      "etitle": "Stock Navigation Curve Deceleration",
+      "edescr": "Uses supported Hyundai/Kia/Genesis stock-navigation curves to slow before highway and ramp curves when external navigation is disconnected. Requires a valid path and fresh road information; off by default.",
+      "cgroup": "跟车距离",
+      "ctitle": "原车导航弯道减速控制",
+      "cdescr": "外部导航未连接时，使用支持的现代、起亚、捷尼赛思原车导航弯道信息，在高速公路和匝道弯道前减速。需要有效路径和最新道路信息，默认关闭。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviCurveMppControl",
+      "title": "목적지 없는 예상 경로(MPP) 커브 감속",
+      "descr": "차량 내비 커브 감속을 켠 상태에서 목적지가 없는 예상 경로에도 감속을 허용합니다. 끄면 목적지 안내 경로에만 적용합니다. 고속도로·램프 및 경로 유효 조건은 계속 적용됩니다.",
+      "egroup": "FDIST",
+      "etitle": "Allow Curve Control on Most Probable Path (MPP)",
+      "edescr": "With stock-navigation curve control enabled, also allows the predicted path without a destination. Turn off to use destination guidance only. Highway/ramp and path-validity conditions still apply.",
+      "cgroup": "跟车距离",
+      "ctitle": "允许在预测路径(MPP)上弯道减速",
+      "cdescr": "开启原车导航弯道减速后，也允许对未设目的地的预测路径减速。关闭则仅用于目的地引导路径，仍需满足高速公路、匝道和路径有效条件。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviRampCurveControl",
+      "title": "진출 램프 사전 커브 감속(조건부)",
+      "descr": "차량 내비 커브 감속을 켠 상태에서, 가까운 진출 지점과 방향이 확인되고 그 방향의 깜빡이 하나만 켜졌을 때 램프 커브 감속을 허용합니다. 방향 불명·비상등·다른 분기 경로는 사용하지 않습니다.",
+      "egroup": "FDIST",
+      "etitle": "Conditional Exit Ramp Curve Pre-Deceleration",
+      "edescr": "With stock-navigation curve control enabled, allows exit-ramp curves only with a confirmed nearby exit and one matching turn signal. Unknown direction, hazards and unrelated branch paths are excluded.",
+      "cgroup": "跟车距离",
+      "ctitle": "出口匝道弯道预减速（条件触发）",
+      "cdescr": "开启原车导航弯道减速后，仅在确认附近出口及方向且只开启对应转向灯时允许出口匝道减速。方向不明、双闪或无关分支路径不使用。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviCurveSpeedFactor",
+      "title": "차량 내비 커브 목표속도 배율(100%)",
+      "descr": "순정 내비 커브 목표속도에 적용하는 비율입니다. 낮추면 목표속도가 낮아지고 높이면 높아집니다. 커브 최저속도 설정도 함께 적용됩니다.",
+      "egroup": "FDIST",
+      "etitle": "Stock Navi Curve Speed Factor (100%)",
+      "edescr": "Scales the stock-navigation curve target speed. Lower values reduce the target; higher values increase it. The curve minimum-speed setting also applies.",
+      "cgroup": "跟车距离",
+      "ctitle": "原车导航弯道目标速度倍率 (100%)",
+      "cdescr": "调整原车导航弯道目标速度倍率。降低时目标速度更低，提高时更高，同时受弯道最低速度设置约束。",
+      "min": 50,
+      "max": 200,
+      "default": 100,
+      "unit": 5,
+      "display_unit": "percent"
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviCurveCtrlEnd",
+      "title": "차량 내비 커브 감속 완료 여유시간(3초)",
+      "descr": "커브 지점 도달 전에 목표속도까지 감속을 마칠 여유시간입니다. 높이면 더 일찍 감속을 완료하며 카메라 감속 완료 시간과 별도로 적용됩니다.",
+      "egroup": "FDIST",
+      "etitle": "Stock Navi Curve Decel Lead Time (3 s)",
+      "edescr": "Lead time for reaching the target speed before the curve point. Higher values finish deceleration earlier. Independent of the camera deceleration lead time.",
+      "cgroup": "跟车距离",
+      "ctitle": "原车导航弯道减速提前完成时间 (3秒)",
+      "cdescr": "在到达弯道点前完成减速至目标速度的提前时间。数值越高越早完成，与摄像头减速提前时间独立。",
+      "min": 0,
+      "max": 10,
+      "default": 3,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviJunctionAssist",
+      "title": "차량 내비 분기·합류부 주행 보조",
+      "descr": "외부 내비가 연결되지 않고 순정 내비가 확인한 분기·합류 지점이 300m 이내일 때, 36km/h를 넘으면 최대 가속을 0.8m/s²로 제한합니다. 가속 페달을 밟으면 해제합니다. 차로변경이나 자동 추월 기능은 추가하지 않습니다.",
+      "egroup": "FDIST",
+      "etitle": "Stock Navigation Merge & Diverge Assist",
+      "edescr": "With external navigation disconnected, caps acceleration at 0.8 m/s² above 36 km/h within 300 m of a stock-navigation merge or diverge. Pressing the accelerator releases the cap. Does not add lane changing or automatic overtaking.",
+      "cgroup": "跟车距离",
+      "ctitle": "原车导航合流与分流驾驶辅助",
+      "cdescr": "外部导航未连接且原车导航确认的分流或合流点在300米以内时，车速超过36公里/小时则将最大加速度限制为0.8米/秒²。踩加速踏板解除，不增加换道或自动超车功能。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
       "group": "주행튜닝",
       "name": "StoppingAccel",
       "title": "정지시작가속도x0.01(-50)",
@@ -4438,7 +4503,8 @@
       "max": 300,
       "default": 100,
       "unit": 10,
-      "risk": "high"
+      "risk": "high",
+      "display_unit": "distanceM"
     },
     {
       "group": "감속제어",
@@ -4733,7 +4799,10 @@
       "max": 100,
       "default": -1,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "unit_sentinels": [
+        -1
+      ]
     },
     {
       "group": "Joongyu Lab",
@@ -4790,10 +4859,10 @@
       "group": "감속제어",
       "name": "AutoNaviSpeedBumpEndDistance",
       "title": "방지턱 감속 조기 종료 거리(200cm)",
-      "descr": "외부 내비 연결 중에는 외부 내비의 남은 거리만 기준으로 해제하며, 미연결 시에는 순정 내비 거리를 사용합니다. 차량 순정 내비 또는 Carrot Navi가 보낸 방지턱의 남은 거리가 이 값 이하가 되면 방지턱 감속 제한을 먼저 해제합니다. 저장값과 표시 단위는 cm이며 0은 수신 지점까지 유지합니다. 지도상 방지턱 위치가 실제 위치보다 뒤에 있을 때 통과 후 속도 복원이 늦는 현상을 보정합니다. 값을 너무 크게 설정하면 실제 방지턱 전에 가속할 수 있습니다.",
+      "descr": "외부 내비 연결 중에는 외부 내비의 남은 거리만 기준으로 해제하며, 미연결 시에는 순정 내비 거리를 사용합니다. 차량 순정 내비 또는 Carrot Navi가 보낸 방지턱의 남은 거리가 이 값 이하가 되면 방지턱 감속 제한을 먼저 해제합니다. 저장 단위는 cm이며 영미 단위 화면에서는 ft로 환산합니다. 0은 수신 지점까지 유지합니다. 지도상 방지턱 위치가 실제 위치보다 뒤에 있을 때 통과 후 속도 복원이 늦는 현상을 보정합니다. 값을 너무 크게 설정하면 실제 방지턱 전에 가속할 수 있습니다.",
       "egroup": "SPEED",
       "etitle": "Speed Bump Early Release Distance (200 cm)",
-      "edescr": "While external navigation is connected, release uses only its remaining distance; otherwise it uses stock-navigation distance. Release the speed-bump deceleration limit when the remaining distance from stock navigation or Carrot Navi is at or below this value. The stored and displayed unit is cm; 0 keeps control until the received point. This compensates when the mapped bump lies behind the physical bump and speed recovery otherwise starts late. Setting it too high can allow acceleration before the actual bump.",
+      "edescr": "While external navigation is connected, release uses only its remaining distance; otherwise it uses stock-navigation distance. Release the speed-bump deceleration limit when the remaining distance from stock navigation or Carrot Navi is at or below this value. Stored in cm and displayed in ft in imperial mode; 0 keeps control until the received point. This compensates when the mapped bump lies behind the physical bump and speed recovery otherwise starts late. Setting it too high can allow acceleration before the actual bump.",
       "cgroup": "速度控制",
       "ctitle": "减速带减速提前解除距离（200厘米）",
       "cdescr": "外部导航连接期间仅按其剩余距离解除减速，否则使用原车导航距离。 当原车导航或 Carrot Navi 提供的减速带剩余距离小于或等于此值时，提前解除减速限制。保存值和显示单位为厘米；0 表示保持控制直到接收的位置。此设置可补偿地图中的减速带位置晚于实际位置而导致通过后恢复速度过慢的问题。设置过大可能会在实际减速带前开始加速。",

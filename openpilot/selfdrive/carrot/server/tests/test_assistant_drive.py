@@ -136,6 +136,20 @@ def test_separate_permissions_ownership_and_one_request(system):
     restarted.execute(token, 'http://carrot:7000', {'id': 'x' * 43, 'operation': 'status'})
 
 
+@pytest.mark.parametrize('blindspot', [False, True])
+def test_completed_speed_allows_next_lane_request_without_bypassing_bsd(system, blindspot):
+  _, _, lane, speed, _, state = system
+  send(system, action='speed_set', value=60)
+  assert speed.read(allowed=True, current=80, minimum=5, maximum=145)['target'] == 60
+  speed.finish(60)
+  assert send(system)['status'] == 'applied'
+  assert send(system, id='y' * 43, action='lane_right')['status'] == 'waiting'
+  state['right']['blindspot'] = blindspot
+  assert lane.before(state)[0] == (None if blindspot else 'right')
+  if blindspot:
+    assert send(system, id='y' * 43)['status'] == 'rejected'
+
+
 def test_consumer_restart_and_cancel_never_replay(system):
   now, service, _, _, _, state = system
   send(system)
@@ -164,6 +178,68 @@ def test_feedback_write_failure_cannot_restore_rejected_intent(system, monkeypat
   assert speed.read(allowed=False, current=80, minimum=30, maximum=160) is None
   assert speed.active is None
   assert speed.read(allowed=True, current=80, minimum=30, maximum=160) is None
+
+
+@pytest.mark.parametrize('action,value,levels,target', [
+  ('gap_set', 1, 3, 1), ('gap_set', 2, 3, 2), ('gap_set', 3, 3, 3),
+  ('gap_set', 4, 4, 4), ('gap_min', None, 4, 1),
+  ('gap_max', None, 2, 2), ('gap_max', None, 3, 3), ('gap_max', None, 4, 4),
+])
+def test_gap_selection_uses_levels_and_observes_async_write_once(system, action, value, levels, target):
+  now, _, _, consumer, _, _ = system
+  send(system, action=action, value=value)
+  current = 2 if target == 1 else 1
+  command = consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (current, levels))
+  assert command['gap_target'] == target
+  consumer.finish(80, gap_current=lambda: current)
+  assert consumer.active is not None
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
+  now[0] += .1
+  consumer.finish(80, gap_current=lambda: target)
+  result = send(system)
+  assert result['status'] == 'applied' and result['unit'] == 'gap_level'
+  assert (result['previous'], result['current']) == (current, target)
+  assert consumer.active is None
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
+
+
+@pytest.mark.parametrize('action,value', [('gap_set', 0), ('gap_set', 5), ('gap_set', True), ('gap_set', 1.5), ('gap_max', 3), ('gap_min', 1)])
+def test_invalid_gap_request_is_not_published(system, action, value):
+  _, service, _, _, _, _ = system
+  with pytest.raises(ValueError):
+    send(system, action=action, value=value)
+  assert not (service.root / 'speed/request.json').exists()
+
+
+def test_gap_range_guard_and_unconfirmed_write(system):
+  now, _, _, consumer, _, _ = system
+  send(system, action='gap_set', value=4)
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3)) is None
+  assert send(system)['reason'] == 'gap_out_of_range'
+  send(system, id='y' * 43, action='gap_set', value=2)
+  consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3))
+  now[0] += .51
+  consumer.finish(80, gap_current=lambda: 1)
+  assert send(system, id='y' * 43)['status'] == 'unverified'
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
+
+
+def test_gap_params_failure_finishes_without_replay(system):
+  now, _, _, consumer, _, _ = system
+  def unavailable():
+    raise OSError('Params unavailable')
+  send(system, action='gap_min')
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=unavailable) is None
+  assert send(system)['reason'] == 'gap_unavailable'
+  send(system, id='y' * 43, action='gap_max')
+  consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3))
+  consumer.finish(80, gap_current=unavailable)
+  assert consumer.active is not None
+  now[0] += .51
+  consumer.finish(80, gap_current=unavailable)
+  assert consumer.active is None
+  assert send(system, id='y' * 43)['reason'] == 'gap_feedback_unavailable'
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
 
 
 def test_revocation_after_web_restart_cancels_pending_intent(system):

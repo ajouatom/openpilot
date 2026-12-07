@@ -69,6 +69,16 @@ def _car_state(distance_time_tenths=60):
   state.vehicleNaviSegmentTimestamp = 0
   state.vehicleNaviProfileTimestamp = 0
   state.vehicleNaviProfile4b8Timestamp = 0
+  state.vehicleNaviProshortTimestamp = 0
+  state.vehicleNaviCurveSegmentTimestamp = 0
+  state.vehicleNaviRampTimestamp = 0
+  state.vehicleNaviStubTimestamp = 0
+  state.vehicleNaviCurves = []
+  state.vehicleNaviRampCurves = []
+  state.vehicleNaviJunctions = []
+  state.vehicleNaviCurveRouteActive = False
+  state.vehicleNaviCurveRouteState = 3
+  state.vehicleNaviCurvePathIndex = None
   state.vehicleNaviAvailable = False
   state.vehicleNaviRouteResetTimestamp = 0
   state.vehicleNaviRouteState = 0
@@ -86,6 +96,16 @@ def _car_state(distance_time_tenths=60):
   state.vehicleNaviZoneControlSupported = True
   state.canfd_wrapped_navi = False
   state.canfd_ev4_navi = False
+  state.navi_segment_4b5 = None
+  state.navi_position_4de = None
+  state.vehicleNaviSegment4b5Timestamp = 0
+  state.vehicleNaviSegment4b5Active = False
+  state.vehicleNaviPosition4deSeen = False
+  state.vehicleNaviSegment4b5Seen = False
+  state.vehicleNaviSegment4b9Seen = False
+  state.vehicleNaviGv80HorizonTimestamp = 0
+  state.vehicleNaviRoadHorizon = []
+  state.vehicleNaviGv80SteerHistory = deque(maxlen=300)
   state.pv5_section_start_prev = False
   state.pv5_completed_camera_speed = 0
   state.is_metric = True
@@ -93,13 +113,22 @@ def _car_state(distance_time_tenths=60):
   state.hda_info_msg = "HDA_INFO_4A3"
   state.navi_segment_msg = "NEW_MSG_4B9"
   state.navi_segment_4b9 = None
+  state.navi_curve_segment_099 = None
   state.navi_position_4b4 = None
   state.navi_profile_4be = None
   state.navi_profile_4b8 = None
+  state.navi_proshort_094 = None
+  state.navi_ramp_098 = None
+  state.navi_stub_09a = None
   state.hda_info_4a3 = None
   state.ccnc_0x162, state.ccnc_signs_prev, state.roundabout_frames, state.roundabout_hold_enabled = None, 0, 0, True
   state.tunnel_notice_frames, state.tunnel_banned, state.tunnel_hold_enabled = 0, False, True
   state.motorway_frames = 0
+  state.navi_proshort_msg = "NEW_MSG_4BA"
+  state.navi_ramp_msg = None
+  state.navi_stub_msg = "NEW_MSG_4BF"
+  state.navi_proshort_4b7 = None
+  state.navi_ramp_4b0 = None
   state.speedcam_policy = SpeedcamPolicy()
   state.speedcam_accel_swallow = False
   state.speedcam_engaged = False
@@ -112,6 +141,7 @@ def _car_state(distance_time_tenths=60):
   state.speedcam_decel_long_fired = False
   state.speedcam_time = 0.0
   state.section_average = SectionAverage()
+  state._read_vehicle_navi_curve_params()
   state._read_speedcam_params()
   return state
 
@@ -745,6 +775,7 @@ def test_vehicle_navi_live_distance_setting_updates_current_warning():
 def test_vehicle_navi_section_log_frames_hold_cap_until_camera_status_ends():
   state = _car_state()
   state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
   state.navi_profile_4be = {
     "PROLONG_VALUE": 0x157,
     "PROLONG_OFFSET": 0,
@@ -780,6 +811,7 @@ def test_vehicle_navi_section_log_frames_hold_cap_until_camera_status_ends():
 def test_vehicle_navi_range_average_holds_section_until_zero():
   state = _car_state()
   state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
   state.navi_position_4b4 = {"POS_RANGE_AVG_SPEED": 103}
   cp = SimpleNamespace(dat={}, ts_nanos={"NEW_MSG_4B4": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
                        _last_update_nanos=1_100_000_000)
@@ -798,6 +830,32 @@ def test_vehicle_navi_range_average_holds_section_until_zero():
   assert not state.vehicleNaviSpeedZoneActive
   assert not ret.vehicleNaviActive
   assert not ret.vehicleNaviSectionActive
+
+
+@pytest.mark.parametrize("avg_control", (False, True))
+def test_vehicle_navi_section_holds_through_zone_for_any_avg_setting(avg_control):
+  # joongyu01: VehicleNaviSectionAvgControl 0 keeps the pre-PR #590 hold (no unlock); 1 is upstream's hold + unlock.
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = avg_control
+  state.navi_position_4b4 = {"POS_RANGE_AVG_SPEED": 103}
+  cp = SimpleNamespace(dat={}, ts_nanos={"NEW_MSG_4B4": {"POS_RANGE_AVG_SPEED": 0}}, _last_update_nanos=0)
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  for step in range(1, 6):  # 5 km through the zone, fresh 0x4B4 every step
+    cp.ts_nanos["NEW_MSG_4B4"]["POS_RANGE_AVG_SPEED"] = cp._last_update_nanos = step * 1_000_000_000
+    state.totalDistance = step * 1000.0
+    state._update_vehicle_navi_events(cp, ret, True)
+    assert ret.vehicleNaviActive and ret.vehicleNaviSectionActive and ret.vehicleNaviSpeed == 100
+
+  state.navi_position_4b4["POS_RANGE_AVG_SPEED"] = 0
+  cp.ts_nanos["NEW_MSG_4B4"]["POS_RANGE_AVG_SPEED"] = cp._last_update_nanos = 6_000_000_000
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not ret.vehicleNaviSectionActive
+
+  section = _section_state()
+  section.speedcamSectionAvgControl = avg_control
+  section._apply_section_average(_section_ret(), True, False, False)
+  assert section.section_average.unlocked == avg_control
 
 
 def test_vehicle_navi_range_average_dbc_decodes_logged_frame():
@@ -910,6 +968,7 @@ def _pv5_section_state():
   state.canfd_wrapped_navi = True
   state.vehicleNaviZoneControlSupported = False
   state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
   state.navi_profile_msg = CANFD_NAVI_PROFILE_MSG
   cp = CANParser("hyundai_canfd_generated", [(CANFD_HDA_INFO_MSG, math.nan)], 0)
   alt = CANParser("hyundai_canfd_generated", [(CANFD_NAVI_STATUS_MSG, math.nan)], 1)
@@ -1623,3 +1682,529 @@ def test_fixed_camera_always_decelerates():
   ret = SimpleNamespace(vEgo=16.0, speedLimit=60.0, gasPressed=False, vehicleNaviSectionActive=False)
   assert state._apply_speedcam_policy(ret, True, True, 60.0, True)
   assert not state.speedcam_accel_swallow                 # + keeps raising the set speed
+
+
+def test_gv80_horizon_trim_keeps_nearest_boundaries():
+  # 호라이즌이 32개를 넘어도 가까운 등급 경계가 남아 있어야 한다. 먼 미래만
+  # 남기면 간선도로(등급 5) 진입 경계가 사라져 현재 등급을 6으로 오판한다.
+  state = _car_state()
+  state._gv80_update_road_horizon(0.0, 6)                  # 출발 지점: 생활도로
+  for i in range(1, 41):                                   # 100m 간격 전방 구간들
+    state._gv80_update_road_horizon(i * 100.0, 5 if i < 40 else 6)
+  assert len(state.vehicleNaviRoadHorizon) <= 32
+  state.totalDistance = 150.0                              # 100m 경계를 지난 지점
+  assert state._gv80_current_road_class() == 5
+
+
+def test_gv80_horizon_small_offset_segment_keeps_current_cover():
+  # 오프셋이 15m 이하인 새 구간이 와도, 그 구간이 시작되기 전까지는 현재
+  # 위치를 커버하는 항목이 남아 현재 등급이 불명(None)이 되면 안 된다.
+  state = _car_state()
+  state.totalDistance = 990.0
+  state._gv80_update_road_horizon(990.0, 6)
+  state.totalDistance = 1000.0
+  state._gv80_update_road_horizon(1002.0, 5)               # 2m 앞에서 시작하는 새 구간
+  assert state._gv80_current_road_class() == 6
+  assert state._gv80_bump_output_allowed()
+  state.totalDistance = 1003.0                             # 새 구간에 진입한 뒤
+  assert state._gv80_current_road_class() == 5
+  assert not state._gv80_bump_output_allowed()
+
+
+def test_gv80_horizon_chain_of_small_offset_segments_keeps_current_cover():
+  # 15m 이하 간격의 구간이 연속으로 들어와도 현재 등급이 중간에 불명(None)이
+  # 되면 안 된다. 실차에서는 이 연쇄 삭제로 실물 방지턱 접근 구간 전체가
+  # 블랙아웃된 사례가 있었다 (2026-11-23 route 00000008).
+  state = _car_state()
+  state.totalDistance = 1000.0
+  state._gv80_update_road_horizon(1000.0, 6)
+  for total_distance, offset in ((1005.0, 10.0), (1011.0, 16.0), (1022.0, 27.0)):
+    state.totalDistance = total_distance
+    state._gv80_update_road_horizon(total_distance + offset, 6)
+    assert state._gv80_current_road_class() == 6
+    assert state._gv80_bump_output_allowed()
+
+
+def _make_real_canfd_navi(monkeypatch, fingerprint):
+  from unittest.mock import Mock
+  from opendbc.car.hyundai import carstate, hyundaicanfd
+
+  params = Mock()
+  params.get_int.side_effect = lambda key: 1 if key == "VehicleNaviCanControl" else 0
+  params.get_bool.side_effect = lambda key: key == "ControlsReady"
+  params.get.return_value = "{0: {}, 1: {}, 2: {}}"
+  monkeypatch.setattr(carstate, "Params", lambda: params)
+  monkeypatch.setattr(hyundaicanfd, "Params", lambda: params)
+  cp_cfg = structs.CarParams(carFingerprint=fingerprint, flags=int(HyundaiFlags.CANFD), safetyConfigs=[{}])
+  state = CarState(cp_cfg)
+  state.is_metric = True
+  state.vehicleNaviCanControl = 1
+  parsers = state.get_can_parsers(cp_cfg)
+  for parser in parsers.values():
+    parser.controls_ready = True
+  return state, parsers
+
+
+def test_vehicle_navi_4de_dbc_decodes_logged_frames():
+  parser = CANParser("hyundai_canfd_generated", [("NEW_MSG_4DE", math.nan)], 0)
+
+  # GV80 route 00000381 s17 (110km/h 구간단속 본구간)
+  parser.update([1_000_000_000, [(0x4DE, bytes.fromhex("0500b98a108ac895"), 0)]])
+  assert parser.vl["NEW_MSG_4DE"]["POS_OFFSET"] == 5
+  assert parser.vl["NEW_MSG_4DE"]["POS_PATH_INDEX"] == 8
+  assert parser.vl["NEW_MSG_4DE"]["POS_CYCLIC_COUNTER"] == 3
+  assert parser.vl["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] == 85
+
+  # route 0000000a s15 (구간단속 외 평시 주행)
+  parser.update([1_100_000_000, [(0x4DE, bytes.fromhex("0200014070730430"), 0)]])
+  assert parser.vl["NEW_MSG_4DE"]["POS_OFFSET"] == 2
+  assert parser.vl["NEW_MSG_4DE"]["POS_PATH_INDEX"] == 8
+  assert parser.vl["NEW_MSG_4DE"]["POS_CYCLIC_COUNTER"] == 0
+  assert parser.vl["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] == 0
+
+  # route 00000001 s00 (초기화 센티넬 프레임)
+  parser.update([1_200_000_000, [(0x4DE, bytes.fromhex("ff1fe0ffffffffff"), 0)]])
+  assert parser.vl["NEW_MSG_4DE"]["POS_OFFSET"] == 8191
+  assert parser.vl["NEW_MSG_4DE"]["POS_PATH_INDEX"] == 0
+  assert parser.vl["NEW_MSG_4DE"]["POS_CYCLIC_COUNTER"] == 0
+  assert parser.vl["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] == 511
+
+
+def test_vehicle_navi_4de_activates_and_ends_section_on_any_canfd_model(monkeypatch):
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  state.speedcamSectionAvgControl = True
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+
+  # 1) 초기 수신·등록
+  pt.update([1_000_000_000, [(0x4DE, bytes.fromhex("0500b98a108ac895"), bus)]])
+  state.monitor_fingerprint(parsers, True)
+  state.controls_ready_count = 122
+  pt.update([1_100_000_000, [(0x4DE, bytes.fromhex("0500b98a108ac895"), bus)]])
+  state.monitor_fingerprint(parsers, True)
+  assert state.navi_position_4de is pt.vl["NEW_MSG_4DE"]
+
+  ret = SimpleNamespace(speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, True)
+  assert ret.vehicleNaviSectionActive
+  assert ret.vehicleNaviSpeed == 110.0
+
+  # 2) 출구 통과 시 0x4A3 경고가 아직 켜져 있어도 0x4DE avg=0이면 즉시 종료
+  pt.update([1_200_000_000, [(0x4DE, bytes.fromhex("0200014070730430"), bus)]])
+  ret = SimpleNamespace(speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, True)
+  assert not state.vehicleNaviSpeedZoneActive
+  assert not ret.vehicleNaviSectionActive
+
+
+def test_vehicle_navi_4de_sentinel_frame_does_not_activate_section(monkeypatch):
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+  state.controls_ready_count = 122
+  frames = [
+    (0x4DE, bytes.fromhex("ff1fe0ffffffffff"), bus),
+    (0x4B4, bytes.fromhex("0d0085cbb18948a5"), bus),
+  ]
+  pt.update([1_000_000_000, frames])
+  state.monitor_fingerprint(parsers, True)
+  pt.update([1_100_000_000, frames])
+
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, True)
+  assert state.vehicleNaviPosition4deSeen
+  assert not state.vehicleNaviSpeedZoneActive
+  assert not ret.vehicleNaviSectionActive
+
+
+@pytest.mark.parametrize("size", (4, 12, 24))
+def test_vehicle_navi_4de_other_length_is_ignored(size):
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
+  state.navi_position_4de = {"POS_OFFSET": 5, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 85}
+  state.navi_position_4b4 = {"POS_RANGE_AVG_SPEED": 92}
+  payload = bytes.fromhex("0500b98a108ac895").ljust(size, b"\x00")[:size]
+  cp = SimpleNamespace(
+    dat={0x4DE: payload, 0x4B4: bytes.fromhex("0d0085cbb18948a5")},
+    ts_nanos={
+      "NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000},
+      "NEW_MSG_4B4": {"POS_RANGE_AVG_SPEED": 1_000_000_000},
+    },
+    _last_update_nanos=1_050_000_000,
+  )
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not state.vehicleNaviPosition4deSeen
+  assert ret.vehicleNaviSectionActive  # 타 차종 0x4B4 경로 불변
+
+
+def test_vehicle_navi_4de_expiry_never_infers_section_from_persistent_warning():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
+  state.navi_position_4de = {"POS_OFFSET": 5, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 0}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("0200014070730430")},
+    ts_nanos={"NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
+    _last_update_nanos=1_050_000_000,
+  )
+
+  # A long camera warning is not section evidence, with or without fresh POSITION.
+  for dist in (0.0, 600.0, 1200.0):
+    state.totalDistance = dist
+    ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+    state._update_vehicle_navi_events(cp, ret, True)
+    assert not ret.vehicleNaviSectionActive
+
+  # Expired POSITION cannot authorize a section after another 1000m either.
+  cp._last_update_nanos = 2_500_000_000
+  state.totalDistance = 1300.0
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not ret.vehicleNaviSectionActive  # 폴백 거리 측정 시작점 재설정
+
+  state.totalDistance = 2350.0
+  cp._last_update_nanos = 3_500_000_000
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not ret.vehicleNaviSectionActive
+
+  # 3) 다시 0x4DE avg=0이 수신되면 즉시 종료되고 폴백 타이머도 초기화된다.
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 4_000_000_000
+  cp._last_update_nanos = 4_050_000_000
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not ret.vehicleNaviSectionActive
+
+  cp._last_update_nanos = 5_500_000_000
+  state.totalDistance = 2500.0
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert not ret.vehicleNaviSectionActive
+
+
+def test_primary_navigation_section_is_not_overridden_by_alternate_position():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
+  state.vehicleNaviSegment4b9Seen = True
+  state.navi_position_4de = {"POS_OFFSET": 5, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 0}
+  state.navi_position_4b4 = {"POS_RANGE_AVG_SPEED": 92}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("0200014070730430"), 0x4B4: bytes.fromhex("0d0085cbb18948a5")},
+    ts_nanos={"NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000},
+              "NEW_MSG_4B4": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
+    _last_update_nanos=1_050_000_000,
+  )
+  ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  assert ret.vehicleNaviSectionActive
+
+
+def test_alt_legacy_navi_signal_gating_opens_without_gv80_fingerprint(monkeypatch):
+  # A) 비GV80 차종(IONIQ 5)에서도 0x4B5+0x4DE+0x4B8 신호가 오면 게이팅·호라이즌·리셋이 열린다.
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+  state.controls_ready_count = 122
+
+  # 0x4B5: offset=0, path=8, act=1(0x08), frc=5(간선) -> byte4 = 0x08 | 5 = 0x0D
+  seg_frc5 = (8 << 13) | (0x0D << 32)
+  bump_frame = (0x4B8, bytes.fromhex("060000003d410804"), bus)     # 방지턱 317m, path 8
+  cam_frame = (0x4B8, bytes.fromhex("b10000002c010804"), bus)      # 무경고 단독 카메라 50km/h @ 300m, path 8
+  init_frames = [
+    (0x4DE, bytes.fromhex("0200014070730430"), bus),
+    (0x4B5, seg_frc5.to_bytes(8, "little"), bus),
+    bump_frame,
+  ]
+  pt.update([1_000_000_000, init_frames])
+  state.monitor_fingerprint(parsers, True)
+  pt.update([1_100_000_000, init_frames])
+  ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  assert not state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == 0.0  # 등급 5에서는 방지턱 차단
+
+  pt.update([1_150_000_000, [cam_frame]])
+  ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  assert not state._update_vehicle_navi_events(pt, ret, False)  # 무경고 카메라 차단
+  assert ret.speedBumpDistance == 0.0
+
+  # 등급 6(생활도로)으로 갱신되면 방지턱 출력 허용
+  seg_frc6 = (8 << 13) | (0x0E << 32)
+  pt.update([1_200_000_000, [(0x4B5, seg_frc6.to_bytes(8, "little"), bus)]])
+  ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == 317.0
+
+  # 0x4B5 안내 OFF(1->0) 전이 시 큐 리셋
+  seg_off = (8 << 13) | (0x06 << 32)
+  pt.update([1_300_000_000, [(0x4B5, seg_off.to_bytes(8, "little"), bus)]])
+  ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert state.vehicleNaviEvents == []
+  assert ret.speedBumpDistance == 0.0
+
+  # B) 표준 0x4B9 차종에서는 0x4B4 구간·단독 카메라·방지턱·종류7 래치 동작이 그대로 유지된다.
+  std_state, std_parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  std_state.speedcamSectionAvgControl = True
+  std_pt = std_parsers[Bus.pt]
+  std_bus = std_pt.bus
+  std_state.controls_ready_count = 122
+  seg_4b9 = (8 << 13) | (1 << 22) | (3 << 24)
+  std_frames = [
+    (0x4B9, seg_4b9.to_bytes(8, "little"), std_bus),
+    (0x4B4, bytes.fromhex("0d0085cbb18948a5"), std_bus),
+    (0x4B8, bytes.fromhex("060000003d410804"), std_bus),
+  ]
+  std_pt.update([1_000_000_000, std_frames])
+  std_state.monitor_fingerprint(std_parsers, True)
+  std_pt.update([1_100_000_000, std_frames])
+  std_ret = SimpleNamespace(speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  std_state._update_vehicle_navi_events(std_pt, std_ret, True)
+  assert std_ret.vehicleNaviSectionActive
+  assert std_ret.speedBumpDistance == 317.0
+
+
+def _make_4b8_bump(offset, path=8):
+  raw = 6 | (int(offset) << 32) | (int(path) << 48) | (16 << 54)
+  return raw.to_bytes(8, "little")
+
+
+def _make_4b4_horizon(offset, path_index, road_class):
+  raw = (int(offset) & 0x1fff) | ((int(path_index) & 0x3f) << 13) | ((int(road_class) & 0x7) << 24)
+  return raw.to_bytes(8, "little")
+
+
+def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+  state.controls_ready_count = 122
+
+  # FRC 5, 450m 원거리 단발 예고 -> 차단
+  seg_frc5 = ((8 << 13) | (0x0D << 32)).to_bytes(8, "little")
+  init_frames = [
+    (0x4DE, bytes.fromhex("0200014070730430"), bus),
+    (0x4B5, seg_frc5, bus),
+    (0x4B8, _make_4b8_bump(450), bus),
+  ]
+  pt.update([1_000_000_000, init_frames])
+  state.monitor_fingerprint(parsers, True)
+  pt.update([1_100_000_000, init_frames])
+  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == 0.0
+
+  # 접근하며 200m로 재확인(min_offset=200m) -> 저속(30 km/h)에서는 출력 허용
+  state.totalDistance = 250.0
+  pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(200), bus)]])
+  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == pytest.approx(200.0)
+
+  # 같은 FRC 5 지점이어도 고속(70 km/h > 55 km/h)에서는 차단
+  ret_fast = SimpleNamespace(vEgo=70.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_fast, False)
+  assert ret_fast.speedBumpDistance == 0.0
+
+  # FRC 4(큰 도로)로 바뀌면 저속·근거리라도 영구 차단
+  seg_frc4 = ((8 << 13) | (0x0C << 32)).to_bytes(8, "little")
+  pt.update([1_300_000_000, [(0x4B5, seg_frc4, bus)]])
+  ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_frc4, False)
+  assert ret_frc4.speedBumpDistance == 0.0
+
+
+def test_gv80_reset_preserves_bumps_on_straight_drive_and_drops_on_major_road():
+  state = _car_state()
+  state.vehicleNaviCanControl = 1
+  state.vehicleNaviPosition4deSeen = True
+  state.vehicleNaviRoadHorizon = [(0.0, 5)]
+  state._add_vehicle_navi_event("bump", 0, 6, 168.0)
+  state._add_vehicle_navi_event("bump", 0, 6, 211.0)
+  state.vehicleNaviGv80SteerHistory.extend([2.0, 8.8, 0.5])
+
+  # 1) 직진 중(max |steer| = 8.8° < 60°) 0x4B4 pi=0 리셋(rc=5) -> 큐 보존
+  cp = SimpleNamespace(
+    dat={0x4B4: _make_4b4_horizon(0, 0, 5)},
+    ts_nanos={"NEW_MSG_4B4": {"POS_OFFSET": 1_000_000_000}},
+    _last_update_nanos=1_000_000_000,
+  )
+  ret = SimpleNamespace(vEgo=20.0 / 3.6, steeringAngleDeg=0.5, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, False)
+  assert [e["target"] for e in state.vehicleNaviEvents] == [168.0, 211.0]
+  # Keeping the queue does not waive FRC5's independent near reconfirmation.
+  assert ret.speedBumpDistance == 0.0
+
+  # 2) 직진이라도 큰 도로(FRC 4) 진입 리셋이면 120m 초과 삭제
+  cp_major = SimpleNamespace(
+    dat={0x4B4: _make_4b4_horizon(0, 0, 4)},
+    ts_nanos={"NEW_MSG_4B4": {"POS_OFFSET": 2_000_000_000}},
+    _last_update_nanos=2_000_000_000,
+  )
+  ret_major = SimpleNamespace(vEgo=20.0 / 3.6, steeringAngleDeg=0.5, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp_major, ret_major, False)
+  assert state.vehicleNaviEvents == []
+  assert ret_major.speedBumpDistance == 0.0
+
+
+def test_gv80_reset_on_turn_keeps_chained_pair_and_drops_far():
+  state = _car_state()
+  state.vehicleNaviCanControl = 1
+  state.vehicleNaviPosition4deSeen = True
+  state.vehicleNaviRoadHorizon = [(0.0, 6)]
+  # 37m 간격 쌍(97m, 134m) + 180m 상한 초과(195m) + 먼 잔여물(300m)
+  for off in (97.0, 134.0, 195.0, 300.0):
+    state._add_vehicle_navi_event("bump", 0, 6, off)
+  state.vehicleNaviGv80SteerHistory.extend([10.0, 150.0, 80.0])
+
+  cp = SimpleNamespace(
+    dat={0x4B4: _make_4b4_horizon(0, 0, 6)},
+    ts_nanos={"NEW_MSG_4B4": {"POS_OFFSET": 1_000_000_000}},
+    _last_update_nanos=1_000_000_000,
+  )
+  ret = SimpleNamespace(vEgo=5.0 / 3.6, steeringAngleDeg=80.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, False)
+  assert [e["target"] for e in state.vehicleNaviEvents] == [97.0, 134.0]
+  assert ret.speedBumpDistance == pytest.approx(97.0)
+
+  # 첫째 통과 후 둘째(134m)로 정상 릴레이
+  state.totalDistance = 98.0
+  ret2 = SimpleNamespace(vEgo=5.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret2, False)
+  assert ret2.speedBumpDistance == pytest.approx(36.0)
+
+
+@pytest.mark.parametrize("mode,bit35_on,expected_dist", [
+  (1, False, 200.0),
+  (2, False, 0.0),
+  (2, True, 200.0),
+  (3, False, 0.0),
+  (3, True, 200.0),
+])
+def test_gv80_frc5_bump_respects_all_can_control_modes(monkeypatch, mode, bit35_on, expected_dist):
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  state.vehicleNaviCanControl = mode
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+  state.controls_ready_count = 122
+
+  byte4 = (0x08 | 5) if bit35_on else 5
+  seg_frc5 = ((8 << 13) | (byte4 << 32)).to_bytes(8, "little")
+  frames = [
+    (0x4DE, bytes.fromhex("0200014070730430"), bus),
+    (0x4B5, seg_frc5, bus),
+    (0x4B8, _make_4b8_bump(200, path=8), bus),
+  ]
+  pt.update([1_000_000_000, frames])
+  state.monitor_fingerprint(parsers, True)
+  pt.update([1_100_000_000, frames])
+  ret = SimpleNamespace(vEgo=25.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == 0.0  # A single FRC5 announcement is not enough.
+  state.totalDistance = 50.0
+  pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(150, path=8), bus)]])
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == pytest.approx(max(0.0, expected_dist - 50.0))
+
+
+def test_section_control_off_holds_section_but_clears_cam_after_entry_pass():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = False
+  state.navi_position_4de = {"POS_OFFSET": 6, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 0}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("06000140808ac8ad")},
+    ts_nanos={"NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
+    _last_update_nanos=1_050_000_000,
+  )
+
+  # 1) 구간 진입 전: 진입 카메라 접근 중에는 정상 감속(가상거리 660m)
+  state.totalDistance = 0.0
+  ret = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  state.update_speed_limit(ret, True, distance_time_changed=False)
+  assert not ret.vehicleNaviSectionActive
+  assert ret.speedLimitDistance > 600.0
+
+  # 2) 진입 카메라 통과 후 구간 진입(0x4DE avg=115, 0x4A3 경고는 계속 ON):
+  #    joongyu01: 설정 OFF여도 구간 제한은 유지되고(PR #590 이전 동작), 1.0m 가상거리 cam 고정만 해제된다.
+  state.totalDistance = 700.0
+  state.navi_position_4de["POS_RANGE_AVG_SPEED"] = 115
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 2_000_000_000
+  cp._last_update_nanos = 2_050_000_000
+  ret2 = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret2, True)
+  state.update_speed_limit(ret2, True, distance_time_changed=False)
+  assert state.vehicleNaviSpeedZoneActive
+  assert ret2.vehicleNaviSectionActive and ret2.vehicleNaviSpeed == 110  # zone speed = cluster limit
+  assert ret2.vehicleNaviActive
+  assert ret2.speedLimitDistance == 0.0
+
+
+def test_section_control_off_holds_section_and_decelerates_only_for_upcoming_camera():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = False
+  state.navi_position_4de = {"POS_OFFSET": 6, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 110}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("0600d94d008cc8a5")},
+    ts_nanos={"NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
+    _last_update_nanos=1_050_000_000,
+  )
+
+  # 구간 내부에서 전방 300m 종료 카메라가 발견된 경우: 발견 시점부터 통과 시점까지만 cam 감속
+  state.totalDistance = 5000.0
+  state.vehicleNaviEvents = [{"type": "camera", "speed": 110, "kind": 1, "target": 5300.0}]
+  ret = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret, True)
+  state.update_speed_limit(ret, True, distance_time_changed=False)
+  assert ret.vehicleNaviSectionActive  # joongyu01: OFF still holds the section cap
+  assert ret.vehicleNaviActive
+  assert ret.speedLimitDistance == pytest.approx(300.0 - 30.0 * DT_CTRL)
+
+  # 종료 카메라를 지나간 직후: cam 거리는 즉시 0.0, 구간 제한은 0x4DE가 끝날 때까지 유지된다.
+  state.totalDistance = 5305.0
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 2_000_000_000
+  cp._last_update_nanos = 2_050_000_000
+  ret2 = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret2, True)
+  state.update_speed_limit(ret2, True, distance_time_changed=False)
+  assert ret2.vehicleNaviSectionActive
+  assert ret2.vehicleNaviActive
+  assert ret2.speedLimitDistance == 0.0
+
+
+def test_section_control_toggle_mid_section_keeps_section_hold():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
+  state.navi_position_4de = {"POS_OFFSET": 6, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 115}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("0600794ec08ac8ad")},
+    ts_nanos={"NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000}},
+    _last_update_nanos=1_050_000_000,
+  )
+
+  # ON 상태: 구간 제어 활성
+  ret_on = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret_on, True)
+  assert ret_on.vehicleNaviSectionActive
+  assert ret_on.vehicleNaviSpeed == 110.0
+
+  # 구간 중 OFF 전환: joongyu01 구간 제한은 유지, cam 거리만 해제
+  state.speedcamSectionAvgControl = False
+  ret_off = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret_off, True)
+  state.update_speed_limit(ret_off, True, distance_time_changed=False)
+  assert ret_off.vehicleNaviSectionActive and ret_off.vehicleNaviSpeed == 110.0
+  assert ret_off.vehicleNaviActive
+  assert ret_off.speedLimitDistance == 0.0
+
+  # 다시 ON 전환: 구간 내부이므로 즉시 구간 제어 재활성화
+  state.speedcamSectionAvgControl = True
+  ret_on2 = SimpleNamespace(vEgo=30.0, speedLimit=110.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret_on2, True)
+  assert ret_on2.vehicleNaviSectionActive
+  assert ret_on2.vehicleNaviSpeed == 110.0

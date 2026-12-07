@@ -74,6 +74,8 @@ CONTROL_KINDS = frozenset(("toggle", "segmented", "select", "slider"))
 DISPLAY_UNITS = {
   "raw": "",
   "speedKph": "km/h",
+  "speedSelected": "km/h / mph (IsMetric)",
+  "distanceM": "m",
   "distanceCm": "cm",
   "timeSec": "s",
   "timeMs": "ms",

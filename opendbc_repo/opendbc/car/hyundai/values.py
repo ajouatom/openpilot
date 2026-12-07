@@ -86,7 +86,7 @@ class HyundaiSafetyFlags(IntFlag):
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CANFD_CLUSTER_DIRECT_TX = 2048
-  CANFD_SPAS_BLINKERS = 4096
+  CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
   CANFD_SPAS_DIRECT = 1024  # CanfdBlinkerKickMode 2/3: queue SPAS frames directly, no piggyback
   PALISADE_CGW_TEST = 32768
   # carrot-wip's Kick harness bit is 32768, which this branch already uses for PALISADE_CGW_TEST, and all 16 safetyParam
@@ -150,7 +150,7 @@ class HyundaiFlags(IntFlag):
   ALT_LIMITS_2 = 2 ** 26
   CANFD_CLUSTER_DIRECT_TX = 2 ** 27
 
-  CANFD_SPAS_BLINKERS = 2 ** 28
+  CANFD_SPAS_BLINKERS = 2 ** 28  # Retired; reserved for recorded CarParams
 
   PEDAL_INTERCEPTOR = 2 ** 29
 
@@ -1044,7 +1044,7 @@ CAN_GEARS = {
   "use_cluster_gears": CAR.with_flags(HyundaiFlags.CLUSTER_GEARS),
   "use_tcu_gears": CAR.with_flags(HyundaiFlags.TCU_GEARS),
   # K7 PE also needs camera-side MDPS feedback to avoid LKAS/FCA faults during external steering.
-  "send_mdps12": {CAR.GENESIS_G90, CAR.GENESIS_G90_2019, CAR.KIA_K9, CAR.KIA_K7, CAR.KIA_K7_PE},
+  "send_mdps12": {CAR.GENESIS_G90, CAR.GENESIS_G90_2019, CAR.KIA_K9, CAR.KIA_K7, CAR.KIA_K7_PE, CAR.KIA_K7_HEV, CAR.KIA_K7_HEV_PE},
 }
 
 CANFD_CAR = CAR.with_flags(HyundaiFlags.CANFD)

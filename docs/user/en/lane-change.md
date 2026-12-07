@@ -1,5 +1,7 @@
 # Understanding Lane Changes
 
+ATC can use Mapbox routes and turn instructions together with Waze speed limits and camera alerts. A connected Carrot navigator takes priority for speed and route guidance, even when its route is empty. If Mapbox instructions become unavailable, their ATC turn guidance is cleared while Waze speed information remains available.
+
 [한국어](../ko/lane-change.md)
 
 [View the Wiki guide](https://github.com/ajouatom/openpilot/wiki/Guide-Lane-Change)
@@ -29,7 +31,7 @@ With a continuous target boundary and recent driver intent, a brief jump of the 
 
 An invalid lane width pauses new approach admission. An established approach can continue when valid geometry returns within 0.15s of its last valid sample. Lane admission for a manual crossing is decided by the detector. The output stage checks request freshness, vehicle state and driver cancellation.
 
-An early boundary fluctuation is checked only within an existing request. Near-edge paired lane reassignment can wait 0.15s. When an uncertain target boundary retreats but the opposite boundary and driver steering support continued approach, stable lane geometry must return within three seconds. Opposite driver steering and invalid inputs still cancel.
+During an existing manual indication, a boundary observed within 0.5m in the last 0.25s can bridge up to 0.25s of retreat. A confirmed paired lane reassignment on Panda/SPAS uses the existing two-second minimum from first submission, with rearm measured from the confirmed crossing. Opposite driver steering, stalk intervention and invalid inputs still cancel immediately. When an uncertain target boundary retreats but the opposite boundary and driver steering support continued approach, stable lane geometry must return within three seconds. Opposite driver steering and invalid inputs still cancel.
 
 Manual lane-change indication no longer excludes OEM left marking colours or centre-line classifications, or right road-edge clearance. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Centre-line approaches and movements beyond the road can also indicate.
 
@@ -66,7 +68,7 @@ Initiation from current lane-change probability also requires both measured boun
 
 ## TBT turn indication
 
-The distance recorded at audioTurn and subsequent wheel-speed integration track through 30m past the turn. Once selected-side steering has exceeded 30 degrees and measured heading has rotated at least 20 degrees, returning the wheel within ±15 degrees while moving at least 1km/h ends the hold immediately, regardless of remaining distance. A straight wheel during approach or a pre-turn stop does not complete a turn. Distance remains a fallback, allowing at most another 30m during continued turning and a 300-second overall limit.
+The distance recorded at audioTurn and subsequent wheel-speed integration track through 30m past the turn. Once selected-side steering has exceeded 30 degrees and measured heading has rotated at least 20 degrees, returning the wheel within ±20 degrees while moving at least 1km/h ends the hold immediately, regardless of remaining distance. A straight wheel during approach or a pre-turn stop does not complete a turn. Distance remains a fallback, allowing at most another 30m during continued turning and a 300-second overall limit.
 
 A fresh audioTurn cue for a nearby next turn is handed over when the current turn completes. Same-direction continuation keeps the existing request without another tap; an opposite turn switches after completion. Ending the hold request does not guarantee immediate extinction of the OEM lamp.
 
@@ -86,7 +88,13 @@ The `AutoTurnControlRightLaneChange` distance under ATC details defaults to 0m (
 
 After one second of qualifying conditions, the existing physical-indicator path requests the right lamp. Native Kick passes the physical lamp of an admitted ATC request started at or above 30km/h to ordinary lane-change admission. Manual/model display-only signals and remaining flashes after cancellation stay excluded from automatic steering. The existing four-second start wait and 15-second total request limit remain. Driver intervention, BSD, front-gap, lane or input failures still cancel waiting immediately, so no minimum flash count is guaranteed. Signals started below 30km/h remain indication-only until they end. Feedback from starts at or above 30km/h enters the unchanged ordinary lane-change logic; no separate lane-change command is sent. A repeat requires observed completion, lamps off, two seconds of waiting and a fresh condition check. Steering before a request restarts the one-second confirmation. After a request, steering/manual intervention, lost inputs or a failed start cancels repetition in the current TBT window. Manual/remote admission is unchanged. Existing ATC turns/lane changes remain available. The add-on is inactive in mode 0 (off) and 3 (speed only). On restart, the retired mode 4 migrates to mode 1 with the add-on enabled, without newly enabling speed control. Desktop tests are not physical lamp or road acceptance.
 
-The right-turn distance option only supplies a physical right-indicator request. Existing ATC preparation, audio and DesireHelper lane-change decisions retain the implementation from before this add-on. The add-on may request its lamp during matching ATC right-lane or right-fork preparation when its conditions pass; it does not rewrite navigation commands, lane-change desires or existing ATC entry gates.
+The right-turn distance add-on supplies a physical right-indicator request during preparation. The following dashed-line recheck applies when navigation is executing a right ATC lane/fork request; it is separate from the preparation add-on cancellation policy.
+
+While a right ATC lane change is waiting, white/blue ordinary dashed lines and composite markings whose crossing side is dashed, available space, nearby vehicles and BSD are continuously rechecked. With valid lane-type, vehicle, navigation and radar inputs, conditions held for about 0.2 seconds allow entry without steering torque when `LaneChangeNeedTorque=0`. This includes yellow-dashed to white-dashed transitions and clearance after an obstruction. Each subsequent lane requires the previous boundary crossing and maneuver end to be observed, followed by a fresh condition check. An unconfirmed crossing does not permit another automatic lane change.
+
+This automatic recheck retains torque confirmation with `LaneChangeNeedTorque=1`, manual confirmation for left ATC, and repeat confirmation for driver-operated blinkers. It requires valid rear BSD inputs with no warning even when BSD-ignore is selected, plus the current/projected three-second 5m front-gap check over the entire right-target list. Vehicles without lane-type or BSD inputs do not use this dashed-line recheck.
+
+The lane-change announcement plays once when an ATC lane change actually starts, including each subsequent lane, instead of at the navigation preparation transition. Navigation countdown waits for the sentence to finish once; vehicle alerts, including urgent warnings, can still interrupt immediately.
 
 | Participant | Responsibility | Not responsible for |
 |---|---|---|

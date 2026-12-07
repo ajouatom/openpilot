@@ -34,7 +34,7 @@ class Target192:
 
 def parse_0x192(data: bytes) -> Target192 | None:
     """Raw 13-bit summary words; Target192.d_rel / .y_rel give metres in the object list's encoding."""
-    if len(data) < 4 or bytes(data[:4]) == A192_SENTINEL:
+    if len(data) < 4 or bytes(data[:4]) == A192_SENTINEL or (data[0] | data[2]) & 0xE0:
         return None
     return Target192(int.from_bytes(data[0:2], "big") & 0x1FFF,
                      int.from_bytes(data[2:4], "big") & 0x1FFF)
@@ -152,6 +152,21 @@ def parse_acc_target_arel(data: bytes) -> float | None:
     return (data[2] - 100) * 0.125
 
 
+# a92a23d: check-byte contribution of the hidden thirteenth lateral bit.
+# MIT-licensed ds-sebastian/ars510-radar upstream/ars510_acc_target.py.
+LAT_CHECK = bytes.fromhex("0f89ca6599c261be5fa1de6fb9d269ba5d0a058c46239fc1ee77b5d46a35944a259c4e279dc06030180c06038f272c2eefef9898771d3a74")
+
+
+def lat_dist_wrapped(data: bytes) -> bool:
+    if len(data) != 8:
+        return False
+    remainder = 0xFE ^ data[0]
+    for i, column in enumerate(LAT_CHECK):
+        if data[1 + i // 8] >> (7 - i % 8) & 1:
+            remainder ^= column
+    return remainder == 0x14
+
+
 def parse_acc_target_position(data: bytes) -> tuple[float, float] | None:
     """0x237: (distance m, lateral m left positive) of the radar's ACC target, as the track association uses them.
 
@@ -160,7 +175,8 @@ def parse_acc_target_position(data: bytes) -> tuple[float, float] | None:
     """
     if len(data) < 8:
         return None
-    return _be_field(data, 39, 13) * 0.025, (_be_field(data, 27, 12) - 2000) * 0.01
+    lateral = (_be_field(data, 27, 12) - 2000) * 0.01 + 40.96 * lat_dist_wrapped(data)
+    return _be_field(data, 39, 13) * 0.025, lateral
 
 
 def parse_acc_target_range_code(data: bytes) -> int | None:
@@ -176,9 +192,9 @@ def parse_acc_target_range_code(data: bytes) -> int | None:
 
 @dataclass(frozen=True)
 class AccTarget:
-    target_id: int        # 0x235 bits 0-4: constant while the radar follows one target
+    target_id: int        # 0x235 bits 0-5: six-bit target identity (57bb1d0)
     d_rel: float          # m, 0.025 m per code
-    y_rel: float          # m, left positive, 12-bit (code - 2000) * 0.01
+    y_rel: float          # m, left positive, 12-bit (code - 2000) * 0.01 plus decoded wrap
     v_rel: float          # m/s, negative = closing
     a_rel: float          # m/s^2, positive = opening
     v_lat: float          # m/s, left positive, about 0.0125 m/s per code
@@ -195,8 +211,9 @@ def parse_acc_target(data235: bytes, data237: bytes) -> AccTarget | None:
     code. The driving interface keeps using the single-field helpers below."""
     if len(data235) != 8 or len(data237) != 8 or data235[1] & 0x0F != 5 or not _be_field(data237, 10, 1):
         return None
-    return AccTarget(target_id=_be_field(data235, 0, 5), d_rel=_be_field(data237, 39, 13) * 0.025,
-                     y_rel=(_be_field(data237, 27, 12) - 2000) * 0.01, v_rel=(_be_field(data235, 29, 11) - 1024) * 0.125,
+    d_rel, y_rel = parse_acc_target_position(data237)
+    return AccTarget(target_id=_be_field(data235, 0, 6), d_rel=d_rel,
+                     y_rel=y_rel, v_rel=(_be_field(data235, 29, 11) - 1024) * 0.125,
                      a_rel=(data235[2] - 100) * 0.125, v_lat=(_be_field(data235, 8, 11) - 1024) * 0.0125,
                      a_lat=(_be_field(data235, 19, 8) - 100) * 0.125, in_path=bool(_be_field(data237, 8, 1)),
                      in_path_level=_be_field(data237, 4, 3), tracker_codes=(_be_field(data237, 19, 8), _be_field(data237, 11, 8)))

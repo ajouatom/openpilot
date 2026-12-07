@@ -16,7 +16,8 @@ LKAS11_STOCK = bytes.fromhex("0400002406014011")
 @pytest.mark.parametrize(("candidate", "expected_feedback"), (
   (CAR.KIA_K7_PE, True),
   (CAR.KIA_K7, True),
-  (CAR.KIA_K7_HEV_PE, False),
+  (CAR.KIA_K7_HEV_PE, True),
+  (CAR.KIA_K7_HEV, True),
   (CAR.HYUNDAI_SONATA, False),
 ))
 @pytest.mark.parametrize("long_control", (False, True))

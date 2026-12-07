@@ -256,24 +256,25 @@ def test_actual_audio_event_produces_timestamp_and_direction_only_on_cue():
   cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='SelfdriveD')
   fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='update_atc_events')
   ns={'time':NS(monotonic_ns=lambda:11000000000),
+      'LaneChangeState':NS(off='off',preLaneChange='preLaneChange',laneChangeStarting='laneChangeStarting'),
       'LaneChangeDirection':NS(left='left',right='right'),
       'EventName':NS(audioTurn='turn',audioLaneChange='lane')}
   exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),'exec'),ns)
   class SM(dict):
-    alive={'carrotMan':True}
+    alive={'carrotMan':True,'modelV2':False}
   sm=SM(carrotMan=NS(atcType='none'));events=[]
   obj=NS(sm=sm,events=NS(add=events.append),atc_type_last='',atc_turn_start=0,atc_turn_direction='none')
   run=ns['update_atc_events']
   for value in ('fork left prepare','fork left'):
     sm['carrotMan'].atcType=value;run(obj)
-  assert events==['lane'] and obj.atc_turn_start==0
+  assert events==[] and obj.atc_turn_start==0
   sm['carrotMan'].atcType='turn left';run(obj)
-  assert events==['lane','turn'] and obj.atc_turn_start==11000000000 and obj.atc_turn_direction=='left'
+  assert events==['turn'] and obj.atc_turn_start==11000000000 and obj.atc_turn_direction=='left'
   run(obj)
-  assert events==['lane','turn']
+  assert events==['turn']
   sm['carrotMan'].atcType='none';run(obj)
   sm['carrotMan'].atcType='turn right';run(obj)
-  assert events==['lane','turn','turn'] and obj.atc_turn_direction=='right'
+  assert events==['turn','turn'] and obj.atc_turn_direction=='right'
 
 
 def test_audio_cue_schema_roundtrip():
@@ -522,7 +523,7 @@ def test_tbt_source_preserves_confirmed_hold_through_receiver_override(monkeypat
     sm['selfdriveState'].atcTurnDirection = 'left' if index else 'none'
     sm['carrotMan'].atcType = 'turn left' if index else 'none'
     sm['carState'].leftBlinker = index >= 3
-    sm['carState'].steeringAngleDeg = 60. if 60 <= index < 70 else 20. if 70 <= index < 80 else 0.
+    sm['carState'].steeringAngleDeg = 60. if 60 <= index < 70 else 20.1 if 70 <= index < 80 else 0.
     sm['livePose'].orientationNED.z = -.5 if index >= 60 else 0.
 
   def receive(_):

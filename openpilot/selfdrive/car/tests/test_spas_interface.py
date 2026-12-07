@@ -3,34 +3,14 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from openpilot.cereal import car
-from opendbc.car.hyundai.spas import compatible, kick_compatible, SPAS
-from opendbc.car.hyundai.values import HyundaiFlags, HyundaiSafetyFlags
-
-
-@pytest.mark.parametrize('bus', [0, 1, 4, 5])
-@pytest.mark.parametrize('enabled', [False, True])
-@pytest.mark.parametrize('valid_spas', [False, True])
-def test_actual_enabled_interface_assigns_serializable_flags(bus, enabled, valid_spas):
-  source = Path('opendbc_repo/opendbc/car/hyundai/interface.py')
-  tree = ast.parse(source.read_text(encoding='utf-8'))
-  node = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and 'compatible' in ast.unparse(n.test))
-  ret = car.CarParams.new_message(brand='hyundai', flags=HyundaiFlags.CANFD.value)
-  ret.init('safetyConfigs', 1)
-  ret.safetyConfigs[0].safetyModel = 'hyundaiCanfd'
-  ns = {'ret': ret, 'params': NS(get_bool=lambda key: enabled), 'compatible': compatible,
-            'fingerprint': {bus: SPAS if valid_spas else {0x165:16,0x16a:32}}, 'CAN': NS(ECAN=bus),
-            'HyundaiFlags': HyundaiFlags, 'HyundaiSafetyFlags': HyundaiSafetyFlags}
-  exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),ns)
-  with car.CarParams.from_bytes(ret.to_bytes()) as cp:
-    assert bool(cp.flags & HyundaiFlags.CANFD_SPAS_BLINKERS)==(enabled and valid_spas)
-    assert bool(cp.safetyConfigs[0].safetyParam & HyundaiSafetyFlags.CANFD_SPAS_BLINKERS)==(enabled and valid_spas)
+from opendbc.car.hyundai.spas import kick_compatible, SPAS
+from opendbc.car.hyundai.values import HyundaiFlags
 
 
 @pytest.mark.parametrize('kick', [False, True])
 @pytest.mark.parametrize('control', [False, True])
 def test_blinker_kick_switches_spas_control_off(kick, control):
-  # joongyu01: CanfdBlinkerKick on -> CanfdBlinkerControl cleared at boot, so the two never pause APRK together
+  # joongyu01: CanfdBlinkerKick on -> the retired CanfdBlinkerControl (now only an external-output block) is cleared at boot
   source = Path('opendbc_repo/opendbc/car/hyundai/interface.py')
   tree = ast.parse(source.read_text(encoding='utf-8'))
   node = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and 'CanfdBlinkerKick' in ast.unparse(n.test))
@@ -76,3 +56,17 @@ def test_hold_capability_follows_camera_message(camera, length):
   exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),
        {'ret':ret, 'fingerprint':{2:{0x1EA:length}}, 'CAN':NS(CAM=2), 'HyundaiFlags':HyundaiFlags, 'HyundaiExtFlags':HyundaiExtFlags})
   assert bool(ret.extFlags & HyundaiExtFlags.CANFD_INDICATOR_HOLD) == (camera and length == 32)
+
+
+def test_retired_settings_cannot_be_selected_and_send_mode_is_an_explicit_choice():
+  import json
+  catalog = json.loads(Path('openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf8'))
+  params = {item['name']: item for item in catalog['params']}
+  for name in ('CanfdBlinkerControl', 'CanfdBlinkerTest'):
+    assert name not in params
+    assert name not in json.dumps(catalog['menu'])
+  assert params['CanfdBlinkerKick']['default'] == 0
+  mode = params['CanfdBlinkerKickMode']  # joongyu01 keeps 0-3 (2/3 = CANFD_SPAS_DIRECT), not carrot-wip's 0/1 select
+  assert (mode['min'], mode['max'], mode['default']) == (0, 3, 1)
+  # the retired host-SPAS flag is never set again (only kept so recorded CarParams still decode)
+  assert 'CANFD_SPAS_BLINKERS' not in Path('opendbc_repo/opendbc/car/hyundai/interface.py').read_text(encoding='utf-8')

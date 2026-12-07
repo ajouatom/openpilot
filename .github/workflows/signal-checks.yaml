@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: pip install Cython==3.2.9 setuptools scons pytest pytest-subtests numpy pycapnp cffi setproctitle requests pycryptodome zstandard pyserial parameterized jeepney
+      - run: pip install Cython==3.2.9 setuptools scons pytest pytest-subtests numpy pycapnp cffi setproctitle requests pycryptodome zstandard pyserial parameterized jeepney pyzmq
       - name: Build production CAN kernels and safety hooks
         run: |
           scons -f tools/native_cpu/SConstruct -j2
@@ -45,9 +45,11 @@ jobs:
             opendbc_repo/opendbc/safety/tests/test_pedal_interceptor.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_alt2_adas_buttons.py \
             opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_alt_buttons.py \
+            opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_fwd_timer.py \
+            opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_cluster.py \
+            opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_bfwd_trim.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_spas.py \
             opendbc_repo/opendbc/safety/tests/test_hyundai_spas.py \
-            openpilot/selfdrive/car/tests/test_hyundai_spas.py \
             openpilot/selfdrive/car/tests/test_spas_interface.py \
             opendbc_repo/opendbc/car/tesla/tests \
             opendbc_repo/opendbc/safety/tests/test_tesla.py \
@@ -59,6 +61,8 @@ jobs:
             openpilot/selfdrive/controls/tests/test_tesla_turn_journey.py \
             openpilot/selfdrive/controls/tests/test_tesla_traffic_stop.py \
             openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py \
+            openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py \
+            openpilot/selfdrive/selfdrived/tests/test_atc_lane_audio.py \
             openpilot/selfdrive/controls/tests/test_assistant_lane.py \
             openpilot/selfdrive/car/tests/test_assistant_speed.py \
             openpilot/selfdrive/car/tests/test_cruise_timing.py \
@@ -68,6 +72,8 @@ jobs:
             tools/signal_validation/test_trial_integration.py \
             tools/signal_validation/test_lane_line_time.py \
             tools/jetlink/test_blinker.py tools/jetlink/test_blinker_auto.py
+      - name: Lane announcement playback without live audio or IPC
+        run: python tools/signal_validation/run.py openpilot/selfdrive/ui/tests/test_soundd.py -k 'not timeout'
       - name: Pedal protocol on the Python CAN backend
         env:
           CARROT_NATIVE_CPU: '0'
@@ -86,6 +92,7 @@ jobs:
             opendbc_repo/opendbc/car/hyundai/tests/test_camera_set_speed_sync.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_ccnc_cluster.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_lane_crossing.py \
+            opendbc_repo/opendbc/car/hyundai/tests/test_pv5_stock_cluster_lanes.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_stock_cruise_adopt.py \
             opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_spas_piggyback.py \
             openpilot/selfdrive/carrot/tests/test_radar_moving_lead_shield.py \

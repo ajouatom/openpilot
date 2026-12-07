@@ -61,8 +61,8 @@ class CarInterface(CarInterfaceBase):
     if ret.flags & HyundaiFlags.CANFD:
       # Shared configuration for CAN-FD cars
       ret.alphaLongitudinalAvailable = True #candidate not in (CANFD_UNSUPPORTED_LONGITUDINAL_CAR | CANFD_RADAR_SCC_CAR)
-      #ret.enableBsm = 0x1e5 in fingerprint[CAN.ECAN]
-      ret.enableBsm = 0x1ba in fingerprint[CAN.ECAN] # BLINDSPOTS_REAR_CORNERS 0x1ba(442)
+      ret.enableBsm = any(fingerprint[bus].get(addr) == size
+                          for bus in (CAN.ECAN, CAN.CAM) for addr, size in ((0x1BA, 24), (0x1E5, 16)))
 
       if 0x105 in fingerprint[CAN.ECAN]:
         ret.flags |= HyundaiFlags.HYBRID.value
@@ -148,17 +148,13 @@ class CarInterface(CarInterfaceBase):
       if CAN.ECAN >= 4:
         cfgs.insert(0, get_safety_config(structs.CarParams.SafetyModel.noOutput))
       ret.safetyConfigs = cfgs
-      from opendbc.car.hyundai.spas import compatible
       # carrot-wip 6af3073e: an external indicator hold where the camera sends ADRV_0x1EA with DLC 32
       if ret.flags & HyundaiFlags.CAMERA_SCC and fingerprint[CAN.CAM].get(0x1EA) == 32:
         ret.extFlags |= HyundaiExtFlags.CANFD_INDICATOR_HOLD.value
-      # joongyu01: our CanfdBlinkerKick (carcontroller) is not limited to carrot-wip's kick_compatible harness; it and this
-      # path both pause APRK and send 0x16A, so Kick wins and switches this one off at boot (the menu shows what runs)
+      # carrot-wip b32b2dc47 retired the host SPAS path; CanfdBlinkerControl now only blocks external USB/BLE output
+      # (tools/jetlink/blink_owner.py). Our CanfdBlinkerKick (carcontroller, not limited to kick_compatible) clears it.
       if not docs and params.get_bool("CanfdBlinkerKick") and params.get_bool("CanfdBlinkerControl"):
         params.put_bool("CanfdBlinkerControl", False)
-      if params.get_bool("CanfdBlinkerControl") and compatible(fingerprint, CAN.ECAN) and not ret.flags & HyundaiFlags.ENABLE_BLINKERS:
-        ret.flags |= HyundaiFlags.CANFD_SPAS_BLINKERS.value
-        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_SPAS_BLINKERS.value
       # CanfdBlinkerKickMode 2/3: panda queues our SPAS frames as they come instead of holding them for the stock
       # frame (carcontroller.aprk_blinkers). Read at fingerprint time, so it applies from the next onroad start.
       if params.get_bool("CanfdBlinkerKick") and params.get_int("CanfdBlinkerKickMode") in (2, 3):

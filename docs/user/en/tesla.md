@@ -22,7 +22,7 @@ Carrot Web lists all six Tesla switches under **Driving > Tesla > Tesla Features
 
 Previously eligible vehicles enabled this automatically; after this update they must explicitly turn this switch ON and restart to retain that behavior. It follows the original vehicle limit, not a new Carrot target-speed source, and does not engage cruise by itself. Software checks do not establish physical speed response or road acceptance.
 
-Navigation/Carrot speed control takes precedence: while it is active, DAS-based set-speed adjustment pauses. When it ends, the controller waits for a stable DAS limit again before resuming; any manual wheel pause remains in effect. Simply connecting navigation without active speed control does not pause this feature.
+DAS-based cruise set-speed adjustment continues during navigation/Carrot speed control. The displayed cruise set speed may therefore be higher than the navigation slowdown target. Existing navigation limits still constrain the actual driving target; changing navigation state neither clears a manual wheel pause nor resets the wait for vehicle feedback.
 
 The controller waits for a stable limit, then adjusts the set speed one displayed unit at a time: 1 km/h or 1 mph. It waits at least 0.5 seconds between adjustments and checks that the vehicle has responded before sending another one. Missing or stale limit data, braking, cancellation, or disengagement stops automatic output.
 

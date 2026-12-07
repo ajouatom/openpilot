@@ -42,7 +42,7 @@ def _man():
   man.params = _Params()
   man.route_source = RouteSource()
   man.external_active = False
-  man.carrot_serv = SimpleNamespace(_external_navigation_connected=lambda: man.external_active)
+  man.carrot_serv = SimpleNamespace(_external_route_connected=lambda: man.external_active)
   man.sent_routes = []
   man.pm = SimpleNamespace(send=lambda name, message: man.sent_routes.append(message.navRoute.to_dict()['coordinates']))
   return man

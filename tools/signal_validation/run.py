@@ -18,6 +18,10 @@ class IsolatedParams:
   def put_int(self, key, value):
     assert (key, value) == ('LongitudinalPersonalityMax', 3)
 
+  def get_int(self, key):
+    assert key in {'SoundVolumeAdjustEngage'}, key
+    return 100
+
 
 def blocked(*args, **kwargs):
   raise AssertionError('Live IPC is forbidden in offline signal tests')

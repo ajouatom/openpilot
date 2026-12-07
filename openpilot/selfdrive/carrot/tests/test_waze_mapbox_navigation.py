@@ -1,0 +1,166 @@
+from types import SimpleNamespace as NS
+
+import pytest
+
+from openpilot.cereal import car, log
+from openpilot.selfdrive.carrot import carrot_serv
+from openpilot.selfdrive.carrot.carrot_man import CarrotMan
+from openpilot.selfdrive.navigation.source import RouteSource
+
+
+@pytest.fixture
+def navigation(monkeypatch):
+  values = {'IsMetric': 1, 'AutoTurnControl': 2, 'AutoTurnControlSpeedTurn': 30,
+                'AutoTurnControlTurnEnd': 5, 'AutoNaviSpeedDecelRate': 150,
+                'AutoNaviSpeedCtrlMode': 2, 'AutoNaviSpeedCtrlEnd': 6,
+                'AutoNaviSpeedSafetyFactor': 100, 'AutoRoadSpeedLimitOffset': -1}
+
+  class Params:
+    def __init__(self, *_):
+      pass
+
+    def get(self, key):
+      return str(values.get(key, 0))
+
+    def get_int(self, key):
+      return int(self.get(key))
+
+    def get_float(self, key):
+      return float(self.get(key))
+
+    def get_bool(self, key):
+      return bool(self.get_int(key))
+
+  monkeypatch.setattr(carrot_serv, 'Params', Params)
+  serv = carrot_serv.CarrotServ()
+  monkeypatch.setattr(serv, '_update_gps', lambda *_: 0.)
+
+  class SM(dict):
+    def __init__(self):
+      super().__init__(carState=car.CarState.new_message(vEgo=20.),
+                       selfdriveState=NS(distanceTraveled=0.),
+                       navInstruction=log.NavInstruction.new_message(
+                         distanceRemaining=5000, timeRemaining=300, speedLimit=80 / 3.6,
+                         maneuverDistance=250, maneuverPrimaryText='Mapbox right',
+                         maneuverType='turn', maneuverModifier='right',
+                         allManeuvers=[{'type': 'turn', 'modifier': 'right', 'distance': 250}]))
+      self.alive = {'carState': True, 'selfdriveState': True, 'navInstruction': True, 'carrotNavi': False}
+      self.valid = self.alive.copy()
+      self.updated = self.alive.copy()
+
+  sm, sent = SM(), {}
+
+  def update():
+    serv.update_navi('', sm, NS(send=lambda name, msg: sent.update({name: msg})),
+                     250., [], [], 250., 'gpsLocationExternal')
+    return sent['carrotMan'].carrotMan, sent['navInstructionCarrot']
+
+  return serv, sm, values, update
+
+
+@pytest.mark.parametrize('metric', [True, False])
+def test_waze_limit_and_camera_coexist_with_mapbox_turn(navigation, metric):
+  serv, sm, values, update = navigation
+  values['IsMetric'] = int(metric)
+  serv.update_params()
+  road_limit = 60 if metric else 40
+  serv.update_kisa({'kisawazeroadspdlimit': road_limit, 'kisawazereportid': 'camera', 'kisawazealertdist': '100'})
+  result, inst = update()
+  expected_limit = 60 if metric else 40 * 1.609344
+  assert result.nRoadLimitSpeed == int(expected_limit)
+  assert result.xSpdType == 101
+  assert result.desiredSource == 'waze'
+  assert result.xTurnInfo == 2 and result.xDistToTurn == 250
+  assert result.atcType == 'turn right prepare'
+  assert not result.externalRouteActive
+  assert inst.valid and inst.navInstructionCarrot.maneuverPrimaryText == 'Mapbox right'
+  assert inst.navInstructionCarrot.speedLimit == pytest.approx(expected_limit / 3.6)
+  assert inst.navInstructionCarrot.allManeuvers[0].modifier == 'right'
+  assert sm['navInstruction'].speedLimit == pytest.approx(80 / 3.6)  # never mutate the input
+
+
+def test_waze_disconnect_resumes_mapbox_speed_without_losing_turn(navigation):
+  serv, _, _, update = navigation
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
+  assert update()[0].nRoadLimitSpeed == 60
+  serv.active_kisa_count = 1
+  result, inst = update()
+  assert result.nRoadLimitSpeed == 80
+  assert result.xTurnInfo == 2 and inst.valid
+  assert inst.navInstructionCarrot.speedLimit == pytest.approx(80 / 3.6)
+
+
+@pytest.mark.parametrize('lost', ['alive', 'valid'])
+def test_mapbox_loss_clears_turn_while_waze_remains(navigation, lost):
+  serv, sm, _, update = navigation
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
+  assert update()[0].xTurnInfo == 2
+  getattr(sm, lost)['navInstruction'] = False
+  result, inst = update()
+  assert result.nRoadLimitSpeed == 60
+  assert result.xTurnInfo == -1 and result.xDistToTurn == 0
+  assert result.atcType == 'none' and not inst.valid
+  getattr(sm, lost)['navInstruction'] = True
+  assert update()[0].xTurnInfo == 2
+
+
+@pytest.mark.parametrize('source', ['legacy', 'v2'])
+@pytest.mark.parametrize('guidance', [True, False])
+def test_carrot_owns_guidance_with_or_without_a_turn(navigation, source, guidance):
+  serv, sm, _, update = navigation
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
+  update()
+  if source == 'legacy':
+    # Legacy road-limit debounce is unchanged; supply repeated fresh packets.
+    for _ in range(6):
+      serv.update({'nRoadLimitSpeed': 50, 'nTBTTurnType': 12 if guidance else -1,
+                       'nTBTDist': 100 if guidance else 0, 'szTBTMainText': 'Carrot left',
+                       'nTBTDistNext': 400, 'nTBTTurnTypeNext': 13})
+  else:
+    sm['carrotNavi'] = {'schemaVersion': 1, 'connected': True, 'sessionId': 'carrot',
+                           'speed': {'meta': {'present': True, 'sequence': 1}, 'roadLimitValid': True, 'roadLimitKph': 50},
+                           'guidanceCurrent': {'meta': {'present': guidance, 'sequence': 1},
+                                                'distanceM': 100, 'turnType': 12, 'mainText': 'Carrot left'},
+                           'guidanceNext': {'meta': {'present': True, 'sequence': 1}, 'distanceM': 400, 'turnType': 13}}
+    sm.alive['carrotNavi'] = sm.valid['carrotNavi'] = sm.updated['carrotNavi'] = True
+  result, inst = update()
+  assert result.externalRouteActive
+  assert result.nRoadLimitSpeed == 50
+  assert result.xTurnInfo == (1 if guidance else -1)
+  assert inst.valid and inst.navInstructionCarrot.maneuverPrimaryText != 'Mapbox right'
+  serv.update_kisa({'kisawazeroadspdlimit': 90, 'kisawazereportid': 'camera', 'kisawazealertdist': '50'})
+  result, _ = update()
+  assert result.nRoadLimitSpeed == 50 and result.xSpdType != 101
+  if source == 'legacy':
+    serv.active_count = 1
+  else:
+    sm.alive['carrotNavi'] = False
+  result, inst = update()
+  assert not result.externalRouteActive
+  assert result.xTurnInfo == 2 and serv.xTurnInfoNext == -1
+  assert result.nRoadLimitSpeed == 80 and inst.valid
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
+  assert update()[0].nRoadLimitSpeed == 60
+
+
+def test_route_geometry_follows_guidance_owner(navigation):
+  serv, _, _, update = navigation
+  man = CarrotMan.__new__(CarrotMan)
+  man.carrot_serv = serv
+  man.route_source = RouteSource()
+  man.route_source.mapbox = ((37., 127.), (37.1, 127.1))
+  published = []
+  man.send_routes = lambda points, **_: published.append(points)
+  serv.update_kisa({'kisawazeroadspdlimit': 60})
+  update()
+  man._select_navigation_route(None)
+  assert man.navi_points == [(127., 37.), (127.1, 37.1)]
+  serv.active_count = 80
+  man._select_navigation_route(None)
+  assert not man.navi_points  # connected Carrot without geometry still owns the route
+  man.route_source.legacy = ((38., 128.),)
+  man._select_navigation_route(None)
+  assert man.navi_points == [(128., 38.)]
+  serv.active_count = 0
+  man._select_navigation_route(None)
+  assert man.navi_points == [(127., 37.), (127.1, 37.1)]

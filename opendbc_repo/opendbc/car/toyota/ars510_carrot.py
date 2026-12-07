@@ -1,7 +1,8 @@
 """RAV4 2022 RADAR_ACC의 ARS510 fused 수신을 Carrot MyTrack에 연결한다.
 
-디코더 9개 파일은 ds-sebastian/ars510-radar의 fb5b29c2 커밋을 그대로
-포함하며 라이선스는 ars510/LICENSE다. 이 파일만 Carrot 수신 계약을 추가한다.
+디코더는 ds-sebastian/ars510-radar fb5b29c2에 issue552의 디코드 보정을
+백포트했다(cfd56da, 57bb1d0, a92a23d, 6bdce68). 라이선스는 ars510/LICENSE다.
+Carrot 수신 계약과 fused 제어/독립 표시 경로는 유지한다.
 CP·제어 필터 계수·Panda·PCS를 변경하지 않으며 CAN 송신/ECU 초기화 API가 없다.
 """
 

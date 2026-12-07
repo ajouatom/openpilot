@@ -106,10 +106,13 @@ class Movement:
     self.minimum = self.initial
     self.last = (now, md.laneLines[1].y[0], md.laneLines[2].y[0])
     self.crossed = False
+    self.recovered_crossing = False
+    self.crossing_time = None
     self.settled = None
     self.peak_angle = 0.
     self.return_since = None
     self.return_anchor = None
+    self.near_anchor = self.last if self.initial < .5 else None
     self.geometry_recovery = None
     self.reason = 'active'
 
@@ -118,7 +121,7 @@ class Movement:
       left, right = md.laneLines[1].y[0], md.laneLines[2].y[0]
       angle = cs.steeringAngleDeg
       if not all(math.isfinite(v) for v in (now, left, right, angle)) or (self.source != 'model_turn' and
-          not (2. < right-left < 6. if self.geometry_recovery is not None else 2.5 < right-left < 4.8)):
+          not (2. < right-left < 6. if self.geometry_recovery is not None or self.return_since is not None else 2.5 < right-left < 4.8)):
         self.reason = 'geometry'
         return False
       stamp, old_left, old_right = self.last
@@ -167,21 +170,35 @@ class Movement:
         anchor_selected = -anchor_left if self.direction == 1 else anchor_right
         jump = max(abs(left-anchor_left), abs(right-anchor_right)) > .5
         relabel = jump and self.minimum < .9 and selected-anchor_selected > 1.5 and abs((left-anchor_left)-(right-anchor_right)) < .5
+        recovered = relabel and self.return_since is not None
+        near = self.near_anchor
+        recent_near = near is not None and 0 <= now-near[0] <= .25
+        if self.source == 'manual' and not driver_return and jump and not relabel and recent_near:
+          # Immediately before crossing, the model may widen one line and then
+          # reassign both. Compare with the recent close pair, not that spike.
+          _, near_left, near_right = near
+          near_selected = -near_left if self.direction == 1 else near_right
+          relabel = (selected-near_selected > 1.5 and
+                     abs((left-near_left)-(right-near_right)) < .5)
+          recovered = relabel
         if jump and not relabel and self.return_anchor is None:
           self.reason = 'relabel'
           return False
         self.crossed |= selected <= 0 or relabel
+        if recovered and not self.recovered_crossing:
+          self.crossing_time = now
+        self.recovered_crossing |= recovered
         self.minimum = min(self.minimum, selected)
-        if not self.crossed and selected-self.minimum > .2:
+        if not self.crossed and (self.return_since is not None or selected-self.minimum > .2):
           # A model boundary can retreat briefly before both lines are assigned
           # to the next lane. Keep the pre-retreat pair for that bounded rebase.
-          if (self.source != 'manual' or driver_return or self.minimum >= .3 or
-              self.return_since is None and now-self.started > .35):
+          if (self.source != 'manual' or driver_return or self.minimum >= .5 or
+              self.return_since is None and not recent_near):
             self.reason = 'returned'
             return False
           if self.return_since is None:
-            self.return_since, self.return_anchor = now, (old_left, old_right)
-          if now-self.return_since >= .15:
+            self.return_since, self.return_anchor = now, (near[1], near[2])
+          if now-self.return_since >= .25:
             self.reason = 'returned'
             return False
           self.settled = None
@@ -192,6 +209,8 @@ class Movement:
       if self.settled is not None and now-self.settled >= .4:
         self.reason = 'completed'
         return False
+      if self.source == 'manual' and not self.crossed and selected <= self.minimum and selected < .5:
+        self.near_anchor = (now, left, right)
       return True
     except (AttributeError, IndexError, TypeError, ValueError):
       self.reason = 'geometry'
@@ -304,6 +323,14 @@ class ModelIndicator:
                    (path_enabled if a.source == 'model_path' else desire_enabled))
         opposite_lamp = cs.rightBlinker if a.direction == 1 else cs.leftBlinker
         moving = promoted or a.update(now, cs, yaw_rate if a.source == 'manual_turn' else md)
+        if a.source == 'manual' and a.recovered_crossing:
+          # The pair has moved to the next lane. Complete this observation
+          # instead of following another approach; native minimums apply below.
+          sign = 1 if a.direction == 1 else -1
+          if cs.steeringPressed and cs.steeringTorque * sign < 0 and cs.steeringAngleDeg * sign < 0:
+            moving, a.reason = False, 'returned'
+          elif moving or a.reason == 'relabel':
+            moving, a.reason = False, 'completed'
         # Native SPAS has no OEM one-touch tail. Delay normal completion only;
         # all input, driver and geometry cancellations still end this request.
         minimum = False
@@ -322,6 +349,11 @@ class ModelIndicator:
           if (a.source == 'manual' and self.reason in ('returned', 'relabel', 'geometry') and
               0 < now-self.request_time <= 2.):
             isolation.short_attempt_end = (now, a.direction)
+          if manual_minimum and a.source == 'manual' and self.reason == 'completed' and a.recovered_crossing:
+            # A minimum physical hold must not restart the rearm clock after
+            # an already completed crossing. Fresh input and dark time remain
+            # required; automatic-steering isolation keeps its full lifetime.
+            isolation.block_until = min(isolation.block_until, a.crossing_time + QUIET_SEC)
           # Opposite-turn memory requires a recognized manual turn. The separate
           # same-side continuation below never follows a driver/input cancellation.
           self.follow_turn = ((now, 3-a.direction)

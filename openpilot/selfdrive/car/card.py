@@ -29,7 +29,6 @@ from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.tesla_turn_signals import TeslaTurnSignals
 from openpilot.selfdrive.car.voice_indicator import NativeVoiceIndicator, native_indicator
 from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
-from openpilot.selfdrive.car.hyundai_spas import SpasSignals
 from openpilot.selfdrive.car.aprk_diag import AprkDiag, RESERVED as APRK_DIAG_RESERVED
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.car.hyundai_kick import KickOutput
@@ -153,13 +152,10 @@ class Car:
     self.tesla_signal_log_ns = 0
     stock_signal = native_indicator(self.CP)
     self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
-    self.spas_signals = SpasSignals(self.CP, self.params)
     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
     # Bluetooth remote blinkerLeft/Right: Hyundai blinks it natively (carcontroller Kick path, any gear). The Jetson
     # USB2CAN path (tools/jetlink/blink_source.py) reads the same journal on its own; readers do not consume events.
     self.remote_blinker = CommandReader('blinker') if hasattr(self.CI.CC, 'remote_blinker') else None
-    self.spas_signal_status = None
-    self.spas_signal_log_at = 0.
     self.aprk_diag = AprkDiag(self.CP, self.params, HARDWARE.get_device_type(), cloudlog.event)
 
     if self.CP.secOcRequired:
@@ -269,7 +265,6 @@ class Car:
     self.CI.CS.speedcam_v_cruise = self.v_cruise_helper.v_cruise_kph
     CS = self.CI.update(can_list)
     self.kick_output.observe_driver(can_list, CS, time.monotonic())
-    self.spas_signals.observe(can_list, time.monotonic())
     if self.aprk_diag.busy:
       self.aprk_diag.observe(can_list, time.clock_gettime(time.CLOCK_BOOTTIME))
     if self.CP.brand == 'mock':
@@ -426,24 +421,6 @@ class Car:
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl):
     """control update loop, driven by carControl"""
-
-    if self.spas_signals.enabled and not self.aprk_diag.busy:
-      spas_sends = self.spas_signals.update(CS, self.sm, time.monotonic(), self.initialized_prev, self.CI.CC.frame)
-      if spas_sends:
-        self.pm.send('sendcan', can_list_to_can_capnp(spas_sends, msgtype='sendcan', valid=CS.canValid))
-      CC = CC.as_builder()
-      CC.hudControl.physicalBlinkerHold = self.spas_signals.hold_value
-      CC = CC.as_reader()
-      signal = self.spas_signals
-      if signal.status != self.spas_signal_status or ((signal.session.state != 'idle' or signal.test_direct and signal.test_request is not None) and time.monotonic() >= self.spas_signal_log_at):
-        cloudlog.event('hyundai_spas', state=signal.session.state, reason=signal.session.reason,
-                       request=signal.session.request, direction=signal.session.direction,
-                       left=CS.leftBlinker, right=CS.rightBlinker, hold=signal.hold_value,
-                       trial=signal.test_setting, trial_status=signal.status,
-                       restored_ack=signal.session.restore_ack, stock_resumed=signal.session.stock_resumed)
-        self.spas_signal_status = signal.status
-        self.spas_signal_log_at = time.monotonic()+1.
-
 
     if not self.initialized_prev:
       # Initialize CarInterface, once controls are ready

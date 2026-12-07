@@ -233,6 +233,15 @@ class CarrotServ:
     self.autoNaviSpeedCtrlMode = self.params.get_int("AutoNaviSpeedCtrlMode")
     self.vehicleNaviCanControl = min(3, max(0, self.params.get_int("VehicleNaviCanControl")))
     self.vehicleNaviSchoolZoneControl = self.params.get_bool("VehicleNaviSchoolZoneControl")
+    self.vehicleNaviCurveControl = self._get_bool_param("VehicleNaviCurveControl", False)
+    self.vehicleNaviCurveMppControl = self._get_bool_param("VehicleNaviCurveMppControl", True)
+    self.vehicleNaviRampCurveControl = self._get_bool_param("VehicleNaviRampCurveControl", True)
+    raw_curve_factor = self._get_int_param("VehicleNaviCurveSpeedFactor", 100)
+    if raw_curve_factor <= 0:
+      raw_curve_factor = 100
+    self.vehicleNaviCurveSpeedFactor = min(2.0, max(0.5, raw_curve_factor * 0.01))
+    self.vehicleNaviCurveControlEnd = max(0.0, float(self._get_int_param("VehicleNaviCurveCtrlEnd", 3)))
+    self.vehicleNaviJunctionAssist = self._get_bool_param("VehicleNaviJunctionAssist", False)
     self.vehicleSpeedCameraControlMode = min(3, max(0, self.params.get_int("VehicleSpeedCameraControlMode")))
     self.autoNaviSpeedSafetyFactor = float(self.params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01
     self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -370,6 +379,10 @@ class CarrotServ:
     # Connection freshness, not the presence of a camera/bump or active guidance.
     return self.carrot_navi_active or self.active_count > 0 or self.active_kisa_count > 0
 
+  def _external_route_connected(self):
+    # Waze supplies speed/hazard data, not TBT or route geometry.
+    return self.carrot_navi_active or self.active_count > 0
+
   def _update_navigation_source(self):
     external_active = self._external_navigation_connected()
     changed = external_active != self.external_navigation_active
@@ -419,9 +432,71 @@ class CarrotServ:
   def _speed_bump_control_active(self, distance):
     return distance > self.autoNaviSpeedBumpEndDistance
 
+  def _get_int_param(self, key, default):
+    try:
+      return int(self.params.get_int(key))
+    except (KeyError, AssertionError, TypeError, ValueError):
+      return default
+
+  def _get_bool_param(self, key, default):
+    try:
+      return bool(self.params.get_bool(key))
+    except (KeyError, AssertionError, TypeError, ValueError):
+      return default
+
   def _vehicle_speed_bump_enabled(self, CS):
     return (not self.external_navigation_active and self.vehicleNaviCanControl and self.autoNaviSpeedCtrlMode >= 2 and
             self._speed_bump_control_active(CS.speedBumpDistance))
+
+  @staticmethod
+  def _vehicle_navi_curve_available(CS):
+    if CS is None:
+      return False
+    road_allowed = bool(getattr(CS, "vehicleNaviCurveRoadAllowed", False))
+    reference_speed = float(getattr(CS, "vehicleNaviCurveSpeed", 0.0))
+    curvature = float(getattr(CS, "vehicleNaviCurveCurvature", 0.0))
+    route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
+    route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
+    return road_allowed and (route_active or route_state in (0, 1)) and reference_speed > 0.0 and abs(curvature) >= 1e-7
+
+  def _vehicle_navi_curve_enabled(self, CS):
+    if self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
+      return False
+    if not self.vehicleNaviCurveControl:
+      return False
+    if bool(getattr(CS, "vehicleNaviCurveIsRamp", False)) and not self.vehicleNaviRampCurveControl:
+      return False
+    route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
+    route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
+    return route_active or (self.vehicleNaviCurveMppControl and route_state == 0)
+
+  def _vehicle_navi_curve_calculated_speed(self, CS):
+    if self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
+      return 0.0
+    if bool(getattr(CS, "vehicleNaviCurveIsRamp", False)) and not self.vehicleNaviRampCurveControl:
+      return 0.0
+    reference_speed = float(getattr(CS, "vehicleNaviCurveSpeed", 0.0))
+    target_speed = max(self.autoCurveSpeedLowerLimit, reference_speed * self.vehicleNaviCurveSpeedFactor)
+    return self.calculate_current_speed(float(getattr(CS, "vehicleNaviCurveDistance", 0.0)),
+                                        target_speed, self.vehicleNaviCurveControlEnd, self.autoNaviSpeedDecelRate)
+
+  def _vehicle_navi_curve_speed(self, CS):
+    if not self._vehicle_navi_curve_enabled(CS):
+      return 250.0
+    return self._vehicle_navi_curve_calculated_speed(CS)
+
+  def _vehicle_navi_curve_display_speed(self, CS):
+    return min(250.0, max(0.0, self._vehicle_navi_curve_calculated_speed(CS)))
+
+  def _vehicle_navi_junction_display(self, CS):
+    if self.external_navigation_active or CS is None:
+      return 0, 0, 0
+    jtype = int(getattr(CS, "vehicleNaviJunctionType", 0))
+    if jtype not in (1, 2):
+      return 0, 0, 0
+    jside = int(getattr(CS, "vehicleNaviJunctionSide", 0))
+    jdist = max(0, int(round(float(getattr(CS, "vehicleNaviJunctionDistance", 0.0)))))
+    return jtype, jside, jdist
 
   def _vehicle_school_zone_enabled(self, CS):
     if not CS.schoolZoneActive:
@@ -1259,8 +1334,14 @@ class CarrotServ:
     return atc_desired, atc_type, atc_speed, atc_dist
 
   def update_nav_instruction(self, sm):
-    if self._external_navigation_connected():
+    if self._external_route_connected():
       return
+    # Mapbox has no next-TBT field here. Never retain an old external turn, or
+    # continue a Mapbox turn after its instruction becomes invalid/stale.
+    self.xTurnInfo = self.xTurnInfoNext = -1
+    self.xDistToTurn = self.xDistToTurnNext = 0
+    self.nGoPosDist = self.nGoPosTime = 0
+    self.szTBTMainText = ""
     if sm.alive['navInstruction'] and sm.valid['navInstruction']:
       msg_nav = sm['navInstruction']
 
@@ -1281,6 +1362,8 @@ class CarrotServ:
       #print(f"navInstruction: {self.xTurnInfo}, {self.xDistToTurn}, {self.szTBTMainText}")
 
   def update_kisa(self, data):
+    if self._external_route_connected():
+      return
     self.active_kisa_count = 100
     if "kisawazecurrentspd" in data:
       pass
@@ -1344,6 +1427,10 @@ class CarrotServ:
     self.active_count = max(self.active_count - 1, 0)
     self.active_sdi_count = max(self.active_sdi_count - 1, 0)
     self.active_kisa_count = max(self.active_kisa_count - 1, 0)
+    if self._external_route_connected():
+      # A Carrot session owns its speed and guidance; require fresh Waze data
+      # after it disconnects rather than reviving an earlier Waze connection.
+      self.active_kisa_count = 0
     navigation_source_changed = self._update_navigation_source()
     if not self.external_navigation_active and CS is not None and CS.speedLimit > 0:
       self.nRoadLimitSpeed = CS.speedLimit
@@ -1372,8 +1459,7 @@ class CarrotServ:
       self.nTBTTurnType = self.nTBTTurnTypeNext = -1
       self.roadcate = 8
       self.nGoPosDist = 0
-    if self.active_carrot <= 1 or self.active_kisa_count > 0:
-      self.update_nav_instruction(sm)
+    self.update_nav_instruction(sm)
 
     rear_camera_speed, rear_camera_remaining = self._rear_camera_speed(CS, delta_dist)
     if self.xSpdType < 0 or (self.xSpdType not in [100,101] and self.xSpdDist <= 0) or (self.xSpdType in [100,101] and self.xSpdDist < -250):
@@ -1391,6 +1477,8 @@ class CarrotServ:
     vehicle_speed_camera_active = CS is not None and self._vehicle_speed_camera_enabled(CS)
     vehicle_bump_active = CS is not None and self._vehicle_speed_bump_enabled(CS)
     vehicle_bump_speed = 250
+    vehicle_curve_speed = 250
+    vehicle_curve_is_ramp = False
     vehicle_school_zone_speed = 250
     vehicle_section_zone_speed = 250
     ### 과속카메라, 사고방지턱
@@ -1421,6 +1509,10 @@ class CarrotServ:
       self.active_carrot = 5
 
     if CS is not None:
+      vehicle_curve_speed = self._vehicle_navi_curve_speed(CS)
+      vehicle_curve_is_ramp = bool(getattr(CS, "vehicleNaviCurveIsRamp", False))
+      if vehicle_curve_speed < 250:
+        self.active_carrot = 6
       vehicle_school_zone_speed = self._vehicle_school_zone_speed(CS)
       if vehicle_school_zone_speed < 250:
         self.active_carrot = 6
@@ -1467,10 +1559,11 @@ class CarrotServ:
       (atc_desired, "atc"),
       (atc_desired_next, "atc2"),
       (sdi_speed, sdi_source),
+      (vehicle_section_zone_speed, "hda_section"),
       (vehicle_camera_speed, "hda"),
       (vehicle_bump_speed, "hda_bump"),
+      (vehicle_curve_speed, "hda_ramp" if vehicle_curve_is_ramp else "hda_curve"),
       (vehicle_school_zone_speed, "school"),
-      (vehicle_section_zone_speed, "hda_section"),
       (limit_speed, "road"),
     ]
     if self.turnSpeedControlMode in [1,2]:
@@ -1519,6 +1612,7 @@ class CarrotServ:
     msg = messaging.new_message('carrotMan')
     msg.valid = True
     msg.carrotMan.activeCarrot = self.active_carrot
+    msg.carrotMan.externalRouteActive = self._external_route_connected()
     msg.carrotMan.nRoadLimitSpeed = int(self.nRoadLimitSpeed)
     msg.carrotMan.remote = remote_ip
     msg.carrotMan.xSpdType = int(self.xSpdType)
@@ -1539,6 +1633,13 @@ class CarrotServ:
     msg.carrotMan.vehicleNaviSpeed = vehicle_navi_speed
     msg.carrotMan.vehicleNaviSectionActive = vehicle_navi_section_active
     msg.carrotMan.vehicleNaviAvailable = bool(getattr(CS, "vehicleNaviAvailable", False))
+    vehicle_navi_curve_display = self._vehicle_navi_curve_display_speed(CS)
+    jtype, jside, jdist = self._vehicle_navi_junction_display(CS)
+    msg.carrotMan.vehicleNaviCurveCurrentSpeed = vehicle_navi_curve_display
+    msg.carrotMan.vehicleNaviCurveIsRamp = bool(vehicle_navi_curve_display > 0.0 and CS is not None and getattr(CS, "vehicleNaviCurveIsRamp", False))
+    msg.carrotMan.vehicleNaviJunctionType = jtype
+    msg.carrotMan.vehicleNaviJunctionSide = jside
+    msg.carrotMan.vehicleNaviJunctionDistance = jdist
     msg.carrotMan.carrotCmdIndex = int(self.carrotCmdIndex)
     msg.carrotMan.carrotCmd = self.carrotCmd
     msg.carrotMan.carrotArg = self.carrotArg
@@ -1607,9 +1708,11 @@ class CarrotServ:
           maneuvers.append(maneuver)
 
       instruction.allManeuvers = maneuvers
-    elif not self._external_navigation_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
+    elif not self._external_route_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
       inst.valid = True
       inst.navInstructionCarrot = sm['navInstruction']
+      if self.active_kisa_count > 0:
+        inst.navInstructionCarrot.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
 
     pm.send('navInstructionCarrot', inst)
 
