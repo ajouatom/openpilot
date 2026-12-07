@@ -41,6 +41,9 @@ def _car_state(*, gas=False, brake=False, speed_limit=50, distance=300, v_ego=20
     vehicleNaviActive=False,
     vehicleNaviSectionActive=False,
     vehicleNaviSpeed=0,
+    naviMotorway=False,
+    vehicleNaviControlledAccessRoad=False,
+    vehicleNaviCurveRoadAllowed=False,
     vEgo=v_ego,
   )
 
@@ -104,6 +107,54 @@ def test_gas_floor_can_latch_when_camera_deceleration_first_becomes_source():
   )
 
   assert (desired_speed, source, serv.gas_override_speed) == (80, "gas", 80)
+
+
+@pytest.mark.parametrize(("source", "bump_source"), (
+  ("hda_bump", "hda_bump"), ("bump", "bump"), ("hda_atc", "hda_bump"), ("atc", "bump"),
+))
+def test_active_speed_bump_limits_accelerator_floor_after_pedal_release(source, bump_source):
+  serv = _serv(1)
+  CS = _car_state()
+  serv._apply_navigation_speed_overrides(CS, 30, source, 43, False, (30, bump_source))
+
+  CS.gasPressed = True
+  assert serv._apply_navigation_speed_overrides(CS, 30, source, 43, False, (30, bump_source)) == (43, "gas")
+
+  CS.gasPressed = False
+  bump_speed = 30 if source == bump_source else 37
+  assert serv._apply_navigation_speed_overrides(CS, 30, source, 43, False,
+                                                (bump_speed, bump_source)) == (bump_speed, bump_source)
+
+
+@pytest.mark.parametrize("bump_speed", (250, 60))
+def test_accelerator_floor_is_preserved_without_a_lower_bump_target(bump_speed):
+  serv = _serv(2)
+  CS = _car_state(gas=True)
+  serv._apply_navigation_speed_overrides(CS, 30, "hda", 43, False, (bump_speed, "hda_bump"))
+  CS.gasPressed = False
+
+  assert serv._apply_navigation_speed_overrides(CS, 30, "hda", 43, False, (bump_speed, "hda_bump")) == (43, "gas")
+
+
+def test_bump_arbitration_preserves_a_lower_enforced_camera_target():
+  serv = _serv(1)
+  CS = _car_state()
+
+  assert serv._apply_navigation_speed_overrides(CS, 30, "hda", 43, False, (37, "hda_bump")) == (30, "hda")
+
+
+@pytest.mark.parametrize(("v_ego_kph", "road_flag"), (
+  (61, None), (43, "naviMotorway"), (43, "vehicleNaviControlledAccessRoad"), (43, "vehicleNaviCurveRoadAllowed"),
+))
+def test_bump_arbitration_preserves_accelerator_floor_on_fast_roads(v_ego_kph, road_flag):
+  serv = _serv(1)
+  CS = _car_state(gas=True, v_ego=v_ego_kph / 3.6)
+  if road_flag is not None:
+    setattr(CS, road_flag, True)
+
+  assert serv._apply_navigation_speed_overrides(CS, 30, "hda_bump", v_ego_kph, False, (30, "hda_bump")) == (v_ego_kph, "gas")
+  CS.gasPressed = False
+  assert serv._apply_navigation_speed_overrides(CS, 30, "hda_bump", v_ego_kph, False, (30, "hda_bump")) == (v_ego_kph, "gas")
 
 
 @pytest.mark.parametrize("mode", (0, 1, 3))
@@ -460,3 +511,57 @@ def test_section_source_wins_tie_over_spot_camera_source():
   assert cam_speed == pytest.approx(sec_speed)
   _, source = min([(sec_speed, "hda_section"), (cam_speed, "hda")], key=lambda x: x[0])
   assert source == "hda_section"
+
+
+def test_vehicle_bump_dropout_hold_bridges_brief_can_gap_and_clears_on_override():
+  serv = _serv(1)
+  CS = _car_state(distance=0)
+  CS.vEgo = 12.5
+  CS.vCruise = 60.0
+  CS.steeringAngleDeg = 2.0
+  CS.speedBumpDistance = 58.1
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 100.0) == pytest.approx(58.1)
+
+  # 3c8 s23 style 1.04 s dropout: hold by wheel distance without releasing brakes.
+  CS.speedBumpDistance = 0.0
+  d1 = serv._effective_vehicle_bump_distance(CS, 2.5, 100.2)
+  assert d1 == pytest.approx(55.6)
+  d2 = serv._effective_vehicle_bump_distance(CS, 2.5, 100.4)
+  assert d2 == pytest.approx(53.1)
+
+  # Reappearance hands back cleanly to live CAN distance.
+  CS.speedBumpDistance = 39.0
+  assert serv._effective_vehicle_bump_distance(CS, 2.5, 100.6) == pytest.approx(39.0)
+
+  # Driver gas override or sharp turn clears the hold immediately.
+  CS.speedBumpDistance = 0.0
+  CS.gasPressed = True
+  assert serv._effective_vehicle_bump_distance(CS, 2.5, 100.8) == 0.0
+
+  CS.gasPressed = False
+  CS.speedBumpDistance = 30.0
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 101.0) == pytest.approx(30.0)
+  CS.speedBumpDistance = 0.0
+  CS.steeringAngleDeg = 55.0
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 101.2) == 0.0
+
+
+def test_vehicle_bump_dropout_hold_clears_on_normal_crossing_and_cruise_cancel():
+  serv = _serv(1)
+  CS = _car_state(distance=0)
+  CS.vEgo = 8.0
+  CS.vCruise = 50.0
+  CS.steeringAngleDeg = 0.0
+  CS.speedBumpDistance = 3.0
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 200.0) == pytest.approx(3.0)
+
+  # Crossing past autoNaviSpeedBumpEndDistance (2.0 m) must never hold a ghost bump.
+  CS.speedBumpDistance = 0.0
+  assert serv._effective_vehicle_bump_distance(CS, 1.5, 200.2) == 0.0
+
+  # Cruise + button bump cancel clears hold immediately.
+  CS.speedBumpDistance = 40.0
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 201.0) == pytest.approx(40.0)
+  CS.speedBumpDistance = 0.0
+  CS.vCruise = 51.0
+  assert serv._effective_vehicle_bump_distance(CS, 0.5, 201.2) == 0.0

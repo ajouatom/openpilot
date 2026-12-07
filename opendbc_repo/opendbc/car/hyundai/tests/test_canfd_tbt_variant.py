@@ -1,3 +1,5 @@
+from binascii import crc_hqx
+
 from opendbc.can import CANPacker, CANParser
 from opendbc.can.dbc import DBC
 
@@ -24,7 +26,10 @@ def test_24_byte_tbt_variant_decodes_without_replacing_common_message():
   data[11] = 3
   data[12:14] = (350).to_bytes(2, 'little')
   data[20:22] = (900).to_bytes(2, 'little')
-  parser = CANParser('hyundai_canfd_navi_tbt_24', [(0x2A3, 0)], 2)
+  crc = crc_hqx(data[2:] + b'\xa3\x02', 0) ^ 0x819D
+  data[:2] = crc.to_bytes(2, 'little')
+  parser = CANParser('hyundai_canfd_generated', [('CANFD_NAVI_TBT_2A3', 0)], 2,
+                     dbc_overlay='hyundai_canfd_navi_tbt_24')
   parser.update([(1_000_000_000, [(0x2A3, bytes(data), 2)])])
   values = parser.vl[0x2A3]
   assert values['ALIVE_COUNTER'] == 7
@@ -32,3 +37,7 @@ def test_24_byte_tbt_variant_decodes_without_replacing_common_message():
   assert values['TBT_DIRECTION'] == 3
   assert values['TBT_DISTANCE_TURN_POINT'] == 350
   assert values['TBT_NEXT_DISTANCE'] == 900
+
+  data[12] ^= 1
+  assert not parser.update([(1_200_000_000, [(0x2A3, bytes(data), 2)])])
+  assert values['TBT_DISTANCE_TURN_POINT'] == 350

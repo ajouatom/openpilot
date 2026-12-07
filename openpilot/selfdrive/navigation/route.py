@@ -1,7 +1,16 @@
 """Route-relative map pose and progress tracking."""
+import math
 import numpy as np
 
 MAX_LATITUDE = 85.05112878
+# MapCarHeading 2 keeps this much of the route (m behind, ahead of the map centre).
+ALIGN_WINDOW = (-30.0, 260.0)
+# MapCarHeading 2 turns the route's first this-many metres onto the map heading.
+ALIGN_AHEAD = 10.0
+# Metres per degree on the renderer's sphere (EARTH_CIRCUMFERENCE / 360).
+METERS_PER_DEGREE = 40075016.68557849 / 360.0
+# Below this speed (m/s) a GPS heading is unreliable and the map keeps the route pose.
+CAR_HEADING_MIN_SPEED = 3.0
 
 
 def route_coordinates(route) -> np.ndarray:
@@ -30,6 +39,50 @@ class RouteTracker:
     self.route = np.asarray(route, dtype=np.float64).reshape((-1, 2))
     self.distance = cumulative_distance(self.route) if len(self.route) >= 2 else np.zeros(len(self.route))
     self.progress = -np.inf  # the first fix may land anywhere on the route
+    self.center = 0.0
+
+  def _end(self) -> float:
+    return float(self.distance[-1]) if len(self.distance) else 0.0
+
+  def point_at(self, distance: float) -> np.ndarray:
+    """(longitude, latitude) `distance` metres along the route (clamped to it)."""
+    d = float(np.clip(distance, 0.0, self._end()))
+    lon = float(np.interp(d, self.distance, self.route[:, 0]))
+    lat = float(np.interp(d, self.distance, self.route[:, 1]))
+    return np.array([lon, lat], dtype=np.float64)
+
+  def aligned_window(self, center: float, bearing: float) -> np.ndarray:
+    """MapCarHeading 2: keep [-30m, +260m] around center and rotate first 10m onto bearing."""
+    end = self._end()
+    center = float(np.clip(center, 0.0, end))
+    start_d = max(0.0, center + ALIGN_WINDOW[0])
+    stop_d = min(end, center + ALIGN_WINDOW[1])
+    inside_start = int(np.searchsorted(self.distance, start_d, side='right'))
+    inside_stop = int(np.searchsorted(self.distance, stop_d, side='left'))
+    pts = [self.point_at(start_d)]
+    if inside_start < inside_stop:
+      pts.extend(self.route[inside_start:inside_stop])
+    pts.append(self.point_at(stop_d))
+    points = np.asarray(pts, dtype=np.float64)
+
+    origin = self.point_at(center)
+    east_scale = METERS_PER_DEGREE * math.cos(math.radians(float(origin[1])))
+    if abs(east_scale) < 1e-6:
+      return points
+    ahead_pt = self.point_at(center + ALIGN_AHEAD)
+    ahead_east = float(ahead_pt[0] - origin[0]) * east_scale
+    ahead_north = float(ahead_pt[1] - origin[1]) * METERS_PER_DEGREE
+    if math.hypot(ahead_east, ahead_north) >= 1.0 and math.isfinite(bearing):
+      route_bearing_deg = math.degrees(math.atan2(ahead_east, ahead_north))
+      turn = math.radians(bearing - route_bearing_deg)
+    else:
+      turn = 0.0
+    sin_t, cos_t = math.sin(turn), math.cos(turn)
+    east = (points[:, 0] - origin[0]) * east_scale
+    north = (points[:, 1] - origin[1]) * METERS_PER_DEGREE
+    rot_east = east * cos_t + north * sin_t
+    rot_north = -east * sin_t + north * cos_t
+    return np.column_stack((origin[0] + rot_east / east_scale, origin[1] + rot_north / METERS_PER_DEGREE))
 
   def project(self, longitude: float, latitude: float) -> float:
     """Advance to the nearest spot on the route within the window ahead of the previous progress."""
@@ -61,14 +114,34 @@ class RouteTracker:
   def update_pose(self, longitude: float, latitude: float, advance: float = 0., max_distance: float = 50.) -> tuple[float, float, float] | None:
     """Commit progress only when the resulting map pose passes the distance gate."""
     previous = self.progress
+    previous_center = self.center
     try:
-      pose = self.pose(self.project(longitude, latitude) + advance)
+      progress = self.project(longitude, latitude)
+      pose = self.pose(progress + advance)
       lon, lat, _ = pose
       distance = np.hypot((lon - longitude) * 111320 * np.cos(np.radians(lat)), (lat - latitude) * 110540)
       if not np.isfinite(distance) or distance > max_distance:
         self.progress = previous
+        self.center = previous_center
         return None
+      self.center = float(np.clip(progress + advance, 0.0, self._end()))
       return pose
     except Exception:
       self.progress = previous
+      self.center = previous_center
       raise
+
+
+def car_pose(
+    route_pose: tuple[float, float, float],
+    longitude: float,
+    latitude: float,
+    bearing: float,
+    speed: float,
+    advance: float,
+) -> tuple[float, float, float]:
+  """MapCarHeading 1/2: route-projected position with the car's own heading when moving."""
+  if (not math.isfinite(speed) or speed < CAR_HEADING_MIN_SPEED
+      or not all(math.isfinite(v) for v in (longitude, latitude, bearing, advance))):
+    return route_pose
+  return (float(route_pose[0]), float(route_pose[1]), float(bearing % 360.0))

@@ -183,9 +183,11 @@ def main(fd, ble=False, kick=False):
     # unchanged driver-blinker lane-change path; no LANECHANGE command is sent.
     # The shared road policy requires an explicit, fresh motorway/expressway
     # category. Missing road class or lane count alone never extends the window.
-    tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
-    tbt_enabled = (mode == 2 and params.get_int('AutoTurnControl') in (1, 2) and
-                   tbt_distance > 0)
+    stock_atc_settings = (auto_fresh and getattr(sm['carrotMan'], 'vehicleNaviAtcActive', False) and
+                          params.get_bool('VehicleNaviAtcSeparateSettings'))
+    atc_mode = params.get_int('VehicleNaviAtcMode' if stock_atc_settings else 'AutoTurnControl')
+    tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now), stock_navi=stock_atc_settings)
+    tbt_enabled = mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
                    right_front_clear(sm['radarState']))
