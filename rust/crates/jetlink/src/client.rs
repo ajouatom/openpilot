@@ -69,6 +69,8 @@ pub struct Client<T: Transport> {
     phase: crate::phase::Publisher,
     phase_enabled: bool,
     wifi: Option<crate::wifi::Publisher>,
+    /// carrot's Jetson HUD (`crate::hud`), when the peer accepts display data.
+    hud: Option<crate::hud::Hud>,
     app_request_pending: bool,
     client_nonce: Option<String>,
     /// Carrot's auxiliary vision (`crate::aux`): set when this link may carry it.
@@ -163,6 +165,7 @@ impl<T: Transport> Client<T> {
             phase: crate::phase::Publisher::device(),
             phase_enabled: false,
             wifi: None,
+            hud: None,
             app_request_pending: false,
             client_nonce: None,
             aux: None,
@@ -249,6 +252,9 @@ impl<T: Transport> Client<T> {
     }
     fn idle_inner(&mut self) -> Result<(), Error> {
         self.provision_wifi(false)?;
+        if self.ready {
+            self.publish_hud(Deadline::after(Duration::from_secs(1))?)?;
+        }
         if !self.ready || self.app.is_none() || crate::now_ns() < self.idle_at {
             return Ok(());
         }
@@ -278,6 +284,7 @@ impl<T: Transport> Client<T> {
         if !state.is_object() {
             return Err(Error::Contract("idle state object"));
         }
+        self.observe_hud(&state);
         crate::selection::check_loaded(&self.session_contract().spec, &state)?;
         self.report("ready", "ready", None, Some(&state));
         Ok(())
@@ -442,6 +449,85 @@ impl<T: Transport> Client<T> {
         }
         Ok(())
     }
+    /// carrot's daemon starts its display publisher once the runtime server
+    /// greeted us; a display failure never affects the model link.
+    fn start_hud(&mut self, hello: &Value) {
+        self.hud = None;
+        if let Some(policy) = crate::hud::policy(hello) {
+            match crate::hud::Hud::spawn(policy) {
+                Ok(hud) => self.hud = Some(hud),
+                Err(error) => eprintln!("jetlink HUD unavailable: {error}"),
+            }
+        }
+    }
+    fn observe_hud(&mut self, state: &Value) {
+        if let Some(hud) = &mut self.hud {
+            hud.observe(state);
+        }
+    }
+    /// `daemon.publish_hud`: the newest unsent snapshot, then at most one
+    /// small media fragment. No decoding or waiting happens on this thread.
+    fn publish_hud(&mut self, deadline: Deadline) -> Result<(), Error> {
+        let Some(hud) = &mut self.hud else {
+            return Ok(());
+        };
+        let (packet, media) = (hud.packet(), hud.media_packet());
+        if let Some(packet) = packet {
+            self.send(crate::hud::MESSAGE, &packet, deadline)?;
+        }
+        if let Some(media) = media {
+            self.send(crate::hud::navi::MESSAGE, &media, deadline)?;
+        }
+        Ok(())
+    }
+    /// `hud_navi.send_ready_during_inference`: one extra fragment early in
+    /// the GPU window, never after its reply could be waiting.
+    fn early_media(
+        &mut self,
+        sent_at: std::time::Instant,
+        deadline: Deadline,
+    ) -> Result<(), Error> {
+        if sent_at.elapsed() >= Duration::from_millis(4) {
+            return Ok(());
+        }
+        if let Some(media) = self.hud.as_mut().and_then(crate::hud::Hud::media_packet) {
+            self.send(crate::hud::navi::MESSAGE, &media, deadline)?;
+        }
+        Ok(())
+    }
+    /// After modeld has its reply: the snapshot for a peer without navigation
+    /// media, else `send_ready_after_reply`'s bounded tail (2 ms admission).
+    fn hud_after_reply(&mut self) -> Result<(), Error> {
+        let Some(policy) = self.hud.as_ref().map(|hud| hud.policy) else {
+            return Ok(());
+        };
+        let deadline = Deadline::after(Duration::from_secs(1))?;
+        if !policy.navi {
+            return self.publish_hud(deadline);
+        }
+        let Some(limit) = policy.tail else {
+            return Ok(());
+        };
+        let started = std::time::Instant::now();
+        let mut sent = 0;
+        for _ in 0..limit {
+            if started.elapsed() >= Duration::from_millis(2) {
+                break;
+            }
+            let Some(media) = self.hud.as_mut().and_then(crate::hud::Hud::media_packet) else {
+                break;
+            };
+            self.send(crate::hud::navi::MESSAGE, &media, deadline)?;
+            sent += 1;
+        }
+        if let Some(hud) = &mut self.hud {
+            let stats = &mut hud.tail_stats;
+            stats.calls += 1;
+            stats.fragments += sent;
+            stats.max_ms = stats.max_ms.max(started.elapsed().as_secs_f64() * 1000.);
+        }
+        Ok(())
+    }
     fn provision_wifi(&mut self, initial: bool) -> Result<(), Error> {
         if let Some(wifi) = &self.wifi {
             if let Some(payload) = wifi.latest(initial)? {
@@ -498,11 +584,10 @@ impl<T: Transport> Client<T> {
                 continue;
             }
             if message.header.kind == 13 {
+                let state: Value = serde_json::from_slice(&message.payload)?;
+                self.observe_hud(&state);
                 if let Some(session) = &self.session {
-                    crate::selection::check_loaded(
-                        &session.spec,
-                        &serde_json::from_slice(&message.payload)?,
-                    )?;
+                    crate::selection::check_loaded(&session.spec, &state)?;
                 }
             }
             if message.header.kind == 14 {
@@ -562,6 +647,7 @@ impl<T: Transport> Client<T> {
             self.provision_wifi(true)?;
         }
         self.boot_update(&hello)?;
+        self.start_hud(&hello);
         let aux_offered = hello[crate::aux::CAPABILITY] == true;
         let aux_compact = hello[crate::aux::CAPABILITY_V2] == true;
         let path = if self.transport.gadget() {
@@ -979,9 +1065,19 @@ impl<T: Transport> Client<T> {
                 payload.extend_from_slice(&image);
             }
         }
+        let map_sent = flags & NAV_MAP_FLAG != 0;
         let seq = self.send(8, &payload, deadline)?;
+        let sent_at = std::time::Instant::now();
         if self.phase_enabled {
             self.phase.sent(self.source_sof);
+        }
+        if let Some(policy) = self.hud.as_ref().map(|hud| hud.policy) {
+            if policy.navi {
+                self.publish_hud(deadline)?;
+                if policy.early_media && !map_sent {
+                    self.early_media(sent_at, deadline)?;
+                }
+            }
         }
         let response = self.expect(9, seq, deadline)?;
         let full = self.session_contract().spec.output_count()?;
@@ -1034,6 +1130,7 @@ impl<T: Transport> Client<T> {
             if !state.is_object() {
                 return Err(Error::Contract("inference telemetry object"));
             }
+            self.observe_hud(&state);
             crate::selection::check_loaded(&self.session_contract().spec, &state)?;
             self.report("ready", "ready", None, Some(&state));
         }
@@ -1057,6 +1154,7 @@ impl<T: Transport> Client<T> {
 impl<T: Transport> Backend for Client<T> {
     fn after_reply(&mut self) -> Result<(), Error> {
         self.provision_wifi(false)?;
+        self.hud_after_reply()?;
         // modeld keeps the link busy onroad, so idle() rarely runs there: a
         // pick made in P is looked for here too, once a second.
         let now = crate::now_ns();
@@ -1126,6 +1224,7 @@ impl<T: Transport> Backend for Client<T> {
         if !self.dead {
             self.dead = true;
             self.wifi = None;
+            self.hud = None;
             self.transport.close();
         }
     }
