@@ -214,7 +214,7 @@ test('USB selection updates immediately while the host still serves the old mode
   select.value = 'n16-kr-v8';
   await select.events.change();
   const lines = () => editor.children.map(e => e.textContent);
-  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8 · 재연결 대기'));
+  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8 · waiting for reconnect'));
   assert.ok(lines().includes('Jetlink host running: N16 Nav · NOO supported'));
   assert.ok(!lines().includes('Sent to Jetlink host: N16 Nav'));
   renderLibrary({ ...library, orin_model: 'n16-kr-v8' }, false, {

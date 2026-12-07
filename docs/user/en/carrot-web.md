@@ -262,6 +262,15 @@ until the next boot selects the default and delivery switches the installed acti
 Jetson cleanup waits for an offroad connection and preserves an ONNX used by any available
 model. Only the selected model is loaded into GPU memory.
 
+A USB-connected Jetson Orin has its own **Jetson Orin USB · reconnect after parking** choice in the same
+window: Existing connection, N16 Nav, or N16 KR v8 (trial). Choose while parked and plug the USB cable in
+again to apply it. While driving, if the Jetson holds a different model, the comma does not connect and drives
+on the internal model. N16 KR v8 needs its engine already prepared in the Jetson cache and the v8 host runtime;
+the comma does not download or send it. "Sent to Jetlink host" shows the choice; the connection card below
+shows the model the Jetson actually loaded (checked by hash). Before the reconnect the choice reads
+"waiting for reconnect". On the comma four driving screen, three lines beside the clock show the connected
+model (green), the frame latency (green up to 50 ms, red above) and the comma CPU temperature and usage.
+
 ### Navigation map and destination search (`/navigation`)
 
 Open it with **Nav Map / 지도 검색** on the main page. With a Mapbox Public key saved under Settings → Network,

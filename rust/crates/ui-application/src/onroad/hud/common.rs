@@ -121,9 +121,15 @@ pub(crate) fn badge(
     let mici = context.device_type == "mici";
     let jetlink = if mici {
         jetson.refresh(context);
-        jetson.badge.as_ref().map(|b| (b.text.as_str(), b.style.as_str()))
+        jetson
+            .badge
+            .as_ref()
+            .map(|b| (b.text.as_str(), b.style.as_str()))
     } else {
-        status.jetlink_badge.as_ref().map(|b| (b.text.as_str(), b.style.as_str()))
+        status
+            .jetlink_badge
+            .as_ref()
+            .map(|b| (b.text.as_str(), b.style.as_str()))
     };
     if !(jetlink.is_some()
         || status.recovery_badge.is_some()

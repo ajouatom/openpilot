@@ -1,7 +1,5 @@
 use super::common::{GREEN, WHITE};
-use crate::{
-    context::Context, onroad::model_renderer::math, paint::color, state::messages,
-};
+use crate::{context::Context, onroad::model_renderer::math, paint::color, state::messages};
 use openpilot_cereal::log_capnp::jetlink_frame_status::Source;
 use openpilot_jetlink::status::{self, Badge};
 use openpilot_ui_framework::{
@@ -93,8 +91,8 @@ impl JetsonHud {
             return;
         };
         let name = match sha {
-            "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e" => "N16 v8".into(),
-            "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a" => "N16 Nav".into(),
+            openpilot_jetlink::jetson_pick::KR_V8_SHA => "N16 v8".into(),
+            openpilot_jetlink::jetson_pick::N16_SHA => "N16 Nav".into(),
             other => status::model_name(other),
         };
         badge.text = format!("jetSON {name}");
@@ -136,7 +134,11 @@ impl JetsonHud {
             lines.map(|(value, _, size)| text_layout::measure(draw, font, value, size * scale, 0.0))
         };
         let panel_width = |sizes: &[Point; 3], scale: f64| {
-            sizes.iter().map(|size| f64::from(size.x)).fold(0.0, f64::max) + 10.0 * scale
+            sizes
+                .iter()
+                .map(|size| f64::from(size.x))
+                .fold(0.0, f64::max)
+                + 10.0 * scale
         };
         let mut sizes = measure(scale);
         let mut width = panel_width(&sizes, scale);
@@ -161,14 +163,28 @@ impl JetsonHud {
         draw.rounded_segments(badge, 0.18, 8, color(0, 0, 0, 170), false)?;
         draw.rounded_outline(
             badge,
-            RoundedOutline { roundness: 0.18, segments: 8, thickness: 1.0, color: GREEN },
+            RoundedOutline {
+                roundness: 0.18,
+                segments: 8,
+                thickness: 1.0,
+                color: GREEN,
+            },
         )?;
         let mut y = f64::from(badge.y) + pad;
         for ((value, color, size), measured) in lines.into_iter().zip(sizes) {
             crate::paint::text(
                 draw,
-                Point { x: math::float(f64::from(badge.x) + pad), y: math::float(y) },
-                crate::paint::Text { value, font, size: size * scale, spacing: 0.0, color },
+                Point {
+                    x: math::float(f64::from(badge.x) + pad),
+                    y: math::float(y),
+                },
+                crate::paint::Text {
+                    value,
+                    font,
+                    size: size * scale,
+                    spacing: 0.0,
+                    color,
+                },
             )?;
             y += f64::from(measured.y) + gap;
         }
@@ -185,10 +201,20 @@ fn comma_hardware(context: &Context) -> String {
         }
         let device = messages::device_state(&sm.state).ok()?;
         let temp = device.get_cpu_temp_c().ok().and_then(|values| {
-            average(values.iter().map(f64::from).filter(|value| value.is_finite()))
+            average(
+                values
+                    .iter()
+                    .map(f64::from)
+                    .filter(|value| value.is_finite()),
+            )
         });
         let cpu = device.get_cpu_usage_percent().ok().and_then(|values| {
-            average(values.iter().filter(|value| (0..=100).contains(value)).map(f64::from))
+            average(
+                values
+                    .iter()
+                    .filter(|value| (0..=100).contains(value))
+                    .map(f64::from),
+            )
         });
         Some((temp, cpu))
     };

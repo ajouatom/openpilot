@@ -680,7 +680,9 @@ impl<T: Transport> Client<T> {
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
                 if orin.is_some() && pick.spec.sha256 == crate::jetson_pick::KR_V8_SHA {
-                    return Err(Error::Contract("N16 KR v8 requires its prepared engine in the Jetson cache"));
+                    return Err(Error::Contract(
+                        "N16 KR v8 requires its prepared engine in the Jetson cache",
+                    ));
                 }
                 state = match self.upload_picked_model(pick) {
                     // A cable pulled mid-way is not the pick's fault.

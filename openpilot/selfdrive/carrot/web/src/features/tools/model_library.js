@@ -12,12 +12,14 @@ const EN = {
   host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
   app_pick_failed: "download or preparation failed; choose it again to retry",
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
+  orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
+  orin_trial: "trial", orin_pending: "waiting for reconnect",
 
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
-  ["default", "기존 연결 방식"],
+  ["default", null],
   ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
   ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
 ];
@@ -176,10 +178,10 @@ export function renderLibrary(library, force = false, host = null) {
   editor.append(label);
   const orinChoice = ORIN_CHOICES.find(([id]) => id === library.orin_model);
   if (orinChoice) {
-    const orinLabel = text("label", "Jetson Orin USB · 주차 후 재연결");
+    const orinLabel = text("label", t("orin_label"));
     const orin = document.createElement("select");
     for (const [id, name] of ORIN_CHOICES) {
-      const option = text("option", id === "n16-kr-v8" ? `${name} (시험)` : name);
+      const option = text("option", id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name);
       option.value = id;
       orin.append(option);
     }
@@ -197,7 +199,7 @@ export function renderLibrary(library, force = false, host = null) {
     const [, name, sha] = orinChoice;
     if (sha) {
       const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === sha;
-      const pending = connected ? "" : " · 재연결 대기";
+      const pending = connected ? "" : ` · ${t("orin_pending")}`;
       editor.append(text("p", `${t("app_pick")}: ${name}${pending}`));
     }
   }
