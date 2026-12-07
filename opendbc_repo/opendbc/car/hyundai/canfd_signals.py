@@ -44,3 +44,14 @@ class SteeringRateSign:
         self.sign = 0
       self.angle, self.stamp = angle, stamp
     return values["STEERING_RATE"] * self.sign
+
+
+def ev4_lane_position(camera, now):
+  values = fresh_values(camera, "ADRV_0x1ea", 0x1EA, 32, now)
+  if values is not None:
+    # The shared DBC calls byte 15 SET_ME_FF. On EV4 its nibbles vary independently.
+    packed = int(values["SET_ME_FF"])
+    lane, count = packed >> 4, packed & 0xF
+    if 1 <= lane <= count < 15:
+      return lane, count
+  return 0, 0

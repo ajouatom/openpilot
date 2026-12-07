@@ -77,12 +77,21 @@ VAL_SPLIT_RE = re.compile(r'["]+')
 
 @cache
 class DBC:
-  def __init__(self, name: str):
+  def __init__(self, name: str, *, overlay: str | None = None):
     dbc_path = name
     if not os.path.exists(dbc_path):
       dbc_path = os.path.join(DBC_PATH, name + ".dbc")
 
     self._parse(dbc_path)
+    if overlay is not None:
+      variant = DBC(overlay)
+      for address, msg in variant.addr_to_msg.items():
+        if address in self.addr_to_msg:
+          del self.name_to_msg[self.addr_to_msg[address].name]
+        self.msgs[address] = msg
+        self.addr_to_msg[address] = msg
+        self.name_to_msg[msg.name] = msg
+      self.vals = [val for val in self.vals if val.address not in variant.addr_to_msg] + variant.vals
 
   def _parse(self, path: str):
     self.name = os.path.basename(path).replace(".dbc", "")
@@ -181,7 +190,7 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
     return ChecksumState(4, 2, 3, 5, False, SignalType.HONDA_CHECKSUM, honda_checksum)
   elif dbc_name.startswith(("toyota_", "lexus_")):
     return ChecksumState(8, -1, 7, -1, False, SignalType.TOYOTA_CHECKSUM, toyota_checksum)
-  elif dbc_name.startswith("hyundai_canfd_generated"):
+  elif dbc_name.startswith("hyundai_canfd_generated") or dbc_name == "hyundai_canfd_navi_tbt_24":
     print("Using Hyundai CAN FD checksum")
     return ChecksumState(16, -1, 0, -1, True, SignalType.HKG_CAN_FD_CHECKSUM, hkg_can_fd_checksum)
   elif dbc_name.startswith("vw_meb_2024"):
