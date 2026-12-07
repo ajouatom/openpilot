@@ -45,7 +45,10 @@ impl Image {
                     spare.len = self.layout.len;
                     spare.bytes = None;
                 }
-                spare.bytes.take().unwrap_or_else(|| vec![0; self.layout.len])
+                spare
+                    .bytes
+                    .take()
+                    .unwrap_or_else(|| vec![0; self.layout.len])
             };
             // SAFETY: the VisionIPC mapping holds `layout.len` pixel bytes at
             // `address` for the client's lifetime, which outlives this frame.

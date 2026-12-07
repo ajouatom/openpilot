@@ -10,8 +10,12 @@
 //! change's own checks (lane shape, side object, blind spot).
 //! A precise lane map would replace the node-link guess here.
 
-/// Arm the merge this far (m) before the node-link's merge point.
-pub const MERGE_ARM_M: f64 = 250.;
+/// Arm the merge this far (m) before the node-link's merge point. Replayed on
+/// 13 recorded on-ramp merges (tools merge_replay.py, desire_replay
+/// REPLAY_MERGE): from 250 m the change began 12-15 s before the car reached
+/// the main line on four of them, earlier than any driver (-8 to +8 s), across
+/// the gore; from 100 m it began -5 to +2 s, as the drivers did.
+pub const MERGE_ARM_M: f64 = 100.;
 /// Keep asking this far (m) past it: an acceleration lane is 200-300 m.
 pub const MERGE_AFTER_M: f64 = 400.;
 
@@ -70,19 +74,24 @@ mod tests {
             left: true,
         };
         assert_eq!(m.update(Some(far), 0.), None, "too far yet");
+        let before = MergeAhead {
+            distance: MERGE_ARM_M + 50.,
+            left: true,
+        };
+        assert_eq!(m.update(Some(before), 50.), None, "not yet armed");
         assert_eq!(m.update(None, 100.), None);
         let near = MergeAhead {
-            distance: 240.,
+            distance: 90.,
             left: true,
         };
         assert_eq!(m.update(Some(near), 360.), Some("merge left"));
         // between lookups and once on the main line (no ramp -> main point any more)
         assert_eq!(m.update(None, 600.), Some("merge left"));
         assert_eq!(
-            m.update(None, 360. + 240. + MERGE_AFTER_M),
+            m.update(None, 360. + 90. + MERGE_AFTER_M),
             Some("merge left")
         );
-        assert_eq!(m.update(None, 360. + 240. + MERGE_AFTER_M + 1.), None);
+        assert_eq!(m.update(None, 360. + 90. + MERGE_AFTER_M + 1.), None);
         assert_eq!(m.update(None, 2000.), None);
     }
 
