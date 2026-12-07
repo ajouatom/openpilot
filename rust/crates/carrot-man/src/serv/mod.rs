@@ -1,8 +1,8 @@
 mod detection;
 pub mod fork_cancel;
 mod gas;
-pub mod merge;
 mod gps;
+pub mod merge;
 mod projection;
 pub mod settings;
 mod speed;

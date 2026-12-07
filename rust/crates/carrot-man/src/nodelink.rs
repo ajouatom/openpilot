@@ -149,8 +149,15 @@ impl<R: Read + Seek> NodeLinks<R> {
         max_distance: f64,
         max_angle: f64,
     ) -> Option<Link> {
-        self.nearest(latitude, longitude, bearing, max_distance, max_angle, |_| true)
-            .map(|near| near.link)
+        self.nearest(
+            latitude,
+            longitude,
+            bearing,
+            max_distance,
+            max_angle,
+            |_| true,
+        )
+        .map(|near| near.link)
     }
 
     /// Like `matched`, among the links `accept` takes, with the distance and
@@ -349,11 +356,24 @@ mod tests {
         assert!(near.right_of_link, "east of a northbound link is its right");
         assert!((near.distance - 6.).abs() < 0.5);
         let (lat, lon) = at(300., 294.);
-        assert!(!links.nearest(lat, lon, 0., 20., 45., |_| true).unwrap().right_of_link);
+        assert!(
+            !links
+                .nearest(lat, lon, 0., 20., 45., |_| true)
+                .unwrap()
+                .right_of_link
+        );
         // Eastbound: south of it is the right.
         let (lat, lon) = at(490., 400.);
-        assert!(links.nearest(lat, lon, 90., 20., 45., |_| true).unwrap().right_of_link);
-        assert_eq!(links.nearest(lat, lon, 90., 20., 45., |l| l.lanes == 2), None);
+        assert!(
+            links
+                .nearest(lat, lon, 90., 20., 45., |_| true)
+                .unwrap()
+                .right_of_link
+        );
+        assert_eq!(
+            links.nearest(lat, lon, 90., 20., 45., |l| l.lanes == 2),
+            None
+        );
     }
 
     #[test]

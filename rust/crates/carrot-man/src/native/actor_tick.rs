@@ -287,6 +287,14 @@ fn node_lanes(owner: &mut Owner) -> Option<(u8, u8)> {
 fn main_line(link: &crate::nodelink::Link) -> bool {
     link.rank >= MAIN_LINE_RANK && link.speed >= MAIN_LINE_KPH && link.lanes >= 2
 }
+/// An expressway ramp: main-line rank, but a ramp's limit or a single lane.
+/// A road of a lower rank running on into an expressway is no merge (NAS
+/// drives 2026-11/12: 13 on-ramp merges had ramp links (1-2 lanes, 10 or 9,
+/// 40-60 km/h) before main-line links (2-4 lanes, 80-110 km/h); the 6 other
+/// rank changes were ordinary roads (rank 3-7) becoming an expressway).
+fn ramp(link: &crate::nodelink::Link) -> bool {
+    link.rank >= MAIN_LINE_RANK && (link.speed < MAIN_LINE_KPH || link.lanes == 1)
+}
 const MAIN_LINE_RANK: u8 = 9;
 const MAIN_LINE_KPH: u8 = 80;
 /// Look this far (m) along the route for the main line, in these steps.
@@ -297,7 +305,7 @@ const MERGE_STEP_M: f64 = 25.;
 const MERGE_SIDE_BACK_M: f64 = 40.;
 
 /// The next point along the route where it leaves a ramp for the main line,
-/// while the car is not on the main line (merge.rs).
+/// while the car is on a ramp (merge.rs).
 fn merge_ahead(owner: &mut Owner) -> Option<crate::serv::merge::MergeAhead> {
     let links = owner.nodelink.as_mut()?;
     let gps = &owner.serv.gps;
@@ -305,7 +313,7 @@ fn merge_ahead(owner: &mut Owner) -> Option<crate::serv::merge::MergeAhead> {
         return None;
     }
     let here = links.matched(gps.latitude, gps.longitude, gps.bearing, 20., 45.)?;
-    if main_line(&here) {
+    if !ramp(&here) {
         return None;
     }
     let position = (gps.longitude, gps.latitude);

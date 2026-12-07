@@ -1103,7 +1103,12 @@ impl DesireHelper {
             && self.tesla.app_direction == 0
             && matches!(
                 self.atc_type.as_str(),
-                "fork left" | "fork right" | "atc left" | "atc right" | "merge left" | "merge right"
+                "fork left"
+                    | "fork right"
+                    | "atc left"
+                    | "atc right"
+                    | "merge left"
+                    | "merge right"
             );
         // 목적지 자동 주행: carrot 은 좌측 ATC 차선 변경과 연속 차선 변경에 핸들 밀기를
         // 요구했다. ATC 차선 변경은 좌우·연속 모두 운전자 깜박이와 같은 안전 조건
@@ -2402,7 +2407,11 @@ mod pocket_tests {
     /// has no lane on the left (barrier, solid line), then the acceleration
     /// lane runs beside the main line.
     fn merging(kph: f64, kind: &str, open: bool, left_bsd: bool) -> Input {
-        let mut input = if open { middle_lane(kph, kind) } else { input(kph, kind, false) };
+        let mut input = if open {
+            middle_lane(kph, kind)
+        } else {
+            input(kph, kind, false)
+        };
         input.car.left_blindspot = left_bsd;
         input
     }
@@ -2413,7 +2422,11 @@ mod pocket_tests {
         run(&mut helper, &merging(70., "", false, false), 10);
         for frame in 0..60 {
             step(&mut helper, &merging(70., "merge left", false, frame == 30));
-            assert_eq!(helper.lane_change_state, State::Off, "frame {frame}: no lane yet");
+            assert_eq!(
+                helper.lane_change_state,
+                State::Off,
+                "frame {frame}: no lane yet"
+            );
             assert_eq!(helper.atc_active, 0, "frame {frame}: silent on the ramp");
         }
         let mut started = false;
@@ -2421,7 +2434,10 @@ mod pocket_tests {
             step(&mut helper, &merging(80., "merge left", true, false));
             started |= helper.lane_change_state == State::Starting;
         }
-        assert!(started, "the main line's lane beside: into it, no TMAP lane guidance needed");
+        assert!(
+            started,
+            "the main line's lane beside: into it, no TMAP lane guidance needed"
+        );
     }
 
     #[test]

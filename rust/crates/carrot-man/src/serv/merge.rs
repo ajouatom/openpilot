@@ -39,7 +39,11 @@ impl Merge {
             self.left = a.left;
         }
         match self.end {
-            Some(end) if odometer <= end => Some(if self.left { "merge left" } else { "merge right" }),
+            Some(end) if odometer <= end => Some(if self.left {
+                "merge left"
+            } else {
+                "merge right"
+            }),
             _ => {
                 self.end = None;
                 None
@@ -61,14 +65,23 @@ mod tests {
     #[test]
     fn a_merge_is_asked_from_arming_to_past_the_acceleration_lane() {
         let mut m = Merge::default();
-        let far = MergeAhead { distance: 600., left: true };
+        let far = MergeAhead {
+            distance: 600.,
+            left: true,
+        };
         assert_eq!(m.update(Some(far), 0.), None, "too far yet");
         assert_eq!(m.update(None, 100.), None);
-        let near = MergeAhead { distance: 240., left: true };
+        let near = MergeAhead {
+            distance: 240.,
+            left: true,
+        };
         assert_eq!(m.update(Some(near), 360.), Some("merge left"));
         // between lookups and once on the main line (no ramp -> main point any more)
         assert_eq!(m.update(None, 600.), Some("merge left"));
-        assert_eq!(m.update(None, 360. + 240. + MERGE_AFTER_M), Some("merge left"));
+        assert_eq!(
+            m.update(None, 360. + 240. + MERGE_AFTER_M),
+            Some("merge left")
+        );
         assert_eq!(m.update(None, 360. + 240. + MERGE_AFTER_M + 1.), None);
         assert_eq!(m.update(None, 2000.), None);
     }
@@ -76,15 +89,36 @@ mod tests {
     #[test]
     fn a_ramp_from_the_left_merges_right() {
         let mut m = Merge::default();
-        assert_eq!(m.update(Some(MergeAhead { distance: 100., left: false }), 0.), Some("merge right"));
+        assert_eq!(
+            m.update(
+                Some(MergeAhead {
+                    distance: 100.,
+                    left: false
+                }),
+                0.
+            ),
+            Some("merge right")
+        );
     }
 
     #[test]
     fn only_a_kind_that_asks_nothing_gives_way() {
-        for kind in ["none", "straight", "fork left prepare", "turn right prepare", "straight prepare"] {
+        for kind in [
+            "none",
+            "straight",
+            "fork left prepare",
+            "turn right prepare",
+            "straight prepare",
+        ] {
             assert!(yields_to_merge(kind), "{kind}");
         }
-        for kind in ["fork right", "atc left", "turn left", "fork left canceled", "uturn"] {
+        for kind in [
+            "fork right",
+            "atc left",
+            "turn left",
+            "fork left canceled",
+            "uturn",
+        ] {
             assert!(!yields_to_merge(kind), "{kind}");
         }
     }
