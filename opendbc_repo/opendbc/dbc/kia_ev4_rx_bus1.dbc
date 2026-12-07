@@ -1,0 +1,43 @@
+VERSION ""
+
+NS_ :
+    CM_
+    VAL_
+
+BS_:
+
+BU_: XXX
+
+BO_ 256 EV4_RX_100: 24 XXX
+ SG_ YAW_RATE : 32|16@1- (0.01,0) [-327.68|327.67] "deg/s" XXX
+ SG_ GEAR : 132|3@1+ (1,0) [0|7] "" XXX
+
+BO_ 272 EV4_RX_110: 32 XXX
+ SG_ YAW_RATE : 128|16@1- (0.01,0) [-327.68|327.67] "deg/s" XXX
+ SG_ GEAR : 228|3@1+ (1,0) [0|7] "" XXX
+
+BO_ 864 EV4_RX_360: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 865 EV4_RX_361: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 917 EV4_RX_395: 32 XXX
+ SG_ YAW_RATE_LIMITED : 78|14@1- (0.01,0) [-40.96|40.96] "deg/s" XXX
+
+BO_ 977 EV4_RX_3D1: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 978 EV4_RX_3D2: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 979 EV4_RX_3D3: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 980 EV4_RX_3D4: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+CM_ "EV4 physical bus 1: receive-side observations from driving logs. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
+
+VAL_ 256 GEAR 0 "P" 5 "D" 6 "N" 7 "R";
+VAL_ 272 GEAR 0 "P" 5 "D" 6 "N" 7 "R";
