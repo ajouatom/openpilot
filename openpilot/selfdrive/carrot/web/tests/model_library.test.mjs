@@ -201,3 +201,24 @@ test('Orin trial selection and rollback use the dedicated host preference', asyn
   }
   assert.deepEqual(calls, ['n16-kr-v8', 'n16', 'default'].map(model => ({ action: 'orin', model })));
 });
+
+test('USB selection updates immediately while the host still serves the old model', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const library = { ...data, orin_model: 'n16', app_pick: { model: 'n16' } };
+  const host = { state: 'ready', severity: 'ok', sha256: '01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a' };
+  globalThis.postJson = async (_url, body) => ({ library: { ...library, orin_model: body.model } });
+  renderLibrary(library, true, host);
+  const select = editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  select.value = 'n16-kr-v8';
+  await select.events.change();
+  const lines = () => editor.children.map(e => e.textContent);
+  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8 · 재연결 대기'));
+  assert.ok(lines().includes('Jetlink host running: N16 Nav · NOO supported'));
+  assert.ok(!lines().includes('Sent to Jetlink host: N16 Nav'));
+  renderLibrary({ ...library, orin_model: 'n16-kr-v8' }, false, {
+    ...host, sha256: '82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e',
+  });
+  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
+});

@@ -16,10 +16,17 @@ const EN = {
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
-async function action(kind, model) {
+const ORIN_CHOICES = [
+  ["default", "기존 연결 방식"],
+  ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
+  ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
+];
+const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
+
+async function action(kind, model, host = null) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
-    renderLibrary(response.library, true);
+    renderLibrary(response.library, true, host);
     if (typeof showAppToast === "function") showAppToast(t(kind === "internal" ? "internal_saved" : "saved"));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
@@ -28,11 +35,20 @@ async function action(kind, model) {
     return false;
   }
 }
+export function hostModelName(library, host) {
+  const sha = String(host?.sha256 || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha)) return "";
+  return ORIN_CHOICES.find(([, , hash]) => hash === sha)?.[1]
+    || library?.models?.find(model => model.jetson_sha256 === sha)?.name
+    || (sha === CINQUE_V2 ? "Cinque v2" : sha.slice(0, 12));
+}
 function hostModel(library, host) {
-  if (!host?.sha256) return "";
-  if (host.sha256 === "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e") return `N16 KR v8 · ${t("noo")}`;
-  const known = library.models.find(m => m.jetson_sha256 === host.sha256);
-  return known ? `${known.name} · ${t(known.noo ? "noo" : "no_noo")}` : host.sha256.slice(0, 12);
+  const name = hostModelName(library, host);
+  if (!name) return "";
+  const sha = host.sha256.toLowerCase();
+  const known = library.models.find(model => model.jetson_sha256 === sha);
+  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
+  return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
 }
 function progressText(preparation) {
   if (!preparation?.stage) return "";
@@ -105,7 +121,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
-    host?.sha256, host?.preparation, t("title")]);
+    host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   editor.replaceChildren();
@@ -158,26 +174,36 @@ export function renderLibrary(library, force = false, host = null) {
     select.disabled = false;
   });
   editor.append(label);
-  if (library.orin_model) {
+  const orinChoice = ORIN_CHOICES.find(([id]) => id === library.orin_model);
+  if (orinChoice) {
     const orinLabel = text("label", "Jetson Orin USB · 주차 후 재연결");
     const orin = document.createElement("select");
-    for (const [id, name] of [["default", "기존 연결 방식"], ["n16", "N16 Nav"], ["n16-kr-v8", "N16 KR v8 (시험)"]]) {
-      const option = text("option", name);
+    for (const [id, name] of ORIN_CHOICES) {
+      const option = text("option", id === "n16-kr-v8" ? `${name} (시험)` : name);
       option.value = id;
       orin.append(option);
     }
-    orin.value = library.orin_model;
+    orin.value = orinChoice[0];
     orin.addEventListener("change", async () => {
       orin.disabled = true;
-      if (!await action("orin", orin.value)) renderLibrary(library, true, host);
+      editor.dataset.busy = "1";
+      const saved = await action("orin", orin.value, host);
+      delete editor.dataset.busy;
+      if (!saved) renderLibrary(library, true, host);
       orin.disabled = false;
     });
     orinLabel.append(orin);
     editor.append(orinLabel);
+    const [, name, sha] = orinChoice;
+    if (sha) {
+      const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === sha;
+      const pending = connected ? "" : " · 재연결 대기";
+      editor.append(text("p", `${t("app_pick")}: ${name}${pending}`));
+    }
   }
   if (hostText) editor.append(text("p", hostText));
   const picked = library.models.find(m => m.id === library.app_pick?.model);
-  if (picked) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
+  if (picked && !orinChoice?.[2]) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
   editor.append(text("p", t("shared")));
   if (library.reboot_required) editor.append(text("p", t("saved")));
 }

@@ -1,5 +1,5 @@
 "use strict";
-import { renderLibrary } from "./model_library.js";
+import { hostModelName, renderLibrary } from "./model_library.js";
 
 const POLL_INTERVAL_MS = 2000;
 let pollTimer = null;
@@ -205,16 +205,24 @@ function renderStatus(status) {
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   if (host) {
     const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
-    hostEl.textContent = `${host.label} · ${usbBlocked ? t("host_usb_error") : t(`host_${severity}`)} · ${t("host_ip")}: ${(host.addresses || []).join(", ") || t("host_no_ip")}`
-      + (Number.isFinite(host.temp_c) ? ` · ${host.temp_c.toFixed(1)} °C` : "")
-        + (host.reason ? ` · ${hostReason(host.reason)}` : "");
+    const connection = usbBlocked ? t("host_usb_error") : t(`host_${severity}`);
+    const name = host.state === "ready" && severity !== "error" && !usbBlocked
+      ? hostModelName(status.library, host) : "";
+    const title = name ? `${host.label} ${name}` : host.label;
+    hostEl.textContent = [
+      !status.available ? "" : title,
+      !status.available ? "" : connection,
+      `${t("host_ip")}: ${(host.addresses || []).join(", ") || t("host_no_ip")}`,
+      Number.isFinite(host.temp_c) ? `${host.temp_c.toFixed(1)} °C` : "",
+      host.reason ? hostReason(host.reason) : "",
+    ].filter(Boolean).join(" · ");
+    if (!status.available) document.getElementById("egpuModelTitle").textContent = title;
     hostEl.style.color = severity === "error" ? "#ff7474" : severity === "warning" ? "#ffd166" : "";
   }
   if (!status.available) {
     card.hidden = false;
     card.dataset.state = host.severity === "error" ? "error" : "compiled";
     card.classList.remove("is-running");
-    document.getElementById("egpuModelTitle").textContent = `${host.label} · ${status.library?.models?.find(m => m.id === status.library.effective)?.name || "Jetson"}`;
     stateEl.textContent = usbBlocked ? t("host_usb_error") : t(`host_${host.severity || "unknown"}`);
     detailEl.textContent = "";
     progressEl.hidden = true;
@@ -264,7 +272,7 @@ async function refresh() {
     render(await getJson("/api/egpu/model"));
   } catch (_error) {
     if (lastStatus?.jetlink) render({ ...lastStatus, jetlink: {
-      ...lastStatus.jetlink, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false,
+      ...lastStatus.jetlink, state: "disconnected", sha256: null, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false,
     } });
   } finally {
     window.clearTimeout(pollTimer);
