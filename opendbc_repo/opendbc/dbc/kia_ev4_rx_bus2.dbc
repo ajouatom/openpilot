@@ -1,0 +1,45 @@
+VERSION ""
+
+NS_ :
+    CM_
+    VAL_
+
+BS_:
+
+BU_: XXX
+
+BO_ 160 EV4_RX_0A0: 24 XXX
+ SG_ WHEEL_TICK_COUNT_1 : 24|8@1+ (1,0) [0|254] "count" XXX
+ SG_ WHEEL_TICK_COUNT_2 : 32|8@1+ (1,0) [0|254] "count" XXX
+ SG_ WHEEL_TICK_COUNT_3 : 40|8@1+ (1,0) [0|254] "count" XXX
+ SG_ WHEEL_TICK_COUNT_4 : 48|8@1+ (1,0) [0|254] "count" XXX
+
+BO_ 165 EV4_RX_0A5: 24 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 176 EV4_RX_0B0: 32 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 245 EV4_RX_0F5: 32 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 266 EV4_RX_10A: 32 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 288 EV4_RX_120: 32 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 325 EV4_RX_145: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 347 EV4_RX_15B: 8 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 410 EV4_RX_19A: 32 XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 432 EV4_RX_1B0: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+CM_ "EV4 physical bus 2: receive-side observations from driving logs. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
+CM_ BO_ 160 "Counts correspond to WHEEL_SPEED_1 through WHEEL_SPEED_4 in order. Each increases in either travel direction and wraps from 254 to 0.";

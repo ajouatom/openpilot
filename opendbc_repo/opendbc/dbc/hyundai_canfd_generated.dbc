@@ -275,6 +275,7 @@ BO_ 266 EV4_REAR_DRIVE_MOTOR_ESTIMATE: 32 XXX
  SG_ MOTOR_TORQUE_ESTIMATE : 192|14@1- (0.1,0) [-819.2|819.1] "Nm" XXX
 
 BO_ 725 EV4_DISPLAY_POWER_ESTIMATE: 32 XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
  SG_ CHECKSUM : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ DISPLAY_POWER_ESTIMATE : 168|10@1- (1,0) [-512|511] "kW" XXX
 
@@ -686,6 +687,8 @@ BO_ 490 ADRV_0x1ea: 32 ADRV
  SG_ NEW_SIGNAL_7 : 248|1@0+ (1,0) [0|1] "" XXX
 
 BO_ 506 CLUSTER_SPEED_LIMIT: 32 CAM
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
  SG_ SPEED_LIMIT_1 : 39|7@0+ (1,0) [0|255] "" XXX
  SG_ SPEED_LIMIT_2 : 47|7@0+ (1,0) [0|255] "" XXX
  SG_ SECONDARY_LIMIT_1 : 79|8@0+ (1,0) [0|127] "" XXX
@@ -1155,6 +1158,528 @@ CM_ SG_ 961 COUNTER_ALT "only increments on change";
 CM_ SG_ 1041 COUNTER_ALT "only increments on change";
 CM_ SG_ 1043 COUNTER_ALT "only increments on change";
 CM_ SG_ 1043 USE_ALT_LAMP "likely 1 on cars that use alt lamp signals";
+CM_ "EV4_RX messages contain verified receive-side protocol fields. Application payloads and transmitting ECUs are unidentified.";
+
+BO_ 85 EV4_RX_055: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 90 EV4_RX_05A: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 111 EV4_RX_06F: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 132 EV4_RX_084: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 138 EV4_RX_08A: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 140 EV4_RX_08C: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 146 EV4_RX_092: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 157 EV4_RX_09D: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 165 EV4_RX_0A5: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 187 EV4_RX_0BB: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 190 EV4_RX_0BE: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 204 EV4_RX_0CC: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 245 EV4_RX_0F5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 282 FR_CMR_01_10ms: 16 CAMERA
+ SG_ FR_CMR_Crc1Val : 0|16@1+ (1,0) [0|0] "" XXX
+ SG_ FR_CMR_AlvCnt1Val : 16|8@1+ (1,0) [0|0] "" XXX
+ SG_ HBA_SysOptSta : 24|2@1+ (1,0) [0|3] "" XXX
+ SG_ HBA_SysSta : 26|3@1+ (1,0) [0|7] "" XXX
+ SG_ HBA_IndLmpReq : 29|2@1+ (1,0) [0|3] "" XXX
+ SG_ iHBAref_VehLftSta : 31|2@1+ (1,0) [0|3] "" XXX
+ SG_ iHBAref_VehCtrSta : 33|2@1+ (1,0) [0|3] "" XXX
+ SG_ iHBAref_VehRtSta : 35|2@1+ (1,0) [0|3] "" XXX
+ SG_ iHBAref_ILLAmbtSta : 37|2@1+ (1,0) [0|3] "" XXX
+ SG_ FCA_Equip_MFC : 39|3@1+ (1,0) [0|0] "" XXX
+ SG_ HBA_OptUsmSta : 42|2@1+ (1,0) [0|3] "" XXX
+ SG_ FCAref_FusSta : 45|3@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_LVDA_PUDis : 48|2@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_LVDA_OptUsmSta : 50|2@1+ (1,0) [0|3] "" XXX
+ SG_ DAW_OptUsmSta : 52|3@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_SysSta : 55|4@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_WrnMsgSta : 59|3@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_TimeRstReq : 62|2@1+ (1,0) [0|0] "" XXX
+ SG_ DAW_SnstvtyModRetVal : 64|3@1+ (1,0) [0|0] "" XXX
+ SG_ FR_CMR_SCCEquipSta : 85|2@1+ (1,0) [0|3] "" XXX
+ SG_ FR_CMR_ReqADASMapMsgVal : 96|16@1+ (1,0) [0|65535] "" XXX
+ SG_ FR_CMR_SwVer1Val : 112|4@1+ (1,0) [0|15] "" XXX
+ SG_ FR_CMR_SwVer2Val : 120|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 287 EV4_RX_11F: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 302 EV4_RX_12E: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 321 EV4_RX_141: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 336 EV4_RX_150: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 347 EV4_RX_15B: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 349 EV4_RX_15D: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 368 EV4_RX_170: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 369 EV4_RX_171: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 370 EV4_RX_172: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 400 EV4_RX_190: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 410 EV4_RX_19A: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 475 EV4_RX_1DB: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 476 EV4_RX_1DC: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 477 EV4_RX_1DD: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 478 EV4_RX_1DE: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 496 EV4_RX_1F0: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 501 EV4_RX_1F5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 517 EV4_RX_205: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 519 EV4_RX_207: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 520 EV4_RX_208: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 522 EV4_RX_20A: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 544 EV4_RX_220: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 549 EV4_RX_225: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 592 EV4_RX_250: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 597 EV4_RX_255: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 599 EV4_RX_257: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 602 EV4_RX_25A: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 605 EV4_RX_25D: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 642 EV4_RX_282: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 647 EV4_RX_287: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 648 EV4_RX_288: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 654 EV4_RX_28E: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 666 EV4_RX_29A: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 670 EV4_RX_29E: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 682 EV4_RX_2AA: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 686 EV4_RX_2AE: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 692 EV4_RX_2B4: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 693 EV4_RX_2B5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 698 FR_CMR_04_40ms: 32 CAMERA
+ SG_ FR_CMR_Crc4Val : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ FR_CMR_AlvCnt4Val : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ IFSref_FR_CMR_Sta : 24|2@1+ (1,0) [0|3] "" XXX
+ SG_ IFSref_VehNumVal : 26|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_ILLAmbtSta : 30|2@1+ (1,0) [0|3] "" XXX
+ SG_ IFSref_VehLftAngl1Val : 32|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl1Val : 41|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl2Val : 50|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehDst1Val : 59|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehRtAngl2Val : 64|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl3Val : 73|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl3Val : 82|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl4Val : 91|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl4Val : 100|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl5Val : 109|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl5Val : 118|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl6Val : 128|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl6Val : 137|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl7Val : 146|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl7Val : 155|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl8Val : 164|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl8Val : 173|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl9Val : 182|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl9Val : 192|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehLftAngl10Val : 201|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehRtAngl10Val : 210|9@1+ (0.1,-25) [-25|26.1] "Deg" XXX
+ SG_ IFSref_VehDst2Val : 219|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst3Val : 223|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst4Val : 227|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst5Val : 231|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst6Val : 235|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst7Val : 239|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst8Val : 243|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst9Val : 247|4@1+ (1,0) [0|15] "" XXX
+ SG_ IFSref_VehDst10Val : 251|4@1+ (1,0) [0|15] "" XXX
+
+BO_ 704 EV4_RX_2C0: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 716 EV4_RX_2CC: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 723 EV4_RX_2D3: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 732 EV4_RX_2DC: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 741 EV4_RX_2E5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 744 EV4_RX_2E8: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 745 EV4_RX_2E9: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 761 EV4_RX_2F9: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 762 EV4_RX_2FA: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 763 EV4_RX_2FB: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 764 EV4_RX_2FC: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 765 EV4_RX_2FD: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 767 EV4_RX_2FF: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 769 EV4_RX_301: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 778 EV4_RX_30A: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 781 EV4_RX_30D: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 785 EV4_RX_311: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 789 EV4_RX_315: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 800 EV4_RX_320: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 802 EV4_RX_322: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 805 EV4_RX_325: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 811 EV4_RX_32B: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 813 EV4_RX_32D: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 816 EV4_RX_330: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 829 EV4_RX_33D: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 830 EV4_RX_33E: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 849 EV4_RX_351: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 850 EV4_RX_352: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 855 EV4_RX_357: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 856 EV4_RX_358: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 858 EV4_RX_35A: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 859 EV4_RX_35B: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 864 EV4_RX_360: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 870 EV4_RX_366: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 871 EV4_RX_367: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 901 EV4_RX_385: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 905 EV4_RX_389: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 906 EV4_RX_38A: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 913 EV4_RX_391: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 914 EV4_RX_392: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 917 EV4_RX_395: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 930 EV4_RX_3A2: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 932 EV4_RX_3A4: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 970 EV4_RX_3CA: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 974 EV4_RX_3CE: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 976 EV4_RX_3D0: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 977 EV4_RX_3D1: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 978 EV4_RX_3D2: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 979 EV4_RX_3D3: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 980 EV4_RX_3D4: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 981 EV4_RX_3D5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 982 EV4_RX_3D6: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 983 EV4_RX_3D7: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 984 EV4_RX_3D8: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 985 EV4_RX_3D9: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 987 EV4_RX_3DB: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 990 EV4_RX_3DE: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 992 EV4_RX_3E0: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 993 EV4_RX_3E1: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 994 EV4_RX_3E2: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 996 EV4_RX_3E4: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 997 EV4_RX_3E5: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1013 EV4_RX_3F5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1056 EV4_RX_420: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1059 EV4_RX_423: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1071 EV4_RX_42F: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1125 EV4_RX_465: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1138 EV4_RX_472: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1162 EV4_RX_48A: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1180 EV4_RX_49C: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1216 EV4_RX_4C0: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1274 EV4_RX_4FA: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1341 EV4_RX_53D: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1342 EV4_RX_53E: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+VAL_ 282 HBA_SysOptSta 0 "None HBA Option (Default)" 1 "HBA Option" 2 "Reserved" 3 "Error indicator";
+VAL_ 282 HBA_SysSta 0 "HBA Disable" 1 "HBA Enable & High Beam Off" 2 "HBA Enable & High Beam On" 3 "Reserved" 4 "Reserved" 5 "Reserved" 6 "Reserved" 7 "System Fail";
+VAL_ 282 HBA_IndLmpReq 0 "HBA Indicator Lamp Off" 1 "HBA Indicator Lamp On" 2 "Reserved" 3 "Error indicator";
+VAL_ 282 FCA_Equip_MFC 0 "No Coding" 1 "Sensor Fusion FCA" 2 "Camera only FCA" 3 "No FCA Option" 4 "ADAS_DRV Option" 5 "Reserved" 6 "Not used" 7 "Error indicator";
+VAL_ 282 HBA_OptUsmSta 0 "None HBA Option (Default)" 1 "HBA Function Off" 2 "HBA Function On" 3 "Invalid (Fail)";
+VAL_ 282 DAW_LVDA_PUDis 0 "Default" 1 "Display “Leading vehicle departure alert”" 2 "Reserved" 3 "Error indicator";
+VAL_ 282 DAW_LVDA_OptUsmSta 0 "No Option (default)" 1 "Off" 2 "On" 3 "Error Indicator";
+VAL_ 282 DAW_OptUsmSta 0 "None DAW Option (Default)" 1 "System Off" 2 "System On" 3 "Reserved" 4 "Reserved" 5 "Reserved" 6 "Reserved" 7 "Invalid (Gray)";
+VAL_ 282 DAW_SysSta 0 "System Off" 1 "Attention Level  1" 2 "Attention Level  2" 3 "Attention Level  3" 4 "Attention Level  4" 5 "Attention Level  5" 6 "Reserved" 7 "Reserved" 8 "Reserved" 9 "Reserved" 10 "Reserved" 11 "Reserved" 12 "Reserved" 13 "Reserved" 14 "System Standby" 15 "System Fail";
+VAL_ 282 DAW_WrnMsgSta 0 "No Warning" 1 "Rest Recommend Warning" 2 "Hands-Off TMS call request" 3 "Reserved" 4 "Reserved" 5 "Reserved" 6 "Reserved" 7 "Error indicator";
+VAL_ 282 DAW_TimeRstReq 0 "No signal" 1 "Time reset" 2 "Reserved" 3 "Error indicator";
+VAL_ 282 DAW_SnstvtyModRetVal 0 "Default" 1 "Late" 2 "Normal" 3 "Reserved" 4 "Reserved" 5 "Reserved" 6 "Reserved" 7 "Invalid";
+VAL_ 282 FR_CMR_SCCEquipSta 0 "Not Applied" 1 "Applied" 2 "Not used" 3 "Error Indicator";
+VAL_ 698 IFSref_FR_CMR_Sta 0 "None Option (Default)" 1 "Normal" 2 "Blockage Status" 3 "Error Indicator";
+VAL_ 698 IFSref_VehNumVal 0 "No vehicle" 1 "Number of vehicles" 2 "Number of vehicles" 3 "Number of vehicles" 4 "Number of vehicles" 5 "Number of vehicles" 6 "Number of vehicles" 7 "Number of vehicles" 8 "Number of vehicles" 9 "Number of vehicles" 10 "Number of vehicles" 11 "Over than 10 vehicles" 12 "Reserved" 13 "Reserved" 14 "Default" 15 "Error indicator";
+VAL_ 698 IFSref_ILLAmbtSta 0 "Bright" 1 "Dark" 2 "Not used" 3 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl1Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl1Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl2Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehDst1Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl2Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl3Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl3Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl4Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl4Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl5Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl5Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl6Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl6Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl7Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl7Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl8Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl8Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl9Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl9Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehLftAngl10Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehRtAngl10Val 501 "Not used" 502 "Not used" 503 "Not used" 504 "Not used" 505 "Not used" 506 "Not used" 507 "Not used" 508 "Not used" 509 "Not used" 510 "Default" 511 "Error indicator";
+VAL_ 698 IFSref_VehDst2Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst3Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst4Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst5Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst6Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst7Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst8Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst9Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+VAL_ 698 IFSref_VehDst10Val 0 "No Value" 1 "1~10m" 2 "11~20m" 3 "21~30m" 4 "31~40m" 5 "41~50m" 6 "51~60m" 7 "61~70m" 8 "71~80m" 9 "81~90m" 10 "91~100m" 11 "101~200m" 12 "201~300m" 13 "301~400m" 14 "401m~" 15 "Error indicator";
+
 VAL_ 53 GEAR 0 "P" 5 "D" 6 "N" 7 "R";
 VAL_ 64 GEAR 0 "P" 5 "D" 6 "N" 7 "R" 4 "T";
 VAL_ 69 GEAR 0 "P" 5 "D" 6 "N" 7 "R";
