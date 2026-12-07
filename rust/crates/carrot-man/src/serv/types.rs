@@ -110,6 +110,9 @@ pub struct NavigationState {
     pub x_turn_distance: f64,
     /// Node-link lanes (here, 30 m before the turn; 0 = unknown), AtcLaneCount.
     pub atc_lanes: Option<(u8, u8)>,
+    /// The node-link's next ramp -> main-line point, set on the ticks that look it up (AtcMerge).
+    #[serde(skip)]
+    pub merge_ahead: Option<super::merge::MergeAhead>,
     /// TMAP lane guidance while fresh (see LaneGuide).
     pub lane_guide: Option<LaneGuide>,
     /// Lane changes the current turn needs by TMAP, when known (logged).
@@ -160,6 +163,7 @@ impl Default for NavigationState {
             next_turn_info: -1,
             x_turn_distance: 0.,
             atc_lanes: None,
+            merge_ahead: None,
             lane_guide: None,
             atc_lane_changes: None,
             x_next_turn_distance: 0.,

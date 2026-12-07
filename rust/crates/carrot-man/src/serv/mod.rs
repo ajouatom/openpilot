@@ -2,6 +2,7 @@ mod detection;
 pub mod fork_cancel;
 mod gas;
 mod gps;
+pub mod merge;
 mod projection;
 pub mod settings;
 mod speed;
@@ -48,6 +49,9 @@ pub struct CarrotServ {
     pub turn_floor_until: f64,
     /// Largest wheel angle of the corner being driven (0 on the straight).
     pub corner_peak: f64,
+    /// On-ramp merge state (merge.rs).
+    #[serde(skip)]
+    pub merge: merge::Merge,
 }
 
 /// How long the turn floor outlives ATC's last "turn left/right": the
@@ -59,6 +63,7 @@ impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
             corner_peak: 0.,
+            merge: merge::Merge::default(),
             nav: NavigationState::default(),
             speed: SpeedState::default(),
             gps: GpsState {

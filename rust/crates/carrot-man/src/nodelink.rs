@@ -28,6 +28,16 @@ pub struct Link {
     pub speed: u8,
 }
 
+/// A link found near a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Near {
+    pub link: Link,
+    /// Metres from the point to the link.
+    pub distance: f64,
+    /// The point lies to the right of the link's direction.
+    pub right_of_link: bool,
+}
+
 struct Chunk {
     link: Link,
     /// (north, east) metres from the cell's south-west corner.
@@ -139,6 +149,28 @@ impl<R: Read + Seek> NodeLinks<R> {
         max_distance: f64,
         max_angle: f64,
     ) -> Option<Link> {
+        self.nearest(
+            latitude,
+            longitude,
+            bearing,
+            max_distance,
+            max_angle,
+            |_| true,
+        )
+        .map(|near| near.link)
+    }
+
+    /// Like `matched`, among the links `accept` takes, with the distance and
+    /// the side of the link the point is on.
+    pub fn nearest(
+        &mut self,
+        latitude: f64,
+        longitude: f64,
+        bearing: f64,
+        max_distance: f64,
+        max_angle: f64,
+        accept: impl Fn(&Link) -> bool,
+    ) -> Option<Near> {
         if ![latitude, longitude, bearing].iter().all(|v| v.is_finite()) {
             return None;
         }
@@ -146,7 +178,7 @@ impl<R: Read + Seek> NodeLinks<R> {
             (latitude / TILE).floor() as i32,
             (longitude / TILE).floor() as i32,
         );
-        let mut best: Option<(f64, Link)> = None;
+        let mut best: Option<Near> = None;
         for dlat in -1..=1 {
             for dlon in -1..=1 {
                 let key = (base.0 + dlat, base.1 + dlon);
@@ -158,7 +190,7 @@ impl<R: Read + Seek> NodeLinks<R> {
                     (latitude - f64::from(key.0) * TILE) * METERS,
                     (longitude - f64::from(key.1) * TILE) * METERS * tile.scale,
                 ];
-                for chunk in &tile.chunks {
+                for chunk in tile.chunks.iter().filter(|c| accept(&c.link)) {
                     for segment in chunk.points.windows(2) {
                         let (a, b) = (segment[0], segment[1]);
                         let ab = [b[0] - a[0], b[1] - a[1]];
@@ -173,15 +205,21 @@ impl<R: Read + Seek> NodeLinks<R> {
                         let angle = ((heading - bearing + 540.).rem_euclid(360.) - 180.).abs();
                         if distance <= max_distance
                             && angle <= max_angle
-                            && best.is_none_or(|(d, _)| distance < d)
+                            && best.is_none_or(|near| distance < near.distance)
                         {
-                            best = Some((distance, chunk.link));
+                            // (north, east): the right of a heading (dn, de) is (-de, dn).
+                            let right = (p[1] - a[1]) * ab[0] - (p[0] - a[0]) * ab[1];
+                            best = Some(Near {
+                                link: chunk.link,
+                                distance,
+                                right_of_link: right > 0.,
+                            });
                         }
                     }
                 }
             }
         }
-        best.map(|(_, link)| link)
+        best
     }
 }
 
@@ -308,6 +346,34 @@ mod tests {
         assert_eq!(links.matched(lat, lon, 90., 20., 45.).unwrap().lanes, 4);
         let (lat, lon) = at(300., 360.);
         assert_eq!(links.matched(lat, lon, 0., 20., 45.), None, "too far");
+    }
+
+    #[test]
+    fn nearest_tells_the_side_of_the_link_and_filters_links() {
+        let mut links = NodeLinks::new(Cursor::new(file())).unwrap();
+        let (lat, lon) = at(300., 306.);
+        let near = links.nearest(lat, lon, 0., 20., 45., |_| true).unwrap();
+        assert!(near.right_of_link, "east of a northbound link is its right");
+        assert!((near.distance - 6.).abs() < 0.5);
+        let (lat, lon) = at(300., 294.);
+        assert!(
+            !links
+                .nearest(lat, lon, 0., 20., 45., |_| true)
+                .unwrap()
+                .right_of_link
+        );
+        // Eastbound: south of it is the right.
+        let (lat, lon) = at(490., 400.);
+        assert!(
+            links
+                .nearest(lat, lon, 90., 20., 45., |_| true)
+                .unwrap()
+                .right_of_link
+        );
+        assert_eq!(
+            links.nearest(lat, lon, 90., 20., 45., |l| l.lanes == 2),
+            None
+        );
     }
 
     #[test]

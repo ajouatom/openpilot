@@ -180,6 +180,7 @@
                 "AtcLaneChangeNoBsd",
                 "AtcLaneCount",
                 "AtcTurnPointShift",
+                "AtcMerge",
                 "MapCarHeading",
                 "NavModelCommand"
               ]
@@ -3186,6 +3187,22 @@
       "cgroup": "转向",
       "ctitle": "ATC 转弯点修正(1)",
       "cdescr": "以车辆实际转弯位置而非 TMAP 转弯点来安排 ATC 转弯阶段、转弯速度和转弯结束\n0: 关闭\n1(默认): 左转提前 10m, 右转推后 7m",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "AtcMerge",
+      "title": "ATC 진입로 본선 합류(1)",
+      "descr": "고속도로 진입로(램프)를 지나 본선이 만나는 곳에서, 본선 차로가 옆에 생기면 그쪽으로 한 번 차로 변경합니다. 합류 지점은 표준노드링크(램프 → 본선 링크)로 찾고, 차로 변경은 ATC 차로 변경과 같은 조건(차선 모양·옆 차량·BSD)으로만 시작합니다. BSD를 못 본 차는 핸들을 밀어야 시작하고, 「ATC 차선변경 BSD 없이 허용」(AtcLaneChangeNoBsd)을 1로 두면 운전자가 사각지대를 확인하는 조건으로 혼자 시작합니다. 경로 안내 중에만 동작하며, 가까운 회전·분기 안내가 있으면 그쪽이 먼저입니다\n0: 끄기\n1(기본): 켜기",
+      "egroup": "LAT",
+      "etitle": "ATC on-ramp merge(1)",
+      "edescr": "Past a highway on-ramp, where it meets the main line, changes one lane into the main line once that lane is beside the car. The merge point comes from the standard node-link (ramp link to main-line link); the change starts only on the ATC lane change checks (lane shape, side car, BSD). A car without BSD seen waits for the driver's nudge, or with AtcLaneChangeNoBsd = 1 starts by itself with the driver as the blind-spot check. Only with route guidance; a near turn or fork comes first\n0: off\n1 (default): on",
+      "cgroup": "转向",
+      "ctitle": "ATC 匝道汇入主线(1)",
+      "cdescr": "驶过高速入口匝道后, 在与主线汇合处主线车道出现在旁边时变道一次进入主线. 汇合点由标准路网(匝道→主线)判断, 变道条件与 ATC 变道相同\n0: 关闭\n1(默认): 开启",
       "min": 0,
       "max": 1,
       "default": 1,

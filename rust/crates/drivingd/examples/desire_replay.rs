@@ -10,6 +10,9 @@
 //! usage: cargo run --release -p openpilot-driving-modeld --example desire_replay -- CONFIG_JSON RLOG... > out.jsonl
 //! CONFIG_JSON is the desire `Config` (need_torque, bsd, atc_without_bsd,
 //! line_check, delay_tenths, latched_turn, lever_wait).
+//! REPLAY_MERGE=START:END:L|R[,...] (log mono seconds) asks "merge left/right"
+//! in those windows where the recorded kind asks nothing (carrot-man merge.rs),
+//! to check an on-ramp merge against a recorded one.
 //! REPLAY_FORK_CANCEL=1 drops the recorded " canceled" from atcType and
 //! applies carrot-man's current fork cancel (`serv/fork_cancel.rs`) instead.
 //! REPLAY_DUMP=PATH also writes each frame's desire input as one JSON line
@@ -83,6 +86,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut own_until = [0u64; 2];
     let refork = env::var("REPLAY_FORK_CANCEL").is_ok_and(|v| v == "1");
+    let merges: Vec<(f64, f64, bool)> = env::var("REPLAY_MERGE")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|w| {
+            let mut it = w.split(':');
+            let start = it.next()?.parse::<f64>().ok()?;
+            let end = it.next()?.parse::<f64>().ok()?;
+            Some((start, end, it.next()? == "L"))
+        })
+        .collect();
     let mut dump = match env::var("REPLAY_DUMP") {
         Ok(path) => Some(std::io::BufWriter::new(fs::File::create(path)?)),
         Err(_) => None,
@@ -195,6 +208,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             kind
                         };
+                    }
+                    let t = now as f64 * 1e-9;
+                    if let Some(&(_, _, left)) = merges.iter().find(|(a, b, _)| *a <= t && t <= *b)
+                    {
+                        let kind = input.navigation.atc_type.as_str();
+                        if matches!(kind, "none" | "straight" | "") || kind.ends_with(" prepare") {
+                            input.navigation.atc_type =
+                                if left { "merge left" } else { "merge right" }.into();
+                        }
                     }
                     let cfg = config.clone();
                     if helper
