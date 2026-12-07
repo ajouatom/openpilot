@@ -219,6 +219,16 @@ impl CarrotServ {
         if !matches!(self.settings.auto_turn_control, 1 | 2) {
             atc.kind = "none".into();
         }
+        let merge = self
+            .merge
+            .update(self.nav.merge_ahead.take(), self.speed.total_distance);
+        if let Some(kind) = merge.filter(|_| {
+            self.settings.atc_merge
+                && matches!(self.settings.auto_turn_control, 1 | 2)
+                && super::merge::yields_to_merge(&atc.kind)
+        }) {
+            atc.kind = kind.into();
+        }
         let rear_holding = rear_speed < 250. && rear_speed <= sdi_speed;
         sdi_speed = sdi_speed.min(rear_speed);
         if rear_holding {

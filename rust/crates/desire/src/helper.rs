@@ -50,6 +50,8 @@ pub struct DesireHelper {
     pub lane_change_available_right: bool,
     /// 이번 회전(ATC turn 단계)에서 포켓차로로 이미 한 번 옮겼는지
     pub pocket_done: bool,
+    /// The on-ramp merge's one lane change is done (or the driver made it).
+    pub merge_done: bool,
     /// Seconds an ATC request has waited in Off since its lane change ended
     /// unfinished; ATC_RETRY_S re-arms it (see the Off state).
     pub atc_retry_timer: f64,
@@ -192,6 +194,7 @@ impl Default for DesireHelper {
             lane_change_available_left: false,
             lane_change_available_right: false,
             pocket_done: false,
+            merge_done: false,
             atc_retry_timer: 0.0,
             atc_cancels: 0,
             fork_against: 0.0,
@@ -765,6 +768,23 @@ impl DesireHelper {
                 self.atc_active = 1;
                 self.blinker_ignore = false;
             }
+        } else if matches!(kind, "merge left" | "merge right") {
+            // On-ramp merge (carrot-man, node-link ramp -> main line): one lane
+            // change into the main line once its lane is beside the car. Silent
+            // while the ramp has no lane on that side (the barrier or solid line
+            // before the acceleration lane), and nothing after the change.
+            if self.merge_done
+                || no_lane_yet(if kind == "merge left" {
+                    &self.left
+                } else {
+                    &self.right
+                })
+            {
+                self.atc_active = 0;
+            } else if self.atc_active != 2 {
+                blinker = if kind == "merge left" { 1 } else { 2 };
+                self.atc_active = 1;
+            }
         } else if matches!(kind, "fork left" | "fork right" | "atc left" | "atc right") {
             // TMAP says this lane already keeps to the route (both lanes of an
             // overpass go straight, a right turn allowed from lanes 3-4): stay.
@@ -824,6 +844,7 @@ impl DesireHelper {
         if self.atc_type != kind && !(tesla && app != 0) {
             enabled = false;
             self.pocket_done = false;
+            self.merge_done = false;
             self.atc_cancels = 0;
         }
         self.atc_type.clone_from(&navigation.atc_type);
@@ -1082,7 +1103,7 @@ impl DesireHelper {
             && self.tesla.app_direction == 0
             && matches!(
                 self.atc_type.as_str(),
-                "fork left" | "fork right" | "atc left" | "atc right"
+                "fork left" | "fork right" | "atc left" | "atc right" | "merge left" | "merge right"
             );
         // 목적지 자동 주행: carrot 은 좌측 ATC 차선 변경과 연속 차선 변경에 핸들 밀기를
         // 요구했다. ATC 차선 변경은 좌우·연속 모두 운전자 깜박이와 같은 안전 조건
@@ -1120,7 +1141,9 @@ impl DesireHelper {
         // lane beside the double yellow line, TMAP said lane 1 of 2). Without
         // that, the driver's nudge starts it, as carrot did (c97e48f1); a pocket
         // opening there (pocket_request, auto_trigger) still starts by itself.
+        // A ramp has no oncoming lane: its merge goes left by itself.
         let left_guided = blinker != 1
+            || self.atc_type.starts_with("merge")
             || (input.navigation.lane_guides_turn() && input.navigation.current_lane > 1);
         let atc_auto = atc_only
             && left_guided
@@ -1452,6 +1475,9 @@ impl DesireHelper {
                         {
                             self.lane_change_state = State::Finishing;
                             self.finishing_timer = 0.0;
+                            if self.atc_type.starts_with("merge") {
+                                self.merge_done = true;
+                            }
                         }
                     }
                     State::Finishing => {
@@ -1766,7 +1792,10 @@ fn classify(
     score += i32::from(turn_desire);
     if matches!(atc, "turn left" | "turn right") {
         score += 2;
-    } else if matches!(atc, "fork left" | "fork right" | "atc left" | "atc right") {
+    } else if matches!(
+        atc,
+        "fork left" | "fork right" | "atc left" | "atc right" | "merge left" | "merge right"
+    ) {
         score -= 2;
     }
     if score >= 2 {
@@ -2367,6 +2396,60 @@ mod pocket_tests {
             started |= helper.lane_change_state == State::Starting;
         }
         assert!(!started, "20 m from the turn point");
+    }
+
+    /// On-ramp merge: carrot-man asks "merge left" from the ramp. The ramp
+    /// has no lane on the left (barrier, solid line), then the acceleration
+    /// lane runs beside the main line.
+    fn merging(kph: f64, kind: &str, open: bool, left_bsd: bool) -> Input {
+        let mut input = if open { middle_lane(kph, kind) } else { input(kph, kind, false) };
+        input.car.left_blindspot = left_bsd;
+        input
+    }
+
+    #[test]
+    fn an_on_ramp_merge_waits_silently_then_changes_left_by_itself() {
+        let mut helper = DesireHelper::new(false, None);
+        run(&mut helper, &merging(70., "", false, false), 10);
+        for frame in 0..60 {
+            step(&mut helper, &merging(70., "merge left", false, frame == 30));
+            assert_eq!(helper.lane_change_state, State::Off, "frame {frame}: no lane yet");
+            assert_eq!(helper.atc_active, 0, "frame {frame}: silent on the ramp");
+        }
+        let mut started = false;
+        for _ in 0..80 {
+            step(&mut helper, &merging(80., "merge left", true, false));
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(started, "the main line's lane beside: into it, no TMAP lane guidance needed");
+    }
+
+    #[test]
+    fn an_atc_left_without_lane_guidance_still_waits_for_the_driver() {
+        let mut helper = DesireHelper::new(false, None);
+        run(&mut helper, &merging(80., "", true, false), 10);
+        run(&mut helper, &merging(80., "atc left", true, true), 2);
+        let mut started = false;
+        for _ in 0..80 {
+            step(&mut helper, &merging(80., "atc left", true, false));
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(!started, "an oncoming lane may lie beyond the left line");
+    }
+
+    #[test]
+    fn an_on_ramp_merge_changes_one_lane_only() {
+        let mut helper = DesireHelper::new(false, None);
+        run(&mut helper, &merging(80., "", true, false), 10);
+        run(&mut helper, &merging(80., "merge left", true, true), 2);
+        helper.merge_done = true; // the change into the main line finished
+        for frame in 0..80 {
+            step(&mut helper, &merging(90., "merge left", true, false));
+            assert_eq!(helper.lane_change_state, State::Off, "frame {frame}");
+        }
+        // a new merge (the kind changes) asks again
+        run(&mut helper, &merging(90., "", true, false), 2);
+        assert!(!helper.merge_done);
     }
 
     #[test]
