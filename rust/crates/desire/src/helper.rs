@@ -918,9 +918,9 @@ impl DesireHelper {
         // carrot ended the turn desire once the wheel passed 80 deg and the model's
         // turn rate eased. A 90 deg junction at 20-30 km/h passes 80 deg early, so it
         // cut the desire mid-turn and the model straightened (2026-11-27 drives): it
-        // now waits for the turn hold's TURN_HOLD_DONE_DEG.
+        // now waits for the turn hold's end (turn_done).
         if self.maneuver_type == Maneuver::Turn
-            && self.turn_hold_heading >= TURN_HOLD_DONE_DEG
+            && self.turn_done(input)
             && car.steering_angle_deg.abs() > 80.0
             && input.model.orientation_rate_z[15].abs() < input.model.orientation_rate_z[5].abs()
         {
@@ -1657,16 +1657,42 @@ impl DesireHelper {
 }
 
 /// Turn hold: once a turn desire has the car turning (TURN_HOLD_START_DEG by the
-/// model's own yaw rate), the desire stays until the car has turned
-/// TURN_HOLD_DONE_DEG, for at most TURN_HOLD_MAX_S after it would have ended:
+/// model's own yaw rate), the desire stays until the turn is done (turn_done),
+/// for at most TURN_HOLD_MAX_S after it would have ended:
 /// navigation's turn state flickering to none near the junction, or the 80 deg
 /// rule, no longer drop it mid-turn. The driver steering against it, the other
 /// blinker or lateral control off releases it at once.
 const TURN_HOLD_START_DEG: f64 = 5.0;
 const TURN_HOLD_DONE_DEG: f64 = 60.0;
 const TURN_HOLD_MAX_S: f64 = 8.0;
+/// Past TURN_HOLD_DONE_DEG the turn is done once the model's planned yaw rate a
+/// second ahead (orientation_rate_z[10], 0.98 s) falls below TURN_EASED_RATIO of
+/// now or TURN_EASED_DPS: the exit road straight ahead. Ending at 60 deg flat cut
+/// most turns short (field 12-07, 8 turns with the desire: 6 ended at 57-64 deg
+/// of 67-112; Tucson 00000473 segment 128, a 112 deg right turn: the model went
+/// straight once it ended at 64 deg and the driver steered the rest).
+const TURN_EASED_RATIO: f64 = 0.4;
+const TURN_EASED_DPS: f64 = 5.0;
+/// No turn is held past this.
+const TURN_HOLD_MAX_DEG: f64 = 150.0;
 
 impl DesireHelper {
+    fn turn_done(&self, input: &Input) -> bool {
+        let rate = |i: usize| {
+            input
+                .model
+                .orientation_rate_z
+                .get(i)
+                .copied()
+                .unwrap_or(0.0)
+                .abs()
+                .to_degrees()
+        };
+        let eased = rate(10) < (TURN_EASED_RATIO * rate(0)).max(TURN_EASED_DPS);
+        self.turn_hold_heading >= TURN_HOLD_MAX_DEG
+            || (self.turn_hold_heading >= TURN_HOLD_DONE_DEG && eased)
+    }
+
     fn hold_turn(&mut self, input: &Input, driver: u8) {
         let car = &input.car;
         let rate = input
@@ -1694,7 +1720,7 @@ impl DesireHelper {
             && ((car.steering_torque < 0.0 && side == 1)
                 || (car.steering_torque > 0.0 && side == 2));
         let keep = self.turn_hold_heading >= TURN_HOLD_START_DEG
-            && self.turn_hold_heading < TURN_HOLD_DONE_DEG
+            && !self.turn_done(input)
             && self.turn_hold_time < TURN_HOLD_MAX_S
             && input.lateral_active
             && !against
@@ -2265,10 +2291,14 @@ mod pocket_tests {
     }
 
     fn turning(kph: f64, atc: &str, rate: f64, wheel: f64) -> Input {
+        turning_ahead(kph, atc, rate, rate * 0.5, wheel)
+    }
+
+    /// The model's yaw rate now (`rate`) and from 1 s ahead (`ahead`).
+    fn turning_ahead(kph: f64, atc: &str, rate: f64, ahead: f64, wheel: f64) -> Input {
         let mut input = input(kph, atc, false);
-        input.model.orientation_rate_z = (0..N)
-            .map(|i| if i < 10 { rate } else { rate * 0.5 })
-            .collect();
+        input.model.orientation_rate_z =
+            (0..N).map(|i| if i < 10 { rate } else { ahead }).collect();
         input.car.steering_angle_deg = wheel;
         input
     }
@@ -2493,9 +2523,41 @@ mod pocket_tests {
             step(&mut helper, &turning(20., "turn left", 0.3, 120.));
             assert_eq!(helper.desire, 1, "frame {frame}: still turning");
         }
-        // past 60 deg the 80 deg rule may end it
+        // past 60 deg, while the model still plans to turn, it holds
         run(&mut helper, &turning(20., "turn left", 0.3, 120.), 20);
+        assert_eq!(helper.desire, 1, "the model still turning a second ahead");
+        // the model straightening a second ahead: the 80 deg rule ends it
+        run(
+            &mut helper,
+            &turning_ahead(20., "turn left", 0.3, 0.05, 120.),
+            3,
+        );
         assert_eq!(helper.desire, 0, "turn finished");
+    }
+
+    #[test]
+    fn a_held_turn_ends_when_the_model_straightens_past_60_degrees() {
+        let mut helper = DesireHelper::new(false, None);
+        // 0.3 rad/s x 3 s ~ 52 deg with navigation, then navigation drops
+        run(&mut helper, &turning(20., "turn right", -0.3, -60.), 60);
+        assert_eq!(helper.desire, 2);
+        // to ~95 deg the model keeps turning: held past 60 deg (carrot ended here)
+        for frame in 0..40 {
+            step(&mut helper, &turning(20., "none", -0.3, -60.));
+            assert_eq!(helper.desire, 2, "frame {frame}: still turning");
+        }
+        // the exit road ahead: the model's rate a second ahead falls
+        step(&mut helper, &turning_ahead(20., "none", -0.3, -0.03, -60.));
+        assert_eq!(helper.desire, 0, "done");
+        // and nothing holds a turn past 150 deg
+        let mut helper = DesireHelper::new(false, None);
+        run(&mut helper, &turning(20., "turn right", -0.3, -60.), 60);
+        let mut held = 0;
+        for _ in 0..200 {
+            step(&mut helper, &turning(20., "none", -0.5, -60.));
+            held += usize::from(helper.desire == 2);
+        }
+        assert!(held < 200 && helper.desire == 0, "held {held} frames");
     }
 
     #[test]
