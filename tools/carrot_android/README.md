@@ -1,5 +1,29 @@
 # CarrotAssist Android public beta
 
+Version 0.2.12 connects file backup/restore and QR image saving/selection to Android's
+document picker. Select a destination to save JSON or PNG; cancellation writes nothing.
+The QR Camera button opens the phone camera and decodes the returned full-size photo
+in the existing Carrot Web preview. Review the differences and confirm in that page
+before applying settings. This also works with the existing HTTP Carrot Web page:
+the app adapts its QR camera button without requiring a vehicle update or HTTPS.
+Camera-app availability and photo focus depend on the phone; selecting an existing
+QR image remains available. No camera or broad storage permission is requested.
+
+Uploads use only user-selected readable content URIs. Downloads accept the selected
+device's JSON backup endpoint or bounded PNG data URLs. Redirects are rejected, and
+the camera provider exposes only a temporary capture file through a temporary grant.
+Navigation cancels pending results. The WebView still has no JavaScript bridge and
+keeps general file/content URL access disabled.
+
+Run `test-files.ps1` on a disposable Android 10+ emulator with `-Serial`, `-Apk`, and
+`-DebugKeystore`. It tests actual WebView JSON/QR reads and attachment/PNG downloads,
+using simulated system picker/camera results and the shipped QR encoder/decoder.
+It also checks cancellation, byte preservation, rejected redirects and provider paths.
+Use `test-recovery.ps1` separately for saved connections and existing voice behavior.
+With an empty disposable emulator and the release signing identity, add
+`-UpgradeFrom <previous.apk>` to verify an in-place upgrade preserves native settings
+and the app's WebView connection storage before running the file/QR checks.
+
 In 0.2.10, tap the top device name and **Copy ChatGPT instructions** to copy the localized prompt and see how to append it to your existing ChatGPT custom instructions.
 
 Version 0.2.9 sends balanced lane phrase hints to Android 13+ recognizers and explains rejected final transcripts. If speech-start timing is available, the freshness check excludes the wait before speech. Phone voice uses a device recognizer and command grammar. Mini voice uses the default assistant, which selects its own tools.

@@ -1,5 +1,16 @@
 # Repository memory
 
+- 2026-12-08: CarrotAssist0.2.12/code19 connects JSON backup and QR PNG downloads
+  to Android document saving, and restore inputs to the system file picker.
+  Existing HTTP web QR camera buttons delegate to the phone camera; its returned
+  full-size photo uses the existing QR decoder/preview and explicit apply flow.
+  No vehicle update, JS bridge, camera permission or broad storage access needed.
+  Keep selected-origin/endpoint restrictions, bounded PNG/HTTP data, no redirects,
+  temporary capture grants, and cancellation on navigation. Emulator file/QR41,
+  recovery/UI115, desktop152 and server backup5 checks pass. Signed18->19 upgrade
+  preserves native settings and WebView storage. Physical camera focus/OEM apps
+  remain unverified. APK checks updates at launch with6h throttle; user installs.
+
 - 2026-12-05: Owner retires duplicate CanfdBlinkerControl and its parked trials.
   Remove catalog entries, card sender, source mode and legacy firmware TX lease;
   preserve Panda/Kick ACK and piggyback behavior. Reserve old flag4096 and reject
