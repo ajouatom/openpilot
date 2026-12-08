@@ -1,17 +1,18 @@
-"""Shared front-gap admission for ATC right-lane requests."""
+"""Shared front-gap admission for ATC lane changes."""
 import math
 
 FRONT_GAP_MIN_M = 5.0
 FRONT_PREDICT_SEC = 3.0
 
 
-def right_front_clear(radar):
-  """Check the full target-lane list: leadRight intentionally omits <=5m."""
+def target_front_clear(radar, *, left=False):
+  """Include nearby vehicles omitted by the single-lead selection."""
   try:
     errors = radar.radarErrors
     if any((errors.canError, errors.radarFault, errors.wrongConfig, errors.radarUnavailableTemporary)):
       return False
-    for lead in (*radar.leadsRight, radar.leadRight):
+    leads = (*radar.leadsLeft, radar.leadLeft) if left else (*radar.leadsRight, radar.leadRight)
+    for lead in leads:
       if not lead.status:
         continue
       distance = lead.dRel
@@ -27,3 +28,7 @@ def right_front_clear(radar):
     return True
   except (AttributeError, TypeError, ValueError):
     return False
+
+
+def right_front_clear(radar):
+  return target_front_clear(radar)

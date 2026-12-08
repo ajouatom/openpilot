@@ -2,6 +2,22 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+
+@pytest.mark.parametrize('fault', [None, 'stale', 'future', 'invalid', 'dead', 'unseen', 'can_invalid'])
+def test_stock_road_fallback_requires_fresh_valid_carstate(fault):
+  from types import SimpleNamespace
+  sm = SM()
+  sm['carrotNavi'].connected = False
+  sm['carState'] = SimpleNamespace(naviMotorway=True, canValid=fault != 'can_invalid')
+  for field in ('seen', 'valid', 'alive'):
+    getattr(sm, field)['carState'] = True
+  sm.recv_time['carState'] = 99.9
+  if fault in ('stale', 'future'):
+    sm.recv_time['carState'] = 99.0 if fault == 'stale' else 101.0
+  elif fault in ('invalid', 'dead', 'unseen'):
+    getattr(sm, {'invalid': 'valid', 'dead': 'alive', 'unseen': 'seen'}[fault])['carState'] = False
+  assert policy.signal_detection_suspended(sm, 100.) == (fault is None)
+
 from openpilot.cereal import log
 from openpilot.selfdrive.carrot import signal_road_policy as policy
 from openpilot.selfdrive.carrot.carrot_navi_cereal import _lane
@@ -18,8 +34,9 @@ class SM(dict):
   def __init__(self, category=0, speed=22., distance=91., lead=False, hda=False):
     super().__init__(inputs(speed=speed, distance=distance, lead=lead))
     self['carState'].naviMotorway = hda
-    self.seen = self.valid = self.alive = {'carrotNavi': True}
-    self.recv_time = {'carrotNavi': 100.}
+    self['carState'].canValid = True
+    self.seen = self.valid = self.alive = {'carrotNavi': True, 'carState': True}
+    self.recv_time = {'carrotNavi': 100., 'carState': 100.}
     self['carrotNavi'] = NS(schemaVersion=1, connected=True, sessionId='test',
       navigationStatus=NS(meta=NS(present=True), offRoute=False),
       laneCurrent=NS(meta=NS(present=True, receivedMonoTimeNanos=100_000_000_000),
@@ -35,7 +52,7 @@ def test_explicit_road_class(category, expected):
   'absent', 'missing_category', 'stale_message', 'future_message', 'stale_item', 'future_item', 'zero_time'])
 def test_unknown_data_never_means_highway(bad):
   sm = SM(); navi = sm['carrotNavi']; lane = navi.laneCurrent
-  if bad == 'unseen': sm.seen = {'carrotNavi': False}
+  if bad == 'unseen': sm.seen = {'carrotNavi': False, 'carState': True}
   if bad == 'invalid': sm.valid = {'carrotNavi': False}
   if bad == 'dead': sm.alive = {'carrotNavi': False}
   if bad == 'disconnected': navi.connected = False
@@ -56,14 +73,14 @@ def test_unknown_data_never_means_highway(bad):
   ('stale_message', True, True), (8, True, False), (0, False, True)])
 def test_hda_motorway_only_when_carrot_navi_cannot_say(state, hda, expected):
   sm = SM(state if isinstance(state, int) else 0, hda=hda)
-  if state == 'unseen': sm.seen = {'carrotNavi': False}
+  if state == 'unseen': sm.seen = {'carrotNavi': False, 'carState': True}
   if state == 'stale_message': sm.recv_time['carrotNavi'] = 97.
   assert policy.signal_detection_suspended(sm, 100.) is expected
 
 
 def test_card_passes_its_own_car_state():
-  sm = SM(hda=True); sm.seen = {'carrotNavi': False}; del sm['carState']
-  assert policy.signal_detection_suspended(sm, 100., car_state=NS(naviMotorway=True))
+  sm = SM(hda=True); sm.seen = {'carrotNavi': False, 'carState': True}; del sm['carState']
+  assert policy.signal_detection_suspended(sm, 100., car_state=NS(naviMotorway=True, canValid=True))
   assert not policy.signal_detection_suspended(sm, 100.)
 
 
@@ -111,7 +128,7 @@ def test_incident_model_outputs_stop_only_off_highway(monkeypatch, category):
 
 
 def test_hda_motorway_suspends_lights_without_carrot_navi(monkeypatch):
-  p, _ = make_planner(monkeypatch); sm = SM(8, hda=True); sm.seen = {'carrotNavi': False}
+  p, _ = make_planner(monkeypatch); sm = SM(8, hda=True); sm.seen = {'carrotNavi': False, 'carState': True}
   sm['modelV2'].velocity.x = [21.02] + [2.039] * 32
   for i in range(20): update(p, sm, 100.+i*.05, red=True)
   assert p.signal_detection_suspended

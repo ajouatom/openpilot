@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from opendbc.can import CANParser, CANPacker
-from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd
+from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd, ev4_lane_position
 from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
 from opendbc.car.hyundai.tests.test_rear_gap import inputs
 
@@ -68,3 +68,37 @@ def test_imu_and_bsd_real_dbc_decoding():
   p.update([(1_000_000_000, [packer.make_can_msg(name, 0, values) for name, values in names])])
   assert p.vl['IMU_01_10MS']['IMU_YawRtVal'] == pytest.approx(-10)
   assert front_bsd(p, 1_000_000_000) == (True, False)
+
+
+def test_ev4_logged_front_camera_status_and_objects():
+  status = 'FR_CMR_01_10ms'
+  objects = 'FR_CMR_04_40ms'
+  p = CANParser('hyundai_canfd_generated', [(status, 0), (objects, 0)], 0)
+  p.update([(1_000_000_000, [
+    (0x11A, bytes.fromhex('794f4c000002a8020000080000000101'), 0),
+    (0x2BA, bytes.fromhex('b7c781499b78851abbfcfbf7efdfbf7ffefdfbf7efdfbf7ffefdfb1f00000000'), 0),
+  ])])
+  assert p.vl[status]['DAW_SysSta'] == 5
+  assert p.vl[objects]['IFSref_VehNumVal'] == 2
+  assert p.vl[objects]['IFSref_ILLAmbtSta'] == 1
+  assert p.vl[objects]['IFSref_VehLftAngl1Val'] == pytest.approx(-9.5)
+  assert p.vl[objects]['IFSref_VehRtAngl1Val'] == pytest.approx(-6.2)
+  assert p.vl[objects]['IFSref_VehDst2Val'] == 3
+  assert p.vl[objects]['IFSref_VehDst3Val'] == 0
+
+  p.update([(1_040_000_000, [
+    (0x2BA, bytes.fromhex('dc0f5341fefdfb07fefdfbf7efdfbf7ffefdfbf7efdfbf7ffefdfb0700000000'), 0),
+  ])])
+  assert p.vl[objects]['IFSref_VehNumVal'] == 0
+  assert p.vl[objects]['IFSref_VehDst1Val'] == 0
+
+
+@pytest.mark.parametrize(('packed', 'expected'), [(0x12, (1, 2)), (0x23, (2, 3)), (0x55, (5, 5)),
+                                                 (0xff, (0, 0)), (0xf4, (0, 0)), (0x32, (0, 0)), (0x0, (0, 0))])
+def test_ev4_camera_lane_position(packed, expected):
+  name = 'ADRV_0x1ea'
+  p = CANParser('hyundai_canfd_generated', [(name, 0)], 2)
+  frame = CANPacker('hyundai_canfd_generated').make_can_msg(name, 2, {'SET_ME_FF': packed})
+  p.update([(1_000_000_000, [frame])])
+  assert ev4_lane_position(p, 1_000_000_000) == expected
+  assert ev4_lane_position(p, 1_200_000_000) == (0, 0)

@@ -161,7 +161,9 @@ jobs:
           python -m pytest -o addopts='' -q
           openpilot/common/tests/test_params.py::TestParams::test_temporary_navigation_destination_lifecycle
           openpilot/selfdrive/navigation/tests/test_route_engine.py
+          openpilot/selfdrive/navigation/tests/test_vehicle_navi_route.py
           openpilot/selfdrive/carrot/tests/test_waze_mapbox_navigation.py
+          openpilot/selfdrive/carrot/tests/test_carrot_serv_native_params.py
           openpilot/selfdrive/carrot/tests/test_external_navigation_priority.py
           openpilot/selfdrive/carrot/tests/test_carrot_navi_route_bridge.py
           openpilot/selfdrive/carrot/server/tests/test_navigation_map.py
@@ -181,6 +183,8 @@ jobs:
           openpilot/selfdrive/carrot/tests/test_cluster_live.py
           openpilot/selfdrive/ui/tests/test_carrot_hud_renderer.py
           opendbc_repo/opendbc/car/hyundai/tests/test_ev4_navi.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_common_navi_tbt.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_canfd_tbt_variant.py
           opendbc_repo/opendbc/car/hyundai/tests/test_navi_profile_4b8.py
           opendbc_repo/opendbc/car/hyundai/tests/test_blink_hold.py
           opendbc_repo/opendbc/car/hyundai/tests/test_blinker_stalks.py

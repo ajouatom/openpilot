@@ -5,7 +5,7 @@ NAVI_TIMEOUT = 2.0
 ROAD_TIMEOUT = 10.0  # v2 JSON stream's advertised stale_timeout_ms
 
 
-def _navi_motorway(sm, now):
+def navi_motorway(sm, now):
   # True/False only when carrotNavi can say; None when it cannot (not connected, stale, unknown class).
   try:
     if not (sm.seen['carrotNavi'] and sm.valid['carrotNavi'] and sm.alive['carrotNavi']):
@@ -30,11 +30,16 @@ def _navi_motorway(sm, now):
 
 def signal_detection_suspended(sm, now=None, car_state=None):
   now = time.monotonic() if now is None else now
-  navi = _navi_motorway(sm, now)
+  navi = navi_motorway(sm, now)
   if navi is not None:
     return navi
   try:
     # card publishes carState itself, so it passes CS; plannerd subscribes to it.
-    return bool((sm['carState'] if car_state is None else car_state).naviMotorway)
+    if car_state is None:
+      if not (sm.seen['carState'] and sm.valid['carState'] and sm.alive['carState'] and
+              0 <= now - sm.recv_time['carState'] <= .35):
+        return False
+      car_state = sm['carState']
+    return bool(car_state.canValid and car_state.naviMotorway)
   except (AttributeError, KeyError, TypeError):
     return False
