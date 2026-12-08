@@ -45,6 +45,61 @@ impl Navigation {
         };
         let section = range > 0. && range < 511.;
         self.update_route(input)?;
+        if let Some(proshort) = input.proshort {
+            self.curve.consume_proshort(
+                proshort,
+                input.proshort_timestamp,
+                self.route_reset_timestamp,
+                self.total_distance,
+                false,
+            );
+        }
+        if !self.wrapped && !self.ev4 && input.proshort_4b7_size == 8 {
+            if let Some(proshort) = input.proshort_4b7 {
+                self.curve.consume_proshort(
+                    proshort,
+                    input.proshort_4b7_timestamp,
+                    self.route_reset_timestamp,
+                    self.total_distance,
+                    true,
+                );
+            }
+        }
+        if let Some(ramp) = input.ramp {
+            self.curve.consume_ramp(
+                ramp,
+                input.ramp_timestamp,
+                self.route_reset_timestamp,
+                self.total_distance,
+                false,
+            );
+        }
+        if !self.wrapped && !self.ev4 && input.ramp_4b0_size == 8 {
+            if let Some(ramp) = input.ramp_4b0 {
+                self.curve.consume_ramp(
+                    ramp,
+                    input.ramp_4b0_timestamp,
+                    self.route_reset_timestamp,
+                    self.total_distance,
+                    true,
+                );
+            }
+        }
+        if let Some(stub) = input.stub {
+            self.curve.consume_stub(
+                stub,
+                input.stub_timestamp,
+                self.route_reset_timestamp,
+                self.total_distance,
+            );
+        }
+        output.curve = self.curve.update_outputs(
+            self.total_distance,
+            input.hda,
+            input.hda_timestamp,
+            input.last_update,
+            input.blinkers,
+        );
         let controlled_access = self.controlled_access(input);
         if controlled_access {
             self.clear_school();

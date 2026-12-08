@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+const fn default_true() -> bool {
+    true
+}
+const fn default_one() -> f64 {
+    1.0
+}
+const fn default_three() -> f64 {
+    3.0
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
     pub bump_speed: f64,
@@ -10,6 +20,18 @@ pub struct Settings {
     pub control_mode: i64,
     pub vehicle_can_control: i64,
     pub school_control: bool,
+    #[serde(default)]
+    pub vehicle_curve_control: bool,
+    #[serde(default = "default_true")]
+    pub vehicle_curve_mpp_control: bool,
+    #[serde(default = "default_true")]
+    pub vehicle_ramp_curve_control: bool,
+    #[serde(default = "default_one")]
+    pub vehicle_curve_speed_factor: f64,
+    #[serde(default = "default_three")]
+    pub vehicle_curve_control_end: f64,
+    #[serde(default)]
+    pub vehicle_junction_assist: bool,
     pub camera_control_mode: i64,
     pub safety_factor: f64,
     pub deceleration: f64,
@@ -91,6 +113,25 @@ impl Settings {
             control_mode: integer("AutoNaviSpeedCtrlMode")?,
             vehicle_can_control: integer("VehicleNaviCanControl")?.clamp(0, 3),
             school_control: params.get_bool("VehicleNaviSchoolZoneControl")?,
+            vehicle_curve_control: params.get_bool("VehicleNaviCurveControl")?,
+            vehicle_curve_mpp_control: params
+                .get("VehicleNaviCurveMppControl")?
+                .is_none_or(|v| v.is_empty() || v.as_slice() != b"0"),
+            vehicle_ramp_curve_control: params
+                .get("VehicleNaviRampCurveControl")?
+                .is_none_or(|v| v.is_empty() || v.as_slice() != b"0"),
+            vehicle_curve_speed_factor: {
+                let raw = integer("VehicleNaviCurveSpeedFactor")?;
+                let factor = if raw <= 0 { 100 } else { raw };
+                (factor as f64 * 0.01).clamp(0.5, 2.0)
+            },
+            vehicle_curve_control_end: {
+                match params.get("VehicleNaviCurveCtrlEnd")? {
+                    Some(v) if !v.is_empty() => value("VehicleNaviCurveCtrlEnd")?.max(0.),
+                    _ => 3.0,
+                }
+            },
+            vehicle_junction_assist: params.get_bool("VehicleNaviJunctionAssist")?,
             camera_control_mode: integer("VehicleSpeedCameraControlMode")?.clamp(0, 3),
             safety_factor: value("AutoNaviSpeedSafetyFactor")? * 0.01,
             deceleration: value("AutoNaviSpeedDecelRate")? * 0.01,

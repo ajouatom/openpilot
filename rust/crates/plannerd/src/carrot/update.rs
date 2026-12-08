@@ -38,6 +38,13 @@ impl CarrotPlanner {
         self.signal_policy(input, suspended);
         self.signal_lead_present = input.radar.lead_one.status;
         self.parameters_update(parameters)?;
+        self.vehicle_navi_junction_accel_limited = input.navigation.is_some_and(|nav| {
+            self.config.vehicle_navi_junction_assist
+                && matches!(nav.vehicle_navi_junction_type, 1 | 2)
+                && (0..=300).contains(&nav.vehicle_navi_junction_distance)
+                && input.car.v_ego > 10.0
+                && !input.car.gas_pressed
+        });
         self.detector.update(&TrafficSample {
             valid: input.mode_checks,
             dt: 0.05,

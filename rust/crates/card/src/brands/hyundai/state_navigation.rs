@@ -14,11 +14,24 @@ pub struct NavigationData {
     segment: Option<Values>,
     profile: Option<Values>,
     status: Option<Values>,
+    proshort: Option<Values>,
+    proshort_4b7: Option<Values>,
+    ramp: Option<Values>,
+    ramp_4b0: Option<Values>,
+    stub: Option<Values>,
     profile_timestamp: u64,
     position_timestamp: u64,
     segment_timestamp: u64,
     hda_timestamp: u64,
     status_timestamp: u64,
+    proshort_timestamp: u64,
+    proshort_4b7_timestamp: u64,
+    ramp_timestamp: u64,
+    ramp_4b0_timestamp: u64,
+    stub_timestamp: u64,
+    proshort_4b7_size: usize,
+    ramp_4b0_size: usize,
+    blinkers: [bool; 2],
     last_update: u64,
     pt_timeout: bool,
     alt_timeout: bool,
@@ -35,11 +48,24 @@ impl NavigationData {
             segment: self.segment.as_ref(),
             profile: self.profile.as_ref(),
             status: self.status.as_ref(),
+            proshort: self.proshort.as_ref(),
+            proshort_4b7: self.proshort_4b7.as_ref(),
+            ramp: self.ramp.as_ref(),
+            ramp_4b0: self.ramp_4b0.as_ref(),
+            stub: self.stub.as_ref(),
             profile_timestamp: self.profile_timestamp,
             position_timestamp: self.position_timestamp,
             segment_timestamp: self.segment_timestamp,
             hda_timestamp: self.hda_timestamp,
             status_timestamp: self.status_timestamp,
+            proshort_timestamp: self.proshort_timestamp,
+            proshort_4b7_timestamp: self.proshort_4b7_timestamp,
+            ramp_timestamp: self.ramp_timestamp,
+            ramp_4b0_timestamp: self.ramp_4b0_timestamp,
+            stub_timestamp: self.stub_timestamp,
+            proshort_4b7_size: self.proshort_4b7_size,
+            ramp_4b0_size: self.ramp_4b0_size,
+            blinkers: self.blinkers,
             last_update: self.last_update,
             pt_timeout: self.pt_timeout,
             alt_timeout: self.alt_timeout,
@@ -51,16 +77,22 @@ impl NavigationData {
 }
 
 pub fn data(state: &State) -> Result<NavigationData, Error> {
+    let wrapped_or_ev4 = state.navigation.wrapped || state.navigation.ev4;
     Ok(NavigationData {
         hda: state.inputs.captured("hda_info_4a3")?,
         position: state.inputs.captured("navi_position_4b4")?,
         segment: state.inputs.captured("navi_segment_4b9")?,
         profile: state.inputs.captured("navi_profile_4be")?,
         status: state.inputs.captured("navi_status_380")?,
+        proshort: state.inputs.captured("navi_proshort_094")?,
+        proshort_4b7: state.inputs.captured("navi_proshort_4b7")?,
+        ramp: state.inputs.captured("navi_ramp_098")?,
+        ramp_4b0: state.inputs.captured("navi_ramp_4b0")?,
+        stub: state.inputs.captured("navi_stub_09a")?,
         profile_timestamp: timestamp(
             state,
             Channel::Pt,
-            if state.navigation.wrapped || state.navigation.ev4 {
+            if wrapped_or_ev4 {
                 "CANFD_NAVI_PROFILE_093"
             } else {
                 "NEW_MSG_4BE"
@@ -71,15 +103,50 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         segment_timestamp: timestamp(
             state,
             Channel::Pt,
-            if state.navigation.ev4 {
+            if wrapped_or_ev4 {
                 "CANFD_NAVI_SEGMENT_099"
             } else {
                 "NEW_MSG_4B9"
             },
             None,
         ),
-        hda_timestamp: timestamp(state, Channel::Pt, "CANFD_HDA_INFO_364", None),
+        hda_timestamp: timestamp(
+            state,
+            Channel::Pt,
+            if wrapped_or_ev4 {
+                "CANFD_HDA_INFO_364"
+            } else {
+                "HDA_INFO_4A3"
+            },
+            None,
+        ),
         status_timestamp: timestamp(state, Channel::Alt, "CANFD_NAVI_STATUS_380", None),
+        proshort_timestamp: timestamp(
+            state,
+            Channel::Pt,
+            if wrapped_or_ev4 {
+                "CANFD_NAVI_PROSHORT_094"
+            } else {
+                "NEW_MSG_4BA"
+            },
+            None,
+        ),
+        proshort_4b7_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B7", None),
+        ramp_timestamp: timestamp(state, Channel::Pt, "CANFD_NAVI_RAMP_098", None),
+        ramp_4b0_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B0", None),
+        stub_timestamp: timestamp(
+            state,
+            Channel::Pt,
+            if wrapped_or_ev4 {
+                "CANFD_NAVI_STUB_09A"
+            } else {
+                "NEW_MSG_4BF"
+            },
+            None,
+        ),
+        proshort_4b7_size: state.inputs.pt.raw.get(&0x4B7).map_or(0, Vec::len),
+        ramp_4b0_size: state.inputs.pt.raw.get(&0x4B0).map_or(0, Vec::len),
+        blinkers: [false, false],
         last_update: state.inputs.pt.last_update,
         pt_timeout: state.inputs.pt.bus_timeout(),
         alt_timeout: state
@@ -105,7 +172,12 @@ pub fn update(
     canfd: bool,
     accel_rising: bool,
 ) -> Result<(), Error> {
-    let data = data(state)?;
+    let blinkers = {
+        let reader = ret.reborrow_as_reader();
+        [reader.get_left_blinker(), reader.get_right_blinker()]
+    };
+    let mut data = data(state)?;
+    data.blinkers = blinkers;
     let input = data.input();
     let changed = state.navigation.refresh(&state.settings)?;
     if canfd && state.navigation.params_counter == 0 {
@@ -190,6 +262,19 @@ pub fn update(
         ret.set_vehicle_navi_section_active(output.section_active);
         ret.set_vehicle_navi_speed(float32(output.speed)?);
         ret.set_vehicle_navi_available(output.available);
+        ret.set_vehicle_navi_curve_distance(float32(output.curve.distance)?);
+        ret.set_vehicle_navi_curve_speed(float32(output.curve.speed)?);
+        ret.set_vehicle_navi_curve_curvature(float32(output.curve.curvature)?);
+        ret.set_vehicle_navi_curve_route_active(output.curve.route_active);
+        ret.set_vehicle_navi_curve_route_state(output.curve.route_state);
+        ret.set_vehicle_navi_curve_target_speed(float32(output.curve.target_speed)?);
+        ret.set_vehicle_navi_curve_is_ramp(output.curve.is_ramp);
+        ret.set_vehicle_navi_curve_road_allowed(output.curve.road_allowed);
+        ret.set_vehicle_navi_junction_type(output.curve.junction_type);
+        ret.set_vehicle_navi_junction_side(output.curve.junction_side);
+        ret.set_vehicle_navi_junction_distance(float32(output.curve.junction_distance)?);
+        ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
+        ret.set_vehicle_navi_frw_info(output.curve.frw_info);
     }
     Ok(())
 }

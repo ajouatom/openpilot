@@ -37,15 +37,33 @@ impl Inputs {
                 pt.add(super::vehicle_gps::MESSAGE, Some(f64::NAN), false, now)?;
             }
             let names = if config.candidate == "KIA_PV5" {
-                &["CANFD_HDA_INFO_364", "CANFD_NAVI_PROFILE_093"][..]
+                &[
+                    "CANFD_HDA_INFO_364",
+                    "CANFD_NAVI_SEGMENT_099",
+                    "CANFD_NAVI_PROFILE_093",
+                    "CANFD_NAVI_PROSHORT_094",
+                    "CANFD_NAVI_RAMP_098",
+                    "CANFD_NAVI_STUB_09A",
+                ][..]
             } else if config.candidate == "KIA_EV4" {
                 &[
                     "CANFD_HDA_INFO_364",
                     "CANFD_NAVI_SEGMENT_099",
                     "CANFD_NAVI_PROFILE_093",
+                    "CANFD_NAVI_PROSHORT_094",
+                    "CANFD_NAVI_RAMP_098",
+                    "CANFD_NAVI_STUB_09A",
                 ][..]
             } else {
-                &["NEW_MSG_4B4", "NEW_MSG_4B9", "NEW_MSG_4BE"][..]
+                &[
+                    "NEW_MSG_4B4",
+                    "NEW_MSG_4B9",
+                    "NEW_MSG_4BE",
+                    "NEW_MSG_4BA",
+                    "NEW_MSG_4B7",
+                    "NEW_MSG_4B0",
+                    "NEW_MSG_4BF",
+                ][..]
             };
             for name in names {
                 pt.add(name, Some(f64::NAN), false, now)?;
