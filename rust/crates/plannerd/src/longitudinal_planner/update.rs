@@ -1,8 +1,9 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
-    lead_obstacles, longitudinal_mpc,
+    carrot::{TrafficState, XState},
+    lead_obstacles, longitudinal_mpc, stop_go_assist,
     turn_accel::{self, TurnInput},
-    types::PlannerMode,
+    types::{MpcSource, PlannerMode},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -190,6 +191,7 @@ impl LongitudinalPlanner {
             mono_clock,
         )?;
         self.targets(input, carrot, reset, parameters)?;
+        self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
         self.update_coasting(
             input,
             carrot,
@@ -234,5 +236,82 @@ impl LongitudinalPlanner {
             });
         }
         Ok(warning)
+    }
+
+    fn apply_stop_go_assist(
+        &mut self,
+        input: &Input<'_>,
+        carrot: &CarrotPlanner,
+        reset: bool,
+        accel_max: f64,
+        v_cruise: f64,
+    ) {
+        let car = input.carrot.car;
+        self.since_standstill = if car.standstill {
+            0.0
+        } else {
+            self.since_standstill + self.dt
+        };
+        let mode = carrot.config.stop_go_assist;
+        if mode <= 0
+            || reset
+            || self.mpc.mode != PlannerMode::Acc
+            || car.gas_pressed
+            || car.brake_pressed
+            || carrot.soft_hold_active != 0
+            || carrot.lane_change_active
+        {
+            return;
+        }
+        let lead = &input.carrot.radar.lead_one;
+        let allow_relax = !input.force_deceleration
+            && self.mpc.source == MpcSource::Lead0
+            && !input.carrot.radar.lead_two.status;
+        let stop_strength = carrot.config.stop_go_stop_strength.clamp(0, 10);
+        let start_strength = carrot.config.stop_go_start_strength.clamp(0, 10);
+        let mut a_target = self.target_acceleration;
+        if mode >= 1 && stop_strength > 0 {
+            a_target = stop_go_assist::stop_guard_scaled(
+                a_target,
+                car.v_ego,
+                lead,
+                carrot.config.stop_distance,
+                stop_strength,
+            );
+        }
+        if mode >= 3 && allow_relax {
+            a_target = stop_go_assist::soft_stop(a_target, car.v_ego, lead);
+        }
+        if mode >= 2
+            && start_strength > 0
+            && allow_relax
+            && v_cruise > car.v_ego
+            && accel_max > 0.0
+            && !matches!(carrot.x_state, XState::E2eStop | XState::E2eStopped)
+            && carrot.traffic_state != TrafficState::Red
+            && stop_go_assist::departure_go(
+                car.v_ego,
+                lead,
+                self.since_standstill,
+                self.track_frames[0] >= 3,
+            )
+        {
+            self.should_stop = false;
+            let cap = stop_go_assist::depart_accel(start_strength)
+                .min(accel_max)
+                .min((v_cruise - car.v_ego) / self.dt);
+            a_target = a_target.max(cap);
+        }
+        if a_target != self.target_acceleration {
+            let v_next = (car.v_ego + a_target * self.dt).max(0.0);
+            if a_target < self.target_acceleration {
+                self.target_speed = self.target_speed.min(v_next);
+                self.desired_acceleration = self.desired_acceleration.min(a_target);
+            } else {
+                self.target_speed = self.target_speed.max(v_next);
+                self.desired_acceleration = self.desired_acceleration.max(a_target);
+            }
+            self.target_acceleration = a_target;
+        }
     }
 }

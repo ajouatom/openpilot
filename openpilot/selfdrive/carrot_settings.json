@@ -407,7 +407,10 @@
                 "LeadAccelResponseTF4",
                 "DynamicTFollowLC",
                 "SpeedTFFactor",
-                "TFollowDecelBoost"
+                "TFollowDecelBoost",
+                "StopGoLongAssist",
+                "StopGoStopStrength",
+                "StopGoStartStrength"
               ]
             },
             {
@@ -4169,6 +4172,54 @@
       "default": 0,
       "unit": 10,
       "display_unit": "percent"
+    },
+    {
+      "group": "차량간격",
+      "name": "StopGoLongAssist",
+      "title": "정차·출발 롱컨 보정",
+      "descr": "앞차 뒤에서 감속·정지·출발을 보정합니다.\n0: 끔\n1: 감속·정지 보정\n2: 1 + 앞차 출발 시 바로 따라감\n3: 2 + 부드러운 정지(조금 더 가까이 설 수 있음)",
+      "egroup": "FDIST",
+      "etitle": "Stop & go longitudinal assist",
+      "edescr": "Corrects slowing, stopping and starting behind a lead car.\n0: Off\n1: Slowing and stopping correction\n2: 1 + follows at once when the lead car pulls away\n3: 2 + soft stop (may stop a little closer)",
+      "cgroup": "跟车距离",
+      "ctitle": "停车·起步纵向辅助",
+      "cdescr": "修正跟随前车时的减速·停车·起步。\n0: 关闭\n1: 减速·停车修正\n2: 1 + 前车起步时立即跟随\n3: 2 + 柔和停车(可能停得稍近)",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "차량간격",
+      "name": "StopGoStopStrength",
+      "title": "정차·출발 보정: 정차 강도(5)",
+      "descr": "정차·출발 롱컨 보정(StopGoLongAssist >= 1)의 근접 감속·정지 보정 강도를 0~10단계로 조절합니다.\n0: 정차 보정 끔\n5: 기본값(기존 기준 강도 100%, 근접 추가 차간 0.3초 / 정지 가드 최대 -1.5 m/s²)\n1~4: 약하게 / 6~10: 강하게(10단계: 추가 차간 0.6초 / 정지 가드 최대 -2.5 m/s²)",
+      "egroup": "FDIST",
+      "etitle": "Stop & Go Assist: Stop Strength (5)",
+      "edescr": "Adjusts close-gap braking and stop-guard strength for StopGoLongAssist (>= 1) from 0 to 10.\n0: Stop assist off\n5: Default (100% baseline: +0.3 s close-gap TF, -1.5 m/s² stop guard)\n1-4: Softer / 6-10: Stronger (10: +0.6 s TF, -2.5 m/s² stop guard)",
+      "cgroup": "跟车距离",
+      "ctitle": "停车·起步辅助：停车强度 (5)",
+      "cdescr": "将 StopGoLongAssist(>=1) 的近距减速与停车修正强度在 0~10 级内调节。\n0: 关闭停车修正\n5: 默认值(原基准 100%，近距附加车距 0.3 秒 / 停车保护上限 -1.5 m/s²)\n1~4: 较弱 / 6~10: 较强(10 级: 0.6 秒 / -2.5 m/s²)",
+      "min": 0,
+      "max": 10,
+      "default": 5,
+      "unit": 1
+    },
+    {
+      "group": "차량간격",
+      "name": "StopGoStartStrength",
+      "title": "정차·출발 보정: 출발 강도(5)",
+      "descr": "정차·출발 롱컨 보정(StopGoLongAssist >= 2)의 앞차 출발 추종 가속·jerk 강도를 0~10단계로 조절합니다.\n0: 출발 보정 끔\n5: 기본값(기존 기준 강도 100%, 출발 가속 1.2 m/s² / 출발 jerk 상한 3.0)\n1~4: 부드럽게 / 6~10: 빠르게(10단계: 최대 2.2 m/s² 이내·플래너 상한 준수 / jerk 상한 5.0)",
+      "egroup": "FDIST",
+      "etitle": "Stop & Go Assist: Departure Strength (5)",
+      "edescr": "Adjusts departure acceleration and jerk boost strength for StopGoLongAssist (>= 2) from 0 to 10.\n0: Departure assist off\n5: Default (100% baseline: 1.2 m/s² target accel, 3.0 departure jerk)\n1-4: Gentler / 6-10: Quicker (10: up to 2.2 m/s² within planner accel_max, 5.0 jerk)",
+      "cgroup": "跟车距离",
+      "ctitle": "停车·起步辅助：起步强度 (5)",
+      "cdescr": "将 StopGoLongAssist(>=2) 的前车起步跟随加速与加加速度强度在 0~10 级内调节。\n0: 关闭起步修正\n5: 默认值(原基准 100%，起步加速度 1.2 m/s² / 起步 jerk 上限 3.0)\n1~4: 更柔和 / 6~10: 更迅速(10 级: 最高 2.2 m/s² 且受规划上限约束 / jerk 上限 5.0)",
+      "min": 0,
+      "max": 10,
+      "default": 5,
+      "unit": 1
     },
     {
       "group": "감속제어",
