@@ -113,7 +113,7 @@ impl Monitor {
                 if config.candidate == "KIA_PV5" {
                     for (name, key) in [
                         ("CANFD_HDA_INFO_364", "hda_info_4a3"),
-                        ("CANFD_NAVI_SEGMENT_099", "navi_segment_4b9"),
+                        ("CANFD_NAVI_SEGMENT_099", "navi_curve_segment_099"),
                         ("CANFD_NAVI_PROFILE_093", "navi_profile_4be"),
                         ("CANFD_NAVI_PROSHORT_094", "navi_proshort_094"),
                         ("CANFD_NAVI_RAMP_098", "navi_ramp_098"),

@@ -37,6 +37,8 @@ pub struct Input<'a> {
     pub hda: Option<&'a Values>,
     pub position: Option<&'a Values>,
     pub segment: Option<&'a Values>,
+    /// PV5 0x099, used only for the curve route state.
+    pub curve_segment: Option<&'a Values>,
     pub profile: Option<&'a Values>,
     pub status: Option<&'a Values>,
     pub proshort: Option<&'a Values>,
@@ -242,6 +244,7 @@ mod ev4_tests {
             hda: None,
             position: None,
             segment,
+            curve_segment: None,
             profile: None,
             status: None,
             proshort: None,
@@ -305,5 +308,41 @@ mod ev4_tests {
                 .expect("padding");
             assert_eq!(navigation.segment_timestamp, expected, "ev4 {ev4}");
         }
+    }
+
+    #[test]
+    fn curve_route_reset_does_not_touch_camera_route_reset() {
+        // route 1 with path index 0 and route 3 reset the curve input only; the
+        // camera/bump filter keeps resetting on recalculation (route 2) alone.
+        let path0 = segment([0, 0, 0x40, 0, 0, 0, 0, 0]);
+        let invalid = segment([0, 0, 0xC0, 0, 0, 0, 0, 0]);
+        let recalc = segment([0, 0, 0x80, 0, 0, 0, 0, 0]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation
+            .update_route(&input(Some(&path0), 100, 0))
+            .expect("path0");
+        navigation
+            .update_route(&input(Some(&invalid), 200, 0))
+            .expect("invalid");
+        assert_eq!(navigation.route_reset_timestamp, 0);
+        assert_eq!(navigation.curve.route_reset_timestamp, 200);
+        navigation
+            .update_route(&input(Some(&recalc), 300, 0))
+            .expect("recalc");
+        assert_eq!(navigation.route_reset_timestamp, 300);
+    }
+
+    #[test]
+    fn pv5_segment_feeds_only_the_curve_route() {
+        // route 1, path 8
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
+        let mut navigation = Navigation::with(true, false, 3., 2, false);
+        let mut pv5 = input(None, 100, 0);
+        pv5.curve_segment = Some(&route);
+        navigation.update_route(&pv5).expect("pv5");
+        assert_eq!(navigation.curve.route_state, 1);
+        assert_eq!(navigation.curve.path_index, Some(8));
+        assert_eq!(navigation.route_path, None);
+        assert_eq!(navigation.segment_timestamp, 0);
     }
 }

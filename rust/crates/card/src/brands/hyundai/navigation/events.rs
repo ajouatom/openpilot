@@ -45,11 +45,14 @@ impl Navigation {
         };
         let section = range > 0. && range < 511.;
         self.update_route(input)?;
+        let curve_reset = self
+            .route_reset_timestamp
+            .max(self.curve.route_reset_timestamp);
         if let Some(proshort) = input.proshort {
             self.curve.consume_proshort(
                 proshort,
                 input.proshort_timestamp,
-                self.route_reset_timestamp,
+                curve_reset,
                 self.total_distance,
                 false,
             );
@@ -59,7 +62,7 @@ impl Navigation {
                 self.curve.consume_proshort(
                     proshort,
                     input.proshort_4b7_timestamp,
-                    self.route_reset_timestamp,
+                    curve_reset,
                     self.total_distance,
                     true,
                 );
@@ -69,7 +72,7 @@ impl Navigation {
             self.curve.consume_ramp(
                 ramp,
                 input.ramp_timestamp,
-                self.route_reset_timestamp,
+                curve_reset,
                 self.total_distance,
                 false,
             );
@@ -79,19 +82,15 @@ impl Navigation {
                 self.curve.consume_ramp(
                     ramp,
                     input.ramp_4b0_timestamp,
-                    self.route_reset_timestamp,
+                    curve_reset,
                     self.total_distance,
                     true,
                 );
             }
         }
         if let Some(stub) = input.stub {
-            self.curve.consume_stub(
-                stub,
-                input.stub_timestamp,
-                self.route_reset_timestamp,
-                self.total_distance,
-            );
+            self.curve
+                .consume_stub(stub, input.stub_timestamp, curve_reset, self.total_distance);
         }
         output.curve = self.curve.update_outputs(
             self.total_distance,

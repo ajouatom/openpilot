@@ -148,6 +148,10 @@ pub struct CurveState {
     pub ramp_timestamp: u64,
     pub ramp_4b0_timestamp: u64,
     pub stub_timestamp: u64,
+    /// Curve-only route reset. The source shares one reset timestamp with the
+    /// camera/bump events; here a route 3 / path 0|63 segment only drops curve
+    /// input, so stock camera/bump control is unchanged when curves are off.
+    pub route_reset_timestamp: u64,
 }
 
 impl Default for CurveState {
@@ -166,6 +170,7 @@ impl Default for CurveState {
             ramp_timestamp: 0,
             ramp_4b0_timestamp: 0,
             stub_timestamp: 0,
+            route_reset_timestamp: 0,
         }
     }
 }
@@ -294,12 +299,7 @@ impl CurveState {
         self.junctions.clear();
     }
 
-    pub fn apply_segment(
-        &mut self,
-        segment: &Segment,
-        timestamp: u64,
-        route_reset_timestamp: &mut u64,
-    ) {
+    pub fn apply_segment(&mut self, segment: &Segment, timestamp: u64) {
         self.segment_timestamp = timestamp;
         let mut route = segment.route;
         let path_index = segment.path;
@@ -324,14 +324,14 @@ impl CurveState {
                 self.path_index = Some(path_index);
             }
             2 => {
-                *route_reset_timestamp = timestamp;
+                self.route_reset_timestamp = timestamp;
                 self.route_state = 2;
                 self.route_active = false;
                 self.path_index = None;
                 self.clear();
             }
             _ => {
-                *route_reset_timestamp = timestamp;
+                self.route_reset_timestamp = timestamp;
                 self.route_state = 3;
                 self.route_active = false;
                 self.path_index = None;
