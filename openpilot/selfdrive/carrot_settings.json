@@ -500,6 +500,9 @@
             "CanfdHDA2",
             "HyundaiCanfdClusterDirectTx",
             "CanfdDebug",
+            "CanfdBvmView",
+            "CanfdBvmAltTime",
+            "CanfdBvmReverse",
             "HDPuse",
             "CcncClusterDisplay",
             "CcncTrafficBackground",
@@ -3511,6 +3514,71 @@
       "max": 1299,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBvmView",
+      "title": "계기판 사각지대 카메라 보기",
+      "descr": "0: 끔, 1: 왼쪽, 2: 오른쪽, 3: 양쪽(7 전송, 실차 무반응), 4: 왼쪽·오른쪽 번갈아(간격은 '사각지대 카메라 교대 간격', 기본 1초, 최소 0.2초), 11~16: 0x400 byte4에 1~6을 그대로(차는 좌 1~3, 우 4~6). 깜빡이를 켜지 않고 계기판 사각지대 카메라 화면만 띄웁니다. 뷰 상태 메시지(0x400 byte4)를 순정과 같은 5Hz로 대신 보냅니다. 화면 표시 전용이며 조향·제동과 무관합니다. 계기판 카메라 창은 하나뿐이라 양쪽 동시 표시는 안 됩니다. 재부팅하면 0.",
+      "egroup": "START",
+      "etitle": "Cluster Blind-Spot Camera View",
+      "edescr": "0: Off, 1: Left, 2: Right, 3: Both (sends 7, no reaction on the car), 4: Left and right alternating (interval: Blind-Spot Camera Alternate Interval, default 1 s), 11..16: byte 4 of 0x400 = 1..6 as-is (the car uses 1..3 left, 4..6 right). Shows the cluster blind-spot camera without turning the blinker on by sending the view status message (0x400 byte 4) at the stock 5 Hz. Display only, unrelated to steering or braking. The cluster has a single camera window, so both sides cannot be shown at once. Resets to 0 on reboot.",
+      "cgroup": "启动设置",
+      "ctitle": "仪表盘盲区摄像头画面",
+      "cdescr": "0: 关闭, 1: 左, 2: 右, 3: 两侧(发送 7，实车无反应), 4: 左右交替(间隔见「盲区摄像头交替间隔」，默认 1 秒)，11~16: 0x400 第4字节原样写入 1~6(车辆左 1~3、右 4~6)。不打开转向灯，只显示仪表盘盲区摄像头画面，方法是以原厂同样的 5Hz 代发画面状态消息(0x400 第4字节)。仅用于显示，与转向、制动无关。仪表盘只有一个摄像头窗口，无法同时显示两侧。重启后恢复为 0。",
+      "min": 0,
+      "max": 16,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBvmAltTime",
+      "title": "사각지대 카메라 교대 간격",
+      "descr": "'계기판 사각지대 카메라 보기' 4(왼쪽·오른쪽 번갈아)에서 한쪽을 보여주는 시간, 0.1초 단위. 2(0.2초, 최소)~100(10초), 기본 10(1초). 0.2초가 최소인 이유: 순정과 같은 5Hz로만 보내기 때문(더 빠르면 같은 ID 충돌 위험). 바로 적용됩니다.",
+      "egroup": "START",
+      "etitle": "Blind-Spot Camera Alternate Interval",
+      "edescr": "Time each side is shown in Cluster Blind-Spot Camera View mode 4 (left/right alternating), in 0.1 s. 2 (0.2 s, minimum)..100 (10 s), default 10 (1 s). 0.2 s is the floor because the frame is sent at the stock 5 Hz only (faster risks a same-ID collision). Applies immediately.",
+      "cgroup": "启动设置",
+      "ctitle": "盲区摄像头交替间隔",
+      "cdescr": "仪表盘盲区摄像头画面模式 4(左右交替)中每侧显示的时间，单位 0.1 秒。2(0.2 秒，最小)~100(10 秒)，默认 10(1 秒)。最小 0.2 秒是因为只以原厂相同的 5Hz 发送(更快会有同 ID 冲突风险)。立即生效。",
+      "min": 2,
+      "max": 100,
+      "default": 10,
+      "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBvmReverse",
+      "title": "후진 때 사각지대 카메라",
+      "descr": "후진(R)하면 계기판에 고른 쪽 사각지대 카메라를 띄웁니다. R에서 빼면 원래대로 돌아갑니다.\nCAN-FD 차 중 사각지대 카메라(BVM)가 있는 차. 바로 적용됩니다.\nR에서는 「계기판 사각지대 카메라 보기」보다 이 설정이 먼저입니다.",
+      "egroup": "START",
+      "etitle": "Blind-spot camera in reverse",
+      "edescr": "In reverse (R) the cluster shows the chosen side's blind-spot camera. Leaving R returns to normal.\nCAN-FD cars with a blind-spot camera (BVM). Applies immediately.\nIn R this setting wins over \"Cluster Blind-Spot Camera View\".",
+      "cgroup": "启动设置",
+      "ctitle": "倒车时显示盲区摄像头",
+      "cdescr": "倒车(R)时在仪表盘显示所选一侧的盲区摄像头。离开 R 后恢复原状。\n带盲区摄像头(BVM)的 CAN-FD 车。立即生效。\n在 R 挡时本设置优先于「仪表盘盲区摄像头画面」。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "options": {
+        "ko": [
+          "끔",
+          "왼쪽",
+          "오른쪽"
+        ],
+        "en": [
+          "Off",
+          "Left",
+          "Right"
+        ],
+        "zh": [
+          "关闭",
+          "左",
+          "右"
+        ]
+      }
     },
     {
       "group": "레이더설정",

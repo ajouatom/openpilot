@@ -133,6 +133,21 @@ pub fn messages(
             [cc.get_left_blinker(), cc.get_right_blinker()],
         )?);
     }
+    let in_reverse = state
+        .out
+        .get_root_as_reader::<car_state::Reader<'_>>()?
+        .get_gear_shifter()?
+        == car_state::GearShifter::Reverse;
+    if let Some(frame) = super::bvm::view_frame(
+        c.frame,
+        config.bus.ecan,
+        c.settings.bvm_view,
+        c.settings.bvm_alt_time,
+        c.settings.bvm_reverse,
+        in_reverse,
+    ) {
+        result.push(frame);
+    }
     if matches!(c.settings.camera, 2 | 3) {
         c.buttons.toggle(cc, state)?;
     }
