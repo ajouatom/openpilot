@@ -121,7 +121,8 @@ impl LongitudinalPlanner {
             coasting_percent: 0,
             coasting_param_time: 1.,
             coasting_target: 0.,
-            since_standstill: 0.,
+            // No standstill seen yet: StopGo departure assist needs a real stop first.
+            since_standstill: f64::INFINITY,
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
         })
     }
