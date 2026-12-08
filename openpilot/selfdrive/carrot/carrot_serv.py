@@ -256,7 +256,7 @@ class CarrotServ:
     self.xDistToTurn = 0
     self.xTurnInfoNext = -1
     self.xDistToTurnNext = 0
-    self.vehicleNaviAtcControl = False
+    self.vehicleNaviRouteDrive = False
     self.vehicle_navi_tbt_active = False
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
@@ -346,7 +346,7 @@ class CarrotServ:
     self.vehicleNaviCurveSpeedFactor = min(3.0, max(0.5, raw_curve_factor * 0.01))
     self.vehicleNaviCurveControlEnd = max(0.0, float(self._get_int_param("VehicleNaviCurveCtrlEnd", 3)))
     self.vehicleNaviJunctionAssist = self._get_bool_param("VehicleNaviJunctionAssist", False)
-    self.vehicleNaviAtcControl = self._get_bool_param("VehicleNaviAtcControl", False)
+    self.vehicleNaviRouteDrive = self._get_bool_param("VehicleNaviRouteDrive", False)
     self.vehicleSpeedCameraControlMode = min(3, max(0, self.params.get_int("VehicleSpeedCameraControlMode")))
     self.autoNaviSpeedSafetyFactor = float(self.params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01
     self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -1771,7 +1771,7 @@ class CarrotServ:
 
   def _apply_vehicle_navi_tbt(self, CS, delta_dist=0.0):
     self.vehicle_navi_guidance = None
-    if (not getattr(self, "vehicleNaviAtcControl", False) or self.external_navigation_active
+    if (not getattr(self, "vehicleNaviRouteDrive", False) or self.external_navigation_active
         or self.xTurnInfo >= 0 or getattr(self, "nGoPosDist", 0) > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
       self.vehicle_navi_tbt_display_type = 0

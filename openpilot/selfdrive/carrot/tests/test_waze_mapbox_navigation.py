@@ -64,7 +64,7 @@ def navigation(monkeypatch):
 ))
 def test_armed_ramp_speed_anticipates_only_the_confirmed_exit_taper(navigation, turn, junction_side, lane, taper_distance, advance):
   serv, sm, values, update = navigation
-  values.update(VehicleNaviAtcControl=1, VehicleNaviRampCurveControl=1,
+  values.update(VehicleNaviRouteDrive=1, VehicleNaviRampCurveControl=1,
                 VehicleNaviCurveMppControl=1, VehicleNaviCurveCtrlEnd=3)
   sm.alive['navInstruction'] = sm.valid['navInstruction'] = False
   cs = sm['carState']
@@ -95,7 +95,7 @@ def test_armed_ramp_speed_anticipates_only_the_confirmed_exit_taper(navigation, 
 def test_freeway_fork_left_staying_on_mainline_does_not_slow(navigation, turn, junction_side, taper_distance, ramp, mainline,
                                                             slows):
   serv, sm, values, update = navigation
-  values.update(VehicleNaviAtcControl=1)
+  values.update(VehicleNaviRouteDrive=1)
   sm.alive['navInstruction'] = sm.valid['navInstruction'] = False
   cs = sm['carState']
   cs.canValid = cs.vehicleNaviCurveRoadAllowed = True
@@ -116,7 +116,7 @@ def test_freeway_fork_left_staying_on_mainline_does_not_slow(navigation, turn, j
                                            (0x43, 'right'), (0x60, ''), (0x69, '')])
 def test_roundabout_guidance_does_not_enable_atc(navigation, code, modifier):
   serv, sm, values, update = navigation
-  values['VehicleNaviAtcControl'] = 1
+  values['VehicleNaviRouteDrive'] = 1
   sm.alive['navInstruction'] = sm.valid['navInstruction'] = False
   if code in (0x43, 0x60, 0x69):
     sm['carState'].vehicleNaviTurnInfo = 2
@@ -260,7 +260,7 @@ def test_route_geometry_follows_guidance_owner(navigation):
 def test_stock_atc_applies_separate_settings_only_to_stock_guidance(
     navigation, separate, external, stock_mode, expected_turn, expected_speed):
   serv, sm, values, update = navigation
-  values.update(VehicleNaviAtcControl=1, VehicleNaviAtcSeparateSettings=int(separate),
+  values.update(VehicleNaviRouteDrive=1, VehicleNaviAtcSeparateSettings=int(separate),
                 VehicleNaviAtcMode=stock_mode, VehicleNaviAtcTurnSpeed=15,
                 VehicleNaviAtcTurnEnd=12, VehicleNaviAtcMapChange=1)
   sm["carState"].vehicleNaviTurnInfo = 2
@@ -288,7 +288,7 @@ def test_stock_atc_applies_separate_settings_only_to_stock_guidance(
 def test_stock_atc_highway_speed_follows_road_class_and_settings(
     navigation, separate, stock_highway, stock_speed, expected):
   serv, sm, values, update = navigation
-  values.update(AutoTurnControlHighwaySpeed=65, VehicleNaviAtcControl=1,
+  values.update(AutoTurnControlHighwaySpeed=65, VehicleNaviRouteDrive=1,
                 VehicleNaviAtcSeparateSettings=int(separate), VehicleNaviAtcMode=2,
                 VehicleNaviAtcTurnSpeed=15, VehicleNaviAtcHighwaySpeed=stock_speed)
   state = sm["carState"]
@@ -318,7 +318,7 @@ def test_use_hipass_skips_tollgate_atc_deceleration_and_preserves_legacy_when_of
   navigation, use_hipass, expected_speed, expect_no_decel,
 ):
   serv, sm, values, update = navigation
-  values.update(UseHiPass=use_hipass, AutoTurnControl=2, VehicleNaviAtcControl=1, AutoTurnControlTurnEnd=5)
+  values.update(UseHiPass=use_hipass, AutoTurnControl=2, VehicleNaviRouteDrive=1, AutoTurnControlTurnEnd=5)
   state = sm["carState"]
   state.vEgo = 70.0 / 3.6
   state.speedLimit = 40.0

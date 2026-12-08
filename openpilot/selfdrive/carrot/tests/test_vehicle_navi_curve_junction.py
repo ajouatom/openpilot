@@ -916,7 +916,7 @@ def test_carrot_serv_vehicle_navi_atc_gating_and_priority():
   serv.xTurnInfo = -1
   serv.xDistToTurn = 0.0
   serv.szTBTMainText = ""
-  serv.vehicleNaviAtcControl = False
+  serv.vehicleNaviRouteDrive = False
   serv.vehicle_navi_tbt_active = False
 
   cs = _serv_cs(speed_limit=100, v_ego=25.0)
@@ -931,7 +931,7 @@ def test_carrot_serv_vehicle_navi_atc_gating_and_priority():
   assert serv.szTBTMainText == ""
 
   # Opt-in on -> populates xTurnInfo/xDistToTurn/szTBTMainText and drives ATC fork right
-  serv.vehicleNaviAtcControl = True
+  serv.vehicleNaviRouteDrive = True
   serv._apply_vehicle_navi_tbt(cs)
   assert (serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText) == (4, pytest.approx(220.0), "우측 출구")
   atc_desired, atc_type, _, _ = serv.update_auto_turn(90.0, sm, serv.xTurnInfo, serv.xDistToTurn, True)
@@ -1097,7 +1097,7 @@ def test_vehicle_bump_active_carrot_does_not_clobber_stock_navi_instruction(monk
     "AutoNaviSpeedCtrlEnd": 10, "AutoNaviSpeedDecelRate": 120,
     "AutoNaviRearCameraHoldDistance": 100, "AutoNaviSpeedSafetyFactor": 100,
     "AutoNaviCountDownMode": 0, "VehicleNaviCanControl": 1,
-    "VehicleNaviAtcControl": 1, "AutoTurnControl": 2,
+    "AutoTurnControl": 2,
     "AutoTurnControlSpeedTurn": 25, "AutoTurnControlTurnEnd": 5,
     "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1,
   }
@@ -1134,6 +1134,12 @@ def test_vehicle_bump_active_carrot_does_not_clobber_stock_navi_instruction(monk
   sent = {}
   pm = SimpleNamespace(send=lambda name, msg: sent.update({name: msg}))
   serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
+  assert not sent["carrotMan"].carrotMan.vehicleNaviAtcActive
+  assert not sent["navInstructionCarrot"].valid
+  assert sent["carrotMan"].carrotMan.activeCarrot == 5
+
+  values["VehicleNaviRouteDrive"] = 1
+  serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
 
   nic = sent["navInstructionCarrot"]
   assert sent["carrotMan"].carrotMan.activeCarrot == 5
@@ -1142,6 +1148,12 @@ def test_vehicle_bump_active_carrot_does_not_clobber_stock_navi_instruction(monk
   assert nic.navInstructionCarrot.maneuverModifier == "right"
   assert nic.navInstructionCarrot.maneuverDistance == pytest.approx(80.0)
   assert len(nic.navInstructionCarrot.allManeuvers) == 1
+
+  values["VehicleNaviRouteDrive"] = 0
+  serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
+  assert not sent["carrotMan"].carrotMan.vehicleNaviAtcActive
+  assert not sent["navInstructionCarrot"].valid
+  assert sent["carrotMan"].carrotMan.activeCarrot == 5
 
 
 def test_carplay_tmap_0x2a3_0x41_straight_and_0x93_0x95_ramps(monkeypatch):
@@ -1181,7 +1193,7 @@ def test_carplay_tmap_0x2a3_0x41_straight_and_0x93_0x95_ramps(monkeypatch):
     "AutoNaviSpeedCtrlEnd": 10, "AutoNaviSpeedDecelRate": 120,
     "AutoNaviRearCameraHoldDistance": 100, "AutoNaviSpeedSafetyFactor": 100,
     "AutoNaviCountDownMode": 0, "VehicleNaviCanControl": 1,
-    "VehicleNaviAtcControl": 1, "AutoTurnControl": 2,
+    "VehicleNaviRouteDrive": 1, "AutoTurnControl": 2,
     "AutoTurnControlSpeedTurn": 25, "AutoTurnControlTurnEnd": 5,
     "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1,
   }
@@ -1244,7 +1256,7 @@ def test_stock_navi_0x2a3_0xb7_straight_enables_noo_without_atc(monkeypatch):
     "AutoNaviSpeedCtrlEnd": 10, "AutoNaviSpeedDecelRate": 120,
     "AutoNaviRearCameraHoldDistance": 100, "AutoNaviSpeedSafetyFactor": 100,
     "AutoNaviCountDownMode": 0, "VehicleNaviCanControl": 1,
-    "VehicleNaviAtcControl": 1, "AutoTurnControl": 2,
+    "VehicleNaviRouteDrive": 1, "AutoTurnControl": 2,
     "AutoTurnControlSpeedTurn": 25, "AutoTurnControlTurnEnd": 5,
     "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1,
   }
