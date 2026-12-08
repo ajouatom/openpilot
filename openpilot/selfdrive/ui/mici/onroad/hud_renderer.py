@@ -13,8 +13,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   navigation_status_presentation,
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
-from openpilot.selfdrive.ui.mici.onroad import blend_colors, SIDE_PANEL_WIDTH
-from openpilot.selfdrive.ui.dm_preview import preview_rect
+from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -130,19 +129,21 @@ OBD_TIRE_STALE_NS = 30 * 10**9  # tiresMonoTime older than this shows "--"
 OBD_TIRE_LOW_PSI = 31.0  # psi text turns red below this
 
 
-def obd_tire_panel_rect(x, y, width, height, dm_enabled, badges_bottom):
-  """Panel box on the full road-view rect (side panel included), the same frame preview_rect() uses.
+OBD_TIRE_PANEL_SIZE = 150, 72  # w, h on the C4 536x240 screen (content rect 476 wide)
 
-  DM off: the compact DM slot itself; augmented_road_view then skips the DM preview so nothing draws twice.
-  DM on: the right column just above that slot, starting below the eGPU/CAN badges (badges_bottom) and y+69
-  (under the traffic/pause box when ShowDateTime pushes it right). Same x/width as the slot, so it stays clear of
-  the override/junction label (ends x~376), the gear box (ends x~373) and the side panel (starts width-60).
+
+def obd_tire_panel_rect(x, y, width, badges_bottom):
+  """Panel box (x, y, w, h) in the top-right corner of the content rect (side panel excluded).
+
+  Right edge 8 px inside the content (still inside its rounded corner), so x = 318 on C4: right of info_right (316),
+  where the time/traffic/debug text stops (a 2-digit signal countdown ends ~322 with date+time on).
+  Bottom at y 76, just above the stock-navi junction badge (y 77+) and the override label (y ~91-121), both centred on
+  x ~336 (x ~274-398); 72 px tall instead of ~96 keeps it clear of them. Lane-change arrows are transient and drawn
+  over it. eGPU/CAN badges (right-aligned at x 452, bottom y 38/44/76) push it below them, where it can cover those
+  transient navi labels: there is no free 150 px box elsewhere in the top band.
   """
-  slot_x, slot_y, slot_w, slot_h = preview_rect(x, y, width, height, True)
-  if not dm_enabled:
-    return slot_x, slot_y, slot_w, slot_h
-  top = max(y + 69, badges_bottom + 4)
-  return slot_x, top, slot_w, slot_y - 5 - top
+  w, h = OBD_TIRE_PANEL_SIZE
+  return x + width - 8 - w, max(y + 4, badges_bottom + 4), w, h
 
 
 def obd_tire_cells(tires, tires_mono_ns, now_ns):
@@ -445,23 +446,22 @@ class HudRenderer(Widget):
     # 2x2 per-tire psi/degC from obdData (param ObdBleDongle), car layout: FL FR / RL RR. Display only.
     if not (ui_state.started and ui_state.obd_ble_dongle):
       return
-    # rect is the content rect; the slot math needs the full rect (side panel included) like the DM preview
-    x, y, w, h = obd_tire_panel_rect(rect.x, rect.y, rect.width + SIDE_PANEL_WIDTH, rect.height,
-                                     ui_state.dm_enabled, self._badges_bottom)
+    x, y, w, h = obd_tire_panel_rect(rect.x, rect.y, rect.width, self._badges_bottom)
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.2, 8, rl.Color(0, 0, 0, 150))
     obd = ui_state.sm['obdData']
     cells = obd_tire_cells(obd.tires, obd.tiresMonoTime, time.monotonic_ns())
     cell_w, cell_h = w / 2, h / 2
-    psi_font = int(cell_h * 0.46)
-    while psi_font > 10 and measure_text_cached(self._font_display, "88.8", psi_font).x > cell_w - 4:
+    # 23 px psi over 18 px degC in a 36 px row: the digits (~0.73 of the font size) fill it, not the line boxes
+    psi_font = int(cell_h * 0.66)
+    while psi_font > 10 and measure_text_cached(self._font_display, "88.8", psi_font).x > cell_w - 6:
       psi_font -= 1
-    temp_font = max(9, round(psi_font * 0.8))
+    temp_font = max(9, round(psi_font * 0.78))
     for i, (psi, temp, low) in enumerate(cells):
       cx = x + cell_w * (i % 2 + 0.5)
       top = y + cell_h * (i // 2)
-      draw_text_ui_style(psi, cx, top + cell_h * 0.34, psi_font, rl.Color(255, 70, 70, 255) if low else rl.WHITE,
+      draw_text_ui_style(psi, cx, top + cell_h * 0.30, psi_font, rl.Color(255, 70, 70, 255) if low else rl.WHITE,
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
-      draw_text_ui_style(temp, cx, top + cell_h * 0.76, temp_font, rl.Color(250, 199, 117, 255),  # amber #FAC775
+      draw_text_ui_style(temp, cx, top + cell_h * 0.78, temp_font, rl.Color(250, 199, 117, 255),  # amber #FAC775
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:

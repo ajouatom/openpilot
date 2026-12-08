@@ -334,4 +334,10 @@ struct ObdData @0xa4f1eb3323f5f582 {
   outdoorTemp @36 :Float32;
   requestedChargeCurrent @37 :Float32;
   raw @38 :List(ObdRaw);     # every response received since the previous message
+  # 7E4 220135/220136 per-module figure in %, as the owner's logger (det_m01..32): 100.0 = new, lower = more worn.
+  moduleDeterioration @39 :List(Float32);  # modules 1..32 (6 cells each); NaN for a half not read
+  deteriorationMax @40 :Float32;           # highest module % (least worn)
+  deteriorationMaxCellNo @41 :UInt8;       # 220105 byte 30 (Torque "Minimum Deterioration Cell No"); 0 unknown
+  deteriorationMin @42 :Float32;           # lowest module % (most worn)
+  deteriorationMinCellNo @43 :UInt8;       # 220105 byte 27 (Torque "Maximum Deterioration Cell No"); 0 unknown
 }

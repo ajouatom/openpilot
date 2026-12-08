@@ -86,6 +86,12 @@ ALERT_CRITICAL_REBOOT = Alert(
 )
 
 
+def _mici_case(text: str) -> str:
+  """mici lowercases English alerts by design. Translated text (any non-ASCII, e.g. Korean) keeps its case so
+  acronyms stay readable: "기어 [R] 상태", "HDA" (owner 12-08; was "기어 [r] 상태", "hda")."""
+  return text if not text.isascii() else text.lower()
+
+
 class AlertRenderer(Widget):
   def __init__(self):
     super().__init__()
@@ -300,7 +306,7 @@ class AlertRenderer(Widget):
     icon_side = alert_layout.icon.side if alert_layout.icon is not None else None
 
     # TODO: hack
-    alert_text1 = alert.text1.lower().replace('calibrating: ', 'calibrating:\n')
+    alert_text1 = _mici_case(alert.text1).replace('calibrating: ', 'calibrating:\n')
     can_draw_second_line = False
     # TODO: there should be a common way to determine font size based on text length to maximize rect
     if len(alert_text1) <= 12:
@@ -330,7 +336,7 @@ class AlertRenderer(Widget):
     self._alert_text1_label.set_alignment(TextAlignment.LEFT if icon_side != 'left' else TextAlignment.RIGHT)
     self._alert_text1_label.render(text_rect1)
 
-    alert_text2 = alert.text2.lower()
+    alert_text2 = _mici_case(alert.text2)
 
     #print(f"Alert: {alert.text1} | {alert.text2} | {alert.size} | {alert.status} | {alert.visual_alert} | {alert.alert_type}")
 

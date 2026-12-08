@@ -161,7 +161,7 @@ def test_param_off_releases_dongle_and_restores():
 
 def test_fill_into_capnp_nan_for_unknown():
   d, _, clock, out = make()
-  run_until(d, clock, 1000 + 8)
+  run_until(d, clock, 1000 + 15)  # the first cycle reaches the 60 s DIDs (cells, deterioration) last
   ev = log.Event.new_message()
   fill(ev.init('obdData'), out[-1] | {'raw': [(0x7A0, 0xC00B, b'\x01\x02', 5)]})
   with log.Event.from_bytes(ev.to_bytes()) as e:
@@ -170,12 +170,14 @@ def test_fill_into_capnp_nan_for_unknown():
   assert [round(t.pressurePsi, 1) for t in o.tires] == [34.8, 34.6, 38.6, 38.2]
   assert [t.temperatureC for t in o.tires] == [32, 32, 29, 29]
   assert o.socBms == pytest.approx(91.5) and o.cellVoltageMaxNo == 178
+  assert len(o.moduleDeterioration) == 32 and o.deteriorationMin == pytest.approx(96.8) and o.deteriorationMinCellNo == 84
   assert (o.raw[0].ecu, o.raw[0].did, o.raw[0].data, o.raw[0].monoTime) == (0x7A0, 0xC00B, b'\x01\x02', 5)
   ev = log.Event.new_message()
   fill(ev.init('obdData'), {'state': 'searching', 'connected': False, 'tiresMonoTime': 0, 'raw': []})
   o = ev.obdData
   assert math.isnan(o.socBms) and math.isnan(o.outdoorTemp) and math.isnan(o.requestedChargeCurrent)
   assert len(o.tires) == 0 and len(o.cellVoltages) == 0 and o.cellVoltageMinNo == 0
+  assert len(o.moduleDeterioration) == 0 and math.isnan(o.deteriorationMax) and o.deteriorationMaxCellNo == 0
 
 
 def test_ble_link_turns_bredr_off_once_and_restores_only_that(monkeypatch):

@@ -11,6 +11,7 @@ import struct
 NAN = math.nan
 TIRES = 0x7A0, 0xC00B  # BDC/TPMS
 CELL_DIDS = 0x0102, 0x0103, 0x0104, 0x010A, 0x010B, 0x010C  # 32 cells each, cells 1..192 in this order
+DET_DIDS = 0x0135, 0x0136  # 16 modules each, modules 1..32 in this order (6 cells per module)
 
 
 def _s8(x):
@@ -65,6 +66,9 @@ def bms_0105(b):
     'remainingEnergy': _u16(b, 28) * 2 / 1000,  # Wh*2 -> kWh
     'socDisplay': b[31] / 2,
     'moduleTempsHigh': [_s8(x) for x in b[9:16]] + [_s8(x) for x in b[39:43]],  # B06..B12, B13..B16
+    # Torque map ab / ae: "Maximum / Minimum Deterioration Cell No". 09-24: ab = 84 sits in module 14 (cells 79..84),
+    # one of the two lowest modules (96.8 %), so ab pairs with the lowest % (deteriorationMin). ae read 0 (unknown).
+    'deteriorationMinCellNo': b[27], 'deteriorationMaxCellNo': b[30],
   }
 
 
@@ -94,6 +98,12 @@ def tires(b):
   return [(b[4 + 5 * i] / 5, b[5 + 5 * i] - 50) for i in range(4)]
 
 
+def deterioration(b):
+  """7E4 220135/220136: 32 u16 at bytes 4..67, 0.1 %. The odd slots (1, 3, .. 31) hold the 16 module values, the even
+  slots read 100.0 (owner's logger det_mXX, "짝수 위치가 실제값"). 100.0 = new, lower = more worn."""
+  return [_u16(b, 6 + 4 * i) / 10 for i in range(16)] if len(b) >= 68 else []
+
+
 def cells(b):
   """7E4 220102..22010C: 32 cell voltages at bytes 4..35, V*50."""
   return [x / 50 for x in b[4:36]] if len(b) >= 36 else []
@@ -114,6 +124,11 @@ def decode_all(latest):
   blocks = [cells(latest.get((0x7E4, did), b'')) for did in CELL_DIDS]
   if any(blocks):
     out['cellVoltages'] = [v for blk in blocks for v in (blk or [NAN] * 32)]
+  det = [deterioration(latest.get((0x7E4, did), b'')) for did in DET_DIDS]
+  if any(det):
+    mods = out['moduleDeterioration'] = [v for blk in det for v in (blk or [NAN] * 16)]
+    known = [v for v in mods if not math.isnan(v)]
+    out['deteriorationMin'], out['deteriorationMax'] = min(known), max(known)
   if TIRES in latest:
     out['tires'] = tires(latest[TIRES])
   return out

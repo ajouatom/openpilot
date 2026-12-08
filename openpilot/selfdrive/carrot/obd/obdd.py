@@ -17,7 +17,7 @@ import os
 import time
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.carrot.obd.decode import CELL_DIDS, NAN, TIRES, decode_all, tires
+from openpilot.selfdrive.carrot.obd.decode import CELL_DIDS, DET_DIDS, NAN, TIRES, decode_all, tires
 from openpilot.selfdrive.carrot.obd.diag import CLEAR, DIAG_DIR, DIDS, is_parked, parse
 from openpilot.selfdrive.carrot.obd.elm327 import Elm
 
@@ -30,6 +30,7 @@ SCHEDULE = (
   (0, 0x7E4, 0x0101),   # BMS: SOC, pack V/A, temperatures, cell extremes, rpm
   (10, 0x7E4, 0x0105),  # BMS: SOH, display SOC, power limits, remaining energy
   *((60, 0x7E4, did) for did in CELL_DIDS),  # 192 cell voltages
+  *((60, 0x7E4, did) for did in DET_DIDS),   # 32 module deterioration values (slow-changing)
 )
 PERIOD = {(ecu, did): period for period, ecu, did in SCHEDULE}
 CYCLE_S = 1.0
@@ -256,6 +257,8 @@ def fill(o, snap):
   o.state, o.connected, o.tiresMonoTime = snap['state'], snap['connected'], snap['tiresMonoTime']
   o.cellVoltageMaxNo, o.cellVoltageMinNo = snap.get('cellVoltageMaxNo', 0), snap.get('cellVoltageMinNo', 0)
   o.moduleTemps, o.cellVoltages = snap.get('moduleTemps', []), snap.get('cellVoltages', [])
+  o.moduleDeterioration = snap.get('moduleDeterioration', [])
+  o.deteriorationMaxCellNo, o.deteriorationMinCellNo = snap.get('deteriorationMaxCellNo', 0), snap.get('deteriorationMinCellNo', 0)
   for dst, (ecu, did, data, mono) in zip(o.init('raw', len(snap['raw'])), snap['raw'], strict=True):
     dst.ecu, dst.did, dst.data, dst.monoTime = ecu, did, bytes(data), mono
 

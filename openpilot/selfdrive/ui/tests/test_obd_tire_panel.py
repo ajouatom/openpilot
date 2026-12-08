@@ -1,4 +1,4 @@
-# mici OBD tire panel (param ObdBleDongle -> obdData.tires): wiring, slot choice, "--" on stale, red threshold.
+# mici OBD tire panel (param ObdBleDongle -> obdData.tires): wiring, top-right box, "--" on stale, red threshold.
 # hud_renderer needs pyray/msgq, so the pure helpers are compiled out of its AST (same trick as test_egl_shutdown).
 import ast
 import math
@@ -7,14 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from openpilot.selfdrive.ui.dm_preview import preview_rect
 from openpilot.selfdrive.ui.tests import test_mici_road_view_mode as road_view_test
 
 UI_DIR = Path(__file__).resolve().parents[1]
 HUD = UI_DIR / "mici" / "onroad" / "hud_renderer.py"
 ROAD_VIEW = UI_DIR / "mici" / "onroad" / "augmented_road_view.py"
 UI_STATE = UI_DIR / "ui_state.py"
-FULL = (0, 0, 536, 240)  # comma four onroad rect; the side panel starts at x 476
+CONTENT = (0, 0, 476, 240)  # comma four onroad content rect; the 60 px side panel starts at x 476
+# Boxes measured with the HUD fonts (KaiGenGothicKR-Bold / Inter-SemiBold) at the HUD's sizes, (x0, y0, x1, y1)
+NAVI_LABELS = (274, 77, 398, 124)  # junction badge "FORK 500m" (22 px, y 77) + override label (30 px), centred on x 336
+SIGNAL_PAUSE = (237, 19, 285, 67)  # pause icon at time_block_right + 12 with date+time on (time block ends x 225)
+INFO_RIGHT = 476 - 24 - 128 - 8  # _draw_steering_wheel: time/traffic/debug text stays left of this
 NOW = 1_000 * 10**9
 
 screen = road_view_test.screen  # the real AugmentedRoadView._render with mocked renderers
@@ -39,7 +42,7 @@ def helpers():
   keep = [n for n in tree.body
           if (isinstance(n, ast.FunctionDef) and n.name.startswith("obd_tire_")) or
           (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith("OBD_TIRE_") for t in n.targets))]
-  ns = {"math": math, "preview_rect": preview_rect}
+  ns = {"math": math}
   exec(compile(ast.Module(body=keep, type_ignores=[]), str(HUD), "exec"), ns)
   return SimpleNamespace(**{k: v for k, v in ns.items() if k.startswith(("obd_tire_", "OBD_TIRE_"))})
 
@@ -55,25 +58,23 @@ def test_hud_draws_the_panel_after_the_badges_from_obd_data():
   for name in ("_draw_egpu_badge", "_draw_can_badge"):
     assert "self._badges_bottom = badge.y + badge.height" in ast.unparse(_method(tree, "HudRenderer", name)), name
   draw = ast.unparse(_method(tree, "HudRenderer", "_draw_obd_tires"))
-  for needle in ("ui_state.started", "ui_state.obd_ble_dongle", "ui_state.dm_enabled", "obdData", "SIDE_PANEL_WIDTH",
-                 "obd_tire_panel_rect", "obd_tire_cells", "tiresMonoTime"):
+  for needle in ("ui_state.started", "ui_state.obd_ble_dongle", "obdData", "obd_tire_panel_rect", "obd_tire_cells", "tiresMonoTime"):
     assert needle in draw, needle
+  assert "dm_enabled" not in draw  # the panel no longer uses the DM preview slot
 
 
-def test_road_view_skips_the_dm_preview_only_while_the_panel_owns_the_slot():
+def test_road_view_no_longer_gates_the_dm_preview():
   render = _method(_tree(ROAD_VIEW), "AugmentedRoadView", "_render")
   guards = [n for n in ast.walk(render) if isinstance(n, ast.If) and _calls(ast.Module(body=n.body, type_ignores=[]), "draw_onroad")]
-  assert len(guards) == 1
-  test = ast.unparse(guards[0].test)
-  assert "obd_ble_dongle" in test and "dm_enabled" in test
+  assert not guards and "obd_ble_dongle" not in ast.unparse(render)
 
 
-@pytest.mark.parametrize("obd,dm,drawn", ((False, False, True), (False, True, True), (True, True, True), (True, False, False)))
-def test_dm_preview_drawn_unless_obd_on_and_dm_off(screen, obd, dm, drawn):
+@pytest.mark.parametrize("obd", (False, True))
+def test_dm_preview_drawn_with_or_without_the_panel(screen, obd):
   view, state, _ = screen
-  state.obd_ble_dongle, state.dm_enabled = obd, dm
+  state.obd_ble_dongle = obd
   view._render(None)
-  assert view._driver_state_renderer.draw_onroad.call_count == int(drawn)
+  view._driver_state_renderer.draw_onroad.assert_called_once()
   view._hud_renderer.render.assert_called_once()
 
 
@@ -83,24 +84,25 @@ def test_ui_state_subscribes_and_refreshes_the_two_params():
   assert "'obdData'" in init
   update = ast.unparse(_method(tree, "UIState", "update_params"))
   assert "self.obd_ble_dongle = self.params.get_bool('ObdBleDongle')" in update
-  assert "self.dm_enabled = self.params.get_bool('DriverMonitoringEnabled')" in update
+  assert "dm_enabled" not in update
 
 
-def test_dm_off_uses_the_compact_dm_slot(helpers):
-  assert helpers.obd_tire_panel_rect(*FULL, False, 80) == preview_rect(*FULL, True) == (382, 144, 84, 84)
+def _overlap(box, x, y, w, h):
+  return x < box[2] and box[0] < x + w and y < box[3] and box[1] < y + h
 
 
-@pytest.mark.parametrize("badges_bottom", (0, 38, 44, 80))  # none, CAN only, eGPU only, eGPU + CAN
-def test_dm_on_goes_above_the_dm_slot_clear_of_the_measured_boxes(helpers, badges_bottom):
-  x, y, w, h = helpers.obd_tire_panel_rect(*FULL, True, badges_bottom)
-  slot_x, slot_y, slot_w, _ = preview_rect(*FULL, True)
-  assert (x, w) == (slot_x, slot_w)
-  assert x > 376  # override/junction label and gear box end at x 376 / 373
-  assert x + w <= FULL[2] - 60  # side panel
-  assert y >= max(69, badges_bottom + 4) and y + h < slot_y  # below the badges, above the DM eyes
-  assert h >= 50  # still room for two text rows per cell
-  if badges_bottom <= 65:
-    assert (y, h) == (69, 70)
+def test_top_right_and_clear_of_the_measured_boxes(helpers):
+  x, y, w, h = helpers.obd_tire_panel_rect(*CONTENT[:3], 0)
+  assert (x, y, w, h) == (318, 4, 150, 72)
+  assert x >= INFO_RIGHT and x + w <= CONTENT[2] - 8  # right status column, inside the content's rounded corner
+  assert not _overlap(NAVI_LABELS, x, y, w, h) and not _overlap(SIGNAL_PAUSE, x, y, w, h)
+  assert w * h > 1.8 * 84 * 70  # 1.8x the old 84x70 DM-slot panel (psi font 16 -> 23 px)
+
+
+@pytest.mark.parametrize("badges_bottom", (38, 44, 76))  # CAN only, eGPU only, eGPU + CAN
+def test_badges_push_it_down_inside_the_content(helpers, badges_bottom):
+  x, y, w, h = helpers.obd_tire_panel_rect(*CONTENT[:3], badges_bottom)
+  assert (x, w, h) == (318, 150, 72) and y == badges_bottom + 4 and y + h <= CONTENT[3]
 
 
 def test_real_22c00b_read_formats_psi_and_degc(helpers):

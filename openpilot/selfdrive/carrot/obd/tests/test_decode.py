@@ -24,6 +24,10 @@ R0924 = {
                      '9:00000000000000 A:00000000000000 B:00000000000000 C:00000000000000 D:00AAAAAAAAAAAA',
   (0x7A0, '22C00B'): '024 0:62C00BFFFFFF 1:F8AE52010000AD 2:52010000C14F01 3:0000BF4F010000 4:FF9EB09EB09EB0 5:9EB0AAAAAAAAAA',
   (0x7B3, '220100'): '027 0:6201007F9407 1:C8FF7C92570010 2:5A0010FFFFF0FF 3:0FFFFFFFFFFFFF 4:FF20545D6100FF 5:FF01FFFFFFAAAA',
+  (0x7E4, '220135'): '047 0:620135FFFFFF 1:FF03E803E803E8 2:03DC03E803E203 3:E803D603E803DE 4:03E803D603E803 5:DE03E803E203E8 '
+                     '6:03E603E803D403 7:E803E403E803D6 8:03E803E403E803 9:C803E803E403E8 A:03DEAAAAAAAAAA',
+  (0x7E4, '220136'): '047 0:620136FFFFFF 1:FF03E803E403E8 2:03DA03E803E403 3:E803DC03E803DA 4:03E803D803E803 5:E203E803DE03E6 '
+                     '6:03DE03E803D403 7:E803E003E803C8 8:03E803E603E803 9:D603E803E403E8 A:03E2AAAAAAAAAA',
 }
 for _did in CELL_DIDS:  # all 192 cells read 0xCB = 4.06 V in that record
   R0924[0x7E4, '22%04X' % _did] = ('027 0:62%04XFFFFFF 1:FFCBCBCBCBCBCB 2:CBCBCBCBCBCBCB 3:CBCBCBCBCBCBCB '
@@ -38,7 +42,11 @@ CSV_0924 = {
   'operatingHours': 1484.6058, 'isolationKohm': 3000, 'auxBatteryVoltage': 13.4, 'motorRpmRear': 0, 'motorRpmFront': 0,
   'inverterCapVoltage': 780, 'remainingEnergy': 74.826, 'indoorTemp': 22.0, 'outdoorTemp': 33.0,
   'requestedChargeCurrent': 0.0, 'dcLinkVoltage': 780.38, 'motorTorque': 0.0, 'mcuTemp': 31.84,
+  'deteriorationMin': 96.8, 'deteriorationMax': 100.0,  # det_min; det_m01 is the only 100.0
+  'deteriorationMinCellNo': 84, 'deteriorationMaxCellNo': 0,  # "000_Maximum / Minimum Deterioration Cell No"
 }
+DET_M_0924 = [100.0, 98.8, 99.4, 98.2, 99.0, 98.2, 99.0, 99.4, 99.8, 98.0, 99.6, 98.2, 99.6, 96.8, 99.6, 99.0,  # det_m01..16
+              99.6, 98.6, 99.6, 98.8, 98.6, 98.4, 99.4, 99.0, 99.0, 98.0, 99.2, 96.8, 99.8, 98.2, 99.6, 99.4]  # det_m17..32
 
 
 def latest(replies):
@@ -58,6 +66,9 @@ def test_full_cycle_matches_owner_decoded_log():
   assert out['tires'] == [(34.8, 32), (34.6, 32), (38.6, 29), (38.2, 29)]
   assert out['moduleTemps'] == [29] * 6 + [28] + [29] * 9  # B01..B16, B07 = 28
   assert len(out['cellVoltages']) == 192 and set(out['cellVoltages']) == {4.06}
+  assert out['moduleDeterioration'] == pytest.approx(DET_M_0924)  # det_n = 32
+  # 6 cells per module: the "max deterioration" cell 84 is in module 14, one of the two lowest
+  assert out['moduleDeterioration'][(84 - 1) // 6] == min(DET_M_0924)
 
 
 def test_unknown_stays_absent_or_nan():
@@ -70,6 +81,10 @@ def test_unknown_stays_absent_or_nan():
   one_block = decode_all({(0x7E4, 0x0103): payload(R0924[0x7E4, '220103'], '220103')})
   assert all(math.isnan(v) for v in one_block['cellVoltages'][:32]) and one_block['cellVoltages'][32:64] == [4.06] * 32
   assert TIRES not in one_block and 'tires' not in one_block
+  half = decode_all({(0x7E4, 0x0136): payload(R0924[0x7E4, '220136'], '220136')})
+  assert all(math.isnan(v) for v in half['moduleDeterioration'][:16]) and half['moduleDeterioration'][16:] == pytest.approx(DET_M_0924[16:])
+  assert (half['deteriorationMin'], half['deteriorationMax']) == pytest.approx((96.8, 99.8))
+  assert 'moduleDeterioration' not in decode_all({(0x7E4, 0x0135): payload(R0924[0x7E4, '220135'], '220135')[:60]})  # truncated
 
 
 @pytest.mark.parametrize('text', ['NO DATA', 'CAN ERROR', '?', '', '7F2231', 'STOPPED'])

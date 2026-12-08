@@ -19,3 +19,12 @@
 .carrot-obd-dialog .obd-danger { color: #ffbf9c; border-color: #ffbf9c; }
 .carrot-obd-dialog select { padding: 8px; background: #1b2937; color: #edf4fa; border: 1px solid #526476; border-radius: 8px; }
 .carrot-obd-dialog button:disabled { opacity: .45; }
+.carrot-obd-dialog .obd-det-ok { color: #8fe3a1; }
+.carrot-obd-dialog .obd-det-mid { color: #f9da86; }
+.carrot-obd-dialog .obd-det-bad { color: #ff8a80; font-weight: 700; }
+.carrot-obd-dialog .obd-det-grid div { display: flex; flex-direction: column; gap: 1px; background: #1b2937; }
+.carrot-obd-dialog .obd-det-grid small { font-size: 10px; opacity: .7; }
+.carrot-obd-dialog .obd-det-grid b { font-size: 12px; }
+.carrot-obd-dialog .obd-det-grid .obd-det-ok { background: #1f4d2c; }
+.carrot-obd-dialog .obd-det-grid .obd-det-mid { background: #5a4a14; }
+.carrot-obd-dialog .obd-det-grid .obd-det-bad { background: #5c1f1f; }

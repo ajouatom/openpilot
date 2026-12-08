@@ -19,6 +19,9 @@
     ["indoorTemp", "실내 온도", "°C", 1], ["outdoorTemp", "외기 온도", "°C", 1],
   ];
   const WHEELS = ["FL", "FR", "RL", "RR"];
+  const MODULES = 32, PER_MODULE = 6;  // E-GMP 192S = 32 modules x 6 cells (owner's project); 220135/36 give one % per module
+  const fin = (x) => typeof x === "number" && Number.isFinite(x);
+  const detClass = (x) => (x <= 97.5 ? "obd-det-bad" : x < 99.5 ? "obd-det-mid" : "obd-det-ok");  // owner's dashboard thresholds
   let dialog, timer, tab = "live", ecuSel = "7E4", data = null, busy = false, cancel = false, infoFull = false;
   const prevHex = new Map();
   const results = { obd: [], dtc: {}, info: {} };
@@ -73,26 +76,52 @@
   }
 
   function renderCells(live) {
-    const v = (live.cellVoltages || []).filter((x) => typeof x === "number");
+    const all = live.cellVoltages || [], det = live.moduleDeterioration || [], temps = live.moduleTemps || [];
+    const v = all.filter(fin);
     const out = [];
+    const avg = v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN;
     if (v.length) {
-      const avg = v.reduce((a, b) => a + b, 0) / v.length, max = Math.max(...v), min = Math.min(...v);
+      const max = Math.max(...v), min = Math.min(...v);
       out.push(el("p", `${t("cellSummary", "셀")} ${v.length}${t("count", "개")} · 평균 ${avg.toFixed(3)} V · 최고 ${max.toFixed(2)} · 최저 ${min.toFixed(2)} · 편차 ${((max - min) * 1000).toFixed(0)} mV`));
+    }
+    if (fin(live.deteriorationMin)) {
+      const at = (n) => (n ? ` (셀 #${n} · M${String(Math.ceil(n / PER_MODULE)).padStart(2, "0")})` : "");
+      out.push(el("p", `${t("detSummary", "열화도")} 최저 ${live.deteriorationMin.toFixed(1)} %${at(live.deteriorationMinCellNo)} · 최고 ${num(live.deteriorationMax, 1)} %${at(live.deteriorationMaxCellNo)} · SOH ${num(live.soh, 1)} %`));
+    }
+    if (det.some(fin)) {  // same tile look as the 192-cell grid (owner 12-08): one tile per module, % with color
+      const grid = el("div", null, "obd-cells obd-det-grid");
+      det.slice(0, MODULES).forEach((x, m) => {
+        const c = el("div", null, fin(x) ? detClass(x) : "");
+        c.append(el("small", `M${String(m + 1).padStart(2, "0")}`), el("b", fin(x) ? x.toFixed(1) : "-"));
+        c.title = `M${String(m + 1).padStart(2, "0")} · 셀 #${m * PER_MODULE + 1}~${(m + 1) * PER_MODULE}`;
+        grid.append(c);
+      });
+      out.push(el("h3", t("detGrid", "열화도 (모듈 32, %)")), grid);
+    }
+    if (v.length || det.some(fin)) {
+      const rows = [[t("module", "모듈"), t("moduleVolts", "셀 V 최저 / 평균 / 최고"), t("moduleTemp", "온도"), t("moduleDet", "열화도")]];
+      for (let m = 0; m < MODULES; m++) {
+        const c = all.slice(m * PER_MODULE, (m + 1) * PER_MODULE).filter(fin);
+        const volts = c.length ? `${Math.min(...c).toFixed(2)} / ${(c.reduce((a, b) => a + b, 0) / c.length).toFixed(3)} / ${Math.max(...c).toFixed(2)}` : "-";
+        const s = m >> 1;  // shortcut: 16 sensors B01..B16 assumed to cover 2 modules each (order not verified)
+        const d = el("span", fin(det[m]) ? `${det[m].toFixed(1)} %` : "-", fin(det[m]) ? detClass(det[m]) : "");
+        rows.push([`M${String(m + 1).padStart(2, "0")}`, volts, fin(temps[s]) ? `B${String(s + 1).padStart(2, "0")} ${temps[s].toFixed(0)} °C` : "-", d]);
+      }
+      out.push(el("h3", t("modules", "모듈별")), table(rows));
+    }
+    if (v.length) {
       const grid = el("div", null, "obd-cells");
-      (live.cellVoltages || []).forEach((x, i) => {
-        const c = el("div", typeof x === "number" ? x.toFixed(2) : "-");
-        c.title = `#${i + 1}`;
-        if (typeof x === "number") {
+      all.forEach((x, i) => {
+        const c = el("div", fin(x) ? x.toFixed(2) : "-");
+        c.title = `#${i + 1} · M${String(Math.floor(i / PER_MODULE) + 1).padStart(2, "0")}`;
+        if (fin(x)) {
           const dev = Math.max(-1, Math.min(1, (x - avg) / 0.02));  // ±20 mV full scale
           c.style.background = `hsl(${dev < 0 ? 0 : 210} 70% ${45 - Math.abs(dev) * 20}% / ${0.25 + Math.abs(dev) * 0.75})`;
         }
         grid.append(c);
       });
-      out.push(grid);
+      out.push(el("h3", t("cells", "셀 192")), grid);
     } else out.push(el("p", t("noCells", "셀 전압 대기 중 (60초마다 읽음)")));
-    const temps = live.moduleTemps || [];
-    if (temps.length) out.push(el("h3", t("moduleTemps", "모듈 온도")), table(temps.map((x, i) => [`B${String(i + 1).padStart(2, "0")}`, `${num(x, 0)} °C`])));
-    out.push(el("p", t("deterioration", "셀 열화 값: 아직 해독하지 않음 (ECU 데이터 탭 7E4 원본 참고)"), "obd-note"));
     body().replaceChildren(...out);
   }
 
