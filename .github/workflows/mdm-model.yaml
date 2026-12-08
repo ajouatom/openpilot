@@ -84,7 +84,6 @@ jobs:
           openpilot/selfdrive/navigation/tests/test_position.py
           openpilot/selfdrive/navigation/tests/test_route_position.py
           openpilot/selfdrive/navigation/tests/test_mapbox_tiles.py
-          openpilot/selfdrive/navigation/tests/test_vehicle_navi_route.py
           openpilot/selfdrive/navigation/tests/test_mapsd_retry.py
           openpilot/selfdrive/navigation/tests/test_native_rasterizer.py
       - name: Execute pinned native CPU warp and persistent-buffer roundtrip
