@@ -150,4 +150,28 @@ mod tests {
             assert!(view_frame(f, 0, 0, 10, 2, false).is_none());
         }
     }
+
+    #[test]
+    fn every_sent_view_is_inside_the_panda_whitelist() {
+        // Panda accepts byte 4 = 1..=7 only (safety_hyundai_canfd.h).
+        for mode in -2..=20 {
+            for reverse_side in 0..=3 {
+                for f in 0..400 {
+                    if let Some(pkt) = view_frame(
+                        f,
+                        0,
+                        sanitize_view(mode),
+                        3,
+                        reverse_side,
+                        reverse_side != 0,
+                    ) {
+                        assert!(
+                            (1..=7).contains(&pkt.data[4]),
+                            "mode {mode} side {reverse_side}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -735,10 +735,13 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
-  // SVM_STATUS_400(0x400) spoof: a cluster display status. Byte 4 is the view id and is free (0..255) so the
-  // remaining ids can be probed; every other byte must stay 0, exactly as the car sends it.
+  // SVM_STATUS_400(0x400) spoof: a cluster display status. Byte 4 is the camera view (a 3-bit single-window
+  // state: 1..3 left, 4..6 right, 7 the stock both-sides view); openpilot never sends 0 (off) or a probe
+  // value above 7. Every other byte must stay 0, exactly as the car sends it.
   if (addr == 0x400) {
-    bool shape_ok = (GET_BYTE(to_send, 0) == 0U) && (GET_BYTE(to_send, 1) == 0U) &&
+    int bvm_view = GET_BYTE(to_send, 4);
+    bool shape_ok = (bvm_view >= 1) && (bvm_view <= 7) &&
+                    (GET_BYTE(to_send, 0) == 0U) && (GET_BYTE(to_send, 1) == 0U) &&
                     (GET_BYTE(to_send, 2) == 0U) && (GET_BYTE(to_send, 3) == 0U) &&
                     (GET_BYTE(to_send, 5) == 0U) && (GET_BYTE(to_send, 6) == 0U) && (GET_BYTE(to_send, 7) == 0U);
     if (!shape_ok) {
