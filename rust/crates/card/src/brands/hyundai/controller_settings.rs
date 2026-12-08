@@ -11,6 +11,9 @@ pub struct Settings {
     pub spam: [i32; 3],
     pub speed_from_pcm: i32,
     pub debug: i32,
+    pub bvm_view: i32,
+    pub bvm_alt_time: i32,
+    pub bvm_reverse: i32,
     pub camera: i32,
     pub corner: i32,
     pub paddle: i32,
@@ -34,6 +37,9 @@ impl Settings {
             spam: [8, 30, 1],
             speed_from_pcm: 0,
             debug: 0,
+            bvm_view: 0,
+            bvm_alt_time: 10,
+            bvm_reverse: 0,
             camera: setting_int(params, "HyundaiCameraSCC")?,
             corner: 0,
             paddle: setting_int(params, "PaddleMode")?,
@@ -84,6 +90,9 @@ impl Settings {
         ];
         self.speed_from_pcm = setting_int(params, "SpeedFromPCM")?;
         self.debug = setting_int(params, "CanfdDebug")?;
+        self.bvm_view = super::bvm::sanitize_view(setting_int(params, "CanfdBvmView")?);
+        self.bvm_alt_time = setting_int(params, "CanfdBvmAltTime")?;
+        self.bvm_reverse = setting_int(params, "CanfdBvmReverse")?;
         self.camera = setting_int(params, "HyundaiCameraSCC")?;
         self.corner = setting_int(params, "EnableCornerRadar")?;
         self.paddle = setting_int(params, "PaddleMode")?;

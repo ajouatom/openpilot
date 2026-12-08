@@ -47,6 +47,7 @@ const CanMsg HYUNDAI_CANFD_HDA2_LONG_TX_MSGS[] = {
   {0x2A4, 0, 24}, // CAM_0x2A4
   {0x51, 0, 32},  // ADRV_0x51
   {0x730, 1, 8},  // tester present for ADAS ECU disable
+  {0x400, 0, 8},  // SVM_STATUS_400 BVM_VIEW spoof (CanfdBvmView)
   {0x12A, 1, 16}, // LFA
   {0x160, 1, 16}, // ADRV_0x160
   {0x1E0, 1, 16}, // LFAHDA_CLUSTER
@@ -100,6 +101,7 @@ const CanMsg HYUNDAI_CANFD_HDA1_TX_MSGS[] = {
   {0x1E0, 0, 16}, // LFAHDA_CLUSTER
   {0x160, 0, 16}, // ADRV_0x160
   {0x7D0, 0, 8},  // tester present for radar ECU disable
+  {0x400, 0, 8},  // SVM_STATUS_400 BVM_VIEW spoof (CanfdBvmView)
   {0x1AA, 2, 16}, // CRUISE_ALT_BUTTONS , carrot
   {203, 0, 24}, // CB
   {373, 2, 24}, // TCS(0x175)
@@ -253,7 +255,7 @@ static uint32_t hyundai_canfd_get_checksum(const CANPacket_t* to_push) {
 
 typedef struct {
   int addr;
-  int bus;              // forwarding block ´ë»ó tx bus: 0 or 2
+  int bus;              // forwarding block ëŒ€ìƒ tx bus: 0 or 2
   int hz;
   uint32_t timeout_us;
   uint32_t last_tx_us;
@@ -261,7 +263,7 @@ typedef struct {
   bool tx_active;
 } CanfdTxState;
 
-// forwarding block¿ë: bus 0,2¸¸ »ç¿ë
+// forwarding blockìš©: bus 0,2ë§Œ ì‚¬ìš©
 CanfdTxState canfd_tx_states[] = {
   {0x50,  0, 100, 0U, 0U, 0U, false}, // 80:  LKAS
   {0x51,  0, 100, 0U, 0U, 0U, false}, // 81:  ADRV_0x51
@@ -495,7 +497,7 @@ static bool canfd_bfwd_pop(CanfdBufferedFwd* st, CANPacket_t* pkt) {
   st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
   st->count--;
 
-  // ¸¶Áö¸· Á¤»ó packet ÀúÀå
+  // ë§ˆì§€ë§‰ ì •ìƒ packet ì €ìž¥
   canfd_copy_packet(&st->last_pkt, pkt);
   st->has_last_pkt = true;
   st->reuse_left = CANFD_BFWD_REUSE_MAX;
@@ -733,6 +735,17 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
+  // SVM_STATUS_400(0x400) spoof: a cluster display status. Byte 4 is the view id and is free (0..255) so the
+  // remaining ids can be probed; every other byte must stay 0, exactly as the car sends it.
+  if (addr == 0x400) {
+    bool shape_ok = (GET_BYTE(to_send, 0) == 0U) && (GET_BYTE(to_send, 1) == 0U) &&
+                    (GET_BYTE(to_send, 2) == 0U) && (GET_BYTE(to_send, 3) == 0U) &&
+                    (GET_BYTE(to_send, 5) == 0U) && (GET_BYTE(to_send, 6) == 0U) && (GET_BYTE(to_send, 7) == 0U);
+    if (!shape_ok) {
+      tx = false;
+    }
+  }
+
   // ACCEL: safety check
   if (addr == 0x1a0) {
     int desired_accel_raw = (((GET_BYTE(to_send, 17) & 0x7U) << 8) | GET_BYTE(to_send, 16)) - 1023U;
@@ -861,7 +874,7 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
       CANPacket_t buffered_pkt;
       bool use_buffered = canfd_bfwd_pop(bfwd, &buffered_pkt);
 
-      // queue°¡ ºñ¾úÀ¸¸é ¸¶Áö¸· Á¤»ó°ªÀ» 1~2È¸ Àç»ç¿ë
+      // queueê°€ ë¹„ì—ˆìœ¼ë©´ ë§ˆì§€ë§‰ ì •ìƒê°’ì„ 1~2íšŒ ìž¬ì‚¬ìš©
       if (!use_buffered) {
         use_buffered = canfd_bfwd_reuse_last(bfwd, &buffered_pkt);
         if (use_buffered) {
