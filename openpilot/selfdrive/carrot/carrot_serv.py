@@ -13,7 +13,7 @@ from datetime import datetime
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.realtime import Ratekeeper
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.filter_simple import MyMovingAverage
 from openpilot.system.hardware import PC, TICI
 from openpilot.selfdrive.navd.helpers import Coordinate
@@ -552,13 +552,13 @@ class CarrotServ:
   def _get_int_param(self, key, default):
     try:
       return int(self.params.get_int(key))
-    except (KeyError, AssertionError, TypeError, ValueError):
+    except (UnknownKeyName, KeyError, AssertionError, TypeError, ValueError):
       return default
 
   def _get_bool_param(self, key, default):
     try:
       return bool(self.params.get_bool(key))
-    except (KeyError, AssertionError, TypeError, ValueError):
+    except (UnknownKeyName, KeyError, AssertionError, TypeError, ValueError):
       return default
 
   def _vehicle_speed_bump_enabled(self, CS):
