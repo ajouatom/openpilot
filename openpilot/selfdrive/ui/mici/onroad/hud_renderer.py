@@ -1,4 +1,5 @@
 import json
+import math
 import time
 import numpy as np
 import pyray as rl
@@ -12,7 +13,8 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   navigation_status_presentation,
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
-from openpilot.selfdrive.ui.mici.onroad import blend_colors
+from openpilot.selfdrive.ui.mici.onroad import blend_colors, SIDE_PANEL_WIDTH
+from openpilot.selfdrive.ui.dm_preview import preview_rect
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -116,6 +118,48 @@ class Colors:
 FONT_SIZES = FontSizes()
 COLORS = Colors()
 
+def true_speed_text(v_ego: float, ratio: float, is_metric: bool) -> str:
+  """GpsSpeedCalib: "(95)" = vEgo x learned GPS ratio (speed_calib.py); "" while off or not learned."""
+  if ratio <= 0:
+    return ""
+  return f"({round(max(0.0, v_ego) * ratio * (CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH))})"
+
+
+# OBD tire panel (ObdBleDongle -> obdData.tires). Pure helpers so the layout/format rules are testable on a host.
+OBD_TIRE_STALE_NS = 30 * 10**9  # tiresMonoTime older than this shows "--"
+OBD_TIRE_LOW_PSI = 31.0  # psi text turns red below this
+
+
+def obd_tire_panel_rect(x, y, width, height, dm_enabled, badges_bottom):
+  """Panel box on the full road-view rect (side panel included), the same frame preview_rect() uses.
+
+  DM off: the compact DM slot itself; augmented_road_view then skips the DM preview so nothing draws twice.
+  DM on: the right column just above that slot, starting below the eGPU/CAN badges (badges_bottom) and y+69
+  (under the traffic/pause box when ShowDateTime pushes it right). Same x/width as the slot, so it stays clear of
+  the override/junction label (ends x~376), the gear box (ends x~373) and the side panel (starts width-60).
+  """
+  slot_x, slot_y, slot_w, slot_h = preview_rect(x, y, width, height, True)
+  if not dm_enabled:
+    return slot_x, slot_y, slot_w, slot_h
+  top = max(y + 69, badges_bottom + 4)
+  return slot_x, top, slot_w, slot_y - 5 - top
+
+
+def obd_tire_cells(tires, tires_mono_ns, now_ns):
+  """(psi_text, temp_text, low) for FL, FR, RL, RR. '--' when there is no read, a NaN value or the read is stale.
+
+  tiresMonoTime and now_ns are both CLOCK_MONOTONIC (time.monotonic_ns on the device, like logMonoTime).
+  """
+  fresh = len(tires) == 4 and tires_mono_ns > 0 and 0 <= now_ns - tires_mono_ns <= OBD_TIRE_STALE_NS
+  cells = []
+  for i in range(4):
+    psi = tires[i].pressurePsi if fresh else math.nan
+    temp = tires[i].temperatureC if fresh else math.nan
+    cells.append((f"{psi:.1f}" if math.isfinite(psi) else "--",
+                  f"{round(temp)}°" if math.isfinite(temp) else "--",
+                  math.isfinite(psi) and psi < OBD_TIRE_LOW_PSI))
+  return cells
+
 
 class TurnIntent(Widget):
   FADE_IN_ANGLE = 30  # degrees
@@ -188,11 +232,13 @@ class HudRenderer(Widget):
     self.set_speed: float = SET_SPEED_NA
     self._set_speed_changed_time: float = 0
     self.speed: float = 0.0
+    self.v_ego: float = 0.0
     self.v_ego_cluster_seen: bool = False
     self._engaged: bool = False
 
     self._can_draw_top_icons = True
     self._show_wheel_critical = False
+    self._badges_bottom = 0.0  # lowest y of the eGPU/CAN badges in the last _paint; the OBD tire panel starts below it
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
@@ -248,7 +294,7 @@ class HudRenderer(Widget):
     if sm.recv_frame["carState"] < ui_state.started_frame:
       self.is_cruise_set = False
       self.set_speed = SET_SPEED_NA
-      self.speed = 0.0
+      self.speed = self.v_ego = 0.0
       return
 
     controls_state = sm['controlsState']
@@ -278,6 +324,7 @@ class HudRenderer(Widget):
     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
     self.speed = max(0.0, v_ego * speed_conversion)
+    self.v_ego = car_state.vEgo  # GpsSpeedCalib scales vEgo (not the cluster speed)
 
     # 토크 상태 계산 (휠 아이콘 크기 조절용) from TorqueBar()
     if controls_state.lateralControlState.which() == 'angleState':
@@ -320,7 +367,9 @@ class HudRenderer(Widget):
 
     self._draw_steering_wheel(rect)
 
+    self._badges_bottom = rect.y
     self._draw_egpu_badge(rect)
+    self._draw_obd_tires(rect)  # after the badges: it is placed below them
 
 
   def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
@@ -372,6 +421,7 @@ class HudRenderer(Widget):
       0,
       color,
     )
+    self._badges_bottom = badge.y + badge.height
     self._draw_can_badge(rect, badge)
 
   def _draw_can_badge(self, rect: rl.Rectangle, egpu) -> None:  # egpu: the drawn eGPU badge or None (pyray Rectangle is a factory, no `| None`)
@@ -389,6 +439,30 @@ class HudRenderer(Widget):
     rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, 150))
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, yellow)
     rl.draw_text_ex(self._font_semi_bold, "CAN", rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
+    self._badges_bottom = badge.y + badge.height  # CAN is the lowest badge: alone at the top or under the eGPU badge
+
+  def _draw_obd_tires(self, rect: rl.Rectangle) -> None:
+    # 2x2 per-tire psi/degC from obdData (param ObdBleDongle), car layout: FL FR / RL RR. Display only.
+    if not (ui_state.started and ui_state.obd_ble_dongle):
+      return
+    # rect is the content rect; the slot math needs the full rect (side panel included) like the DM preview
+    x, y, w, h = obd_tire_panel_rect(rect.x, rect.y, rect.width + SIDE_PANEL_WIDTH, rect.height,
+                                     ui_state.dm_enabled, self._badges_bottom)
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.2, 8, rl.Color(0, 0, 0, 150))
+    obd = ui_state.sm['obdData']
+    cells = obd_tire_cells(obd.tires, obd.tiresMonoTime, time.monotonic_ns())
+    cell_w, cell_h = w / 2, h / 2
+    psi_font = int(cell_h * 0.46)
+    while psi_font > 10 and measure_text_cached(self._font_display, "88.8", psi_font).x > cell_w - 4:
+      psi_font -= 1
+    temp_font = max(9, round(psi_font * 0.8))
+    for i, (psi, temp, low) in enumerate(cells):
+      cx = x + cell_w * (i % 2 + 0.5)
+      top = y + cell_h * (i // 2)
+      draw_text_ui_style(psi, cx, top + cell_h * 0.34, psi_font, rl.Color(255, 70, 70, 255) if low else rl.WHITE,
+                         font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
+      draw_text_ui_style(temp, cx, top + cell_h * 0.76, temp_font, rl.Color(250, 199, 117, 255),  # amber #FAC775
+                         font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:
@@ -808,6 +882,12 @@ class HudRenderer(Widget):
     cur_y = int(panel_y + panel_h * 0.48 - cur_size.y * 0.5) - 2
 
     draw_text_ui_style(cur_text, cur_x, cur_y, cur_font, rl.WHITE, font=self._font_display, border_width=2.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
+
+    # (true speed) under the current speed, left column: clear of set speed / gap / gear on the right
+    true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric)
+    if true_text:
+      draw_text_ui_style(true_text, cur_x + 4, int(cur_y + cur_size.y - 8), 24, rl.Color(210, 210, 210, 230),
+                         font=self._font_display, border_width=1.0, shadow_offset=2.0, align="left_top", y_offset=0.0)
 
     mode_text, mode_color = self._get_driving_mode_text_and_color()
     if self._debug_speed_panel:

@@ -1,0 +1,214 @@
+# obdd scheduler / state machine with a fake ELM327 link and a fake clock (no BLE, no D-Bus).
+import math
+import re
+
+import pytest
+
+from openpilot.cereal import log
+from openpilot.selfdrive.carrot.obd.elm327 import Elm
+from openpilot.selfdrive.carrot.obd.obdd import Obdd, fill
+from openpilot.selfdrive.carrot.obd.tests.test_decode import R0924
+
+
+class Clock:
+  def __init__(self):
+    self.t = 1000.
+
+  def __call__(self):
+    return self.t
+
+  def sleep(self, s):
+    self.t += s
+
+
+class FakeLink:
+  """ELM327 stand-in: 0.25 s per command (about the 1.9 queries/s measured with header switches)."""
+
+  def __init__(self, clock, replies=R0924, fail_open=0):
+    self.clock, self.replies, self.fail_open = clock, dict(replies), fail_open
+    self.sent, self.times, self.header, self.dead = [], [], None, False
+    self.opened = self.closed = self.restored = 0
+
+  def open(self, status):
+    self.opened += 1
+    status('radio')
+    self.clock.t += 1.5  # radio service start
+    status('searching')
+    if self.fail_open:
+      self.fail_open -= 1
+      raise LookupError('no infocar* advertising')
+    status('connecting')
+
+  def cmd(self, text, wait):
+    self.sent.append(text)
+    self.times.append(self.clock.t)
+    self.clock.t += 0.25
+    if self.dead:
+      raise ConnectionError('dongle disconnected')
+    if text.startswith('ATSH'):
+      self.header = int(text[4:], 16)
+    if text.startswith('AT'):
+      return 'ELM327 v1.5' if text == 'ATZ' else 'OK'
+    reply = self.replies.get((self.header, text), 'NO DATA')
+    return reply() if callable(reply) else reply
+
+  def close(self):
+    self.closed += 1
+
+  def restore(self):
+    self.restored += 1
+
+
+def make(**kw):
+  clock, out = Clock(), []
+  link = FakeLink(clock, **kw)
+  d = Obdd(link, out.append, clock=clock, sleep=clock.sleep)
+  return d, link, clock, out
+
+
+def run_until(d, clock, t):
+  while clock.t < t:
+    d.step()
+
+
+def test_schedule_rates_and_read_only_requests():
+  d, link, clock, _ = make()
+  run_until(d, clock, 1000 + 130)
+  reqs = [c for c in link.sent if not c.startswith('AT')]
+  times = [t for c, t in zip(link.sent, link.times, strict=True) if c == '220102']
+  assert reqs and all(re.fullmatch(r'22[0-9A-F]{4}', c) for c in reqs)  # only UDS 0x22 reaches the car
+  n = {r: reqs.count(r) for r in set(reqs)}
+  assert n['22E001'] == n['220101'] >= 60                 # every cycle (~1 s)
+  assert 12 <= n['22C00B'] == n['220100'] == n['220105'] <= 14  # every 10 s
+  assert all(n[r] == 3 for r in ('220102', '220103', '220104', '22010A', '22010B', '22010C'))
+  assert all(60 <= b - a < 62 for a, b in zip(times, times[1:]))  # due from the previous request, checked once per cycle
+  headers = [c for c in link.sent if c.startswith('ATSH')]
+  assert all(a != b for a, b in zip(headers, headers[1:]))  # the ELM header is only rewritten when the ECU changes
+  assert link.sent.count('ATZ') == 1 and d.state == 'polling'
+
+
+def test_publishes_about_once_per_second_and_clears_raw():
+  d, _, clock, out = make()
+  run_until(d, clock, 1000 + 30)
+  assert 27 <= len(out) <= 32
+  first_tires = next(s for s in out if s.get('tires'))
+  assert first_tires['tires'] == [(34.8, 32), (34.6, 32), (38.6, 29), (38.2, 29)] and first_tires['tiresMonoTime'] > 0
+  raws = [r for s in out for r in s['raw']]
+  assert len(raws) == len({(r[0], r[1], r[3]) for r in raws})  # each response is logged exactly once
+  assert {(0x7A0, 0xC00B), (0x7E3, 0xE001), (0x7E4, 0x0101)} <= {r[:2] for r in raws}
+  assert out[-1]['connected'] and out[-1]['soh'] == pytest.approx(97.8)
+
+
+def test_can_error_after_header_switch_is_retried_once():
+  replies = iter(['CAN ERROR', R0924[0x7A0, '22C00B']])
+  link = FakeLink(Clock(), replies={(0x7A0, '22C00B'): lambda: next(replies)})
+  assert len(Elm(link).read(0x7A0, '22C00B')) == 33
+  assert link.sent == ['ATSH7A0', 'ATCRA7A8', '22C00B', '22C00B']
+
+
+@pytest.mark.parametrize('ecu,req', [(0x7E4, '2E0101'), (0x7E4, '14FFFFFF'), (0x7E4, '1101'), (0x7E4, '22C00B\rATMA'), (0x100, '220101')])
+def test_elm_refuses_anything_but_0x22_reads(ecu, req):
+  link = FakeLink(Clock())
+  with pytest.raises(ValueError):
+    Elm(link).read(ecu, req)
+  assert link.sent == []
+
+
+def test_backoff_then_connect_then_link_loss():
+  d, link, clock, out = make(fail_open=2)
+  d.step()
+  assert d.state == 'error:no infocar* advertising' and d.next_try == pytest.approx(clock.t + 5)
+  assert {'radio', 'searching'} <= {s['state'] for s in out}
+  run_until(d, clock, d.next_try)
+  d.step()
+  assert d.next_try == pytest.approx(clock.t + 10)  # backoff grows while nothing answers
+  run_until(d, clock, d.next_try)
+  d.step()
+  assert d.state == 'polling' and link.opened == 3
+  d.step()
+  link.dead = True
+  d.step()
+  assert d.state == 'error:dongle disconnected' and d.elm is None and link.closed == 3
+  assert d.next_try == pytest.approx(clock.t + 5)  # replies came in, so the backoff starts over
+
+
+def test_connected_but_silent_ecus_reconnect():
+  d, link, clock, out = make(replies={})
+  run_until(d, clock, 1000 + 40)
+  assert 'error:no ECU reply' in {s['state'] for s in out} and link.closed == 1 and link.opened == 2
+
+
+def test_stale_values_drop_to_unknown():
+  d, link, clock, out = make()
+  run_until(d, clock, 1000 + 5)
+  assert out[-1]['tires']
+  del link.replies[0x7A0, '22C00B']
+  run_until(d, clock, 1000 + 60)
+  assert 'tires' not in out[-1] and out[-1]['tiresMonoTime'] > 0  # last good read time is kept
+
+
+def test_param_off_releases_dongle_and_restores():
+  d, link, clock, out = make()
+  on = [True]
+  d.enabled = lambda: on[0]
+  run_until(d, clock, 1000 + 3)
+  on[0] = False
+  d.step()
+  assert d.state == 'off' and d.elm is None and link.closed == 1 and link.restored == 1
+  d.step()
+  assert link.restored == 1  # once
+
+
+def test_fill_into_capnp_nan_for_unknown():
+  d, _, clock, out = make()
+  run_until(d, clock, 1000 + 8)
+  ev = log.Event.new_message()
+  fill(ev.init('obdData'), out[-1] | {'raw': [(0x7A0, 0xC00B, b'\x01\x02', 5)]})
+  with log.Event.from_bytes(ev.to_bytes()) as e:
+    o = e.obdData
+  assert o.state == 'polling' and o.connected
+  assert [round(t.pressurePsi, 1) for t in o.tires] == [34.8, 34.6, 38.6, 38.2]
+  assert [t.temperatureC for t in o.tires] == [32, 32, 29, 29]
+  assert o.socBms == pytest.approx(91.5) and o.cellVoltageMaxNo == 178
+  assert (o.raw[0].ecu, o.raw[0].did, o.raw[0].data, o.raw[0].monoTime) == (0x7A0, 0xC00B, b'\x01\x02', 5)
+  ev = log.Event.new_message()
+  fill(ev.init('obdData'), {'state': 'searching', 'connected': False, 'tiresMonoTime': 0, 'raw': []})
+  o = ev.obdData
+  assert math.isnan(o.socBms) and math.isnan(o.outdoorTemp) and math.isnan(o.requestedChargeCurrent)
+  assert len(o.tires) == 0 and len(o.cellVoltages) == 0 and o.cellVoltageMinNo == 0
+
+
+def test_ble_link_turns_bredr_off_once_and_restores_only_that(monkeypatch):
+  from types import SimpleNamespace
+  from openpilot.selfdrive.carrot.obd import elm327
+  settings, calls = ['powered bondable ssp br/edr le secure-conn'], []
+
+  def sudo(*args, timeout=10.):
+    calls.append(args)
+    out = f'hci0:\tPrimary controller\n\tcurrent settings: {settings[0]}\n' if args[-1] == 'info' else ''
+    return SimpleNamespace(returncode=0, stdout=out, stderr='')
+  monkeypatch.setattr(elm327, 'sudo', sudo)
+  link = elm327.BleLink()
+  link._le_only('/org/bluez/hci0')
+  assert calls[1:] == [('btmgmt', '--index', '0', 'power', 'off'), ('btmgmt', '--index', '0', 'bredr', 'off'),
+                       ('btmgmt', '--index', '0', 'power', 'on')]
+  settings[0], calls[:] = 'powered le secure-conn', []
+  link._le_only('/org/bluez/hci0')  # reconnect: already LE only, nothing to change
+  assert calls == [('btmgmt', '--index', '0', 'info')]
+  link.restore()
+  assert calls[1:] == [('btmgmt', '--index', '0', 'power', 'off'), ('btmgmt', '--index', '0', 'bredr', 'on'),
+                       ('btmgmt', '--index', '0', 'power', 'on')]  # radio was already on: left alone
+
+
+def test_ble_link_finds_dongle_by_name_prefix():
+  from openpilot.selfdrive.carrot.obd.elm327 import DEVICE, BleLink
+  objs = {
+    '/org/bluez/hci0/dev_AA': {DEVICE: {'Name': ('s', 'Galaxy Buds'), 'RSSI': ('n', -40)}},
+    '/org/bluez/hci0/dev_BB': {DEVICE: {'Alias': ('s', 'infocar180')}},  # cached, not seen in this scan
+    '/org/bluez/hci0/dev_CC': {DEVICE: {'Name': ('s', 'INFOCAR180'), 'RSSI': ('n', -70)}},
+  }
+  link = BleLink()
+  link.objects = lambda: objs
+  assert link._find() == '/org/bluez/hci0/dev_CC' and link._find(connected=True) is None
+  objs['/org/bluez/hci0/dev_BB'][DEVICE]['Connected'] = ('b', True)
+  assert link._find(connected=True) == '/org/bluez/hci0/dev_BB'

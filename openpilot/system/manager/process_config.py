@@ -126,6 +126,10 @@ def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
 def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
   return cluster_hud_active(params)
 
+def enable_obd_ble(started, params, CP: car.CarParams) -> bool:
+  # Onroad only: offroad (or param off) stops obdd, which releases the BLE dongle for the phone app.
+  return started and params.get_bool("ObdBleDongle")
+
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", enabled=comma_connect_enabled()),
 
@@ -208,6 +212,8 @@ procs = [
   # Launch a fresh interpreter instead of forking that running manager state.
   PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data, spawn=True),
   PythonProcess("ccnc_lane_type", "openpilot.selfdrive.carrot.lane_type.marking_daemon", enable_ccnc_lane_type, spawn=True),
+  # BLE ELM327 OBD dongle -> obdData (display/logging only). Can start mid-drive, so a fresh interpreter like xiaoge_data.
+  PythonProcess("obdd", "openpilot.selfdrive.carrot.obd.obdd", enable_obd_ble, enabled=TICI, spawn=True),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

@@ -72,6 +72,7 @@ class UIState:
         "lateralPlan",
         "customReservedRawData0",
         "customReservedRawData1",
+        "obdData",
       ]
     )
 
@@ -125,6 +126,9 @@ class UIState:
     self.usbgpu_startup_failed: bool = False
     self.jetlink_badge = None
     self.can_link = False  # Jetson USB CAN connected to this comma (openpilot.common.can_link)
+    self.obd_ble_dongle: bool = False  # mici HUD tire panel (obdData)
+    self.gps_speed_ratio: float = 0.0  # GpsSpeedCalib on: learned true/vEgo ratio for the mici "(true speed)" text
+    self.dm_enabled: bool = True  # DriverMonitoringEnabled; off lets the tire panel take the DM preview slot
 
     self.update_params()
 
@@ -248,6 +252,9 @@ class UIState:
     self.jetlink_badge = badge()
     from openpilot.common.can_link import connected
     self.can_link = connected()
+    self.obd_ble_dongle = self.params.get_bool("ObdBleDongle")
+    self.gps_speed_ratio = self.params.get_float("GpsSpeedRatio") if self.params.get_bool("GpsSpeedCalib") else 0.0
+    self.dm_enabled = self.params.get_bool("DriverMonitoringEnabled")
 
     self._param_update_time = time.monotonic()
 

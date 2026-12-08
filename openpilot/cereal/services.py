@@ -107,6 +107,7 @@ _services: dict[str, tuple] = {
   "navInstructionCarrot": (True, 1., 10),
   "carrotNavi": (True, 2.),
   "carrotNaviMedia": (False, 20., None, QueueSize.BIG),
+  "obdData": (True, 1., 10),  # BLE OBD dongle (ObdBleDongle); display/logging only
 
   # debug
   "uiDebug": (True, 0., 1),

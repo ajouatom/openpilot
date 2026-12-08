@@ -120,7 +120,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **255 parameters**. Excluding the 34 entries in this branch's `Joongyu Lab` menu leaves 221; of these, the driver-monitoring exception and `NNFF` are search only, and the remaining entries appear in these menus:
+The current `carrot_settings.json` contains **257 parameters**. Excluding the 36 entries in this branch's `Joongyu Lab` menu leaves 221; of these, the driver-monitoring exception and `NNFF` are search only, and the remaining entries appear in these menus:
 
 | Category | Count | Groups |
 |---|---:|---|

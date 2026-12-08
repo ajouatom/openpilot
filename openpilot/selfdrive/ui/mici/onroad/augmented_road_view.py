@@ -301,7 +301,10 @@ class AugmentedRoadView(CameraView):
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
     _t = time.monotonic()
-    self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
+    # ObdBleDongle with DM off: the HUD's OBD tire panel owns the compact DM slot (HudRenderer._draw_obd_tires).
+    # getattr: ui_state stand-ins without these fields keep the DM preview.
+    if not (getattr(ui_state, 'obd_ble_dongle', False) and not getattr(ui_state, 'dm_enabled', True)):
+      self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
     ds_ms = (time.monotonic() - _t) * 1000.0
     _t = time.monotonic()
     self._traffic_light.render(self.rect)
