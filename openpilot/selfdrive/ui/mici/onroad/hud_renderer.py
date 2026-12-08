@@ -889,10 +889,10 @@ class HudRenderer(Widget):
     cur_text = str(cur_speed_int)
 
     true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
-    true_font = 30
+    true_font = 18  # owner 12-09: keep it very small
     if not true_text:
       true_text = calibrating_text(ui_state.gps_speed_calib, ui_state.gps_speed_ratio, ui_state.gps_speed_samples, SPEED_CALIB_MIN_SAMPLES)
-      true_font = 22  # Hangul + percent is wider than "(95)"
+      true_font = 14  # Hangul + percent is wider than "(95)"
 
     cur_font = 80
     cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
@@ -902,7 +902,7 @@ class HudRenderer(Widget):
     if true_text:
       # "100" over "(95)" (owner 12-09): same top (clear of the drive-mode label above), smaller number so the
       # true speed fits under it inside the panel instead of on the bottom wave / navi label row.
-      cur_font = 64
+      cur_font = 72  # small text under it needs less room than before
       cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
 
     draw_text_ui_style(cur_text, cur_x, cur_y, cur_font, rl.WHITE, font=self._font_display, border_width=2.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
