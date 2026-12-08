@@ -1,6 +1,7 @@
 """Coordinate native Kick output with external adapters and model lamp isolation."""
 from collections import deque
 from openpilot.common.tbt_signal import lane_request
+from openpilot.selfdrive.car.bluetooth_tap import BluetoothTap
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -34,6 +35,7 @@ class KickOutput:
     self.request_id = None
     self.tbt_lane_id = None
     self.bluetooth_lane_id = self.bluetooth_lane_device = None
+    self.bluetooth_tap = None
     self.request_side = 0
     self.accepted_id = None
     self.last_sent = -1.
@@ -111,7 +113,7 @@ class KickOutput:
     driver_valid = self.driver_direction is not None and 0 <= now - self.driver_stamp < .35
     return enabled and self.owner.held and self.contract_admitted and driver_valid and not driver_active
 
-  def request(self, cs, now, initialized, ready, *, clock=None):
+  def request(self, cs, now, initialized, ready, *, clock=None, model=None, lateral_active=False):
     """Translate the existing source's fresh hold/tap into a leased SPAS direction."""
     enabled = self.configured and self.params.get_bool('IsOnroad') and self.params.get_bool('CanfdBlinkerKick')
     if self.worker is not None and (not enabled or self.worker.process.poll() is not None):
@@ -149,6 +151,10 @@ class KickOutput:
     if self.request_id is not None:
       continuing = (self.tapping and now < self.tap_until or
                     not self.tapping and valid_request and ident == self.request_id and side == self.request_side)
+      if self.bluetooth_tap is not None:
+        devices = record.get('devices', [])
+        continuing = (healthy and hold is None and isinstance(devices, list) and self.bluetooth_tap.device in devices and
+                      self.bluetooth_tap.update(now, cs, model, lateral_active))
       opposite = cs.rightBlinker if self.request_side == 3 else cs.leftBlinker
       ended = not healthy or not continuing or opposite or now - self.request_started >= 300.
       if self.bluetooth_lane_id is not None and (ended or not self.bluetooth_lane_live(now)):
@@ -177,8 +183,12 @@ class KickOutput:
                      now=now, started=self.request_started, first_sent=self.first_sent,
                      healthy=healthy, continuing=bool(continuing), opposite=bool(opposite), ready=self.ready,
                      source_stamp=record.get('stamp'), source_ok=record.get('ok'),
-                     source_origin=record.get('indicator_origin'), tbt_phase=record.get('tbt_phase'))
+                     source_origin=record.get('indicator_origin'), tbt_phase=record.get('tbt_phase'),
+                     bluetooth_flashes=self.bluetooth_tap.flashes if self.bluetooth_tap else None,
+                     bluetooth_lane_started=self.bluetooth_tap.lane_started if self.bluetooth_tap else False,
+                     bluetooth_lane_finished=self.bluetooth_tap.lane_finished if self.bluetooth_tap else False)
         self.request_id, self.request_side, self.accepted_id = None, 0, None
+        self.bluetooth_tap = None
     if valid_request and ident not in self.seen:
       # Consume rejected/expired requests too. Recovery requires a new policy edge.
       self.seen.append(ident)
@@ -195,11 +205,13 @@ class KickOutput:
         devices = record.get('devices', [])
         if self.tapping and isinstance(device, str) and isinstance(devices, list) and device in devices:
           self.bluetooth_lane_id, self.bluetooth_lane_device = ident, device
+          self.bluetooth_tap = BluetoothTap(now, side - 2, device, model)
     return self.request_side if healthy else 0
 
   def bluetooth_lane_live(self, now):
     devices = self.record.get('devices', [])
-    return (self.ready and self.tapping and now < self.tap_until and self.bluetooth_lane_id is not None and
+    return (self.ready and self.tapping and self.bluetooth_tap is not None and self.bluetooth_tap.permission(now) and
+            self.bluetooth_lane_id is not None and
             self.request_id == self.bluetooth_lane_id and isinstance(devices, list) and self.bluetooth_lane_device in devices and
             self.record.get('hold') is None and self.record.get('ok') is True and fresh(self.record.get('stamp'), now, .2))
 
@@ -211,8 +223,10 @@ class KickOutput:
     if sent:
       if self.first_sent is None:
         self.first_sent = now
-      if self.tapping and self.accepted_id != self.request_id:
-        self.tap_until = now + 1.
+        if self.tapping:
+          self.tap_until = now + 1.
+      if self.bluetooth_tap is not None:
+        self.bluetooth_tap.sent(now)
       self.accepted_id = self.request_id
       self.last_sent = now
     elif not fresh(self.last_sent, now, .2):
