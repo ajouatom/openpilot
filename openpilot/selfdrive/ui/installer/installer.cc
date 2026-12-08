@@ -225,7 +225,7 @@ void cloneFinished(int exitCode) {
   }
   run(("cd " + INSTALL_PATH + " && "
       "git remote set-url origin --push " GIT_SSH_URL " && "
-      "git config --replace-all remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"").c_str());
+      "git config --replace-all remote.origin.fetch \"+refs/heads/*:refs/remotes/origin/*\"").c_str());
 #endif
 
   // write continue.sh
