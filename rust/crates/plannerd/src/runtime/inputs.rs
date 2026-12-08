@@ -33,6 +33,8 @@ impl Decoded {
                     active_carrot: navigation.get_active_carrot(),
                     x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
                     desired_speed: f64::from(navigation.get_desired_speed()),
+                    vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
+                    vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
                 })
             } else {
                 None

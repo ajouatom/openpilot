@@ -1,3 +1,4 @@
+pub mod curve;
 mod events;
 mod limits;
 pub mod policy;
@@ -29,6 +30,7 @@ pub struct Output {
     pub section_active: bool,
     pub available: bool,
     pub speed: f64,
+    pub curve: curve::CurveOutput,
 }
 
 pub struct Input<'a> {
@@ -37,11 +39,24 @@ pub struct Input<'a> {
     pub segment: Option<&'a Values>,
     pub profile: Option<&'a Values>,
     pub status: Option<&'a Values>,
+    pub proshort: Option<&'a Values>,
+    pub proshort_4b7: Option<&'a Values>,
+    pub ramp: Option<&'a Values>,
+    pub ramp_4b0: Option<&'a Values>,
+    pub stub: Option<&'a Values>,
     pub profile_timestamp: u64,
     pub position_timestamp: u64,
     pub segment_timestamp: u64,
     pub hda_timestamp: u64,
     pub status_timestamp: u64,
+    pub proshort_timestamp: u64,
+    pub proshort_4b7_timestamp: u64,
+    pub ramp_timestamp: u64,
+    pub ramp_4b0_timestamp: u64,
+    pub stub_timestamp: u64,
+    pub proshort_4b7_size: usize,
+    pub ramp_4b0_size: usize,
+    pub blinkers: [bool; 2],
     pub last_update: u64,
     pub pt_timeout: bool,
     pub alt_timeout: bool,
@@ -82,19 +97,22 @@ pub struct Navigation {
     pub school_uses_status: bool,
     pub pv5_section_previous: bool,
     pub pv5_completed_speed: f64,
+    pub curve: curve::CurveState,
     next_event: u64,
 }
 
 impl Navigation {
     pub fn new(wrapped: bool, ev4: bool, settings: &Params) -> Result<Self, Error> {
-        Ok(Self::with(
+        let mut nav = Self::with(
             wrapped,
             ev4,
             f64::from(setting_int(settings, "VehicleSpeedCameraDistanceTime")?.clamp(10, 200))
                 / 10.,
             setting_int(settings, "VehicleNaviCanControl")?.clamp(0, 3),
             settings.get_bool("VehicleNaviSchoolZoneControl")?,
-        ))
+        );
+        nav.curve.config = curve::CurveConfig::read(settings)?;
+        Ok(nav)
     }
 
     fn with(wrapped: bool, ev4: bool, distance_time: f64, mode: i32, school_control: bool) -> Self {
@@ -127,6 +145,7 @@ impl Navigation {
             school_uses_status: false,
             pv5_section_previous: false,
             pv5_completed_speed: 0.,
+            curve: curve::CurveState::default(),
             next_event: 0,
         }
     }
@@ -209,6 +228,7 @@ impl Navigation {
                 self.clear_school();
             }
         }
+        self.curve.config = curve::CurveConfig::read(settings)?;
         Ok(changed)
     }
 }
@@ -224,11 +244,24 @@ mod ev4_tests {
             segment,
             profile: None,
             status: None,
+            proshort: None,
+            proshort_4b7: None,
+            ramp: None,
+            ramp_4b0: None,
+            stub: None,
             profile_timestamp: 0,
             position_timestamp: 0,
             segment_timestamp: segment_ts,
             hda_timestamp: hda_ts,
             status_timestamp: 0,
+            proshort_timestamp: 0,
+            proshort_4b7_timestamp: 0,
+            ramp_timestamp: 0,
+            ramp_4b0_timestamp: 0,
+            stub_timestamp: 0,
+            proshort_4b7_size: 0,
+            ramp_4b0_size: 0,
+            blinkers: [false, false],
             last_update: segment_ts.max(hda_ts),
             pt_timeout: false,
             alt_timeout: false,

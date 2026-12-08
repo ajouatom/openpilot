@@ -17,6 +17,8 @@ pub struct Decision {
     pub rear_remaining: f64,
     pub vehicle_display: (bool, i64, bool),
     pub vehicle_available: bool,
+    pub vehicle_curve_display: (f64, bool),
+    pub vehicle_junction_display: (u8, u8, i32),
     pub safety_rejection: String,
     pub decel_provider: String,
     pub debug_text: String,
@@ -173,6 +175,8 @@ impl CarrotServ {
         }
         let mut vehicle_camera = 250.;
         let mut vehicle_bump = 250.;
+        let mut vehicle_curve = 250.;
+        let mut vehicle_curve_is_ramp = false;
         let mut school = 250.;
         let mut section = 250.;
         if let Some(car) = car {
@@ -193,6 +197,11 @@ impl CarrotServ {
                     self.settings.deceleration,
                 );
                 self.nav.active_carrot = 5;
+            }
+            vehicle_curve = self.vehicle_curve_speed(car);
+            vehicle_curve_is_ramp = car.vehicle_navi_curve_is_ramp;
+            if vehicle_curve < 250. {
+                self.nav.active_carrot = 6;
             }
             if self.vehicle_school(car) {
                 school = 30.;
@@ -251,6 +260,14 @@ impl CarrotServ {
             (sdi_speed, sdi_source),
             (vehicle_camera, "hda"),
             (vehicle_bump, "hda_bump"),
+            (
+                vehicle_curve,
+                if vehicle_curve_is_ramp {
+                    "hda_ramp"
+                } else {
+                    "hda_curve"
+                },
+            ),
             (school, "school"),
             (section, "hda_section"),
             (limit_speed, "road"),
@@ -350,7 +367,7 @@ impl CarrotServ {
             .into();
         let provider = if matches!(
             source.as_str(),
-            "hda" | "hda_bump" | "hda_section" | "school"
+            "hda" | "hda_bump" | "hda_section" | "hda_curve" | "hda_ramp" | "school"
         ) {
             "hda"
         } else if owner.is_some()
@@ -376,6 +393,8 @@ impl CarrotServ {
             rear_remaining,
             vehicle_display: self.vehicle_display(car),
             vehicle_available: car.is_some_and(|c| c.vehicle_navi_available),
+            vehicle_curve_display: self.vehicle_curve_display(car),
+            vehicle_junction_display: self.vehicle_junction_display(car),
             safety_rejection,
             decel_provider: provider.into(),
             debug_text,

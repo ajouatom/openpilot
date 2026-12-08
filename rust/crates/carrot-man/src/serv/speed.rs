@@ -86,6 +86,74 @@ impl CarrotServ {
             && car.vehicle_navi_speed > 0.
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
+    pub fn vehicle_curve_available(car: &CarState) -> bool {
+        let route_active = car.vehicle_navi_curve_route_active;
+        let route_state = car.vehicle_navi_curve_route_state;
+        car.vehicle_navi_curve_road_allowed
+            && (route_active || matches!(route_state, 0 | 1))
+            && car.vehicle_navi_curve_speed > 0.
+            && car.vehicle_navi_curve_curvature.abs() >= 1e-7
+    }
+    pub fn vehicle_curve_enabled(&self, car: &CarState) -> bool {
+        if self.speed.external_active || !Self::vehicle_curve_available(car) {
+            return false;
+        }
+        if !self.settings.vehicle_curve_control {
+            return false;
+        }
+        if car.vehicle_navi_curve_is_ramp && !self.settings.vehicle_ramp_curve_control {
+            return false;
+        }
+        car.vehicle_navi_curve_route_active
+            || (self.settings.vehicle_curve_mpp_control && car.vehicle_navi_curve_route_state == 0)
+    }
+    pub fn vehicle_curve_calculated_speed(&self, car: &CarState) -> f64 {
+        if self.speed.external_active || !Self::vehicle_curve_available(car) {
+            return 0.;
+        }
+        if car.vehicle_navi_curve_is_ramp && !self.settings.vehicle_ramp_curve_control {
+            return 0.;
+        }
+        let target_speed = self
+            .settings
+            .curve_lower_limit
+            .max(car.vehicle_navi_curve_speed * self.settings.vehicle_curve_speed_factor);
+        current_speed(
+            car.vehicle_navi_curve_distance,
+            (target_speed, self.settings.vehicle_curve_control_end),
+            self.settings.deceleration,
+        )
+    }
+    pub fn vehicle_curve_speed(&self, car: &CarState) -> f64 {
+        if !self.vehicle_curve_enabled(car) {
+            return 250.;
+        }
+        self.vehicle_curve_calculated_speed(car)
+    }
+    pub fn vehicle_curve_display(&self, car: Option<&CarState>) -> (f64, bool) {
+        let Some(car) = car else {
+            return (0., false);
+        };
+        let speed = self.vehicle_curve_calculated_speed(car).clamp(0., 250.);
+        (speed, speed > 0. && car.vehicle_navi_curve_is_ramp)
+    }
+    pub fn vehicle_junction_display(&self, car: Option<&CarState>) -> (u8, u8, i32) {
+        let Some(car) = car else {
+            return (0, 0, 0);
+        };
+        if self.speed.external_active {
+            return (0, 0, 0);
+        }
+        let jtype = car.vehicle_navi_junction_type;
+        if !matches!(jtype, 1 | 2) {
+            return (0, 0, 0);
+        }
+        let jside = car.vehicle_navi_junction_side;
+        let jdist = num_traits::ToPrimitive::to_i32(&car.vehicle_navi_junction_distance.round())
+            .unwrap_or(0)
+            .max(0);
+        (jtype, jside, jdist)
+    }
     pub fn vehicle_display(&self, car: Option<&CarState>) -> (bool, i64, bool) {
         let Some(car) = car else {
             return (false, 0, false);
@@ -220,5 +288,78 @@ impl CarrotServ {
             }
             self.speed.left_seconds = left;
         }
+    }
+}
+
+#[cfg(test)]
+mod vehicle_curve_tests {
+    use super::{CarState, CarrotServ};
+    use crate::serv::settings::Settings;
+
+    fn serv(curve_on: bool, mpp: bool, ramp: bool) -> CarrotServ {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({
+            "bump_speed": 0., "bump_time": 0., "bump_end_distance": 0.,
+            "control_end": 0., "rear_hold_distance": 0., "control_mode": 0,
+            "vehicle_can_control": 0, "school_control": false, "camera_control_mode": 0,
+            "safety_factor": 1., "deceleration": 1.2, "countdown_mode": 0,
+            "turn_speed_mode": 0, "map_turn_factor": 1., "auto_turn_speed": 0.,
+            "auto_turn_map_change": 0, "auto_turn_control": 0, "auto_turn_end": 0.,
+            "curve_lower_limit": 30., "is_metric": true, "road_limit_offset": 0.,
+            "curve_factor": 1., "language": "ko"
+        }))
+        .unwrap();
+        settings.vehicle_curve_control = curve_on;
+        settings.vehicle_curve_mpp_control = mpp;
+        settings.vehicle_ramp_curve_control = ramp;
+        CarrotServ::new(settings)
+    }
+
+    fn curve_car(route_active: bool, route_state: u8, is_ramp: bool) -> CarState {
+        CarState {
+            vehicle_navi_curve_road_allowed: true,
+            vehicle_navi_curve_route_active: route_active,
+            vehicle_navi_curve_route_state: route_state,
+            vehicle_navi_curve_speed: 70.,
+            vehicle_navi_curve_curvature: 0.005,
+            vehicle_navi_curve_distance: 80.,
+            vehicle_navi_curve_is_ramp: is_ramp,
+            ..CarState::default()
+        }
+    }
+
+    #[test]
+    fn curve_control_respects_master_mpp_ramp_and_external_nav() {
+        let car_route = curve_car(true, 1, false);
+        assert_eq!(
+            serv(false, true, true).vehicle_curve_speed(&car_route),
+            250.
+        );
+        assert!(serv(true, true, true).vehicle_curve_speed(&car_route) < 250.);
+
+        let car_mpp = curve_car(false, 0, false);
+        assert!(serv(true, true, true).vehicle_curve_speed(&car_mpp) < 250.);
+        assert_eq!(serv(true, false, true).vehicle_curve_speed(&car_mpp), 250.);
+
+        let car_ramp = curve_car(true, 1, true);
+        assert!(serv(true, true, true).vehicle_curve_speed(&car_ramp) < 250.);
+        assert_eq!(serv(true, true, false).vehicle_curve_speed(&car_ramp), 250.);
+
+        let mut ext = serv(true, true, true);
+        ext.speed.external_active = true;
+        assert_eq!(ext.vehicle_curve_speed(&car_route), 250.);
+    }
+
+    #[test]
+    fn junction_display_suppresses_when_external_nav_active() {
+        let car = CarState {
+            vehicle_navi_junction_type: 1,
+            vehicle_navi_junction_side: 2,
+            vehicle_navi_junction_distance: 149.6,
+            ..CarState::default()
+        };
+        let mut s = serv(true, true, true);
+        assert_eq!(s.vehicle_junction_display(Some(&car)), (1, 2, 150));
+        s.speed.external_active = true;
+        assert_eq!(s.vehicle_junction_display(Some(&car)), (0, 0, 0));
     }
 }

@@ -16,6 +16,7 @@ pub struct Config {
     pub navigation_decel: f64,
     pub change_cost_starting: f64,
     pub traffic_stop_adjust: f64,
+    pub vehicle_navi_junction_assist: bool,
 }
 
 impl Default for Config {
@@ -33,6 +34,7 @@ impl Default for Config {
             navigation_decel: 1.5,
             change_cost_starting: 10.,
             traffic_stop_adjust: 2.5,
+            vehicle_navi_junction_assist: false,
         }
     }
 }
@@ -106,6 +108,8 @@ impl CarrotPlanner {
                 self.config.change_cost_starting = parameters.float("AChangeCostStarting")?;
                 self.config.traffic_stop_adjust =
                     parameters.float("TrafficStopDistanceAdjust")? / 100.;
+                self.config.vehicle_navi_junction_assist =
+                    parameters.integer("VehicleNaviJunctionAssist").unwrap_or(0) > 0;
             }
             100.. => self.params_count = 0,
             _ => {}
@@ -119,7 +123,7 @@ impl CarrotPlanner {
         } else {
             self.safe_factor
         };
-        Ok(interp(
+        let mut accel = interp(
             speed,
             &[
                 0.,
@@ -131,6 +135,36 @@ impl CarrotPlanner {
                 140. * (1. / 3.6),
             ],
             &self.config.cruise_maximum,
-        )? * factor)
+        )? * factor;
+        if self.vehicle_navi_junction_accel_limited {
+            accel = accel.min(0.8);
+        }
+        Ok(accel)
+    }
+}
+
+#[cfg(test)]
+mod junction_assist_tests {
+    use super::CarrotPlanner;
+    use crate::{parameters::Parameters, Error};
+
+    struct ZeroParams;
+    impl Parameters for ZeroParams {
+        fn integer(&mut self, _key: &'static str) -> Result<i32, Error> {
+            Ok(0)
+        }
+        fn float(&mut self, _key: &'static str) -> Result<f64, Error> {
+            Ok(0.0)
+        }
+    }
+
+    #[test]
+    fn junction_assist_caps_max_acceleration_at_0_8() {
+        let mut planner = CarrotPlanner::new(&mut ZeroParams).unwrap();
+        let uncapped = planner.acceleration(12.0).unwrap();
+        assert!(uncapped > 0.8);
+        planner.vehicle_navi_junction_accel_limited = true;
+        let capped = planner.acceleration(12.0).unwrap();
+        assert!((capped - 0.8).abs() < 1e-9);
     }
 }

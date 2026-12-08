@@ -152,6 +152,11 @@ pub fn carrot(
             .map_or(String::new(), |k| format!(",t{k}"))
     );
     carrot.set_atc_lanes(lanes_text.as_str());
+    carrot.set_vehicle_navi_curve_current_speed(float(decision.vehicle_curve_display.0)?);
+    carrot.set_vehicle_navi_curve_is_ramp(decision.vehicle_curve_display.1);
+    carrot.set_vehicle_navi_junction_type(decision.vehicle_junction_display.0);
+    carrot.set_vehicle_navi_junction_side(decision.vehicle_junction_display.1);
+    carrot.set_vehicle_navi_junction_distance(decision.vehicle_junction_display.2);
     Ok(capnp::serialize::write_message_to_words(&output))
 }
 

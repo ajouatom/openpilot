@@ -111,16 +111,16 @@ impl Monitor {
             }
             123 => {
                 if config.candidate == "KIA_PV5" {
-                    inputs.capture(
-                        (Channel::Pt, "CANFD_HDA_INFO_364", "hda_info_4a3"),
-                        false,
-                        now,
-                    )?;
-                    inputs.capture(
-                        (Channel::Pt, "CANFD_NAVI_PROFILE_093", "navi_profile_4be"),
-                        false,
-                        now,
-                    )?;
+                    for (name, key) in [
+                        ("CANFD_HDA_INFO_364", "hda_info_4a3"),
+                        ("CANFD_NAVI_SEGMENT_099", "navi_segment_4b9"),
+                        ("CANFD_NAVI_PROFILE_093", "navi_profile_4be"),
+                        ("CANFD_NAVI_PROSHORT_094", "navi_proshort_094"),
+                        ("CANFD_NAVI_RAMP_098", "navi_ramp_098"),
+                        ("CANFD_NAVI_STUB_09A", "navi_stub_09a"),
+                    ] {
+                        inputs.capture((Channel::Pt, name, key), false, now)?;
+                    }
                     inputs.capture(
                         (Channel::Alt, "CANFD_NAVI_STATUS_380", "navi_status_380"),
                         false,
@@ -154,8 +154,42 @@ impl Monitor {
                             },
                             "navi_profile_4be",
                         ),
+                        (
+                            if ev4 {
+                                "CANFD_NAVI_PROSHORT_094"
+                            } else {
+                                "NEW_MSG_4BA"
+                            },
+                            "navi_proshort_094",
+                        ),
+                        (
+                            if ev4 {
+                                "CANFD_NAVI_STUB_09A"
+                            } else {
+                                "NEW_MSG_4BF"
+                            },
+                            "navi_stub_09a",
+                        ),
                     ] {
                         inputs.capture((Channel::Pt, name, key), false, now)?;
+                    }
+                    if ev4 {
+                        inputs.capture(
+                            (Channel::Pt, "CANFD_NAVI_RAMP_098", "navi_ramp_098"),
+                            false,
+                            now,
+                        )?;
+                    } else {
+                        inputs.capture(
+                            (Channel::Pt, "NEW_MSG_4B7", "navi_proshort_4b7"),
+                            false,
+                            now,
+                        )?;
+                        inputs.capture(
+                            (Channel::Pt, "NEW_MSG_4B0", "navi_ramp_4b0"),
+                            false,
+                            now,
+                        )?;
                     }
                 }
                 inputs.capture(

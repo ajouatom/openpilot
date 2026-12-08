@@ -51,6 +51,8 @@ pub struct Navigation {
     pub active_carrot: i32,
     pub x_dist_to_turn: f64,
     pub desired_speed: f64,
+    pub vehicle_navi_junction_type: u8,
+    pub vehicle_navi_junction_distance: i32,
 }
 
 pub struct Input<'a> {
@@ -128,6 +130,7 @@ pub struct CarrotPlanner {
     start_guard: crate::signal::start::Guard,
     signal_stop_owned: bool,
     stop_prepare: crate::signal::prepare::Prepare,
+    pub vehicle_navi_junction_accel_limited: bool,
 }
 
 impl CarrotPlanner {
@@ -195,6 +198,7 @@ impl CarrotPlanner {
             start_guard: crate::signal::start::Guard::default(),
             signal_stop_owned: false,
             stop_prepare: crate::signal::prepare::Prepare::default(),
+            vehicle_navi_junction_accel_limited: false,
         })
     }
 
