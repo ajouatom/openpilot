@@ -33,7 +33,7 @@ if GetOption('extras') and arch == "larch64":
     ("openpilot", release),
     ("openpilot_test", f"{release}-staging"),
     ("openpilot_nightly", "nightly"),
-    ("openpilot_internal", "nightly-dev"),
+    ("openpilot_internal", "carrot-wip-HW45-rebuild"),
   ]
 
   cont = raylib_env.Command("installer/continue_openpilot.o", "installer/continue_openpilot.sh",
