@@ -88,6 +88,10 @@ class TestTeslaFingerprint(unittest.TestCase):
     parsers[Bus.ap_party].vl["DAS_status_399"]["DAS_blindSpotRearLeft"] = 1
     parsers[Bus.ap_party].vl["DAS_status_399"]["DAS_blindSpotRearRight"] = 0
 
+    # Gen2 DAS settings and control remain on their observed buses.
+    parsers[Bus.party].vl["DAS_settings"]["DAS_autosteerEnabled"] = 1
+    parsers[Bus.ap_party].vl["DAS_control"]["DAS_aebEvent"] = 1
+
     # Legacy status remains available to the unchanged upstream speed-limit and FCW code.
     legacy_status = parsers[Bus.ap_party].vl["DAS_status"]
     legacy_status["DAS_fusedSpeedLimit"] = 80
@@ -97,6 +101,8 @@ class TestTeslaFingerprint(unittest.TestCase):
     ret = car_state.update(parsers)
     self.assertAlmostEqual(ret.speedLimit, 80.0)
     self.assertTrue(ret.stockFcw)
+    self.assertTrue(ret.stockAeb)
+    self.assertTrue(ret.invalidLkasSetting)
     self.assertFalse(ret.doorOpen)
     self.assertTrue(ret.leftBlinker)
     self.assertFalse(ret.rightBlinker)
