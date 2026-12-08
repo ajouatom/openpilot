@@ -32,7 +32,7 @@ from openpilot.system.hardware import HARDWARE
 
 from ...config import PARAMS_BACKUP_PATH
 from ...services.auto_update import clear_recovered_git_ref_error
-from ...services.git_config import prepare_git_pull, repair_git_config
+from ...services.git_config import GitConfigError, fetch_all_commands, prepare_git_pull, repair_git_config
 from ...services.git_state import did_git_pull_update, write_git_pull_time
 from ...services.git_status import clear_git_status_cache
 from ...services.params import HAS_PARAMS, Params, ParamKeyType, get_all_param_values_for_backup
@@ -254,6 +254,34 @@ def _build_git_update_summary_sync(repo_dir: str, before: str, after: str, raw_o
   )
 
 
+async def _stream_fetch_all(job: dict[str, Any], repo_dir: str, command: List[str], *, timeout: float) -> int:
+  """Stream fetch_all_commands(command) one step at a time, stopping at the first failure."""
+  steps = fetch_all_commands(repo_dir, command)
+  try:
+    while argv := await run_locked_thread(next, steps, None):
+      rc = await jobs.stream_exec(job, argv, cwd=repo_dir, timeout=timeout)
+      if rc != 0:
+        return rc
+  except GitConfigError as exc:
+    jobs.append(job, f"{exc}\n")
+    return 1
+  return 0
+
+
+def _run_fetch_all(run, repo_dir: str, command: List[str]) -> Tuple[int, str]:
+  rc, outs = 0, []
+  try:
+    for argv in fetch_all_commands(repo_dir, command):
+      rc, out = run(argv, cwd=repo_dir)
+      outs.append(out)
+      if rc != 0:
+        break
+  except GitConfigError as exc:
+    rc = 1
+    outs.append(str(exc))
+  return rc, "\n".join(out for out in outs if out)
+
+
 async def _repair_git_job(job: dict[str, Any], repo_dir: str, **kwargs: Any) -> bool:
   jobs.progress(job, message="checking Git configuration", current=0, total=2)
   rc, out = await run_locked_thread(repair_git_config, repo_dir, **kwargs)
@@ -338,7 +366,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         return
 
       jobs.progress(job, message="fetch --all --prune", current=2, total=2)
-      rc2 = await jobs.stream_exec(job, ["git", "fetch", "--all", "--prune"], cwd=repo_dir, timeout=180)
+      rc2 = await _stream_fetch_all(job, repo_dir, ["git", "fetch", "--all", "--prune"], timeout=180)
       jobs.finish(job, ok=rc2 == 0, result=jobs.result_from_log(job, rc2, summary_key="git_result_sync_done"))
       return
 
@@ -379,7 +407,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         return
 
       jobs.progress(job, message="fetch --all --prune", current=1, total=2)
-      rc_fetch = await jobs.stream_exec(job, ["git", "fetch", "--all", "--prune"], cwd=repo_dir, timeout=180)
+      rc_fetch = await _stream_fetch_all(job, repo_dir, ["git", "fetch", "--all", "--prune"], timeout=180)
       if rc_fetch != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_fetch))
         return
@@ -454,7 +482,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
 
     if action == "git_branch_list":
       jobs.progress(job, message="fetch --all --prune", current=1, total=2)
-      rc_fetch = await jobs.stream_exec(job, ["git", "fetch", "--all", "--prune"], cwd=repo_dir, timeout=180)
+      rc_fetch = await _stream_fetch_all(job, repo_dir, ["git", "fetch", "--all", "--prune"], timeout=180)
       if rc_fetch != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_fetch))
         return
@@ -624,8 +652,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       jobs.progress(job, message="git fetch origin --prune --force", current=3, total=4)
       await jobs.capture_exec(["git", "pack-refs", "--all"], cwd=repo_dir, timeout=20)
       await jobs.capture_exec(["rm", "-rf", ".git/refs/remotes/origin"], cwd=repo_dir, timeout=10)
-      rc_fetch = await jobs.stream_exec(
-        job, ["git", "fetch", "origin", "--prune", "--force"], cwd=repo_dir, timeout=300
+      rc_fetch = await _stream_fetch_all(
+        job, repo_dir, ["git", "fetch", "origin", "--prune", "--force"], timeout=300
       )
       if rc_fetch != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_fetch))
@@ -929,7 +957,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       if rc1 != 0:
         return web.json_response({"ok": False, "rc": rc1, "out": out1})
 
-      rc2, out2 = run(["git", "fetch", "--all", "--prune"], cwd=REPO_DIR)
+      rc2, out2 = _run_fetch_all(run, REPO_DIR, ["git", "fetch", "--all", "--prune"])
       out = (out1 + "\n\n" + out2).strip()
       return web.json_response({"ok": rc2 == 0, "rc": rc2, "out": out, "summary_key": "git_result_sync_done", "empty_output": not out})
 
@@ -955,7 +983,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       if not branch and not item_name:
         return web.json_response({"ok": False, "error": "missing branch"}, status=400)
 
-      rc_fetch, out_fetch = run(["git", "fetch", "--all", "--prune"], cwd=REPO_DIR)
+      rc_fetch, out_fetch = _run_fetch_all(run, REPO_DIR, ["git", "fetch", "--all", "--prune"])
       if rc_fetch != 0:
         return web.json_response({"ok": False, "rc": rc_fetch, "out": out_fetch})
 
@@ -1013,7 +1041,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         return web.json_response({"ok": False, "error": str(e)}, status=500)
 
     if action == "git_branch_list":
-      rc0, out0 = run(["git", "fetch", "--all", "--prune"], cwd=REPO_DIR)
+      rc0, out0 = _run_fetch_all(run, REPO_DIR, ["git", "fetch", "--all", "--prune"])
       if rc0 != 0:
         return web.json_response({"ok": False, "rc": rc0, "out": out0})
 
@@ -1130,7 +1158,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       # the fetch (git rebuilds origin/* fresh); --force allows non-ff updates
       run(["git", "pack-refs", "--all"], cwd=REPO_DIR)
       run(["rm", "-rf", ".git/refs/remotes/origin"], cwd=REPO_DIR)
-      rc_fetch, out_fetch = run(["git", "fetch", "origin", "--prune", "--force"], cwd=REPO_DIR)
+      rc_fetch, out_fetch = _run_fetch_all(run, REPO_DIR, ["git", "fetch", "origin", "--prune", "--force"])
       out_all += f"> git fetch origin --prune --force\n{out_fetch}\n\n"
       if rc_fetch != 0:
         return web.json_response({"ok": False, "rc": rc_fetch, "out": out_all.strip()})

@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from openpilot.selfdrive.carrot.server.services.git_config import prepare_git_pull, repair_git_config
+from openpilot.selfdrive.carrot.server.services.git_config import fetch_all_commands, prepare_git_pull, repair_git_config
 
 
 def git(repo, *args, check=True):
@@ -500,3 +500,120 @@ def test_pull_refuses_divergence_without_merging_other_history(web_dispatcher, a
   result = dispatch(dispatcher, api, "git_pull")
   assert not result["ok"], result
   assert git(device, "rev-parse", "HEAD") == before
+
+
+FETCH_ALL = ["git", "fetch", "--all", "--prune"]
+
+
+def shallow_layout(device):
+  """Depth-1 device on carrot-wip; upstream then adds a merge, a long side line and branches on/ahead of the new tip."""
+  seed, remote = device.parent / "seed", device.parent / "origin.git"
+  git(device, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+
+  def commit(name):
+    (seed / f"{name}.txt").write_text(f"{name}\n")
+    git(seed, "add", f"{name}.txt")
+    git(seed, "commit", "-qm", name)
+
+  git(seed, "checkout", "-q", "-b", "long-line", "HEAD~1")
+  for i in range(30):
+    commit(f"long{i}")
+  git(seed, "checkout", "-q", "-b", "feature", "carrot-wip")
+  commit("feature")
+  git(seed, "checkout", "-q", "carrot-wip")
+  git(seed, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+  # Fetched with --depth=1 these two would be marked shallow and cut HEAD off the tracked tip.
+  git(seed, "branch", "same-as-tip")
+  git(seed, "branch", "mid", "HEAD~1")
+  git(seed, "checkout", "-q", "-b", "ahead")
+  commit("ahead")
+  git(seed, "checkout", "-q", "carrot-wip")
+  git(seed, "push", "-q", str(remote), "--all")
+  fork = device.parent / "fork.git"
+  git(device.parent, "clone", "-q", "--bare", str(remote), str(fork))
+  git(device, "remote", "add", "fork", fork.as_uri())
+  return seed, {"origin": remote, "fork": fork}, device
+
+
+def test_fetch_all_commands_keep_full_clone_command(tmp_path):
+  _, remote, _ = checkout(tmp_path)
+  full = tmp_path / "full"
+  git(tmp_path, "clone", "-q", remote.as_uri(), str(full))
+  for command in (FETCH_ALL, ["git", "fetch", "origin", "--prune", "--force"]):
+    assert list(fetch_all_commands(str(full), command)) == [command]
+
+
+@pytest.mark.parametrize("upstream", ["origin", "fork", "detached"])
+def test_fetch_all_commands_shallow_clone_fetches_foreign_heads_at_depth_one(tmp_path, upstream):
+  _, _, device = checkout(tmp_path)
+  seed, remotes, _ = shallow_layout(device)
+  head = git(device, "rev-parse", "HEAD")
+  if upstream == "detached":
+    git(device, "checkout", "-q", "--detach")
+  else:
+    git(device, "config", "branch.carrot-wip.remote", upstream)
+
+  for argv in fetch_all_commands(str(device), FETCH_ALL):
+    proc = subprocess.run(argv, cwd=device, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (argv, proc.stdout + proc.stderr)
+
+  for name in remotes:
+    for line in git(device, "ls-remote", "--heads", name).splitlines():
+      sha, ref = line.split("\t")
+      assert git(device, "rev-parse", f"refs/remotes/{name}/{ref.removeprefix('refs/heads/')}") == sha
+    for foreign in ("long-line", "ahead"):
+      assert git(device, "rev-list", "--count", f"refs/remotes/{name}/{foreign}") == "1"
+  if upstream == "detached":
+    assert git(device, "rev-parse", "HEAD") == head
+    return
+  git(device, "merge", "-q", "--ff-only", "@{upstream}")
+  assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", "carrot-wip")
+  (seed / "next.txt").write_text("next\n")
+  git(seed, "add", "next.txt")
+  git(seed, "commit", "-qm", "next")
+  git(seed, "push", "-q", str(remotes[upstream]), "carrot-wip")
+  git(device, "pull", "-q", "--ff-only")
+  assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", "carrot-wip")
+
+
+@pytest.mark.parametrize("api", ["job", "sync"])
+def test_web_branch_list_on_shallow_clone_keeps_pull_working(web_dispatcher, api):
+  dispatcher, device, commands = web_dispatcher
+  seed, _, _ = shallow_layout(device)
+  assert FETCH_ALL not in commands
+  result = dispatch(dispatcher, api, "git_branch_list")
+  assert result["ok"], result
+  assert FETCH_ALL not in commands
+  assert "origin/long-line" in result["branches"] and "fork/ahead" in result["branches"]
+  assert git(device, "rev-list", "--count", "refs/remotes/origin/long-line") == "1"
+  result = dispatch(dispatcher, api, "git_pull")
+  assert result["ok"], result
+  assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", "carrot-wip")
+
+
+def test_fetch_all_commands_switch_away_and_back_keeps_pull_working(tmp_path):
+  # Review 12-08: on X, a fetch-all took origin/carrot-wip at depth 1 and the left-behind carrot-wip could no longer ff.
+  seed, remote, device = checkout(tmp_path)
+  git(device, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+  git(seed, "checkout", "-q", "-b", "X")
+  (seed / "x.txt").write_text("x\n")
+  git(seed, "add", "x.txt")
+  git(seed, "commit", "-qm", "x")
+  git(seed, "push", "-q", str(remote), "X")
+  git(seed, "checkout", "-q", "carrot-wip")
+
+  def fetch_all():
+    for argv in fetch_all_commands(str(device), FETCH_ALL):
+      proc = subprocess.run(argv, cwd=device, capture_output=True, text=True, timeout=60)
+      assert proc.returncode == 0, (argv, proc.stdout + proc.stderr)
+
+  fetch_all()
+  git(device, "merge", "-q", "--ff-only", "origin/carrot-wip")
+  git(device, "switch", "-q", "-c", "X", "--track", "origin/X")
+  (seed / "version.txt").write_text("newer\n")
+  git(seed, "commit", "-qam", "upstream moves while the device is on X")
+  git(seed, "push", "-q", str(remote), "carrot-wip")
+  fetch_all()
+  git(device, "switch", "-q", "carrot-wip")
+  git(device, "merge", "-q", "--ff-only", "origin/carrot-wip")
+  assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", "carrot-wip")

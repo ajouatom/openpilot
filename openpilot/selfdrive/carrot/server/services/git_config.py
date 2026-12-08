@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 
 from openpilot.common.repo_update import child_lock_kwargs
 
@@ -134,6 +135,66 @@ def prepare_git_pull(repo_dir: str) -> tuple[int, str, str]:
     return 0, output, proc.stdout.strip()
   except (OSError, subprocess.TimeoutExpired) as exc:
     return 1, output + "\n" + str(exc), ""
+
+
+def fetch_all_commands(repo_dir: str, command: list[str]) -> Iterator[list[str]]:
+  """Yield the fetch(es) replacing `command`, a fetch of every branch of `--all` or the named remotes.
+
+  Full clone: `command` unchanged. Shallow clone: the upstream of every local
+  branch is fetched first and without depth so it stays connected to that
+  branch (`merge --ff-only` keeps working, also after switching away and back);
+  every other head of every remote with --depth=1.
+  A depth-1 fetch marks its tips shallow even when they are already complete
+  locally, which cuts the tracked history (e.g. a branch at the tracked tip's
+  commit), so heads present after the tracked fetch are fetched without depth
+  too. That check needs the tracked fetch done, hence a generator: advance it
+  only after the previous command succeeded. Raises GitConfigError when Git
+  cannot be queried.
+  """
+  # Why: 12-08 a depth-1 device timed out (180 s) on every fetch --all and left 5.95 GiB of tmp_pack_*: each new branch dragged its whole history.
+  def git(*args: str, allowed: tuple[int, ...] = (0,), stdin: str | None = None) -> str:
+    try:
+      proc = subprocess.run(
+        ["git", *args], cwd=repo_dir, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        **child_lock_kwargs(),
+      )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+      raise GitConfigError(str(exc)) from exc
+    if proc.returncode not in allowed:
+      raise GitConfigError((proc.stdout + proc.stderr).strip() or f"git {args[0]} failed ({proc.returncode})")
+    return proc.stdout.strip()
+
+  if git("rev-parse", "--is-shallow-repository") != "true":
+    yield command
+    return
+  flags = [arg for arg in command[2:] if arg.startswith("-") and arg != "--all"]
+  remotes = git("remote").split() if "--all" in command else [arg for arg in command[2:] if not arg.startswith("-")]
+  heads: dict[str, dict[str, str]] = {remote: {} for remote in remotes}
+  for remote in remotes:
+    for line in git("ls-remote", "--heads", remote).splitlines():
+      sha, ref = line.split("\t", 1)
+      heads[remote][ref.removeprefix("refs/heads/")] = sha
+  # All local branches, not only HEAD's: review 12-08 reproduced a branch left by a checkout whose upstream came at
+  # depth 1 meanwhile, so switching back failed `merge --ff-only` (unrelated histories).
+  tracked: dict[str, list[str]] = {remote: [] for remote in remotes}
+  for line in git("for-each-ref", "--format=%(upstream:remotename)\t%(upstream:remoteref)", "refs/heads").splitlines():
+    remote, _, ref = line.partition("\t")
+    name = ref.removeprefix("refs/heads/")
+    if ref.startswith("refs/heads/") and name in heads.get(remote, {}) and name not in tracked[remote]:
+      tracked[remote].append(name)  # no/local upstream or a deleted one is skipped (the wildcard --prune drops it)
+  for remote, names in tracked.items():
+    if names:
+      yield ["git", "fetch", *flags, remote, *(f"+refs/heads/{name}:refs/remotes/{remote}/{name}" for name in names)]
+  for remote, remote_heads in heads.items():
+    own = tracked[remote]
+    others = [name for name in remote_heads if name not in own]
+    found = git("cat-file", "--batch-check", stdin="".join(f"{remote_heads[name]}\n" for name in others)).splitlines() if others else []
+    keep = own + [name for name, line in zip(others, found, strict=True) if not line.endswith(" missing")]
+    # shortcut: a depth-1 tip later fast-forwarded into the tracked branch stays shallow and blocks --ff-only until a reset; upgrade if seen.
+    depth = ["--depth=1"] if len(keep) < len(remote_heads) else []  # --depth with nothing left to fetch exits 1
+    yield ["git", "fetch", *flags, *depth, remote, f"+refs/heads/*:refs/remotes/{remote}/*", *(f"^refs/heads/{name}" for name in keep)]
+    if keep:
+      yield ["git", "fetch", *flags, remote, *(f"+refs/heads/{name}:refs/remotes/{remote}/{name}" for name in keep)]
 
 
 def main() -> int:
