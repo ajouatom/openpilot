@@ -131,13 +131,13 @@ def true_speed_text(v_ego: float, ratio: float, is_metric: bool, shown: float) -
 
 
 def calibrating_text(enabled: bool, ratio: float, samples: float, min_samples: int = 300) -> str:
-  """GpsSpeedCalib on but nothing learned yet: badge label "속도 보정 중" (owner 12-09: same size as "Jetson 사용 중").
+  """GpsSpeedCalib on but nothing learned yet: badge label "속도 보정 중 40%" (owner 12-09: Jetson-badge size).
 
-  samples / min_samples are kept for the call site and tests (progress is shown in the Carrot Web calibration popup).
+  Progress = stored samples / MIN_SAMPLES (saved every 60 s), capped at 99 % until the ratio is published.
   """
   if not enabled or ratio > 0:
     return ""
-  return "속도 보정 중"
+  return f"속도 보정 중 {min(99, int(max(0.0, samples) * 100 / max(1, min_samples)))}%"
 
 
 # OBD tire panel (ObdBleDongle -> obdData.tires). Pure helpers so the layout/format rules are testable on a host.
