@@ -131,10 +131,13 @@ def true_speed_text(v_ego: float, ratio: float, is_metric: bool, shown: float) -
 
 
 def calibrating_text(enabled: bool, ratio: float, samples: float, min_samples: int = 300) -> str:
-  """GpsSpeedCalib on but nothing learned yet: "(보정 중 40%)" (progress = stored samples / MIN_SAMPLES, saved every 60 s)."""
+  """GpsSpeedCalib on but nothing learned yet: badge label "속도 보정 중" (owner 12-09: same size as "Jetson 사용 중").
+
+  samples / min_samples are kept for the call site and tests (progress is shown in the Carrot Web calibration popup).
+  """
   if not enabled or ratio > 0:
     return ""
-  return f"(보정 중 {min(99, int(max(0.0, samples) * 100 / max(1, min_samples)))}%)"
+  return "속도 보정 중"
 
 
 # OBD tire panel (ObdBleDongle -> obdData.tires). Pure helpers so the layout/format rules are testable on a host.
@@ -383,6 +386,7 @@ class HudRenderer(Widget):
 
     self._badges_bottom = rect.y
     self._draw_egpu_badge(rect)
+    self._draw_speed_calib_badge(rect)
     self._draw_obd_tires(rect)  # after the badges: it is placed below them
 
 
@@ -454,6 +458,24 @@ class HudRenderer(Widget):
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, yellow)
     rl.draw_text_ex(self._font_semi_bold, "CAN", rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
     self._badges_bottom = badge.y + badge.height  # CAN is the lowest badge: alone at the top or under the eGPU badge
+
+  def _draw_speed_calib_badge(self, rect: rl.Rectangle) -> None:
+    # "속도 보정 중" while GpsSpeedCalib is on and no ratio is learned yet: same badge look/size as the eGPU/Jetson badge,
+    # right column, stacked under any badge above it.
+    text = calibrating_text(ui_state.gps_speed_calib, ui_state.gps_speed_ratio, ui_state.gps_speed_samples, SPEED_CALIB_MIN_SAMPLES)
+    if not (text and ui_state.started):
+      return
+    font = gui_app.font(FontWeight.DISPLAY)  # Hangul
+    font_size, pad_x, pad_y = 22, 10, 5
+    text_size = measure_text_cached(font, text, font_size)
+    width, height = text_size.x + pad_x * 2, text_size.y + pad_y * 2
+    top = self._badges_bottom + 6 if self._badges_bottom > rect.y else rect.y + 12
+    badge = rl.Rectangle(rect.x + rect.width - 24 - width, top, width, height)
+    yellow = rl.Color(255, 255, 0, 230)  # same as the eGPU "loading" state
+    rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, 150))
+    rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, yellow)
+    rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
+    self._badges_bottom = badge.y + badge.height  # the tire panel goes below it
 
   def _draw_obd_tires(self, rect: rl.Rectangle) -> None:
     # 2x2 per-tire psi/degC from obdData (param ObdBleDongle), car layout: FL FR / RL RR. Display only.
@@ -890,9 +912,6 @@ class HudRenderer(Widget):
 
     true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
     true_font = 18  # owner 12-09: keep it very small
-    if not true_text:
-      true_text = calibrating_text(ui_state.gps_speed_calib, ui_state.gps_speed_ratio, ui_state.gps_speed_samples, SPEED_CALIB_MIN_SAMPLES)
-      true_font = 14  # Hangul + percent is wider than "(95)"
 
     cur_font = 80
     cur_size = measure_text_cached(self._font_display, cur_text, cur_font)

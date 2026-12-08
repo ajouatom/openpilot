@@ -64,7 +64,10 @@ def test_calibrating_text_until_learned():
   exec(compile(ast.Module(body=[fn], type_ignores=[]), "hud", "exec"), ns)
   f = ns["calibrating_text"]
   assert f(False, 0.0, 120.0) == ""  # toggle off
-  assert f(True, 0.978, 500.0) == ""  # learned: "(95)" instead
-  assert f(True, 0.0, 120.0) == "(보정 중 40%)"
-  assert f(True, 0.0, 0.0) == "(보정 중 0%)"
-  assert f(True, 0.0, 400.0) == "(보정 중 99%)"  # never 100 % before the ratio is published
+  assert f(True, 0.978, 500.0) == ""  # learned: "(95)" under the speed instead
+  assert f(True, 0.0, 120.0) == "속도 보정 중"  # badge like "Jetson 사용 중"
+
+
+def test_calibrating_badge_is_drawn_before_the_tire_panel():
+  src = ast.unparse(_method(_tree(HUD), "HudRenderer", "_paint"))
+  assert src.index("self._draw_egpu_badge(rect)") < src.index("self._draw_speed_calib_badge(rect)") < src.index("self._draw_obd_tires(rect)")
