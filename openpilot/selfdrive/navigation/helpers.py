@@ -32,6 +32,24 @@ def valhalla_type(maneuver_type: str, modifier: str) -> int | None:
   return VALHALLA_TURN_TYPES.get(modifier, 8)
 
 
+# Zero-distance arrival policy for NavigationInputTracker:
+# Separate turn direction from 0 m distance confidence. When a maneuver reaches 0 m after a
+# valid positive countdown, inter-frame traveled subtraction must not drop the turn input;
+# however, if the source stays stuck at 0 m while moving (e.g. CarPlay 0x2A3 stuck at 0 m for
+# 66 m in 000003a2 seg 36), stop repeating "turn now" once the bounded arrival window expires.
+ZERO_DIST_APPROACH_MAX_M = 60.0
+ZERO_DIST_APPROACH_MAX_AGE_S = 5.0
+ZERO_DIST_FRESH_MAX_M = 20.0
+ZERO_DIST_FRESH_MAX_S = 4.0
+ZERO_DIST_MAPPED_MAX_M = 35.0
+ZERO_DIST_MAPPED_MAX_S = 6.0
+ZERO_DIST_STOPPED_MAX_S = 60.0
+ZERO_DIST_MOVING_SPEED_MS = 0.5
+CITY_RIGHT_TURN_VALHALLA_CMDS = frozenset((10, 11))    # right, sharp right (tight inner-corner arc)
+CITY_TURN_VALHALLA_CMDS = frozenset((10, 11, 14, 15))  # right, sharp right, sharp left, left
+CITY_TURN_ZERO_MAX_SPEED_MS = 60.0 / 3.6
+
+
 def navigation_input(maneuvers: Any, traveled: float) -> np.ndarray:
   navigation = np.zeros(VALHALLA_COMMAND_COUNT + 1, dtype=np.float32)
   for maneuver in maneuvers:
@@ -40,6 +58,112 @@ def navigation_input(maneuvers: Any, traveled: float) -> np.ndarray:
       navigation[command], navigation[-1] = 1, distance / 100
       break
   return navigation
+
+
+class NavigationInputTracker:
+  """Stateful nav-command encoder that preserves fresh 0 m arrivals without holding stuck 0 m."""
+
+  def __init__(self):
+    self._last_time: float | None = None
+    self._pos_cmd: int | None = None
+    self._pos_dist: float | None = None
+    self._pos_time: float = -1e9
+    self._zero_cmd: int | None = None
+    self._zero_start_time: float | None = None
+    self._zero_moving_s: float = 0.0
+    self._zero_traveled_m: float = 0.0
+
+  def reset(self):
+    self._last_time = None
+    self._pos_cmd = None
+    self._pos_dist = None
+    self._pos_time = -1e9
+    self._clear_zero()
+
+  def _clear_zero(self):
+    self._zero_cmd = None
+    self._zero_start_time = None
+    self._zero_moving_s = 0.0
+    self._zero_traveled_m = 0.0
+
+  def update(self, maneuvers: Any, traveled: float, now: float, speed: float, *, nav_map_valid: bool = False) -> np.ndarray:
+    navigation = np.zeros(VALHALLA_COMMAND_COUNT + 1, dtype=np.float32)
+    speed = max(0.0, float(speed)) if math.isfinite(speed) else 0.0
+    traveled = max(0.0, float(traveled)) if math.isfinite(traveled) else 0.0
+    if self._last_time is not None and not 0 <= now - self._last_time < 2:
+      self.reset()
+    dt = 0.0 if self._last_time is None else now - self._last_time
+    self._last_time = now
+
+    steps = iter(maneuvers)
+    primary = next(steps, None)
+    # Only the current instruction can establish an arrival at zero.
+    steps = (step for step in steps if step.distance > 0)
+    primary_cmd = valhalla_type(primary.type, primary.modifier) if primary is not None else None
+    primary_raw_dist = float(primary.distance) if primary is not None else math.nan
+    if primary_cmd is None or primary_cmd <= 6 or not (0 <= primary_raw_dist <= MAX_NAVIGATION_DISTANCE_M + traveled):
+      self.reset()
+      return navigation_input(steps, traveled)
+
+    if primary_cmd != self._pos_cmd and primary_cmd != self._zero_cmd:
+      self._pos_cmd = None
+      self._clear_zero()
+    rem = primary_raw_dist - traveled
+    if primary_raw_dist > 0.0 and rem >= 0.0:
+      if primary_raw_dist <= ZERO_DIST_APPROACH_MAX_M:
+        self._pos_cmd, self._pos_dist, self._pos_time = primary_cmd, primary_raw_dist, now
+      else:
+        self._pos_cmd = None
+      if primary_raw_dist > 2.0:
+        self._clear_zero()
+      navigation[primary_cmd], navigation[-1] = 1, rem / 100.0
+      return navigation
+
+    if primary_cmd not in CITY_TURN_VALHALLA_CMDS:
+      steps = list(steps)
+      upcoming = navigation_input(steps, traveled)
+      if upcoming.any():
+        self._clear_zero()
+        return upcoming
+
+    # Only preserve 0 m when the same maneuver genuinely counted down from positive distance.
+    # For a fresh 0 m crossing (0 < raw_dist < traveled), primary_raw_dist itself proves the approach.
+    fresh_crossing = 0.0 < primary_raw_dist <= ZERO_DIST_APPROACH_MAX_M
+    approached_before = (
+      self._pos_cmd == primary_cmd
+      and self._pos_dist is not None
+      and self._pos_dist <= ZERO_DIST_APPROACH_MAX_M
+      and (self._zero_cmd == primary_cmd or 0.0 <= now - self._pos_time <= ZERO_DIST_APPROACH_MAX_AGE_S)
+    )
+    if not (fresh_crossing or approached_before):
+      self._clear_zero()
+      return navigation_input(steps, traveled)
+
+    if self._zero_cmd != primary_cmd:
+      self._zero_cmd = primary_cmd
+      self._zero_start_time = now
+      self._zero_moving_s = dt if speed >= ZERO_DIST_MOVING_SPEED_MS else 0.0
+      self._zero_traveled_m = max(0.0, traveled - primary_raw_dist)
+    else:
+      if speed >= ZERO_DIST_MOVING_SPEED_MS:
+        self._zero_moving_s += dt
+        self._zero_traveled_m += speed * dt
+
+    # High-speed straight pass-throughs should never keep emitting a 0 m city turn.
+    if primary_cmd in CITY_TURN_VALHALLA_CMDS and speed > CITY_TURN_ZERO_MAX_SPEED_MS:
+      return navigation_input(steps, traveled)
+
+    # Tight inner-corner city right turns finish within 20 m; wide left turns/ramps may need up to 35 m with map backing.
+    use_mapped_window = nav_map_valid and primary_cmd not in CITY_RIGHT_TURN_VALHALLA_CMDS
+    max_m = ZERO_DIST_MAPPED_MAX_M if use_mapped_window else ZERO_DIST_FRESH_MAX_M
+    max_moving_s = ZERO_DIST_MAPPED_MAX_S if use_mapped_window else ZERO_DIST_FRESH_MAX_S
+    wall_elapsed = now - self._zero_start_time if self._zero_start_time is not None else 0.0
+    if (self._zero_traveled_m <= max_m
+        and self._zero_moving_s <= max_moving_s
+        and 0.0 <= wall_elapsed <= ZERO_DIST_STOPPED_MAX_S):
+      navigation[primary_cmd], navigation[-1] = 1, 0.0
+      return navigation
+    return navigation_input(steps, traveled)
 
 
 def latest_gps_source(sm) -> str | None:

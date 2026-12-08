@@ -228,3 +228,13 @@ When a usable TBT point and raw vehicle GPS are available, passage evidence supp
 
 
 A TBT hold with confirmed transmission and illumination continues through a receiver `driver_override` status until normal completion or the driver steering cancellation. A missing initial transmission acknowledgement or invalid communication/vehicle input prevents hold output.
+
+## Stock navigation routes and automatic lane preparation
+
+`VehicleNaviRouteDrive` (vNAVI Route Driving) is OFF by default. It uses compatible stock TBT turn/fork guidance for ATC and builds a local route from map roads and the current instruction. It does not recover the entire stock route; ambiguous nearby parallel roads or branches suppress route synthesis. Connected external navigation and external destination guidance take priority.
+
+Hyundai/Kia CAN-FD can receive compatible 24-byte TBT without a model whitelist, checking length, bus, CRC, reserved fields and freshness. Existing 32-byte camera decoding is preserved. Synthetic CAN checks passed for Ioniq 5, EV6 and EV9; reception of this message on those actual vehicles is not confirmed. EV4 current/total lane decoding and empirical distance corrections remain vehicle-specific.
+
+`AtcPreLaneChange` and `VehicleNaviAtcPreLaneChange` are both OFF by default. Freeway preparation moves one lane at a time within 2 km of a fork. City turn preparation requires verified current/total lane data (currently EV4) and a turn within 500 m. The setting also permits automatic left ATC lane changes. Both sides require fresh inputs, a known dashed boundary, front clearance, rear-side information and sustained confirmation. Recent solid lines, earlier exits and OEM blind-spot warnings block automatic starts. Repeated moves require a confirmed crossing and a new admission check.
+
+Enable `VehicleNaviAtcSeparateSettings` to use the stock-specific values. Otherwise `AutoTurnControl*` and `AtcPreLaneChange` apply, so enabling only the stock-specific preparation switch is insufficient. Turning the feature off stops new automatic preparation requests. Restart after updating and first verify instruction direction, distance and lane indications. Automated checks do not replace vehicle validation.

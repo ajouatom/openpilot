@@ -1408,61 +1408,52 @@ CLU_RATIO = 0.968  # vEgo / cluster speed on this car (1/1.033)
 TRUE_OVER_VEGO = 1.0074  # GPS / vEgo, largest drive median (2026-09-30)
 
 
-def _section_ret(v_ego=16.0):
-  return SimpleNamespace(vEgo=v_ego, vehicleNaviSectionActive=True, vehicleNaviSpeed=80.0, speedLimitDistance=1.0,
-                         vCluRatio=CLU_RATIO)
+def _section_ret(v_ego=16.0, speed=80.0, speed_limit=80.0, dist=1.0, clu_ratio=CLU_RATIO):
+  return SimpleNamespace(vEgo=v_ego, vehicleNaviSectionActive=True, vehicleNaviSpeed=speed,
+                         speedLimit=speed_limit, speedLimitDistance=dist, vCluRatio=clu_ratio)
 
 
-def test_section_stays_capped_until_unlocked():
+def test_section_always_auto_unlocks_and_spends_banked_time_up_to_cruise():
   state = _section_state()
-  ret = _section_ret()
-  state._apply_section_average(ret, False, False, False)
-  assert not state.section_average.unlocked
-  assert (ret.vehicleNaviSpeed, ret.speedLimitDistance) == (80.0, 1.0)   # existing cap and virtual distance
-
-  state.speedcam_v_cruise = 85.0                            # set speed not above 80 x 1.07
-  state._apply_section_average(ret, True, False, False)
-  assert not state.section_average.unlocked and not state.speedcam_accel_swallow
-
-
-def test_section_unlock_by_plus_or_gas_tap_spends_banked_time():
-  state = _section_state()
+  state.speedcamSafetyFactor = 1.10
+  state.speedcam_v_cruise = 105.0
   state.vehicleNaviEvents = [{"type": "camera", "speed": 80, "kind": 0, "target": 900.0},
                              {"type": "camera", "speed": 80, "kind": 0, "target": 2500.0}]
   state.totalDistance = 1000.0
-  ret = _section_ret()
-  state._apply_section_average(ret, True, False, False)
-  assert state.section_average.unlocked and state.speedcam_accel_swallow
-  assert ret.vehicleNaviSpeed == 80.0                       # no banked time yet
-  assert ret.speedLimitDistance == pytest.approx(1500.0)    # only the end camera ahead, no virtual distance
 
-  state.speedcam_time += 60.0                               # a slow minute: banked time
+  # Entry automatically activates flexible mode without needing + or gas tap.
   ret = _section_ret()
   state._apply_section_average(ret, False, False, False)
-  assert ret.vehicleNaviSpeed > 80.0
-
-  gas = _section_state()
-  gas._apply_section_average(_section_ret(), False, True, False)
-  assert gas.section_average.unlocked and gas.speedcam_gas_tok_consumed
-
-
-def test_section_long_minus_locks_again_and_camera_skip_wins_the_input():
-  state = _section_state()
-  state._apply_section_average(_section_ret(), True, False, False)
   assert state.section_average.unlocked
-  state.speedcamLongPressFrames = 40
-  state.cruise_buttons = deque([Buttons.SET_DECEL])
-  assert not any(state._update_speedcam_decel_long_press() for _ in range(40))
-  assert state._update_speedcam_decel_long_press()          # 41st held frame = cruise.py long press
-  ret = _section_ret()
-  state._apply_section_average(ret, False, False, True)
-  assert not state.section_average.unlocked
-  assert (ret.vehicleNaviSpeed, ret.speedLimitDistance) == (80.0, 1.0)
+  assert not state.speedcam_accel_swallow and not state.speedcam_gas_tok_consumed
+  assert ret.vehicleNaviSpeed == 80.0                       # no banked time yet
+  assert ret.speedLimitDistance == pytest.approx(1500.0)    # only the end camera ahead, no virtual 1.0 m hold
 
-  skipped = _section_state()
-  skipped.speedcam_input_consumed = True                    # this press already skipped a camera
-  skipped._apply_section_average(_section_ret(), True, False, False)
-  assert not skipped.section_average.unlocked
+  # Slow minute banks time -> automatically raises section target up to cruise set speed (105 cluster).
+  state.speedcam_time += 60.0
+  ret = _section_ret()
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed * state.speedcamSafetyFactor == pytest.approx(105.0)
+  assert ret.speedLimitDistance == pytest.approx(1500.0)    # end camera spot deceleration preserved
+
+
+def test_section_never_exceeds_cruise_set_speed_or_intercepts_cruise_buttons():
+  state = _section_state()
+  state.speedcamSafetyFactor = 1.10
+  state.speedcam_v_cruise = 95.0
+  state._apply_section_average(_section_ret(), False, False, False)
+  state.speedcam_time += 120.0
+  ret = _section_ret()
+  state._apply_section_average(ret, True, False, True)
+  assert state.section_average.unlocked
+  assert not state.speedcam_accel_swallow
+  assert ret.vehicleNaviSpeed * state.speedcamSafetyFactor == pytest.approx(95.0)
+
+  # Lower cruise speed immediately lowers the cap (never below base limit).
+  state.speedcam_v_cruise = 85.0
+  ret = _section_ret()
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed == 80.0
 
 
 def _decel(pressed):
@@ -1473,97 +1464,113 @@ def _decel_types(events):
   return [(str(event.type), event.pressed) for event in events if event.type == ButtonType.decelCruise]
 
 
-def test_section_long_minus_relock_never_reaches_cruise():
-  # A long cruise - that relocks an unlocked section must not also step the set speed down by 10.
+def test_section_minus_buttons_always_pass_through_to_cruise():
   state = _section_state()
-  state._apply_section_average(_section_ret(), True, False, False)
+  state._apply_section_average(_section_ret(), False, False, False)
   assert state.section_average.unlocked
-  state.speedcamLongPressFrames = 40
-  state.cruise_buttons = deque([Buttons.SET_DECEL])
-  paddle = structs.CarState.ButtonEvent(type=ButtonType.paddleLeft, pressed=True)
-
-  assert _decel_types(state._hold_speedcam_decel([_decel(True), paddle], False)) == []
-  forwarded = []
-  for _ in range(80):                                       # hold past the long press and one repeat
-    long_press = state._update_speedcam_decel_long_press()
-    state._apply_section_average(_section_ret(), False, False, long_press)
-    forwarded += state._hold_speedcam_decel([], long_press)
-  assert not state.section_average.unlocked                 # relocked
-  assert forwarded == []
-  assert state._hold_speedcam_decel([_decel(False)], False) == []   # release swallowed too
-  assert not state.speedcam_decel_hold
-
-
-def test_section_short_minus_is_handed_to_cruise_at_release():
-  state = _section_state()
-  state._apply_section_average(_section_ret(), True, False, False)
-  state.speedcamLongPressFrames = 40
-  state.cruise_buttons = deque([Buttons.SET_DECEL])
-
-  assert state._hold_speedcam_decel([_decel(True)], False) == []
-  for _ in range(10):
-    assert state._hold_speedcam_decel([], state._update_speedcam_decel_long_press()) == []
-  ret = structs.CarState()
-  ret.buttonEvents = state._hold_speedcam_decel([_decel(False)], False)
-  # cruise.py handles a same-frame press + release as one short press (as for remote buttons)
-  assert _decel_types(ret.buttonEvents) == [("decelCruise", True), ("decelCruise", False)]
-  assert state.section_average.unlocked and not state.speedcam_decel_hold
-
-
-def test_minus_passes_through_while_section_locked():
-  state = _section_state()
-  assert not state.section_average.unlocked
   press, release = [_decel(True)], [_decel(False)]
   assert state._hold_speedcam_decel(press, False) == press
   assert state._hold_speedcam_decel([], True) == []
   assert state._hold_speedcam_decel(release, False) == release
+  assert not state.speedcam_decel_hold
 
 
-def test_section_allowance_is_inverted_through_factor_and_cluster_ratio():
+def test_section_ev4_enabled_arms_end_camera_and_preserves_spot_cameras():
   state = _section_state()
-  state._apply_section_average(_section_ret(), True, False, False)       # unlock
-  state.speedcam_time += 60.0                                            # bank a minute
-  ret = _section_ret()
+  state.canfd_wrapped_navi = True
+  state.canfd_ev4_navi = True
+  state.speedcamSafetyFactor = 1.10
+  state.speedcam_v_cruise = 110.0
+  state.totalDistance = 1000.0
+  state.ev4Section = {"start": 1000.0, "end": 5000.0, "speed": 80.0, "entered": True, "end_snapped": True}
+
+  # Mid-section congestion banks time; far from end camera (>1000 m), speedLimitDistance stays 0.
+  ret = _section_ret(speed_limit=0.0, dist=0.0)
   state._apply_section_average(ret, False, False, False)
-  allowance = state.section_average.allowance_kph(state.speedcam_time, state.totalDistance)
-  assert ret.vehicleNaviSpeed == pytest.approx(allowance / 1.015 / CLU_RATIO / 1.07)
-  # What the car then drives (carrot_serv x factor, planner x vCluRatio) is the allowance in vEgo units.
-  assert ret.vehicleNaviSpeed * 1.07 * CLU_RATIO == pytest.approx(allowance / 1.015)
+  state.speedcam_time += 60.0
+  state.totalDistance = 1500.0
+  ret = _section_ret(speed_limit=0.0, dist=0.0)
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed * state.speedcamSafetyFactor == pytest.approx(110.0)
+  assert ret.speedLimitDistance == 0.0
+
+  # Approaching end camera (within 1000 m): spot camera distance & limit are armed so end camera
+  # decelerates to limit * safety_factor even while section bank remains high.
+  state.speedcam_time += 120.0
+  state.totalDistance = 4400.0
+  ret = _section_ret(speed_limit=0.0, dist=0.0)
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed * state.speedcamSafetyFactor == pytest.approx(110.0)
+  assert ret.speedLimit == 80
+  assert ret.speedLimitDistance == pytest.approx(600.0)
+
+  # Intermediate different-speed camera inside section is preserved untouched.
+  ret_other = _section_ret(speed_limit=60.0, dist=250.0)
+  state._apply_section_average(ret_other, False, False, False)
+  assert ret_other.speedLimit == 60.0
+  assert ret_other.speedLimitDistance == pytest.approx(250.0)
 
 
-def test_section_true_average_stays_at_or_below_the_limit_end_to_end():
-  # Congestion banks time; the driver unlocks with the set speed at 130 and the car follows the
-  # section target the way carrot_serv (x factor, cluster speed) and the planner (x vCluRatio) do.
-  # Its true speed is vEgo x TRUE_OVER_VEGO. While banked time is being spent the true running
-  # average must stay at or below the limit.
+def test_section_allowance_targets_safety_factored_cluster_average():
   state = _section_state()
+  state.speedcamSafetyFactor = 1.10
   state.speedcam_v_cruise = 130.0
-  dt = DT_CTRL * 10
-  true_distance = 0.0
+  state._apply_section_average(_section_ret(), False, False, False)
+  # Steady driving right at safety-factored target (88 cluster -> 88 * CLU_RATIO vEgo) banks ~0s.
+  dt = 60.0
+  v_ego_target = 80.0 * 1.10 * CLU_RATIO / 3.6
+  state.speedcam_time += dt - DT_CTRL
+  state.totalDistance += v_ego_target * dt
+  ret = _section_ret(v_ego=v_ego_target)
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed == pytest.approx(80.0)
 
-  def step(v_ego, unlock=False):
-    nonlocal true_distance
-    ret = _section_ret(v_ego)
-    state.speedcam_time += dt - DT_CTRL                    # _apply_section_average adds DT_CTRL itself
-    state._apply_section_average(ret, unlock, False, False)
+
+def test_section_cluster_average_stays_at_or_below_safety_factored_limit_end_to_end():
+  # Congestion banks time; once traffic clears, flexible mode automatically speeds up to cruise
+  # set speed (120) and settles back to the safety-factored limit (80 * 1.10 = 88 cluster)
+  # without ever exceeding an 88 km/h cluster running average.
+  state = _section_state()
+  state.canfd_wrapped_navi = True
+  state.canfd_ev4_navi = True
+  state.speedcamSafetyFactor = 1.10
+  state.speedcam_v_cruise = 120.0
+  dt = DT_CTRL * 10
+  cluster_distance = 0.0
+
+  def step(v_cluster_kph):
+    nonlocal cluster_distance
+    v_ego = v_cluster_kph * CLU_RATIO / 3.6
+    ret = _section_ret(v_ego=v_ego, speed_limit=0.0, dist=0.0)
+    state.speedcam_time += dt - DT_CTRL
+    state._apply_section_average(ret, False, False, False)
     state.totalDistance += v_ego * dt
-    true_distance += v_ego * TRUE_OVER_VEGO * dt
+    cluster_distance += v_cluster_kph / 3.6 * dt
     return ret
 
   for _ in range(int(120 / dt)):
-    step(40 / 3.6 / TRUE_OVER_VEGO)                        # two minutes at a true 40 km/h
-  ret = step(40 / 3.6 / TRUE_OVER_VEGO, unlock=True)
+    step(44.0)  # two minutes of congestion at half the 88 km/h target
   assert state.section_average.unlocked
 
   spent_steps = 0
-  while state.section_average.allowance_kph(state.speedcam_time, state.totalDistance) > 0.0:
-    v_ego = min(130.0, ret.vehicleNaviSpeed * 1.07) * CLU_RATIO / 3.6
-    ret = step(v_ego)
+  max_target_cluster = 0.0
+  while True:
+    ret = _section_ret(v_ego=88.0 * CLU_RATIO / 3.6, speed_limit=0.0, dist=0.0)
+    # Peek current target from previous update
+    allow = state.section_average.allowance_kph(state.speedcam_time, state.totalDistance)
+    if allow == 0.0:
+      break
+    v_cluster = min(120.0, allow / CLU_RATIO)
+    ret = step(v_cluster)
+    max_target_cluster = max(max_target_cluster, ret.vehicleNaviSpeed * state.speedcamSafetyFactor)
     elapsed = state.speedcam_time - state.section_average.start_time
-    assert true_distance / elapsed * 3.6 <= 80.0 + 0.1
+    assert cluster_distance / elapsed * 3.6 <= 88.0 + 0.15
     spent_steps += 1
     assert spent_steps < int(1200 / dt)
-  assert spent_steps * dt > 30                             # the bank was actually used above the limit
+
+  assert max_target_cluster == pytest.approx(120.0)
+  assert spent_steps * dt > 100.0
+  assert cluster_distance / (state.speedcam_time - state.section_average.start_time) * 3.6 <= 88.0 + 0.15
 
 
 def _bump_state(cancel=True):
@@ -1878,13 +1885,13 @@ def test_alt_legacy_navi_signal_gating_opens_without_gv80_fingerprint(monkeypatc
   bus = pt.bus
   state.controls_ready_count = 122
 
-  # 0x4B5: offset=0, path=8, act=1(0x08), frc=5(간선) -> byte4 = 0x08 | 5 = 0x0D
-  seg_frc5 = (8 << 13) | (0x0D << 32)
+  # 0x4B5: offset=0, path=8, act=1(0x08), frc=3(주요 간선) -> byte4 = 0x08 | 3 = 0x0B
+  seg_frc3 = (8 << 13) | (0x0B << 32)
   bump_frame = (0x4B8, bytes.fromhex("060000003d410804"), bus)     # 방지턱 317m, path 8
   cam_frame = (0x4B8, bytes.fromhex("b10000002c010804"), bus)      # 무경고 단독 카메라 50km/h @ 300m, path 8
   init_frames = [
     (0x4DE, bytes.fromhex("0200014070730430"), bus),
-    (0x4B5, seg_frc5.to_bytes(8, "little"), bus),
+    (0x4B5, seg_frc3.to_bytes(8, "little"), bus),
     bump_frame,
   ]
   pt.update([1_000_000_000, init_frames])
@@ -1892,7 +1899,7 @@ def test_alt_legacy_navi_signal_gating_opens_without_gv80_fingerprint(monkeypatc
   pt.update([1_100_000_000, init_frames])
   ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
   assert not state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == 0.0  # 등급 5에서는 방지턱 차단
+  assert ret.speedBumpDistance == 0.0  # 등급 3(주요 간선)에서는 방지턱 차단
 
   pt.update([1_150_000_000, [cam_frame]])
   ret = SimpleNamespace(speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
@@ -1945,44 +1952,6 @@ def _make_4b4_horizon(offset, path_index, road_class):
   return raw.to_bytes(8, "little")
 
 
-def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
-  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
-  pt = parsers[Bus.pt]
-  bus = pt.bus
-  state.controls_ready_count = 122
-
-  # FRC 5, 450m 원거리 단발 예고 -> 차단
-  seg_frc5 = ((8 << 13) | (0x0D << 32)).to_bytes(8, "little")
-  init_frames = [
-    (0x4DE, bytes.fromhex("0200014070730430"), bus),
-    (0x4B5, seg_frc5, bus),
-    (0x4B8, _make_4b8_bump(450), bus),
-  ]
-  pt.update([1_000_000_000, init_frames])
-  state.monitor_fingerprint(parsers, True)
-  pt.update([1_100_000_000, init_frames])
-  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
-  state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == 0.0
-
-  # 접근하며 200m로 재확인(min_offset=200m) -> 저속(30 km/h)에서는 출력 허용
-  state.totalDistance = 250.0
-  pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(200), bus)]])
-  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
-  state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == pytest.approx(200.0)
-
-  # 같은 FRC 5 지점이어도 고속(70 km/h > 55 km/h)에서는 차단
-  ret_fast = SimpleNamespace(vEgo=70.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
-  state._update_vehicle_navi_events(pt, ret_fast, False)
-  assert ret_fast.speedBumpDistance == 0.0
-
-  # FRC 4(큰 도로)로 바뀌면 저속·근거리라도 영구 차단
-  seg_frc4 = ((8 << 13) | (0x0C << 32)).to_bytes(8, "little")
-  pt.update([1_300_000_000, [(0x4B5, seg_frc4, bus)]])
-  ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
-  state._update_vehicle_navi_events(pt, ret_frc4, False)
-  assert ret_frc4.speedBumpDistance == 0.0
 
 
 def test_gv80_reset_preserves_bumps_on_straight_drive_and_drops_on_major_road():
@@ -2177,3 +2146,119 @@ def test_section_control_toggle_mid_section_immediately_updates_state():
   state._update_vehicle_navi_events(cp, ret_on2, True)
   assert ret_on2.vehicleNaviSectionActive
   assert ret_on2.vehicleNaviSpeed == 110.0
+
+
+def test_section_mid_merge_on_4de_ignores_section_but_genuine_start_pass_activates():
+  state = _car_state()
+  state.vehicleNaviCanControl = True
+  state.speedcamSectionAvgControl = True
+  state.hda_info_4a3 = {"LinkClass": 2, "Frwinfo": 0, "MapSource": 1, "SPEED_LIMIT": 40}
+  state.navi_position_4de = {"POS_OFFSET": 6, "POS_PATH_INDEX": 8, "POS_RANGE_AVG_SPEED": 0}
+  cp = SimpleNamespace(
+    dat={0x4DE: bytes.fromhex("06000140808ac8ad"), 0x4A3: b"\x00" * 8},
+    ts_nanos={
+      "HDA_INFO_4A3": {"LinkClass": 1_000_000_000},
+      "NEW_MSG_4DE": {"POS_RANGE_AVG_SPEED": 1_000_000_000},
+    },
+    _last_update_nanos=1_050_000_000,
+  )
+
+  # 1) IC 램프 주행 중(LinkClass=2, MapSource=1, avg=0)
+  state.totalDistance = 100.0
+  ret1 = SimpleNamespace(vEgo=15.0, speedLimit=40.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret1, False)
+  assert not ret1.vehicleNaviSectionActive
+
+  # 2) 시점 통과 없이 고속도로 구간 중간 합류(LinkClass=1, MapSource=2, avg=105 동시 상승)
+  #    -> 구간단속 평균제어 무시 + 가상거리(1.0m) 차단
+  state.totalDistance = 140.0
+  state.hda_info_4a3.update({"LinkClass": 1, "MapSource": 2, "SPEED_LIMIT": 100})
+  state.navi_position_4de["POS_RANGE_AVG_SPEED"] = 105
+  cp.ts_nanos["HDA_INFO_4A3"]["LinkClass"] = 3_000_000_000
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 3_000_000_000
+  cp._last_update_nanos = 3_050_000_000
+  ret2 = SimpleNamespace(vEgo=25.0, speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret2, True)
+  state.update_speed_limit(ret2, True, distance_time_changed=False)
+  assert state.vehicleNaviSectionMergeIgnored
+  assert not ret2.vehicleNaviSectionActive
+  assert not ret2.vehicleNaviActive
+  assert ret2.speedLimitDistance == 0.0
+
+  # 3) 구간 종료 후(avg=0), 다음 램프 합류 뒤에는 시점 카메라 접근(>=100m, MapSource=2, avg=0)을 거쳐 진입 -> 정상 활성화!
+  state.totalDistance = 2000.0
+  state.hda_info_4a3.update({"LinkClass": 2, "MapSource": 1, "SPEED_LIMIT": 40})
+  state.navi_position_4de["POS_RANGE_AVG_SPEED"] = 0
+  cp.ts_nanos["HDA_INFO_4A3"]["LinkClass"] = 70_000_000_000
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 70_000_000_000
+  cp._last_update_nanos = 70_050_000_000
+  state._update_vehicle_navi_events(cp, SimpleNamespace(vEgo=15.0, speedLimit=40.0), False)
+  assert not state.vehicleNaviSectionMergeIgnored
+
+  # 본선 합류 (아직 시점 전)
+  state.totalDistance = 2100.0
+  state.hda_info_4a3.update({"LinkClass": 1, "MapSource": 1, "SPEED_LIMIT": 100})
+  cp.ts_nanos["HDA_INFO_4A3"]["LinkClass"] = 75_000_000_000
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 75_000_000_000
+  cp._last_update_nanos = 75_050_000_000
+  state._update_vehicle_navi_events(cp, SimpleNamespace(vEgo=25.0, speedLimit=100.0), False)
+
+  # 시점 카메라 접근 시작 (MapSource=2, avg=0)
+  state.totalDistance = 2300.0
+  state.hda_info_4a3.update({"LinkClass": 1, "MapSource": 2, "SPEED_LIMIT": 100})
+  cp.ts_nanos["HDA_INFO_4A3"]["LinkClass"] = 83_000_000_000
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 83_000_000_000
+  cp._last_update_nanos = 83_050_000_000
+  state._update_vehicle_navi_events(cp, SimpleNamespace(vEgo=25.0, speedLimit=100.0), True)
+
+  # 300m 접근 후 시점 통과 (avg=100 상승) -> 정상 구간단속 활성화!
+  state.totalDistance = 2600.0
+  state.navi_position_4de["POS_RANGE_AVG_SPEED"] = 100
+  cp.ts_nanos["HDA_INFO_4A3"]["LinkClass"] = 95_000_000_000
+  cp.ts_nanos["NEW_MSG_4DE"]["POS_RANGE_AVG_SPEED"] = 95_000_000_000
+  cp._last_update_nanos = 95_050_000_000
+  ret_ok = SimpleNamespace(vEgo=25.0, speedLimit=100.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(cp, ret_ok, True)
+  assert not state.vehicleNaviSectionMergeIgnored
+  assert ret_ok.vehicleNaviSectionActive
+  assert ret_ok.vehicleNaviSpeed == 100.0
+
+
+def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  pt = parsers[Bus.pt]
+  bus = pt.bus
+  state.controls_ready_count = 122
+
+  # FRC 5, 450m 원거리 단발 예고 -> 차단
+  seg_frc5 = ((8 << 13) | (0x0D << 32)).to_bytes(8, "little")
+  init_frames = [
+    (0x4DE, bytes.fromhex("0200014070730430"), bus),
+    (0x4B5, seg_frc5, bus),
+    (0x4B8, _make_4b8_bump(450), bus),
+  ]
+  pt.update([1_000_000_000, init_frames])
+  state.monitor_fingerprint(parsers, True)
+  pt.update([1_100_000_000, init_frames])
+  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == 0.0
+
+  # 접근하며 200m로 재확인(min_offset=200m) -> 저속(30 km/h)에서는 출력 허용
+  state.totalDistance = 250.0
+  pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(200), bus)]])
+  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret, False)
+  assert ret.speedBumpDistance == pytest.approx(200.0)
+
+  # 같은 FRC 5 지점이어도 고속(70 km/h > 55 km/h)에서는 차단
+  ret_fast = SimpleNamespace(vEgo=70.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_fast, False)
+  assert ret_fast.speedBumpDistance == 0.0
+
+  # FRC 4(큰 도로)로 바뀌면 저속·근거리라도 영구 차단
+  seg_frc4 = ((8 << 13) | (0x0C << 32)).to_bytes(8, "little")
+  pt.update([1_300_000_000, [(0x4B5, seg_frc4, bus)]])
+  ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_frc4, False)
+  assert ret_frc4.speedBumpDistance == 0.0

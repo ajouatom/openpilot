@@ -37,11 +37,12 @@ def navigation_update(monkeypatch):
   monkeypatch.setattr(serv, "_update_carrot_navi", lambda _sm: False)
   monkeypatch.setattr(serv, "_update_gps", lambda *_args: 0.)
   monkeypatch.setattr(serv, "update_nav_instruction", lambda _sm: None)
-  monkeypatch.setattr(serv, "update_auto_turn", lambda *_args: (250., "none", 250., 0.))
+  monkeypatch.setattr(serv, "update_auto_turn", lambda *_args, **_kwargs: (250., "none", 250., 0.))
   CS = _car_state(speed_limit=0, distance=0, v_ego=22 / 3.6)
   CS.vehicleNaviActive = CS.vehicleNaviAvailable = True
 
   class SubMaster(dict):
+    valid = {"carState": True}
     alive = {"carState": True, "selfdriveState": True, "navInstruction": False}
 
   sm = SubMaster(carState=CS, selfdriveState=SimpleNamespace(distanceTraveled=0.))

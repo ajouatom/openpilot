@@ -97,6 +97,7 @@ DbcDict = dict[StrEnum, str]
 
 class Bus(StrEnum):
   pt = auto()
+  navi = auto()
   cam = auto()
   radar = auto()
   adas = auto()

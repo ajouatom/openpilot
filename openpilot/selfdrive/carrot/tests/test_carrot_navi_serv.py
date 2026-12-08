@@ -444,10 +444,11 @@ def test_curve_selection_ignores_retired_model_speed(monkeypatch, mode, expected
   monkeypatch.setattr(serv, '_update_carrot_navi', lambda _sm: False)
   monkeypatch.setattr(serv, '_update_gps', lambda *_args: 0.)
   monkeypatch.setattr(serv, 'update_nav_instruction', lambda _sm: None)
-  monkeypatch.setattr(serv, 'update_auto_turn', lambda *_args: (250., 'none', 250., 0.))
+  monkeypatch.setattr(serv, 'update_auto_turn', lambda *_args, **_kwargs: (250., 'none', 250., 0.))
   monkeypatch.setattr(serv, '_vehicle_navigation_display', lambda _cs: (False, 0, False))
 
   class SubMaster(dict):
+    valid = {"carState": True}
     alive = {'carState': False, 'selfdriveState': False, 'navInstruction': False}
 
   sm = SubMaster(modelV2=SimpleNamespace(meta=SimpleNamespace(modelTurnSpeed=16.)))

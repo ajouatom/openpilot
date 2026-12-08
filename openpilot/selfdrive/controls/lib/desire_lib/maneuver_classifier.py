@@ -7,7 +7,8 @@ def classify_maneuver_type(blinker_state: int,
                            side,                 # SideState
                            turn_desire_state: bool,
                            atc_type: str,
-                           old_type: str):
+                           old_type: str,
+                           atc_dist: float = 999.0):
   if blinker_state == 0:
     return "none"
 
@@ -20,11 +21,11 @@ def classify_maneuver_type(blinker_state: int,
   elif v_kph < 40.0 and accel < -1.0:
     score_turn += 1
 
-  # Â÷·Î ¾ø°í edge ¿©À¯µµ ¾øÀ¸¸é turn °¡»ê
+  # ì°¨ë¡œ ì—†ê³  edge ì—¬ìœ ë„ ì—†ìœ¼ë©´ turn ê°€ì‚°
   if v_kph < 40.0 and (not side.lane_available) and (not side.edge_available):
     score_turn += 1
 
-  # Â÷¼±ÀÌ Àß ¾È º¸ÀÌ¸é(±³Â÷·Î µî)
+  # ì°¨ì„ ì´ ì˜ ì•ˆ ë³´ì´ë©´(êµì°¨ë¡œ ë“±)
   if v_kph < 40.0 and side.lane_exist_count.counter < int(0.5 / DT_MDL):
     score_turn += 1
 
@@ -37,9 +38,17 @@ def classify_maneuver_type(blinker_state: int,
     score_turn -= 2
 
   edge_far = side.dist_to_edge_far > 4.0
+  # Urban 90-degree corners often keep road_edge <= 2.5 m at t=2 s until the car is already turning.
+  # Once within 20 m of an ATC turn at turn speed in the outer lane, allow turn desire directly.
+  atc_turn_imminent = (
+    atc_type in ("turn left", "turn right")
+    and 0.0 <= atc_dist <= 20.0
+    and v_kph < 35.0
+    and (not side.lane_available)
+  )
 
   if score_turn >= 2:
-    if edge_far:
+    if edge_far or atc_turn_imminent:
       return "turn"
     return old_type
   return "lane_change"

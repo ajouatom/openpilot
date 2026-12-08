@@ -2,6 +2,22 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+
+@pytest.mark.parametrize('fault', [None, 'stale', 'future', 'invalid', 'dead', 'unseen', 'can_invalid'])
+def test_stock_road_fallback_requires_fresh_valid_carstate(fault):
+  from types import SimpleNamespace
+  sm = SM()
+  sm['carrotNavi'].connected = False
+  sm['carState'] = SimpleNamespace(naviMotorway=True, canValid=fault != 'can_invalid')
+  for field in ('seen', 'valid', 'alive'):
+    getattr(sm, field)['carState'] = True
+  sm.recv_time['carState'] = 99.9
+  if fault in ('stale', 'future'):
+    sm.recv_time['carState'] = 99.0 if fault == 'stale' else 101.0
+  elif fault in ('invalid', 'dead', 'unseen'):
+    getattr(sm, {'invalid': 'valid', 'dead': 'alive', 'unseen': 'seen'}[fault])['carState'] = False
+  assert policy.signal_detection_suspended(sm, 100.) == (fault is None)
+
 from openpilot.cereal import log
 from openpilot.selfdrive.carrot import signal_road_policy as policy
 from openpilot.selfdrive.carrot.carrot_navi_cereal import _lane
