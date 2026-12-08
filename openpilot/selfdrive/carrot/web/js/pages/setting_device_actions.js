@@ -182,7 +182,30 @@ async function getCalibrationStatusMessage() {
   } else {
     message += "\n\n" + getUIText("uncalibrated", "Uncalibrated");
   }
-  return message;
+  return message + gpsSpeedCalibText(payload.gps_speed);
+}
+
+// GPS true-speed calibration (Joongyu Lab > 크루즈 > GpsSpeedCalib): learning state + how to learn it.
+function gpsSpeedCalibText(g) {
+  if (!g) return "";
+  const lines = ["", "", "[GPS 실제 속도 보정]"];
+  const n = Math.round(Number(g.samples) || 0), need = Number(g.min_samples) || 300, k = Number(g.ratio) || 0;
+  if (k > 0) {
+    const pct = (1 / k - 1) * 100;
+    lines.push(`상태: 학습됨 · 샘플 ${n.toLocaleString()}개`);
+    lines.push(`바퀴 속도 오차: ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% (실제 = 바퀴 × ${k.toFixed(4)})`);
+    if (g.p10 && g.p90) lines.push(`학습 분포 p10~p90: ${Number(g.p10).toFixed(4)} ~ ${Number(g.p90).toFixed(4)}`);
+  } else {
+    lines.push(`상태: 학습 중 · 샘플 ${n.toLocaleString()} / ${need}개`);
+  }
+  lines.push(`표시·카메라 적용: ${g.enabled ? "켜짐" : "꺼짐"} (Joongyu Lab › 크루즈 › GPS 실제 속도 보정)`);
+  lines.push("", "학습 가이드");
+  lines.push("• GPS가 잘 잡히는 곳(정확도 5 m 이내), 36 km/h 이상");
+  lines.push("• 정속(가감속 ±0.3 m/s² 이내), 직선(조향 5° 이내), 평지(경사 2% 이내)일 때만 샘플을 모읍니다");
+  lines.push(`• 샘플 ${need}개(고속 정속 약 5분)부터 값이 생기고, 1분마다 저장되며 모든 주행이 누적됩니다`);
+  lines.push("• 타이어·공기압이 바뀌면 약 6시간 주행 뒤 새 값으로 넘어갑니다");
+  lines.push("• 계기판의 고정 오프셋(약 +2.5 km/h)은 주행 중 실시간으로 반영합니다");
+  return lines.join("\n");
 }
 
 async function openCalibrationStatusModal() {

@@ -118,21 +118,15 @@ FONT_SIZES = FontSizes()
 COLORS = Colors()
 
 def true_speed_text(v_ego: float, ratio: float, is_metric: bool, shown: float) -> str:
-  """GpsSpeedCalib: "(88 · +6km · +6.8%)" = true speed (vEgo x learned GPS ratio, speed_calib.py), then how much the
-  big number reads over it in the shown unit (shown - true) and in percent (shown / true - 1). Owner 12-09: the cluster
-  adds a near-constant ~+2.5 km/h to the wheel speed, so km and % are both shown (a ratio alone hides the offset).
+  """GpsSpeedCalib: "(95)" = true speed (vEgo x learned GPS ratio, speed_calib.py), drawn centred under the big number.
 
-  shown = HudRenderer.speed, the big number (vEgoCluster, or vEgo until a cluster speed is seen), same unit.
-  Percent from the unrounded speeds so it does not flicker with the integer rounding; omitted below 1 (divide by ~0).
-  "" while off or not learned. "·" (U+00B7) reaches the KaiGenGothicKR atlas via app_ko.po (assets/fonts/process.py).
+  Owner 12-09: just "100" over "(95)"; the km / % gap is in Carrot Web > 설정 > 기기 > 캘리브레이션 상태.
+  "" while off or not learned. `shown` (the big number) is kept in the signature for the call site / tests.
   """
   if ratio <= 0:
     return ""
   true = max(0.0, v_ego) * ratio * (CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH)
-  if shown < 1:
-    return f"({round(true)})"
-  unit = "km" if is_metric else "mi"
-  return f"({round(true)} · {round(shown - true):+d}{unit} · {(shown / true - 1) * 100 if true > 0 else 0.0:+.1f}%)"
+  return f"({round(true)})"
 
 
 # OBD tire panel (ObdBleDongle -> obdData.tires). Pure helpers so the layout/format rules are testable on a host.
@@ -886,22 +880,26 @@ class HudRenderer(Widget):
 
     cur_text = str(cur_speed_int)
 
+    true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
+
     cur_font = 80
     cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
     cur_x = panel_x + 18
 
     cur_y = int(panel_y + panel_h * 0.48 - cur_size.y * 0.5) - 2
+    if true_text:
+      # "100" over "(95)" (owner 12-09): same top (clear of the drive-mode label above), smaller number so the
+      # true speed fits under it inside the panel instead of on the bottom wave / navi label row.
+      cur_font = 64
+      cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
 
     draw_text_ui_style(cur_text, cur_x, cur_y, cur_font, rl.WHITE, font=self._font_display, border_width=2.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
 
-    # (true speed · diff %) under the current speed, left column: clear of set speed / gap / gear on the right
-    true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
     if true_text:
-      true_font = 24  # shrink so it ends left of the navi label (x = panel_w * 0.60 - 26, same row)
-      max_w = panel_x + panel_w * 0.60 - 26 - 6 - (cur_x + 4)
-      while true_font > 14 and measure_text_cached(self._font_display, true_text, true_font).x > max_w:
-        true_font -= 1
-      draw_text_ui_style(true_text, cur_x + 4, int(cur_y + cur_size.y - 8), true_font, rl.Color(210, 210, 210, 230),
+      true_font = 30
+      true_size = measure_text_cached(self._font_display, true_text, true_font)
+      true_x = int(cur_x + (cur_size.x - true_size.x) * 0.5)  # centred under the big number
+      draw_text_ui_style(true_text, true_x, int(cur_y + cur_size.y - 10), true_font, rl.Color(210, 210, 210, 235),
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="left_top", y_offset=0.0)
 
     mode_text, mode_color = self._get_driving_mode_text_and_color()

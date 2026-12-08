@@ -30,10 +30,9 @@ def test_text_format():
   f = _helper()
   assert f(25.0, 0.0, True, 94.0) == ""  # off or not learned
   # owner's car: cluster 94.0 km/h for vEgo 25 m/s (90 km/h), true 88.0 -> 88/94 - 1 = -6.4 %
-  assert f(25.0, 0.978, True, 94.0) == "(88 · +6km · +6.8%)"  # shown 94 over true 88.02
-  assert f(25.0, 0.978, False, 94.0 * CV.KPH_TO_MPH) == "(55 · +4mi · +6.8%)"  # mph: same percent
-  assert f(25.0, 0.978, True, 90.0) == "(88 · +2km · +2.2%)"  # big number is vEgo (no cluster speed)
-  assert f(25.0, 1.02, True, 90.0) == "(92 · -2km · -2.0%)"
+  assert f(25.0, 0.978, True, 94.0) == "(88)"  # owner 12-09: just the true speed under the big number
+  assert f(25.0, 0.978, False, 94.0 * CV.KPH_TO_MPH) == "(55)"  # mph
+  assert f(25.0, 1.02, True, 90.0) == "(92)"
   assert f(-1.0, 0.978, True, 0.0) == "(0)"  # standstill: no percent (divide by ~0)
 
 
@@ -48,7 +47,7 @@ def test_hud_draws_it_in_the_speed_panel_from_ui_state():
   tree = _tree(HUD)
   draw = ast.unparse(_method(tree, "HudRenderer", "_draw_set_speed"))
   assert "true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)" in draw
-  assert draw.index("draw_text_ui_style(cur_text") < draw.index("true_speed_text(")
+  assert draw.index("draw_text_ui_style(cur_text") < draw.index("draw_text_ui_style(true_text")  # "(95)" under the number
   assert "self.v_ego = car_state.vEgo" in ast.unparse(_method(tree, "HudRenderer", "_update_state"))
 
 

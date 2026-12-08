@@ -12,6 +12,7 @@ from ..config import OFFROAD_ASSETS_DIR
 from ..services.device_info import (
   DEVICE_NETWORK_REFRESH_INTERVAL_SEC,
   get_calibration_status,
+  get_gps_speed_calib_status,
   get_device_network_snapshot,
   refresh_device_network,
 )
@@ -249,7 +250,8 @@ async def api_device_network(request: web.Request) -> web.Response:
 async def api_calibration_status(request: web.Request) -> web.Response:
   try:
     calibration = await asyncio.to_thread(get_calibration_status)
-    return web.json_response({"ok": True, "calibration": calibration})
+    gps_speed = await asyncio.to_thread(get_gps_speed_calib_status)
+    return web.json_response({"ok": True, "calibration": calibration, "gps_speed": gps_speed})
   except Exception as e:
     return web.json_response({"ok": False, "error": str(e)}, status=500)
 

@@ -44,6 +44,35 @@ def get_calibration_status() -> Dict[str, Any]:
   except Exception:
     return {"calibrated": False, "pitch": None, "yaw": None}
 
+def get_gps_speed_calib_status() -> Dict[str, Any]:
+  """GpsSpeedCalib learning state for the calibration popup (speed_calib.py writes these params every 60 s)."""
+  empty = {"enabled": False, "ratio": 0.0, "samples": 0.0, "p10": None, "p90": None}
+  if not HAS_PARAMS:
+    return empty
+  try:
+    from openpilot.selfdrive.carrot.speed_calib import BIN_LO, BIN_STEP, MIN_SAMPLES
+    params = Params()
+    hist = params.get("GpsSpeedHist") or {}
+    if isinstance(hist, (bytes, str)):
+      import json
+      hist = json.loads(hist or "{}")
+    bins = sorted((int(i), float(c)) for i, c in hist.items() if float(c) > 0)
+    total = sum(c for _, c in bins)
+
+    def quantile(q):
+      acc = 0.0
+      for i, c in bins:
+        acc += c
+        if acc >= q * total:
+          return round(BIN_LO + i * BIN_STEP, 4)
+      return None
+    return {"enabled": bool(params.get_bool("GpsSpeedCalib")), "ratio": float(params.get_float("GpsSpeedRatio") or 0.0),
+            "samples": round(total), "min_samples": MIN_SAMPLES,
+            "p10": quantile(0.1) if total else None, "p90": quantile(0.9) if total else None}
+  except Exception:
+    return empty
+
+
 # Single source for the Device tab's parameters.
 #
 # The group -> parameter mapping used to exist twice: here as a flat default
