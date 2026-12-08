@@ -314,6 +314,17 @@ for binary in "${binaries[@]}"; do
 done
 install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install ||
   fail 'Could not install the update helper'
+# card and radarcan read DBCs from the installed companion, which no update
+# refreshed: a DBC change in the checkout never reached them (Tucson 12-08,
+# card looped on NEW_MSG_4B7). Copy the checkout's DBC files over it.
+if [[ -d rust/bin/radarcan-dbc ]]; then
+  for dbc in opendbc_repo/opendbc/dbc/*.dbc; do
+    name=${dbc##*/}
+    cp "$dbc" "rust/bin/radarcan-dbc/.$name.tmp" &&
+      mv "rust/bin/radarcan-dbc/.$name.tmp" "rust/bin/radarcan-dbc/$name" ||
+      fail "Could not install $name"
+  done
+fi
 
 # A previous packaged runtime is no longer referenced by anything after this point.
 rm -rf rust/.runtime-packages rust/.runtime-active rust/.runtime-bootstrap \
