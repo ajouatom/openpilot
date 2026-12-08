@@ -314,12 +314,26 @@ class CarState(CarStateBase):
     # Gear
     ret.gearShifter = GEAR_MAP[self.can_define.dv["DI_systemStatus"]["DI_gear"].get(int(cp_party.vl["DI_systemStatus"]["DI_gear"]), "DI_GEAR_INVALID")]
 
-    # Doors
-    ret.doorOpen = cp_party.vl["UI_warning"]["anyDoorOpen"] == 1
+    # HW4 Gen2 moves body-state signals to different CAN messages.
+    if self.CP.flags & TeslaFlags.HW4_GEN2:
+      ret.doorOpen = cp_party.vl["VehicleStatus"]["allDoorsClosed"] == 0
+      if self.CP.flags & TeslaFlags.HW4_GEN2_VEHICLE_BUS:
+        cp_vehicle = can_parsers[Bus.adas]
+        ret.leftBlinker = cp_vehicle.vl["ID3F5VCFRONT_lighting"]["VCFRONT_indicatorLeftRequest"] != 0
+        ret.rightBlinker = cp_vehicle.vl["ID3F5VCFRONT_lighting"]["VCFRONT_indicatorRightRequest"] != 0
+        ret.seatbeltUnlatched = cp_vehicle.vl["SeatBeltStatus"]["driverBuckleStatus"] != 1
+      else:
+        ret.leftBlinker = False
+        ret.rightBlinker = False
+        ret.seatbeltUnlatched = False
+      ret.genericToggle = False
+    else:
+      # Doors
+      ret.doorOpen = cp_party.vl["UI_warning"]["anyDoorOpen"] == 1
 
-    # Blinkers
-    ret.leftBlinker = cp_party.vl["UI_warning"]["leftBlinkerBlinking"] in (1, 2)
-    ret.rightBlinker = cp_party.vl["UI_warning"]["rightBlinkerBlinking"] in (1, 2)
+      # Blinkers
+      ret.leftBlinker = cp_party.vl["UI_warning"]["leftBlinkerBlinking"] in (1, 2)
+      ret.rightBlinker = cp_party.vl["UI_warning"]["rightBlinkerBlinking"] in (1, 2)
     if self.CP.flags & TeslaFlags.AUTO_TURN_SIGNALS:
       # Retain raw frame validation and batch ordering for the four-byte stalk.
       vehicle = self._turn_stalk_inputs.get(CANBUS.vehicle)
@@ -347,15 +361,19 @@ class CarState(CarStateBase):
       for stalk in self._turn_stalk_inputs.values():
         stalk.samples.clear()
 
-    # High beam stalk used as generic toggle (openpilot convention)
-    ret.genericToggle = cp_party.vl["UI_warning"]["highBeam"] == 1
+    if self.CP.flags & TeslaFlags.HW4_GEN2:
+      ret.leftBlindspot = cp_ap_party.vl["DAS_status_399"]["DAS_blindSpotRearLeft"] != 0
+      ret.rightBlindspot = cp_ap_party.vl["DAS_status_399"]["DAS_blindSpotRearRight"] != 0
+    else:
+      # High beam stalk used as generic toggle (openpilot convention)
+      ret.genericToggle = cp_party.vl["UI_warning"]["highBeam"] == 1
 
-    # Seatbelt
-    ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
+      # Seatbelt
+      ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
 
-    # Blindspot
-    ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
-    ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+      # Blindspot
+      ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
+      ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
 
     # Stock AEB from DAS — the only reliable collision avoidance signal.
     # DAS_steeringControlType (EMERGENCY_LANE_KEEP) also triggers on ELDA
@@ -403,8 +421,8 @@ class CarState(CarStateBase):
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
 
-    # 3-finger infotainment press detection (vehicle bus)
-    if Bus.adas in can_parsers:
+    # 3-finger infotainment and TPMS telemetry are not part of the Gen2 port.
+    if (Bus.adas in can_parsers) and not (self.CP.flags & TeslaFlags.HW4_GEN2):
       cp_adas = can_parsers[Bus.adas]
       cp_body = can_parsers[Bus.body]
       tpms = cp_body.vl["VCSEC_TPMSDisplay"]
@@ -441,12 +459,36 @@ class CarState(CarStateBase):
 
   @staticmethod
   def get_can_parsers(CP):
+    party_messages = []
+    ap_party_messages = []
+    if CP.flags & TeslaFlags.HW4_GEN2:
+      party_messages.extend([
+        ("VehicleStatus", 100),
+        ("DAS_settings", 2),
+      ])
+      ap_party_messages.extend([
+        ("DAS_control", 25),
+        ("DAS_status_399", 2),
+        # Keep the original Tesla status fields available without adding a Gen2 receive watchdog.
+        ("DAS_status", float("nan")),
+      ])
+
     parsers = {
-      Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.party),
-      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.autopilot_party),
+      Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], party_messages, CANBUS.party),
+      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], ap_party_messages, CANBUS.autopilot_party),
     }
-    if CP.flags & TeslaFlags.HAS_VEHICLE_BUS:
-      parsers[Bus.adas] = CANParser("tesla_model3_vehicle", [("UI_status2", 2)], CANBUS.vehicle)
-      # Low-rate display telemetry must not create a second bus-off watchdog.
-      parsers[Bus.body] = CANParser("tesla_modely_hw4_perception", [("VCSEC_TPMSDisplay", float("nan"))], CANBUS.vehicle)
+    if CP.flags & (TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.HW4_GEN2_VEHICLE_BUS):
+      if CP.flags & TeslaFlags.HW4_GEN2:
+        parsers[Bus.adas] = CANParser(
+          "tesla_model3_vehicle",
+          [
+            ("ID3F5VCFRONT_lighting", 10),
+            ("SeatBeltStatus", 5),
+          ],
+          CANBUS.vehicle,
+        )
+      else:
+        parsers[Bus.adas] = CANParser("tesla_model3_vehicle", [("UI_status2", 2)], CANBUS.vehicle)
+        # Low-rate display telemetry must not create a second bus-off watchdog.
+        parsers[Bus.body] = CANParser("tesla_modely_hw4_perception", [("VCSEC_TPMSDisplay", float("nan"))], CANBUS.vehicle)
     return parsers
