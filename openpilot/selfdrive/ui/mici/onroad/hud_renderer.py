@@ -5,6 +5,7 @@ import numpy as np
 import pyray as rl
 from dataclasses import dataclass
 from typing import Optional
+from openpilot.selfdrive.carrot.speed_calib import MIN_SAMPLES as SPEED_CALIB_MIN_SAMPLES
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.deceleration_source import (
   deceleration_source_presentation,
@@ -127,6 +128,13 @@ def true_speed_text(v_ego: float, ratio: float, is_metric: bool, shown: float) -
     return ""
   true = max(0.0, v_ego) * ratio * (CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH)
   return f"({round(true)})"
+
+
+def calibrating_text(enabled: bool, ratio: float, samples: float, min_samples: int = 300) -> str:
+  """GpsSpeedCalib on but nothing learned yet: "(보정 중 40%)" (progress = stored samples / MIN_SAMPLES, saved every 60 s)."""
+  if not enabled or ratio > 0:
+    return ""
+  return f"(보정 중 {min(99, int(max(0.0, samples) * 100 / max(1, min_samples)))}%)"
 
 
 # OBD tire panel (ObdBleDongle -> obdData.tires). Pure helpers so the layout/format rules are testable on a host.
@@ -881,6 +889,10 @@ class HudRenderer(Widget):
     cur_text = str(cur_speed_int)
 
     true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
+    true_font = 30
+    if not true_text:
+      true_text = calibrating_text(ui_state.gps_speed_calib, ui_state.gps_speed_ratio, ui_state.gps_speed_samples, SPEED_CALIB_MIN_SAMPLES)
+      true_font = 22  # Hangul + percent is wider than "(95)"
 
     cur_font = 80
     cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
@@ -896,9 +908,8 @@ class HudRenderer(Widget):
     draw_text_ui_style(cur_text, cur_x, cur_y, cur_font, rl.WHITE, font=self._font_display, border_width=2.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
 
     if true_text:
-      true_font = 30
       true_size = measure_text_cached(self._font_display, true_text, true_font)
-      true_x = int(cur_x + (cur_size.x - true_size.x) * 0.5)  # centred under the big number
+      true_x = max(panel_x + 4, int(cur_x + (cur_size.x - true_size.x) * 0.5))  # centred under the big number
       draw_text_ui_style(true_text, true_x, int(cur_y + cur_size.y - 10), true_font, rl.Color(210, 210, 210, 235),
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="left_top", y_offset=0.0)
 

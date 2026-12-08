@@ -53,5 +53,18 @@ def test_hud_draws_it_in_the_speed_panel_from_ui_state():
 
 def test_ui_state_refreshes_the_ratio_only_while_the_toggle_is_on():
   src = ast.unparse(_method(_tree(UI_STATE), "UIState", "update_params"))
-  assert ('self.gps_speed_ratio = self.params.get_float(\'GpsSpeedRatio\') if self.params.get_bool(\'GpsSpeedCalib\') else 0.0'
-          in src)
+  assert "self.gps_speed_calib = self.params.get_bool('GpsSpeedCalib')" in src
+  assert "self.gps_speed_ratio = self.params.get_float('GpsSpeedRatio') if self.gps_speed_calib else 0.0" in src
+  assert "self.gps_speed_samples = self.params.get_float('GpsSpeedRatioWeight') if self.gps_speed_calib else 0.0" in src
+
+
+def test_calibrating_text_until_learned():
+  fn = next(n for n in _tree(HUD).body if isinstance(n, ast.FunctionDef) and n.name == "calibrating_text")
+  ns = {}
+  exec(compile(ast.Module(body=[fn], type_ignores=[]), "hud", "exec"), ns)
+  f = ns["calibrating_text"]
+  assert f(False, 0.0, 120.0) == ""  # toggle off
+  assert f(True, 0.978, 500.0) == ""  # learned: "(95)" instead
+  assert f(True, 0.0, 120.0) == "(보정 중 40%)"
+  assert f(True, 0.0, 0.0) == "(보정 중 0%)"
+  assert f(True, 0.0, 400.0) == "(보정 중 99%)"  # never 100 % before the ratio is published
