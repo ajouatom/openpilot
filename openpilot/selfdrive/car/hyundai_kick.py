@@ -33,6 +33,7 @@ class KickOutput:
     self.seen = deque(maxlen=256)
     self.request_id = None
     self.tbt_lane_id = None
+    self.bluetooth_lane_id = self.bluetooth_lane_device = None
     self.request_side = 0
     self.accepted_id = None
     self.last_sent = -1.
@@ -150,6 +151,15 @@ class KickOutput:
                     not self.tapping and valid_request and ident == self.request_id and side == self.request_side)
       opposite = cs.rightBlinker if self.request_side == 3 else cs.leftBlinker
       ended = not healthy or not continuing or opposite or now - self.request_started >= 300.
+      if self.bluetooth_lane_id is not None and (ended or not self.bluetooth_lane_live(now)):
+        try:
+          previous = read_json(RUNTIME/'boundary-indicator.json', {})
+          if isinstance(previous, dict) and previous.get('bluetooth_lane_request') == self.bluetooth_lane_id:
+            previous.pop('bluetooth_lane_request')
+            atomic_json(RUNTIME/'boundary-indicator.json', previous)
+        except OSError:
+          pass  # Fails closed within 200 ms without renewal; preserve the lamp mask.
+        self.bluetooth_lane_id = self.bluetooth_lane_device = None
       if self.tbt_lane_id is not None and (ended or record.get('tbt_lane_request') != self.tbt_lane_id):
         # Keep remaining flashes isolated after cancellation or handover. Only
         # the short steering permission is removed, never its ownership mask.
@@ -179,7 +189,19 @@ class KickOutput:
                             record.get('tbt_lane_request') == ident else None)
         self.first_sent = None
         self.tapping = not isinstance(hold, dict)
+        # Only Events.read's validated explicit Bluetooth taps carry a device.
+        # Autonomous observations and low-speed held turns must remain lamp-only.
+        device = candidate.get('device')
+        devices = record.get('devices', [])
+        if self.tapping and isinstance(device, str) and isinstance(devices, list) and device in devices:
+          self.bluetooth_lane_id, self.bluetooth_lane_device = ident, device
     return self.request_side if healthy else 0
+
+  def bluetooth_lane_live(self, now):
+    devices = self.record.get('devices', [])
+    return (self.ready and self.tapping and now < self.tap_until and self.bluetooth_lane_id is not None and
+            self.request_id == self.bluetooth_lane_id and isinstance(devices, list) and self.bluetooth_lane_device in devices and
+            self.record.get('hold') is None and self.record.get('ok') is True and fresh(self.record.get('stamp'), now, .2))
 
   def feedback(self, cs, now, frames):
     """Acknowledge submitted SPAS frames; the common source separately observes the lamps."""
@@ -228,6 +250,8 @@ class KickOutput:
           # may renew the same request; the mask itself is always retained.
           if tbt and model is not None and (model.meta.indicatorIsolationMask == 0 or lane_request(previous, now) == self.tbt_lane_id):
             journal['tbt_lane_request'] = self.tbt_lane_id
+          if self.bluetooth_lane_live(now) and direction + 2 == self.request_side:
+            journal['bluetooth_lane_request'] = self.bluetooth_lane_id
           atomic_json(RUNTIME/'boundary-indicator.json', journal)
           self.direction, self.last_journal = direction, now
         if model is not None and model.meta.indicatorIsolationMask & direction:
