@@ -1,7 +1,8 @@
 //! Low-speed stop & go corrections on the planner's output acceleration
 //! (`StopGoLongAssist`: 1 stop guard, 2 also departure go, 3 also soft stop).
 //!
-//! Ported from `joongyu01/carrot-wip-dev` (`openpilot/selfdrive/controls/lib/stop_go_assist.py`).
+//! Ported from `joongyu01/carrot-wip-dev` (`openpilot/selfdrive/controls/lib/stop_go_assist.py`),
+//! extended with 0..=10 `StopGoStopStrength` and `StopGoStartStrength` (`5` = 100% baseline).
 
 use crate::lead::Lead;
 
@@ -20,6 +21,25 @@ pub const DEPART_ACCEL: f64 = 1.2;
 pub const DEPART_LEAD_DV: f64 = 0.3;
 pub const DEPART_LEAD_ACCEL: f64 = 0.1;
 pub const DEPART_MIN_GAP: f64 = 2.5;
+pub const DEFAULT_STRENGTH: i32 = 5;
+
+pub fn stop_guard_min_accel(level: i32) -> f64 {
+    let clamped = level.clamp(0, 10);
+    if clamped == 0 {
+        0.0
+    } else {
+        -0.5 - 0.2 * f64::from(clamped)
+    }
+}
+
+pub fn depart_accel(level: i32) -> f64 {
+    let clamped = level.clamp(0, 10);
+    if clamped == 0 {
+        0.0
+    } else {
+        0.2 + 0.2 * f64::from(clamped)
+    }
+}
 
 fn stopped_lead(a_target: f64, v_ego: f64, lead: &Lead, top_speed: f64) -> bool {
     0.1 < v_ego
@@ -34,10 +54,21 @@ fn stop_accel(v_ego: f64, lead: &Lead, stop_distance: f64) -> f64 {
 }
 
 pub fn stop_guard(a_target: f64, v_ego: f64, lead: &Lead, stop_distance: f64) -> f64 {
-    if !stopped_lead(a_target, v_ego, lead, LOW_SPEED) {
+    stop_guard_scaled(a_target, v_ego, lead, stop_distance, DEFAULT_STRENGTH)
+}
+
+pub fn stop_guard_scaled(
+    a_target: f64,
+    v_ego: f64,
+    lead: &Lead,
+    stop_distance: f64,
+    level: i32,
+) -> f64 {
+    if level.clamp(0, 10) == 0 || !stopped_lead(a_target, v_ego, lead, LOW_SPEED) {
         return a_target;
     }
-    a_target.min(STOP_GUARD_MIN_ACCEL.max(stop_accel(v_ego, lead, stop_distance)))
+    let min_accel = stop_guard_min_accel(level);
+    a_target.min(min_accel.max(stop_accel(v_ego, lead, stop_distance)))
 }
 
 pub fn soft_stop(a_target: f64, v_ego: f64, lead: &Lead) -> f64 {
@@ -83,6 +114,24 @@ mod tests {
         let out = stop_guard(-0.2, 2.0, &stopped, 5.0);
         assert!((out - -1.0).abs() < 1e-9);
         assert_eq!(stop_guard(-1.4, 2.0, &stopped, 5.0), -1.4);
+    }
+
+    #[test]
+    fn stop_guard_and_depart_accel_scale_0_to_10() {
+        assert_eq!(stop_guard_min_accel(0), 0.0);
+        assert!((stop_guard_min_accel(1) - -0.7).abs() < 1e-9);
+        assert!((stop_guard_min_accel(5) - STOP_GUARD_MIN_ACCEL).abs() < 1e-9);
+        assert!((stop_guard_min_accel(10) - -2.5).abs() < 1e-9);
+
+        let tight = lead(5.5, 0.0, 0.0, true);
+        assert_eq!(stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 0), -0.2);
+        assert!((stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 5) - -1.5).abs() < 1e-9);
+        assert!((stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 10) - -2.5).abs() < 1e-9);
+
+        assert_eq!(depart_accel(0), 0.0);
+        assert!((depart_accel(1) - 0.4).abs() < 1e-9);
+        assert!((depart_accel(5) - DEPART_ACCEL).abs() < 1e-9);
+        assert!((depart_accel(10) - 2.2).abs() < 1e-9);
     }
 
     #[test]

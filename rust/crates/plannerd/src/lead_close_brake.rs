@@ -1,7 +1,8 @@
 //! Earlier braking when already inside the follow distance and closing on a lead
 //! (`StopGoLongAssist >= 1`).
 //!
-//! Ported from `joongyu01/carrot-wip-dev` (`openpilot/selfdrive/controls/lib/lead_close_brake.py`).
+//! Ported from `joongyu01/carrot-wip-dev` (`openpilot/selfdrive/controls/lib/lead_close_brake.py`),
+//! extended with a 0..=10 `StopGoStopStrength` scale (`5` = 100% baseline).
 
 use crate::lead::Lead;
 
@@ -16,6 +17,19 @@ pub const LEAD_ACCEL_MAX: f64 = 0.3;
 pub const LEAD_BRAKING_ACCEL: f64 = -0.5;
 pub const RISE_RATE: f64 = 0.6;
 pub const FALL_RATE: f64 = 0.1;
+pub const DEFAULT_STRENGTH: i32 = 5;
+
+pub fn strength_scale(level: i32) -> f64 {
+    f64::from(level.clamp(0, 10)) / 5.0
+}
+
+pub fn braking_a_change_cost(level: i32) -> f64 {
+    match level.clamp(0, 10) {
+        0 => 200.0,
+        l @ 1..=5 => 200.0 - 30.0 * f64::from(l),
+        l => 50.0 - 6.0 * f64::from(l - 5),
+    }
+}
 
 pub fn speed_fade(v_ego: f64) -> f64 {
     let kph = v_ego * 3.6;
@@ -29,6 +43,14 @@ pub fn speed_fade(v_ego: f64) -> f64 {
 }
 
 pub fn tf_extra_request(v_ego: f64, lead: &Lead, desired_distance: f64) -> f64 {
+    tf_extra_request_scaled(v_ego, lead, desired_distance, DEFAULT_STRENGTH)
+}
+
+pub fn tf_extra_request_scaled(v_ego: f64, lead: &Lead, desired_distance: f64, level: i32) -> f64 {
+    let scale = strength_scale(level);
+    if scale <= 0.0 {
+        return 0.0;
+    }
     let closing = lead.status
         && lead.d_rel < desired_distance
         && lead.v_lead - v_ego < -CLOSING_SPEED
@@ -38,10 +60,11 @@ pub fn tf_extra_request(v_ego: f64, lead: &Lead, desired_distance: f64) -> f64 {
     }
     let short_gap =
         lead.radar && lead.d_rel < TIME_GAP * v_ego && lead.v_lead - v_ego < -HIGHWAY_CLOSING_SPEED;
+    let extra = TF_EXTRA * scale;
     if short_gap {
-        TF_EXTRA
+        extra
     } else {
-        TF_EXTRA * speed_fade(v_ego)
+        extra * speed_fade(v_ego)
     }
 }
 
@@ -58,10 +81,15 @@ pub fn obstacle_cost_factor(extra: f64) -> f64 {
 }
 
 pub fn a_change_cost_factor(v_ego: f64, lead: &Lead, base_cost: f64) -> f64 {
-    if !(lead.status && lead.a_lead_k < LEAD_BRAKING_ACCEL) {
+    a_change_cost_factor_scaled(v_ego, lead, base_cost, DEFAULT_STRENGTH)
+}
+
+pub fn a_change_cost_factor_scaled(v_ego: f64, lead: &Lead, base_cost: f64, level: i32) -> f64 {
+    if level.clamp(0, 10) == 0 || !(lead.status && lead.a_lead_k < LEAD_BRAKING_ACCEL) {
         return 1.0;
     }
-    1.0 - speed_fade(v_ego) * (1.0 - BRAKING_A_CHANGE_COST / base_cost)
+    let cost = braking_a_change_cost(level);
+    1.0 - speed_fade(v_ego) * (1.0 - cost / base_cost)
 }
 
 #[cfg(test)]
@@ -108,5 +136,18 @@ mod tests {
         assert!((obstacle_cost_factor(TF_EXTRA) - OBSTACLE_COST_MAX).abs() < 1e-9);
         let braking = lead(10.0, 5.0, -1.0, true);
         assert!((a_change_cost_factor(10.0, &braking, 200.0) - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn strength_scale_matches_baseline_at_5_and_bounds_at_0_and_10() {
+        let closing = lead(8.0, 5.0, -1.0, true);
+        assert_eq!(tf_extra_request_scaled(10.0, &closing, 15.0, 0), 0.0);
+        assert!((tf_extra_request_scaled(10.0, &closing, 15.0, 1) - 0.06).abs() < 1e-9);
+        assert!((tf_extra_request_scaled(10.0, &closing, 15.0, 5) - TF_EXTRA).abs() < 1e-9);
+        assert!((tf_extra_request_scaled(10.0, &closing, 15.0, 10) - 0.6).abs() < 1e-9);
+        assert!((obstacle_cost_factor(0.6) - 7.0).abs() < 1e-9);
+        assert_eq!(a_change_cost_factor_scaled(10.0, &closing, 200.0, 0), 1.0);
+        assert!((a_change_cost_factor_scaled(10.0, &closing, 200.0, 5) - 0.25).abs() < 1e-9);
+        assert!((a_change_cost_factor_scaled(10.0, &closing, 200.0, 10) - 0.10).abs() < 1e-9);
     }
 }

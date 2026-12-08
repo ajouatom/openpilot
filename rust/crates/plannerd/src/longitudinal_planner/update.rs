@@ -267,15 +267,23 @@ impl LongitudinalPlanner {
         let allow_relax = !input.force_deceleration
             && self.mpc.source == MpcSource::Lead0
             && !input.carrot.radar.lead_two.status;
+        let stop_strength = carrot.config.stop_go_stop_strength.clamp(0, 10);
+        let start_strength = carrot.config.stop_go_start_strength.clamp(0, 10);
         let mut a_target = self.target_acceleration;
-        if mode >= 1 {
-            a_target =
-                stop_go_assist::stop_guard(a_target, car.v_ego, lead, carrot.config.stop_distance);
+        if mode >= 1 && stop_strength > 0 {
+            a_target = stop_go_assist::stop_guard_scaled(
+                a_target,
+                car.v_ego,
+                lead,
+                carrot.config.stop_distance,
+                stop_strength,
+            );
         }
         if mode >= 3 && allow_relax {
             a_target = stop_go_assist::soft_stop(a_target, car.v_ego, lead);
         }
         if mode >= 2
+            && start_strength > 0
             && allow_relax
             && v_cruise > car.v_ego
             && accel_max > 0.0
@@ -289,7 +297,7 @@ impl LongitudinalPlanner {
             )
         {
             self.should_stop = false;
-            let cap = stop_go_assist::DEPART_ACCEL
+            let cap = stop_go_assist::depart_accel(start_strength)
                 .min(accel_max)
                 .min((v_cruise - car.v_ego) / self.dt);
             a_target = a_target.max(cap);

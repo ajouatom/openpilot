@@ -15,6 +15,7 @@ pub struct Settings {
     pub corner: i32,
     pub paddle: i32,
     pub stop_go_assist: i32,
+    pub stop_go_start_strength: i32,
     pub ldws: bool,
 }
 
@@ -39,6 +40,7 @@ impl Settings {
             corner: 0,
             paddle: setting_int(params, "PaddleMode")?,
             stop_go_assist: 0,
+            stop_go_start_strength: 5,
             ldws: params.get_bool("IsLdwsCar")?,
         })
     }
@@ -90,6 +92,12 @@ impl Settings {
         self.corner = setting_int(params, "EnableCornerRadar")?;
         self.paddle = setting_int(params, "PaddleMode")?;
         self.stop_go_assist = setting_int(params, "StopGoLongAssist")?;
+        self.stop_go_start_strength = match params.get("StopGoStartStrength")? {
+            Some(bytes) if !bytes.is_empty() => {
+                setting_int(params, "StopGoStartStrength")?.clamp(0, 10)
+            }
+            _ => 5,
+        };
         Ok(())
     }
 

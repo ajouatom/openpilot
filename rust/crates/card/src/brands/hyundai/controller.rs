@@ -107,11 +107,14 @@ impl Controller {
         }
         if state.config.flags & f::CANFD != 0
             && self.settings.stop_go_assist >= 2
+            && self.settings.stop_go_start_strength > 0
             && command.accel > 0.
             && f64::from(cs.get_v_ego()) < 3.
             && f64::from(self.frame.saturating_sub(self.standstill_frame)) * 0.01 < 3.
         {
-            self.jerk.jerk_u = self.jerk.jerk_u.max(3.0);
+            let depart_jerk =
+                1.0 + 0.4 * f64::from(self.settings.stop_go_start_strength.clamp(1, 10));
+            self.jerk.jerk_u = self.jerk.jerk_u.max(depart_jerk);
         }
         self.jerk.check_cruise(CruiseInput {
             decel: super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,

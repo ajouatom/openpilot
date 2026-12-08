@@ -19,7 +19,10 @@ impl LongitudinalMpc {
         let mut following = input
             .carrot
             .following_time(input.personality, speed, acceleration)?;
-        let close_brake = self.mode == PlannerMode::Acc && input.carrot.config.stop_go_assist >= 1;
+        let stop_strength = input.carrot.config.stop_go_stop_strength.clamp(0, 10);
+        let close_brake = self.mode == PlannerMode::Acc
+            && input.carrot.config.stop_go_assist >= 1
+            && stop_strength > 0;
         if !close_brake {
             self.close_extra = 0.;
         }
@@ -101,10 +104,11 @@ impl LongitudinalMpc {
             change_cost_factor: if close_brake {
                 request
                     .a_change_cost_factor
-                    .min(lead_close_brake::a_change_cost_factor(
+                    .min(lead_close_brake::a_change_cost_factor_scaled(
                         speed,
                         &input.radar.lead_one,
                         200.,
+                        stop_strength,
                     ))
             } else {
                 request.a_change_cost_factor
@@ -148,10 +152,11 @@ impl LongitudinalMpc {
             let close_request = if input.carrot.lane_change_active {
                 0.0
             } else {
-                lead_close_brake::tf_extra_request(
+                lead_close_brake::tf_extra_request_scaled(
                     speed,
                     &input.radar.lead_one,
                     self.base_desired_distances[0],
+                    stop_strength,
                 )
             };
             self.close_extra =
