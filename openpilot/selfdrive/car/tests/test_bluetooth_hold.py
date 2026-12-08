@@ -135,4 +135,3 @@ def test_hold_and_admission_have_independent_finite_deadlines(source_output, sce
     assert ended == 4.
   else:
     assert 1.6 < ended < 3.
-
