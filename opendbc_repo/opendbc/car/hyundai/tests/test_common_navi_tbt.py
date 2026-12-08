@@ -4,7 +4,7 @@ import pytest
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus
-from opendbc.car.hyundai.carstate import CANFD_NAVI_TBT_DBC, CANFD_NAVI_TBT_MSG
+from opendbc.car.hyundai.carstate import CANFD_NAVI_TBT_DBC, CANFD_NAVI_TBT_MSG, CarState
 from opendbc.car.hyundai.tests.test_speed_camera import _make_real_canfd_navi
 from opendbc.car.hyundai.values import CAR
 
@@ -39,3 +39,12 @@ def test_common_tbt_requires_protocol_and_freshness(monkeypatch, model, fault):
   assert ret.vehicleNaviTurnInfo == (1 if fault is None else -1)
   assert ret.vehicleNaviAvailable == (fault is None)
   assert receiver.can_valid  # Optional navigation never faults vehicle control.
+
+
+@pytest.mark.parametrize('model', [CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV6, CAR.KIA_EV9])
+def test_common_tbt_factory_without_carstate(monkeypatch, model):
+  state, parsers = _make_real_canfd_navi(monkeypatch, model)
+  standalone = CarState.get_can_parsers_canfd(None, state.CP)
+  assert standalone[Bus.navi].bus == parsers[Bus.navi].bus
+  assert standalone[Bus.navi].dbc_name == CANFD_NAVI_TBT_DBC
+  assert standalone[Bus.pt].dbc.addr_to_msg[0x2A3].size == 32
