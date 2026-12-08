@@ -37,7 +37,8 @@ pub struct Controller {
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
-    pub standstill_frame: u32,
+    /// Frame of the last standstill; None until one is seen (no departure boost right after start-up).
+    pub standstill_frame: Option<u32>,
     pub accel_last: f64,
     pub value_last: f64,
     pub lkas_active: bool,
@@ -75,7 +76,7 @@ impl Controller {
             } else {
                 None
             },
-            standstill_frame: 0,
+            standstill_frame: None,
             accel_last: 0.,
             value_last: 0.,
             lkas_active: false,
@@ -103,14 +104,16 @@ impl Controller {
             gas: cs.get_gas_pressed(),
         })?;
         if cs.get_standstill() {
-            self.standstill_frame = self.frame;
+            self.standstill_frame = Some(self.frame);
         }
         if state.config.flags & f::CANFD != 0
             && self.settings.stop_go_assist >= 2
             && self.settings.stop_go_start_strength > 0
             && command.accel > 0.
             && f64::from(cs.get_v_ego()) < 3.
-            && f64::from(self.frame.saturating_sub(self.standstill_frame)) * 0.01 < 3.
+            && self
+                .standstill_frame
+                .is_some_and(|frame| f64::from(self.frame.saturating_sub(frame)) * 0.01 < 3.)
         {
             let depart_jerk =
                 1.0 + 0.4 * f64::from(self.settings.stop_go_start_strength.clamp(1, 10));
