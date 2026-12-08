@@ -3790,8 +3790,11 @@ class CarState(CarStateBase):
       Bus.alt: CANParser(DBC[CP.carFingerprint][Bus.pt], alt_msgs, CAN.ACAN),
     }
     if not (ev4_navi or wrapped_navi):
-      self.vehicle_navi_tbt_parser = CANParser(CANFD_NAVI_TBT_DBC, [(CANFD_NAVI_TBT_MSG, math.nan)], CAN.ECAN)
-      parsers[Bus.navi] = self.vehicle_navi_tbt_parser
+      navi_parser = CANParser(CANFD_NAVI_TBT_DBC, [(CANFD_NAVI_TBT_MSG, math.nan)], CAN.ECAN)
+      parsers[Bus.navi] = navi_parser
+      # Existing tooling can build the parser set without a CarState instance.
+      if self is not None:
+        self.vehicle_navi_tbt_parser = navi_parser
     return parsers
 
   def get_can_parsers(self, CP):
