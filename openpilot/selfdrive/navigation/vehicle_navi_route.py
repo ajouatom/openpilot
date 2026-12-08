@@ -23,6 +23,8 @@ SNAP_RADIUS_M = 2.5
 T_JUNCTION_MIN_END_DIST_M = 1.0
 MAX_MATCH_DIST_M = 25.0
 MAX_MATCH_HEADING_DEG = 55.0
+MATCH_SCORE_MARGIN = 3.0  # Similar scores on distinct parallel roads do not establish a position.
+TURN_SCORE_MARGIN = 10.0  # Rounded TBT distance cannot distinguish equally plausible nearby branches.
 BACK_TRACE_M = 75.0
 STRAIGHT_TRACE_M = 340.0
 STRAIGHT_CACHE_MIN_AHEAD_M = 195.0  # nav_map covers 192 m ahead of ego; rebuild before the line falls short
@@ -310,6 +312,7 @@ class _LocalRoadGraph:
     """Match ego at (0, 0) with bearing_deg to the closest heading-aligned directed edge."""
     best = None
     best_cost = math.inf
+    candidates = []
     for e in self.edges:
       ab = e.p1 - e.p0
       len2 = e.length * e.length
@@ -322,9 +325,13 @@ class _LocalRoadGraph:
       if hdg_err > MAX_MATCH_HEADING_DEG:
         continue
       cost = dist + 0.35 * hdg_err - 0.6 * e.rank + (6.0 if e.is_minor else 0.0)
+      candidates.append((cost, proj))
       if cost < best_cost:
         best_cost = cost
         best = (e, t, proj)
+    if best is not None and any(cost <= best_cost + MATCH_SCORE_MARGIN and
+                               np.linalg.norm(proj - best[2]) > SNAP_RADIUS_M for cost, proj in candidates):
+      return None
     return best
 
   def branch_heading(self, start_edge: _Edge, max_dist: float = BRANCH_HEADING_LOOKAHEAD_M) -> float:
@@ -436,6 +443,7 @@ class _LocalRoadGraph:
 
     best_score = math.inf
     best_choice = None  # (prefix_copy, branch_edge, junction_pt)
+    candidates = []
 
     while True:
       prefix_pts.append(cur.p1)
@@ -464,6 +472,7 @@ class _LocalRoadGraph:
           if not spec.prefer_link and not cand.is_minor:
             class_adj -= min(cand.rank, 4) * 2.0
           score = dist_err + 0.55 * ang_err + class_adj
+          candidates.append((score, cand.idx))
           if score < best_score:
             best_score = score
             best_choice = (list(prefix_pts), cand, cur.p1.copy())
@@ -478,6 +487,8 @@ class _LocalRoadGraph:
       cur = nxt
 
     if best_choice is None:
+      return None
+    if any(index != best_choice[1].idx and score <= best_score + TURN_SCORE_MARGIN for score, index in candidates):
       return None
 
     chosen_prefix, branch_edge, junction_pt = best_choice

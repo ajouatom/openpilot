@@ -42,6 +42,7 @@ def navigation_update(monkeypatch):
   CS.vehicleNaviActive = CS.vehicleNaviAvailable = True
 
   class SubMaster(dict):
+    valid = {"carState": True}
     alive = {"carState": True, "selfdriveState": True, "navInstruction": False}
 
   sm = SubMaster(carState=CS, selfdriveState=SimpleNamespace(distanceTraveled=0.))

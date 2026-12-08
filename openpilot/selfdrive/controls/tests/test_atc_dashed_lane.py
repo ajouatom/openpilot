@@ -390,3 +390,36 @@ def test_oem_blindspot_vetoes_automatic_atc(drive):
   assert drive.step(30) == LCS.preLaneChange
   drive.cs.rightBlindspotOem = False
   assert drive.step(10) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+@pytest.mark.parametrize('fault', ['stale_inputs', 'can_invalid', 'stale_line', 'unknown_line', 'front', 'rear', 'radar_fault'])
+def test_pre_lane_both_sides_require_full_admission(drive, side, fault):
+  drive.h.atcPreLaneChange = True
+  drive.cs.vehicleNaviControlledAccessRoad = True
+  drive.nav.atcType, drive.nav.xDistToTurn = f'fork {side} prepare', 1500
+  setattr(drive.cs, side + 'LaneLine', 15)
+  if fault == 'stale_inputs':
+    drive.valid = False
+  elif fault == 'can_invalid':
+    drive.cs.canValid = False
+  elif fault == 'stale_line':
+    drive.stale_line = True
+  elif fault == 'unknown_line':
+    setattr(drive.cs, side + 'LaneLine', 0)
+  elif fault == 'front':
+    setattr(drive.radar, 'leadsLeft' if side == 'left' else 'leadsRight', [{'status': True, 'dRel': 3., 'vRel': 0.}])
+  elif fault == 'rear':
+    drive.cs.tbtRearInputsAvailable = False
+  else:
+    drive.radar.radarErrors.radarFault = True
+  assert drive.step(50) != LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_pre_lane_both_sides_start_after_confirmation(drive, side):
+  drive.h.atcPreLaneChange = True
+  drive.cs.vehicleNaviControlledAccessRoad = True
+  drive.nav.atcType, drive.nav.xDistToTurn = f'fork {side} prepare', 1500
+  setattr(drive.cs, side + 'LaneLine', 15)
+  assert drive.step(50) == LCS.laneChangeStarting

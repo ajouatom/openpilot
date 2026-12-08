@@ -593,3 +593,5 @@ Manual indication projects 0.3s of measured boundary approach, advancing the cen
 After confirmed turn entry, the TBT indicator ends its hold as the wheel returns within ±20 degrees while moving, without waiting for the remaining 30m. Pre-turn traffic-light waits remain held; see [lane changes](lane-change.md) for the entry conditions.
 
 The ATC right lane-change distance uses 0m for off and 50m steps up to 500m. The former ON setting migrates to 250m at restart.
+
+Both new pre-lane switches default to OFF. City turn preparation additionally needs lane-position data currently verified for EV4. See [lane preparation](lane-change.md#stock-navigation-routes-and-automatic-lane-preparation) for common CAN-FD reception and automatic admission limits.

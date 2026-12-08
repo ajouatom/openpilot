@@ -35,6 +35,11 @@ def signal_detection_suspended(sm, now=None, car_state=None):
     return navi
   try:
     # card publishes carState itself, so it passes CS; plannerd subscribes to it.
-    return bool((sm['carState'] if car_state is None else car_state).naviMotorway)
+    if car_state is None:
+      if not (sm.seen['carState'] and sm.valid['carState'] and sm.alive['carState'] and
+              0 <= now - sm.recv_time['carState'] <= .35):
+        return False
+      car_state = sm['carState']
+    return bool(car_state.canValid and car_state.naviMotorway)
   except (AttributeError, KeyError, TypeError):
     return False

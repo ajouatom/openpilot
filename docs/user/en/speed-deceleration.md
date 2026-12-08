@@ -418,3 +418,5 @@ Automatic CAN diagnostic logs are generated only when currently received vehicle
 - Setting ranges/defaults: `openpilot/selfdrive/carrot_settings.json`, `openpilot/common/params_keys.h`
 
 [Back to Understanding Settings](settings.md)
+
+See [lane preparation](lane-change.md#stock-navigation-routes-and-automatic-lane-preparation) for stock-route settings, common CAN-FD support and unverified vehicle conditions.

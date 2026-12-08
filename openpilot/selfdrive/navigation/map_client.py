@@ -6,21 +6,6 @@ import numpy as np
 from openpilot.selfdrive.navigation.helpers import NavigationInputTracker, VALHALLA_COMMAND_COUNT
 
 
-def _read_nav_model_command(params) -> bool:
-  """NavModelCommand: 1 sends the 47-float maneuver vector; 0 (default) zeroes it (PR #601)."""
-  if params is None:
-    return False
-  try:
-    raw = params.get('NavModelCommand')
-    if raw is None:
-      return False
-    if isinstance(raw, (bytes, bytearray)):
-      raw = raw.decode('utf-8', errors='ignore')
-    return str(raw).strip() == '1'
-  except Exception:
-    return False
-
-
 class MapInput:
   def __init__(self, *, nav_command_enabled: bool | None = None):
     self.client = None
@@ -31,23 +16,11 @@ class MapInput:
     self.route_time = 0
     self.instruction_route = None
     self.nav_tracker = NavigationInputTracker()
-    self._params = None
-    self._cmd_checked = -1e9
-    self._cmd_override = nav_command_enabled
-    self._commands_enabled = bool(nav_command_enabled) if nav_command_enabled is not None else False
+    # Preserve carrot-wip's existing command input. NavModelCommand belongs
+    # to another branch and is not a registered parameter here.
+    self._commands_enabled = True if nav_command_enabled is None else nav_command_enabled
 
   def _poll_commands_enabled(self, now: float) -> bool:
-    if self._cmd_override is not None:
-      return self._cmd_override
-    if now - self._cmd_checked >= 1.0:
-      self._cmd_checked = now
-      if self._params is None:
-        try:
-          from openpilot.common.params import Params
-          self._params = Params()
-        except Exception:
-          self._params = None
-      self._commands_enabled = _read_nav_model_command(self._params)
     return self._commands_enabled
 
   def update(self, model, sm, speed):

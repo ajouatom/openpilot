@@ -1,3 +1,4 @@
+import time
 from types import SimpleNamespace
 import pytest
 
@@ -126,20 +127,33 @@ class TestAtcPreLaneMove:
       side.lane_change_available = True
       side.side_object_detected = False
       side.bsd_hold_counter = 0
-      side.lane_line_info_mod = 0
+      side.lane_line_info_raw = 15
+      side.lane_line_info_mod = 5
       side.lane_line_info_edge_detect = False
       side.lane_change_available_released = False
       side.lane_available_trigger = False   # no newly appearing exit lane: an existing lane to move into
       side.lane_appeared = False
       side.lane_exist_count.counter = 10    # a lane exists on that side -> not the last lane
 
-  def run(self, atc_type, dist, *, highway=True, frames=3, stock_atc=False):
+  def step(self, car, carrot_man):
+    car.gearShifter = "drive"
+    car.steerFaultTemporary = car.steerFaultPermanent = False
+    car.leftBlindspot = car.rightBlindspot = car.tbtRightRearBlocked = False
+    car.tbtRearInputsAvailable = True
+    car.laneLineInfoMonoTime = int((time.monotonic() - 0.01) * 1e9)
+    radar = SimpleNamespace(radarErrors=SimpleNamespace(canError=False, radarFault=False,
+                            wrongConfig=False, radarUnavailableTemporary=False),
+                            leadsLeft=[], leadsRight=[], leadLeft=SimpleNamespace(status=False),
+                            leadRight=SimpleNamespace(status=False))
+    self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, radar, atc_valid=True)
+
+  def run(self, atc_type, dist, *, highway=True, frames=10, stock_atc=False):
     car = make_car_state()
     car.vehicleNaviControlledAccessRoad = highway
     carrot_man = SimpleNamespace(atcType=atc_type, xDistToTurn=dist, carrotCmdIndex=0, carrotCmd="", carrotArg="")
     carrot_man.vehicleNaviAtcActive = stock_atc
     for _ in range(frames):
-      self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
+      self.step(car, carrot_man)
     return self.helper.lane_change_state, self.helper.lane_change_direction
 
   @pytest.mark.parametrize('atc_type,direction', [
@@ -201,10 +215,11 @@ class TestAtcPreLaneMove:
     car.vehicleNaviControlledAccessRoad = False
     carrot_man = SimpleNamespace(atcType="atc left", xDistToTurn=120, carrotCmdIndex=0, carrotCmd="", carrotArg="")
     for _ in range(2):
-      self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
+      self.step(car, carrot_man)
     assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
     self.helper.left.lane_change_available_geom = True
     self.helper.left.lane_change_available = True
-    self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, SimpleNamespace())
+    for _ in range(8):
+      self.step(car, carrot_man)
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
     assert self.helper.lane_change_direction == log.LaneChangeDirection.left

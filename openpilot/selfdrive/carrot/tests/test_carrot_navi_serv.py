@@ -448,6 +448,7 @@ def test_curve_selection_ignores_retired_model_speed(monkeypatch, mode, expected
   monkeypatch.setattr(serv, '_vehicle_navigation_display', lambda _cs: (False, 0, False))
 
   class SubMaster(dict):
+    valid = {"carState": True}
     alive = {'carState': False, 'selfdriveState': False, 'navInstruction': False}
 
   sm = SubMaster(modelV2=SimpleNamespace(meta=SimpleNamespace(modelTurnSpeed=16.)))

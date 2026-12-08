@@ -1,0 +1,41 @@
+from types import SimpleNamespace
+
+import pytest
+
+from opendbc.can import CANPacker
+from opendbc.car import Bus
+from opendbc.car.hyundai.carstate import CANFD_NAVI_TBT_DBC, CANFD_NAVI_TBT_MSG
+from opendbc.car.hyundai.tests.test_speed_camera import _make_real_canfd_navi
+from opendbc.car.hyundai.values import CAR
+
+
+@pytest.mark.parametrize('model', [CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV6, CAR.KIA_EV9])
+@pytest.mark.parametrize('fault', [None, 'checksum', 'length', 'bus', 'reserved', 'expired', 'missing'])
+def test_common_tbt_requires_protocol_and_freshness(monkeypatch, model, fault):
+  state, parsers = _make_real_canfd_navi(monkeypatch, model)
+  receiver = parsers[Bus.navi]
+  shared = parsers[Bus.pt].dbc.addr_to_msg[0x2A3]
+  assert (shared.name, shared.size) == ('CAM_0x2a3', 32)
+  frame = CANPacker(CANFD_NAVI_TBT_DBC).make_can_msg(CANFD_NAVI_TBT_MSG, receiver.bus,
+    {'TBT_DISPLAY_TYPE': 0x46, 'TBT_DISTANCE_TURN_POINT': 100})
+  address, data, bus = frame
+  if fault == 'checksum':
+    data = bytes([data[0] ^ 1]) + data[1:]
+  elif fault == 'length':
+    address, data, bus = CANPacker('hyundai_canfd_generated').make_can_msg('CAM_0x2a3', bus, {})
+  elif fault == 'bus':
+    bus = (bus + 1) % 3
+  elif fault == 'reserved':
+    from binascii import crc_hqx
+    raw = bytearray(data)
+    raw[3] = 1
+    raw[:2] = (crc_hqx(raw[2:] + b'\xa3\x02', 0) ^ 0x819D).to_bytes(2, 'little')
+    data = bytes(raw)
+  receiver.update([(1_000_000_000, [] if fault == 'missing' else [(address, data, bus)])])
+  if fault == 'expired':
+    receiver.update([(4_000_000_000, [])])
+  ret = SimpleNamespace(vehicleNaviTurnInfo=-1, vehicleNaviAvailable=False, vEgo=0.)
+  state._update_vehicle_navi_tbt(parsers[Bus.pt], ret, 5)
+  assert ret.vehicleNaviTurnInfo == (1 if fault is None else -1)
+  assert ret.vehicleNaviAvailable == (fault is None)
+  assert receiver.can_valid  # Optional navigation never faults vehicle control.

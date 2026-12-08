@@ -13,7 +13,7 @@ def test_network_failures_keep_renderer_and_back_off():
   assert delays == [2., 4., 8., 16.]
   delay, reset = map_retry_policy(OSError('Mapbox tiles unavailable'), MAP_RESET_AFTER_FAILURES)
   assert reset and delay == MAP_RETRY_MAX_SECONDS
-  assert map_retry_policy(OSError('x'), 50) == (MAP_RETRY_MAX_SECONDS, True)
+  assert map_retry_policy(OSError('x'), 10000) == (MAP_RETRY_MAX_SECONDS, True)
 
 
 @pytest.mark.parametrize('exc', [ValueError('View requires more than 256 tiles'), RuntimeError('render')])

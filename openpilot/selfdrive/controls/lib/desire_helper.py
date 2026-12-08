@@ -726,7 +726,11 @@ class DesireHelper:
     # Right ATC uses the same checks during optional pre-lane moves. Manual blinkers retain torque confirmation.
     right_atc_lane_change = ((atc_lane_change_only or self.atc_pre_lane_move) and blinker_state == BLINKER_RIGHT and
                              self.atc_type in ("fork right", "atc right", "fork right prepare", "atc right prepare"))
-    dashed_atc_lane_change = right_atc_lane_change or (city_direction != BLINKER_NONE and self.atc_pre_lane_move)
+    # Every newly enabled automatic move uses the full, sustained admission.
+    # In particular, left preparation must not bypass freshness/front-gap checks.
+    new_automatic_move = self.atc_pre_lane_move or (
+      atc_lane_change_only and blinker_state == BLINKER_LEFT and pre_lane_enabled)
+    dashed_atc_lane_change = right_atc_lane_change or new_automatic_move
     target_left = blinker_state == BLINKER_LEFT
     target_bsd = (getattr(carstate, 'leftBlindspot', True) if target_left else
                   getattr(carstate, 'rightBlindspot', True) or getattr(carstate, 'tbtRightRearBlocked', True))
@@ -962,6 +966,8 @@ class DesireHelper:
               if can_start and self.atc_pre_lane_move and not torque_applied:
                 can_start = (side.lane_line_info_mod in (0, 5) and self.lane_change_delay == 0 and
                              not getattr(carstate, "naviTunnel", False))
+              if can_start and new_automatic_move and not driver_enabled and not torque_applied:
+                can_start = atc_dashed_ready
               if can_start and (atc_lane_change_only or self.atc_pre_lane_move) and not driver_enabled and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = (not earlier_exit and not oem_bsd and
@@ -1011,7 +1017,6 @@ class DesireHelper:
               self.next_lane_change = not (driver_enabled and self.queued_lane_change == blinker_state)
               self.atc_repeat_crossed = crossed
               if self.atc_pre_lane_move and crossed and not driver_enabled:
-                self.next_lane_change = False
                 self.lane_change_delay = self.laneChangeDelay
               self.queued_wait = 0.0
             else:
