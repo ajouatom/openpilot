@@ -570,17 +570,17 @@ def test_vehicle_navi_curve_control_settings_present(settings):
     assert name in params_keys
 
 
-def test_vehicle_navi_atc_control_setting_present(settings, params):
+def test_vehicle_navi_route_drive_setting_defaults_off(settings, params):
   by_name = {p["name"]: p for p in params}
-  atc = by_name["VehicleNaviAtcControl"]
+  atc = by_name["VehicleNaviRouteDrive"]
   assert (atc["control"], atc["min"], atc["max"], atc["default"]) == ("toggle", 0, 1, 0)
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
   vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
   tbt = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_TBT")
-  assert "VehicleNaviAtcControl" in tbt["params"]
+  assert "VehicleNaviRouteDrive" in tbt["params"]
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  assert '{"VehicleNaviAtcControl", {PERSISTENT, BOOL, "0"}}' in params_keys
-  assert params_keys.count('{"VehicleNaviAtcControl",') == 1
+  assert '{"VehicleNaviRouteDrive", {PERSISTENT, BOOL, "0"}}' in params_keys
+  assert params_keys.count('{"VehicleNaviRouteDrive",') == 1
 
 
 def test_tpms_position_setting_matches_device_support(params):

@@ -89,7 +89,7 @@ def main():
   params = Params()
   demand_checked, demand = 0., False
   car_heading, route_align = True, True
-  vehicle_navi_atc = False
+  vehicle_navi_route_drive = False
   mapbox_token = ''
   archive_created = 0.
   diagnostics = RuntimeDiagnostics('mapsd', cloudlog.event, interval=5.)
@@ -127,7 +127,7 @@ def main():
           heading_mode = '2'
         car_heading = heading_mode != '0'
         route_align = heading_mode == '2'
-        vehicle_navi_atc = params.get_bool('VehicleNaviAtcControl')
+        vehicle_navi_route_drive = params.get_bool('VehicleNaviRouteDrive')
         token = os.environ.get('MAPBOX_TOKEN') or params.get('MapboxPublicKey') or ''
         if isinstance(token, bytes):
           token = token.decode('utf-8')
@@ -139,7 +139,7 @@ def main():
           retry_at = next_render = 0.
           mapbox_token = token
         demand_checked = now + 1.
-      stock_navi_mode = stock_navi_map_active(sm, route_id, tracker, fresh_tbt, vehicle_navi_atc)
+      stock_navi_mode = stock_navi_map_active(sm, route_id, tracker, fresh_tbt, vehicle_navi_route_drive)
       if not stock_navi_mode:
         synthesizer.reset()
       ready = demand and (tracker is not None or stock_navi_mode) and gps is not None and fresh_tbt
