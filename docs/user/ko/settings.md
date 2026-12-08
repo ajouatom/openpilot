@@ -230,7 +230,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 힘 센서의 추세는 손 접촉 해제나 운전자의 인계 동의를 뜻하지 않습니다. 기존 `steeringPressed` 판정과 운전자 감시는 그대로이며, 기본 적용이 모든 차량에서 동일한 조향감을 보장하지는 않습니다.
 
-### 속도·감속 — 23개
+### 속도·감속 — 29개
 
 아래 표의 **세부 구역 제목을 누르면** 카메라 감속 계산, 제한속도 연동과 커브·신호 로직을 설명한 페이지로 이동합니다.
 
@@ -240,6 +240,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [도로 제한속도](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit` | 도로 제한속도에 맞춘 목표 속도 조절 |
 | [과속방지턱](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | 방지턱 감속 완료 시점, 통과 속도와 조기 종료 거리 |
 | [커브·턴](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | 곡률·남은 거리 기반 감속, 회전 완화 확인 후 빠른 복구와 경로 턴 속도 |
+| [순정 내비 커브·분기](#vehicle-navi-curve) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | CAN-FD 순정 내비 곡률로 커브 감속, 진출 램프 커브, 분기·합류 앞 가속 제한(시험, 기본 꺼짐) |
 | [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust` | 신호 정지·출발 감지, 정지 위치 및 정지차 기준 자동 보정 |
 
 `AutoNaviSpeedCtrlMode`는 `0` 미사용, `1` 과속카메라, `2` 과속카메라+방지턱, `3` 과속카메라+방지턱+이동식카메라입니다.
@@ -252,7 +253,10 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 `TrafficLightDetectMode`는 `0` 미사용, `1` 정지만 감지, `2` 정지와 출발을 모두 감지합니다. 모델 판단에 의존하므로 운전자가 항상 직접 확인해야 합니다.
 
-### 크루즈·차간 — 전체 30개, 현대·기아·제네시스 27개
+<a id="vehicle-navi-curve"></a>
+`VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 도로 등급이 고속도로·IC/JC(1·2)일 때만 동작하고, 목표 속도는 반경에서 계산한 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~200%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않습니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 600m 이내 진출 분기에서 진출 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣습니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
+
+### 크루즈·차간 — 전체 33개, 현대·기아·제네시스 30개
 
 아래 표의 **세부 구역 제목을 누르면** 실제 코드 기준의 계산 방식, 값의 방향과 주의사항을 설명한 페이지로 이동합니다.
 
@@ -261,10 +265,14 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [가속 성향·드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | 연비, 안전, 일반, 고속 모드와 자동 전환 |
 | [가속 성향·속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
 | [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | 정지 위치, 정지 진입과 재출발 특성 |
+| [정차·출발 보정](#stop-go-assist) | `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength` | 앞차 뒤 저속 감속·정지 보정과 앞차 출발 즉시 따라가기(시험, 기본 꺼짐) |
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
 | [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
 | [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성 |
+
+<a id="stop-go-assist"></a>
+`StopGoLongAssist`(정차·출발 롱컨 보정)는 기본값 `0`(꺼짐)입니다. `1`은 차간 안쪽에서 느린 앞차에 다가갈 때 차간을 최대 0.3초 늘리고(45km/h 이하, 65km/h까지 서서히 줄어듦), 3m/s 미만에서 정지한 앞차 뒤 제동이 약하면 정지 거리에 맞춰 최대 -1.5m/s²까지 보강하며, CAN-FD 차량에서 정지 후 SCC의 정차 유지 확인 없이 차가 다시 움직이면 -0.5m/s² 제동을 요청합니다. `2`는 여기에 더해 정지 후 3초 이내에 레이더 앞차가 출발하면(속도 차 0.3m/s, 가속 0.1m/s², 거리 2.5m 초과) 정지 거리를 기다리지 않고 최대 1.2m/s²로 바로 출발합니다. 신호 정지·빨간불·E2E 정지 중에는 출발 보정을 하지 않습니다. `3`은 정지한 앞차 뒤 2m/s 이하에서 감속을 부드럽게 풀어 조금 더 가까이(앞차와 최소 2.5m) 설 수 있습니다. `StopGoStopStrength`·`StopGoStartStrength`(0~10, 기본 5 = 위 기준값)는 정지 보정(추가 차간 0.06~0.6초, 제동 보강 상한 -0.7~-2.5m/s²)과 출발 보정(0.4~2.2m/s², 플래너 가속 상한 이내)의 세기이며 `0`은 해당 보정만 끕니다. 가속·브레이크 페달, 소프트 홀드, 차로 변경 중에는 동작하지 않습니다. 실차 검증 전 시험 기능입니다.
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 
@@ -295,11 +303,13 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
 | 현대·기아 | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC 연결 방식, LDWS 차량과 카메라 구간 햅틱 |
-| CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDA2 차량, 계기판 직접 송신, 차로변경 깜빡이 자동, CAN FD 디버그·HDP 기능과 CCNC 계기판 표시 옵션 |
+| CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 차량, 계기판 직접 송신, 차로변경 깜빡이 자동, CAN FD 디버그·HDP 기능과 CCNC 계기판 표시 옵션, 계기판 사각지대 카메라 표시 |
 | 레이더 | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC·전방 레이더(지원되는 Bosch passive 수신 포함), 전방 트랙 좌우 보정, 코너 레이더와 당근레이더 처리·컷인 감도 |
 | 운전자 모니터링 | `DriverMonitoringEnabled`(검색 전용), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | 운전자 모니터링과 일부 차량 경고음 처리 |
 | 차량 보조 | `MaxAngleFrames`, `SpeedFromPCM` | 최대 조향각 관련 프레임과 순정 SCC 속도 제어 방식 |
 | 기기 하드웨어 | `CommaPedalEnabled`, `HardwareC3xLite` | ACC 미장착 차량의 Comma Pedal 허용 설정, C3X Lite 하드웨어 구성 |
+
+`CanfdBvmView`(계기판 사각지대 카메라)는 CAN-FD 차량에서 0x400(SVM_STATUS)을 순정과 같은 5Hz로 보내 계기판에 후측방 카메라를 띄웁니다. `0` 끔(기본, 재부팅하면 `0`으로 돌아감), `1` 왼쪽, `2` 오른쪽, `3` 순정 표시값 7, `4` 좌우 번갈아(`CanfdBvmAltTime`, 0.1초 단위, 기본 1.0초, 최소 0.2초), `11~16`은 순정 값 1~6을 그대로 보냅니다(1~3 왼쪽, 4~6 오른쪽). `CanfdBvmReverse`는 후진(R)에서 `1` 왼쪽, `2` 오른쪽을 우선 표시합니다. 판다는 값 1~7만 통과시키고, ECAN이 bus 1인 HDA2 하네스에서는 보내지 않습니다. 순정 SVM이 같은 ID를 보내는 차량이 있으므로 이상 표시나 경고가 생기면 `0`으로 되돌리세요. 판다 안전 코드가 바뀌어 업데이트 후 판다 펌웨어가 갱신됩니다.
 
 > [!CAUTION]
 > `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, `SpeedFromPCM`은 잘못 설정하면 차량 인식, SCC, 레이더와 가감속 동작이 달라질 수 있습니다. 차종, 연식, HDA 구성, 하네스 연결 위치와 순정 ACC 사용 여부를 확인한 뒤 변경하세요.
