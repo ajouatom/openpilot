@@ -37,6 +37,7 @@ pub struct Controller {
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
+    pub standstill_frame: u32,
     pub accel_last: f64,
     pub value_last: f64,
     pub lkas_active: bool,
@@ -74,6 +75,7 @@ impl Controller {
             } else {
                 None
             },
+            standstill_frame: 0,
             accel_last: 0.,
             value_last: 0.,
             lkas_active: false,
@@ -100,6 +102,17 @@ impl Controller {
             brake: cs.get_brake_pressed(),
             gas: cs.get_gas_pressed(),
         })?;
+        if cs.get_standstill() {
+            self.standstill_frame = self.frame;
+        }
+        if state.config.flags & f::CANFD != 0
+            && self.settings.stop_go_assist >= 2
+            && command.accel > 0.
+            && f64::from(cs.get_v_ego()) < 3.
+            && f64::from(self.frame.saturating_sub(self.standstill_frame)) * 0.01 < 3.
+        {
+            self.jerk.jerk_u = self.jerk.jerk_u.max(3.0);
+        }
         self.jerk.check_cruise(CruiseInput {
             decel: super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,
             atc_decel: super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
@@ -143,6 +156,9 @@ impl Controller {
         }
         if self.frame.is_multiple_of(50) {
             self.settings.refresh(&state.settings)?;
+            if let Some(stopping) = &mut self.stopping {
+                stopping.unheld_brake = self.settings.stop_go_assist >= 1;
+            }
         }
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());

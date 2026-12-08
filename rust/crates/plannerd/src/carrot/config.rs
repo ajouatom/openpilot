@@ -16,6 +16,7 @@ pub struct Config {
     pub navigation_decel: f64,
     pub change_cost_starting: f64,
     pub traffic_stop_adjust: f64,
+    pub stop_go_assist: i32,
 }
 
 impl Default for Config {
@@ -33,6 +34,7 @@ impl Default for Config {
             navigation_decel: 1.5,
             change_cost_starting: 10.,
             traffic_stop_adjust: 2.5,
+            stop_go_assist: 0,
         }
     }
 }
@@ -106,6 +108,7 @@ impl CarrotPlanner {
                 self.config.change_cost_starting = parameters.float("AChangeCostStarting")?;
                 self.config.traffic_stop_adjust =
                     parameters.float("TrafficStopDistanceAdjust")? / 100.;
+                self.config.stop_go_assist = parameters.integer("StopGoLongAssist")?;
             }
             100.. => self.params_count = 0,
             _ => {}

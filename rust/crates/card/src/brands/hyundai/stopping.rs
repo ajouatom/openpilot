@@ -4,6 +4,7 @@ use std::borrow::Cow;
 pub const DT: f64 = 0.02;
 pub const ENTRY_SPEED: f64 = 0.7;
 pub const MOVING_SPEED: f64 = 0.10;
+pub const APPROACH_ACCEL: f64 = -0.5;
 pub const STOP_LOWER_BAND: f64 = 0.20;
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +55,12 @@ pub struct CanfdStopping {
     pub warnings: Vec<String>,
     #[serde(skip)]
     pub stop_object_active: bool,
+    #[serde(skip)]
+    pub unheld_brake: bool,
+    #[serde(skip)]
+    pub unheld_motion: bool,
+    #[serde(skip)]
+    pub scc_held_seen: bool,
 }
 impl Default for CanfdStopping {
     fn default() -> Self {
@@ -65,6 +72,9 @@ impl Default for CanfdStopping {
             stopped_time: 0.,
             warnings: Vec::new(),
             stop_object_active: false,
+            unheld_brake: false,
+            unheld_motion: false,
+            scc_held_seen: false,
         }
     }
 }
@@ -85,6 +95,8 @@ impl CanfdStopping {
         self.phase = StopPhase::Idle;
         self.reason = Cow::Borrowed("inactive");
         self.stopped_time = 0.;
+        self.unheld_motion = false;
+        self.scc_held_seen = false;
     }
     pub fn enter(&mut self, phase: StopPhase, reason: impl Into<Cow<'static, str>>) {
         self.phase = phase;
@@ -113,12 +125,32 @@ impl CanfdStopping {
         } else {
             0.
         };
-        if (i.held && i.speed <= MOVING_SPEED) || self.stopped_time >= 0.2 {
+        let stopped = (i.held && i.speed <= MOVING_SPEED) || self.stopped_time >= 0.2;
+        if i.held {
+            self.unheld_motion = false;
+            self.scc_held_seen = true;
+        }
+        if stopped {
             if self.phase != StopPhase::Held {
                 self.enter(StopPhase::Held, "stop_observed");
             }
         } else if self.phase == StopPhase::Held {
             self.enter(StopPhase::Request, "motion_after_hold");
+            self.unheld_motion = self.unheld_motion || !self.scc_held_seen;
+        }
+        if self.unheld_brake
+            && matches!(self.phase, StopPhase::Request | StopPhase::Held)
+            && self.unheld_motion
+        {
+            let value = (i.previous_value - i.jerk_l * DT)
+                .max(APPROACH_ACCEL)
+                .min(0.);
+            return Some(StopCommand {
+                stop_req: 1,
+                raw: APPROACH_ACCEL,
+                value,
+                lower: STOP_LOWER_BAND,
+            });
         }
         if matches!(self.phase, StopPhase::Request | StopPhase::Held) {
             return Some(StopCommand {
@@ -141,5 +173,58 @@ impl CanfdStopping {
             value,
             lower: STOP_LOWER_BAND,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(c: &mut CanfdStopping, speed: f64, held: bool, prev: f64) -> StopCommand {
+        c.update(StopInput {
+            active: true,
+            requested: true,
+            speed,
+            held,
+            accel: -0.5,
+            previous_value: prev,
+            jerk_u: 1.0,
+            jerk_l: 3.0,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn unheld_brake_brakes_roll_after_unconfirmed_stop() {
+        let mut c = CanfdStopping {
+            unheld_brake: true,
+            ..CanfdStopping::default()
+        };
+        for _ in 0..11 {
+            let cmd = step(&mut c, 0.0, false, 0.0);
+            assert_eq!(cmd.stop_req, 1);
+            assert_eq!(cmd.raw, 0.0);
+        }
+        assert_eq!(c.phase, StopPhase::Held);
+        let cmd = step(&mut c, 0.2, false, 0.0);
+        assert_eq!(cmd.stop_req, 1);
+        assert_eq!(cmd.raw, APPROACH_ACCEL);
+        assert!(cmd.value < 0.0);
+        // Once SCC confirms hold, zero aReq resumes.
+        let cmd = step(&mut c, 0.0, true, cmd.value);
+        assert_eq!(cmd.stop_req, 1);
+        assert_eq!(cmd.raw, 0.0);
+    }
+
+    #[test]
+    fn without_unheld_brake_keeps_zero_areq() {
+        let mut c = CanfdStopping::default();
+        for _ in 0..11 {
+            step(&mut c, 0.0, false, 0.0);
+        }
+        let cmd = step(&mut c, 0.2, false, 0.0);
+        assert_eq!(cmd.stop_req, 1);
+        assert_eq!(cmd.raw, 0.0);
+        assert_eq!(cmd.value, 0.0);
     }
 }

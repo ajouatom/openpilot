@@ -407,7 +407,8 @@
                 "LeadAccelResponseTF4",
                 "DynamicTFollowLC",
                 "SpeedTFFactor",
-                "TFollowDecelBoost"
+                "TFollowDecelBoost",
+                "StopGoLongAssist"
               ]
             },
             {
@@ -4101,6 +4102,22 @@
       "default": 0,
       "unit": 10,
       "display_unit": "percent"
+    },
+    {
+      "group": "차량간격",
+      "name": "StopGoLongAssist",
+      "title": "정차·출발 롱컨 보정",
+      "descr": "앞차 뒤에서 감속·정지·출발을 보정합니다.\n0: 끔\n1: 감속·정지 보정\n2: 1 + 앞차 출발 시 바로 따라감\n3: 2 + 부드러운 정지(조금 더 가까이 설 수 있음)",
+      "egroup": "FDIST",
+      "etitle": "Stop & go longitudinal assist",
+      "edescr": "Corrects slowing, stopping and starting behind a lead car.\n0: Off\n1: Slowing and stopping correction\n2: 1 + follows at once when the lead car pulls away\n3: 2 + soft stop (may stop a little closer)",
+      "cgroup": "跟车距离",
+      "ctitle": "停车·起步纵向辅助",
+      "cdescr": "修正跟随前车时的减速·停车·起步。\n0: 关闭\n1: 减速·停车修正\n2: 1 + 前车起步时立即跟随\n3: 2 + 柔和停车(可能停得稍近)",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1
     },
     {
       "group": "감속제어",

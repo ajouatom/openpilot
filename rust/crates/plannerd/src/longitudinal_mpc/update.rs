@@ -1,5 +1,6 @@
 use super::{trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, Weights, TIMES};
 use crate::{
+    lead_close_brake,
     lead_response::{self, ResponseInput},
     solver::{Field, Statistic},
     Error,
@@ -15,9 +16,14 @@ impl LongitudinalMpc {
         let speed = self.initial[1];
         let acceleration = self.initial[2];
         self.status = input.radar.lead_one.status || input.radar.lead_two.status;
-        let following = input
+        let mut following = input
             .carrot
             .following_time(input.personality, speed, acceleration)?;
+        let close_brake = self.mode == PlannerMode::Acc && input.carrot.config.stop_go_assist >= 1;
+        if !close_brake {
+            self.close_extra = 0.;
+        }
+        following += self.close_extra;
         let (lead0, speed0) = trajectory::lead(&input.radar.lead_one, speed);
         let (lead1, speed1) = trajectory::lead(&input.radar.lead_two, speed);
         let brake = input.carrot.comfort_brake;
@@ -92,8 +98,23 @@ impl LongitudinalMpc {
             previous_accel_constraint: input.previous_accel_constraint,
             jerk_factor: input.carrot.following.jerk_factor,
             change_cost_starting: input.change_cost_starting,
-            change_cost_factor: request.a_change_cost_factor,
+            change_cost_factor: if close_brake {
+                request
+                    .a_change_cost_factor
+                    .min(lead_close_brake::a_change_cost_factor(
+                        speed,
+                        &input.radar.lead_one,
+                        200.,
+                    ))
+            } else {
+                request.a_change_cost_factor
+            },
             jerk_cost_factor: request.jerk_cost_factor,
+            obstacle_cost_factor: if close_brake {
+                lead_close_brake::obstacle_cost_factor(self.close_extra)
+            } else {
+                1.0
+            },
         })?;
         let comfort_reliefs = self.gaps(
             &input,
@@ -123,6 +144,19 @@ impl LongitudinalMpc {
             row[7] = stop;
         }
         self.following_time = following;
+        if close_brake {
+            let close_request = if input.carrot.lane_change_active {
+                0.0
+            } else {
+                lead_close_brake::tf_extra_request(
+                    speed,
+                    &input.radar.lead_one,
+                    self.base_desired_distances[0],
+                )
+            };
+            self.close_extra =
+                lead_close_brake::ramp_extra(self.close_extra, close_request, self.dt);
+        }
         let mut warning = self.run(clock)?;
         if comfort_reliefs.iter().flatten().any(|v| *v != 0.)
             && self.solution_status == 0

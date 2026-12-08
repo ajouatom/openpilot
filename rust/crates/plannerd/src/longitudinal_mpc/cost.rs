@@ -9,6 +9,7 @@ pub struct Weights {
     pub change_cost_starting: f64,
     pub change_cost_factor: f64,
     pub jerk_cost_factor: f64,
+    pub obstacle_cost_factor: f64,
 }
 
 impl Default for Weights {
@@ -19,6 +20,7 @@ impl Default for Weights {
             change_cost_starting: 10.,
             change_cost_factor: 1.,
             jerk_cost_factor: 1.,
+            obstacle_cost_factor: 1.,
         }
     }
 }
@@ -34,7 +36,7 @@ impl LongitudinalMpc {
                 }) * clip(input.change_cost_factor, 0., 1.);
                 self.jerk_cost_factor = clip(input.jerk_cost_factor, 0., 1.);
                 [
-                    5.,
+                    5. * input.obstacle_cost_factor,
                     0.,
                     0.,
                     0.,
