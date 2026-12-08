@@ -24,10 +24,10 @@ std::string get_str(std::string const s) {
 }
 
 // Leave some extra space for the fork installer
-const std::string GIT_URL = get_str("https://github.com/commaai/openpilot.git" "?                                                                ");
+const std::string GIT_URL = get_str("https://github.com/fourmu/openpilot.git" "?                                                                ");
 const std::string BRANCH_STR = get_str(BRANCH "?                                                                ");
 
-#define GIT_SSH_URL "git@github.com:commaai/openpilot.git"
+#define GIT_SSH_URL "git@github.com:fourmu/openpilot.git"
 #define CONTINUE_PATH "/data/continue.sh"
 #define CONTINUE_NEW_PATH "/data/continue.sh.new"
 
