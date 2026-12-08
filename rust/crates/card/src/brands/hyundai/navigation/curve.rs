@@ -719,7 +719,6 @@ mod tests {
     #[test]
     fn ignores_short_sharp_main_road_discontinuity_but_keeps_ramp_sample() {
         let mut state = CurveState::default();
-        let mut reset_ts = 0;
         state.apply_segment(
             &Segment {
                 route: 1,
@@ -727,8 +726,8 @@ mod tests {
                 road: 1,
             },
             100,
-            &mut reset_ts,
         );
+        let reset_ts = state.route_reset_timestamp;
         // Main road short spot (dist=4 => span=8m < 10m, sharp curve v0=521 => R=44m => ~33kph)
         let short = map(&[
             ("PROSHORT_PROFILE_TYPE", 1.0),
@@ -755,7 +754,6 @@ mod tests {
     #[test]
     fn ramp_curve_arms_only_with_matching_single_blinker_and_exit_side() {
         let mut state = CurveState::default();
-        let mut reset_ts = 0;
         state.apply_segment(
             &Segment {
                 route: 1,
@@ -763,8 +761,8 @@ mod tests {
                 road: 1,
             },
             100,
-            &mut reset_ts,
         );
+        let reset_ts = state.route_reset_timestamp;
         let stub = map(&[
             ("STUB_OFFSET", 250.0),
             ("STUB_PATH_INDEX", 8.0),
