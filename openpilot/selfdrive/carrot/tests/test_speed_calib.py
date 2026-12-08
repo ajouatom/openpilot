@@ -1,4 +1,5 @@
 # GpsSpeedCalib learner (speed_calib.py) + camera target conversion used by carrot_serv.
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,12 @@ class FakeParams:
   def put_float(self, k, v):
     self.d[k] = v
 
+  def get(self, k):
+    return self.d.get(k)
+
+  def put(self, k, v):
+    self.d[k] = json.loads(json.dumps(v))  # JSON param round trip: bin keys come back as str
+
 
 class FakeSM:
   def __init__(self):
@@ -38,7 +45,7 @@ class FakeSM:
 
   def step(self, t_ns, v_ego, gps_speed=None, a=0.0, steer=0.0, down=0.0, h_acc=1.0, s_acc=0.2, fix=True):
     self.data["carState"] = SimpleNamespace(vEgo=v_ego, aEgo=a, steeringAngleDeg=steer, standstill=False)
-    self.mono["carState"] = t_ns
+    self.mono["carState"] = self.mono["deviceState"] = t_ns
     self.upd = {"carState": True, GPS: gps_speed is not None}
     if gps_speed is not None:
       self.data[GPS] = SimpleNamespace(hasFix=fix, horizontalAccuracy=h_acc, speedAccuracy=s_acc, speed=gps_speed,
@@ -76,28 +83,78 @@ def test_slow_speed_dropped():
   assert cal.n == 0
 
 
-def test_save_gating_and_offroad_transition():
+def offroad(cal, sm):
+  sm.data["deviceState"] = SimpleNamespace(started=False)
+  cal.update(sm, GPS)  # offroad transition: final save
+  sm.data["deviceState"] = SimpleNamespace(started=True)
+
+
+def total(p):
+  return sum(p.d["GpsSpeedHist"].values())
+
+
+def test_short_drives_accumulate_and_offroad_saves():
   p = FakeParams()
   cal, sm = sc.GpsSpeedCalib(p), FakeSM()
-  drive(cal, sm, 300, lambda t: 25.0)
-  assert cal.finish() is None and "GpsSpeedRatio" not in p.d  # < 600 samples: not saved, but reset
-  assert cal.n == 0
+  drive(cal, sm, 100, lambda t: 25.0)
+  n1 = cal.n
+  offroad(cal, sm)
+  assert p.d["GpsSpeedRatio"] == 0.0 and total(p) == n1 < sc.MIN_SAMPLES  # kept, not published yet
   drive(cal, sm, 800, lambda t: 25.0)
-  sm.data["deviceState"] = SimpleNamespace(started=False)
-  cal.update(sm, GPS)  # offroad transition saves
+  n2 = cal.n
+  offroad(cal, sm)
+  assert total(p) == p.d["GpsSpeedRatioWeight"] == n1 + n2 and cal.n == 0
   assert p.d["GpsSpeedRatio"] == pytest.approx(0.978, abs=0.001)
-  assert p.d["GpsSpeedRatioWeight"] > 600 and cal.n == 0
 
 
-def test_combine_weighted_cap_clamp_reject():
-  assert sc.combine(0.0, 0.0, 0.98, 1000) == (0.98, 1000)
-  k, w = sc.combine(1.00, 1000, 0.98, 1000)
-  assert k == pytest.approx(0.99) and w == 2000
-  assert sc.combine(0.99, 29900, 0.99, 1000)[1] == sc.W_CAP
-  assert sc.combine(0.0, 0.0, 1.08, 1000)[0] == sc.K_MAX
-  assert sc.combine(0.0, 0.0, 0.85, 1000)[0] == sc.K_MIN
-  assert sc.combine(0.98, 5000, 1.02, 1000) == (0.98, 5000)  # > 3 % off a trusted value: rejected
-  assert sc.combine(0.98, 2000, 1.02, 1000)[1] == 3000  # not trusted yet: merged
+def test_periodic_save_and_two_drives_without_double_count():
+  # comma four loses power with the ignition: the value must already be stored mid-drive
+  p = FakeParams(GpsSpeedHist={str(sc.bin_of(0.97)): 1000.0})
+  cal, sm = sc.GpsSpeedCalib(p), FakeSM()
+  drive(cal, sm, 2000, lambda t: 25.0)  # 200 s: several 60 s saves, no offroad transition
+  assert cal.started and 1000 + sc.MIN_SAMPLES < total(p) <= 1000 + cal.n
+  assert total(p) == p.d["GpsSpeedRatioWeight"]
+  n1 = cal.n
+  offroad(cal, sm)
+  assert total(p) == 1000 + n1  # rewritten whole each save, never re-added
+  drive(cal, sm, 600, lambda t: 25.0, k_true=0.99)
+  n2 = cal.n
+  offroad(cal, sm)
+  assert total(p) == 1000 + n1 + n2
+  # median of ALL counts (bin of 0.978); a weighted mean of the drives would be ~0.9778
+  assert p.d["GpsSpeedRatio"] == pytest.approx(sc.BIN_LO + sc.bin_of(0.978) * sc.BIN_STEP)
+
+
+def test_cap_scaling_keeps_the_median_moving():
+  p = FakeParams(GpsSpeedHist={str(sc.bin_of(0.98)): sc.W_CAP})
+  cal = sc.GpsSpeedCalib(p)
+  cal.load()
+  ks = []
+  for _ in range(10):  # tires changed: 0.98 -> 0.97, 3000 samples per drive
+    for _ in range(3000):
+      cal.add_ratio(0.97)
+    k, w = cal.save()
+    ks.append(round(k, 4))
+    assert w == pytest.approx(sc.W_CAP, abs=1)
+  assert ks[0] == 0.98 and ks[-1] == 0.97  # without the cap 30000 old vs 30000 new would never cross
+
+
+def test_migration_seed_bad_hist_and_clamp():
+  p = FakeParams(GpsSpeedRatio=0.985, GpsSpeedRatioWeight=50000.0)
+  cal = sc.GpsSpeedCalib(p)
+  cal.load()
+  assert cal.hist == {sc.bin_of(0.985): sc.W_CAP}
+  p.d["GpsSpeedHist"] = "garbage"
+  cal.load()
+  assert cal.hist == {sc.bin_of(0.985): sc.W_CAP}
+  p.d["GpsSpeedHist"] = {str(sc.bin_of(0.97)): 500.0}  # a stored histogram wins over the old value
+  cal.load()
+  assert cal.hist == {sc.bin_of(0.97): 500.0}
+  assert cal.finish() is None  # no new sample: nothing written
+  p.d["GpsSpeedHist"] = {str(sc.bin_of(1.08)): 1000.0}
+  cal.load()
+  cal.add_ratio(1.08)
+  assert cal.save() == (sc.K_MAX, 1001.0)
 
 
 def test_camera_target_means_true_speed():

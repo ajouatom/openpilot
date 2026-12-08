@@ -1,4 +1,4 @@
-# mici "(true speed)" under the current speed (GpsSpeedCalib -> GpsSpeedRatio): wiring + text format.
+# mici "(true speed · diff %)" under the current speed (GpsSpeedCalib -> GpsSpeedRatio): wiring + text format.
 # hud_renderer needs pyray/msgq, so the helper is compiled out of its AST (same trick as test_obd_tire_panel).
 import ast
 from pathlib import Path
@@ -28,16 +28,26 @@ def _helper():
 
 def test_text_format():
   f = _helper()
-  assert f(25.0, 0.0, True) == ""  # off or not learned
-  assert f(25.0, 0.978, True) == "(88)"
-  assert f(25.0, 0.978, False) == "(55)"
-  assert f(-1.0, 0.978, True) == "(0)"
+  assert f(25.0, 0.0, True, 94.0) == ""  # off or not learned
+  # owner's car: cluster 94.0 km/h for vEgo 25 m/s (90 km/h), true 88.0 -> 88/94 - 1 = -6.4 %
+  assert f(25.0, 0.978, True, 94.0) == "(88 · +6km · +6.8%)"  # shown 94 over true 88.02
+  assert f(25.0, 0.978, False, 94.0 * CV.KPH_TO_MPH) == "(55 · +4mi · +6.8%)"  # mph: same percent
+  assert f(25.0, 0.978, True, 90.0) == "(88 · +2km · +2.2%)"  # big number is vEgo (no cluster speed)
+  assert f(25.0, 1.02, True, 90.0) == "(92 · -2km · -2.0%)"
+  assert f(-1.0, 0.978, True, 0.0) == "(0)"  # standstill: no percent (divide by ~0)
+
+
+def test_big_number_is_the_cluster_speed():
+  upd = ast.unparse(_method(_tree(HUD), "HudRenderer", "_update_state"))
+  assert "v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo" in upd
+  assert "self.speed = max(0.0, v_ego * speed_conversion)" in upd
+  assert "cur_speed_int = int(round(self.speed))" in ast.unparse(_method(_tree(HUD), "HudRenderer", "_draw_set_speed"))
 
 
 def test_hud_draws_it_in_the_speed_panel_from_ui_state():
   tree = _tree(HUD)
   draw = ast.unparse(_method(tree, "HudRenderer", "_draw_set_speed"))
-  assert "true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric)" in draw
+  assert "true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)" in draw
   assert draw.index("draw_text_ui_style(cur_text") < draw.index("true_speed_text(")
   assert "self.v_ego = car_state.vEgo" in ast.unparse(_method(tree, "HudRenderer", "_update_state"))
 

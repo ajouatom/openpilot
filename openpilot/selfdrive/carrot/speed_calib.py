@@ -8,10 +8,20 @@ Why this shape (owner's car, 12-08 log, 108 segments, steady |a|<0.4):
   the vEgo of 0.35 s earlier (ring buffer of carState samples keyed by logMonoTime).
 - Only steady, straight, flat, good-fix samples: wheel speed vs ground speed differs in turns, on grades
   (GPS 3D vs 2D) and under slip.
-- Per drive: median of the ratios in fixed bins (bounded memory). Saved once per drive (offroad transition or
-  process exit) and merged into the stored value with a sample-weighted mean.
+- Cumulative (owner request 12-09): ONE histogram of the ratios over all drives, stored in GpsSpeedHist
+  (sparse {bin: count}, fixed bins -> bounded size). k = median of all counts. A median of everything already
+  resists an outlier drive, so there is no per-drive reject rule and short drives still add their samples.
+- Adaptivity (tires, pressure): when the total passes W_CAP every count is scaled by W_CAP/total, so old drives
+  fade and new samples keep moving the median (a step change crosses the median after ~W_CAP*ln2 new samples).
+- Saved every SAVE_PERIOD_S while driving and at finish: the comma four loses power with the ignition, so an
+  end-of-drive hook alone never ran (12-08: GpsSpeedRatio stayed 0 after several drives). The histogram is loaded
+  once at drive start and only incremented in memory, so each save rewrites the whole state (no double count);
+  a power cut loses at most the samples since the last save.
+- Migration: GpsSpeedHist empty but GpsSpeedRatio > 0 (old per-drive merge) -> seed min(weight, W_CAP) counts at
+  that ratio's bin.
 - Learning always runs (the toggle only gates use), so the value is ready when the owner turns it on.
-Invariants: GpsSpeedRatio is 0 (not learned) or in [K_MIN, K_MAX]; GpsSpeedRatioWeight <= W_CAP.
+Invariants: GpsSpeedRatio is 0 (total < MIN_SAMPLES) or in [K_MIN, K_MAX]; GpsSpeedRatioWeight = total <= W_CAP (+ 2-decimal
+rounding) after a save; nothing is written before the drive-start load (n > n_saved only while started).
 """
 from collections import deque
 
@@ -27,22 +37,24 @@ MAX_H_ACC = 5.0  # m
 MAX_SPEED_ACC = 0.5  # m/s
 
 BIN_LO, BIN_STEP, N_BINS = 0.90, 0.0005, 401  # 0.90 .. 1.10
-MIN_SAMPLES = 600
+MIN_SAMPLES = 300  # ~5 min of qualifying highway samples (~1/s pass the filters)
+SAVE_PERIOD_S = 60.
 W_CAP = 30000.0
 K_MIN, K_MAX = 0.90, 1.05
-REJECT_DEV = 0.03
-REJECT_MIN_W = 3000.0
 
 
-def combine(k_old, w_old, k_drive, n):
-  """Merge one drive's median into the stored value. Returns (k, w)."""
-  if k_old <= 0:
-    k_old, w_old = 0.0, 0.0
-  if w_old > REJECT_MIN_W and abs(k_drive - k_old) > REJECT_DEV * k_old:
-    cloudlog.warning(f"GpsSpeedCalib: drive median {k_drive:.4f} rejected (stored {k_old:.4f}, w {w_old:.0f})")
-    return k_old, w_old
-  k = (k_old * w_old + k_drive * n) / (w_old + n)
-  return min(K_MAX, max(K_MIN, k)), min(W_CAP, w_old + n)
+def bin_of(ratio):
+  return round((ratio - BIN_LO) / BIN_STEP)
+
+
+def hist_median(hist):
+  """Median ratio of a sparse {bin: count} histogram, 0.0 when empty."""
+  half, acc = sum(hist.values()) / 2.0, 0.0
+  for i in sorted(hist):
+    acc += hist[i]
+    if acc >= half > 0:
+      return BIN_LO + i * BIN_STEP
+  return 0.0
 
 
 def camera_target_kph(target_kph, k, v_clu_ratio):
@@ -61,33 +73,50 @@ def camera_target_kph(target_kph, k, v_clu_ratio):
 class GpsSpeedCalib:
   def __init__(self, params):
     self.params = params
-    self.hist = [0] * N_BINS
-    self.n = 0
+    self.hist = {}  # bin -> count, all drives (loaded at drive start)
+    self.n = self.n_saved = 0  # samples added this drive / at the last save
     self.cs_buf = deque(maxlen=32)  # (logMonoTime, ok, vEgo); 32 x 50 ms covers the 0.35 s lag
     self.started = False
     self.last_gps_ns = 0
+    self.last_save_ns = 0
+
+  def load(self):
+    """Drive start: stored histogram, or a seed from the old single value (migration)."""
+    raw = self.params.get("GpsSpeedHist")
+    try:
+      hist = {int(i): float(c) for i, c in (raw or {}).items()}
+      hist = {i: c for i, c in hist.items() if 0 <= i < N_BINS and c > 0}
+    except (AttributeError, TypeError, ValueError):
+      cloudlog.warning(f"GpsSpeedCalib: bad GpsSpeedHist {raw!r:.80}, starting empty")
+      hist = {}
+    if not hist:
+      k, w = self.params.get_float("GpsSpeedRatio"), self.params.get_float("GpsSpeedRatioWeight")
+      if k > 0 and w > 0 and 0 <= bin_of(k) < N_BINS:
+        hist = {bin_of(k): min(w, W_CAP)}
+    self.hist, self.n, self.n_saved = hist, 0, 0
 
   def add_ratio(self, ratio):
-    i = round((ratio - BIN_LO) / BIN_STEP)
+    i = bin_of(ratio)
     if 0 <= i < N_BINS:
-      self.hist[i] += 1
+      self.hist[i] = self.hist.get(i, 0.0) + 1
       self.n += 1
 
   def median(self):
-    half, acc = self.n / 2.0, 0
-    for i, c in enumerate(self.hist):
-      acc += c
-      if acc >= half:
-        return BIN_LO + i * BIN_STEP
-    return 0.0
+    return hist_median(self.hist)
 
   def update(self, sm, gps_service):
     started = sm.alive['deviceState'] and sm['deviceState'].started
     if self.started and not started:
       self.finish()
+    if started and not self.started:
+      self.load()
+      self.last_save_ns = sm.logMonoTime['deviceState']
     self.started = started
     if not started:
       return
+    now_ns = sm.logMonoTime['deviceState']
+    if now_ns - self.last_save_ns > SAVE_PERIOD_S * 1e9 and self.save() is not None:
+      self.last_save_ns = now_ns
 
     if sm.updated['carState']:
       cs = sm['carState']
@@ -109,15 +138,26 @@ class GpsSpeedCalib:
       return
     self.add_ratio(gps.speed / best[2])
 
-  def finish(self):
-    """End of drive: save if enough samples, always reset. Returns the stored (k, w) or None."""
-    n, k_drive = self.n, self.median()
-    self.hist, self.n = [0] * N_BINS, 0
-    self.cs_buf.clear()
-    if n < MIN_SAMPLES:
+  def save(self):
+    """Write the cumulative state. Returns the stored (k, total), or None when no new sample since the last save."""
+    if self.n <= self.n_saved:
       return None
-    k, w = combine(self.params.get_float("GpsSpeedRatio"), self.params.get_float("GpsSpeedRatioWeight"), k_drive, n)
+    total = sum(self.hist.values())
+    if total > W_CAP:  # fade old drives so new samples keep moving the median
+      self.hist = {i: c * W_CAP / total for i, c in self.hist.items()}
+    self.hist = {i: round(c, 2) for i, c in self.hist.items() if round(c, 2) > 0}  # 2 decimals: small JSON
+    total = sum(self.hist.values())
+    k = min(K_MAX, max(K_MIN, self.median())) if total >= MIN_SAMPLES else 0.0
+    self.params.put("GpsSpeedHist", self.hist)
     self.params.put_float("GpsSpeedRatio", k)
-    self.params.put_float("GpsSpeedRatioWeight", w)
-    cloudlog.info(f"GpsSpeedCalib: drive median {k_drive:.4f} n {n} -> k {k:.4f} w {w:.0f}")
-    return k, w
+    self.params.put_float("GpsSpeedRatioWeight", total)
+    self.n_saved = self.n
+    cloudlog.info(f"GpsSpeedCalib: +{self.n} this drive -> k {k:.4f} total {total:.0f}")
+    return k, total
+
+  def finish(self):
+    """End of drive (offroad transition or process exit): final save, then reset for the next drive."""
+    out = self.save()
+    self.n = self.n_saved = 0
+    self.cs_buf.clear()
+    return out
