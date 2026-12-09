@@ -1,5 +1,44 @@
 # Repository memory
 
+- 2026-12-09: Owner125c last five rlogs read from the verified comma (not yet
+  on NAS), SHA-matched. BT Kick taps stop ~1s after first send and typically
+  show two raw lamp pulses;11/12.49..18.14 lane change outlasts lamp13.58.
+  Count three complete raw blinkerLamp cycles; extend an accepted tap through
+  its own same-side starting/finishing state, never an already-running or late
+  maneuver. Keep original short admission unless that change starts; revoke
+  it at completion even if three-flash indication is still finishing. Healthy
+  lamp-only waits cap at4s, active change at15s; driver/input/disconnect/cancel
+  interruptions take priority. ACK recovery cannot restart deadlines. Two
+  baseline regressions;1024 checks pass/2 Linux-only skips. Recorded-input
+  lifecycle replay extends11/13.28 output to18.14, with historical lamp/model
+  inputs fixed and taps isolated; it cannot prove new physical flash count.
+  No vehicle writes or firmware changes. Private .analysis/scratch/2026-12-09-bt-hold.
+
+- 2026-12-08: Owner1259/5,6 lights four remote taps but native Kick masks every
+  lamp from lane admission (FSM stays off). Bind a short steering-input permission
+  only to an accepted explicit Bluetooth tap/device; require matching real lamp,
+  fresh valid neutral lever and ordinary speed/lane/BSD/torque/FSM gates. Retain
+  persistent lamp masks for autonomous indications, low-speed holds and tails;
+  end permission on disconnect, stale source, override, replacement or tap end.
+  Four baseline regressions reproduced;999 focused checks pass (2 Linux-only
+  cases skipped locally), plus25 Wiki checks. Same-input replay admits first
+  three, keeps last-left blocked by lane
+  conditions. Raw BT journal is absent: tap provenance uses owner report and
+  accepted-output diagnostics; replay is not closed-loop/physical validation.
+  KO/EN guides, catalog and settings Wiki clarify the behavior. No vehicle
+  writes or firmware change. Private scratch .analysis/scratch/2026-12-08-bt-lane.
+
+- 2026-12-08: CarrotAssist0.2.12/code19 connects JSON backup and QR PNG downloads
+  to Android document saving, and restore inputs to the system file picker.
+  Existing HTTP web QR camera buttons delegate to the phone camera; its returned
+  full-size photo uses the existing QR decoder/preview and explicit apply flow.
+  No vehicle update, JS bridge, camera permission or broad storage access needed.
+  Keep selected-origin/endpoint restrictions, bounded PNG/HTTP data, no redirects,
+  temporary capture grants, and cancellation on navigation. Emulator file/QR41,
+  recovery/UI115, desktop152 and server backup5 checks pass. Signed18->19 upgrade
+  preserves native settings and WebView storage. Physical camera focus/OEM apps
+  remain unverified. APK checks updates at launch with6h throttle; user installs.
+
 - 2026-12-05: Owner retires duplicate CanfdBlinkerControl and its parked trials.
   Remove catalog entries, card sender, source mode and legacy firmware TX lease;
   preserve Panda/Kick ACK and piggyback behavior. Reserve old flag4096 and reject

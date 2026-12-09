@@ -471,7 +471,8 @@ class Car:
         kick_now = time.monotonic()
         self.CI.CC.kick_output_ready = self.kick_output.update(kick_valid, kick_now)
         self.CI.CC.kick_direction = self.kick_output.request(
-          CS, kick_now, self.initialized_prev, self.CI.CC.kick_output_ready, clock=time.monotonic)
+          CS, kick_now, self.initialized_prev, self.CI.CC.kick_output_ready, clock=time.monotonic,
+          model=model_v2 if kick_valid else None, lateral_active=CC.latActive)
         self.CI.CC.kick_request_id = self.kick_output.request_id
       if self.remote_blinker is not None:
         self.remote_blinker_update(time.monotonic())
