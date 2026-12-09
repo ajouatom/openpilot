@@ -742,6 +742,7 @@ class SelfdriveD:
     elif self.sm.updated['modelV2']:
       meta = self.sm['modelV2'].meta
       if (meta.laneChangeState == LaneChangeState.laneChangeStarting and
+          meta.atcLaneChange and
           self.atc_lane_change_state_last in (LaneChangeState.off, LaneChangeState.preLaneChange) and
           self.sm.alive['carrotMan'] and self.sm.valid['carrotMan']):
         # Cereal enum readers compare equal to integer constants but hash by

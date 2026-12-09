@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-10: Restrict lane-change speech to the initiating ATC maneuver.
+  Matching navigation direction alone announced manual lever changes. Append
+  modelV2.meta.atcLaneChange@38 (default false), latch origin at actual start,
+  preserve it through finishing, and clear at wait/off/cancellation. Include
+  pre-lane ATC and authenticated native TBT lamp input; ordinary lamps, driver
+  levers and explicit remote requests are not proof of ATC origin. This metadata
+  only gates audio; steering, speed and lamp admission are unchanged. Twelve
+  baseline audio regressions fail; related 1424 local checks pass, 26 native
+  cases defer to CI. Serialized publisher/consumer and origin lifecycle tested.
+  KO/EN guides and manual ATC Wiki updated. No vehicle writes. Private evidence:
+  at/work/atc-audio-origin. Native CI follows publication.
+
 - 2026-12-09: Merge PR615/616 receive definitions; keep EV4 bus-specific RX DBCs
   observational, not active control DBCs. Generalize shared POSITION MAP_LANE_COUNT
   at legacy4B4 bit50/wrapped363 bit114 and SEGMENT_FOW/LANE_COUNT at4B9 bit32/36,

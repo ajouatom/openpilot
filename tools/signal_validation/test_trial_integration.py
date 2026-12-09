@@ -54,3 +54,17 @@ def test_model_publishes_both_indicators_without_losing_nav_initialization():
   assert str(msg.meta.autoTurnSignal) == 'left' and msg.meta.autoTurnSignalLaneChange
   assert str(msg.meta.autoTurnSignalDirection) == 'right' and msg.meta.autoTurnSignalRequestId == 71
   assert any(isinstance(n, ast.Assign) and ast.unparse(n) == 'nav_input = MapInput()' for n in ast.walk(tree))
+
+
+def test_model_publishes_atc_audio_origin_with_compatible_default():
+  tree = ast.parse((ROOT / 'openpilot/selfdrive/modeld/modeld.py').read_text(encoding='utf-8'))
+  assignment = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
+                    any(ast.unparse(t) == 'modelv2_send.modelV2.meta.atcLaneChange' for t in n.targets))
+  for origin in (False, True):
+    msg = log.ModelDataV2.new_message()
+    assert not msg.meta.atcLaneChange
+    assert msg.meta.schema.fields['atcLaneChange'].proto.ordinal.explicit == 38
+    exec(compile(ast.Module(body=[assignment], type_ignores=[]), '<model-origin>', 'exec'),
+         {'modelv2_send': NS(modelV2=msg), 'DH': NS(atc_lane_change=origin)})
+    with log.ModelDataV2.from_bytes(msg.to_bytes()) as decoded:
+      assert decoded.meta.atcLaneChange == origin
