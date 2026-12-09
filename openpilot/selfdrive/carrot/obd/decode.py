@@ -1,4 +1,5 @@
-"""Pure decoders: UDS 0x22 payloads (bytes after the 62 xx xx echo) -> obdData field values. Ioniq 5 PE (E-GMP, 192S).
+"""Pure decoders: UDS 0x22 payloads (bytes after the 62 xx xx echo) -> obdData field values. Ioniq 5 PE (E-GMP, 192S);
+every Hyundai/Kia EV uses this set as is (owner 12-09). Non-EV cars: Mode 01 PIDS below.
 
 Index 0 is the first byte after the echo, i.e. letter `a` of the public Torque Ioniq 5 PID map. Offsets come from the
 owner's own logger (project/obd ioniq5_logger.py decode(), README "MCU 22E001", docs/ioniq5_diag_map.md) and were
@@ -12,6 +13,10 @@ NAN = math.nan
 TIRES = 0x7A0, 0xC00B  # BDC/TPMS
 CELL_DIDS = 0x0102, 0x0103, 0x0104, 0x010A, 0x010B, 0x010C  # 32 cells each, cells 1..192 in this order
 DET_DIDS = 0x0135, 0x0136  # 16 modules each, modules 1..32 in this order (6 cells per module)
+# Non-EV Hyundai/Kia (ICE, HEV, PHEV): SAE J1979 Mode 01 from the engine ECU. A PID is stored as the pseudo-DID
+# 0xF400 | pid (the J1979-2 DID numbering for OBD PIDs) so latest/raw keep one (ecu, did) shape for both kinds of read.
+ENGINE_ECU = 0x7E0
+PID_BASE = 0xF400
 
 
 def _s8(x):
@@ -109,6 +114,18 @@ def cells(b):
   return [x / 50 for x in b[4:36]] if len(b) >= 36 else []
 
 
+# PID -> (obdData field, bytes needed, SAE J1979 formula). Same public formulas as diag.MODE01 (web display).
+PIDS = {
+  0x0C: ('engineRpm', 2, lambda b: _u16(b, 0) / 4),
+  0x05: ('coolantTemp', 1, lambda b: b[0] - 40),
+  0x04: ('engineLoad', 1, lambda b: b[0] * 100 / 255),
+  0x0F: ('intakeAirTemp', 1, lambda b: b[0] - 40),
+  0x2F: ('fuelLevel', 1, lambda b: b[0] * 100 / 255),
+  0x42: ('controlModuleVoltage', 2, lambda b: _u16(b, 0) / 1000),
+  0x46: ('ambientAirTemp', 1, lambda b: b[0] - 40),
+}
+
+
 DECODERS = {(0x7E4, 0x0101): bms_0101, (0x7E4, 0x0105): bms_0105, (0x7E3, 0xE001): mcu_e001, (0x7B3, 0x0100): hvac_0100}
 
 
@@ -131,4 +148,8 @@ def decode_all(latest):
     out['deteriorationMin'], out['deteriorationMax'] = min(known), max(known)
   if TIRES in latest:
     out['tires'] = tires(latest[TIRES])
+  for pid, (name, need, fn) in PIDS.items():
+    data = latest.get((ENGINE_ECU, PID_BASE | pid), b'')
+    if len(data) >= need:
+      out[name] = fn(data)
   return out

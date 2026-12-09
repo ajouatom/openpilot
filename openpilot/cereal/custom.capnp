@@ -288,13 +288,13 @@ struct ObdTire {
 # One ELM327 response payload after the 62 xx xx echo, so old logs can be re-decoded when an offset is corrected.
 struct ObdRaw {
   ecu @0 :UInt16;       # request header, e.g. 0x7A0
-  did @1 :UInt16;       # UDS 0x22 data identifier, e.g. 0xC00B
+  did @1 :UInt16;       # UDS 0x22 data identifier, e.g. 0xC00B; 0xF400 | pid = OBD Mode 01 PID from 0x7E0 (non-EV cars)
   data @2 :Data;
   monoTime @3 :UInt64;  # monotonic ns when the response arrived
 }
 
 struct ObdData @0xa4f1eb3323f5f582 {
-  state @0 :Text;            # off | radio | searching | connecting | polling | error:<why>
+  state @0 :Text;            # off | waiting (car not identified yet) | radio | searching | connecting | polling | error:<why>
   connected @1 :Bool;
   tires @2 :List(ObdTire);   # FL, FR, RL, RR; empty until the first read
   tiresMonoTime @3 :UInt64;  # monotonic ns of the last good 7A0 22C00B
@@ -340,4 +340,14 @@ struct ObdData @0xa4f1eb3323f5f582 {
   deteriorationMaxCellNo @41 :UInt8;       # 220105 byte 30 (Torque "Minimum Deterioration Cell No"); 0 unknown
   deteriorationMin @42 :Float32;           # lowest module % (most worn)
   deteriorationMinCellNo @43 :UInt8;       # 220105 byte 27 (Torque "Maximum Deterioration Cell No"); 0 unknown
+  # Read set by car (obdd profile_of, from CarParams): "ev" = Hyundai/Kia EV (fields above), "ice" = every other car
+  # (SAE J1979 Mode 01 from 0x7E0 below, plus tires/indoor/outdoor); "" before the first connect.
+  profile @44 :Text;
+  engineRpm @45 :Float32;             # rpm
+  coolantTemp @46 :Float32;           # degC
+  engineLoad @47 :Float32;            # % (calculated load)
+  intakeAirTemp @48 :Float32;         # degC
+  fuelLevel @49 :Float32;             # %
+  controlModuleVoltage @50 :Float32;  # V
+  ambientAirTemp @51 :Float32;        # degC
 }

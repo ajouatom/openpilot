@@ -13,6 +13,7 @@ DIAG_DIR = '/dev/shm/obd_diag'  # obdd <-> Carrot Web file queue (obdd.py docstr
 
 # Request address -> (name, description); replies come from address + 8. Owner's diag.py ECUS (measured).
 ECUS = {
+  0x7E0: ('ECM', '엔진 제어 (내연기관·하이브리드)'),  # Mode 01 responder on non-EV Hyundai/Kia (obdd profile ICE)
   0x7E2: ('VCU', '차량 제어'), 0x7E3: ('MCU', '구동 모터 · 인버터'), 0x7E4: ('BMS', '고전압 배터리'),
   0x7E5: ('ICCU', '충전기 · 저전압 변환'), 0x7E6: ('SCU', '전자식 변속'), 0x7A0: ('BDC', '바디 · 타이어 압력'),
   0x7B3: ('HVAC', '에어컨 · 히터'), 0x7C4: ('SVM', '카메라 · 서라운드 뷰'), 0x7C6: ('CLU', '계기반'),
@@ -152,7 +153,7 @@ def _pct(b):
 
 
 MODE01 = {  # PID: (name, unit, formula) — SAE J1979 public definitions, owner's diag.py MODE01
-  0x04: ('계산 부하', '%', _pct), 0x05: ('냉각수 온도', '°C', lambda b: b[0] - 40), 0x0D: ('차속', 'km/h', lambda b: b[0]),
+  0x0C: ('엔진 회전수', 'rpm', lambda b: _u16(b) / 4), 0x04: ('계산 부하', '%', _pct), 0x05: ('냉각수 온도', '°C', lambda b: b[0] - 40), 0x0D: ('차속', 'km/h', lambda b: b[0]),
   0x0F: ('흡기 온도', '°C', lambda b: b[0] - 40), 0x11: ('스로틀 위치', '%', _pct),
   0x1C: ('OBD 규격', '', lambda b: b[0]), 0x1F: ('시동 후 시간', 's', _u16),
   0x21: ('경고등 켜진 뒤 주행거리', 'km', _u16), 0x2F: ('연료 잔량', '%', _pct),

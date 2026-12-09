@@ -17,13 +17,13 @@ import os
 import time
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.carrot.obd.decode import CELL_DIDS, DET_DIDS, NAN, TIRES, decode_all, tires
+from openpilot.selfdrive.carrot.obd.decode import CELL_DIDS, DET_DIDS, ENGINE_ECU, NAN, PID_BASE, TIRES, decode_all, tires
 from openpilot.selfdrive.carrot.obd.diag import CLEAR, DIAG_DIR, DIDS, is_parked, parse
 from openpilot.selfdrive.carrot.obd.elm327 import Elm
 
 # (period s, ecu, did); 0 = every cycle (~1 s). Order keeps same-ECU requests together (an ELM header switch costs two
 # commands) and puts TPMS first so the tire display fills within the first cycle.
-SCHEDULE = (
+SCHEDULE = (  # Hyundai/Kia EV: the owner's Ioniq 5 PE set, used as is for every EV (owner 12-09)
   (10, 0x7A0, 0xC00B),  # TPMS pressure/temperature
   (10, 0x7B3, 0x0100),  # FATC indoor/outdoor temperature
   (0, 0x7E3, 0xE001),   # MCU: DC link, torque, temperature
@@ -32,7 +32,23 @@ SCHEDULE = (
   *((60, 0x7E4, did) for did in CELL_DIDS),  # 192 cell voltages
   *((60, 0x7E4, did) for did in DET_DIDS),   # 32 module deterioration values (slow-changing)
 )
-PERIOD = {(ecu, did): period for period, ecu, did in SCHEDULE}
+# Every other Hyundai/Kia (ICE, HEV, PHEV): no BMS/MCU set, so SAE J1979 Mode 01 from the engine ECU (decode.PIDS,
+# pseudo-DID PID_BASE | pid) plus the same TPMS/FATC reads. About 2 PIDs per cycle at the dongle's ~1.9 queries/s.
+SCHEDULE_ICE = (
+  (10, 0x7A0, 0xC00B),
+  (10, 0x7B3, 0x0100),
+  (0, ENGINE_ECU, PID_BASE | 0x0C),   # rpm
+  (5, ENGINE_ECU, PID_BASE | 0x04),   # load
+  (5, ENGINE_ECU, PID_BASE | 0x05),   # coolant
+  (10, ENGINE_ECU, PID_BASE | 0x0F),  # intake air
+  (10, ENGINE_ECU, PID_BASE | 0x2F),  # fuel level
+  (10, ENGINE_ECU, PID_BASE | 0x42),  # control module voltage
+  (10, ENGINE_ECU, PID_BASE | 0x46),  # ambient air
+)
+EV, ICE = 'ev', 'ice'
+SCHEDULES = {EV: SCHEDULE, ICE: SCHEDULE_ICE}
+# Keys never collide across profiles (shared TPMS/FATC keys have the same period), so one staleness table serves both.
+PERIOD = {(ecu, did): period for schedule in SCHEDULES.values() for period, ecu, did in schedule}
 CYCLE_S = 1.0
 PUBLISH_S = 1.0
 NO_REPLY_S = 30.  # connected but nothing decodable for this long -> reconnect
@@ -56,8 +72,11 @@ def stale_after(period):
 
 
 class Obdd:
-  def __init__(self, link, send, enabled=lambda: True, clock=time.monotonic, sleep=time.sleep, qdir=None, parked=lambda: False):
+  def __init__(self, link, send, enabled=lambda: True, clock=time.monotonic, sleep=time.sleep, qdir=None, parked=lambda: False,
+               profile=lambda: EV):
     self.link, self.send, self.enabled, self.clock, self.sleep = link, send, enabled, clock, sleep
+    self.profile = profile  # () -> EV | ICE | None (car not identified yet); read at every connect
+    self.kind, self.schedule = '', SCHEDULE
     self.qdir, self.parked = qdir, parked
     self.extra_t = {}  # (ecu, did) -> last request mono, watched-tab DIDs
     self.nq, self.q_mark, self.qps, self.last_error = 0, (0, clock()), 0., ''
@@ -77,7 +96,7 @@ class Obdd:
 
   def snapshot(self, now):
     fresh = {k: p for k, (p, t) in self.latest.items() if now - t <= stale_after(PERIOD.get(k, 0))}
-    return {**decode_all(fresh), 'state': self.state, 'connected': self.elm is not None,
+    return {**decode_all(fresh), 'state': self.state, 'connected': self.elm is not None, 'profile': self.kind,
             'tiresMonoTime': self.tires_mono, 'raw': self.raw}
 
   def publish(self, force=False):
@@ -194,6 +213,12 @@ class Obdd:
         self.publish()
         self.sleep(min(1., self.next_try - now))
         return
+      kind = self.profile()
+      if kind not in SCHEDULES:  # CarParams not written yet (card writes it as the drive starts): re-check in 1 s,
+        self.next_try = now + 1.  # radio untouched and the BLE backoff not spent (failures counts link errors only)
+        if self.state != 'waiting':
+          self.set_state('waiting')
+        return
       try:
         self.link.open(self.set_state)
         elm = Elm(self.link)
@@ -201,6 +226,7 @@ class Obdd:
       except Exception as e:
         self.fail(e)
         return
+      self.kind, self.schedule = kind, SCHEDULES[kind]
       self.elm, self.last_ok, self.due = elm, self.clock(), {}  # failures reset on the first reply, not on connect
       self.set_state('polling')
       return
@@ -211,7 +237,7 @@ class Obdd:
 
   def poll(self):
     start = self.clock()
-    for period, ecu, did in SCHEDULE:
+    for period, ecu, did in self.schedule:
       if self.clock() < self.due.get((ecu, did), 0.):
         continue
       self.due[ecu, did] = self.clock() + period
@@ -227,7 +253,8 @@ class Obdd:
       self.sleep(rest)
 
   def read(self, ecu, did):
-    data = self.elm.read(ecu, '22%04X' % did)
+    pid = did - PID_BASE
+    data = self.elm.read_pid(ecu, pid) if ecu == ENGINE_ECU and 0 <= pid <= 0xFF else self.elm.read(ecu, '22%04X' % did)
     self.nq += 1
     now = self.clock()
     if data:
@@ -246,6 +273,13 @@ class Obdd:
       cloudlog.exception('obdd: restore failed')
 
 
+def profile_of(cp):
+  """CarParams -> EV (the Ioniq 5 PE set) when the Hyundai EV flag is set (also HYUNDAI_NEXO, which carries it), else ICE
+  (Mode 01): HEV, PHEV, NEXO_1ST_GEN (FCEV flag only) and other brands."""
+  from opendbc.car.hyundai.values import HyundaiFlags
+  return EV if cp.brand == 'hyundai' and cp.flags & HyundaiFlags.EV else ICE
+
+
 def fill(o, snap):
   """Snapshot -> ObdData builder. Every Float32 field missing from the snapshot is NaN (unknown), never 0."""
   t = snap.get('tires', [])
@@ -255,6 +289,7 @@ def fill(o, snap):
     if field.proto.slot.type.which() == 'float32':
       setattr(o, name, float(snap.get(name, NAN)))
   o.state, o.connected, o.tiresMonoTime = snap['state'], snap['connected'], snap['tiresMonoTime']
+  o.profile = snap.get('profile', '')
   o.cellVoltageMaxNo, o.cellVoltageMinNo = snap.get('cellVoltageMaxNo', 0), snap.get('cellVoltageMinNo', 0)
   o.moduleTemps, o.cellVoltages = snap.get('moduleTemps', []), snap.get('cellVoltages', [])
   o.moduleDeterioration = snap.get('moduleDeterioration', [])
@@ -264,7 +299,7 @@ def fill(o, snap):
 
 
 def main():
-  from openpilot.cereal import messaging
+  from openpilot.cereal import car, messaging
   from openpilot.common.params import Params
   from openpilot.selfdrive.carrot.obd.elm327 import BleLink
 
@@ -284,7 +319,12 @@ def main():
     v = params.get('ObdBleAddress')  # picked on the Carrot Web Bluetooth page
     return v.decode() if isinstance(v, bytes) else (v or '')
 
-  d = Obdd(BleLink(target=dongle), send, enabled=lambda: params.get_bool('ObdBleDongle'), qdir=DIAG_DIR, parked=parked)
+  def profile():
+    raw = params.get('CarParams')  # written by card at the start of the drive
+    return profile_of(messaging.log_from_bytes(raw, car.CarParams)) if raw else None
+
+  d = Obdd(BleLink(target=dongle), send, enabled=lambda: params.get_bool('ObdBleDongle'), qdir=DIAG_DIR, parked=parked,
+           profile=profile)
   try:
     while True:
       try:

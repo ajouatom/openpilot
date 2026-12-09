@@ -18,6 +18,13 @@
     ["dcLinkVoltage", "DC 링크 전압", "V", 1], ["inverterCapVoltage", "인버터 캡 전압", "V", 0], ["mcuTemp", "MCU 온도", "°C", 1],
     ["indoorTemp", "실내 온도", "°C", 1], ["outdoorTemp", "외기 온도", "°C", 1],
   ];
+  // Non-EV Hyundai/Kia (obdd profile "ice"): SAE J1979 Mode 01 from the engine ECU 7E0, plus FATC temps.
+  const LIVE_ICE = [
+    ["engineRpm", "엔진 회전수", "rpm", 0], ["engineLoad", "엔진 부하", "%", 1], ["coolantTemp", "냉각수 온도", "°C", 0],
+    ["intakeAirTemp", "흡기 온도", "°C", 0], ["fuelLevel", "연료 잔량", "%", 1], ["controlModuleVoltage", "제어 모듈 전압", "V", 2],
+    ["ambientAirTemp", "외기 온도 (엔진)", "°C", 0], ["indoorTemp", "실내 온도", "°C", 1], ["outdoorTemp", "외기 온도", "°C", 1],
+  ];
+  const ENGINE_ECU = "7E0";
   const WHEELS = ["FL", "FR", "RL", "RR"];
   const MODULES = 32, PER_MODULE = 6;  // E-GMP 192S = 32 modules x 6 cells (owner's project); 220135/36 give one % per module
   const fin = (x) => typeof x === "number" && Number.isFinite(x);
@@ -70,7 +77,7 @@
   }
 
   function renderLive(live) {
-    const rows = LIVE.map(([k, label, unit, d, noKey]) => [t(k, label), `${num(live[k], d)} ${unit}${noKey && live[noKey] ? ` (#${live[noKey]})` : ""}`]);
+    const rows = (live.profile === "ice" ? LIVE_ICE : LIVE).map(([k, label, unit, d, noKey]) => [t(k, label), `${num(live[k], d)} ${unit}${noKey && live[noKey] ? ` (#${live[noKey]})` : ""}`]);
     (live.tires || []).forEach((tire, i) => rows.push([`${t("tire", "타이어")} ${WHEELS[i]}`, `${num(tire[0], 1)} psi · ${num(tire[1], 0)} °C`]));
     body().replaceChildren(table(rows));
   }
@@ -121,7 +128,8 @@
         grid.append(c);
       });
       out.push(el("h3", t("cells", "셀 192")), grid);
-    } else out.push(el("p", t("noCells", "셀 전압 대기 중 (60초마다 읽음)")));
+    } else out.push(el("p", live.profile === "ice" ? t("noCellsIce", "전기차가 아니라 셀 데이터가 없습니다 (엔진 값은 실시간 탭)")
+      : t("noCells", "셀 전압 대기 중 (60초마다 읽음)")));
     body().replaceChildren(...out);
   }
 
@@ -172,7 +180,7 @@
   function renderObd() {
     const start = btn(t("readPids", "지원 PID 읽고 값 읽기"), () => {
       results.obd = [];
-      const ecu = data.meta.mode01Ecu;
+      const ecu = data.live?.profile === "ice" ? ENGINE_ECU : data.meta.mode01Ecu;
       runSeq([async () => {
         const supported = new Set();
         for (let base = 0; base < 0x100; base += 0x20) {
@@ -191,7 +199,8 @@
       }]);
     });
     start.disabled = busy;
-    body().replaceChildren(start, el("p", `${t("obdNote", "SAE J1979 Mode 01, 물리 주소")} ${data.meta.mode01Ecu}`, "obd-note"), table(results.obd));
+    const ecuShown = data.live?.profile === "ice" ? ENGINE_ECU : data.meta.mode01Ecu;
+    body().replaceChildren(start, el("p", `${t("obdNote", "SAE J1979 Mode 01, 물리 주소")} ${ecuShown}`, "obd-note"), table(results.obd));
   }
 
   function dtcBlock(e) {

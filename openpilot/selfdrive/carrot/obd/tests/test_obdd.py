@@ -228,3 +228,77 @@ def test_ble_link_without_a_picked_dongle_leaves_the_radio_alone(monkeypatch):
   with pytest.raises(LookupError, match='no dongle selected'):
     elm327.BleLink(target=lambda: '').open(states.append)
   assert calls == [] and states == []
+
+
+# --- non-EV Hyundai/Kia (owner 12-09: EVs keep the Ioniq 5 PE set; every other car reads Mode 01 from the engine) ---
+ICE_REPLIES = {(0x7E0, '010C'): '410C0C80', (0x7E0, '0104'): '410480', (0x7E0, '0105'): '41057B',
+               (0x7E0, '010F'): '410F46', (0x7E0, '012F'): '412FFF', (0x7E0, '0142'): '41423A98', (0x7E0, '0146'): '414632'}
+
+
+def make_ice(profile='ice', **kw):
+  clock, out = Clock(), []
+  link = FakeLink(clock, replies={**R0924, **ICE_REPLIES}, **kw)
+  kind = [profile]
+  d = Obdd(link, out.append, clock=clock, sleep=clock.sleep, profile=lambda: kind[0])
+  return d, link, clock, out, kind
+
+
+def test_ice_profile_reads_only_mode01_from_the_engine_plus_tpms_and_fatc():
+  d, link, clock, out, _ = make_ice()
+  run_until(d, clock, 1000 + 40)
+  reqs = {(c) for c in link.sent if not c.startswith('AT')}
+  assert reqs == {'22C00B', '220100', '010C', '0104', '0105', '010F', '012F', '0142', '0146'}  # no BMS/MCU reads
+  snap = out[-1]
+  assert snap['profile'] == 'ice' and snap['state'] == 'polling'
+  assert snap['engineRpm'] == 0x0C80 / 4 and snap['coolantTemp'] == 0x7B - 40 and snap['fuelLevel'] == 100
+  assert snap['controlModuleVoltage'] == pytest.approx(15.0) and snap['ambientAirTemp'] == 10
+  assert snap['tires'] and 'socBms' not in snap
+  assert any(r[1] == 0xF40C for o in out for r in o['raw'])  # Mode 01 replies are logged raw as pseudo-DID F4xx
+  ev = log.Event.new_message()
+  fill(ev.init('obdData'), snap | {'raw': [(0x7E0, 0xF40C, b'\x0c\x80', 5)]})
+  o = ev.obdData
+  assert o.profile == 'ice' and o.engineRpm == 800 and math.isnan(o.socBms) and o.raw[0].did == 0xF40C
+
+
+def test_ev_profile_is_unchanged_and_never_sends_mode01():
+  d, link, clock, out, _ = make_ice(profile='ev')
+  run_until(d, clock, 1000 + 40)
+  reqs = [c for c in link.sent if not c.startswith('AT')]
+  assert reqs and all(re.fullmatch(r'22[0-9A-F]{4}', c) for c in reqs)
+  assert out[-1]['profile'] == 'ev' and 'engineRpm' not in out[-1]
+
+
+def test_unknown_car_waits_without_touching_the_radio_or_the_backoff():
+  d, link, clock, out, kind = make_ice(profile=None)
+  run_until(d, clock, 1000 + 8)  # card writes CarParams a few seconds into the drive
+  assert d.state == 'waiting' and link.opened == 0 and d.elm is None and d.failures == 0
+  assert d.next_try - clock.t <= 1.  # re-checked every second
+  kind[0] = 'ice'
+  run_until(d, clock, d.next_try)
+  d.step()
+  assert link.opened == 1 and d.state == 'polling' and d.kind == 'ice'
+
+
+def test_profile_of_hyundai_ev_only():
+  from types import SimpleNamespace as NS
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from openpilot.selfdrive.carrot.obd.obdd import profile_of
+  assert profile_of(NS(brand='hyundai', flags=HyundaiFlags.EV | HyundaiFlags.CANFD_HDA2)) == 'ev'
+  assert profile_of(NS(brand='hyundai', flags=HyundaiFlags.HYBRID)) == 'ice'
+  assert profile_of(NS(brand='hyundai', flags=0)) == 'ice'
+  assert profile_of(NS(brand='toyota', flags=HyundaiFlags.EV)) == 'ice'  # flag bits mean nothing for another brand
+
+
+@pytest.mark.parametrize('ecu,pid', [(0x7A0, 0x0C), (0x7E4 + 8, 0x0C), (0x7E0, 0x100), (0x7E0, -1)])
+def test_elm_mode01_only_to_engine_side_ecus(ecu, pid):
+  link = FakeLink(Clock())
+  with pytest.raises(ValueError):
+    Elm(link).read_pid(ecu, pid)
+  assert link.sent == []
+
+
+def test_elm_mode01_payload_and_no_data():
+  link = FakeLink(Clock(), replies=ICE_REPLIES)
+  elm = Elm(link)
+  assert elm.read_pid(0x7E0, 0x0C) == bytes.fromhex('0C80')
+  assert elm.read_pid(0x7E0, 0x11) == b''  # NO DATA

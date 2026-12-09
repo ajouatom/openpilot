@@ -2,7 +2,8 @@
 
 Proven on the car 12-08 with an infocar180 (scratch ble_tpms.py / ble_cpu.py): LE GATT service FFF0, write FFF2 as
 write-without-response ('command'), replies on notify FFF1 through an AcquireNotify socket (MTU 23).
-Request invariant: Elm sends AT commands (to the dongle itself), UDS 0x22 ReadDataByIdentifier from read(), and from
+Request invariant: Elm sends AT commands (to the dongle itself), UDS 0x22 ReadDataByIdentifier from read(), OBD Mode 01
+reads from read_pid() (engine ECU, non-EV Hyundai/Kia), and from
 request() only what diag.check() allows (0x22/0x19/Mode 01 reads, 0x14 FF FF FF while parked); anything else raises
 before it reaches the car.
 """
@@ -17,7 +18,7 @@ from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
-from openpilot.selfdrive.carrot.obd.diag import CLEAR, check
+from openpilot.selfdrive.carrot.obd.diag import CLEAR, check, parse
 
 WRITE_UUID = '0000fff2-0000-1000-8000-00805f9b34fb'
 NOTIFY_UUID = '0000fff1-0000-1000-8000-00805f9b34fb'
@@ -67,6 +68,14 @@ class Elm:
     if not READ_REQUEST.fullmatch(req) or not 0x700 <= ecu <= 0x7F7:
       raise ValueError(f'not a 0x22 read: {ecu:#x} {req!r}')
     return payload(self._send(ecu, req, wait, retry=True), req)
+
+  def read_pid(self, ecu, pid, wait=2.0):
+    """SAE J1979 Mode 01 (current data) from an engine-side ECU (7E0..7E7) -> bytes after '41 pid', b'' when absent."""
+    if not 0x7E0 <= ecu <= 0x7E7 or not 0 <= pid <= 0xFF:
+      raise ValueError(f'not a Mode 01 read: {ecu:#x} {pid!r}')
+    req = '01%02X' % pid
+    ok, data = parse(self._send(ecu, req, wait, retry=True), req)
+    return data if ok else b''
 
   def request(self, ecu, req, wait=2.5, parked=False):
     """Carrot Web diagnostic request -> raw reply text (diag.parse() reads it). A clear is never re-sent."""
