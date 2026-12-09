@@ -203,6 +203,7 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   assert h.lane_change_state == log.LaneChangeState.preLaneChange
   h.update(s['cs'], s['model'], True, .1, s['nav'], NS(), indicator_valid=True)
   assert h.desire == log.Desire.laneChangeRight
+  assert h.atc_lane_change == native  # Authenticated ATC lamp feedback, not an ordinary driver lamp.
   if native:
     assert h.boundary_indicator.blocked == 2  # permission never deletes tail isolation
     # Revocation removes only automatic lamp intent, even while the lamp remains lit.

@@ -144,6 +144,7 @@ def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed, next
 def test_three_atc_lanes_each_require_crossing_finish_and_new_admission(drive):
   drive.cs.rightLaneLine = 15
   assert drive.step(25) == LCS.laneChangeStarting
+  assert drive.h.atc_lane_change
   for _ in range(2):
     drive.md.laneLines[2].y[0] = 0.3
     drive.step()
@@ -156,12 +157,14 @@ def test_three_atc_lanes_each_require_crossing_finish_and_new_admission(drive):
         break
     assert drive.h.lane_change_state == LCS.preLaneChange
     assert drive.h.next_lane_change and drive.h.atc_repeat_crossed
+    assert not drive.h.atc_lane_change
     drive.cs.tbtRightRearBlocked = True
     assert drive.step(10) == LCS.preLaneChange
     drive.cs.tbtRightRearBlocked = False
     assert drive.step(2) == LCS.preLaneChange
     assert drive.step(8) == LCS.laneChangeStarting
     assert not drive.cs.steeringPressed
+    assert drive.h.atc_lane_change
 
 
 @pytest.mark.parametrize(
@@ -330,6 +333,7 @@ def test_city_turn_prepare_uses_current_lane_once(drive, side, direction):
   setattr(drive.cs, side + 'LaneLine', 15)
   assert drive.step(40) == LCS.laneChangeStarting
   assert drive.h.auto_turn_signal == direction
+  assert drive.h.atc_lane_change
   drive.step(100, probability=0.0)
   assert drive.h.lane_change_state == LCS.off
   drive.cs.vehicleNaviCurrentLane = 2 if direction == 1 else 4
@@ -423,3 +427,28 @@ def test_pre_lane_both_sides_start_after_confirmation(drive, side):
   drive.nav.atcType, drive.nav.xDistToTurn = f'fork {side} prepare', 1500
   setattr(drive.cs, side + 'LaneLine', 15)
   assert drive.step(50) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('cancel_first', [False, True])
+def test_driver_blinker_with_same_atc_route_keeps_manual_origin(drive, cancel_first):
+  drive.cs.rightLaneLine = 10
+  if cancel_first:
+    assert drive.step(25) == LCS.laneChangeStarting
+    assert drive.h.atc_lane_change
+    drive.lateral = False
+    drive.step()
+    assert drive.h.lane_change_state == LCS.off
+    assert not drive.h.atc_lane_change
+    drive.lateral = True
+  drive.cs.rightBlinker = True
+  drive.cs.turnSignalDriverValid = True
+  drive.cs.turnSignalDriverDirection = 2
+  drive.cs.steeringPressed, drive.cs.steeringTorque = True, -500.0
+  assert drive.step(10) == LCS.laneChangeStarting
+  assert not drive.h.atc_lane_change
+  drive.cs.rightBlinker = False
+  drive.cs.turnSignalDriverDirection = 0
+  drive.cs.steeringPressed, drive.cs.steeringTorque = False, 0.0
+  drive.step(10)
+  assert drive.h.lane_change_state == LCS.laneChangeStarting
+  assert not drive.h.atc_lane_change

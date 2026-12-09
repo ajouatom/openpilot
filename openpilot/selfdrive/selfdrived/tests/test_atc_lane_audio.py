@@ -32,6 +32,7 @@ def audio():
   model = log.ModelDataV2.new_message()
   model.meta.laneChangeState = 'off'
   model.meta.laneChangeDirection = 'right'
+  model.meta.atcLaneChange = True
   sm = SM(carrotMan=NS(atcType='fork right prepare'), modelV2=model)
   sm.alive, sm.valid, sm.updated = (dict.fromkeys(sm, True) for _ in range(3))
   cues = []
@@ -110,3 +111,32 @@ def test_left_atc_driver_confirmed_change_also_announces_at_start(audio):
   audio.step(LCS.preLaneChange, 'fork left')
   audio.step(LCS.laneChangeStarting)
   assert audio.cues == ['lane']
+
+
+@pytest.mark.parametrize('direction', ['left', 'right'])
+@pytest.mark.parametrize('phase', ['fork', 'atc', 'turn', 'fork prepare', 'turn prepare'])
+def test_matching_navigation_does_not_announce_manual_change(audio, direction, phase):
+  nav = phase.replace(' prepare', '') + ' ' + direction + (' prepare' if 'prepare' in phase else '')
+  audio.sm['modelV2'].meta.laneChangeDirection = direction
+  audio.sm['modelV2'].meta.atcLaneChange = False
+  audio.step(LCS.preLaneChange, nav)
+  audio.cues.clear()  # A separate turn-navigation cue is outside this test.
+  audio.step(LCS.laneChangeStarting)
+  assert audio.cues == []
+
+
+def test_missing_origin_in_old_message_is_silent(audio):
+  audio.sm['modelV2'] = log.ModelDataV2.new_message()
+  audio.sm['modelV2'].meta.laneChangeDirection = 'right'
+  audio.step(LCS.preLaneChange, 'fork right')
+  audio.step(LCS.laneChangeStarting)
+  assert audio.cues == []
+
+
+def test_late_origin_during_existing_change_does_not_announce(audio):
+  audio.sm['modelV2'].meta.atcLaneChange = False
+  audio.step(LCS.preLaneChange, 'atc right')
+  audio.step(LCS.laneChangeStarting)
+  audio.sm['modelV2'].meta.atcLaneChange = True
+  audio.step()
+  assert audio.cues == []
