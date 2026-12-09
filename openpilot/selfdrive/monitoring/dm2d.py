@@ -31,7 +31,7 @@ def side_coverage(params, cp):
   # RadarInterface includes corner parser health in radarErrors on these platforms.
   from opendbc.car.hyundai.values import HyundaiExtFlags
   flags = int(HyundaiExtFlags.CORNER_RADAR_OBJECTS_235 | HyundaiExtFlags.CORNER_RADAR_OBJECTS_180 |
-              HyundaiExtFlags.CORNER_RADAR_OBJECTS_430)
+              HyundaiExtFlags.CORNER_RADAR_OBJECTS_430 | HyundaiExtFlags.CORNER_RADAR_OBJECTS_241)
   return cp.brand == "hyundai" and params.get_int("EnableCornerRadar") > 0 and bool(int(cp.extFlags) & flags)
 
 

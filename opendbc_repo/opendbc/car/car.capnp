@@ -492,6 +492,7 @@ struct RadarData @0x888ad6581cf0aacb {
       corner235 @2;
       corner180 @3;
       corner430 @4;
+      corner241 @5;
     }
   }
 

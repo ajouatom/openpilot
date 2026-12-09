@@ -3637,7 +3637,8 @@ class CarState(CarStateBase):
       raw_corner_radar_enabled = (
         self.op_params.get_int("EnableCornerRadar") > 0 and
         bool(self.CP.extFlags & (HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value |
-                                 HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value))
+                                 HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value |
+                                 HyundaiExtFlags.CORNER_RADAR_OBJECTS_241.value))
       )
       left_front_block = (not raw_corner_radar_enabled) and 0 < ret.leftLongDist < 7.0
       right_front_block = (not raw_corner_radar_enabled) and 0 < ret.rightLongDist < 7.0

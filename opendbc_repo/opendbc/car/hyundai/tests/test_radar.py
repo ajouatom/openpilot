@@ -3636,3 +3636,88 @@ class TestBoschMrrevo14fDetection:
 
   def test_candidates_are_not_canfd_platforms(self):
     assert all(not car.config.flags & HyundaiFlags.CANFD for car in BOSCH_MRREVO14F_CAR)
+
+
+class TestCornerRadar241:
+  @staticmethod
+  def encode_slot(object_id: int, long_dist_m: float, lat_dist_m: float, rel_speed_mps: float, obj_len_m: float = 4.4) -> bytes:
+    # 24바이트 코너레이더 슬롯 인코딩 (Group3 레이아웃 + 부호 있는 LONG_DIST)
+    word = 0
+    word |= (object_id & 0x7f) << 24
+    word |= (int(round(obj_len_m / 0.1)) & 0x7f) << 41
+    long_raw = int(round(long_dist_m / 0.1)) & 0x7ff
+    lat_raw = int(round(lat_dist_m / 0.05)) & 0xfff
+    vrel_raw = int(round(rel_speed_mps / 0.1)) & 0x7ff
+    word |= long_raw << 64
+    word |= lat_raw << 75
+    word |= vrel_raw << 87
+    return word.to_bytes(24, "little")
+
+  def test_dbc_decode_positive_and_negative_long_dist(self):
+    parser = CANParser(
+      "hyundai_canfd_corner_radar_241_generated",
+      [("CORNER_RADAR_241_OBJECTS_241", 20), ("CORNER_RADAR_241_OBJECTS_279", 20)],
+      1,
+    )
+    left_front = self.encode_slot(12, 22.3, 3.25, -4.5, 4.4)
+    right_rear = self.encode_slot(25, -17.8, -4.15, -7.0, 4.4)
+    parser.update([0, [(0x241, left_front, 1), (0x279, right_rear, 1)]])
+
+    vl_l = parser.vl["CORNER_RADAR_241_OBJECTS_241"]
+    assert vl_l["OBJECT_ID"] == 12
+    assert vl_l["OBJECT_LENGTH"] == pytest.approx(4.4)
+    assert vl_l["LONG_DIST"] == pytest.approx(22.3)
+    assert vl_l["LAT_DIST"] == pytest.approx(3.25)
+    assert vl_l["REL_SPEED"] == pytest.approx(-4.5)
+
+    vl_r = parser.vl["CORNER_RADAR_241_OBJECTS_279"]
+    assert vl_r["OBJECT_ID"] == 25
+    assert vl_r["LONG_DIST"] == pytest.approx(-17.8)
+    assert vl_r["LAT_DIST"] == pytest.approx(-4.15)
+    assert vl_r["REL_SPEED"] == pytest.approx(-7.0)
+
+  def test_update_filters_rear_and_deduplicates_cross_bank(self, monkeypatch):
+    class FakeParams:
+      def get_int(self, key):
+        return 1 if key == "EnableCornerRadar" else 0
+
+    monkeypatch.setattr(radar_interface_module, "Params", FakeParams)
+    monkeypatch.setattr(hyundaicanfd, "Params", FakeParams)
+    cp = structs.CarParams()
+    cp.carFingerprint = next(car for car, dbc in radar_interface_module.DBC.items() if "hyundai_canfd" in dbc[Bus.pt])
+    cp.flags = HyundaiFlags.CANFD.value
+    cp.extFlags = HyundaiExtFlags.CORNER_RADAR_OBJECTS_241.value
+    cp.radarUnavailable = True
+    cp.safetyConfigs = [structs.CarParams.SafetyConfig()]
+    ri = RadarInterface(cp)
+    assert ri.rcp_corner_objects_241 is not None
+    assert not ri.radar_off_can
+
+    # 좌측 0x241: 우측 차선 차량을 중복 관측, 우측 0x279: 동일 차량 관측(우측 우선), 0x242: 후방 차량(제외), 0x243: 좌측 측면 차량(유지)
+    empty = self.encode_slot(0, -0.1, 0.0, 0.0, 0.0)
+    frames = []
+    for addr in (*range(0x241, 0x250), *range(0x279, 0x288)):
+      if addr == 0x241:
+        dat = self.encode_slot(4, 22.3, -3.0, -5.0, 4.4)
+      elif addr == 0x242:
+        dat = self.encode_slot(9, -17.8, -4.2, -7.0, 4.4)
+      elif addr == 0x243:
+        dat = self.encode_slot(15, 1.5, 2.8, 1.2, 4.4)
+      elif addr == 0x279:
+        dat = self.encode_slot(8, 22.0, -2.5, -5.0, 4.4)
+      else:
+        dat = empty
+      frames.append((addr, dat, 1))
+
+    ri.rcp_corner_objects_241.update([0, frames])
+    ri._update_corner_objects_241({addr for addr, _, _ in frames})
+
+    measured = [p for p in ri.pts.values() if p.measured]
+    assert len(measured) == 2
+    assert all(str(p.radarSource) == "corner241" for p in measured)
+    # 0x279(우측 선호) + 0x243(측면 클램프 dRel=0.0) 확인
+    by_y = sorted(measured, key=lambda p: p.yRel)
+    assert by_y[0].yRel == pytest.approx(-2.5)
+    assert by_y[0].dRel == pytest.approx(22.0 - 2.2 - 0.1)
+    assert by_y[1].yRel == pytest.approx(2.8)
+    assert by_y[1].dRel == pytest.approx(0.0)
