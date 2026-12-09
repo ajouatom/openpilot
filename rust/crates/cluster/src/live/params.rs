@@ -4,7 +4,7 @@ use capnp::{message::ReaderOptions, serialize};
 use openpilot_cereal::{car_capnp::car_params, log_capnp::event};
 use openpilot_jetlink::status;
 use openpilot_params::Params;
-use openpilot_ui_application::params::numeric;
+use openpilot_ui_core::numeric;
 use std::path::Path;
 
 pub(super) struct Settings {

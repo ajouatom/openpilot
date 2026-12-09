@@ -4,7 +4,7 @@ use crate::{
     runtime_args::{Codec, H264Backend, RuntimeArgs},
 };
 use openpilot_params::Params;
-use openpilot_ui_application::params::{numeric, typed};
+use openpilot_ui_core::{numeric, typed_text as typed};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DisplayPreferences {

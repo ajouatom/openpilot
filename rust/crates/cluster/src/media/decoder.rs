@@ -64,7 +64,7 @@ fn hardware_config(width: i64, height: i64) -> Result<super::vidc::Config, Strin
 }
 #[cfg(feature = "native-media")]
 fn decode_timeout(text: &str) -> Result<std::time::Duration, String> {
-    let text = openpilot_ui_application::params::typed::integer_text(text)
+    let text = openpilot_ui_core::typed_text::integer_text(text)
         .ok_or_else(|| "invalid CLUSTER_H264_DECODE_TIMEOUT_MS integer".to_owned())?;
     let millis = if text.starts_with('-') || text == "0" {
         1

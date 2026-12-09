@@ -5,7 +5,7 @@ use super::{
     CLUSTER_SCREEN_MODE_DEFAULT, CLUSTER_SCREEN_MODE_FULLSCREEN_3D, CLUSTER_SCREEN_MODE_NAVI,
     CLUSTER_SCREEN_MODE_NAV_MODEL, CLUSTER_SCREEN_MODE_TRIP_REPORT,
 };
-use openpilot_ui_application::params::typed::integer_text;
+use openpilot_ui_core::typed_text::integer_text;
 
 #[must_use]
 pub fn normalize_cluster_panel_layout(value: &str) -> i64 {

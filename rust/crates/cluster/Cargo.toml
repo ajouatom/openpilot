@@ -9,14 +9,20 @@ publish = false
 [[bin]]
 name = "openpilot-cluster"
 path = "src/bin/openpilot-cluster.rs"
+required-features = ["device"]
 
 [[bin]]
 name = "openpilot-cluster-autorun"
 path = "src/bin/openpilot-cluster-autorun.rs"
+required-features = ["device"]
 
 [features]
-default = []
-native-media = ["dep:openpilot-encoderd"]
+default = ["device"]
+# The comma's HUD process: USB/H264 output, autorun and CPU scheduling. Without
+# it the crate is the renderer and live-state core the Jetlink app's phone HUD
+# builds for Android (no ui-application, whose Wi-Fi uses D-Bus).
+device = ["dep:openpilot-ui-application"]
+native-media = ["device", "dep:openpilot-encoderd"]
 
 [dependencies]
 openpilot-cluster-wifi = { path = "../cluster-wifi" }
@@ -38,7 +44,8 @@ openpilot-mapsd = { path = "../mapsd" }
 zlib-rs = "=0.6.8"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 openpilot-params = { path = "../params" }
-openpilot-ui-application = { path = "../ui-application" }
+openpilot-ui-application = { path = "../ui-application", optional = true }
+openpilot-ui-core = { path = "../ui-core" }
 openpilot-msgq = { path = "../msgq" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-cereal = { path = "../cereal" }

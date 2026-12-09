@@ -2588,6 +2588,7 @@ dependencies = [
  "openpilot-sdl2",
  "openpilot-startup-ui",
  "openpilot-ui-application",
+ "openpilot-ui-core",
  "openpilot-usbgpu",
  "rustix",
  "serde",
@@ -4013,6 +4014,7 @@ dependencies = [
  "openpilot-runtime-version",
  "openpilot-startup-ui",
  "openpilot-timed",
+ "openpilot-ui-core",
  "openpilot-ui-framework",
  "openpilot-uploader",
  "openpilot-usbgpu",
@@ -4029,6 +4031,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-ui-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "num-traits",
+ "openpilot-params",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "openpilot-ui-framework"
 version = "0.1.0"
 dependencies = [
@@ -4036,6 +4050,7 @@ dependencies = [
  "openpilot-params",
  "openpilot-runtime-core",
  "openpilot-startup-ui",
+ "openpilot-ui-core",
  "openpilot-wifi",
  "png",
  "regex",

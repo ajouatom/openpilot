@@ -422,7 +422,7 @@ pub fn display_requested() -> bool {
             enabled = openpilot_params::Params::for_runtime()
                 .ok()
                 .and_then(|params| params.get("SignalAssistMode").ok().flatten())
-                .and_then(|bytes| crate::params::numeric::integer(&bytes))
+                .and_then(|bytes| crate::numeric::integer(&bytes))
                 .is_some_and(|mode| matches!(mode, 1 | 2));
             cache.set((now + 0.5, enabled));
         }

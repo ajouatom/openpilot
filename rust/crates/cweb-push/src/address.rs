@@ -24,7 +24,8 @@ fn interface_address(name: &[u8]) -> std::io::Result<String> {
     let result = unsafe {
         libc::ioctl(
             std::os::fd::AsRawFd::as_raw_fd(&socket),
-            libc::SIOCGIFADDR,
+            // The request type is c_ulong on glibc and c_int on Android.
+            libc::SIOCGIFADDR as _,
             &mut request,
         )
     };

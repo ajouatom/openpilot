@@ -1,7 +1,7 @@
 use super::{projection::Data, Error, Input};
 use crate::models::{ClusterUiState, CruiseDisplayState, EnergyGaugeLabel, SteeringOutputKind};
 use num_traits::ToPrimitive;
-use openpilot_ui_application::onroad::hud::presentation;
+use openpilot_ui_core::presentation;
 
 #[derive(Default)]
 struct Steering {

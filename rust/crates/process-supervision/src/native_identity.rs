@@ -1,4 +1,5 @@
 //! Native service ownership is established by the executable, never argv text.
+#[cfg(not(target_os = "android"))]
 use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
 use std::{
     fs, io,
@@ -146,6 +147,17 @@ fn old_service(actual: &Path, expected: &Path) -> bool {
             .is_some_and(|(old, new)| old == new)
 }
 
+/// Android (the Jetlink app's phone HUD library) runs no comma services and
+/// has no pidfd in its libc backend; nothing to retire there.
+#[cfg(target_os = "android")]
+fn retire(identity: &Identity) -> io::Result<()> {
+    Err(io::Error::other(format!(
+        "cannot retire runtime service {} on Android",
+        identity.pid
+    )))
+}
+
+#[cfg(not(target_os = "android"))]
 fn retire(identity: &Identity) -> io::Result<()> {
     let pid = Pid::from_raw(identity.pid).ok_or_else(|| io::Error::other("invalid service PID"))?;
     let fd = match pidfd_open(pid, PidfdFlags::empty()) {

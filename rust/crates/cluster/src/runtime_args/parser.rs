@@ -42,7 +42,7 @@ fn looks_like_option(value: &str) -> bool {
     !negative_number
 }
 fn is_decimal(character: char) -> bool {
-    openpilot_ui_application::params::typed::integer_text(&character.to_string()).is_some()
+    openpilot_ui_core::typed_text::integer_text(&character.to_string()).is_some()
 }
 fn present<S: AsRef<str>>(argv: &[S], option: &str) -> bool {
     argv.iter().any(|arg| {
