@@ -468,6 +468,7 @@ async def api_dashcam_download(request: web.Request) -> web.StreamResponse:
     "qcamera": ("qcamera.ts", "qcamera.mp4"),
     "fcamera": ("fcamera.hevc",),  # full-res road / wide road, only recorded with RecordRoadCam >= 1 / 2
     "ecamera": ("ecamera.hevc",),
+    "dcamera": ("dcamera.hevc",),  # full-res driver camera, only recorded with RecordFront
     "rlog": ("rlog.zst", "rlog.bz2", "rlog"),
     "qlog": ("qlog.zst", "qlog.bz2", "qlog"),
   }
