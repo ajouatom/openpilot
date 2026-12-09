@@ -24,9 +24,11 @@ BOSCH_TRACK_ADDRESSES = frozenset(range(0x602, 0x612))
 BOSCH_WINDOW_NS = 20_000_000
 # A model path is only a corridor where it still reaches well past the object.
 BOSCH_STALE_NS = 300_000_000
+BOSCH_INCOMPLETE_WINDOW_NS = 1_000_000_000  # >=2 incomplete scans within 1 s faults immediately
 BOSCH_OUTPUT_INTERVAL_NS = 100_000_000
-BOSCH_SAMPLE_HOLD_NS = 150_000_000  # one 10 Hz observation period plus one SCC publication period
+BOSCH_SAMPLE_HOLD_NS = 250_000_000  # two 10 Hz observation periods plus one 20 Hz publication period (< BOSCH_STALE_NS)
 BOSCH_ALEAD_SAMPLE_PERIOD_S = .10
+_BOSCH_ALEAD_INTERP_GAP_NS = 150_000_000  # > 1.5 sample periods bridges a single skipped 10 Hz scan
 BOSCH_ALEAD_STATE_MAX = 128
 
 # Candidate A B5: the frozen birth signature may defer only the newborn's
@@ -5442,6 +5444,7 @@ class BoschLeadAccelerationState:
   last_scan_ns: int
   update_count: int
   a_lead: float
+  last_v_lead: float = math.nan
 
   def update(self, v_lead):
     self.v_lead_filtered = .5 * self.v_lead_filtered + .5 * v_lead
@@ -5500,13 +5503,17 @@ class BoschLeadAccelerationEstimator:
       self.last_publication_kind = publication_kind
       self.held_publication_count += 1
       return self._a_lead_by_pid
+    prev_scan_ns = self.last_scan_ns
     if self.last_scan_ns is not None:
       if scan_ns < self.last_scan_ns:
         self.clock_reset_count += 1
         self.reset('CLOCK_RESET')
+        prev_scan_ns = None
       elif scan_ns > self.last_scan_ns and scan_ns - self.last_scan_ns >= BOSCH_STALE_NS:
         self.gap_reset_count += 1
         self.reset('SCAN_GAP')
+        prev_scan_ns = None
+    provider_skipped_scan = prev_scan_ns is not None and scan_ns - prev_scan_ns > _BOSCH_ALEAD_INTERP_GAP_NS
     current = objects
     result = self._a_lead_by_pid
     result.clear()
@@ -5530,9 +5537,17 @@ class BoschLeadAccelerationEstimator:
         if state is None:
           state = BoschLeadAccelerationState(
             float(v_lead), RadarLeadFilter(float(v_lead), BOSCH_ALEAD_SAMPLE_PERIOD_S),
-            scan_ns, 1, 0.0)
+            scan_ns, 1, 0.0, float(v_lead))
           self.allocation_count += 1
         else:
+          if provider_skipped_scan and scan_ns - state.last_scan_ns > _BOSCH_ALEAD_INTERP_GAP_NS:
+            prev_v = state.last_v_lead if math.isfinite(state.last_v_lead) else state.v_lead_filtered
+            mid_filtered = state.update(0.5 * (prev_v + v_lead))
+            if not math.isfinite(mid_filtered):
+              del self.states[pid]
+              result[pid] = math.nan
+              self.corrupt_state_count += 1
+              continue
           filtered = state.update(v_lead)
           if not math.isfinite(filtered):
             del self.states[pid]
@@ -5540,6 +5555,7 @@ class BoschLeadAccelerationEstimator:
             self.corrupt_state_count += 1
             continue
           state.last_scan_ns = scan_ns
+          state.last_v_lead = float(v_lead)
           state.update_count += 1
           state.a_lead = float(filtered) if state.update_count >= 6 else 0.0
         self.states[pid] = state
@@ -6724,6 +6740,8 @@ class BoschRadarProvider:
     self.can_error = False
     self.wrong_config = False
     self.last_scan_timestamp_ns = None
+    self.skipped_incomplete_count = 0
+    self.last_incomplete_ns = None
     self._debug_objects = ()
     self._debug_phase_ns = None
     self._debug_closed_ns = None
@@ -6998,12 +7016,19 @@ class BoschRadarProvider:
     # Replay can request the full mapping explicitly.
     if self._debug_timeout:
       return {'bus': self.bus, 'timeout': True, 'last_scan_timestamp_ns': self.last_scan_timestamp_ns,
+              'skipped_incomplete_count': self.skipped_incomplete_count,
+              'last_incomplete_ns': self.last_incomplete_ns,
               'objects': [], 'slot_to_ids': {}}
     if self._debug_phase_ns is None:
-      return {}
+      if not self.skipped_incomplete_count and self.last_incomplete_ns is None:
+        return {}
+      return {'bus': self.bus, 'can_error': self.can_error, 'wrong_config': self.wrong_config,
+              'skipped_incomplete_count': self.skipped_incomplete_count,
+              'last_incomplete_ns': self.last_incomplete_ns}
     return {
       'bus': self.bus, 'phase_ns': self._debug_phase_ns, 'scan_timestamp_ns': self.last_scan_timestamp_ns,
       'closed_ns': self._debug_closed_ns, 'tick': self._debug_tick, 'complete': self._debug_complete,
+      'skipped_incomplete_count': self.skipped_incomplete_count, 'last_incomplete_ns': self.last_incomplete_ns,
       'can_error': self.can_error, 'wrong_config': self.wrong_config,
       'oem_word': self._debug_oem_word, 'oem_selected_slot': self._debug_oem_slot,
       'oem_match_count': self._debug_oem_matches, 'slot_to_ids': self.slot_to_ids,
@@ -7156,8 +7181,10 @@ class BoschRadarProvider:
         scan_path = path if phase_ns - 200_000_000 <= path_source_ns <= phase_ns else ()
       else:
         scan_path = path if phase_ns - 200_000_000 <= path_ns <= phase_ns + BOSCH_WINDOW_NS else ()
-      output = self._finish_scan(phase_ns, tick, assigned, v_ego, yaw_rate_left, vision, scan_path)
-      self._last_output_ns = now_ns
+      scan_output = self._finish_scan(phase_ns, tick, assigned, v_ego, yaw_rate_left, vision, scan_path)
+      if scan_output is not None:
+        output = scan_output
+        self._last_output_ns = now_ns
 
     # Preserve the pre-anchor half-window. Pending future anchors may already
     # own older frames when update() receives a large batch.
@@ -7225,6 +7252,20 @@ class BoschRadarProvider:
       fresh = [detection for detection in detections if detection.timestamp_ns > previous_ns]
       malformed |= len(fresh) != len(detections)
       detections = fresh
+    if not complete:
+      # Like other Hyundai radar interfaces, skip a single isolated incomplete
+      # scan rather than feeding partial slots into the tracker; fault
+      # immediately on protocol/time corruption or repeated drops within 1 s.
+      repeated = (self.last_incomplete_ns is not None and
+                  0 <= phase_ns - self.last_incomplete_ns <= BOSCH_INCOMPLETE_WINDOW_NS)
+      self.last_incomplete_ns = phase_ns
+      if malformed or unsupported or repeated:
+        self.can_error = True
+        self.wrong_config = self.wrong_config or unsupported
+        self._debug_objects = ()
+        return ()
+      self.skipped_incomplete_count += 1
+      return None
     oem = bucket.get(0x601)
     oem_word = int.from_bytes(oem.payload[4:8], 'little') if oem else None
     processed_word = int.from_bytes(oem.payload[0:4], 'little') if oem else None

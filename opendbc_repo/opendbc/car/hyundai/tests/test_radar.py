@@ -3287,6 +3287,7 @@ def test_bosch_names_are_identity_reexported():
     'BOSCH_TRACK_ADDRESSES',
     'BOSCH_WINDOW_NS',
     'BOSCH_STALE_NS',
+    'BOSCH_INCOMPLETE_WINDOW_NS',
     'BOSCH_OUTPUT_INTERVAL_NS',
     'BOSCH_SAMPLE_HOLD_NS',
     'BOSCH_ALEAD_SAMPLE_PERIOD_S',
@@ -3636,3 +3637,230 @@ class TestBoschMrrevo14fDetection:
 
   def test_candidates_are_not_canfd_platforms(self):
     assert all(not car.config.flags & HyundaiFlags.CANFD for car in BOSCH_MRREVO14F_CAR)
+
+
+class TestBoschIncompleteScanGrace:
+  BUS = 1
+  STEP_NS = 100_000_000
+  WINDOW_NS = radar_bosch_module.BOSCH_WINDOW_NS
+
+  @staticmethod
+  def _encode_word(d_rel: float, y_rel: float = 0.0, v_rel: float = 0.0, unknown: bool = False) -> bytes:
+    raw_d = round(d_rel / 0.25) & 0x3FF
+    raw_y = (round(y_rel / 0.03125) + 1024) & 0x7FF
+    raw_v = (round(v_rel / 0.25) + 512) & 0x3FF
+    word = raw_d | (raw_y << 10) | (raw_v << 21)
+    if unknown:
+      word |= 1 << 31
+    return word.to_bytes(4, 'little')
+
+  @classmethod
+  def _scan_messages(cls, tick: int, targets: dict[int, tuple[float, float, float]], *,
+                     omit: set[int] = frozenset(), bad_dlc_addr: int | None = None,
+                     unknown_slot: int | None = None, include_anchor: bool = True):
+    inactive = radar_bosch_module.BOSCH_INACTIVE_WORD.to_bytes(4, 'little')
+    messages = []
+    for address in range(0x602, 0x612):
+      if address in omit:
+        continue
+      words = []
+      for half in (0, 1):
+        slot = (address - 0x602) * 2 + half
+        if slot == unknown_slot:
+          words.append(cls._encode_word(30.0, 0.0, 0.0, unknown=True))
+        elif slot in targets:
+          words.append(cls._encode_word(*targets[slot]))
+        else:
+          words.append(inactive)
+      payload = b''.join(words)
+      if address == bad_dlc_addr:
+        payload = payload[:7]
+      messages.append((address, payload, cls.BUS))
+    if include_anchor:
+      messages.append((0x612, bytes([0]) + tick.to_bytes(3, 'little') + bytes(4), cls.BUS))
+    return messages
+
+  def test_single_incomplete_scan_matches_removed_scan_and_holds_live_tracks(self, monkeypatch):
+    class FakeParams:
+      def get_int(self, key):
+        return 1 if key == 'EnableRadarTracks' else 0
+
+    monkeypatch.setattr(radar_interface_module, 'Params', FakeParams)
+    monkeypatch.setattr(hyundaicanfd, 'Params', FakeParams)
+
+    def make_interface():
+      cp = structs.CarParams()
+      cp.carFingerprint = CAR.HYUNDAI_ELANTRA
+      cp.extFlags = int(HyundaiExtFlags.BOSCH_RADAR | HyundaiExtFlags.BOSCH_RADAR_BUS1)
+      cp.radarTimeStep = 0.05
+      cp.safetyConfigs = [structs.CarParams.SafetyConfig()]
+      return RadarInterface(cp)
+
+    ri_incomplete = make_interface()
+    ri_removed = make_interface()
+
+    # Target at slot 26 (address 0x60f) would vanish if partial scan 0x602..0x60a entered tracker.
+    drop_addrs = set(range(0x60b, 0x612))
+    out_incomplete, out_removed = [], []
+    for frame in range(100):
+      now = 1_000_000_000 + frame * 10_000_000
+      pkts_inc, pkts_rem = [], []
+      if frame % 10 == 0:
+        scan_idx = frame // 10
+        v_rel = -0.5
+        d_rel = 40.0 + v_rel * (scan_idx * 0.1)
+        targets = {26: (d_rel, 0.0, v_rel)}
+        if scan_idx == 7:
+          # Single partial drop: anchor arrives, 0x60b..0x611 missing.
+          pkts_inc = [(now, self._scan_messages(frame, targets, omit=drop_addrs))]
+          # Reference: entire scan absent (no anchor, no track frames).
+          pkts_rem = []
+        else:
+          msgs = self._scan_messages(frame, targets)
+          pkts_inc = [(now, msgs)]
+          pkts_rem = [(now, msgs)]
+      ri_incomplete.set_bosch_context(now)
+      ri_removed.set_bosch_context(now)
+      res_inc = ri_incomplete.update_carrot(20.0, 0.0, now * 1e-9, pkts_inc)
+      res_rem = ri_removed.update_carrot(20.0, 0.0, now * 1e-9, pkts_rem)
+      if res_inc is not None:
+        assert res_rem is not None
+        assert not res_inc.errors.canError
+        assert res_inc.to_bytes() == res_rem.to_bytes()
+        if frame >= 14:
+          front = [p for p in res_inc.points if str(p.radarSource) == 'frontRadar']
+          assert len(front) == 1
+        out_incomplete.append(res_inc)
+        out_removed.append(res_rem)
+
+    assert len(out_incomplete) == 19
+    snap = ri_incomplete.bosch.debug_snapshot
+    assert snap['skipped_incomplete_count'] == 1
+    assert snap['last_incomplete_ns'] == 1_000_000_000 + 70 * 10_000_000
+
+  def test_two_consecutive_and_alternating_incomplete_scans_within_1s_fault(self):
+    # Case 1: alternating complete / incomplete within 1 s (5 Hz degraded stream) faults on 2nd incomplete.
+    provider = BoschRadarProvider(self.BUS)
+    t0 = 1_000_000_000
+    targets = {9: (35.0, 0.0, 0.0)}
+    drop = {0x611}
+    for idx, is_drop in enumerate((False, True, False, True)):
+      phase = t0 + idx * self.STEP_NS
+      msgs = self._scan_messages(idx * 10, targets, omit=drop if is_drop else frozenset())
+      provider.update([(phase, msgs)], now_ns=phase, v_ego=15.0)
+      out = provider.update([], now_ns=phase + self.WINDOW_NS, v_ego=15.0)
+      if idx == 1:
+        assert out is None and not provider.can_error
+        assert provider.skipped_incomplete_count == 1
+      elif idx == 3:
+        assert out == () and provider.can_error
+        assert provider.skipped_incomplete_count == 1  # faulted, not skipped
+
+    # Case 2: isolated incomplete drops more than 1 s apart each stay within grace.
+    provider_spaced = BoschRadarProvider(self.BUS)
+    for idx in range(15):
+      phase = t0 + idx * self.STEP_NS
+      is_drop = idx in (1, 13)  # 1.2 s apart > BOSCH_INCOMPLETE_WINDOW_NS
+      msgs = self._scan_messages(idx * 10, targets, omit=drop if is_drop else frozenset())
+      provider_spaced.update([(phase, msgs)], now_ns=phase, v_ego=15.0)
+      provider_spaced.update([], now_ns=phase + self.WINDOW_NS, v_ego=15.0)
+      assert not provider_spaced.can_error
+    assert provider_spaced.skipped_incomplete_count == 2
+
+    # Case 3: two consecutive incomplete scans fault immediately on the 2nd drop.
+    provider_consec = BoschRadarProvider(self.BUS)
+    for idx, is_drop in enumerate((False, True, True)):
+      phase = t0 + idx * self.STEP_NS
+      msgs = self._scan_messages(idx * 10, targets, omit=drop if is_drop else frozenset())
+      provider_consec.update([(phase, msgs)], now_ns=phase, v_ego=15.0)
+      out = provider_consec.update([], now_ns=phase + self.WINDOW_NS, v_ego=15.0)
+      if idx == 1:
+        assert out is None and not provider_consec.can_error
+      elif idx == 2:
+        assert out == () and provider_consec.can_error
+
+  def test_incomplete_scan_with_corruption_or_regressed_time_faults_immediately(self):
+    t0 = 1_000_000_000
+    targets = {9: (35.0, 0.0, 0.0)}
+
+    # Bad DLC in an incomplete scan faults immediately.
+    p_dlc = BoschRadarProvider(self.BUS)
+    p_dlc.update([(t0, self._scan_messages(0, targets))], now_ns=t0, v_ego=15.0)
+    p_dlc.update([], now_ns=t0 + self.WINDOW_NS, v_ego=15.0)
+    t1 = t0 + self.STEP_NS
+    p_dlc.update([(t1, self._scan_messages(10, targets, omit={0x611}, bad_dlc_addr=0x602))], now_ns=t1, v_ego=15.0)
+    out = p_dlc.update([], now_ns=t1 + self.WINDOW_NS, v_ego=15.0)
+    assert out == () and p_dlc.can_error and p_dlc.skipped_incomplete_count == 0
+
+    # Unsupported bit in an incomplete scan faults immediately with wrong_config.
+    p_unk = BoschRadarProvider(self.BUS)
+    p_unk.update([(t0, self._scan_messages(0, targets))], now_ns=t0, v_ego=15.0)
+    p_unk.update([], now_ns=t0 + self.WINDOW_NS, v_ego=15.0)
+    p_unk.update([(t1, self._scan_messages(10, targets, omit={0x611}, unknown_slot=0))], now_ns=t1, v_ego=15.0)
+    out = p_unk.update([], now_ns=t1 + self.WINDOW_NS, v_ego=15.0)
+    assert out == () and p_unk.can_error and p_unk.wrong_config
+
+    # Regressed availability_ns <= previous_ns on incomplete scan faults immediately.
+    p_reg = BoschRadarProvider(self.BUS)
+    p_reg.update([(t0, self._scan_messages(0, targets))], now_ns=t0, v_ego=15.0)
+    p_reg.update([], now_ns=t0 + self.WINDOW_NS, v_ego=15.0)
+    out = p_reg._finish_scan(t0 - self.WINDOW_NS, 10, (), 15.0, 0.0, ())
+    assert out == () and p_reg.can_error
+
+  def test_incomplete_scan_does_not_clear_existing_can_error_and_preserves_batch_and_timeout(self):
+    t0 = 1_000_000_000
+    targets = {9: (35.0, 0.0, 0.0)}
+    provider = BoschRadarProvider(self.BUS)
+    # Force an initial timeout error.
+    provider.update([], now_ns=t0, v_ego=15.0)
+    assert provider.update([], now_ns=t0 + radar_bosch_module.BOSCH_STALE_NS, v_ego=15.0) == ()
+    assert provider.can_error
+    # A single incomplete scan must not clear can_error.
+    t1 = t0 + radar_bosch_module.BOSCH_STALE_NS + self.STEP_NS
+    provider.update([(t1, self._scan_messages(10, targets, omit={0x611}))], now_ns=t1, v_ego=15.0)
+    provider.update([], now_ns=t1 + self.WINDOW_NS, v_ego=15.0)
+    assert provider.can_error
+
+    # Same batch closing [complete scan, incomplete scan] preserves the complete output
+    # and does not delay the BOSCH_STALE_NS timeout deadline.
+    p_batch = BoschRadarProvider(self.BUS)
+    s0 = t0
+    s1 = t0 + self.STEP_NS
+    packets = [
+      (s0, self._scan_messages(0, targets)),
+      (s1, self._scan_messages(10, targets, omit={0x611})),
+    ]
+    out = p_batch.update(packets, now_ns=s1 + self.WINDOW_NS, v_ego=15.0)
+    assert out is not None and len(out) == 1 and not p_batch.can_error
+    assert p_batch.last_scan_timestamp_ns == s0
+    assert p_batch.skipped_incomplete_count == 1
+    # Complete silence after s0 still trips BOSCH_STALE_NS right at s0 + 300 ms.
+    assert p_batch.update([], now_ns=s0 + radar_bosch_module.BOSCH_STALE_NS - 1, v_ego=15.0) is None
+    assert not p_batch.can_error
+    assert p_batch.update([], now_ns=s0 + radar_bosch_module.BOSCH_STALE_NS, v_ego=15.0) == ()
+    assert p_batch.can_error
+
+  @pytest.mark.parametrize('accel', (2.0, -3.0))
+  def test_alead_bridges_single_skipped_scan_without_doubling_or_resetting_pid(self, accel):
+    pid = 1_000_777
+    t0 = 1_000_000_000
+    est_full = BoschLeadAccelerationEstimator()
+    est_skip = BoschLeadAccelerationEstimator()
+    v_ego = 20.0
+    a_full_after, a_skip_after = None, None
+    for idx in range(16):
+      ns = t0 + idx * self.STEP_NS
+      v_rel = accel * (idx * 0.1)
+      obj = TestBoschLeadAccelerationEstimator.obj(ns, v_rel, pid=pid)
+      res_full = est_full.update((obj,), ns, v_ego, {pid})
+      if idx != 10:
+        res_skip = est_skip.update((obj,), ns, v_ego, {pid})
+        if idx == 11:
+          a_full_after = res_full[pid]
+          a_skip_after = res_skip[pid]
+    assert a_full_after is not None and a_skip_after is not None
+    # Linear interpolation bridges the 200 ms gap to match the continuous 10 Hz estimate
+    # instead of doubling aLead or resetting the PID warm-up counter to 0.
+    assert a_skip_after == pytest.approx(a_full_after, abs=1e-6)
+    assert est_skip.states[pid].update_count == 15
+    assert est_skip.gap_reset_count == 0
