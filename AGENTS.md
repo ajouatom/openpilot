@@ -1,5 +1,19 @@
 # Repository memory
 
+- 2026-12-10: Integrate PR620 Tesla Model Y Gen2 receive support, excluding its
+  installer remote rewrite. Require Model Y, bus2 0x399/8B, bus0 0x1E5/8B and
+  no legacy UI_warning/7B; vehicle body bus needs both 0x3F5/8B and 0x40A/8B.
+  Missing belt wiring stays unlatched; enforce new body-frame lengths and replace
+  Panda's UI_warning watchdog with VehicleStatus instead of dropping body liveness.
+  Preserve legacy radar/settings/FSD/control paths. Ten private NAS segments:
+  eight legacy streams/50852 updates match baseline CarState and parser validity;
+  two Gen2-format streams pass5954 post-warmup parser updates. Protocol matches
+  do not independently identify hardware revisions or prove closed-loop control.
+  Local1265 tests/877 subtests pass,49 abstract/nonapplicable skips; Windows CFFI
+  test binding groups the packed ID word to match GCC data offset6. Linux CI
+  follows publication. Model X retains baseline missing torque-table limitation;
+  only its Tesla-specific configuration is tested. No vehicle writes or road test.
+
 - 2026-12-10: Review and integrate PR618 Bosch isolated incomplete-scan grace.
   Skip one incomplete 10 Hz scan without feeding partial slots to association;
   repeated drops within 1 s, malformed/time errors and 300 ms stale data still

@@ -155,6 +155,57 @@ class TestTeslaSafetyBase(common.PandaCarSafetyTest, common.AngleSteeringSafetyT
     self.assertFalse(self.safety.get_controls_allowed())
 
 
+class TestTeslaGen2RXSafety(common.PandaSafetyTestBase):
+
+  TX_MSGS = None
+
+  def setUp(self):
+    super().setUp()
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, TeslaSafetyFlags.HW4_GEN2)
+    self.safety.init_tests()
+    self.packer = CANPackerPanda("tesla_model3_party")
+
+  def test_gen2_rx_checks(self):
+    msgs = [
+      self.packer.make_can_msg_panda("VehicleStatus", 0, {"allDoorsClosed": 1}),
+      self.packer.make_can_msg_panda("DAS_control", 2, {
+        "DAS_setSpeed": 0, "DAS_accState": 0, "DAS_aebEvent": 0,
+        "DAS_jerkMin": 0, "DAS_jerkMax": 0,
+        "DAS_accelMin": 0, "DAS_accelMax": 0,
+      }),
+      self.packer.make_can_msg_panda("DI_speed", 0, {"DI_vehicleSpeed": 0}),
+      self.packer.make_can_msg_panda("EPAS3S_sysStatus", 0, {"EPAS3S_internalSAS": 0}),
+      self.packer.make_can_msg_panda("DI_systemStatus", 0, {"DI_accelPedalPos": 0}),
+      self.packer.make_can_msg_panda("ESP_status", 0, {"ESP_driverBrakeApply": 1}),
+      self.packer.make_can_msg_panda("DI_state", 0, {"DI_cruiseState": 0}),
+    ]
+    for msg in msgs:
+      self.assertTrue(self._rx(msg))
+    self.assertTrue(self.safety.safety_config_valid())
+
+  def test_body_watchdog_is_replaced_not_removed(self):
+    core = [('DAS_control', 2), ('DI_speed', 0), ('EPAS3S_sysStatus', 0),
+            ('DI_systemStatus', 0), ('ESP_status', 0), ('DI_state', 0)]
+    for gen2 in (False, True):
+      for omitted in ('VehicleStatus' if gen2 else 'UI_warning', 'DI_speed', None):
+        with self.subTest(gen2=gen2, omitted=omitted):
+          self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, TeslaSafetyFlags.HW4_GEN2 if gen2 else 0)
+          self.safety.init_tests()
+          required = core + [('VehicleStatus' if gen2 else 'UI_warning', 0)]
+          for name, bus in required:
+            self.assertTrue(self._rx(self.packer.make_can_msg_panda(name, bus, {})))
+          self.assertTrue(self.safety.safety_config_valid())
+          # Continue receiving every other message past the watchdog grace period.
+          for tick in range(1, 301):
+            self.safety.set_timer(tick * 10_000)
+            for name, bus in required:
+              if name != omitted:
+                self.assertTrue(self._rx(self.packer.make_can_msg_panda(name, bus, {})))
+            self.safety.safety_tick_current_safety_config()
+          self.assertEqual(self.safety.safety_config_valid(), omitted is None)
+
+
 class TestTeslaStockSafety(TestTeslaSafetyBase):
 
   LONGITUDINAL = False
@@ -351,6 +402,26 @@ class TestTeslaAutoSpeedLimitSafety(TestTeslaLongitudinalSafety):
         self.safety.set_controls_allowed(True)
         self.assertTrue(self._rx(libsafety_py.make_CANPacket(MSG_VCLEFT_SWITCH_STATUS, bus, data)))
         self.assertFalse(self._tx(self._speed_wheel_msg(1)))
+
+
+class Gen2SafetyMixin:
+  def setUp(self):
+    super().setUp()
+    flags = self.safety.get_current_safety_param() | TeslaSafetyFlags.HW4_GEN2
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, flags)
+    self.safety.init_tests()
+
+
+class TestTeslaGen2StockSafety(Gen2SafetyMixin, TestTeslaStockSafety):
+  pass
+
+
+class TestTeslaGen2LongitudinalSafety(Gen2SafetyMixin, TestTeslaLongitudinalSafety):
+  pass
+
+
+class TestTeslaGen2AutoSpeedLimitSafety(Gen2SafetyMixin, TestTeslaAutoSpeedLimitSafety):
+  pass
 
 
 if __name__ == "__main__":
