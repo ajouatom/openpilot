@@ -156,6 +156,14 @@ function howTo() {  // in-app steps: OBD2 dongle, then the one-line remote hint
   box.append(title, list, element("p", t("remoteHow")));
   return box;
 }
+// appConfirm shows the page-level #appDialog, but this showModal() <dialog> sits in the top layer and would cover it
+// (seen on the device 12-09: the confirm stayed hidden behind and the buttons stayed locked). Show it inside for the call.
+async function confirmHere(message, title) {
+  const box = document.getElementById("appDialog"), home = box?.parentNode, next = box?.nextSibling;
+  if (box && dialog?.open) dialog.append(box);
+  try { return await appConfirm(message, { title }); }
+  finally { if (box && home && box.parentNode !== home) home.insertBefore(box, next); }
+}
 function button(label, action, mutation = true) {
   const e = element("button", t(label), "btn"); e.type = "button";
   if (mutation) e.dataset.mutation = "true";
@@ -258,7 +266,7 @@ function renderDevices() {
       // Delete = forget the saved connection, like a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick.
       // The device is not hidden; a new scan lists it again.
       const forget = button("forget", async () => {
-        if (!await appConfirm(t("forgetConfirm"), { title: device.name || device.address })) return;
+        if (!await confirmHere(t("forgetConfirm"), device.name || device.address)) return;
         await api("forget", { address: device.address });
         if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
       });
