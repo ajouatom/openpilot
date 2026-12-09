@@ -125,14 +125,26 @@ The current `carrot_settings.json` contains **234 parameters**. The driver-monit
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 159 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, Stock Navi (vNAVI), cruise and following gap |
+| Driving control | 143 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, Stock Navi (vNAVI), cruise and following gap |
+| ATC · Auto Turn | 16 | General ATC, Stock Navi ATC |
 | Vehicle and hardware | 32 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 34 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, network/map, sound, software |
 
+## ATC · Auto Turn
+
+Open either card directly under **ATC · Auto Turn** at the top of the first settings screen. Existing saved values and defaults are preserved.
+
+| Menu | Settings |
+|---|---|
+| General ATC | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `AtcPreLaneChange`; `AutoTurnControlRightLaneChange` remains in the `AutoTurnControl` detail screen |
+| Stock Navi ATC | `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `UseHiPass`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `VehicleNaviAtcPreLaneChange` |
+
+With **ATC Settings Source** off, stock navigation follows General ATC values; with it on, dedicated stock-navigation values apply. Ordinary lane-change torque, delay, lane-line and BSD settings remain under **Driving → Steering → Lane Change**. See [ATC behavior and limits](lane-change.md).
+
 ## Driving control
 
-These 146 top-level settings (159 including detail and search-only entries) can affect driving behavior. Change one item at a time.
+These 131 top-level settings (143 including detail and search-only entries) can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 6 settings
@@ -170,14 +182,14 @@ The result depends heavily on whether the car uses stock SCC and which button me
 Volkswagen's separate `SET` button sets current speed and `RES` restores the previous set speed, while `+`/`-` follow the button mode, speed units, and long-press setting. Manual engagement with openpilot longitudinal control remains tied to the physical `SET`/`RES` buttons.
 
 <a id="vehicle-steering"></a>
-### Vehicle steering — 39 top-level + 7 detail + 1 search-only setting
+### Vehicle steering — 34 top-level + 6 detail + 1 search-only setting
 
 | Section | Parameters | Purpose |
 |---|---|---|
 | ONNX Lane and BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | Lane-type detection plus separately controlled camera BSD and tuning |
 | Centering | `PathOffset`, `CameraYawTrimDeg` | Path position and camera-yaw trim |
 | Steering feel | `SteerActuatorDelay`, `CenterToFrontRatio`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | Timing, CG ratio, smoothing, suspension angle, and steering ratio |
-| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `AtcPreLaneChange` | Lane-change entry conditions, ATC behavior, and pre-lane moves before forks |
+| [Lane changes](lane-change.md) | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneLineCheck` | Lane-change admission; ATC has its own entry on the first settings screen |
 | Lane mode | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | Lane-mode MPC weights and lane-line conditions |
 | Advanced torque | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | Custom torque-control gains |
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
@@ -217,7 +229,7 @@ Force-sensor trends do not establish loss of hand contact or driver consent to h
 
 ### Speed and deceleration — 21 settings
 
-Stock-navigation (`vNAVI`) settings live in their own [Stock Navi (vNAVI)](#vnavi) card below.
+Stock-navigation (`vNAVI`) deceleration settings live in the [Stock Navi (vNAVI)](#vnavi) card below. Route and turn settings are in the ATC section at the top of the settings screen.
 
 | Section | Parameters | Purpose |
 |---|---|---|
@@ -234,16 +246,14 @@ Stock-navigation (`vNAVI`) settings live in their own [Stock Navi (vNAVI)](#vnav
 `TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal.
 
 <a id="vnavi"></a>
-### Stock Navi (vNAVI) — 22 top-level + 5 cancel-detail settings
+### Stock Navi (vNAVI) — 12 top-level + 5 cancel-detail settings
 
-All Hyundai/Kia/Genesis stock-navigation (and CarPlay 0x2A3 TBT) settings are consolidated in one card.
+This card contains stock-navigation camera, section and curve deceleration settings. Open route-driving and turn-guidance settings through **Settings → ATC · Auto Turn → Stock Navi ATC**.
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| vNAVI settings | `VehicleNaviAtcSeparateSettings` | On uses the dedicated vNAVI values under TBT & ATC; off follows the Carrot navigation ATC settings |
 | [Cameras, School Zones & Bumps](speed-deceleration.md#speed-camera) | `VehicleNaviCanControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`, `VehicleNaviSectionAvgControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`) | Shared support for matching CAN formats, stock camera distance matching and virtual distance, EV4 camera/bump/section support, PV5 warning-confirmed camera handling, and deceleration-cancel details |
 | [Curve, Ramp & Junction](speed-deceleration.md#curve-turn) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | Stock-navigation main-road curve, conditional exit-ramp slowing, and junction assist |
-| TBT & ATC | `VehicleNaviRouteDrive`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `UseHiPass`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `VehicleNaviAtcPreLaneChange` | Stock-navigation TBT ATC mode, turn/motorway speed targets, Hi-Pass tollgate pass-through, fork pre-lane moves, and pre-turn right lane-change distance |
 
 While external navigation is connected, deceleration, countdowns, and navigation speed displays use it exclusively. Stock navigation remains excluded even without an external guidance item and resumes according to its settings after disconnection or receive timeout is detected.
 

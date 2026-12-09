@@ -437,29 +437,39 @@ def test_driver_monitoring_setting_is_default_on_search_only_and_session_state_i
   assert '{"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}}' in params_keys
 
 
-def test_vnavi_settings_are_separate_and_master_switch_is_first(settings):
+def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings):
   _, by_name, _ = group_index(settings)
   categories = build_menu_categories(settings, by_name)
   driving = next(category for category in categories if category["id"] == "DRIVING")
   [card] = [group for group in driving["groups"] if group["id"] == "VNAVI"]
-  master, camera, curve, tbt = card["sections"]
-  assert [section["id"] for section in card["sections"]] == ["VNAVI_SETTINGS", "VNAVI_CAMERA", "VNAVI_CURVE", "VNAVI_TBT"]
+  assert [section["id"] for section in card["sections"]] == ["VNAVI_CAMERA", "VNAVI_CURVE"]
+  atc = categories[0]
+  assert atc["id"] == "ATC"
+  general, stock = atc["groups"]
+  assert [group["id"] for group in atc["groups"]] == ["ATC_GENERAL", "ATC_VNAVI"]
+  master, tbt = stock["sections"]
+  assert [section["id"] for section in stock["sections"]] == ["VNAVI_SETTINGS", "VNAVI_TBT"]
   assert master["items"] == ["VehicleNaviAtcSeparateSettings"]
   assert by_name[master["items"][0]]["default"] == 0
   assert "VehicleNaviAtcPreLaneChange" in tbt["items"]
   assert by_name["VehicleNaviAtcPreLaneChange"]["default"] == 0
   assert '{"VehicleNaviAtcPreLaneChange", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
-  names = [name for section in card["sections"] for name in section["items"]]
+  names = [name for group in (card, stock) for section in group["sections"] for name in section["items"]]
   assert len(names) == len(set(names))
   assert set(names) == {name for name in by_name if name == "UseHiPass" or name.startswith(("VehicleNavi", "VehicleSpeedCamera"))}
-  elsewhere = {name for category in categories for group in category["groups"] if group is not card
+  elsewhere = {name for category in categories for group in category["groups"] if group is not card and group is not stock
                for section in group["sections"] for name in section["items"]}
   assert not elsewhere.intersection(names)
   steering = next(group for group in driving["groups"] if group["id"] == "STEER")
   lane_change = next(section for section in steering["sections"] if section["id"] == "STEER_LANECHANGE")
-  assert {"AutoTurnControl", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd", "AutoTurnMapChange",
-          "AtcPreLaneChange"} <= set(lane_change["items"])
+  assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck"]
+  assert set(general["sections"][0]["items"]) == {
+    "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
+    "AutoTurnMapChange", "AtcPreLaneChange",
+  }
+  assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
+  assert (general["count"], stock["count"]) == (5, 10)
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
@@ -574,8 +584,8 @@ def test_vehicle_navi_route_drive_setting_defaults_off(settings, params):
   by_name = {p["name"]: p for p in params}
   atc = by_name["VehicleNaviRouteDrive"]
   assert (atc["control"], atc["min"], atc["max"], atc["default"]) == ("toggle", 0, 1, 0)
-  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
-  vnavi = next(group for group in driving["groups"] if group["id"] == "VNAVI")
+  category = next(category for category in settings["menu"] if category["id"] == "ATC")
+  vnavi = next(group for group in category["groups"] if group["id"] == "ATC_VNAVI")
   tbt = next(group for group in vnavi["groups"] if group["id"] == "VNAVI_TBT")
   assert "VehicleNaviRouteDrive" in tbt["params"]
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")

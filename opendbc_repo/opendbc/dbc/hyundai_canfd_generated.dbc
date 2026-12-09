@@ -144,6 +144,8 @@ BO_ 152 CANFD_NAVI_RAMP_098: 16 XXX
  SG_ PROSHORT_VALUE_1 : 107|10@1+ (1,0) [0|1023] "" XXX
  SG_ PROSHORT_PROFILE_TYPE : 117|5@1+ (1,0) [0|31] "" XXX
 BO_ 153 CANFD_NAVI_SEGMENT_099: 24 XXX
+ SG_ SEGMENT_FOW : 96|4@1+ (1,0) [0|15] "" XXX
+ SG_ SEGMENT_LANE_COUNT : 100|4@1+ (1,0) [0|15] "" XXX
  SG_ BYTE_1 : 71|8@0+ (1,0) [0|255] "" XXX
  SG_ BYTE_2 : 79|8@0+ (1,0) [0|255] "" XXX
  SG_ BYTE_3 : 87|8@0+ (1,0) [0|255] "" XXX
@@ -913,7 +915,7 @@ BO_ 867 CANFD_NAVI_POSITION_363: 16 XXX
  SG_ POS_OFFSET : 64|13@1+ (1,0) [0|8191] "m" XXX
  SG_ POS_CYCLIC_COUNTER : 83|2@1+ (1,0) [0|3] "" XXX
  SG_ POS_RANGE_AVG_SPEED : 85|9@1+ (1,0) [0|511] "km/h" XXX
- SG_ EV4_MAP_LANE_COUNT : 114|4@1+ (1,0) [0|15] "" XXX
+ SG_ MAP_LANE_COUNT : 114|4@1+ (1,0) [0|15] "" XXX
 
 BO_ 868 CANFD_HDA_INFO_364: 16 XXX
  SG_ LinkClass : 64|3@1+ (1,0) [0|7] "" XXX
@@ -1020,11 +1022,14 @@ BO_ 1187 HDA_INFO_4A3: 8 XXX
  SG_ NEW_SIGNAL_6 : 47|24@0+ (1,0) [0|16777215] "" XXX
 
 BO_ 1204 NEW_MSG_4B4: 8 XXX
+ SG_ MAP_LANE_COUNT : 50|4@1+ (1,0) [0|15] "" XXX
  SG_ POS_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
  SG_ POS_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
  SG_ POS_RANGE_AVG_SPEED : 21|9@1+ (1,0) [0|511] "km/h" XXX
 
 BO_ 1209 NEW_MSG_4B9: 8 XXX
+ SG_ SEGMENT_FOW : 32|4@1+ (1,0) [0|15] "" XXX
+ SG_ SEGMENT_LANE_COUNT : 36|4@1+ (1,0) [0|15] "" XXX
  SG_ BYTE_1 : 7|8@0+ (1,0) [0|255] "" XXX
  SG_ BYTE_2 : 15|8@0+ (1,0) [0|255] "" XXX
  SG_ BYTE_3 : 23|8@0+ (1,0) [0|255] "" XXX
@@ -1821,3 +1826,9 @@ BO_ 518 CANFD_VEHICLE_POSITION_206: 32 XXX
  SG_ LONGITUDE : 160|32@1- (8.381903171539307e-08,0) [-180|180] "deg" XXX
  SG_ HEADING : 192|16@1+ (0.0054931640625,0) [0|360] "deg" XXX
  SG_ SPEED : 208|16@1+ (0.01,0) [0|655.35] "m/s" XXX
+
+CM_ SG_ 867 MAP_LANE_COUNT "Raw map road lane count, not ego lane index; zero/unknown codes are not valid lane-change evidence.";
+
+CM_ SG_ 1204 MAP_LANE_COUNT "Raw map road lane count, not ego lane index; zero/unknown codes are not valid lane-change evidence.";
+CM_ SG_ 153 SEGMENT_LANE_COUNT "Raw segment lane count; may describe a future road. Reject reset, padding and unknown data before use.";
+CM_ SG_ 1209 SEGMENT_LANE_COUNT "Raw segment lane count; may describe a future road. Reject reset, padding and unknown data before use.";

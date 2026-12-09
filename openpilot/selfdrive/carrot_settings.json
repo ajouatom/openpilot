@@ -2,6 +2,62 @@
   "apilot": 20220111,
   "menu": [
     {
+      "id": "ATC",
+      "ko": "ATC · 자동회전",
+      "en": "ATC · Auto Turn",
+      "zh": "ATC · 自动转向",
+      "groups": [
+        {
+          "id": "ATC_GENERAL",
+          "ko": "공통 ATC",
+          "en": "General ATC",
+          "zh": "通用 ATC",
+          "params": [
+            "AutoTurnControl",
+            "AutoTurnControlRightLaneChange",
+            "AutoTurnControlSpeedTurn",
+            "AutoTurnControlTurnEnd",
+            "AutoTurnMapChange",
+            "AtcPreLaneChange"
+          ]
+        },
+        {
+          "id": "ATC_VNAVI",
+          "ko": "순정 내비 ATC",
+          "en": "Stock Navi ATC",
+          "zh": "原车导航 ATC",
+          "groups": [
+            {
+              "id": "VNAVI_SETTINGS",
+              "ko": "ATC 설정 출처",
+              "en": "ATC Settings Source",
+              "zh": "ATC 设置来源",
+              "params": [
+                "VehicleNaviAtcSeparateSettings"
+              ]
+            },
+            {
+              "id": "VNAVI_TBT",
+              "ko": "TBT · ATC 연동",
+              "en": "TBT & ATC",
+              "zh": "TBT · ATC 联动",
+              "params": [
+                "VehicleNaviRouteDrive",
+                "VehicleNaviAtcMode",
+                "VehicleNaviAtcTurnSpeed",
+                "VehicleNaviAtcHighwaySpeed",
+                "UseHiPass",
+                "VehicleNaviAtcTurnEnd",
+                "VehicleNaviAtcMapChange",
+                "VehicleNaviAtcRightLaneChange",
+                "VehicleNaviAtcPreLaneChange"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "DRIVING",
       "ko": "주행 제어",
       "en": "Driving",
@@ -164,20 +220,14 @@
             },
             {
               "id": "STEER_LANECHANGE",
-              "ko": "차로 변경 (자동 턴)",
-              "en": "Lane Change (Auto Turn)",
-              "zh": "变道 (自动转向)",
+              "ko": "차로 변경",
+              "en": "Lane Change",
+              "zh": "变道",
               "params": [
                 "LaneChangeNeedTorque",
                 "LaneChangeDelay",
                 "LaneChangeBsd",
-                "LaneLineCheck",
-                "AutoTurnControl",
-                "AutoTurnControlRightLaneChange",
-                "AutoTurnControlSpeedTurn",
-                "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange",
-                "AtcPreLaneChange"
+                "LaneLineCheck"
               ]
             },
             {
@@ -312,15 +362,6 @@
           "zh": "原车导航 (vNAVI)",
           "groups": [
             {
-              "id": "VNAVI_SETTINGS",
-              "ko": "ATC 설정 출처",
-              "en": "ATC Settings Source",
-              "zh": "ATC 设置来源",
-              "params": [
-                "VehicleNaviAtcSeparateSettings"
-              ]
-            },
-            {
               "id": "VNAVI_CAMERA",
               "ko": "카메라·구간·스쿨존",
               "en": "Camera, Section & School Zone",
@@ -351,23 +392,6 @@
                 "VehicleNaviCurveSpeedFactor",
                 "VehicleNaviCurveCtrlEnd",
                 "VehicleNaviJunctionAssist"
-              ]
-            },
-            {
-              "id": "VNAVI_TBT",
-              "ko": "TBT · ATC 연동",
-              "en": "TBT & ATC",
-              "zh": "TBT · ATC 联动",
-              "params": [
-                "VehicleNaviRouteDrive",
-                "VehicleNaviAtcMode",
-                "VehicleNaviAtcTurnSpeed",
-                "VehicleNaviAtcHighwaySpeed",
-                "UseHiPass",
-                "VehicleNaviAtcTurnEnd",
-                "VehicleNaviAtcMapChange",
-                "VehicleNaviAtcRightLaneChange",
-                "VehicleNaviAtcPreLaneChange"
               ]
             }
           ]
