@@ -4037,6 +4037,7 @@ dependencies = [
  "libc",
  "num-traits",
  "openpilot-params",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

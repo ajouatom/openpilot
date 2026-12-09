@@ -19,7 +19,8 @@ pub enum Error {
 
 pub struct SubMaster {
     pub state: State,
-    subscriptions: MultiSubscriber,
+    /// `None`: fed through [`State::mirror`], no local transport.
+    subscriptions: Option<MultiSubscriber>,
 }
 
 impl SubMaster {
@@ -43,6 +44,14 @@ impl SubMaster {
         Self::open(names, options, true)
     }
 
+    /// State only, for services mirrored from another device.
+    pub fn detached(names: &[&str], options: Options) -> Result<Self, Error> {
+        Ok(Self {
+            state: State::new(names, options)?,
+            subscriptions: None,
+        })
+    }
+
     fn open(names: &[&str], options: Options, isolated: bool) -> Result<Self, Error> {
         let state = State::new(names, options)?;
         let specifications: Vec<_> = state
@@ -61,12 +70,15 @@ impl SubMaster {
         };
         Ok(Self {
             state,
-            subscriptions,
+            subscriptions: Some(subscriptions),
         })
     }
 
     pub fn update(&mut self, timeout: Duration) -> Result<(), Error> {
-        let messages = self.subscriptions.receive(timeout)?;
+        let Some(subscriptions) = &mut self.subscriptions else {
+            return Ok(());
+        };
+        let messages = subscriptions.receive(timeout)?;
         let messages: Vec<_> = messages.into_iter().map(|message| message.bytes).collect();
         Ok(self.state.update_with_clock(&messages, || {
             let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);

@@ -5,7 +5,6 @@ use crate::{
     text::{whitespace, Font},
     Error,
 };
-use num_traits::ToPrimitive;
 
 pub use openpilot_ui_core::float;
 pub fn measure(draw: &dyn Draw, font: Font, text: &str, size: f64, spacing: f64) -> Point {

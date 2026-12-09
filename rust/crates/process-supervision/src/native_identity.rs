@@ -1,12 +1,15 @@
 //! Native service ownership is established by the executable, never argv text.
 #[cfg(not(target_os = "android"))]
 use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
+#[cfg(not(target_os = "android"))]
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 use std::{
     fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
 };
 
 #[derive(Debug, PartialEq, Eq)]

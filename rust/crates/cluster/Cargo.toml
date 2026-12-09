@@ -21,7 +21,7 @@ default = ["device"]
 # The comma's HUD process: USB/H264 output, autorun and CPU scheduling. Without
 # it the crate is the renderer and live-state core the Jetlink app's phone HUD
 # builds for Android (no ui-application, whose Wi-Fi uses D-Bus).
-device = ["dep:openpilot-ui-application"]
+device = ["dep:openpilot-ui-application", "dep:openpilot-jetlink", "dep:openpilot-usbgpu"]
 native-media = ["device", "dep:openpilot-encoderd"]
 
 [dependencies]
@@ -38,8 +38,8 @@ num-traits = "=0.2.19"
 num-bigint = "=0.4.8"
 signal-hook = "0.3"
 unicode-general-category = "=0.6.0"
-openpilot-usbgpu = { path = "../usbgpu" }
-openpilot-jetlink = { path = "../jetlink" }
+openpilot-usbgpu = { path = "../usbgpu", optional = true }
+openpilot-jetlink = { path = "../jetlink", optional = true }
 openpilot-mapsd = { path = "../mapsd" }
 zlib-rs = "=0.6.8"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }

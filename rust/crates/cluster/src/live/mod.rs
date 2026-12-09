@@ -62,6 +62,13 @@ pub enum Error {
     Media(#[from] crate::media::Error),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Runtime,
+    Isolated,
+    Detached,
+}
+
 pub struct Input {
     pub subscriber: SubMaster,
     pub frames: u64,
@@ -84,27 +91,30 @@ impl Input {
     /// # Errors
     /// Returns runtime subscription or clock failure.
     pub fn new(include_can: bool, timeout_ms: u64) -> Result<Self, Error> {
-        Self::open(include_can, timeout_ms, monotonic()?, false)
+        Self::open(include_can, timeout_ms, monotonic()?, Mode::Runtime)
     }
     /// # Errors
     /// Returns isolated subscription initialization failure.
     pub fn isolated(include_can: bool, timeout_ms: u64, started: f64) -> Result<Self, Error> {
-        Self::open(include_can, timeout_ms, started, true)
+        Self::open(include_can, timeout_ms, started, Mode::Isolated)
     }
-    fn open(
-        include_can: bool,
-        timeout_ms: u64,
-        started: f64,
-        isolated: bool,
-    ) -> Result<Self, Error> {
+    /// No transport and no local Params/media: the caller mirrors remote
+    /// services into `subscriber.state` (the Jetlink phone HUD).
+    ///
+    /// # Errors
+    /// Returns subscription state initialization failure.
+    pub fn detached(started: f64) -> Result<Self, Error> {
+        Self::open(false, 0, started, Mode::Detached)
+    }
+    fn open(include_can: bool, timeout_ms: u64, started: f64, mode: Mode) -> Result<Self, Error> {
         let mut services = SERVICES.to_vec();
         if include_can {
             services.extend(["can", "sendcan"]);
         }
-        let subscriber = if isolated {
-            SubMaster::isolated(&services, Options::default())
-        } else {
-            SubMaster::for_runtime(&services, Options::default())
+        let subscriber = match mode {
+            Mode::Runtime => SubMaster::for_runtime(&services, Options::default()),
+            Mode::Isolated => SubMaster::isolated(&services, Options::default()),
+            Mode::Detached => SubMaster::detached(&services, Options::default()),
         }?;
         let mut input = Self {
             subscriber,
@@ -123,7 +133,7 @@ impl Input {
             media: None,
             profile: profile::Profile::default(),
         };
-        if !isolated {
+        if mode == Mode::Runtime {
             match crate::media::MediaInput::new() {
                 Ok(media) => input.attach_media(media),
                 Err(error) => eprintln!("Carrot navigation media IPC unavailable: {error}"),

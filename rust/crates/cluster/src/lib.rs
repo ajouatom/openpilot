@@ -5,6 +5,7 @@ pub mod camera;
 pub mod config;
 #[cfg(feature = "device")]
 pub mod h264;
+#[cfg(feature = "device")]
 pub mod jpeg_async;
 pub mod live;
 pub mod media;
@@ -13,6 +14,7 @@ pub mod monitors;
 pub mod navi_simulator;
 pub mod rate;
 pub mod renderer;
+pub mod remote;
 pub mod replay_tools;
 #[cfg(feature = "device")]
 pub mod runtime;
@@ -33,6 +35,7 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[cfg(feature = "device")]
     #[error(transparent)]
     Usb(#[from] openpilot_usbgpu::Error),
     #[error(transparent)]
