@@ -2167,7 +2167,7 @@ class CarrotMan:
 
 def main():
   try:
-    set_core_affinity([0, 1, 2, 3])
+    set_core_affinity([0, 1, 2])
   except Exception:
     print("[carrot_man] failed to set core affinity")
 

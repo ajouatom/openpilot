@@ -40,7 +40,7 @@ taskset() {
   result = subprocess.run([bash, '-c', harness + manager_startup_source() + '\nstart_manager\n'],
                           cwd=tmp_path, capture_output=True, text=True, timeout=10)
   assert result.returncode == 23, result.stdout + result.stderr
-  assert result.stdout.splitlines() == (['affinity=0-5'] if agnos else []) + ['manager-started']
+  assert result.stdout.splitlines() == (['affinity=0-4'] if agnos else []) + ['manager-started']
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux CPU affinity integration test")
@@ -83,7 +83,7 @@ print(json.dumps(result))
     command = [taskset, '-c', '7', *command]
   output = subprocess.check_output(command, cwd=tmp_path, text=True, timeout=15)
   result = json.loads(output)
-  expected = list(range(6)) if agnos else sorted(os.sched_getaffinity(0))
+  expected = list(range(5)) if agnos else sorted(os.sched_getaffinity(0))
   assert result['manager'] == result['thread'] == result['child'] == expected
   if agnos:
     assert result['dedicated'] == [7]

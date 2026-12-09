@@ -166,7 +166,9 @@ class DPathRadarD:
 
 
 def main() -> None:
-  config_realtime_process(5, Priority.CTRL_LOW)
+  # Group the 20 Hz radarcan -> radard_dpath -> plannerd pipeline on CPU 4
+  # to reduce contention with the 100 Hz card loop on CPU 5.
+  config_realtime_process(4, Priority.CTRL_LOW)
 
   cloudlog.info("dPath radard is waiting for CarParams")
   CP = messaging.log_from_bytes(
