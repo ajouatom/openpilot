@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-09: Merge PR615/616 receive definitions; keep EV4 bus-specific RX DBCs
+  observational, not active control DBCs. Generalize shared POSITION MAP_LANE_COUNT
+  at legacy4B4 bit50/wrapped363 bit114 and SEGMENT_FOW/LANE_COUNT at4B9 bit32/36,
+  wrapped099 bit96/100. Map count is not ego lane index; future segment can differ.
+  Preserve raw BYTE aliases and unknown codes, no new control consumers. Six-model
+  recorded fixtures and existing navigation tests pass. EV4 full-log independent
+  decode checks66 of141 added fields across111734 values; other fields not observed
+  in this segment. Private work/pr616-receive-audit.json records coverage.
+  Settings now start with ATC category and direct General/Stock Navi ATC cards;
+  move16 entries, keep all parameter definitions/defaults and menu memberships.
+  Lane-change admission stays under Steering. KO/EN guides and Wiki paths updated.
+
 - 2026-12-09: Connect selected-route ADASIS turns to existing optional vNAVI ATC.
   Common 4B9/4BF and wrapped099/09A protocols require calc1, matching path,
   A9/spf0/road_attr bit3, fresh POSITION/HDA and exact frame sizes. MPP is not

@@ -187,6 +187,8 @@ jobs:
           openpilot/selfdrive/carrot/tests/test_cluster_live.py
           openpilot/selfdrive/ui/tests/test_carrot_hud_renderer.py
           opendbc_repo/opendbc/car/hyundai/tests/test_ev4_navi.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_ev4_rx_dbc.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_navi_lane_fields.py
           opendbc_repo/opendbc/car/hyundai/tests/test_common_navi_tbt.py
           opendbc_repo/opendbc/car/hyundai/tests/test_canfd_tbt_variant.py
           opendbc_repo/opendbc/car/hyundai/tests/test_navi_stub.py
