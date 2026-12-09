@@ -180,9 +180,9 @@ int main(int argc, char* argv[]) {
       int ret = util::set_realtime_priority(52);
       assert(ret == 0);
     }
-    // Main/logging encoders keep their established core 3 placement. Keep the
-    // independent Carrot Vision encoder off the UI and camera/control cores.
-    int ret = util::set_core_affinity({carrot_vision_mode ? 0 : 3});
+    // Place logging encoders with the msm_vidc IRQ on CPU 1 to reduce
+    // contention with pandad on CPU 3. Keep Carrot Vision on CPU 0.
+    int ret = util::set_core_affinity({carrot_vision_mode ? 0 : 1});
     assert(ret == 0);
   }
   if (argc > 1) {
