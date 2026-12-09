@@ -145,7 +145,20 @@
       [t("state", "obdd 상태"), live.state || s.message], [t("connected", "연결"), live.connected ? "예" : "아니오"],
       [t("dongle", "동글"), live.dongle || "-"], ["MAC", live.mac || "-"], [t("qps", "조회/초"), live.qps ?? "-"],
       [t("lastError", "마지막 오류"), live.lastError || "-"],
-    ]));
+    ]), howTo());
+  }
+
+  function howTo() {  // same order as Tools > Bluetooth connections (features/tools/bluetooth.js obdSteps)
+    const list = el("ol", null, "obd-note");
+    [t("how1", "OBD 포트에 블루투스 ELM327 동글을 꽂고 폰 앱은 끕니다(동글은 한 기기에만 붙습니다)."),
+     t("how2", "Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다."),
+     t("how3", "정차·크루즈 해제 상태에서 도구 > 블루투스 연결 > 장치 검색을 누릅니다."),
+     t("how4", "내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다."),
+     t("how5", "1분 안에 화면 우측 상단에 타이어 압력·온도가 나오고, 이 탭의 연결이 ‘예’가 됩니다."),
+     t("how6", "동글을 바꿀 때는 블루투스 연결에서 ‘삭제’를 누르고 새로 고릅니다.")].forEach((line) => list.append(el("li", line)));
+    const box = el("div");
+    box.append(el("p", t("howTitle", "OBD2 동글 연결 순서"), "obd-note"), list);
+    return box;
   }
 
   async function runSeq(steps) {

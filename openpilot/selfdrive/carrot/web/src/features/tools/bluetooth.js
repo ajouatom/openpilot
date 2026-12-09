@@ -2,9 +2,11 @@ import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS
 
 const WORDS = {
   ko: {
+    obdHowTitle: "OBD2 동글 연결 순서",
+    obdSteps: "OBD 포트에 블루투스 ELM327 동글을 꽂습니다. 폰 앱은 끄세요(동글은 한 기기에만 붙습니다).\nJoongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다.\n정차·크루즈 해제 상태에서 ‘장치 검색 (30초)’을 누릅니다.\n내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다.\n1분 안에 화면 우측 상단에 타이어 압력·온도가 나오면 끝입니다. 진단기는 도구 > OBD 진단기에 있습니다.\n동글을 바꿀 때는 ‘삭제’를 누르고 새로 고릅니다.",
+    remoteHow: "블루투스 리모컨: ‘블루투스 리모컨으로 사용’을 누르면 페어링 후 리모컨 설정이 열립니다.",
     obdUse: "OBD2 동글로 사용", obdTag: "OBD2 동글", obdNone: "OBD2 동글: 선택 안 됨", remoteUse: "블루투스 리모컨으로 사용", remoteSettings: "리모컨 설정",
     forgetConfirm: "이 장치의 저장된 연결 정보(페어링, 리모컨 매핑, OBD2 동글 지정)를 지웁니다. 장치는 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.", obdHint: "ELM327 추정 (FFF0)",
-    obdHelp: "장치를 검색한 뒤 ‘블루투스 리모컨으로 사용’ 또는 ‘OBD2 동글로 사용’을 고르세요. OBD2 동글은 OBD 포트에 꽂은 BLE ELM327이며, Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켜면 시동 중에 고른 동글에만 연결합니다.",
     fwCurrent: "펌웨어 최신", fwUpdating: "펌웨어 업데이트 중", fwVerify: "업데이트 확인 대기",
     b1Register: "B1 자동 연결 등록", b1Forget: "B1 자동 연결 해제",
     blinkerLeft: "왼쪽 방향지시등 켜기", blinkerRight: "오른쪽 방향지시등 켜기", hazard: "비상등 켜기/끄기 (CAN 시험, 0x1ea·SPAS2)", hazardFast: "빠른 비상등 켜기/끄기 (CAN 시험)",
@@ -41,9 +43,11 @@ const WORDS = {
     keyPrefix: "키", swipePrefix: "스와이프", tapPrefix: "터치",
   },
   en: {
+    obdHowTitle: "Connecting the OBD2 dongle",
+    obdSteps: "Plug a Bluetooth ELM327 dongle into the OBD port. Close the phone app (the dongle accepts one device at a time).\nTurn on Joongyu Lab > Device > OBD dongle (BLE).\nStationary with cruise off, press ‘Scan devices (30s)’.\nFind your dongle and press ‘Use as OBD2 dongle’. No pairing is needed.\nWithin a minute the tire pressure and temperature appear at the top right of the screen. The diagnostic tool is under Tools > OBD diagnostics.\nTo change dongles, press ‘Delete’ and choose the new one.",
+    remoteHow: "Bluetooth remote: press ‘Use as Bluetooth remote’; after pairing, the remote settings open.",
     obdUse: "Use as OBD2 dongle", obdTag: "OBD2 dongle", obdNone: "OBD2 dongle: none selected", remoteUse: "Use as Bluetooth remote", remoteSettings: "Remote settings",
     forgetConfirm: "Delete this device's saved connection (pairing, remote mapping, OBD2 dongle choice)? It shows up again when you scan, and you can choose it again.", obdHint: "likely ELM327 (FFF0)",
-    obdHelp: "Scan, then choose ‘Use as Bluetooth remote’ or ‘Use as OBD2 dongle’ for each device. The OBD2 dongle is a BLE ELM327 in the OBD port; with Joongyu Lab > Device > OBD dongle (BLE) on, the device connects only to the chosen dongle while the car is on.",
     fwCurrent: "Firmware current", fwUpdating: "Updating firmware", fwVerify: "Awaiting firmware verification",
     b1Register: "Register B1 auto-connect", b1Forget: "Remove B1 auto-connect",
     blinkerLeft: "Turn on left indicator", blinkerRight: "Turn on right indicator", hazard: "Hazard lights on/off (CAN test, 0x1ea or SPAS2)", hazardFast: "Fast hazard flash on/off (CAN test)",
@@ -80,9 +84,11 @@ const WORDS = {
     keyPrefix: "Key", swipePrefix: "Swipe", tapPrefix: "Tap",
   },
   zh: {
+    obdHowTitle: "OBD2 适配器连接步骤",
+    obdSteps: "将蓝牙 ELM327 适配器插入 OBD 接口，并关闭手机 App（适配器同时只能连接一台设备）。\n开启 Joongyu Lab > 设备 > OBD 适配器(BLE)。\n在停车且退出巡航的状态下点击“扫描设备 (30秒)”。\n找到你的适配器并点击“用作 OBD2 适配器”，无需配对。\n一分钟内屏幕右上角显示胎压和温度即完成。诊断工具在 工具 > OBD 诊断。\n更换适配器时点击“删除”后重新选择。",
+    remoteHow: "蓝牙遥控器：点击“用作蓝牙遥控器”，配对完成后会打开遥控器设置。",
     obdUse: "用作 OBD2 适配器", obdTag: "OBD2 适配器", obdNone: "OBD2 适配器: 未选择", remoteUse: "用作蓝牙遥控器", remoteSettings: "遥控器设置",
     forgetConfirm: "删除该设备保存的连接信息（配对、遥控映射、OBD2 适配器选择）？重新扫描后仍会显示，可以重新选择。", obdHint: "疑似 ELM327 (FFF0)",
-    obdHelp: "扫描后为每个设备选择“用作蓝牙遥控器”或“用作 OBD2 适配器”。OBD2 适配器是插在 OBD 接口上的 BLE ELM327；开启 Joongyu Lab > 设备 > OBD 适配器(BLE) 后，点火期间只连接所选适配器。",
     fwCurrent: "固件已是最新", fwUpdating: "正在更新固件", fwVerify: "等待验证固件",
     b1Register: "注册 B1 自动连接", b1Forget: "取消 B1 自动连接",
     blinkerLeft: "开启左转向灯", blinkerRight: "开启右转向灯",
@@ -143,6 +149,13 @@ let seenEvents = new Set();
 const element = (tag, text, className) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (className) e.className = className; return e; };
 const part = (id) => dialog.querySelector(`[data-bt="${id}"]`);
 const region = (id, tag = "div") => { const e = element(tag); e.dataset.bt = id; return e; };
+function howTo() {  // in-app steps: OBD2 dongle, then the one-line remote hint
+  const box = element("div"), list = element("ol");
+  for (const line of t("obdSteps").split("\n")) list.append(element("li", line));
+  const title = element("p"); title.append(element("strong", t("obdHowTitle")));
+  box.append(title, list, element("p", t("remoteHow")));
+  return box;
+}
 function button(label, action, mutation = true) {
   const e = element("button", t(label), "btn"); e.type = "button";
   if (mutation) e.dataset.mutation = "true";
@@ -313,7 +326,7 @@ function open() {
   const b1Forget = button("b1Forget", () => api("b1-forget"));
   b1Forget.dataset.bt = "b1Forget"; b1Forget.hidden = true;
   actions.append(b1Forget, radio, button("scan", () => api("scan")), button("cancel", () => api("cancel")));
-  dialog.append(header, element("p", t("help")), element("p", t("multi")), element("p", t("obdHelp")), region("status"), region("service"), region("b1Status"), region("obdStatus"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
+  dialog.append(header, element("p", t("help")), element("p", t("multi")), howTo(), region("status"), region("service"), region("b1Status"), region("obdStatus"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
   part("error").setAttribute("role", "alert"); part("status").setAttribute("role", "status");
   dialog.addEventListener("close", () => { clearTimeout(timer); /* Test expiry is explicit; closing never silently re-enables commands. */ });
   document.body.append(dialog); dialog.showModal(); lock();
