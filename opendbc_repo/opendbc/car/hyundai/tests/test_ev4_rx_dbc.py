@@ -95,3 +95,52 @@ def test_rx_header_layout(bus, address, length, sequence):
   parser.update([(1_000_000_000, [(address, data, bus)])])
   assert parser.vl[address]['CRC16'] == 0x1234
   assert parser.vl[address].get('RX_SEQUENCE') == sequence
+
+
+@pytest.mark.parametrize('payload,expected', [
+  ('a0087cf03f0a00fe', (1, 4, 0, 0, 62, 0)),
+  ('a002b414430800fe', (1, 1, 0, 0, 90, 2)),
+  ('a004b4f23f0800fe', (1, 2, 0, 0, 90, 1)),
+  ('a032b4a0420810fe', (1, 1, 3, 0, 90, 0)),
+  ('a042c8f43f0828fe', (1, 1, 4, 0, 100, 2)),
+  ('a0866c40450a18fe', (1, 3, 0, 1, 54, 0)),
+  ('2000fff13f0820fe', (0, 0, 0, 2, 255, 0)),
+])
+def test_bus1_logged_cruise_display(payload, expected):
+  parser = CANParser('kia_ev4_rx_bus1', [(0x2F0, 0)], 1)
+  parser.update([(1_000_000_000, [(0x2F0, bytes.fromhex(payload), 1)])])
+  fields = ('MainMode_ACC', 'ACCMode', 'InfoDisplay', 'DriverAlert', 'VSetDis', 'HUD_LEAD_INFO')
+  assert parser.vl[0x2F0] == dict(zip(fields, expected, strict=True))
+  assert CANDefine('kia_ev4_rx_bus1').dv[0x2F0]['VSetDis'][255] == 'NO_SPEED_VALUE'
+
+
+@pytest.mark.parametrize('bus', [0, 2])
+def test_logged_modulo_15_sequence(bus):
+  parser = CANParser(f'kia_ev4_rx_bus{bus}', [(0x37F, 0)], bus)
+  for tick, (header, value) in enumerate([('8ed0', 13), ('58e0', 14), ('4800', 0), ('f110', 1)], start=1):
+    payload = bytes.fromhex(header + '522049420100')
+    parser.update([(tick * 100_000_000, [(0x37F, payload, bus)])])
+    assert parser.vl[0x37F] == {'RX_SEQUENCE': value}
+
+
+@pytest.mark.parametrize('address,length', [
+  (0x415, 32), (0x416, 16), (0x417, 32), (0x418, 32),
+  (0x41B, 16), (0x41C, 16), (0x430, 16),
+])
+def test_bus2_crc_only(address, length):
+  parser = CANParser('kia_ev4_rx_bus2', [(address, 0)], 2)
+  assert parser.dbc.addr_to_msg[address].size == length
+  parser.update([(1_000_000_000, [(address, bytes.fromhex('3412') + bytes(length - 2), 2)])])
+  assert parser.vl[address] == {'CRC16': 0x1234}
+
+
+@pytest.mark.parametrize('lane_fow,form_of_way,lanes', [(0x42, 2, 4), (0x15, 5, 1), (0x93, 3, 9)])
+def test_bus0_segment_lane_fow(lane_fow, form_of_way, lanes):
+  parser = CANParser('kia_ev4_rx_bus0', [(0x099, 0)], 0)
+  data = bytearray(24)
+  data[10] = 1  # Main path 8 in the wrapped segment starting at byte 8.
+  data[11:14] = bytes((0xA9, lane_fow, 0xFF))
+  parser.update([(1_000_000_000, [(0x099, bytes(data), 0)])])
+  values = parser.vl[0x099]
+  assert values['SEGMENT_FOW'] == form_of_way
+  assert values['SEGMENT_LANE_COUNT'] == lanes

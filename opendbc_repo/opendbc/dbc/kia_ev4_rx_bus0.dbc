@@ -33,6 +33,8 @@ BO_ 152 EV4_RX_098: 16 XXX
 
 BO_ 153 EV4_RX_099: 24 XXX
  SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ SEGMENT_FOW : 96|4@1+ (1,0) [0|15] "" XXX
+ SG_ SEGMENT_LANE_COUNT : 100|4@1+ (1,0) [0|15] "" XXX
 
 BO_ 154 EV4_RX_09A: 24 XXX
  SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
@@ -197,6 +199,9 @@ BO_ 868 EV4_RX_364: 16 XXX
 BO_ 875 EV4_RX_36B: 16 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
+BO_ 895 EV4_RX_37F: 8 XXX
+ SG_ RX_SEQUENCE : 12|4@1+ (1,0) [0|14] "" XXX
+
 BO_ 901 EV4_RX_385: 8 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
@@ -264,9 +269,11 @@ BO_ 1072 EV4_RX_430: 16 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
 CM_ "EV4 physical bus 0: receive-side observations from driving logs. CRC16 is the observed Hyundai CAN FD checksum. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
+CM_ BO_ 153 "Raw form of way and lane count of the road segment, verified on path 8 with calculated route 0 or 1. Exclude all-FF segment padding and path resets. The segment can be ahead of the vehicle.";
 CM_ BO_ 160 "Counts correspond to WHEEL_SPEED_1 through WHEEL_SPEED_4 in order. Each increases in either travel direction and wraps from 254 to 0. Direction channels follow tick channels 3 and 4. Zero can also occur during transitions. Code 3 was not observed.";
 
 CM_ SG_ 426 CLU_SPEED_HALF_UNIT "Cluster speed observed with the cluster in metric mode.";
+CM_ SG_ 895 RX_SEQUENCE "Observed cycle 0 through 14, then 0. Code 15 was not observed.";
 
 VAL_ 101 BRAKE_PEDAL_RELEASED 0 "Pressed" 1 "Released";
 VAL_ 111 TCS_BRAKE_LIGHT 0 "Off" 1 "On";
