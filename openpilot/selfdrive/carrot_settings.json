@@ -775,6 +775,16 @@
           ]
         },
         {
+          "id": "SYS_PERF",
+          "ko": "성능·클럭",
+          "en": "Performance & Clock",
+          "zh": "性能与频率",
+          "params": [
+            "CpuClockMode",
+            "GpuClockMode"
+          ]
+        },
+        {
           "id": "SYS_SW",
           "ko": "소프트웨어",
           "en": "Software",
@@ -2574,6 +2584,76 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
+    },
+    {
+      "group": "시스템",
+      "name": "CpuClockMode",
+      "title": "CPU 클럭 제한",
+      "descr": "CPU 속도 상한을 선택합니다. 순정은 1.69 GHz입니다. 2.2 GHz 모드는 고성능 코어에 2,227.2 MHz 이하의 가장 높은 지원 단계를, 저전력 코어에 기기 최대값을 사용합니다. 제한 해제는 두 종류 모두 기기 최대값을 사용합니다.\n기본값은 순정입니다. 절전 중에는 순정으로 돌아가며 재부팅 없이 반영됩니다. 기기 온도가 80°C 이상이거나 열 상태가 정상이 아니면 순정으로 낮춥니다. 정상 상태에서 70°C 이하로 식으면 선택한 모드로 복귀합니다.\nC3/C3X에서는 발열이 매우 심할 수 있습니다. 순정 외 설정에 따른 문제는 사용자 책임입니다.",
+      "egroup": "SYSTEM",
+      "etitle": "CPU Clock Limit",
+      "edescr": "Select the CPU frequency limit. Stock caps both clusters at 1.69 GHz. The 2.2 GHz mode selects the highest supported step up to 2,227.2 MHz for the big cores and the hardware maximum for the little cores. Unlocked uses the hardware maximum for both.\nStock is the default. Changes take effect without a reboot. Power saving, a temperature of at least 80°C or non-green thermal status restores stock limits. After a thermal fallback, the selected mode resumes at 70°C or below with green status.\nC3/C3X devices may run very hot. You assume responsibility for issues caused by non-stock settings.",
+      "cgroup": "系统",
+      "ctitle": "CPU 频率限制",
+      "cdescr": "选择 CPU 频率上限。原厂模式将大小核都限制在 1.69 GHz。2.2 GHz 模式为大核选择不超过 2227.2 MHz 的最高可用档位，小核使用硬件最高频率。解除限制后大小核均使用硬件最高频率。\n默认为原厂模式，无需重启即可生效。省电时、温度达到 80°C 或热状态非绿色时恢复原厂设置。触发温度保护后，热状态为绿色且温度降至 70°C 或以下时恢复所选模式。\nC3/C3X 设备可能严重发热。使用非原厂设置造成的问题由用户自行负责。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "segmented",
+      "options": {
+        "ko": [
+          "순정 (1.69GHz)",
+          "2.2GHz",
+          "제한 해제"
+        ],
+        "en": [
+          "Stock (1.69GHz)",
+          "2.2GHz",
+          "Unlocked"
+        ],
+        "zh": [
+          "原厂 (1.69GHz)",
+          "2.2GHz",
+          "解除限制"
+        ]
+      },
+      "risk": "medium"
+    },
+    {
+      "group": "시스템",
+      "name": "GpuClockMode",
+      "title": "GPU 클럭 제한",
+      "descr": "GPU 속도 범위를 선택합니다. 순정은 596 MHz, 자동은 부하에 따라 596~710 MHz, 제한 해제는 710 MHz를 목표로 합니다. 실제 주파수는 기기와 커널에 따라 달라집니다.\n기본값은 순정입니다. 절전 중에는 순정으로 돌아가며 재부팅 없이 반영됩니다. 기기 온도가 80°C 이상이거나 열 상태가 정상이 아니면 순정으로 낮춥니다. 정상 상태에서 70°C 이하로 식으면 선택한 모드로 복귀합니다.\nC3/C3X에서는 발열이 매우 심할 수 있습니다. 순정 외 설정에 따른 문제는 사용자 책임입니다.",
+      "egroup": "SYSTEM",
+      "etitle": "GPU Clock Limit",
+      "edescr": "Select the GPU frequency range. Stock targets 596 MHz, Auto varies with load between 596 and 710 MHz, and Unlocked targets 710 MHz. Actual rates depend on the device and kernel.\nStock is the default. Changes take effect without a reboot. Power saving, a temperature of at least 80°C or non-green thermal status restores stock limits. After a thermal fallback, the selected mode resumes at 70°C or below with green status.\nC3/C3X devices may run very hot. You assume responsibility for issues caused by non-stock settings.",
+      "cgroup": "系统",
+      "ctitle": "GPU 频率限制",
+      "cdescr": "选择 GPU 频率范围。原厂目标为 596 MHz，自动模式根据负载在 596 至 710 MHz 之间调节，解除限制后目标为 710 MHz。实际频率取决于设备和内核。\n默认为原厂模式，无需重启即可生效。省电时、温度达到 80°C 或热状态非绿色时恢复原厂设置。触发温度保护后，热状态为绿色且温度降至 70°C 或以下时恢复所选模式。\nC3/C3X 设备可能严重发热。使用非原厂设置造成的问题由用户自行负责。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "segmented",
+      "options": {
+        "ko": [
+          "순정 (596MHz)",
+          "자동 (596~710)",
+          "제한 해제 (710)"
+        ],
+        "en": [
+          "Stock (596MHz)",
+          "Auto (596-710)",
+          "Unlocked (710)"
+        ],
+        "zh": [
+          "原厂 (596MHz)",
+          "自动 (596-710)",
+          "解除限制 (710)"
+        ]
+      },
+      "risk": "medium"
     },
     {
       "group": "시작",

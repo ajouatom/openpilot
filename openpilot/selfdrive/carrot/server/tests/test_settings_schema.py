@@ -405,6 +405,23 @@ def test_wide_camera_fallback_setting_is_exposed(settings, params):
   assert '{"UseWideCamera", {PERSISTENT, BOOL, "1"}}' in params_keys
 
 
+def test_cpu_and_gpu_clock_mode_settings_are_exposed_independently(settings, params):
+  by_name = {p["name"]: p for p in params}
+  for name in ("CpuClockMode", "GpuClockMode"):
+    item = by_name[name]
+    assert (item["min"], item["max"], item["default"]) == (0, 2, 0)
+    assert item["control"] == "segmented"
+    assert all(len(item["options"][lang]) == 3 for lang in ("ko", "en", "zh"))
+
+  system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
+  perf = next(group for group in system["groups"] if group["id"] == "SYS_PERF")
+  assert perf["params"] == ["CpuClockMode", "GpuClockMode"]
+
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"CpuClockMode", {PERSISTENT, INT, "0"}}' in params_keys
+  assert '{"GpuClockMode", {PERSISTENT, INT, "0"}}' in params_keys
+
+
 def test_driver_monitoring_setting_is_default_on_search_only_and_session_state_is_internal(settings, params):
   by_name = {p["name"]: p for p in params}
   enabled = by_name["DriverMonitoringEnabled"]

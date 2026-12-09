@@ -18,6 +18,10 @@ from openpilot.system.hardware.tici.pins import GPIO
 from openpilot.system.hardware.tici.amplifier import Amplifier
 
 MODEM_STATE_PATH = "/dev/shm/modem"
+CPU_STOCK_MAX_KHZ = "1689600"
+CPU_BIG_MID_MAX_KHZ = 2227200
+GPU_STOCK_LEVEL = "1"
+GPU_MAX_LEVEL = "0"
 
 NetworkType = log.DeviceState.NetworkType
 NetworkStrength = log.DeviceState.NetworkStrength
@@ -380,8 +384,7 @@ class Tici(HardwareBase):
       gov = 'ondemand' if powersave_enabled else 'performance'
       sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
       if not powersave_enabled:
-        # cap max core freq to 1689 Mhz
-        sudo_write('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
+        sudo_write(CPU_STOCK_MAX_KHZ, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
 
     # *** IRQ config ***
 
@@ -392,6 +395,55 @@ class Tici(HardwareBase):
     camera_irqs = ("a5", "cci", "cpas_camnoc", "cpas-cdm", "csid", "ife", "csid-lite", "ife-lite")
     for n in camera_irqs:
       affine_irq(6, n)
+
+  @staticmethod
+  def _cpu_target_freq(policy: str, mode: int) -> str:
+    if mode not in (1, 2):
+      return CPU_STOCK_MAX_KHZ
+
+    base = f"/sys/devices/system/cpu/cpufreq/policy{policy}"
+    if mode == 1 and policy == "4":
+      steps = sudo_read(f"{base}/scaling_available_frequencies").split()
+      eligible = [int(step) for step in steps if step.isdigit() and 0 < int(step) <= CPU_BIG_MID_MAX_KHZ]
+      if eligible:
+        return str(max(eligible))
+      if steps:
+        return CPU_STOCK_MAX_KHZ
+
+    maximum = sudo_read(f"{base}/cpuinfo_max_freq").strip()
+    if not maximum.isdigit() or int(maximum) <= 0:
+      return CPU_STOCK_MAX_KHZ
+    if mode == 1 and policy == "4":
+      return str(min(int(maximum), CPU_BIG_MID_MAX_KHZ))
+    return maximum
+
+  @staticmethod
+  def _apply_gpu_pwrlevel(mode: int) -> None:
+    # KGSL numbers the fastest level 0. Each write is clamped to the opposite
+    # bound, so expand the range before pinning it to a single level.
+    root = "/sys/class/kgsl/kgsl-3d0"
+    if mode in (1, 2):
+      sudo_write(GPU_MAX_LEVEL, f"{root}/max_pwrlevel")
+      sudo_write(GPU_STOCK_LEVEL if mode == 1 else GPU_MAX_LEVEL, f"{root}/min_pwrlevel")
+    else:
+      sudo_write(GPU_STOCK_LEVEL, f"{root}/min_pwrlevel")
+      sudo_write(GPU_STOCK_LEVEL, f"{root}/max_pwrlevel")
+    sudo_write("msm-adreno-tz" if mode == 1 else "performance", f"{root}/devfreq/governor")
+
+  def apply_clock_modes(self, cpu_mode: int, gpu_mode: int) -> None:
+    error = None
+    for policy in ("0", "4"):
+      target = self._cpu_target_freq(policy, cpu_mode)
+      try:
+        sudo_write(target, f"/sys/devices/system/cpu/cpufreq/policy{policy}/scaling_max_freq")
+      except OSError as exc:
+        if cpu_mode or gpu_mode:
+          raise
+        # A failed CPU reset must not prevent restoring the remaining limits.
+        error = exc
+    self._apply_gpu_pwrlevel(gpu_mode)
+    if error is not None:
+      raise error
 
   def get_gpu_usage_percent(self):
     try:

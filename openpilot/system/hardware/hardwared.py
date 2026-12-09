@@ -20,6 +20,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_HW
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.system.hardware import HARDWARE, TICI, AGNOS, PC
+from openpilot.system.hardware.clock import ClockController
 from openpilot.system.loggerd.config import get_available_percent
 from openpilot.system.statsd import statlog
 from openpilot.common.swaglog import cloudlog
@@ -213,6 +214,7 @@ def hardware_thread(end_event, hw_queue) -> None:
   in_car = False
   engaged_prev = False
   pwrsave = False
+  clocks = ClockController(HARDWARE) if TICI else None
   offroad_cycle_count = 0
 
   params = Params()
@@ -377,7 +379,11 @@ def hardware_thread(end_event, hw_queue) -> None:
 
     should_pwrsave = (not tesla_no_sleep) and not onroad_conditions["ignition"] and msg.deviceState.screenBrightnessPercent < 1e-3
     if should_pwrsave != pwrsave or (count == 0):
+      if clocks is not None and should_pwrsave:
+        clocks.restore_stock()  # Before the big cluster goes offline.
       HARDWARE.set_power_save(should_pwrsave)
+    if clocks is not None and not should_pwrsave:
+      clocks.update(params, all_comp_temp, thermal_status)
     pwrsave = should_pwrsave
 
     if should_start:

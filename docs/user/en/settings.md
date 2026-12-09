@@ -120,15 +120,15 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **234 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
+The current `carrot_settings.json` contains **234 parameters**. The menu totals include two search-only entries, the driver-monitoring exception and `NNFF`.
 
 | Category | Count | Groups |
 |---|---:|---|
 | Driving control | 143 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, Stock Navi (vNAVI), cruise and following gap |
 | ATC · Auto Turn | 16 | General ATC, Stock Navi ATC |
-| Vehicle and hardware | 32 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
+| Vehicle and hardware | 30 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 34 | Information, path, brightness/on-road view, external HUD |
-| System | 9 | Recording/power, network/map, sound, software |
+| System | 11 | Recording/power, camera, network/map, sound, performance and clock, software |
 
 ## ATC · Auto Turn
 
@@ -465,13 +465,15 @@ The Replay event timeline also identifies Carrot Navi connection and route-sessi
 <a id="system"></a>
 ## System
 
-The 12 system settings cover recording, power, network, maps, sound, and software menus.
+The System menu covers recording, power, camera, network, maps, sound, clock limits and software.
 
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
+| Camera | `UseWideCamera` | Wide camera selection |
 | Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language and volume |
+| Performance & Clock | `CpuClockMode`, `GpuClockMode` | Set CPU and GPU frequency limits independently |
 | Software | `SoftwareMenu` | Carrot Web software-menu availability |
 
 Check storage use for recording and network use, heat, and privacy before enabling live streaming.
@@ -479,6 +481,21 @@ Check storage use for recording and network use, heat, and privacy before enabli
 `SoundVolumeAdjust` changes general sound volume. DM's first audible warning has a 70% minimum output gain; its final warning always uses 100%, regardless of volume settings or ambient-noise attenuation. The preceding visual-only notice remains silent. See [driver monitoring](driver-monitoring.md) for details.
 
 Experimental DM switches to standard monitoring for 20 seconds only when moving traffic first appears after an absence. Additional vehicles do not extend it; experimental monitoring then resumes, with no empty-road bonus while traffic remains.
+
+### CPU and GPU clock limits
+
+Under **System → Performance & Clock**, choose separate CPU and GPU limits. Both default to `0` (Stock). The device saves your selections and applies them while awake without a reboot.
+
+| Mode | CPU Clock Limit (`CpuClockMode`) | GPU Clock Limit (`GpuClockMode`) |
+|---|---|---|
+| `0` Stock | Cap both clusters at 1.69 GHz | Target 596 MHz |
+| `1` | Use the highest supported step up to 2,227.2 MHz on big cores and the hardware maximum on little cores | Adjust between 596 and 710 MHz with load |
+| `2` Unlocked | Use the hardware maximum on both clusters | Target 710 MHz |
+
+Actual frequencies depend on device and kernel support. Power saving restores stock limits. A temperature of 80°C or higher or a non-green thermal status also restores both stock limits. After a thermal fallback, the device resumes the saved modes once the temperature is at or below 70°C and the thermal status is green.
+
+> [!WARNING]
+> C3/C3X devices can run very hot with non-stock settings. Return both settings to `0` if problems occur. You assume responsibility for issues caused by non-stock settings.
 
 <a id="always-on-changes"></a>
 ## Always-on changes (no setting)

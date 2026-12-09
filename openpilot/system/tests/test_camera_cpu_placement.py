@@ -23,6 +23,7 @@ def test_camera_irqs_follow_camerad_across_power_save():
   camera_core = int(cores[0])
   calls, writes = [], []
   set_power_save = load_function("openpilot/system/hardware/tici/hardware.py", "set_power_save", {
+    "CPU_STOCK_MAX_KHZ": "1689600",
     "affine_irq": lambda core, action: calls.append((core, action)),
     "sudo_write": lambda value, path: writes.append((value, path)),
   })

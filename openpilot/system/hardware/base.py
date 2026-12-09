@@ -187,6 +187,9 @@ class HardwareBase(ABC):
   def set_power_save(self, powersave_enabled):
     pass
 
+  def apply_clock_modes(self, cpu_mode: int, gpu_mode: int) -> None:
+    pass
+
   def get_gpu_usage_percent(self):
     return 0
 
