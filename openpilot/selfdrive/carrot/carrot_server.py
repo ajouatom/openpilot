@@ -17,7 +17,7 @@ def main():
   # Format: comma-separated core ids, e.g. CARROT_WEB_CORES="2,3".
   try:
     cores_env = os.environ.get("CARROT_WEB_CORES", "")
-    cores = [int(c) for c in cores_env.split(",") if c.strip() != ""] or [0, 1, 2, 3]
+    cores = [int(c) for c in cores_env.split(",") if c.strip() != ""] or [0, 1, 2]
     set_core_affinity(cores)
   except Exception:
     print("[carrot_server] failed to set core affinity")

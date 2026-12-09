@@ -142,7 +142,9 @@ def next_delay(work_wall, work_cpu):
 def configure_worker_scheduling():
   # The manager's spawn launcher can create logging/IPC threads before main().
   # Linux affinity/nice are per-thread; include those existing threads too.
-  allowed = os.sched_getaffinity(0) & {0, 1, 2, 3}
+  # Keep the nice19 signal observer off core3 (pandad CAN/SPI) when cores 0..2 are permitted.
+  current = os.sched_getaffinity(0)
+  allowed = (current & {0, 1, 2}) or (current & {0, 1, 2, 3})
   if not allowed:
     raise RuntimeError('no permitted little CPU for signal observer')
   for task in Path('/proc/self/task').iterdir():
