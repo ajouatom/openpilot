@@ -19,7 +19,6 @@ from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
 from openpilot.selfdrive.carrot.obd.diag import CLEAR, check
 
-NAME_PREFIX = 'infocar'
 WRITE_UUID = '0000fff2-0000-1000-8000-00805f9b34fb'
 NOTIFY_UUID = '0000fff1-0000-1000-8000-00805f9b34fb'
 INIT = ('ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP6', 'ATCAF1')  # echo/linefeed/spaces/headers off, ISO 15765-4 11 bit 500k
@@ -89,15 +88,17 @@ def sudo(*args, timeout=10.):
   return subprocess.run(('sudo', '-n') + args, capture_output=True, text=True, timeout=timeout, check=False)
 
 
-def _name(props):
-  return str(props.get('Name', props.get('Alias', ('s', '')))[1]).lower()
+def _address(props):
+  return str(props.get('Address', ('s', ''))[1]).upper()
 
 
 class BleLink:
   """One process-long link object: open()/close() per connection, restore() once when the feature stops."""
 
-  def __init__(self, prefix=NAME_PREFIX):
-    self.prefix = prefix
+  def __init__(self, target=lambda: ''):
+    # The dongle is the one the user picked on the Carrot Web Bluetooth page (ObdBleAddress), by MAC, never by name:
+    # ELM327 clones advertise many names. Re-read on every open() so a new pick applies on the next retry.
+    self.target, self.mac = target, ''
     self.conn = self.dev = self.write = None
     self.name = ''
     self.fd = -1
@@ -115,7 +116,10 @@ class BleLink:
     return self.call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')[0]
 
   def open(self, status):
-    """Radio on, LE-only adapter, find the dongle by name, connect, acquire notify. status(state) lets obdd publish."""
+    """Radio on, LE-only adapter, find the picked dongle, connect, acquire notify. status(state) lets obdd publish."""
+    self.mac = str(self.target() or '').strip().upper()
+    if not self.mac:  # nothing picked yet: leave the radio alone
+      raise LookupError('no dongle selected')
     status('radio')
     self.radio_changed |= sudo('test', '-f', ENABLED).returncode != 0
     for c in RADIO_ON:  # idempotent; also restarts the radio service if it died
@@ -170,7 +174,7 @@ class BleLink:
   def _find(self, connected=False):
     for path, ifaces in self.objects().items():
       props = ifaces.get(DEVICE)
-      if props and _name(props).startswith(self.prefix) and (not connected or props.get('Connected', ('b', False))[1]):
+      if props and _address(props) == self.mac and (not connected or props.get('Connected', ('b', False))[1]):
         # A discovered (not cached) entry carries RSSI; a connected one is ours from a previous run.
         if connected or 'RSSI' in props:
           return path
@@ -179,7 +183,7 @@ class BleLink:
   def _discover(self, adapter, status):
     status('searching')
     for path, ifaces in self.objects().items():  # a cached entry keeps the BR/EDR bearer that failed: forget it first
-      if DEVICE in ifaces and _name(ifaces[DEVICE]).startswith(self.prefix):
+      if DEVICE in ifaces and _address(ifaces[DEVICE]) == self.mac:
         with suppress(DBusErrorResponse):
           self.call(adapter, ADAPTER, 'RemoveDevice', 'o', (path,))
     self.call(adapter, ADAPTER, 'SetDiscoveryFilter', 'a{sv}', ({'Transport': ('s', 'le')},))
@@ -194,7 +198,7 @@ class BleLink:
     finally:
       with suppress(Exception):
         self.call(adapter, ADAPTER, 'StopDiscovery')
-    raise LookupError(f'no {self.prefix}* advertising')
+    raise LookupError(f'{self.mac} not advertising')
 
   def cmd(self, text, wait):
     while select.select([self.fd], [], [], 0)[0]:  # drop a late reply to an earlier command

@@ -349,6 +349,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"EnableCornerRadar", {PERSISTENT, INT, "0"}},
     {"RadarCutInLoadShed", {PERSISTENT, INT, "0"}},
     {"ObdBleDongle", {PERSISTENT, BOOL, "0"}},
+    {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the Carrot Web Bluetooth page (obdd connects only to it); empty = none
     {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
     {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},  // learned GPS speed / vEgo (speed_calib.py), 0 = not learned
     {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},

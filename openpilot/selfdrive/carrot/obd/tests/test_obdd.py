@@ -36,7 +36,7 @@ class FakeLink:
     status('searching')
     if self.fail_open:
       self.fail_open -= 1
-      raise LookupError('no infocar* advertising')
+      raise LookupError('AA:BB:CC:DD:EE:FF not advertising')
     status('connecting')
 
   def cmd(self, text, wait):
@@ -117,7 +117,7 @@ def test_elm_refuses_anything_but_0x22_reads(ecu, req):
 def test_backoff_then_connect_then_link_loss():
   d, link, clock, out = make(fail_open=2)
   d.step()
-  assert d.state == 'error:no infocar* advertising' and d.next_try == pytest.approx(clock.t + 5)
+  assert d.state == 'error:AA:BB:CC:DD:EE:FF not advertising' and d.next_try == pytest.approx(clock.t + 5)
   assert {'radio', 'searching'} <= {s['state'] for s in out}
   run_until(d, clock, d.next_try)
   d.step()
@@ -202,15 +202,29 @@ def test_ble_link_turns_bredr_off_once_and_restores_only_that(monkeypatch):
                        ('btmgmt', '--index', '0', 'power', 'on')]  # radio was already on: left alone
 
 
-def test_ble_link_finds_dongle_by_name_prefix():
+def test_ble_link_finds_only_the_picked_dongle():
+  # The user picks the dongle on the Carrot Web Bluetooth page (ObdBleAddress); names are never matched.
   from openpilot.selfdrive.carrot.obd.elm327 import DEVICE, BleLink
   objs = {
-    '/org/bluez/hci0/dev_AA': {DEVICE: {'Name': ('s', 'Galaxy Buds'), 'RSSI': ('n', -40)}},
-    '/org/bluez/hci0/dev_BB': {DEVICE: {'Alias': ('s', 'infocar180')}},  # cached, not seen in this scan
-    '/org/bluez/hci0/dev_CC': {DEVICE: {'Name': ('s', 'INFOCAR180'), 'RSSI': ('n', -70)}},
+    '/org/bluez/hci0/dev_AA': {DEVICE: {'Address': ('s', 'AA:AA:AA:AA:AA:AA'), 'Name': ('s', 'infocar180'), 'RSSI': ('n', -40)}},
+    '/org/bluez/hci0/dev_BB': {DEVICE: {'Address': ('s', 'BB:BB:BB:BB:BB:BB'), 'Alias': ('s', 'OBDII')}},  # cached, not seen in this scan
+    '/org/bluez/hci0/dev_CC': {DEVICE: {'Address': ('s', 'CC:CC:CC:CC:CC:CC'), 'Name': ('s', 'vLinker'), 'RSSI': ('n', -70)}},
   }
-  link = BleLink()
+  link = BleLink(target=lambda: 'bb:bb:bb:bb:bb:bb')
   link.objects = lambda: objs
-  assert link._find() == '/org/bluez/hci0/dev_CC' and link._find(connected=True) is None
+  link.mac = 'BB:BB:BB:BB:BB:BB'  # what open() reads from target()
+  assert link._find() is None and link._find(connected=True) is None  # same-name AA and other CC are ignored
+  objs['/org/bluez/hci0/dev_BB'][DEVICE]['RSSI'] = ('n', -60)
+  assert link._find() == '/org/bluez/hci0/dev_BB'
   objs['/org/bluez/hci0/dev_BB'][DEVICE]['Connected'] = ('b', True)
   assert link._find(connected=True) == '/org/bluez/hci0/dev_BB'
+
+
+def test_ble_link_without_a_picked_dongle_leaves_the_radio_alone(monkeypatch):
+  from openpilot.selfdrive.carrot.obd import elm327
+  calls = []
+  monkeypatch.setattr(elm327, 'sudo', lambda *a, **k: calls.append(a))
+  states = []
+  with pytest.raises(LookupError, match='no dongle selected'):
+    elm327.BleLink(target=lambda: '').open(states.append)
+  assert calls == [] and states == []

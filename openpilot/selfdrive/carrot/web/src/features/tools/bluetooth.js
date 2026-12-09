@@ -2,6 +2,8 @@ import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS
 
 const WORDS = {
   ko: {
+    obdUse: "OBD 동글로 사용", obdForget: "OBD 동글 해제", obdTag: "OBD 동글", obdNone: "OBD 동글: 선택 안 됨", obdHint: "ELM327 추정 (FFF0)",
+    obdHelp: "OBD 동글: OBD 포트에 꽂은 BLE ELM327 동글을 검색한 뒤 ‘OBD 동글로 사용’을 누르세요. 페어링은 필요 없습니다. Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켜면 시동 중에 고른 장치에만 연결합니다.",
     fwCurrent: "펌웨어 최신", fwUpdating: "펌웨어 업데이트 중", fwVerify: "업데이트 확인 대기",
     b1Register: "B1 자동 연결 등록", b1Forget: "B1 자동 연결 해제",
     blinkerLeft: "왼쪽 방향지시등 켜기", blinkerRight: "오른쪽 방향지시등 켜기", hazard: "비상등 켜기/끄기 (CAN 시험, 0x1ea·SPAS2)", hazardFast: "빠른 비상등 켜기/끄기 (CAN 시험)",
@@ -38,6 +40,8 @@ const WORDS = {
     keyPrefix: "키", swipePrefix: "스와이프", tapPrefix: "터치",
   },
   en: {
+    obdUse: "Use as OBD dongle", obdForget: "Remove OBD dongle", obdTag: "OBD dongle", obdNone: "OBD dongle: none selected", obdHint: "likely ELM327 (FFF0)",
+    obdHelp: "OBD dongle: scan for the BLE ELM327 dongle in the OBD port and press ‘Use as OBD dongle’. No pairing is needed. With Joongyu Lab > Device > OBD dongle (BLE) on, the device connects only to the chosen dongle while the car is on.",
     fwCurrent: "Firmware current", fwUpdating: "Updating firmware", fwVerify: "Awaiting firmware verification",
     b1Register: "Register B1 auto-connect", b1Forget: "Remove B1 auto-connect",
     blinkerLeft: "Turn on left indicator", blinkerRight: "Turn on right indicator", hazard: "Hazard lights on/off (CAN test, 0x1ea or SPAS2)", hazardFast: "Fast hazard flash on/off (CAN test)",
@@ -74,6 +78,8 @@ const WORDS = {
     keyPrefix: "Key", swipePrefix: "Swipe", tapPrefix: "Tap",
   },
   zh: {
+    obdUse: "用作 OBD 适配器", obdForget: "移除 OBD 适配器", obdTag: "OBD 适配器", obdNone: "OBD 适配器: 未选择", obdHint: "疑似 ELM327 (FFF0)",
+    obdHelp: "OBD 适配器: 扫描插在 OBD 接口上的 BLE ELM327 适配器后，点击“用作 OBD 适配器”。无需配对。开启 Joongyu Lab > 设备 > OBD 适配器(BLE) 后，点火期间只连接所选设备。",
     fwCurrent: "固件已是最新", fwUpdating: "正在更新固件", fwVerify: "等待验证固件",
     b1Register: "注册 B1 自动连接", b1Forget: "取消 B1 自动连接",
     blinkerLeft: "开启左转向灯", blinkerRight: "开启右转向灯",
@@ -111,6 +117,7 @@ const WORDS = {
     keyPrefix: "按键", swipePrefix: "滑动", tapPrefix: "点击",
   },
 };
+const OBD_SERVICE = "0000fff0-0000-1000-8000-00805f9b34fb";  // ELM327 BLE GATT service (hint only; the user picks the dongle)
 const DEFAULTS = { up: "accelCruise", down: "decelCruise", left: "laneLeft", right: "laneRight", center: "paddleDecel", "1": "gapAdjustCruise", "2": "none" };
 const ACTIONS = REMOTE_ACTIONS;
 let dialog, state, selected, draft, timer, devicesSignature, busy = false, promptId, dirty = false;
@@ -211,7 +218,7 @@ function renderMappings() {
 }
 function renderDevices() {
   const devices = [...state.devices].sort((a, b) => Number(b.paired) - Number(a.paired) || a.address.localeCompare(b.address));
-  const signature = JSON.stringify(devices.map(({ address, name, paired, connected, battery, uuids }) => ({ address, name, paired, connected, battery, uuids, enrolled: state.b1?.address,
+  const signature = JSON.stringify(devices.map(({ address, name, paired, connected, battery, uuids }) => ({ address, name, paired, connected, battery, uuids, enrolled: state.b1?.address, obd: state.obd?.address,
     enabled: state.config.devices[address]?.enabled, grabbed: state.runtime.grabbed?.includes(address) })));
   if (signature === devicesSignature) return;
   devicesSignature = signature;
@@ -219,7 +226,9 @@ function renderDevices() {
   if (!state.devices.length) list.append(element("p", t("empty")));
   for (const device of devices) {
     const card = element("div", null, "bt-device"), name = element("strong", device.name || device.address);
-    const meta = [device.address, device.connected ? t("connected") : device.paired ? t("paired") : "", device.battery != null ? `${t("battery")} ${device.battery}%` : ""].filter(Boolean);
+    const isObd = state.obd?.address === device.address;
+    const meta = [device.address, device.connected ? t("connected") : device.paired ? t("paired") : "", device.battery != null ? `${t("battery")} ${device.battery}%` : "",
+      isObd ? t("obdTag") : device.uuids?.includes(OBD_SERVICE) ? t("obdHint") : ""].filter(Boolean);
     card.append(name, element("div", meta.join(" · ")));
     if (state.config.devices[device.address]) card.append(element("div", `${t(state.config.devices[device.address].enabled ? "mappingOn" : "mappingOff")}${state.runtime.grabbed?.includes(device.address) ? ` · ${t("receiving")}` : ""}`));
     const actions = element("div", null, "bt-actions");
@@ -227,13 +236,17 @@ function renderDevices() {
       if (state.b1?.address !== device.address) actions.append(button("b1Register", async () => {
         await api("b1-register", { address: device.address });
       }));
-    } else if (!device.paired) actions.append(button("pair", () => api("pair", { address: device.address })));
-    else {
-      actions.append(button(device.connected ? "disconnect" : "connect", () => api(device.connected ? "disconnect" : "connect", { address: device.address })),
-        button("forget", async () => {
-          await api("forget", { address: device.address });
-          if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
-        }), button("profile", () => selectDevice(device), false));
+    } else {
+      // OBD dongle: BLE GATT, no pairing; obdd connects only to the picked MAC (ObdBleAddress).
+      actions.append(isObd ? button("obdForget", () => api("obd-forget")) : button("obdUse", () => api("obd-select", { address: device.address })));
+      if (!device.paired) actions.append(button("pair", () => api("pair", { address: device.address })));
+      else {
+        actions.append(button(device.connected ? "disconnect" : "connect", () => api(device.connected ? "disconnect" : "connect", { address: device.address })),
+          button("forget", async () => {
+            await api("forget", { address: device.address });
+            if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
+          }), button("profile", () => selectDevice(device), false));
+      }
     }
     card.append(actions); list.append(card);
   }
@@ -260,6 +273,8 @@ async function refresh() {
   const firmwareLabel = { current: "fwCurrent", updating: "fwUpdating", "waiting for reboot": "fwVerify", "waiting for build identity": "fwVerify" }[state.b1?.firmware];
   part("b1Status").textContent = state.b1?.address ? ["Carrot-B1", state.b1.address, b1StateLabel(state.b1.state), firmwareLabel && t(firmwareLabel)].filter(Boolean).join(" · ") : "";
   part("b1Forget").hidden = !state.b1?.address;
+  const obd = state.devices.find(d => d.address === state.obd?.address);
+  part("obdStatus").textContent = state.obd?.address ? `${t("obdTag")}: ${[obd?.name, state.obd.address].filter(Boolean).join(" · ")}` : t("obdNone");
   renderDevices(); renderPrompt();
   const learning = state.runtime.learning;
   if (draft) {
@@ -286,7 +301,7 @@ function open() {
   const b1Forget = button("b1Forget", () => api("b1-forget"));
   b1Forget.dataset.bt = "b1Forget"; b1Forget.hidden = true;
   actions.append(b1Forget, radio, button("scan", () => api("scan")), button("cancel", () => api("cancel")));
-  dialog.append(header, element("p", t("help")), element("p", t("multi")), region("status"), region("service"), region("b1Status"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
+  dialog.append(header, element("p", t("help")), element("p", t("multi")), element("p", t("obdHelp")), region("status"), region("service"), region("b1Status"), region("obdStatus"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
   part("error").setAttribute("role", "alert"); part("status").setAttribute("role", "status");
   dialog.addEventListener("close", () => { clearTimeout(timer); /* Test expiry is explicit; closing never silently re-enables commands. */ });
   document.body.append(dialog); dialog.showModal(); lock();

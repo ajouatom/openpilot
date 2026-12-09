@@ -280,7 +280,11 @@ def main():
     return sm.alive['carState'] and sm.valid['carState'] and is_parked(sm['carState'])
 
   os.makedirs(DIAG_DIR, exist_ok=True)
-  d = Obdd(BleLink(), send, enabled=lambda: params.get_bool('ObdBleDongle'), qdir=DIAG_DIR, parked=parked)
+  def dongle():
+    v = params.get('ObdBleAddress')  # picked on the Carrot Web Bluetooth page
+    return v.decode() if isinstance(v, bytes) else (v or '')
+
+  d = Obdd(BleLink(target=dongle), send, enabled=lambda: params.get_bool('ObdBleDongle'), qdir=DIAG_DIR, parked=parked)
   try:
     while True:
       try:
