@@ -1,5 +1,24 @@
 # Repository memory
 
+- 2026-12-09: Connect selected-route ADASIS turns to existing optional vNAVI ATC.
+  Common 4B9/4BF and wrapped099/09A protocols require calc1, matching path,
+  A9/spf0/road_attr bit3, fresh POSITION/HDA and exact frame sizes. MPP is not
+  guidance. Consume all ordered segment receipts so a same-batch recalculation
+  cannot disappear; padding cannot renew route TTL. Clear on reset/cancel/path
+  change/lost liveness/odometer reset/unalignable burst. Ignore sub-metre stopped
+  vEgo jitter. Ordinary-road45..135deg turns only; wait1s for neighboring points,
+  reject compound/U-turn geometry and bound passage hold35m/8s. Explicit24B TBT
+  owns even unknown/cancel icons; once seen, dropout cannot switch to ADASIS.
+  Append CarState.vehicleNaviTurnSource@141 to keep source/hold lifecycles distinct.
+  Existing external-navigation/Mapbox priority and default-OFF remain; no device
+  changes. Owner125c recorded navigation replay12757 updates includes firstleft
+  and recalculation release. Seven other full segments: I5/EV6PE same active-route
+  format, EV4/PV5 wrapped format plus explicitTBT, I5N/I9 unguided, GV80 alternate
+  protocol not promoted. These samples do not prove other cars' actual turn control.
+  Related977 local checks incl replay pass;25Wiki checks pass. KO/EN guides,
+  catalog and Wiki explain limits. Native CI follows publication. Private evidence:
+  new-chat/work/stub-guidance-20261209/{comparison,atc-replay.json,atc-tests.xml}.
+
 - 2026-12-09: Owner125c06:54..07:07 guidance run:26 rlog/qcamera files SHA-matched
   from verified comma,205157691 bytes.4,159,469 RX frames contain no0x2A3/4DC/4C1.
   Bus0 0x4BF:882 frames,441 padding;69 A9 bit3-OFF then372 bit3-ON.
