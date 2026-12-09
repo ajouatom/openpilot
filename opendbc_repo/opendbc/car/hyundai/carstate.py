@@ -1440,6 +1440,8 @@ class CarState(CarStateBase):
     if btype not in (VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE, VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE):
       return None
     path_index = int(values.get("STUB_PATH_INDEX", 63))
+    if path_index in (0, 63):
+      return None
     turn_angle = float(values.get("STUB_TURN_ANGLE", 0.0))
     jtype = 1 if btype == VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE else 2
     if turn_angle > 0.0:
@@ -1659,14 +1661,35 @@ class CarState(CarStateBase):
           if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
             self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
 
-    if self.navi_stub_09a is not None and self.navi_stub_msg in cp.ts_nanos:
-      timestamp = self._vehicle_navi_curve_timestamp(cp, self.navi_stub_msg)
-      if timestamp > self.vehicleNaviStubTimestamp:
-        self.vehicleNaviStubTimestamp = timestamp
-        if timestamp > self.vehicleNaviRouteResetTimestamp:
-          stub = self._decode_vehicle_navi_stub(self.navi_stub_09a)
-          if stub is not None and (self.vehicleNaviCurvePathIndex is None or stub["path_index"] == self.vehicleNaviCurvePathIndex):
-            self._add_vehicle_navi_junction(stub)
+    if self.navi_stub_09a is not None:
+      # A navigation burst can end in MPP/empty padding. vl contains only that
+      # last frame; consume every accepted receipt without promoting MPP to TBT.
+      latest = self.vehicleNaviStubTimestamp
+      for timestamp, values in self._vehicle_navi_stub_batch(cp, self.navi_stub_msg):
+        if timestamp <= max(self.vehicleNaviStubTimestamp, self.vehicleNaviRouteResetTimestamp):
+          continue
+        latest = max(latest, timestamp)
+        stub = self._decode_vehicle_navi_stub(values)
+        if stub is not None and (self.vehicleNaviCurvePathIndex is None or stub["path_index"] == self.vehicleNaviCurvePathIndex):
+          self._add_vehicle_navi_junction(stub)
+      self.vehicleNaviStubTimestamp = latest
+
+  @staticmethod
+  def _vehicle_navi_stub_batch(cp, name):
+    address, size = (0x09A, 24) if name == CANFD_NAVI_STUB_MSG else (0x4BF, 8)
+    state = cp.message_states.get(address)
+    values = cp.vl_all.get(name, {})
+    count = len(values.get("STUB_OFFSET", ()))
+    # Parser timestamps and vl_all contain only accepted frames, in the same
+    # order. Do not align a truncated timestamp ring with a larger value batch.
+    if state is None or state.size != size or count == 0 or count > len(state.timestamps):
+      return
+    if any(len(v) != count for v in values.values()):
+      return
+    now = cp._last_update_nanos
+    for i, timestamp in enumerate(list(state.timestamps)[-count:]):
+      if timestamp > 0 and 0 <= now - timestamp <= VEHICLE_NAVI_HDA_TIMEOUT_NS:
+        yield timestamp, {key: samples[i] for key, samples in values.items()}
 
   def _vehicle_navi_hda_state(self, cp):
     if self.hda_info_4a3 is None or self.hda_info_msg not in cp.ts_nanos:
@@ -3779,6 +3802,10 @@ class CarState(CarStateBase):
     CAN = CanBus(CP)
     tbt_dbc = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else None
     pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=tbt_dbc))
+    # Validate each stub before it enters vl_all, including a malformed frame
+    # followed by a correctly-sized one in the same parser update.
+    stub_address = 0x09A if ev4_navi or wrapped_navi else 0x4BF
+    pt_parser.message_states[stub_address].enforce_size = True
     if CP.extFlags & HyundaiExtFlags.EV_MODE_STATUS_230:
       # Display-only while the signal is fleet-validated: checksum and freshness
       # gate the value without making a counter/alive fault disable controls.

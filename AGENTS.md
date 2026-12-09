@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-09: Review Ioniq5N report against owner PE routes11a6/1250/1257/1258/1259.
+  Twelve rlogs inspected;907 Bus0 0x4BF frames:457 MPP0xA9 and450 all-FF.
+  Raw/DBC field replay agrees;all MPP rattr bit3 OFF, including+101.25deg.
+  Guidance-OFF1257/1258 cannot establish selected-route turns;do not promote
+  MPP or adopt report angle/FOW/15m policies without paired guidance evidence.
+  Consume all accepted 0x4BF/8B and0x09A/24B stubs, preserving individual receipt
+  age/reset/path gates;reject per-frame DLC and path0/63.17 baseline regressions;
+  48 focused tests and907-frame replay pass.568 related checks/598 subtests pass;
+  parser_can_valid initial-grace expectation also fails unchanged baseline.
+  Native CI includes new tests. No settings, vehicle writes or road validation.
+  Private scratch new-chat/work/ioniq5n-report stores extraction/replay evidence.
+
 - 2026-12-09: Owner125c last five rlogs read from the verified comma (not yet
   on NAS), SHA-matched. BT Kick taps stop ~1s after first send and typically
   show two raw lamp pulses;11/12.49..18.14 lane change outlasts lamp13.58.
