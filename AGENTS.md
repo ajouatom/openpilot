@@ -1,5 +1,58 @@
 # Repository memory
 
+- 2026-12-10: Integrate PR620 Tesla Model Y Gen2 receive support, excluding its
+  installer remote rewrite. Require Model Y, bus2 0x399/8B, bus0 0x1E5/8B and
+  no legacy UI_warning/7B; vehicle body bus needs both 0x3F5/8B and 0x40A/8B.
+  Missing belt wiring stays unlatched; enforce new body-frame lengths and replace
+  Panda's UI_warning watchdog with VehicleStatus instead of dropping body liveness.
+  Preserve legacy radar/settings/FSD/control paths. Ten private NAS segments:
+  eight legacy streams/50852 updates match baseline CarState and parser validity;
+  two Gen2-format streams pass5954 post-warmup parser updates. Protocol matches
+  do not independently identify hardware revisions or prove closed-loop control.
+  Local1265 tests/877 subtests pass,49 abstract/nonapplicable skips; Windows CFFI
+  test binding groups the packed ID word to match GCC data offset6. Linux CI
+  follows publication. Model X retains baseline missing torque-table limitation;
+  only its Tesla-specific configuration is tested. No vehicle writes or road test.
+
+- 2026-12-10: Review and integrate PR618 Bosch isolated incomplete-scan grace.
+  Skip one incomplete 10 Hz scan without feeding partial slots to association;
+  repeated drops within 1 s, malformed/time errors and 300 ms stale data still
+  fault. Hold at most 250 ms. Limit acceleration midpoint interpolation to an
+  individual object gap below 300 ms as well as a single provider skip; two
+  absent-object regressions fail on the submitted PR and pass with this bound.
+  734 focused Bosch checks pass with desktop hardware/IPC stubs. A retained
+  Elantra rlog gives 600 identical normal provider outputs; injecting one missing
+  frame skips once and recovers. This is recorded-input replay, not road proof or
+  a fix for the underlying SPI dack_nack. Shared image/NAS validation follows.
+  No vehicle writes. Private evidence: new-chat/work/pr618-core-20261210.
+
+- 2026-12-10: CPU placement audit: September22 approved parked C4 A/B/A used
+  planner/radarcan4, card/radard5, controls/selfdrived/camera6, model/DM7.
+  Later approved display-only changes did not move these critical processes.
+  PR617/083ac63f (ssikssik; merged by thftgr December9 22:04 KST) moves
+  selfdrived6->7, radard5->4, encoder3->1, touch/display IRQ5->2 and narrows
+  background masks; numerical realtime priorities and clock limits stay intact.
+  Reviewed author's nine available PRs; no earlier CPU-affinity mutation found.
+  PR619 clock options remain separate/unmerged at this audit. Owner morning
+  before/after logs verify the new placements. Radar/UI runnable wait improves,
+  planner/radarcan and early DM wait worsens; model inference is similar before
+  Jetson activity, whose onset coincides with later inference growth. Different
+  driving/thermal workloads prevent causal or universal-performance claims.
+  Do not treat this audit as approval of a new critical-core policy or as a
+  vehicle deployment. CPU changes are reviewed here, not silently reverted.
+
+- 2026-12-10: Restrict lane-change speech to the initiating ATC maneuver.
+  Matching navigation direction alone announced manual lever changes. Append
+  modelV2.meta.atcLaneChange@38 (default false), latch origin at actual start,
+  preserve it through finishing, and clear at wait/off/cancellation. Include
+  pre-lane ATC and authenticated native TBT lamp input; ordinary lamps, driver
+  levers and explicit remote requests are not proof of ATC origin. This metadata
+  only gates audio; steering, speed and lamp admission are unchanged. Twelve
+  baseline audio regressions fail; related 1424 local checks pass, 26 native
+  cases defer to CI. Serialized publisher/consumer and origin lifecycle tested.
+  KO/EN guides and manual ATC Wiki updated. No vehicle writes. Private evidence:
+  at/work/atc-audio-origin. Native CI follows publication.
+
 - 2026-12-09: Merge PR615/616 receive definitions; keep EV4 bus-specific RX DBCs
   observational, not active control DBCs. Generalize shared POSITION MAP_LANE_COUNT
   at legacy4B4 bit50/wrapped363 bit114 and SEGMENT_FOW/LANE_COUNT at4B9 bit32/36,

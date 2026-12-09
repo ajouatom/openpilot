@@ -69,14 +69,15 @@ def test_ui_updates_onroad_policy_even_without_a_render(big_ui, device_type):
 
 
 def test_camera_isolated_from_card_and_planner_without_priority_changes():
-  # Separate card/radard and planner/radarcan; share camera with short controls.
+  # Group the radar and planning work on CPU 4. Keep selfdrived below modeld
+  # in priority on CPU 7 and leave controlsd with camerad on CPU 6.
   placements = {
     "openpilot/selfdrive/car/card.py": (5, "Priority.CTRL_HIGH"),
     "openpilot/selfdrive/controls/controlsd.py": (6, "Priority.CTRL_HIGH"),
-    "openpilot/selfdrive/selfdrived/selfdrived.py": (6, "Priority.CTRL_HIGH"),
+    "openpilot/selfdrive/selfdrived/selfdrived.py": (7, "Priority.CTRL_HIGH"),
     "openpilot/selfdrive/controls/plannerd.py": (4, "Priority.CTRL_LOW"),
     "openpilot/selfdrive/carrot/radar/radarcan.py": (4, "Priority.CTRL_LOW"),
-    "openpilot/selfdrive/carrot/radar/radard_dpath.py": (5, "Priority.CTRL_LOW"),
+    "openpilot/selfdrive/carrot/radar/radard_dpath.py": (4, "Priority.CTRL_LOW"),
     "openpilot/selfdrive/modeld/modeld.py": (7, "54"),
   }
   for path, (core, priority) in placements.items():
@@ -86,3 +87,11 @@ def test_camera_isolated_from_card_and_planner_without_priority_changes():
     assert len(calls) == 1, path
     assert ast.literal_eval(calls[0].args[0]) == core, path
     assert ast.unparse(calls[0].args[1]) == priority, path
+
+
+def test_encoder_and_display_irqs_avoid_pandad_and_card_cpus():
+  encoderd_src = (ROOT / "openpilot/system/loggerd/encoderd.cc").read_text(encoding="utf-8")
+  assert "util::set_core_affinity({carrot_vision_mode ? 0 : 1})" in encoderd_src
+  hw_src = (ROOT / "openpilot/system/hardware/tici/hardware.py").read_text(encoding="utf-8")
+  assert 'affine_irq(2, "fts_ts")' in hw_src
+  assert 'affine_irq(2, "msm_drm")' in hw_src

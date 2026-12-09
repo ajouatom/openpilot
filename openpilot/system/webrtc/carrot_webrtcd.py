@@ -45,7 +45,7 @@ def main() -> None:
 
   try:
     from openpilot.common.realtime import set_core_affinity
-    cores = [int(core) for core in os.getenv("CARROT_VISION_WEBRTC_CORES", "0,1,2,3").split(",") if core.strip()]
+    cores = [int(core) for core in os.getenv("CARROT_VISION_WEBRTC_CORES", "0,1,2").split(",") if core.strip()]
     if cores:
       set_core_affinity(cores)
   except Exception:

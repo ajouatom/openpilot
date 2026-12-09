@@ -596,7 +596,11 @@ class TestBoschCameraPublicationSafety:
       seen.append(got)
       return original(got, *a, **kw)
     monkeypatch.setattr(provider.qualifier, 'update', qualify)
-    output = provider._finish_scan(1_000_000_000, 0, (), 10., 0., ())
+    from opendbc.car.hyundai.radar_bosch import BOSCH_INACTIVE_WORD, BOSCH_TRACK_ADDRESSES, _BoschCanFrame
+    inactive = BOSCH_INACTIVE_WORD.to_bytes(4, 'little') * 2
+    frames = tuple(_BoschCanFrame(1_000_000_000, addr, inactive, idx)
+                   for idx, addr in enumerate(sorted(BOSCH_TRACK_ADDRESSES)))
+    output = provider._finish_scan(1_000_000_000, 0, frames, 10., 0., ())
     assert seen == [objects] and seen[0] is objects
     assert output is objects
     view = provider.publication_view(output)
