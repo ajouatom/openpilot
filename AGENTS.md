@@ -15,7 +15,9 @@
   and recalculation release. Seven other full segments: I5/EV6PE same active-route
   format, EV4/PV5 wrapped format plus explicitTBT, I5N/I9 unguided, GV80 alternate
   protocol not promoted. These samples do not prove other cars' actual turn control.
-  Related977 local checks incl replay pass;25Wiki checks pass. KO/EN guides,
+  Related982 local checks incl replay pass;25Wiki checks pass. Publish geometry
+  after existing section/bump/ramp decisions so their explicit-TBT policies stay
+  independent of this optional ATC input (five integration regressions). KO/EN guides,
   catalog and Wiki explain limits. Native CI follows publication. Private evidence:
   new-chat/work/stub-guidance-20261209/{comparison,atc-replay.json,atc-tests.xml}.
 

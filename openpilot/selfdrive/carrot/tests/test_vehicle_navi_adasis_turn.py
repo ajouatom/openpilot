@@ -162,6 +162,18 @@ def test_overflow_cannot_hide_route_reset_and_retain_an_old_turn(navi):
   assert n.settled(2.04, n.stub()).vehicleNaviTurnInfo == -1
 
 
+def test_geometry_is_not_an_explicit_tbt_for_section_decisions(navi, monkeypatch):
+  n = navi
+  seen = []
+  original = n.cs._vehicle_navi_section_route_exits_early
+  def observe(ret):
+    seen.append(ret.vehicleNaviTurnInfo)
+    return original(ret)
+  monkeypatch.setattr(n.cs, '_vehicle_navi_section_route_exits_early', observe)
+  assert n.settled(1.01, n.stub()).vehicleNaviTurnInfo == 1
+  assert seen and set(seen) == {-1}
+
+
 def test_explicit_tbt_including_cancel_prevents_horizon_fallback(navi):
   n = navi
   cp = n.parsers[Bus.pt]

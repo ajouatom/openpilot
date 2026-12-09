@@ -2877,6 +2877,21 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
+    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt)
+    # Geometry-derived turns are an ATC input only. Publish after existing
+    # section/bump/ramp decisions, which require their original explicit TBT.
+    turn_receiver = getattr(self, 'navi_turn', None)
+    if turn_receiver is not None:
+      link_class, _, hda_fresh = self._vehicle_navi_hda_state(cp)
+      turn = turn_receiver.update(cp, self.totalDistance, hda_fresh=hda_fresh, link_class=link_class,
+                                  tbt_present=ret.vehicleNaviTurnSource == 1)
+      if ret.vehicleNaviTurnSource == 0:
+        ret.vehicleNaviTurnSource = 2
+        if turn is not None:
+          ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
+    return camera_active
+
+  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt=None):
     ret.speedBumpDistance = 0.0
     ret.schoolZoneActive = False
     ret.vehicleNaviActive = False
@@ -3130,16 +3145,6 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
-    # Feed common, selected-route horizon turns into the existing ATC contract.
-    # Fresh explicit TBT has priority, including cancellation and unknown icons.
-    turn_receiver = getattr(self, 'navi_turn', None)
-    if turn_receiver is not None:
-      turn = turn_receiver.update(cp, self.totalDistance, hda_fresh=hda_fresh, link_class=link_class,
-                                  tbt_present=ret.vehicleNaviTurnSource == 1)
-      if ret.vehicleNaviTurnSource == 0:
-        ret.vehicleNaviTurnSource = 2
-        if turn is not None:
-          ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
