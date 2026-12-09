@@ -29,3 +29,69 @@ def test_bus_specific_sequence_wrap(bus, address, encoded, expected):
     payload = bytes(2) + bytes([raw]) + bytes(29)
     parser.update([(tick * 10_000_000, [(address, payload, bus)])])
     assert parser.vl[address]['RX_SEQUENCE'] == sequence
+
+
+@pytest.mark.parametrize('bus', [0, 2])
+@pytest.mark.parametrize('payload,dir3,dir4', [
+  ('0dfdc2c7f952000000000000000000000020010000000000', 0, 0),
+  ('850d0ef84babe1501f0d1b0d1b0d160d0020010000000000', 1, 1),
+  ('b7eeddb6113a3aa006000c00000000000020010000000000', 2, 2),
+  ('83a8cc901afc35600f000e000c0010000020010000000000', 2, 1),
+  ('ba15ec36651de9900e000c000d000e000020010000000000', 1, 2),
+  ('87ca6cfacbfd184006000600060006000020010000000000', 0, 1),
+])
+def test_wheel_directions(bus, payload, dir3, dir4):
+  dbc = f'kia_ev4_rx_bus{bus}'
+  parser = CANParser(dbc, [(0xA0, 0)], bus)
+  data = bytes.fromhex(payload)
+  parser.update([(1_000_000_000, [(0xA0, data, bus)])])
+  enums = CANDefine(dbc).dv[0xA0]
+  for channel, direction in ((3, dir3), (4, dir4)):
+    field = f'WHEEL_DIRECTION_{channel}'
+    assert parser.vl[0xA0][field] == direction
+    assert enums[field] == {0: 'NO_INDICATION', 1: 'FORWARD', 2: 'REVERSE'}
+    assert parser.vl[0xA0][f'WHEEL_TICK_COUNT_{channel}'] == data[channel + 2]
+
+
+@pytest.mark.parametrize('address,payload,angle', [
+  (0x100, 'fc4de1000f0a1207440200000e003a0054ffff000000ffff', -181.0),
+  (0x110, '7e27cc00000108f0001bc012002400000f0a120773020000f23f00005004ffff', -181.0),
+  (0x100, 'ddeccf0026fef3f869000000f23ff6ff54ffff000000ffff', 180.5),
+  (0x110, 'e4dadb0080010800001940ed000000002bfef3f8690000000c0000005004ffff', 180.5),
+])
+def test_bus1_logged_steering_angle(address, payload, angle):
+  parser = CANParser('kia_ev4_rx_bus1', [(address, 0)], 1)
+  parser.update([(1_000_000_000, [(address, bytes.fromhex(payload), 1)])])
+  assert parser.vl[address]['STEERING_ANGLE'] == pytest.approx(angle)
+
+
+def test_bus1_steering_angle_outliers():
+  enums = CANDefine('kia_ev4_rx_bus1').dv
+  assert enums[0x100]['STEERING_ANGLE'] == {-32768: 'OUT_OF_RANGE'}
+  assert enums[0x110]['STEERING_ANGLE'] == {32767: 'OUT_OF_RANGE'}
+
+
+@pytest.mark.parametrize('address,length', [
+  (0x65, 32), (0x6F, 8), (0x10A, 32), (0x120, 32),
+  (0x175, 24), (0x1AA, 16), (0x3E1, 24), (0x3E3, 16),
+])
+def test_bus2_mirrored_signals(address, length):
+  parsers = [CANParser(f'kia_ev4_rx_bus{bus}', [(address, 0)], bus) for bus in (0, 2)]
+  for tick, raw in enumerate((bytes(length), bytes([0xFF]) * length, bytes(range(length))), start=1):
+    for bus, parser in zip((0, 2), parsers, strict=True):
+      parser.update([(tick * 10_000_000, [(address, raw, bus)])])
+    for name, value in parsers[0].vl[address].items():
+      if name not in ('CRC16', 'RX_SEQUENCE'):
+        assert parsers[1].vl[address][name] == value
+
+
+@pytest.mark.parametrize('bus,address,length,sequence', [
+  (0, 0x180, 8, 255), (0, 0x363, 16, None), (1, 0x363, 32, 255),
+  (1, 0x230, 16, 255), (2, 0x10B, 16, 127), (2, 0x3B5, 32, 255),
+])
+def test_rx_header_layout(bus, address, length, sequence):
+  parser = CANParser(f'kia_ev4_rx_bus{bus}', [(address, 0)], bus)
+  data = bytes.fromhex('3412ff') + bytes(length - 3)
+  parser.update([(1_000_000_000, [(address, data, bus)])])
+  assert parser.vl[address]['CRC16'] == 0x1234
+  assert parser.vl[address].get('RX_SEQUENCE') == sequence

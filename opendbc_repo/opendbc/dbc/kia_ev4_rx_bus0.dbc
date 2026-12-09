@@ -22,11 +22,28 @@ BO_ 111 EV4_RX_06F: 8 XXX
 BO_ 144 EV4_RX_090: 32 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
+BO_ 147 EV4_RX_093: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 148 EV4_RX_094: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 152 EV4_RX_098: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 153 EV4_RX_099: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 154 EV4_RX_09A: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
 BO_ 160 EV4_RX_0A0: 24 XXX
  SG_ WHEEL_TICK_COUNT_1 : 24|8@1+ (1,0) [0|254] "count" XXX
  SG_ WHEEL_TICK_COUNT_2 : 32|8@1+ (1,0) [0|254] "count" XXX
  SG_ WHEEL_TICK_COUNT_3 : 40|8@1+ (1,0) [0|254] "count" XXX
  SG_ WHEEL_TICK_COUNT_4 : 48|8@1+ (1,0) [0|254] "count" XXX
+ SG_ WHEEL_DIRECTION_3 : 60|2@1+ (1,0) [0|3] "" XXX
+ SG_ WHEEL_DIRECTION_4 : 62|2@1+ (1,0) [0|3] "" XXX
 
 BO_ 165 EV4_RX_0A5: 24 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
@@ -40,6 +57,10 @@ BO_ 245 EV4_RX_0F5: 32 XXX
 BO_ 266 EV4_RX_10A: 32 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
  SG_ MOTOR_TORQUE_ESTIMATE_ALT : 224|14@1- (0.1,0) [-819.2|819.1] "Nm" XXX
+
+BO_ 267 EV4_RX_10B: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
 BO_ 288 EV4_RX_120: 32 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
@@ -62,6 +83,19 @@ BO_ 370 EV4_RX_172: 16 XXX
 
 BO_ 373 EV4_RX_175: 24 XXX
  SG_ DRIVER_BRAKING : 82|1@1+ (1,0) [0|1] "" XXX
+
+BO_ 384 EV4_RX_180: 8 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 395 EV4_RX_18B: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 396 EV4_RX_18C: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 397 EV4_RX_18D: 32 XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 410 EV4_RX_19A: 32 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
@@ -87,6 +121,10 @@ BO_ 520 EV4_RX_208: 16 XXX
 BO_ 544 EV4_RX_220: 16 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
+BO_ 578 EV4_RX_242: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
 BO_ 592 EV4_RX_250: 24 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
@@ -101,6 +139,9 @@ BO_ 682 EV4_RX_2AA: 32 XXX
 
 BO_ 688 EV4_RX_2B0: 32 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 700 EV4_RX_2BC: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
 
 BO_ 723 EV4_RX_2D3: 32 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
@@ -144,31 +185,92 @@ BO_ 855 EV4_RX_357: 32 XXX
 BO_ 864 EV4_RX_360: 32 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
+BO_ 865 EV4_RX_361: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 867 EV4_RX_363: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 868 EV4_RX_364: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
 BO_ 875 EV4_RX_36B: 16 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 901 EV4_RX_385: 8 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
 
+BO_ 928 EV4_RX_3A0: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
 BO_ 932 EV4_RX_3A4: 8 XXX
  SG_ RX_SEQUENCE : 17|7@1+ (1,0) [0|127] "" XXX
+
+BO_ 949 EV4_RX_3B5: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 955 EV4_RX_3BB: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 963 EV4_RX_3C3: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
 
 BO_ 993 EV4_RX_3E1: 24 XXX
  SG_ GEAR_NOT_IN_PARK : 67|1@1+ (1,0) [0|1] "" XXX
 
 BO_ 995 EV4_RX_3E3: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ LEFT_TURN_SIGNAL_ACTIVE : 93|1@1+ (1,0) [0|1] "" XXX
  SG_ RIGHT_TURN_SIGNAL_ACTIVE : 95|1@1+ (1,0) [0|1] "" XXX
 
 BO_ 1008 EV4_RX_3F0: 32 XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
-CM_ "EV4 physical bus 0: receive-side observations from driving logs. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
-CM_ BO_ 160 "Counts correspond to WHEEL_SPEED_1 through WHEEL_SPEED_4 in order. Each increases in either travel direction and wraps from 254 to 0.";
+BO_ 1025 EV4_RX_401: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1026 EV4_RX_402: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1028 EV4_RX_404: 24 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1045 EV4_RX_415: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1046 EV4_RX_416: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1047 EV4_RX_417: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1048 EV4_RX_418: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 1051 EV4_RX_41B: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1052 EV4_RX_41C: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+
+BO_ 1072 EV4_RX_430: 16 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+
+CM_ "EV4 physical bus 0: receive-side observations from driving logs. CRC16 is the observed Hyundai CAN FD checksum. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
+CM_ BO_ 160 "Counts correspond to WHEEL_SPEED_1 through WHEEL_SPEED_4 in order. Each increases in either travel direction and wraps from 254 to 0. Direction channels follow tick channels 3 and 4. Zero can also occur during transitions. Code 3 was not observed.";
 
 CM_ SG_ 426 CLU_SPEED_HALF_UNIT "Cluster speed observed with the cluster in metric mode.";
 
 VAL_ 101 BRAKE_PEDAL_RELEASED 0 "Pressed" 1 "Released";
 VAL_ 111 TCS_BRAKE_LIGHT 0 "Off" 1 "On";
+VAL_ 160 WHEEL_DIRECTION_3 0 "No indication" 1 "Forward" 2 "Reverse";
+VAL_ 160 WHEEL_DIRECTION_4 0 "No indication" 1 "Forward" 2 "Reverse";
 VAL_ 373 DRIVER_BRAKING 0 "Inactive" 1 "Active";
 VAL_ 993 GEAR_NOT_IN_PARK 0 "P" 1 "Not in P";
