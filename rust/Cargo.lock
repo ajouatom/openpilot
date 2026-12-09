@@ -2602,6 +2602,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-cluster-phone"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "openpilot-cluster",
+]
+
+[[package]]
 name = "openpilot-cluster-wifi"
 version = "0.1.0"
 dependencies = [

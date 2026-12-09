@@ -1,0 +1,21 @@
+[package]
+name = "openpilot-cluster-phone"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# libcarrot_hud.so for the Jetlink Android app: the comma's cluster renderer
+# drawing the TURZX driving screen from Jetlink HUD snapshots (0x4000).
+# Kotlin binds through the small JNI shim in native/jni.c.
+
+[lib]
+name = "carrot_hud"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openpilot-cluster = { path = "../cluster", default-features = false }
+
+[build-dependencies]
+cc = "1"
