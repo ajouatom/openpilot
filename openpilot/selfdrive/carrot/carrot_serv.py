@@ -1783,6 +1783,11 @@ class CarrotServ:
     turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    if horizon_turn:
+      # ADASIS owns its bounded intersection hold and route-reset lifecycle.
+      # Never extend an old explicit TBT across this source transition.
+      self.vehicle_navi_tbt_hold = None
     now = time.monotonic()
 
     # Hyundai/Kia 0x2A3 often switches to the next far maneuver (or straight/waypoint) at 0..20 m before the
@@ -1807,13 +1812,13 @@ class CarrotServ:
           return
       self.vehicle_navi_tbt_hold = None
 
-    if 1 <= turn_info <= 8 and turn_dist >= 0.0:
+    if 1 <= turn_info <= 8 and (turn_dist >= 0.0 or (horizon_turn and turn_info in (1, 2) and -35.0 < turn_dist < 0.0)):
       self.xTurnInfo = turn_info
       self.xDistToTurn = turn_dist
       self.vehicle_navi_tbt_display_type = display_type
       self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
       self.vehicle_navi_tbt_active = True
-      if turn_info in (1, 2) and turn_dist <= 35.0:
+      if not horizon_turn and turn_info in (1, 2) and turn_dist <= 35.0:
         if (turn_dist <= 0.0 and hold is not None
             and hold["turn_info"] == turn_info and hold["display_type"] == display_type):
           # Do not re-arm dist_m=0 / expires=+8s while CAN stays stuck at 0 m (e.g. CarPlay 66 m 0 m hold in 3a2).
