@@ -2945,13 +2945,13 @@ class CarState(CarStateBase):
 
     if self.navi_segment_4b9 is not None:
       timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_segment_msg)
-      # EV4 wraps padding after sparse route updates. Padding supplies no new
-      # route evidence and must not renew the existing route timeout.
-      empty_wrapped_segment = self.canfd_ev4_navi and all(
+      # Both legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse
+      # route updates. It neither invalidates the route nor renews its timeout.
+      empty_segment = all(
         int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8))
-      if timestamp > 0 and not empty_wrapped_segment:
+      if timestamp > 0 and not empty_segment:
         self.vehicleNaviSegment4b9Seen = True
-      if timestamp > self.vehicleNaviSegmentTimestamp and not empty_wrapped_segment:
+      if timestamp > self.vehicleNaviSegmentTimestamp and not empty_segment:
         self.vehicleNaviSegmentTimestamp = timestamp
         segment = self._decode_vehicle_navi_segment(self.navi_segment_4b9)
         if self._vehicle_navi_curve_timestamp(cp, self.navi_segment_msg):

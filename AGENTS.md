@@ -1,5 +1,18 @@
 # Repository memory
 
+- 2026-12-09: Owner125c06:54..07:07 guidance run:26 rlog/qcamera files SHA-matched
+  from verified comma,205157691 bytes.4,159,469 RX frames contain no0x2A3/4DC/4C1.
+  Bus0 0x4BF:882 frames,441 padding;69 A9 bit3-OFF then372 bit3-ON.
+  0x4B9 calc1 starts06:56:17.927 with A9 bit3 ON06:56:17.952;five route starts,
+  explicit calc2 resets and final calc0 at07:06:55.803. Owner recalls OEM then phone;
+  Carrot phone-nav connection remains false, so phone screen guidance is unknown.
+  Legacy all-FF segments wrongly cleared active route; generalize existing EV4
+  padding exclusion to 8B input, without extending its receipt/timeout.Three
+  baseline regressions;539 focused checks pass.12,757 recorded-nav updates replay:
+  calc1 outputs368->11065, explicit resets/cancel retained, no new A9->TBT commands.
+  Shadow route-state replay is not closed-loop validation.No vehicle writes.
+  Private new-chat/work/stub-guidance-20261209 has hashes,raw analysis,video/replay.
+
 - 2026-12-09: Review Ioniq5N report against owner PE routes11a6/1250/1257/1258/1259.
   Twelve rlogs inspected;907 Bus0 0x4BF frames:457 MPP0xA9 and450 all-FF.
   Raw/DBC field replay agrees;all MPP rattr bit3 OFF, including+101.25deg.
