@@ -1,5 +1,32 @@
 # Repository memory
 
+- 2026-12-10: Review and integrate PR618 Bosch isolated incomplete-scan grace.
+  Skip one incomplete 10 Hz scan without feeding partial slots to association;
+  repeated drops within 1 s, malformed/time errors and 300 ms stale data still
+  fault. Hold at most 250 ms. Limit acceleration midpoint interpolation to an
+  individual object gap below 300 ms as well as a single provider skip; two
+  absent-object regressions fail on the submitted PR and pass with this bound.
+  734 focused Bosch checks pass with desktop hardware/IPC stubs. A retained
+  Elantra rlog gives 600 identical normal provider outputs; injecting one missing
+  frame skips once and recovers. This is recorded-input replay, not road proof or
+  a fix for the underlying SPI dack_nack. Shared image/NAS validation follows.
+  No vehicle writes. Private evidence: new-chat/work/pr618-core-20261210.
+
+- 2026-12-10: CPU placement audit: September22 approved parked C4 A/B/A used
+  planner/radarcan4, card/radard5, controls/selfdrived/camera6, model/DM7.
+  Later approved display-only changes did not move these critical processes.
+  PR617/083ac63f (ssikssik; merged by thftgr December9 22:04 KST) moves
+  selfdrived6->7, radard5->4, encoder3->1, touch/display IRQ5->2 and narrows
+  background masks; numerical realtime priorities and clock limits stay intact.
+  Reviewed author's nine available PRs; no earlier CPU-affinity mutation found.
+  PR619 clock options remain separate/unmerged at this audit. Owner morning
+  before/after logs verify the new placements. Radar/UI runnable wait improves,
+  planner/radarcan and early DM wait worsens; model inference is similar before
+  Jetson activity, whose onset coincides with later inference growth. Different
+  driving/thermal workloads prevent causal or universal-performance claims.
+  Do not treat this audit as approval of a new critical-core policy or as a
+  vehicle deployment. CPU changes are reviewed here, not silently reverted.
+
 - 2026-12-10: Restrict lane-change speech to the initiating ATC maneuver.
   Matching navigation direction alone announced manual lever changes. Append
   modelV2.meta.atcLaneChange@38 (default false), latch origin at actual start,

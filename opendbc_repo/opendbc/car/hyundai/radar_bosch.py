@@ -5540,7 +5540,8 @@ class BoschLeadAccelerationEstimator:
             scan_ns, 1, 0.0, float(v_lead))
           self.allocation_count += 1
         else:
-          if provider_skipped_scan and scan_ns - state.last_scan_ns > _BOSCH_ALEAD_INTERP_GAP_NS:
+          # Bridge one provider skip, not an object that was already absent.
+          if provider_skipped_scan and _BOSCH_ALEAD_INTERP_GAP_NS < scan_ns - state.last_scan_ns < BOSCH_STALE_NS:
             prev_v = state.last_v_lead if math.isfinite(state.last_v_lead) else state.v_lead_filtered
             mid_filtered = state.update(0.5 * (prev_v + v_lead))
             if not math.isfinite(mid_filtered):

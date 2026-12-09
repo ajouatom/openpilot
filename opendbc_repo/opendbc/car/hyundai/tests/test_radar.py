@@ -1,3 +1,4 @@
+import copy
 import gc
 import math
 import sys
@@ -1084,6 +1085,20 @@ class TestBoschLeadAccelerationEstimator:
     estimator.update((self.obj(1_100_000_000, -.25),), 1_100_000_000, 20., {self.PID})
     assert estimator.update_count == 2
     assert estimator.last_publication_kind == 'FRESH'
+
+  @pytest.mark.parametrize('object_gap_ns', [300_000_000, 400_000_000])
+  def test_provider_skip_does_not_interpolate_long_absent_object(self, object_gap_ns):
+    estimator, _ = self.run([0.] * 6)
+    last_object_ns = estimator.last_scan_ns
+    # The PID remains alive, but this object was missing before the provider skip.
+    for offset in range(100_000_000, object_gap_ns - 100_000_000, 100_000_000):
+      estimator.update((), last_object_ns + offset, 20., {self.PID})
+    state = estimator.states[self.PID]
+    expected = copy.deepcopy(state)
+    expected.update(18.)
+    ns = last_object_ns + object_gap_ns
+    estimator.update((self.obj(ns, -2.),), ns, 20., {self.PID})
+    assert state.v_lead_filtered == pytest.approx(expected.v_lead_filtered)
 
   def test_same_pid_representative_switch_and_new_pid_independence(self):
     estimator, _ = self.run([0.] * 6)
