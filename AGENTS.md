@@ -1,5 +1,63 @@
 # Repository memory
 
+- 2026-12-09: Merge PR615/616 receive definitions; keep EV4 bus-specific RX DBCs
+  observational, not active control DBCs. Generalize shared POSITION MAP_LANE_COUNT
+  at legacy4B4 bit50/wrapped363 bit114 and SEGMENT_FOW/LANE_COUNT at4B9 bit32/36,
+  wrapped099 bit96/100. Map count is not ego lane index; future segment can differ.
+  Preserve raw BYTE aliases and unknown codes, no new control consumers. Six-model
+  recorded fixtures and existing navigation tests pass. EV4 full-log independent
+  decode checks66 of141 added fields across111734 values; other fields not observed
+  in this segment. Private work/pr616-receive-audit.json records coverage.
+  Settings now start with ATC category and direct General/Stock Navi ATC cards;
+  move16 entries, keep all parameter definitions/defaults and menu memberships.
+  Lane-change admission stays under Steering. KO/EN guides and Wiki paths updated.
+
+- 2026-12-09: Connect selected-route ADASIS turns to existing optional vNAVI ATC.
+  Common 4B9/4BF and wrapped099/09A protocols require calc1, matching path,
+  A9/spf0/road_attr bit3, fresh POSITION/HDA and exact frame sizes. MPP is not
+  guidance. Consume all ordered segment receipts so a same-batch recalculation
+  cannot disappear; padding cannot renew route TTL. Clear on reset/cancel/path
+  change/lost liveness/odometer reset/unalignable burst. Ignore sub-metre stopped
+  vEgo jitter. Ordinary-road45..135deg turns only; wait1s for neighboring points,
+  reject compound/U-turn geometry and bound passage hold35m/8s. Explicit24B TBT
+  owns even unknown/cancel icons; once seen, dropout cannot switch to ADASIS.
+  Append CarState.vehicleNaviTurnSource@141 to keep source/hold lifecycles distinct.
+  Existing external-navigation/Mapbox priority and default-OFF remain; no device
+  changes. Owner125c recorded navigation replay12757 updates includes firstleft
+  and recalculation release. Seven other full segments: I5/EV6PE same active-route
+  format, EV4/PV5 wrapped format plus explicitTBT, I5N/I9 unguided, GV80 alternate
+  protocol not promoted. These samples do not prove other cars' actual turn control.
+  Related982 local checks incl replay pass;25Wiki checks pass. Publish geometry
+  after existing section/bump/ramp decisions so their explicit-TBT policies stay
+  independent of this optional ATC input (five integration regressions). KO/EN guides,
+  catalog and Wiki explain limits. Native CI follows publication. Private evidence:
+  new-chat/work/stub-guidance-20261209/{comparison,atc-replay.json,atc-tests.xml}.
+
+- 2026-12-09: Owner125c06:54..07:07 guidance run:26 rlog/qcamera files SHA-matched
+  from verified comma,205157691 bytes.4,159,469 RX frames contain no0x2A3/4DC/4C1.
+  Bus0 0x4BF:882 frames,441 padding;69 A9 bit3-OFF then372 bit3-ON.
+  0x4B9 calc1 starts06:56:17.927 with A9 bit3 ON06:56:17.952;five route starts,
+  explicit calc2 resets and final calc0 at07:06:55.803. Owner recalls OEM then phone;
+  Carrot phone-nav connection remains false, so phone screen guidance is unknown.
+  Legacy all-FF segments wrongly cleared active route; generalize existing EV4
+  padding exclusion to 8B input, without extending its receipt/timeout.Three
+  baseline regressions;539 focused checks pass.12,757 recorded-nav updates replay:
+  calc1 outputs368->11065, explicit resets/cancel retained, no new A9->TBT commands.
+  Shadow route-state replay is not closed-loop validation.No vehicle writes.
+  Private new-chat/work/stub-guidance-20261209 has hashes,raw analysis,video/replay.
+
+- 2026-12-09: Review Ioniq5N report against owner PE routes11a6/1250/1257/1258/1259.
+  Twelve rlogs inspected;907 Bus0 0x4BF frames:457 MPP0xA9 and450 all-FF.
+  Raw/DBC field replay agrees;all MPP rattr bit3 OFF, including+101.25deg.
+  Guidance-OFF1257/1258 cannot establish selected-route turns;do not promote
+  MPP or adopt report angle/FOW/15m policies without paired guidance evidence.
+  Consume all accepted 0x4BF/8B and0x09A/24B stubs, preserving individual receipt
+  age/reset/path gates;reject per-frame DLC and path0/63.17 baseline regressions;
+  48 focused tests and907-frame replay pass.568 related checks/598 subtests pass;
+  parser_can_valid initial-grace expectation also fails unchanged baseline.
+  Native CI includes new tests. No settings, vehicle writes or road validation.
+  Private scratch new-chat/work/ioniq5n-report stores extraction/replay evidence.
+
 - 2026-12-09: Owner125c last five rlogs read from the verified comma (not yet
   on NAS), SHA-matched. BT Kick taps stop ~1s after first send and typically
   show two raw lamp pulses;11/12.49..18.14 lane change outlasts lamp13.58.

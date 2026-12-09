@@ -1,5 +1,7 @@
 # Understanding Lane Changes
 
+Open **General ATC** and **Stock Navi ATC** from **ATC · Auto Turn** on the first settings screen. Ordinary lane-change torque, delay, lane-line and BSD settings remain under **Driving → Steering → Lane Change**. Moving the menus does not change saved values or defaults.
+
 ATC can use Mapbox routes and turn instructions together with Waze speed limits and camera alerts. A connected Carrot navigator takes priority for speed and route guidance, even when its route is empty. If Mapbox instructions become unavailable, their ATC turn guidance is cleared while Waze speed information remains available.
 
 [한국어](../ko/lane-change.md)
@@ -236,6 +238,10 @@ A TBT hold with confirmed transmission and illumination continues through a rece
 ## Stock navigation routes and automatic lane preparation
 
 `VehicleNaviRouteDrive` (vNAVI Route Driving) is OFF by default. It uses compatible stock TBT turn/fork guidance for ATC and builds a local route from map roads and the current instruction. It does not recover the entire stock route; ambiguous nearby parallel roads or branches suppress route synthesis. Connected external navigation and external destination guidance take priority.
+
+On Hyundai/Kia CAN-FD without explicit TBT, compatible ADASIS guidance can also supply clear left/right turns. Both an active calculated route and the matching selected-route turn flag are required; unguided most-probable paths (MPP) are excluded. Recalculation, route cancellation and expired reception discard old candidates. Support depends on the message protocol rather than a model whitelist.
+
+This fallback covers 45–135-degree left/right turns on ordinary roads. It does not infer shallow forks, U-turns, compound junctions or roundabouts; those require explicit TBT. New candidates wait one second for neighboring guidance and can remain active for at most 35 m / 8 s after the turn point. Once explicit TBT has been received during the drive, losing that stream does not switch to ADASIS. Existing ATC settings and steering/lane-change conditions still apply; receiving guidance does not provide automatic passage through every intersection.
 
 Hyundai/Kia CAN-FD can receive compatible 24-byte TBT without a model whitelist, checking length, bus, CRC, reserved fields and freshness. Existing 32-byte camera decoding is preserved. Synthetic CAN checks passed for Ioniq 5, EV6 and EV9; reception of this message on those actual vehicles is not confirmed. EV4 current/total lane decoding and empirical distance corrections remain vehicle-specific.
 
