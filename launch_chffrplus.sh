@@ -626,10 +626,10 @@ function consume_rebuild_request {
 function start_manager {
   # A warm start or a long build can leave the launcher on an isolated CPU.
   # Set the manager's initial mask before Python creates threads or forks:
-  # ordinary services share CPUs 0-5; camera/model/control keep their explicit
-  # affinity overrides. The compiler can still use all eight CPUs separately.
+  # ordinary services inherit CPUs 0-4, leaving CPU 5 out of the default mask.
+  # Dedicated services can override the mask. Builds can still use all eight CPUs.
   if [ -f /AGNOS ]; then
-    taskset -c 0-5 ./manager.py
+    taskset -c 0-4 ./manager.py
   else
     ./manager.py
   fi
