@@ -2,8 +2,9 @@ import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS
 
 const WORDS = {
   ko: {
-    obdUse: "OBD 동글로 사용", obdForget: "OBD 동글 해제", obdTag: "OBD 동글", obdNone: "OBD 동글: 선택 안 됨", obdHint: "ELM327 추정 (FFF0)",
-    obdHelp: "OBD 동글: OBD 포트에 꽂은 BLE ELM327 동글을 검색한 뒤 ‘OBD 동글로 사용’을 누르세요. 페어링은 필요 없습니다. Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켜면 시동 중에 고른 장치에만 연결합니다.",
+    obdUse: "OBD2 동글로 사용", obdTag: "OBD2 동글", obdNone: "OBD2 동글: 선택 안 됨", remoteUse: "블루투스 리모컨으로 사용", remoteSettings: "리모컨 설정",
+    forgetConfirm: "이 장치의 저장된 연결 정보(페어링, 리모컨 매핑, OBD2 동글 지정)를 지웁니다. 장치는 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.", obdHint: "ELM327 추정 (FFF0)",
+    obdHelp: "장치를 검색한 뒤 ‘블루투스 리모컨으로 사용’ 또는 ‘OBD2 동글로 사용’을 고르세요. OBD2 동글은 OBD 포트에 꽂은 BLE ELM327이며, Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켜면 시동 중에 고른 동글에만 연결합니다.",
     fwCurrent: "펌웨어 최신", fwUpdating: "펌웨어 업데이트 중", fwVerify: "업데이트 확인 대기",
     b1Register: "B1 자동 연결 등록", b1Forget: "B1 자동 연결 해제",
     blinkerLeft: "왼쪽 방향지시등 켜기", blinkerRight: "오른쪽 방향지시등 켜기", hazard: "비상등 켜기/끄기 (CAN 시험, 0x1ea·SPAS2)", hazardFast: "빠른 비상등 켜기/끄기 (CAN 시험)",
@@ -14,7 +15,7 @@ const WORDS = {
     title: "블루투스 연결", close: "닫기", scan: "장치 검색 (30초)", on: "블루투스 켜기", off: "블루투스 끄기",
     help: "정차하고 크루즈를 해제한 상태에서 설정하세요. 매핑을 켜면 해당 장치의 원래 터치·키보드·볼륨 입력을 차단합니다. 차로변경은 기존 속도·측후방·조향 조건을 따릅니다. 휴대폰도 페어링할 수 있지만 통화·오디오·네트워크 기능은 제공하지 않습니다.",
     empty: "장치를 페어링 모드로 놓고 검색하세요. 기존 휴대폰에 연결되어 있다면 그 연결을 해제하세요.",
-    pair: "페어링", connect: "연결", disconnect: "연결 해제", forget: "등록 해제", paired: "페어링됨", connected: "연결됨",
+    pair: "페어링", connect: "연결", disconnect: "연결 해제", forget: "삭제", paired: "페어링됨", connected: "연결됨",
     profile: "입력 종류", generic: "일반 키보드 / HID", enabled: "캐럿 매핑 사용 (원래 HID 입력 차단)",
     save: "매핑 저장", saved: "저장했습니다", test: "키 등록 / 시험 시작 (120초)", stop: "시험 종료", waiting: "시험 준비 중…",
     testing: "시험 중: 차량 명령은 보내지 않습니다. 버튼을 누르면 아래에 표시됩니다. 새 키는 자동으로 목록에 추가됩니다.",
@@ -40,8 +41,9 @@ const WORDS = {
     keyPrefix: "키", swipePrefix: "스와이프", tapPrefix: "터치",
   },
   en: {
-    obdUse: "Use as OBD dongle", obdForget: "Remove OBD dongle", obdTag: "OBD dongle", obdNone: "OBD dongle: none selected", obdHint: "likely ELM327 (FFF0)",
-    obdHelp: "OBD dongle: scan for the BLE ELM327 dongle in the OBD port and press ‘Use as OBD dongle’. No pairing is needed. With Joongyu Lab > Device > OBD dongle (BLE) on, the device connects only to the chosen dongle while the car is on.",
+    obdUse: "Use as OBD2 dongle", obdTag: "OBD2 dongle", obdNone: "OBD2 dongle: none selected", remoteUse: "Use as Bluetooth remote", remoteSettings: "Remote settings",
+    forgetConfirm: "Delete this device's saved connection (pairing, remote mapping, OBD2 dongle choice)? It shows up again when you scan, and you can choose it again.", obdHint: "likely ELM327 (FFF0)",
+    obdHelp: "Scan, then choose ‘Use as Bluetooth remote’ or ‘Use as OBD2 dongle’ for each device. The OBD2 dongle is a BLE ELM327 in the OBD port; with Joongyu Lab > Device > OBD dongle (BLE) on, the device connects only to the chosen dongle while the car is on.",
     fwCurrent: "Firmware current", fwUpdating: "Updating firmware", fwVerify: "Awaiting firmware verification",
     b1Register: "Register B1 auto-connect", b1Forget: "Remove B1 auto-connect",
     blinkerLeft: "Turn on left indicator", blinkerRight: "Turn on right indicator", hazard: "Hazard lights on/off (CAN test, 0x1ea or SPAS2)", hazardFast: "Fast hazard flash on/off (CAN test)",
@@ -78,8 +80,9 @@ const WORDS = {
     keyPrefix: "Key", swipePrefix: "Swipe", tapPrefix: "Tap",
   },
   zh: {
-    obdUse: "用作 OBD 适配器", obdForget: "移除 OBD 适配器", obdTag: "OBD 适配器", obdNone: "OBD 适配器: 未选择", obdHint: "疑似 ELM327 (FFF0)",
-    obdHelp: "OBD 适配器: 扫描插在 OBD 接口上的 BLE ELM327 适配器后，点击“用作 OBD 适配器”。无需配对。开启 Joongyu Lab > 设备 > OBD 适配器(BLE) 后，点火期间只连接所选设备。",
+    obdUse: "用作 OBD2 适配器", obdTag: "OBD2 适配器", obdNone: "OBD2 适配器: 未选择", remoteUse: "用作蓝牙遥控器", remoteSettings: "遥控器设置",
+    forgetConfirm: "删除该设备保存的连接信息（配对、遥控映射、OBD2 适配器选择）？重新扫描后仍会显示，可以重新选择。", obdHint: "疑似 ELM327 (FFF0)",
+    obdHelp: "扫描后为每个设备选择“用作蓝牙遥控器”或“用作 OBD2 适配器”。OBD2 适配器是插在 OBD 接口上的 BLE ELM327；开启 Joongyu Lab > 设备 > OBD 适配器(BLE) 后，点火期间只连接所选适配器。",
     fwCurrent: "固件已是最新", fwUpdating: "正在更新固件", fwVerify: "等待验证固件",
     b1Register: "注册 B1 自动连接", b1Forget: "取消 B1 自动连接",
     blinkerLeft: "开启左转向灯", blinkerRight: "开启右转向灯",
@@ -90,7 +93,7 @@ const WORDS = {
     title: "蓝牙连接", close: "关闭", scan: "扫描设备 (30秒)", on: "开启蓝牙", off: "关闭蓝牙",
     help: "请在停车且退出巡航的状态下进行配置。启用映射会接管该设备原有的触摸、键盘和音量输入。变道仍遵循现有车速、盲区和转向条件。手机也可配对，但不提供通话、音频或网络功能。",
     empty: "请将设备置于配对模式后开始扫描。若已连接其他手机，请先断开。",
-    pair: "配对", connect: "连接", disconnect: "断开连接", forget: "取消配对", paired: "已配对", connected: "已连接",
+    pair: "配对", connect: "连接", disconnect: "断开连接", forget: "删除", paired: "已配对", connected: "已连接",
     profile: "输入类型", generic: "通用键盘 / HID", enabled: "启用 Carrot 映射（接管原 HID 输入）",
     save: "保存映射", saved: "已保存", test: "按键学习 / 测试 (120秒)", stop: "结束测试", waiting: "正在准备测试…",
     testing: "测试中：不会发送控车指令。按下并松开按钮即可在下方显示，新按键会自动加入列表。",
@@ -120,7 +123,7 @@ const WORDS = {
 const OBD_SERVICE = "0000fff0-0000-1000-8000-00805f9b34fb";  // ELM327 BLE GATT service (hint only; the user picks the dongle)
 const DEFAULTS = { up: "accelCruise", down: "decelCruise", left: "laneLeft", right: "laneRight", center: "paddleDecel", "1": "gapAdjustCruise", "2": "none" };
 const ACTIONS = REMOTE_ACTIONS;
-let dialog, state, selected, draft, timer, devicesSignature, busy = false, promptId, dirty = false;
+let dialog, state, selected, draft, timer, devicesSignature, busy = false, promptId, dirty = false, openAfterPair = null;
 const t = (key) => WORDS[typeof LANG !== "undefined" && (LANG === "ko" || LANG === "zh") ? LANG : "en"][key] || key;
 const actionLabel = (action) => t(action === "cancel" ? "cancelCruise" : action);
 const buttonLabel = (base) => {
@@ -237,15 +240,22 @@ function renderDevices() {
         await api("b1-register", { address: device.address });
       }));
     } else {
-      // OBD dongle: BLE GATT, no pairing; obdd connects only to the picked MAC (ObdBleAddress).
-      actions.append(isObd ? button("obdForget", () => api("obd-forget")) : button("obdUse", () => api("obd-select", { address: device.address })));
-      if (!device.paired) actions.append(button("pair", () => api("pair", { address: device.address })));
-      else {
+      // One device, one use: a Bluetooth remote (BlueZ pairing, then the input mapping) or the OBD2 dongle
+      // (obdd connects only to the picked MAC, ObdBleAddress; BLE GATT needs no pairing).
+      // Delete = forget the saved connection, like a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick.
+      // The device is not hidden; a new scan lists it again.
+      const forget = button("forget", async () => {
+        if (!await appConfirm(t("forgetConfirm"), { title: device.name || device.address })) return;
+        await api("forget", { address: device.address });
+        if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
+      });
+      if (isObd) actions.append(forget);  // obdd reconnects to a picked dongle by itself, so only Delete stops it
+      else if (!device.paired) {
+        actions.append(button("remoteUse", async () => { await api("pair", { address: device.address }); openAfterPair = device.address; }),
+          button("obdUse", () => api("obd-select", { address: device.address })));
+      } else {
         actions.append(button(device.connected ? "disconnect" : "connect", () => api(device.connected ? "disconnect" : "connect", { address: device.address })),
-          button("forget", async () => {
-            await api("forget", { address: device.address });
-            if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
-          }), button("profile", () => selectDevice(device), false));
+          button("remoteSettings", () => selectDevice(device), false), forget);
       }
     }
     card.append(actions); list.append(card);
@@ -276,6 +286,8 @@ async function refresh() {
   const obd = state.devices.find(d => d.address === state.obd?.address);
   part("obdStatus").textContent = state.obd?.address ? `${t("obdTag")}: ${[obd?.name, state.obd.address].filter(Boolean).join(" · ")}` : t("obdNone");
   renderDevices(); renderPrompt();
+  const paired = openAfterPair && state.devices.find(d => d.address === openAfterPair && d.paired);
+  if (paired && !dirty) { openAfterPair = null; selectDevice(paired); }  // "Use as Bluetooth remote": pairing done -> remote settings
   const learning = state.runtime.learning;
   if (draft) {
     part("capture").textContent = (state.runtime.grabbed || []).includes(selected) ? t("grabbed") : t("inactive");
@@ -294,7 +306,7 @@ async function refresh() {
 }
 function open() {
   if (dialog?.open) return;
-  dialog?.remove(); state = selected = draft = promptId = devicesSignature = null; dirty = false; seenEvents = new Set();
+  dialog?.remove(); state = selected = draft = promptId = devicesSignature = openAfterPair = null; dirty = false; seenEvents = new Set();
   dialog = element("dialog", null, "carrot-bt-dialog"); dialog.setAttribute("aria-label", t("title"));
   const header = element("div", null, "bt-actions"); header.append(element("h2", t("title")), button("close", () => dialog.close(), false));
   const actions = element("div", null, "bt-actions"), radio = button("on", () => api("radio", { enabled: !state.radioEnabled })); radio.dataset.bt = "radio";

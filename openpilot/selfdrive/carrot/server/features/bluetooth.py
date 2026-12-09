@@ -115,10 +115,13 @@ async def mutate(request):
         await client.device_action(mac, operation)
         if operation != 'connect':
           cancel_pending(mac)
-        if operation == 'forget':
+        if operation == 'forget':  # like forgetting a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick
           settings = config()
           settings['devices'].pop(mac, None)
           atomic_json(CONFIG_PATH, settings)
+          if obd_dongle() == mac:
+            from openpilot.common.params import Params
+            Params().remove(OBD_PARAM)
       elif operation in ('config', 'device-config'):
         previous = config()
         if operation == 'device-config':

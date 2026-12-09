@@ -88,9 +88,14 @@ def test_obd_dongle_pick_is_a_scanned_device_saved_by_address(tmp_path, monkeypa
 
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', types.SimpleNamespace(Params=Params))
 
+  removed = []
+
   class Client:
     async def snapshot(self):  # an unpaired BLE dongle: no pairing is needed to pick it
       return {'devices': [{'address': MAC, 'name': 'OBDII', 'paired': False}]}
+
+    async def device_action(self, mac, action):
+      removed.append((mac, action))
 
     async def close(self):
       pass
@@ -114,4 +119,8 @@ def test_obd_dongle_pick_is_a_scanned_device_saved_by_address(tmp_path, monkeypa
       assert (await (await client.get('/api/bluetooth')).json())['obd'] == {'address': MAC}
       assert (await client.post('/api/bluetooth/obd-forget', json={})).status == 200
       assert store == {} and (await (await client.get('/api/bluetooth')).json())['obd'] == {'address': ''}
+      # Delete (forget) is the Wi-Fi style reset: BlueZ entry and the OBD2 pick both go.
+      assert (await client.post('/api/bluetooth/obd-select', json={'address': MAC})).status == 200
+      assert (await client.post('/api/bluetooth/forget', json={'address': MAC})).status == 200
+      assert store == {} and removed == [(MAC, 'forget')]
   asyncio.run(run())
