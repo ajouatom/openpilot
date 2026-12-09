@@ -6,6 +6,10 @@ import pytest
 
 from openpilot.selfdrive.car.tests.test_hyundai_kick import output, source_output, submitted  # noqa: F401
 
+# joongyu01/carrot-wip-dev: carrot-wip's KickOutput lease is inert here (HyundaiSafetyFlags.CANFD_BLINKER_KICK = 0,
+# see values.py), so a Bluetooth tap never reaches it; same skip as test_hyundai_kick.py.
+pytestmark = pytest.mark.skip(reason='KickOutput is inert on joongyu01/carrot-wip-dev (CANFD_BLINKER_KICK = 0)')
+
 
 def start(gate, record, cs, side=1, now=10., model=None):
   cs.blinkerLamp = 0

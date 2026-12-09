@@ -8,7 +8,12 @@ from openpilot.selfdrive.car.tests.test_hyundai_kick import output, source_outpu
 from openpilot.selfdrive.car import hyundai_kick as kick
 from test_blinker_tbt import scene
 
+# joongyu01/carrot-wip-dev: carrot-wip's KickOutput lease is inert here (HyundaiSafetyFlags.CANFD_BLINKER_KICK = 0,
+# see values.py), so a Bluetooth tap never reaches it; same skip as test_hyundai_kick.py.
+kick_inert = pytest.mark.skip(reason='KickOutput is inert on joongyu01/carrot-wip-dev (CANFD_BLINKER_KICK = 0)')
 
+
+@kick_inert
 @pytest.mark.parametrize('speed', [1., 20.])
 def test_validated_button_keeps_identity_through_common_policy(source_output, monkeypatch, tmp_path, speed):
   from blink_source import Events
@@ -27,6 +32,7 @@ def test_validated_button_keeps_identity_through_common_policy(source_output, mo
   assert permission == ('press' if speed == 20. else None)
 
 
+@kick_inert
 @pytest.mark.parametrize('direction', [1, 2])
 @pytest.mark.parametrize('fault', [None, 'disconnected', 'observation', 'hold', 'stale', 'rejected'])
 def test_explicit_tap_permission_is_bound_to_accepted_output(source_output, monkeypatch, tmp_path, direction, fault):
@@ -62,6 +68,7 @@ def test_explicit_tap_permission_is_bound_to_accepted_output(source_output, monk
   assert journal['mask'] & direction
 
 
+@kick_inert
 @pytest.mark.parametrize('fault', ['expired', 'source_lost', 'driver_override', 'other_hold', 'opposite', 'off'])
 def test_permission_cannot_resume_after_interruption(source_output, monkeypatch, tmp_path, fault):
   gate, values, record, _, cs = source_output
