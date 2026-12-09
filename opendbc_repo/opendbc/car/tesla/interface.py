@@ -37,8 +37,19 @@ class CarInterface(CarInterfaceBase):
 
     ret.steerControlType = structs.CarParams.SteerControlType.angle
 
+    # Only the observed Model Y Gen2 body protocol is supported here. Other buses
+    # reuse 0x399 with different lengths; retain the legacy path when UI_warning exists.
+    hw4_gen2 = (candidate == CAR.TESLA_MODEL_Y and
+                fingerprint[CANBUS.autopilot_party].get(0x399) == 8 and
+                fingerprint[CANBUS.party].get(0x1E5) == 8 and
+                fingerprint[CANBUS.party].get(0x311) != 7)
+    if hw4_gen2:
+      ret.flags |= TeslaFlags.HW4_GEN2.value
+      ret.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.HW4_GEN2.value
+      if all(fingerprint[CANBUS.vehicle].get(addr) == 8 for addr in (0x3F5, 0x40A)):
+        ret.flags |= TeslaFlags.HW4_GEN2_VEHICLE_BUS.value
     # Model X and HW 2.5 vehicles are missing DAS_settings
-    if 0x293 not in fingerprint[CANBUS.autopilot_party]:
+    elif 0x293 not in fingerprint[CANBUS.autopilot_party]:
       ret.flags |= TeslaFlags.MISSING_DAS_SETTINGS.value
 
     # Radar support is intended to work for:
@@ -46,7 +57,7 @@ class CarInterface(CarInterfaceBase):
     # - Tesla Model Y vehicles built approximately mid-2020 through early-2021
     # - Vehicles equipped with the Continental ARS4-B radar (used on HW2 / HW2.5 / early HW3)
     # - Radar CAN lines must be tapped and connected to CAN bus 1 (normally not used for tesla vehicles)
-    ret.radarUnavailable = RADAR_START_ADDR not in fingerprint[1] or Bus.radar not in DBC[candidate]
+    ret.radarUnavailable = hw4_gen2 or RADAR_START_ADDR not in fingerprint[1] or Bus.radar not in DBC[candidate]
 
     # The same extension-bus detection gates gestures, the speed wheel and automatic turn signals.
     # Speed-wheel control additionally requires Tesla openpilot longitudinal control.
