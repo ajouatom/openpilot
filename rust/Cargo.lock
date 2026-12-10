@@ -3417,6 +3417,7 @@ name = "openpilot-params"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
 ]

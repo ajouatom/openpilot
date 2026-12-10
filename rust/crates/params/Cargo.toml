@@ -13,5 +13,8 @@ workspace = true
 tempfile = "3"
 thiserror = "2"
 
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [build-dependencies]
 regex = "1"
