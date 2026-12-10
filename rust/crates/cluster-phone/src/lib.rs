@@ -15,6 +15,20 @@ use std::{
 
 pub struct Handle {
     hud: RemoteHud,
+    /// Snapshots accepted and frames drawn, for the first-of-each log lines.
+    fed: u64,
+    rendered: u64,
+    /// Failed snapshots and frames: logged at the 1st, 2nd, 4th, 8th, ...
+    failures: u64,
+}
+
+impl Handle {
+    fn failed(&mut self, what: &str, error: &str) {
+        self.failures += 1;
+        if self.failures.is_power_of_two() {
+            eprintln!("carrot_hud: {what} failed ({} so far): {error}", self.failures);
+        }
+    }
 }
 
 thread_local! {
@@ -74,10 +88,21 @@ pub unsafe extern "C" fn carrot_hud_new(
         if !(16..=4096).contains(&width) || !(16..=4096).contains(&height) {
             return Err(format!("invalid size {width}x{height}"));
         }
-        let mut hud =
-            RemoteHud::new(root, params_dir, width, height).map_err(|error| error.to_string())?;
-        hud.open().map_err(|error| error.to_string())?;
-        Ok(Box::into_raw(Box::new(Handle { hud })))
+        // Each stage on stderr (logcat on a phone): a stage that never ends
+        // shows as the last line.
+        let started = std::time::Instant::now();
+        eprintln!("carrot_hud: new {width}x{height} root {}", root.display());
+        let mut hud = RemoteHud::new(root, params_dir, width, height).map_err(|error| {
+            eprintln!("carrot_hud: new failed: {error}");
+            error.to_string()
+        })?;
+        eprintln!("carrot_hud: state ready in {} ms; opening the renderer", started.elapsed().as_millis());
+        hud.open().map_err(|error| {
+            eprintln!("carrot_hud: open failed: {error}");
+            error.to_string()
+        })?;
+        eprintln!("carrot_hud: renderer open in {} ms", started.elapsed().as_millis());
+        Ok(Box::into_raw(Box::new(Handle { hud, fed: 0, rendered: 0, failures: 0 })))
     })
 }
 
@@ -95,7 +120,15 @@ pub unsafe extern "C" fn carrot_hud_feed(handle: *mut Handle, data: *const u8, l
         }
         // SAFETY: caller passes `len` readable bytes.
         let payload = unsafe { std::slice::from_raw_parts(data, len) };
-        handle.hud.feed(payload).map_err(|error| error.to_string())?;
+        if let Err(error) = handle.hud.feed(payload) {
+            let error = error.to_string();
+            handle.failed(&format!("snapshot of {len} bytes"), &error);
+            return Err(error);
+        }
+        handle.fed += 1;
+        if handle.fed == 1 {
+            eprintln!("carrot_hud: first snapshot accepted, {len} bytes");
+        }
         Ok(0)
     })
 }
@@ -118,10 +151,24 @@ pub unsafe extern "C" fn carrot_hud_render(
         if out.is_null() {
             return Err("null frame buffer".into());
         }
-        let frame = handle
-            .hud
-            .render(utc_offset_seconds)
-            .map_err(|error| error.to_string())?;
+        let started = std::time::Instant::now();
+        let frame = match handle.hud.render(utc_offset_seconds) {
+            Ok(frame) => frame,
+            Err(error) => {
+                let error = error.to_string();
+                handle.failed("frame", &error);
+                return Err(error);
+            }
+        };
+        handle.rendered += 1;
+        if handle.rendered == 1 {
+            eprintln!(
+                "carrot_hud: first frame {}x{} in {} ms",
+                frame.width,
+                frame.height,
+                started.elapsed().as_millis()
+            );
+        }
         if frame.rgba.len() > capacity {
             return Err(format!(
                 "frame {}x{} needs {} bytes, buffer has {capacity}",

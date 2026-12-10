@@ -7,5 +7,7 @@ fn main() {
             .file("native/jni.c")
             .warnings(true)
             .compile("carrot_hud_jni");
+        // __android_log_write: the renderer's stderr goes to logcat.
+        println!("cargo:rustc-link-lib=log");
     }
 }

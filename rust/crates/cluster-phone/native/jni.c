@@ -1,9 +1,14 @@
 // JNI argument handling for io.zoompilot.jetlink.hud.ClusterNative. The
 // exported Java_* symbols are Rust wrappers (src/jni.rs): a cdylib exports
 // only Rust symbols, and referencing these helpers keeps them linked.
+#include <android/log.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 void *carrot_hud_new(const char *root, const char *params_dir, int width, int height);
 int carrot_hud_feed(void *handle, const uint8_t *data, size_t len);
@@ -13,12 +18,75 @@ void carrot_hud_free(void *handle);
 
 #define FN(name) carrot_jni_##name
 
+// The renderer's messages (raylib through the startup UI's logging, Rust
+// panics and eprintln) go to stderr, which an Android app discards: copy it,
+// line by line, into logcat under "carrot_hud", where the app's log upload
+// (logcat --pid) picks it up.
+static void *stderr_pump(void *arg) {
+  int fd = (int)(intptr_t)arg;
+  char buffer[1024];
+  size_t used = 0;
+  for (;;) {
+    ssize_t got = read(fd, buffer + used, sizeof(buffer) - 1 - used);
+    if (got <= 0) break;
+    used += (size_t)got;
+    size_t start = 0;
+    for (size_t i = 0; i < used; i++) {
+      if (buffer[i] == '\n') {
+        buffer[i] = 0;
+        if (i > start) __android_log_write(ANDROID_LOG_WARN, "carrot_hud", buffer + start);
+        start = i + 1;
+      }
+    }
+    if (start == 0 && used == sizeof(buffer) - 1) {
+      buffer[used] = 0;
+      __android_log_write(ANDROID_LOG_WARN, "carrot_hud", buffer);
+      used = 0;
+    } else if (start > 0) {
+      memmove(buffer, buffer + start, used - start);
+      used -= start;
+    }
+  }
+  close(fd);
+  return NULL;
+}
+
+static void stderr_to_logcat(void) {
+  int pipes[2];
+  pthread_t thread;
+  if (pipe(pipes) != 0) {
+    __android_log_write(ANDROID_LOG_WARN, "carrot_hud", "stderr to logcat: no pipe");
+    return;
+  }
+  setvbuf(stderr, NULL, _IOLBF, 0);
+  if (dup2(pipes[1], STDERR_FILENO) < 0 ||
+      pthread_create(&thread, NULL, stderr_pump, (void *)(intptr_t)pipes[0]) != 0) {
+    __android_log_write(ANDROID_LOG_WARN, "carrot_hud", "stderr to logcat: not started");
+    close(pipes[0]);
+    close(pipes[1]);
+    return;
+  }
+  pthread_detach(thread);
+  close(pipes[1]);
+  __android_log_write(ANDROID_LOG_INFO, "carrot_hud", "renderer messages: stderr to logcat");
+}
+
+static pthread_once_t stderr_once = PTHREAD_ONCE_INIT;
+
 jlong FN(nativeCreate)(JNIEnv *env, jclass cls, jstring root, jstring params,
                                          jint width, jint height) {
   (void)cls;
+  pthread_once(&stderr_once, stderr_to_logcat);
   const char *r = (*env)->GetStringUTFChars(env, root, NULL);
   const char *p = (*env)->GetStringUTFChars(env, params, NULL);
+  __android_log_print(ANDROID_LOG_INFO, "carrot_hud", "renderer opening %dx%d root=%s params=%s", width, height,
+                      r ? r : "?", p ? p : "?");
   void *handle = (r && p) ? carrot_hud_new(r, p, width, height) : NULL;
+  if (handle) {
+    __android_log_write(ANDROID_LOG_INFO, "carrot_hud", "renderer opened");
+  } else {
+    __android_log_print(ANDROID_LOG_ERROR, "carrot_hud", "renderer failed: %s", carrot_hud_error());
+  }
   if (r) (*env)->ReleaseStringUTFChars(env, root, r);
   if (p) (*env)->ReleaseStringUTFChars(env, params, p);
   return (jlong)(intptr_t)handle;
