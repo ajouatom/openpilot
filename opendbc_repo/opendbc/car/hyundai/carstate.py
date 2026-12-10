@@ -452,6 +452,9 @@ class CarState(CarStateBase):
     # UDS reply (50 03) from the parking ECU on ECAN or ACAN, in CAN nanos
     self.can_nanos = self.aprk_stock_nanos = self.aprk_ack_nanos = 0
     self.aprk_watch = False
+    # last stock 0x400 BVM_VIEW frame with a camera window on (VIEW != 0), in CAN nanos: carcontroller yields its own
+    # 0x400 to it (stock_bvm_active)
+    self.bvm_stock_nanos = 0
     # GV80 only: the car's own SPAS2, echoed back with just BLINKER_CONTROL changed (GV80 sends no stock SPAS1)
     self.spas2 = None
     self.steer_touch_2af = None
@@ -3474,12 +3477,15 @@ class CarState(CarStateBase):
     if not self.aprk_watch:
       # Optional, counter and checksum ignored: only "did a frame arrive" matters, and a missing or restarting stream
       # must never touch CAN validity
-      for parser, names in ((cp, ("SPAS1", "SPAS2", "APRK_DIAG_RESP")), (cp_alt, ("APRK_DIAG_RESP",))):
+      # BVM_VIEW rides the same optional watch: the car's own blind-spot view state, so our 0x400 can step aside
+      for parser, names in ((cp, ("SPAS1", "SPAS2", "APRK_DIAG_RESP", "BVM_VIEW")), (cp_alt, ("APRK_DIAG_RESP",))):
         for name in names if parser is not None else ():
           msg = parser.dbc.name_to_msg.get(name)
           if msg is not None and msg.address not in parser.message_states:  # GV80 already parses its SPAS2
             parser._add_message(name, math.nan, ignore_counter=True)
             parser.message_states[msg.address].ignore_checksum = True
+            # 0x400 is also a radar track id (32/64 B) on some buses: only the 8-byte BVM frame counts
+            parser.message_states[msg.address].enforce_size = name == "BVM_VIEW"
       self.aprk_watch = True
     self.can_nanos = cp._last_update_nanos
     self.aprk_stock_nanos = max((cp.ts_nanos[n]["COUNTER"] for n in ("SPAS1", "SPAS2") if n in cp.ts_nanos), default=0)
@@ -3487,6 +3493,11 @@ class CarState(CarStateBase):
       replies = parser.vl_all.get("APRK_DIAG_RESP") if parser is not None else None
       if replies and any(sid == 0x50 and sub == 0x03 for sid, sub in zip(replies["SID"], replies["SUB"])):
         self.aprk_ack_nanos = parser._last_update_nanos
+    # Our own 0x400 is TX (src 128+) and never reaches the parser, so any VIEW != 0 here is the car's (blinker, BVM
+    # button or any other path). I5 PE 12-09 route 17 seg13: stock sends 0 at 5 Hz, 4/6 while the right blinker runs.
+    views = cp.vl_all.get("BVM_VIEW")
+    if views and any(views["VIEW"]):
+      self.bvm_stock_nanos = cp._last_update_nanos
 
   def update_canfd(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]

@@ -2,6 +2,8 @@
 
 Proven on the car 12-08 with an infocar180 (scratch ble_tpms.py / ble_cpu.py): LE GATT service FFF0, write FFF2 as
 write-without-response ('command'), replies on notify FFF1 through an AcquireNotify socket (MTU 23).
+Classic (PIN) dongles (user 12-10): a dongle paired on the Carrot Web Bluetooth page with its PIN that offers SPP gets
+an RFCOMM socket instead (BleLink._classic); same cmd()/close(), so Elm and obdd do not change. Not tried on a car yet.
 Request invariant: Elm sends AT commands (to the dongle itself), UDS 0x22 ReadDataByIdentifier from read(), OBD Mode 01
 reads from read_pid() (engine ECU, non-EV Hyundai/Kia), and from
 request() only what diag.check() allows (0x22/0x19/Mode 01 reads, 0x14 FF FF FF while parked); anything else raises
@@ -11,6 +13,7 @@ from contextlib import suppress
 import os
 import re
 import select
+import socket
 import subprocess
 import time
 
@@ -30,6 +33,7 @@ ENABLED = '/data/bluetooth/ENABLED'
 RADIO_ON = (('mkdir', '-p', '/data/bluetooth'), ('touch', ENABLED), ('systemctl', 'start', 'carrot-bluetooth-radio'))
 RADIO_OFF = (('rm', '-f', ENABLED), ('systemctl', 'stop', 'carrot-bluetooth-radio'), ('systemctl', 'stop', 'bluetooth'))
 DISCOVER_S = 15.
+SPP_UUID = '00001101-0000-1000-8000-00805f9b34fb'  # Serial Port Profile: classic ELM327 clones
 
 
 def payload(resp, req):
@@ -97,6 +101,17 @@ def sudo(*args, timeout=10.):
   return subprocess.run(('sudo', '-n') + args, capture_output=True, text=True, timeout=timeout, check=False)
 
 
+def spp_channel(mac):
+  """RFCOMM channel of the dongle's SPP record (sdptool, on the device since AGNOS); 1 when the lookup says nothing,
+  the channel ELM327 clones use."""
+  with suppress(Exception):
+    out = subprocess.run(('sdptool', 'search', '--bdaddr', mac, 'SP'), capture_output=True, text=True, timeout=10.,
+                         check=False).stdout
+    if m := re.search(r'Channel:\s*(\d+)', out):
+      return int(m.group(1))
+  return 1
+
+
 def _address(props):
   return str(props.get('Address', ('s', ''))[1]).upper()
 
@@ -111,6 +126,7 @@ class BleLink:
     self.conn = self.dev = self.write = None
     self.name = ''
     self.fd = -1
+    self.sock = None  # RFCOMM socket of a classic dongle; None on BLE
     self.radio_changed = False
     self.bredr_index = None  # set while BR/EDR is off because of us
 
@@ -127,7 +143,8 @@ class BleLink:
   def open(self, status):
     """Radio on, LE-only adapter, find the picked dongle, connect, acquire notify. status(state) lets obdd publish."""
     self.mac = str(self.target() or '').strip().upper()
-    if not self.mac:  # nothing picked yet: leave the radio alone
+    if not self.mac:  # nothing picked yet: leave the radio alone, but hand back BR/EDR an earlier BLE pick switched off
+      self._bredr_back()  # (Delete, then pair a PIN dongle on the same drive: its scan and pairing need BR/EDR)
       raise LookupError('no dongle selected')
     status('radio')
     self.radio_changed |= sudo('test', '-f', ENABLED).returncode != 0
@@ -137,6 +154,8 @@ class BleLink:
         raise OSError(f'radio: {r.stderr.strip()[:60]}')
     self.conn = open_dbus_connection(bus='SYSTEM', enable_fds=True)
     adapter = self._adapter()
+    if self._classic(status):
+      return
     self._le_only(adapter)
     self.dev = self._find(connected=True) or self._discover(adapter, status)
     with suppress(Exception):
@@ -166,6 +185,40 @@ class BleLink:
         raise LookupError('no Bluetooth adapter')
       time.sleep(0.5)
 
+  def _classic(self, status):
+    """A classic (PIN) dongle: paired on the Carrot Web Bluetooth page and offering SPP -> RFCOMM socket, True.
+
+    Why paired + SPP and nothing looser: the BLE dongle proven 12-08 is dual mode and its BR/EDR bearer failed
+    (br-connection-profile-unavailable), so any other dongle stays on the LE path. A BLE GATT dongle is never paired
+    (no pairing needed) and _discover forgets its cached entry, so it cannot land here by accident.
+    """
+    props = next((i[DEVICE] for i in self.objects().values() if DEVICE in i and _address(i[DEVICE]) == self.mac), {})
+    if not props.get('Paired', ('b', False))[1]:
+      return False
+    if SPP_UUID not in props.get('UUIDs', ('as', []))[1]:
+      # BlueZ shows Paired before its SDP browse fills UUIDs (review 12-10). Never fall to the BLE path here: _le_only
+      # would power-cycle the radio and _discover would RemoveDevice the bond just made. The next retry looks again.
+      raise LookupError(f'{self.mac} paired, no serial port service (SPP) yet')
+    self._bredr_back()  # an earlier BLE try may have switched BR/EDR off; RFCOMM needs it
+    self.name = str(props.get('Alias', ('s', ''))[1])
+    status('connecting')
+    sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+    try:
+      sock.settimeout(15.)
+      sock.connect((self.mac, spp_channel(self.mac)))
+      sock.settimeout(None)  # cmd() waits with select()
+    except OSError:
+      sock.close()
+      raise
+    self.sock, self.fd = sock, sock.fileno()
+    return True
+
+  def _bredr_back(self):
+    if self.bredr_index is not None:
+      for c in (('power', 'off'), ('bredr', 'on'), ('power', 'on')):
+        sudo('btmgmt', '--index', self.bredr_index, *c, timeout=3.)
+      self.bredr_index = None
+
   def _le_only(self, adapter):
     # The dongle is dual mode and BlueZ 5.72 tried BR/EDR first, failing with br-connection-profile-unavailable (car,
     # 12-08). With BR/EDR off the controller can only connect over LE. Classic (BR/EDR) devices cannot connect while it is
@@ -192,7 +245,7 @@ class BleLink:
   def _discover(self, adapter, status):
     status('searching')
     for path, ifaces in self.objects().items():  # a cached entry keeps the BR/EDR bearer that failed: forget it first
-      if DEVICE in ifaces and _address(ifaces[DEVICE]) == self.mac:
+      if DEVICE in ifaces and _address(ifaces[DEVICE]) == self.mac and not ifaces[DEVICE].get('Paired', ('b', False))[1]:
         with suppress(DBusErrorResponse):
           self.call(adapter, ADAPTER, 'RemoveDevice', 'o', (path,))
     self.call(adapter, ADAPTER, 'SetDiscoveryFilter', 'a{sv}', ({'Transport': ('s', 'le')},))
@@ -207,26 +260,36 @@ class BleLink:
     finally:
       with suppress(Exception):
         self.call(adapter, ADAPTER, 'StopDiscovery')
-    raise LookupError(f'{self.mac} not advertising')
+    raise LookupError(f'{self.mac} not advertising (BLE). PIN dongle: OBD off, pair it with its PIN, OBD on')
 
   def cmd(self, text, wait):
     while select.select([self.fd], [], [], 0)[0]:  # drop a late reply to an earlier command
-      if not os.read(self.fd, 1024):
+      if not self._read():
         raise ConnectionError('dongle disconnected')
-    self.call(self.write, GATT, 'WriteValue', 'aya{sv}', ((text + '\r').encode(), {'type': ('s', 'command')}), timeout=3.)
+    if self.sock is not None:
+      self.sock.sendall((text + '\r').encode())
+    else:
+      self.call(self.write, GATT, 'WriteValue', 'aya{sv}', ((text + '\r').encode(), {'type': ('s', 'command')}), timeout=3.)
     buf, end = b'', time.monotonic() + wait
     while b'>' not in buf:  # '>' is the ELM327 prompt: reply complete
       left = end - time.monotonic()
       if left <= 0 or not select.select([self.fd], [], [], left)[0]:
         break
-      data = os.read(self.fd, 1024)
+      data = self._read()
       if not data:
         raise ConnectionError('dongle disconnected')
       buf += data
     return buf.decode(errors='replace').replace('\r', ' ').replace('>', '').strip()
 
+  def _read(self):
+    return self.sock.recv(1024) if self.sock is not None else os.read(self.fd, 1024)
+
   def close(self):
     """Release the dongle (one BLE central at a time) so the phone app can use it. Safe after a partial open."""
+    if self.sock is not None:  # the socket owns its fd: closing both would close a reused fd number
+      with suppress(OSError):
+        self.sock.close()
+      self.sock, self.fd = None, -1
     if self.fd >= 0:
       with suppress(OSError):
         os.close(self.fd)
@@ -243,10 +306,7 @@ class BleLink:
 
   def restore(self):
     """Undo only the global changes this process made: BR/EDR off, and the radio if it was off before."""
-    if self.bredr_index is not None:
-      for c in (('power', 'off'), ('bredr', 'on'), ('power', 'on')):
-        sudo('btmgmt', '--index', self.bredr_index, *c, timeout=3.)
-      self.bredr_index = None
+    self._bredr_back()
     if self.radio_changed:
       for c in RADIO_OFF:
         sudo(*c, timeout=5.)

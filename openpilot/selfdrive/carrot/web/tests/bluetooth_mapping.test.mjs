@@ -6,6 +6,7 @@ test("physical indicators and optional gestures preserve independent mappings", 
   assert.ok(REMOTE_ACTIONS.includes("blinkerLeft"));
   assert.ok(REMOTE_ACTIONS.includes("blinkerRight"));
   assert.ok(REMOTE_ACTIONS.includes("hazard"));
+  for (const action of ["bvmLeft", "bvmRight"]) assert.ok(REMOTE_ACTIONS.includes(action));
   assert.ok(REMOTE_ACTIONS.includes("laneLeft"));
   const mapping = { left: "blinkerLeft", "left@long": "blinkerRight" };
   assert.deepEqual(gestureOptions({ mapping }), { double: false, long: true });

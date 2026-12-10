@@ -380,3 +380,24 @@ def test_hazard_is_a_remote_action_on_the_blinker_journal(tmp_path):
   writer.send('AA:BB:CC:DD:EE:FF', 'hazard', 1.0)
   assert [e['action'] for e in writer.events['blinker']] == ['hazard'] and not writer.events['cruise']
 
+
+
+@pytest.mark.parametrize('action', ['bvmLeft', 'bvmRight'])
+def test_bvm_is_a_remote_action_on_the_blinker_journal(tmp_path, action):
+  # card reads it from the 'blinker' journal (-> CC.remote_bvm); a mapping may use it like any other action
+  validate_config({'devices': {'AA:BB:CC:DD:EE:FF': {'name': 'r', 'profile': 'generic', 'enabled': True,
+                                                     'mapping': {'key:115': action}}}})
+  writer = CommandWriter(tmp_path)
+  writer.send('AA:BB:CC:DD:EE:FF', action, 1.0)
+  assert [e['action'] for e in writer.events['blinker']] == [action] and not writer.events['cruise']
+
+
+def test_bvm_long_press_still_fires_in_r_and_p():
+  # user 12-10: the BVM toggle must work in any gear (seeing the other side while reversing); other long presses stay D-only
+  decoder = Decoder(mapping={'key:115': 'laneLeft', 'key:115@long': 'bvmRight', 'key:114@long': 'accelCruise'},
+                    gestures={'double': False, 'long': True})
+  blocked_feed(decoder, [(1, 115, 1), (0, 0, 0)], 1.0)
+  assert decoder.flush(2.0) == ['key:115@long'] and decoder.active_longs == {'key:115@long'}
+  assert blocked_feed(decoder, [(1, 115, 0), (0, 0, 0)], 2.1) == []  # released: no extra short press
+  blocked_feed(decoder, [(1, 114, 1), (0, 0, 0)], 3.0)
+  assert decoder.flush(4.0) == []  # a cruise long press is still blocked

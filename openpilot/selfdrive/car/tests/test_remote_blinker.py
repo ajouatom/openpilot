@@ -13,7 +13,7 @@ update = _scope["remote_blinker_update"]
 def make(actions):
   it, store = iter(actions), {"CanfdHazardTest": 0}
   params = NS(get_int=lambda key: store[key], put_int_nonblocking=lambda key, value: store.__setitem__(key, value))
-  return NS(remote_blinker=NS(read=lambda: next(it, None)), params=params, CI=NS(CC=NS(remote_blinker=0))), store
+  return NS(remote_blinker=NS(read=lambda: next(it, None)), params=params, CI=NS(CC=NS(remote_blinker=0, remote_bvm=0))), store
 
 
 def test_blinker_presses_blink_at_once():
@@ -45,3 +45,14 @@ def test_fast_hazard_action_uses_value_2_and_takes_over_the_plain_one():
   assert store["CanfdHazardTest"] == 2
   update(car, 3.0)
   assert store["CanfdHazardTest"] == 0
+
+
+def test_bvm_actions_toggle_the_remote_view_and_switch_sides():
+  car, store = make(['bvmLeft', None, 'bvmLeft', 'bvmRight', 'bvmLeft', 'bvmLeft'])
+  seen = []
+  for t in range(6):
+    update(car, float(t))
+    seen.append(car.CI.CC.remote_bvm)
+  # 1 left, held while nothing is pressed, off on the same button, 2 right, other side switches, off
+  assert seen == [1, 1, 0, 2, 1, 0]
+  assert car.CI.CC.remote_blinker == 0 and store["CanfdHazardTest"] == 0  # blinker and hazard untouched

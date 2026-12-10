@@ -1,5 +1,8 @@
 # obdd scheduler / state machine with a fake ELM327 link and a fake clock (no BLE, no D-Bus).
 import math
+import socket
+import threading
+from types import SimpleNamespace
 import re
 
 import pytest
@@ -302,3 +305,83 @@ def test_elm_mode01_payload_and_no_data():
   elm = Elm(link)
   assert elm.read_pid(0x7E0, 0x0C) == bytes.fromhex('0C80')
   assert elm.read_pid(0x7E0, 0x11) == b''  # NO DATA
+
+
+# --- classic (PIN) dongles, user 12-10: paired on the Carrot Web Bluetooth page, SPP over RFCOMM ---
+SPP = '00001101-0000-1000-8000-00805f9b34fb'
+
+
+def classic_link(monkeypatch, props, channel=2):
+  from openpilot.selfdrive.carrot.obd import elm327
+  calls, made = [], []
+  monkeypatch.setattr(elm327, 'sudo', lambda *a, **k: calls.append(a) or SimpleNamespace(returncode=0, stdout='', stderr=''))
+  monkeypatch.setattr(elm327, 'spp_channel', lambda mac: channel)
+  ours, peer = socket.socketpair()
+
+  class Sock:
+    def __init__(self, *args):
+      made.append(args)
+      self.connected = None
+    def settimeout(self, t): pass
+    def connect(self, addr): self.connected = addr
+    def sendall(self, data): ours.sendall(data)
+    def recv(self, n): return ours.recv(n)
+    def fileno(self): return ours.fileno()
+    def close(self): ours.close()
+  monkeypatch.setattr(elm327.socket, 'socket', Sock)
+  link = elm327.BleLink(target=lambda: '11:99:17:42:C7:0D')
+  link.mac = '11:99:17:42:C7:0D'
+  link.objects = lambda: {'/org/bluez/hci0/dev_11': {elm327.DEVICE: {'Address': ('s', '11:99:17:42:C7:0D'), **props}}}
+  return link, calls, made, peer
+
+
+def test_classic_pin_dongle_connects_over_rfcomm_and_talks_elm(monkeypatch):
+  link, calls, made, peer = classic_link(monkeypatch, {'Paired': ('b', True), 'UUIDs': ('as', [SPP]), 'Alias': ('s', 'OBDII')})
+  link.bredr_index = '0'  # an earlier BLE try switched BR/EDR off: RFCOMM needs it back
+  states = []
+  assert link._classic(states.append)
+  assert link.sock.connected == ('11:99:17:42:C7:0D', 2) and states == ['connecting'] and link.name == 'OBDII'
+  assert calls == [('btmgmt', '--index', '0', c, v) for c, v in (('power', 'off'), ('bredr', 'on'), ('power', 'on'))]
+  assert link.bredr_index is None
+  answer = threading.Thread(target=lambda: (peer.recv(64), peer.sendall(b'OK\r\r>')))
+  answer.start()
+  assert link.cmd('ATE0', 2.0) == 'OK'
+  answer.join()
+  link.close()
+  assert link.sock is None and link.fd == -1 and link.dev is None
+  peer.close()
+
+
+@pytest.mark.parametrize('props', [
+  {},                                                   # seen in a scan only (BLE dongles are never paired)
+  {'Paired': ('b', False), 'UUIDs': ('as', [SPP])},     # classic but not paired yet: pair with its PIN first
+])
+def test_unpaired_dongles_stay_on_ble(monkeypatch, props):
+  link, calls, made, peer = classic_link(monkeypatch, props)
+  link.bredr_index = '0'
+  assert not link._classic(lambda s: None)
+  assert made == [] and calls == [] and link.bredr_index == '0' and link.sock is None
+  peer.close()
+
+
+def test_paired_dongle_without_spp_yet_never_takes_the_ble_path(monkeypatch):
+  # review 12-10: BlueZ shows Paired before SDP fills UUIDs; the BLE path would power-cycle and RemoveDevice the bond
+  link, calls, made, peer = classic_link(monkeypatch, {'Paired': ('b', True), 'UUIDs': ('as', [])})
+  link.bredr_index = '0'
+  with pytest.raises(LookupError, match='no serial port service'):
+    link._classic(lambda s: None)
+  assert made == [] and calls == [] and link.sock is None
+  peer.close()
+
+
+def test_no_pick_hands_back_bredr_an_earlier_ble_pick_switched_off(monkeypatch):
+  # Delete the BLE dongle, then pair a PIN dongle on the same drive: scan and pairing need BR/EDR again
+  from openpilot.selfdrive.carrot.obd import elm327
+  calls = []
+  monkeypatch.setattr(elm327, 'sudo', lambda *a, **k: calls.append(a))
+  link = elm327.BleLink(target=lambda: '')
+  link.bredr_index = '0'
+  with pytest.raises(LookupError, match='no dongle selected'):
+    link.open(lambda s: None)
+  assert calls == [('btmgmt', '--index', '0', c, v) for c, v in (('power', 'off'), ('bredr', 'on'), ('power', 'on'))]
+  assert link.bredr_index is None

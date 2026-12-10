@@ -11,7 +11,13 @@ CONFIG_PATH = Path('/data/carrot/bluetooth.json')
 RUNTIME = Path('/dev/shm/carrot-bluetooth')
 REMOTE_BUTTONS = ('accelCruise', 'decelCruise', 'gapAdjustCruise', 'lfaButton', 'cancel')
 ACTIONS = ('none', *REMOTE_BUTTONS, *(button + 'Long' for button in REMOTE_BUTTONS),
-           'laneLeft', 'laneRight', 'blinkerLeft', 'blinkerRight', 'paddleDecel', 'carrotCruise', 'hazard', 'hazardFast')
+           'laneLeft', 'laneRight', 'blinkerLeft', 'blinkerRight', 'paddleDecel', 'carrotCruise', 'hazard', 'hazardFast',
+           'bvmLeft', 'bvmRight')
+# card.remote_blinker_update reads these from the 'blinker' journal (jetlink blink_source takes only blinkerLeft/Right)
+BLINKER_ACTIONS = ('blinkerLeft', 'blinkerRight', 'hazard', 'hazardFast', 'bvmLeft', 'bvmRight')
+# One-shot view toggles a long press may carry in any gear (user 12-10: BVM in R is the point); every other long press
+# stays D-only with no pedal (daemon hold_blocked)
+LONG_ANY_GEAR = ('bvmLeft', 'bvmRight')
 DOUBLE_SECONDS = 0.35
 LONG_SECONDS = 0.7
 REPEAT_SECONDS = 0.5
@@ -157,7 +163,8 @@ class Decoder:
     # touch swipes and taps, whose hold starts at touch-down before the direction is known: in P no swipe ever
     # decoded (Tucson cb9c2a66 routes 0000040c/0000040d, 11-16: device open, 0 events in 3 minutes).
     for hold in self.holds.values():
-      hold['cancelled'] = True
+      if self.clicks.mapping.get(hold['token'] + '@long') not in LONG_ANY_GEAR:
+        hold['cancelled'] = True
 
   def hold(self, source, token, started):
     previous = self.holds.get(source)
@@ -315,7 +322,7 @@ class CommandWriter:
         self.publish(channel)
 
   def send(self, mac, action, now, hold=None, repeat=False):
-    channel = ('blinker' if action in ('blinkerLeft', 'blinkerRight', 'hazard', 'hazardFast') else 'lane' if action in ('laneLeft', 'laneRight')
+    channel = ('blinker' if action in BLINKER_ACTIONS else 'lane' if action in ('laneLeft', 'laneRight')
                else 'cruise')
     self._append(channel, mac, action, now, hold, repeat)
 

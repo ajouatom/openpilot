@@ -1614,6 +1614,9 @@ BO_ 1977 APRK_DIAG_RESP: 8 APRK
  SG_ SID : 8|8@1+ (1,0) [0|255] "" XXX
  SG_ SUB : 16|8@1+ (1,0) [0|255] "" XXX
 
+BO_ 1024 BVM_VIEW: 8 XXX
+ SG_ VIEW : 32|3@1+ (1,0) [0|7] "" XXX
+
 CM_ SG_ 80 HAS_LANE_SAFETY "If 0, hides LKAS 'Lane Safety' menu from vehicle settings";
 CM_ SG_ 96 BRAKE_PRESSURE "User applied brake pedal pressure. Ramps from computer applied pressure on falling edge of cruise. Cruise cancels if !=0";
 CM_ SG_ 96 AVH_Sta "AVH status. Indicates whether the vehicle is held with the hydraulic service brake";

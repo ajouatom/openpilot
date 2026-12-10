@@ -301,6 +301,23 @@ def park_assist_active(CS):
   return lfa is not None and lfa.get("VALUE63", 0) == PARK_ASSIST_VALUE63 and CS.out.vEgoRaw * CV.MS_TO_KPH < PARK_ASSIST_MAX_KPH
 
 
+# Stock 0x400 sends at 5 Hz, so 1 s = 5 missed frames before our view comes back.
+BVM_STOCK_HOLD_NANOS = 1_000_000_000
+
+
+def stock_bvm_active(CS):
+  """The car is showing its own blind-spot view (stock 0x400 VIEW != 0 within BVM_STOCK_HOLD_NANOS): our 0x400 steps aside.
+
+  Why: the same id from two senders makes the cluster flip between both windows. I5 PE 12-09 route 17 seg13
+  (CanfdBvmReverse 1, R, right blinker at 812.2 s): stock went 0 -> 4 -> 6 while we kept 3 at 5 Hz, so left and right
+  alternated (user: "맛이 간다"). The stock value is used, not the blinker, because the car opens the view from several
+  paths (blinker, BVM button, ...). Same 7 R segments without a blinker (route 1b seg1/2/24-27, 17 seg14): stock stayed
+  0, so this never takes R-left away on its own. Our view returns 1 s after the stock one goes back to 0.
+  """
+  stock = getattr(CS, "bvm_stock_nanos", 0)
+  return bool(stock) and 0 <= getattr(CS, "can_nanos", 0) - stock < BVM_STOCK_HOLD_NANOS
+
+
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
@@ -358,6 +375,9 @@ class CarController(CarControllerBase):
     self.bvm_view = 0
     self.bvm_alt_time = 10  # CanfdBvmAltTime: 0.1 s per side in CanfdBvmView 4
     self.bvm_reverse = 0    # CanfdBvmReverse: 1 left, 2 right while the gear is R (owns the view there)
+    # Bluetooth remote bvmLeft/bvmRight (card.remote_blinker_update, user 12-10): 1 left, 2 right until pressed again.
+    # Wins over CanfdBvmReverse and CanfdBvmView; any gear and speed. Still yields to the car's own view (stock_bvm_active).
+    self.remote_bvm = 0
     self.palisade_cgw_test = PalisadeCgwTest()
     self.palisade_blinker_test = 0
     self.stalk_counter = None
@@ -507,7 +527,10 @@ class CarController(CarControllerBase):
     # 0x400 BVM_VIEW (byte 4) is what the car broadcasts at 5 Hz while a blind-spot camera is on:
     # 1..3 left, 4..6 right, 0 off (09-12 and 10-26 logs). Stock rate (5 Hz) only: a faster same-ID copy is the
     # collision that took the Azera bus down (STALK_MOMENTARY_HZ_DIV).
-    if reverse:
+    remote = getattr(self, "remote_bvm", 0)
+    if remote in (1, 2):
+      val = 3 if remote == 1 else 6  # Bluetooth remote: the driver asked for this side now, R included
+    elif reverse:
       val = 3 if self.bvm_reverse == 1 else 6  # CanfdBvmReverse (user 11-19) owns the view while in R
     elif self.bvm_view == 4:
       # The cluster only has one camera window (byte 4 is a 3-bit single-window state), so both sides cannot be
@@ -1140,7 +1163,7 @@ class CarController(CarControllerBase):
       # blind-spot camera view (no turn signal needed); CanfdBvmReverse owns it while in R. Gate kept here: sending
       # whenever bvm_reverse is set would put byte 4 = 0 on the bus at 5 Hz outside R too.
       reverse = self.bvm_reverse in (1, 2) and CS.out.gearShifter == structs.CarState.GearShifter.reverse
-      if reverse or self.bvm_view:
+      if (self.remote_bvm or reverse or self.bvm_view) and not stock_bvm_active(CS):
         can_sends.extend(self.bvm_view_msg(reverse))
 
       # blinkers
