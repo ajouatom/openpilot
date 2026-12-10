@@ -3,6 +3,7 @@ mod connection;
 mod selection;
 use super::Error;
 use openpilot_msgq::{VisionClient, VisionFrame, VisionMetadata, VisionStream};
+use std::sync::Arc;
 
 const CONNECTION_RETRY_SECONDS: f64 = 0.5;
 const FRAME_POLL_SECONDS: f64 = 0.1;
@@ -33,6 +34,9 @@ pub struct Input {
     revision: u64,
     generation: u64,
     copy: bool,
+    /// Previews from HUD snapshots instead of a local camerad.
+    remote: Option<Arc<super::remote::Feed>>,
+    remote_revision: Option<u64>,
 }
 impl Input {
     /// # Errors
@@ -59,7 +63,32 @@ impl Input {
             revision: 0,
             generation: 0,
             copy: true,
+            remote: None,
+            remote_revision: None,
         })
+    }
+    /// Draws the previews of Jetlink HUD snapshots (`RemoteRoadCamera`).
+    #[must_use]
+    pub fn remote(feed: Arc<super::remote::Feed>) -> Self {
+        Self {
+            name: "jetlink".to_owned(),
+            stream: VisionStream::Road,
+            client: None,
+            target: None,
+            available: Vec::new(),
+            last_discovery: 0.0,
+            last_attempt: 0.0,
+            connected_at: 0.0,
+            last_poll: 0.0,
+            last_frame_at: 0.0,
+            waiting_logged: false,
+            frame: None,
+            revision: 0,
+            generation: 0,
+            copy: true,
+            remote: Some(feed),
+            remote_revision: None,
+        }
     }
     #[must_use]
     pub const fn is_wide(&self) -> bool {
@@ -81,6 +110,21 @@ impl Input {
     #[must_use]
     pub fn display_frame(&self) -> Option<(u32, f64, usize, usize, bool)> {
         let frame = self.frame.as_ref()?;
+        if let Some(feed) = &self.remote {
+            // `_set_display_frame`: the source frame's identity, only while
+            // the preview is at most 0.35 s old.
+            let preview = feed.current(self.is_wide())?;
+            let now = crate::live::monotonic().ok()?;
+            return (u64::from(preview.frame_id) == u64::from(frame.metadata.frame_id)
+                && (0.0..=0.35).contains(&(now - preview.captured)))
+            .then_some((
+                preview.frame_id,
+                preview.captured,
+                preview.source_width,
+                preview.source_height,
+                self.is_wide(),
+            ));
+        }
         let retained = self.retained_buffer().ok()?;
         if retained.frame_id().ok()? != u64::from(frame.metadata.frame_id) {
             return None;
@@ -140,6 +184,76 @@ impl Input {
         self.target = None;
         self.available.clear();
         self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+impl Input {
+    /// `poll` for snapshot previews: the newest one of the selected stream.
+    fn poll_remote(&mut self, now: f64) {
+        let Some(feed) = &self.remote else {
+            return;
+        };
+        let preview = feed.current(self.is_wide());
+        match preview {
+            Some(preview) if self.remote_revision != Some(preview.revision) => {
+                self.remote_revision = Some(preview.revision);
+                let mut bytes = self.frame.take().map_or_else(Vec::new, |frame| frame.bytes);
+                bytes.clear();
+                bytes.extend_from_slice(&preview.nv12);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let eof = (preview.captured.max(0.0) * 1e9) as u64;
+                self.frame = Some(Frame {
+                    metadata: VisionMetadata {
+                        width: preview.width,
+                        height: preview.height,
+                        stride: preview.width,
+                        uv_offset: preview.width * preview.height,
+                        len: preview.nv12.len(),
+                        frame_id: preview.frame_id,
+                        timestamp_sof: eof,
+                        timestamp_eof: eof,
+                        valid: true,
+                        received: true,
+                        index: 0,
+                        fd: -1,
+                    },
+                    bytes,
+                });
+                self.last_frame_at = now;
+                self.revision = self.revision.wrapping_add(1);
+            }
+            _ => {
+                if self.frame.is_some() && now - self.last_frame_at > FRAME_STALE_SECONDS {
+                    self.frame = None;
+                    self.generation = self.generation.wrapping_add(1);
+                }
+            }
+        }
+    }
+    /// `select_stream` for snapshot previews: a stream the comma sends.
+    fn select_remote(&mut self, prefer_wide: bool, now: f64) -> bool {
+        let Some(feed) = &self.remote else {
+            return false;
+        };
+        let road = feed.current(false).is_some();
+        let wide = feed.current(true).is_some();
+        let desired = if wide && (prefer_wide || !road) {
+            VisionStream::WideRoad
+        } else {
+            VisionStream::Road
+        };
+        self.available = [(road, VisionStream::Road), (wide, VisionStream::WideRoad)]
+            .into_iter()
+            .filter_map(|(present, stream)| present.then_some(stream))
+            .collect();
+        if desired != self.stream {
+            self.stream = desired;
+            self.frame = None;
+            self.remote_revision = None;
+            self.generation = self.generation.wrapping_add(1);
+            self.poll_remote(now);
+        }
+        self.is_wide()
     }
 }
 

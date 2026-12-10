@@ -4,6 +4,7 @@
 //!
 //! `cargo run -p openpilot-cluster --example remote_hud_png -- \
 //!     <rlog> <asset root> <out dir> [start s] [frames] [width] [height]`
+#![allow(clippy::cast_precision_loss)] // log clocks as seconds, as the comma does
 use base64::{engine::general_purpose::STANDARD, Engine};
 use capnp::{message::ReaderOptions, serialize};
 use openpilot_cereal::log_capnp::event;
@@ -57,6 +58,13 @@ fn service(reader: event::Reader<'_>) -> Option<String> {
 
 fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now: u64) -> Vec<u8> {
     let sent = now as f64 / 1e9;
+    // HUD_CAMERA_JPEG: a 384x240 JPEG sent as the road camera preview.
+    let cameras = std::env::var("HUD_CAMERA_JPEG").ok().and_then(|path| std::fs::read(path).ok()).map_or_else(
+        || json!({}),
+        |jpeg| json!({"road": {"width": 384, "height": 240, "frame": now / 50_000_000,
+            "time": sent - 0.02, "source_width": 1928, "source_height": 1208,
+            "capture_time": sent - 0.05, "jpeg": STANDARD.encode(jpeg)}}),
+    );
     let (mut events, mut received, mut mono, mut valid, mut alive) =
         (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
     for name in SERVICES {
@@ -85,7 +93,7 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
         "mono": mono,
         "valid": valid,
         "alive": alive,
-        "cameras": {},
+        "cameras": cameras,
     }))
     .expect("snapshot JSON")
 }
@@ -114,6 +122,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("IsOnroad", "1"),
     ] {
         params.insert(key.into(), json!(STANDARD.encode(value)));
+    }
+    if std::env::var_os("HUD_CAMERA_JPEG").is_some() {
+        // Road camera behind the cluster, as a comma with it switched on.
+        params.insert("ClusterHudCameraViewMode".into(), json!(STANDARD.encode("2")));
     }
     let mut boundaries = (0..frames)
         .map(|index| start + index as f64 * 0.5)

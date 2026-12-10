@@ -65,6 +65,7 @@ pub struct RemoteHud {
     label: String,
     network: Option<String>,
     frames: Vec<f64>,
+    camera: std::sync::Arc<crate::camera::remote::Feed>,
 }
 
 impl RemoteHud {
@@ -92,9 +93,12 @@ impl RemoteHud {
         };
         let mut input = live::Input::detached(live::monotonic()?)?;
         input.set_hud_debug_mode(preferences.gate.mode);
+        let camera = std::sync::Arc::new(crate::camera::remote::Feed::default());
+        let mut renderer = ClusterUiRenderer::new(root, options);
+        renderer.use_remote_camera(std::sync::Arc::clone(&camera));
         Ok(Self {
             input,
-            renderer: ClusterUiRenderer::new(root, options),
+            renderer,
             params,
             params_dir: params_dir.into(),
             written: HashMap::new(),
@@ -106,7 +110,26 @@ impl RemoteHud {
             label: String::new(),
             network: None,
             frames: Vec::new(),
+            camera,
         })
+    }
+
+    /// Shows the comma's navigation media (0x4001, `carrot_navi_v1`), with
+    /// `decoder` for its H.264 map video.
+    pub fn attach_navi(&mut self, decoder: crate::media::decoder::Factory) {
+        self.input.attach_media(crate::media::MediaInput::remote(decoder));
+    }
+
+    /// One 0x4001 piece from the comma; whole events reach the media input.
+    ///
+    /// # Errors
+    /// Returns the clock failure only; bad pieces are dropped.
+    pub fn feed_navi(&mut self, packet: &[u8]) -> Result<()> {
+        let now = live::monotonic()?;
+        if let Some(media) = self.input.media_mut() {
+            media.push_fragment(packet, now);
+        }
+        Ok(())
     }
 
     /// Opens the drawing surface; call on the thread that renders.
@@ -260,6 +283,9 @@ impl RemoteHud {
             if bytes.is_some() {
                 self.generations.insert(name.to_owned(), generation);
             }
+        }
+        if let Some(cameras) = record.get("cameras") {
+            self.camera.publish(cameras, sent, shift);
         }
         self.last_received = Some(received);
         Ok(())

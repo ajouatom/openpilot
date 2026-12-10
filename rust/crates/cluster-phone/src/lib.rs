@@ -20,6 +20,8 @@ pub struct Handle {
     rendered: u64,
     /// Failed snapshots and frames: logged at the 1st, 2nd, 4th, 8th, ...
     failures: u64,
+    /// Navigation media pieces (0x4001) taken.
+    navi: u64,
 }
 
 impl Handle {
@@ -102,7 +104,9 @@ pub unsafe extern "C" fn carrot_hud_new(
             error.to_string()
         })?;
         eprintln!("carrot_hud: renderer open in {} ms", started.elapsed().as_millis());
-        Ok(Box::into_raw(Box::new(Handle { hud, fed: 0, rendered: 0, failures: 0 })))
+        #[cfg(target_os = "android")]
+        hud.attach_navi(h264::factory());
+        Ok(Box::into_raw(Box::new(Handle { hud, fed: 0, rendered: 0, failures: 0, navi: 0 })))
     })
 }
 
@@ -133,6 +137,39 @@ pub unsafe extern "C" fn carrot_hud_feed(handle: *mut Handle, data: *const u8, l
     })
 }
 
+/// Takes navigation media pieces (0x4001 payloads), each as a 4-byte
+/// little-endian length and then the piece. Returns the number of pieces,
+/// or -1 on error.
+///
+/// # Safety
+/// `handle` comes from [`carrot_hud_new`]; `data` points to `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn carrot_hud_navi(handle: *mut Handle, data: *const u8, len: usize) -> c_int {
+    guarded(-1, || {
+        // SAFETY: caller passes a live handle from carrot_hud_new.
+        let handle = unsafe { handle.as_mut() }.ok_or("null handle")?;
+        if data.is_null() {
+            return Err("null navigation media".into());
+        }
+        // SAFETY: caller passes `len` readable bytes.
+        let mut rest = unsafe { std::slice::from_raw_parts(data, len) };
+        let mut pieces = 0;
+        while rest.len() >= 4 {
+            let size = u32::from_le_bytes(rest[..4].try_into().expect("4 bytes")) as usize;
+            let Some(piece) = rest.get(4..4 + size) else {
+                return Err(format!("navigation media piece of {size} bytes cut short"));
+            };
+            handle.hud.feed_navi(piece).map_err(|error| error.to_string())?;
+            rest = &rest[4 + size..];
+            pieces += 1;
+        }
+        if handle.navi == 0 && pieces > 0 {
+            eprintln!("carrot_hud: first navigation media from the comma, {pieces} pieces");
+        }
+        handle.navi += u64::try_from(pieces).unwrap_or(0);
+        Ok(pieces)
+    })
+}
 /// Draws one frame as RGBA (row-major, width*height*4 bytes) into `out`.
 /// Returns 0, or -1 on error.
 ///
@@ -203,5 +240,7 @@ pub unsafe extern "C" fn carrot_hud_free(handle: *mut Handle) {
     });
 }
 
+#[cfg(target_os = "android")]
+mod h264;
 #[cfg(target_os = "android")]
 pub mod jni;

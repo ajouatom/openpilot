@@ -12,6 +12,7 @@
 
 void *carrot_hud_new(const char *root, const char *params_dir, int width, int height);
 int carrot_hud_feed(void *handle, const uint8_t *data, size_t len);
+int carrot_hud_navi(void *handle, const uint8_t *data, size_t len);
 int carrot_hud_render(void *handle, int utc_offset_seconds, uint8_t *out, size_t capacity);
 const char *carrot_hud_error(void);
 void carrot_hud_free(void *handle);
@@ -101,6 +102,16 @@ jboolean FN(nativeFeed)(JNIEnv *env, jclass cls, jlong handle, jbyteArray data,
   int result = carrot_hud_feed((void *)(intptr_t)handle, (const uint8_t *)bytes, (size_t)len);
   (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
   return result == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+jint FN(nativeNavi)(JNIEnv *env, jclass cls, jlong handle, jbyteArray data, jint len) {
+  (void)cls;
+  if (len < 0 || len > (*env)->GetArrayLength(env, data)) return -1;
+  jbyte *bytes = (*env)->GetByteArrayElements(env, data, NULL);
+  if (!bytes) return -1;
+  int result = carrot_hud_navi((void *)(intptr_t)handle, (const uint8_t *)bytes, (size_t)len);
+  (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
+  return result;
 }
 
 jboolean FN(nativeRender)(JNIEnv *env, jclass cls, jlong handle,

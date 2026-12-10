@@ -153,6 +153,10 @@ impl Input {
     pub fn attach_media(&mut self, media: crate::media::MediaInput) {
         self.media = Some(media);
     }
+    /// The attached navigation media, to feed it from elsewhere (phone HUD).
+    pub fn media_mut(&mut self) -> Option<&mut crate::media::MediaInput> {
+        self.media.as_mut()
+    }
     /// # Errors
     /// Returns native queue or Cereal validation failure.
     pub fn poll(&mut self) -> Result<(), Error> {

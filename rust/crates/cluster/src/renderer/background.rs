@@ -15,6 +15,8 @@ use num_traits::ToPrimitive;
 pub(super) struct CameraResources {
     pub(super) live: Option<LiveRoadCamera>,
     failed: bool,
+    /// Snapshot previews instead of camerad (phone HUD).
+    pub(super) remote: Option<std::sync::Arc<crate::camera::remote::Feed>>,
     pub(super) signal: openpilot_ui_core::signal_display::Reader,
     pub(super) brake: openpilot_ui_core::lead_brake::Reader,
 }
@@ -32,7 +34,11 @@ impl ClusterUiRenderer {
         if self.camera_resources.failed || !cfg!(unix) {
             return Ok(false);
         }
-        match LiveRoadCamera::new(self.gfx.backend()?) {
+        let camera = match self.camera_resources.remote.clone() {
+            Some(feed) => LiveRoadCamera::remote(self.gfx.backend()?, feed),
+            None => LiveRoadCamera::new(self.gfx.backend()?),
+        };
+        match camera {
             Ok(camera) => self.camera_resources.live = Some(camera),
             Err(error) => {
                 println!("Cluster live road camera disabled: {error}");

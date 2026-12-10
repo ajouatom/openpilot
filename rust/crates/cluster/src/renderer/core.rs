@@ -56,6 +56,10 @@ pub struct ClusterUiRenderer {
 }
 
 impl ClusterUiRenderer {
+    /// Draws the road camera from HUD snapshot previews instead of camerad.
+    pub fn use_remote_camera(&mut self, feed: std::sync::Arc<crate::camera::remote::Feed>) {
+        self.camera_resources.remote = Some(feed);
+    }
     #[must_use]
     pub fn new(root: &Path, options: Options) -> Self {
         let theme_mode = options.theme_mode.clone();
