@@ -69,12 +69,12 @@ def test_ui_updates_onroad_policy_even_without_a_render(big_ui, device_type):
 
 
 def test_camera_isolated_from_card_and_planner_without_priority_changes():
-  # Group the radar and planning work on CPU 4. Keep selfdrived below modeld
-  # in priority on CPU 7 and leave controlsd with camerad on CPU 6.
+  # Group radar and planning work on CPU 4. Keep selfdrived with controlsd
+  # and camerad on CPU 6, preserving CPU 7 for model/driver-monitoring work.
   placements = {
     "openpilot/selfdrive/car/card.py": (5, "Priority.CTRL_HIGH"),
     "openpilot/selfdrive/controls/controlsd.py": (6, "Priority.CTRL_HIGH"),
-    "openpilot/selfdrive/selfdrived/selfdrived.py": (7, "Priority.CTRL_HIGH"),
+    "openpilot/selfdrive/selfdrived/selfdrived.py": (6, "Priority.CTRL_HIGH"),
     "openpilot/selfdrive/controls/plannerd.py": (4, "Priority.CTRL_LOW"),
     "openpilot/selfdrive/carrot/radar/radarcan.py": (4, "Priority.CTRL_LOW"),
     "openpilot/selfdrive/carrot/radar/radard_dpath.py": (4, "Priority.CTRL_LOW"),
