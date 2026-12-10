@@ -369,6 +369,7 @@ class CarController(CarControllerBase):
     # carrot-wip bf11c138 probe cache: inert here, aprk_blinkers clears it every call while kick_output_ready stays
     # False (CANFD_BLINKER_KICK = 0 on this branch, so card never configures KickOutput)
     self.aprk_no_reply_at = 0
+    self.aprk_refused = False  # this session piggybacks after the ECU refused 28 83 01: SPAS2 only (see APRK_WAIT_QUIET)
     self.lane_crossing, self.blinker_side, self.blinker_pulse_end = LaneCrossing(), 0, 0
     self.lane_change_prev, self.model_pulse = "off", False  # last modelV2 laneChangeState; pulse from the model trigger
     self.blinker_pulse_start, self.model_hold = 0, {}  # pulse start frame (Palisade flash phase); _blink_hold_change state
@@ -697,7 +698,7 @@ class CarController(CarControllerBase):
         self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, self.frame, now, False
         self.aprk_spas2_only = spas2_only
       else:
-        self.aprk_buses, self.aprk_spas2_only = (self.CAN.ECAN, self.CAN.ACAN), spas2_only
+        self.aprk_buses, self.aprk_spas2_only, self.aprk_refused = (self.CAN.ECAN, self.CAN.ACAN), spas2_only, False
         ret += [CanData(APRK_ADDR, APRK_EXT_SESSION, bus) for bus in self.aprk_buses]
         self.aprk_state, self.aprk_frame, self.aprk_nanos = APRK_ASK, self.frame, now
     elif self.aprk_state == APRK_ASK:
@@ -725,12 +726,28 @@ class CarController(CarControllerBase):
         elif pulse and self.blinker_test not in (1, 2):
           self.restart_pulse()  # the handshake ate part of the pulse
       elif self.frame - self.aprk_frame >= APRK_REPLY_FRAMES:
-        return give_back()
+        if spas or self.blinker_kick_mode == 0:
+          return give_back()
+        # Refused: the ECU answered 10 03 but its own frames never stopped. EV6 2022 (E-GMP gen 1) answers 50 03, then
+        # 7F 28 22 to 28 83 01 (pin bin9208/carrot-rust-dev 2e1c2ac0a, route 6a8aef77/0000006c); until 12-10 this gave
+        # up every kick. Now as pin does: 10 01 restores its default session (aprk_buses cleared, so no tester present
+        # and no second 10 01), then the same unacked piggyback as a car that never answers (proven: EV6 PE s75 5/5,
+        # Tucson s74). SPAS2 only: the one car report of this path (Discord EV6 2022 owner, pin's code with SPAS1 removed)
+        # lit without SPAS1, and our SPAS1 next to the ECU's live one is untested on such a car. Not on a car yet.
+        ret += [CanData(APRK_ADDR, APRK_DEFAULT_SESSION, bus) for bus in self.aprk_buses]
+        self.aprk_buses, self.aprk_refused = (), True
+        self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, self.frame, now, False
+        if pulse and self.blinker_test not in (1, 2):
+          self.restart_pulse()  # the handshake ate part of the pulse
     elif self.aprk_state == APRK_ACTIVE:
       if self.aprk_acked and stock > self.aprk_nanos:
         return give_back()  # the ECU came back: stop before our frames collide with its own
       if self.frame % 100 == 0:
         ret += [make_tester_present_msg(APRK_ADDR, bus, suppress_response=True) for bus in self.aprk_buses]
+      if spas and not self.aprk_acked:
+        # SpasSteerTest joined an unacked (no-reply or refused) blinker session: its SPAS1 would steer next to the ECU's
+        # live one, which ASK/WAIT_QUIET never allow (review 12-10: 20/20 steering frames went out in simulation)
+        return give_back()
       if spas:
         target = clip_float(self.spas_steer_test, -STEER_ANGLE_TEST_MAX, STEER_ANGLE_TEST_MAX)
         self.spas_angle = rate_limit(target, self.spas_angle, -SPAS_STEER_RATE, SPAS_STEER_RATE)
@@ -751,7 +768,7 @@ class CarController(CarControllerBase):
       right = (pulse and self.blinker_side == 4) or self.blinker_test == 2 or (alternate and side == 1)
       haz = hazard and (haz_mode == 3 or hyundaicanfd.hazard_request(haz_mode, self.frame))
       ret.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, self.frame, left, right, getattr(CS, "spas2", None),
-                                                         haz, spas1=not spas2_only, raw=raw))
+                                                         haz, spas1=not spas2_only and not self.aprk_refused, raw=raw))
       self.spas2_sent = self.frame
       if haz_mode == 3 and haz:
         self.hazard_shot_sent, self.hazard_shot_frame = True, self.frame  # given back next frame unless another test runs

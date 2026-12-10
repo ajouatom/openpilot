@@ -49,7 +49,7 @@ def make_cc(control=True, test=0, spas=0, ecu=None, mode=1, model=True, spas2_on
                          blinker_kick_model=model, lane_change_prev="off", model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, cgw_kick=False, cgw_trial=0, cgw_last_tx=-carcontroller.CGW_REARM_FRAMES,
                          remote_blinker=0, remote_pulse=False, hazard_test=False, hazard_shot_sent=False, hazard_shot_frame=0,
                          CAN=SimpleNamespace(ECAN=0, ACAN=1), packer=CANPacker('hyundai_canfd_generated'), params=SimpleNamespace(STEER_THRESHOLD=250),
-                         spas_steer_test=spas, spas_angle=0., aprk_buses=(), kick_output_ready=False, aprk_no_reply_at=0,
+                         spas_steer_test=spas, spas_angle=0., aprk_buses=(), kick_output_ready=False, aprk_no_reply_at=0, aprk_refused=False,
                          ecu=ecu or Ecu())
   cc.kick_pulse = lambda CS: CarController.kick_pulse(cc, CS)
   cc.restart_pulse = lambda: CarController.restart_pulse(cc)
@@ -195,10 +195,50 @@ def test_no_answer_never_steers():
   assert not any(m[0] == 0x165 for m in sent) and cc.aprk_state == carcontroller.APRK_FAILED
 
 
-def test_ecu_that_keeps_sending_is_never_overwritten():
-  cc = make_cc(ecu=Ecu(obeys=False))  # answers but its frames continue
+def test_refusing_ecu_is_restored_then_blinks_behind_the_stock_frames():
+  # EV6 2022 type: answers 10 03 but refuses 28 83 01, so its frames continue (pin 2e1c2ac0a)
+  cc = make_cc(ecu=Ecu(obeys=False))
+  sent = step(cc, 2 + carcontroller.APRK_REPLY_FRAMES, D, 60, cross=4)  # ask, ack, then the quiet window runs out
+  assert uds(sent) == [(EXT, 0), (EXT, 1), (QUIET, 0), (QUIET, 1), (DEFAULT, 0), (DEFAULT, 1)] and spas2(cc, sent) == []
+  assert cc.aprk_state == carcontroller.APRK_ACTIVE and not cc.aprk_acked and not cc.ecu.quiet
+  sent = step(cc, carcontroller.BLINKER_PULSE_FRAMES, D, 60)
+  # a full pulse behind the stock frames, SPAS2 only, no tester present and no second 10 01 at the end
+  assert set(spas2(cc, sent)) == {4} and len(spas2(cc, sent)) >= carcontroller.BLINKER_PULSE_FRAMES - 2
+  assert not any(m[0] == 0x165 for m in sent) and uds(sent) == [] and cc.aprk_state == carcontroller.APRK_IDLE
+  # the next kick asks again and its frames carry no leftover from the refused session
+  assert uds(step(cc, 2, D, 60, cross=3))[:2] == [(EXT, 0), (EXT, 1)] and not cc.aprk_refused
+
+
+def parked(angle=-10.):
+  return lambda: SimpleNamespace(out=SimpleNamespace(
+    gearShifter=P, standstill=True, steeringPressed=False, steeringAngleDeg=angle, leftBlinker=False, rightBlinker=False,
+    steeringTorque=0, leftLaneLine=0, rightLaneLine=0))
+
+
+def test_refusal_still_gives_up_in_kick_mode_0_and_for_spas_steer_test():
+  cc = make_cc(ecu=Ecu(obeys=False), mode=0)
   sent = step(cc, carcontroller.BLINKER_PULSE_FRAMES, D, 60, cross=4)
   assert spas2(cc, sent) == [] and uds(sent)[-2:] == [(DEFAULT, 0), (DEFAULT, 1)]
+  assert cc.aprk_state == carcontroller.APRK_FAILED
+  cc = make_cc(spas=30, ecu=Ecu(obeys=False))
+  sent = run(cc, 2 + carcontroller.APRK_REPLY_FRAMES + 20, parked())
+  assert not any(m[0] in (0x165, 0x16A) for m in sent) and cc.aprk_state == carcontroller.APRK_FAILED
+
+
+@pytest.mark.parametrize("obeys,answers", [(False, True), (True, False)])  # refused, no reply
+def test_spas_steer_test_joining_an_unacked_session_never_steers(obeys, answers):
+  cc = make_cc(test=1, ecu=Ecu(obeys=obeys, answers=answers))
+  run(cc, 2 + carcontroller.APRK_REPLY_FRAMES + 5, parked())
+  assert cc.aprk_state == carcontroller.APRK_ACTIVE and not cc.aprk_acked  # menu test blinking behind the stock frames
+  cc.spas_steer_test = 30
+  sent = run(cc, 20, parked())
+  assert not any(m[0] == 0x165 for m in sent) and cc.aprk_state == carcontroller.APRK_FAILED
+
+
+def test_ecu_that_answers_and_goes_quiet_still_gets_spas1():
+  cc = make_cc()
+  sent = step(cc, 30, D, 60, cross=4)
+  assert any(m[0] == 0x165 for m in sent) and cc.aprk_acked and not cc.aprk_refused
 
 
 def test_stock_frames_coming_back_stop_the_kick_at_once():
