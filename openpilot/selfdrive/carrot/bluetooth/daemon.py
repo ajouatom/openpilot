@@ -97,7 +97,8 @@ def run_reader(trace):
       action = device['mapping'].get(token, 'none')
       reason = 'test' if testing else 'inactive'
       emitted = False
-      if not testing and device['enabled'] and started and car_ok and not (token in held and hold_blocked and action not in LONG_ANY_GEAR) and \n         now - last_fire.get((mac, token), 0) >= 0.18:
+      if not testing and device['enabled'] and started and car_ok and not (token in held and hold_blocked and action not in LONG_ANY_GEAR) and \
+         now - last_fire.get((mac, token), 0) >= 0.18:
         if token not in decoder.repeated:
           writer.attention(mac, action, now)
         if action != 'none':
