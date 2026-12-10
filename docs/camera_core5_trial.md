@@ -1,5 +1,64 @@
 # Camera CPU placement trials
 
+## December 10: restore selfdrived to core6 after parked C4 measurements
+
+PR617 moved selfdrived from core6 to core7. Restore only this process to its
+previous core6 placement, keeping FIFO53. Leave modeld/DM on core7, controls
+and camera on core6, card on core5 and planner/radarcan/radard on core4. CPU
+clock limits, IRQ targets and all other process priorities remain unchanged.
+
+The owner authorized direct tests on a parked C4. The car stayed in P at zero
+speed with controls disabled; a freshness/gear/speed/thermal guard and separate
+watchdog restored temporary affinity on failure. Jetson USB inference ran with
+the same N16 Nav model. Collectors used non-conflating camera/model sockets,
+whole-core /proc/stat samples and main-thread schedstat, plus actual per-thread
+affinity readbacks. The observer consumed about17% of one CPU on cores0..3;
+that overhead is included in utilization. These are parked observations, not
+closed-loop driving validation or measurements on C3/C3X.
+
+Repeated runtime tests used core7 -> core6 -> core7. The following compares the
+60-second core6 interval with the subsequent restored-core7 interval, avoiding
+the initial interval's Jetson startup transition. Both remained thermally green.
+No invalid CAN/model messages or camera/model frame-ID gaps were observed.
+
+| Measurement | selfdrived7 | selfdrived6 |
+| --- | ---: | ---: |
+| CPU0/1/2/3 mean utilization (%) | 91/92/94/89 | 90/93/94/89 |
+| CPU4/5 mean utilization (%) | 69/81 | 69/81 |
+| CPU6/7 mean utilization (%) | 57/86 | 82/56 |
+| selfdrived main-thread runnable wait (ms/s) | 204 | 83 |
+| DM main-thread runnable wait (ms/s) | 119 | 8 |
+| selfdriveState publication period p99 (ms) | 21.99 | 18.69 |
+| controlsState publication period p99 (ms) | 17.60 | 18.75 |
+| model execution mean (ms) | 41.58 | 41.46 |
+| DM execution mean (ms) | 20.44 | 16.88 |
+| UI publication rate (Hz) | 19.90 | 18.15 |
+| UI draw time p99 (ms) | 20.91 | 33.27 |
+
+The tradeoff is more UI contention on core6, with better state-loop timing and
+more CPU headroom for model/DM on core7. Earlier core6 intervals produced
+19.25..19.34Hz, so the UI regression is workload/phase dependent. Do not describe
+this as a universal performance gain or a cure for SPI/camera hardware faults.
+
+PR621 also proposes allowing C4 UI workers on cores0..3,6. An actual 60-second
+trial of that mask measured19.15Hz, UI draw p99=39.88ms, and core6 mean82%.
+Little cores were already about90..95% busy. This did not establish a useful
+load-sharing benefit, so retain the existing C4 core6 UI policy and C3/C3X
+policy. The UI trial required a manager restart: merely restarting UI forks
+the manager's preimported old module. An earlier attempted UI-only restart
+still ran the core6 mask and was excluded as evidence for the wider mask.
+
+The first runtime trial aborted at the state guard between intervals and
+restored all selfdrived threads. Refreshing state before the next interval and
+recording the guard inputs allowed the subsequent full comparison to complete.
+After applying the selected source change, a fresh manager started all four
+selfdrived threads on core6/FIFO53. The final90-second parked observation kept
+valid CAN, no observed camera/model frame-ID gaps, model inference mean41.27ms,
+selfdriveState period p99=18.81ms, UI19.41Hz and thermal green. All eight UI
+threads remained core6/SCHED_OTHER/nice19. Related Windows checks passed33 with
+nine unavailable platform checks skipped; hardware/logging imports were stubbed.
+Ruff and diff checks passed. Linux CI remains a separate validation step.
+
 ## October 7: USB cluster moves from core7 to core4
 
 After reviewing the September 23 conversation and current parked MDM/eGPU

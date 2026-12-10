@@ -847,9 +847,9 @@ class SelfdriveD:
 
 
 def main():
-  # Move the 100 Hz state loop off the control and camera CPU. On CPU 7
-  # modeld (FIFO 54) retains priority over selfdrived (FIFO 53).
-  config_realtime_process(7, Priority.CTRL_HIGH)
+  # Keep the 100 Hz state loop with controlsd on CPU 6. CPU 7 hosts modeld
+  # and the lower-priority driver-monitoring model; preserve their CPU headroom.
+  config_realtime_process(6, Priority.CTRL_HIGH)
   s = SelfdriveD()
   s.run()
 

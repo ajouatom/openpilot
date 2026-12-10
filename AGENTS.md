@@ -1,5 +1,16 @@
 # Repository memory
 
+- 2026-12-10: Owner-authorized parked C4 CPU trials restore selfdrived7->6
+  at unchanged FIFO53. Stable Jetson USB intervals: main-thread runnable wait
+  selfdrived204->83ms/s, DM119->8ms/s; state-loop p99 period22->19ms, model
+  inference41.6->41.5ms. UI tradeoff19.9->18.2Hz in repeated comparison.
+  Actual C4 UI0..3,6 trial showed no useful load-sharing gain; keep UI6 and
+  do not adopt PR621 wholesale. Other placements/clocks/IRQs remain unchanged.
+  UI-only restart inherits the manager's preimported old module; verify live
+  thread masks and restart manager for source changes. No driving validation
+  or C3 measurements. See docs/camera_core5_trial.md and private new-chat/work/
+  coretrial-20261210. Preserve unrelated vehicle SPI experiment files.
+
 - 2026-12-10: Integrate PR620 Tesla Model Y Gen2 receive support, excluding its
   installer remote rewrite. Require Model Y, bus2 0x399/8B, bus0 0x1E5/8B and
   no legacy UI_warning/7B; vehicle body bus needs both 0x3F5/8B and 0x40A/8B.
