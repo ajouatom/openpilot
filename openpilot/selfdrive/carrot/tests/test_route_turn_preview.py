@@ -15,7 +15,7 @@ def test_five_second_advance_does_not_depend_on_curve_length(speed_kph, curve_le
   profile = [80. - min(50., max(0., x - 150.) * .5) if x <= 250 + curve_length_m else 80.
              for x in range(601)]
   lead_m = int(v * 5.)
-  for position in range(0, 220 - lead_m):
+  for position in range(220 - lead_m):
     assert route_turn_speed_preview(profile[position:], 1., v) == profile[position + lead_m]
 
 
@@ -43,23 +43,20 @@ def test_short_horizon_is_bounded_and_no_route_has_no_turn_limit():
 
 
 @pytest.mark.parametrize('curve_length', [30., 180.])
-def test_production_route_geometry_keeps_baseline_profile_and_adds_preview(monkeypatch, curve_length):
-  pytest.importorskip('shapely')
+def test_production_route_geometry_adds_preview_and_reuses_cache(monkeypatch, curve_length):
   from openpilot.selfdrive.carrot import carrot_man as module
   from openpilot.selfdrive.carrot.carrot_man import CarrotMan
+  from openpilot.selfdrive.carrot.tests.test_route_geometry import lonlat
 
-  # Metre-coordinate polyline through a 30 m-radius bend, using the production
-  # resampling, curvature lookup and complete backward speed-table calculation.
   path = [(0., float(d)) for d in range(0, 161, 5)]
   path += [(30. * (1 - math.cos(d / 30.)), 160. + 30. * math.sin(d / 30.))
            for d in range(5, int(curve_length) + 1, 5)]
-  monkeypatch.setattr(module, 'get_path_after_distance', lambda *a: (path, 0, path[0]))
-  monkeypatch.setattr(module, 'gps_to_relative_xy', lambda path, *_: path)
+  path = lonlat(path)
   man = CarrotMan.__new__(CarrotMan)
   man.params = NS(get_bool=lambda _: True)
   man.navi_points_active, man.navd_active = True, False
   man.navi_points_start_index, man.navi_points = 0, path
-  man.carrot_serv = NS(active_carrot=2, vpPosPointLon=0., vpPosPointLat=0., bearing=0.,
+  man.carrot_serv = NS(active_carrot=2, vpPosPointLon=path[0][0], vpPosPointLat=path[0][1], bearing=0.,
                        nRoadLimitSpeed=0., autoNaviSpeedDecelRate=1.5)
   man.sm = {'carState': NS(vEgo=20.)}
   seen = []
@@ -70,10 +67,15 @@ def test_production_route_geometry_keeps_baseline_profile_and_adds_preview(monke
 
   monkeypatch.setattr(module, 'route_turn_speed_preview', capture)
   baseline = man.carrot_navi_route()
+  cache = man._route_geometry
   monkeypatch.setattr(module, 'route_turn_speed_preview', route_turn_speed_preview)
   result = man.carrot_navi_route()
-  assert result[:2] == baseline[:2]  # Route display geometry is unchanged.
+  assert man._route_geometry is cache
+  assert result[:2] == baseline[:2]
   assert result[2] == route_turn_speed_preview(seen[0], 10., 20.)
   assert result[2] < baseline[2]
+  man.navi_points = list(path)
+  man.carrot_navi_route()
+  assert man._route_geometry is not cache
   man.navi_points_active = False
   assert man.carrot_navi_route() == ([], [], 300)
