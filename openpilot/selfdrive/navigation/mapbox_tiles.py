@@ -1,6 +1,9 @@
 """Mapbox Streets v8 tiles for the same CPU road renderer; no extra GL/GPU work."""
+import gzip
+import io
 import os
 import time
+import zlib
 from pathlib import Path
 
 import requests
@@ -12,6 +15,7 @@ CACHE_DIR_ENV = 'CARROT_MAP_TILE_CACHE'
 CACHE_MAX_AGE_SECONDS = 30 * 24 * 3600
 CACHE_MAX_BYTES = 500 * 1024 * 1024
 CACHE_PRUNE_EVERY_WRITES = 200
+MAX_TILE_BYTES = 1024 * 1024
 
 
 def default_cache_dir() -> Path | None:
@@ -85,7 +89,7 @@ class MapboxTiles:
   min_zoom, max_zoom = 0, 16
 
   def __init__(self, token, cache_dir: Path | None = None, *, use_default_cache=True):
-    self.token = token
+    self.token = token.strip() if isinstance(token, str) else token
     self.session = requests.Session()
     root = cache_dir if cache_dir is not None else (default_cache_dir() if use_default_cache else None)
     self.cache = None
@@ -110,13 +114,26 @@ class MapboxTiles:
     try:
       started = time.monotonic()
       with self.session.get(url, params={'access_token': self.token}, timeout=(3, 5), stream=True) as response:
+        if getattr(response, 'status_code', 200) == 404:
+          # Mapbox Streets v8 returns 404 for empty tiles (e.g., water or areas with no vector features).
+          return b''
         response.raise_for_status()
         body = bytearray()
         for chunk in response.iter_content(65536):
           body.extend(chunk)
-          if len(body) > 1024 * 1024 or time.monotonic() - started > 8:
+          if len(body) > MAX_TILE_BYTES or time.monotonic() - started > 8:
             raise OSError('Map tile response exceeds limits')
-        return bytes(body)
+        data = bytes(body)
+        if data[:2] == b'\x1f\x8b':
+          try:
+            # Bound the decoded allocation too, including concatenated gzip members.
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
+              data = compressed.read(MAX_TILE_BYTES + 1)
+          except (OSError, EOFError, zlib.error):
+            raise OSError('Mapbox tiles unavailable') from None
+          if len(data) > MAX_TILE_BYTES:
+            raise OSError('Map tile response exceeds limits')
+        return data
     except requests.RequestException:
       # requests errors can contain the private access-token query string.
       raise OSError('Mapbox tiles unavailable') from None
