@@ -6,6 +6,7 @@ import pytest
 
 from openpilot.selfdrive.car import hyundai_kick as kick
 from opendbc.car.hyundai.spas import SPAS
+from opendbc.car.hyundai.stalk_trial import crc
 from tools.jetlink.blink_owner import Owner, GRACE, external_output_allowed  # noqa: TID251
 
 
@@ -306,7 +307,7 @@ def lever_frame(direction, stamp=10., bus=0):
   data = bytearray.fromhex('8f30300000000000')
   data[3] = 0x40 if direction & 1 else 0
   data[4] = 1 if direction & 2 else 0
-  data[0] = kick.crc(data[1:])
+  data[0] = crc(data[1:])
   return (int(stamp * 1e9), [(0x3C1, bytes(data), bus)])
 
 

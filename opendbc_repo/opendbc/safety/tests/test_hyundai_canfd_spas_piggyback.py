@@ -49,6 +49,17 @@ def test_direct_while_the_ecu_is_silent():
   assert d.stock(SPAS2, 2) is None
 
 
+def test_carnival_receive_contract_does_not_allow_transmitting_lever_inputs():
+  d = Device(188 | KICK)  # Recorded Carnival safety configuration plus the existing Kick permission.
+  for address, data in ((0x417, bytes.fromhex('4f20000700040001')), (0x3C1, bytes(8))):
+    for bus in (0, 1, 2):
+      assert not d.s.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
+  for side in ('left', 'right'):
+    d.stock(SPAS2, 1)
+    assert d.tx(SPAS2, 2, side) == (True, True)
+    assert d.stock(SPAS2, 2) == bytes(frame(SPAS2, 3, side, 0).dat)
+
+
 def test_held_and_sent_right_behind_the_next_stock_frame():
   d = Device()
   d.stock(SPAS2, 1)

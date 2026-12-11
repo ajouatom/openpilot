@@ -84,6 +84,7 @@ jobs:
         run: |
           python tools/signal_validation/run.py \
             openpilot/selfdrive/car/tests/test_hyundai_kick.py \
+            openpilot/selfdrive/car/tests/test_carnival_stalks.py \
             openpilot/selfdrive/car/tests/test_bluetooth_lane.py \
             openpilot/selfdrive/car/tests/test_bluetooth_hold.py \
             tools/jetlink/test_blinker_boundary.py \

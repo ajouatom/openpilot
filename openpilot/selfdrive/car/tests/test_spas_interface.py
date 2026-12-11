@@ -26,7 +26,10 @@ def test_blinker_kick_needs_protocol_and_camera_scc(camera, contract, bus, kick,
   ret.safetyConfigs[0].safetyModel = 'hyundaiCanfd'
   store = {'CanfdBlinkerKick': kick, 'CanfdBlinkerControl': control}
   params = NS(get_bool=store.get, put_bool=store.__setitem__)
+  from opendbc.car.hyundai.stalks import stalk_address, ALT_STALK
+  from opendbc.car.hyundai.values import HyundaiExtFlags
   scope = {'params': params, 'docs': False, 'candidate': 'ANY_MODEL',
+           'stalk_address': stalk_address, 'ALT_STALK': ALT_STALK, 'HyundaiExtFlags': HyundaiExtFlags,
            'fingerprint': {bus: {**SPAS, 0x3C1: 8 if contract else 16}}, 'CAN': NS(ECAN=bus), 'kick_compatible': kick_compatible, 'ret': ret,
            'HyundaiFlags': HyundaiFlags, 'HyundaiSafetyFlags': HyundaiSafetyFlags}
   legacy = [n for n in ast.walk(tree) if isinstance(n, ast.If) and 'CanfdBlinkerControl' in ast.unparse(n.test)
