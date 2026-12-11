@@ -246,7 +246,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlSpeedTurn", {PERSISTENT, INT, "20"}},
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
-    {"AtcPreLaneChange", {PERSISTENT, BOOL, "0"}},
     {"UseHiPass", {PERSISTENT, BOOL, "0"}},
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
@@ -262,7 +261,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviRouteDrive", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcSeparateSettings", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviAtcPreLaneChange", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcMode", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcTurnSpeed", {PERSISTENT, INT, "20"}},
     {"VehicleNaviAtcHighwaySpeed", {PERSISTENT, INT, "0"}},

@@ -121,12 +121,12 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 전체 설정 지도
 
-현재 `carrot_settings.json`에는 **234개 파라미터**가 있습니다. 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다.
+현재 `carrot_settings.json`에는 **232개 파라미터**가 있습니다. 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다.
 
 | 대분류 | 항목 수 | 중분류 |
 |---|---:|---|
 | 주행 제어 | 143 | 시작·오토, Tesla, 버튼·프리셋, 차량 조향, 속도·감속, 순정 내비 (vNAVI), 크루즈·차간 |
-| ATC · 자동회전 | 16 | 공통 ATC, 순정 내비 ATC |
+| ATC · 자동회전 | 14 | 공통 ATC, 순정 내비 ATC |
 | 차량·하드웨어 | 32 | 현대·기아, CANFD·HDA, 레이더, 운전자 모니터링, 차량 보조, 기기 하드웨어 |
 | 화면 표시 | 34 | 정보 표시, 경로 표시, 밝기·주행화면, 외부 HUD |
 | 시스템 | 9 | 녹화·전원, 네트워크·지도, 사운드, 소프트웨어 |
@@ -137,8 +137,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 | 메뉴 | 설정 |
 |---|---|
-| 공통 ATC | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `AtcPreLaneChange`; 우회전 전 차로변경 거리는 `AutoTurnControl` 상세의 `AutoTurnControlRightLaneChange` |
-| 순정 내비 ATC | `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `UseHiPass`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `VehicleNaviAtcPreLaneChange` |
+| 공통 ATC | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`; 우회전 전 차로변경 거리는 `AutoTurnControl` 상세의 `AutoTurnControlRightLaneChange` |
+| 순정 내비 ATC | `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `UseHiPass`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange` |
 
 순정 내비의 **ATC 설정 출처**를 끄면 공통 ATC 값을 따르고, 켜면 순정 내비 전용 값을 사용합니다. 일반 차로변경의 토크·지연·차선·BSD 조건은 **주행 제어 → 차량 조향 → 차로 변경**에 있습니다. [ATC 동작과 제한](lane-change.md)을 확인하세요.
 
@@ -269,7 +269,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 `VehicleSpeedCameraControlMode=2`는 차량 수신 카메라의 실제 감속이 시작된 뒤 새로 가속페달을 밟으면 현재 이벤트를 무시하려는 의사로 판단합니다. 감속구간에서 가속으로 도달한 최고속도를 하한으로 유지하고 이벤트가 끝나면 초기화하며, 감속 전부터 계속 밟은 입력은 오버라이드를 시작하지 않습니다.
 
-`VehicleNaviRouteDrive`는 **vNAVI 경로주행** 스위치로 기본 꺼짐입니다. 켜면 순정 내비와 카플레이 TBT 안내를 경로 지도와 ATC에 사용합니다. 카메라·구간단속·방지턱 감속은 각 설정을 따릅니다. `VehicleNaviAtcSeparateSettings`가 꺼져 있으면 당근내비의 ATC 설정(`AutoTurnControl*`, `AtcPreLaneChange`)을 따르고, 켜면 `VehicleNaviAtc*` 전용 값을 사용합니다. `VehicleNaviAtcHighwaySpeed`는 확인된 고속도로·자동차전용도로의 ATC 회전·분기 목표속도(`0`은 기존 적응형 로직)입니다. `UseHiPass`는 기본 꺼짐이며, 켜면 톨게이트(`TG`) 구간에서 ATC 강제 감속을 끄고 앞차·커브·운전자 속도에 맡깁니다. `AtcPreLaneChange` / `VehicleNaviAtcPreLaneChange`는 고속도로·자동차전용도로에서 분기 2 km 이내 사전 차로 이동과 일반도로 좌측 ATC 자동 차로변경을 기존 차로변경 안전 조건 아래에서 수행합니다.
+`VehicleNaviRouteDrive`는 **vNAVI 경로주행** 스위치로 기본 꺼짐입니다. 켜면 순정 내비와 카플레이 TBT 안내를 경로 지도와 ATC에 사용합니다. 카메라·구간단속·방지턱 감속은 각 설정을 따릅니다. `VehicleNaviAtcSeparateSettings`가 꺼져 있으면 당근내비의 ATC 설정(`AutoTurnControl*`)을 따르고, 켜면 `VehicleNaviAtc*` 전용 값을 사용합니다. `VehicleNaviAtcHighwaySpeed`는 확인된 고속도로·자동차전용도로의 ATC 회전·분기 목표속도(`0`은 기존 적응형 로직)입니다. `UseHiPass`는 기본 꺼짐이며, 켜면 톨게이트(`TG`) 구간에서 ATC 강제 감속을 끄고 앞차·커브·운전자 속도에 맡깁니다.
 
 ### 크루즈·차간 — 전체 30개, 현대·기아·제네시스 27개
 
@@ -639,4 +639,4 @@ TBT 턴은 실제 회전 진입을 확인한 뒤 주행 중 핸들이 ±20도 �
 
 ATC 세부 설정의 우회전 자동 차선변경 거리는 0m에서 꺼지며 50m 단위로 최대 500m까지 선택합니다. 기존 켜짐 설정은 재시작 시 250m로 전환합니다.
 
-새 사전 차로 이동 스위치는 모두 기본 꺼짐입니다. 일반도로 회전 준비에는 현재 EV4에서 검증된 차로 위치 정보가 추가로 필요합니다. 공통 CAN-FD 수신 조건과 자동 시작 제한은 [차로 변경 안내](lane-change.md#순정-내비-경로와-자동-차로-준비)를 참고하십시오.
+공통 CAN-FD 순정 내비 수신 조건과 ATC 적용 범위는 [차로 변경 안내](lane-change.md#순정-내비-경로와-atc)를 참고하십시오.

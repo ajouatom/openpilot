@@ -310,6 +310,28 @@ def test_highway_speed_changes_forks_but_preserves_tollgates_and_straight_guidan
   assert serv.update_auto_turn(100, sm, turn_info, 100, highway=True)[2] == expected
 
 
+@pytest.mark.parametrize('inactive_field', ['alive', 'valid'])
+def test_active_mapbox_instruction_keeps_priority_over_stock_navi_near_arrival(navigation, inactive_field):
+  serv, sm, values, update = navigation
+  values["VehicleNaviRouteDrive"] = 1
+  sm["carState"].vehicleNaviTurnInfo = 2
+  sm["carState"].vehicleNaviTurnDistance = 35
+  sm["carState"].vehicleNaviTurnDisplayType = 0x43
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = True
+  sm["navInstruction"].distanceRemaining = 0.4
+  sm["navInstruction"].maneuverType = "arrive"
+  sm["navInstruction"].maneuverModifier = "straight"
+  sm["navInstruction"].maneuverDistance = 0.4
+  result, inst = update()
+  assert not result.vehicleNaviAtcActive
+  assert inst.valid and inst.navInstructionCarrot.maneuverType == "arrive"
+  # Arrival priority must not latch after the Mapbox route ends or goes stale.
+  getattr(sm, inactive_field)['navInstruction'] = False
+  result, inst = update()
+  assert result.vehicleNaviAtcActive
+  assert inst.valid and inst.navInstructionCarrot.maneuverType == 'turn'
+
+
 @pytest.mark.parametrize("use_hipass,expected_speed,expect_no_decel", [
   (0, 40, False),
   (1, 0, True),

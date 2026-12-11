@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-11: Owner explicitly approves PR622 removal of freeway/city pre-lane
+  preparation and automatic left ATC admission, including both settings. Keep
+  manual/assistant lane changes, right ATC dashed admission, recent-solid hold,
+  earlier-exit and OEM BSD vetoes. Integrate Mapbox token trimming, empty404,
+  gzip MVT and externalRouteActive gating; valid arrival instructions retain
+  priority over stock TBT even below1m. Add end/stale priority-release checks.
+  Submitted gzip path fails four regressions: truncated/corrupt streams escape
+  OSError handling and decoded/multimember payloads bypass1MiB bound. Use bounded
+  GzipFile reading and normalize decode errors, never caching failed payloads.
+  Related desktop914 checks pass/9 skips, final changed tests100 pass. This is
+  automated validation, not road validation; retain route-speed and SPI work.
+
 - 2026-12-11: Carnival2e2 has Kick enabled but no ECAN0 0x3C1/8; SPAS CRCs
   are valid, safetyParam188 lacks Kick and no indicator frames are submitted.
   Inspect93 uploaded segments;25 contain lamps. ECAN0 0x417/8 is independent

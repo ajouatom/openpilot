@@ -93,3 +93,59 @@ def test_default_cache_only_on_device(monkeypatch, tmp_path):
   assert mt.default_cache_dir() == tmp_path
   monkeypatch.setenv(mt.CACHE_DIR_ENV, '')
   assert mt.default_cache_dir() is None
+
+
+def test_mapbox_tiles_strips_token_handles_empty_404_and_gzip(monkeypatch, tmp_path):
+  import gzip
+  seen_params = []
+
+  class _StatusResp(_Resp):
+    def __init__(self, status_code, body=b''):
+      super().__init__(body)
+      self.status_code = status_code
+
+    def raise_for_status(self):
+      if self.status_code >= 400:
+        raise requests.HTTPError(f'HTTP {self.status_code}')
+
+  def get(url, **kwargs):
+    seen_params.append(kwargs.get('params'))
+    if url.endswith('/0/0.mvt'):
+      return _StatusResp(404, b'{"message":"Tile does not exist"}')
+    if url.endswith('/1/1.mvt'):
+      return _StatusResp(200, gzip.compress(b'mvt-payload'))
+    return _StatusResp(401, b'{"message":"Not Authorized"}')
+
+  monkeypatch.setattr(requests, 'Session', lambda: NS(get=get, close=lambda: None))
+  tiles = MapboxTiles('  pk.test-token \n', cache_dir=tmp_path)
+  assert tiles.get(15, 0, 0) == b''
+  assert tiles.get(15, 1, 1) == b'mvt-payload'
+  assert all(p == {'access_token': 'pk.test-token'} for p in seen_params)
+  with pytest.raises(OSError, match='^Mapbox tiles unavailable$'):
+    tiles.get(15, 2, 2)
+
+
+@pytest.mark.parametrize('kind', ['truncated', 'corrupt', 'oversized', 'multimember_oversized'])
+def test_invalid_or_oversized_gzip_is_not_cached(monkeypatch, tmp_path, kind):
+  import gzip
+  body = gzip.compress(b'tile')
+  if kind == 'truncated':
+    body = body[:-4]
+  elif kind == 'corrupt':
+    body = body[:10] + b'\x07' + body[11:]  # invalid DEFLATE block type
+  elif kind == 'oversized':
+    body = gzip.compress(b'x' * (1024 * 1024 + 1))
+  else:
+    body = gzip.compress(b'x' * (512 * 1024)) * 3
+  monkeypatch.setattr(requests, 'Session', lambda: NS(get=lambda *a, **kw: _Resp(body), close=lambda: None))
+  tiles = MapboxTiles('secret', cache_dir=tmp_path)
+  with pytest.raises(OSError):
+    tiles.get(15, 1, 1)
+  assert not list(tmp_path.rglob('*.mvt'))
+
+
+def test_gzip_decoded_limit_is_inclusive(monkeypatch):
+  import gzip
+  payload = b'x' * (1024 * 1024)
+  monkeypatch.setattr(requests, 'Session', lambda: NS(get=lambda *a, **kw: _Resp(gzip.compress(payload))))
+  assert MapboxTiles('secret', use_default_cache=False).get(15, 1, 1) == payload
