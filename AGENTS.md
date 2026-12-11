@@ -1,5 +1,21 @@
 # Repository memory
 
+- 2026-12-11: Carnival2e2 has Kick enabled but no ECAN0 0x3C1/8; SPAS CRCs
+  are valid, safetyParam188 lacks Kick and no indicator frames are submitted.
+  Inspect93 uploaded segments;25 contain lamps. ECAN0 0x417/8 is independent
+  lever input: byte5 bits2/4 left/right, byte7 bits0/2 detents, CRC8 poly1D
+  init0 xor30.7674 observed frames pass; short releases precede lamp tails,
+  held levers persist, hazards alone stay neutral. Counter repeats while idle.
+  Bind 0x3C1 or0x417 at fingerprint time, prefer3C1, no runtime substitution
+  or model allowlist. Keep SPAS/harness checks, neutral recovery, freshness,
+  exclusive output and driver priority. Alternate lever fields are published
+  only from the verified Kick observer. No new TX address or Panda firmware
+  change.26 monotonic-time-aligned log replays/155094 states recognize12left/
+  16right presses and admit a synthetic tap on latest neutral inputs; not
+  closed-loop or physical lamp validation.1270 desktop checks/2native skips,
+  25Wiki pass; APRK/Panda tests require Linux CI. Private evidence under
+  .analysis/scratch/2026-12-11-carnival-bt. No vehicle changes.
+
 - 2026-12-11: Owner authorizes route-turn algorithm replacement, including
   acceleration after curve exit. Replace time_wait with distance-domain v²
   backward braking, retaining separate5s preview and downstream factor/floor.

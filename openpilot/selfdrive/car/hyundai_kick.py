@@ -4,9 +4,9 @@ from openpilot.common.tbt_signal import lane_request
 from openpilot.common.runtime_diagnostics import PhaseTiming
 from openpilot.selfdrive.car.bluetooth_tap import BluetoothTap
 
-from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.hyundai.values import HyundaiSafetyFlags, HyundaiExtFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.stalk_trial import crc
+from opendbc.car.hyundai.stalks import CLASSIC_STALK, ALT_STALK, decode_stalk
 from opendbc.car.hyundai.spas import StockMonitor, SPAS
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json, RUNTIME
 from tools.jetlink.blink_owner import Owner  # noqa: TID251 -- shared physical output lease
@@ -22,12 +22,14 @@ class KickOutput:
     self.event = event
     self.owner = Owner('CANFD Kick')
     self.bus = CanBus(cp).ECAN if self.configured else None
+    self.stalk_address = ALT_STALK if getattr(cp, 'extFlags', 0) & HyundaiExtFlags.CANFD_ALT_BLINKER_STALKS else CLASSIC_STALK
     self.contract = StockMonitor(self.bus)
     self.contract_admitted = False
     self.next_update = self.last_journal = 0.
     self.direction = 0
     self.driver_stamp = self.driver_pressed_at = -1.
     self.driver_direction = None
+    self.driver_tap = 0
     self.driver_counts = [0, 0]
     self.source_counts = None
     self.worker = None
@@ -49,7 +51,7 @@ class KickOutput:
   def observe_driver(self, frames, cs, now):
     if not self.configured:
       return
-    # USB/BLE can synthesize 0x3C1. Trust this independent lever message only
+    # USB/BLE can synthesize lever input. Trust the selected independent message only
     # after Kick has acquired the shared lease and drained their commands.
     exclusive = (self.owner.held and 0 <= now - self.owner.renewed < .2 and
                  self.params.get_bool('CanfdBlinkerKick') and self.params.get_bool('IsOnroad') and cs.canValid)
@@ -76,12 +78,13 @@ class KickOutput:
             else:
               self.contract.stock[address].consecutive = 0
               self.contract_admitted = False
-          if address != 0x3C1 or bus != self.bus:
+          if address != self.stalk_address or bus != self.bus:
             continue
-          if len(data) != 8 or data[0] != crc(data[1:]) or not 0 <= now - stamp / 1e9 < .35:
+          lever = decode_stalk(address, data)
+          if lever is None or not 0 <= now - stamp / 1e9 < .35:
             self.driver_direction, self.driver_stamp = None, -1.
             continue
-          direction = int(bool(data[3] & 0x40)) | (int(bool(data[4] & 1)) << 1)
+          direction, self.driver_tap = lever
           # Establish neutral after startup, loss or an invalid frame before
           # accepting a new press. Count even a press/release in one CAN batch.
           if self.driver_direction is not None:
@@ -95,6 +98,8 @@ class KickOutput:
           self.driver_stamp = stamp / 1e9
     cs.turnSignalDriverValid = exclusive and self.driver_direction is not None and 0 <= now - self.driver_stamp < .35
     cs.turnSignalDriverDirection = self.driver_direction if cs.turnSignalDriverValid else 0
+    if self.stalk_address == ALT_STALK and cs.turnSignalDriverValid:
+      cs.blinkerLever = 1 if self.driver_tap else 2 if self.driver_direction else 0
     cs.leftBlinkerStalkCount, cs.rightBlinkerStalkCount = self.driver_counts
 
   def update(self, valid, now):

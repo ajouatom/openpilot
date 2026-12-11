@@ -149,6 +149,7 @@ class CarInterface(CarInterfaceBase):
         cfgs.insert(0, get_safety_config(structs.CarParams.SafetyModel.noOutput))
       ret.safetyConfigs = cfgs
       from opendbc.car.hyundai.spas import kick_compatible
+      from opendbc.car.hyundai.stalks import stalk_address, ALT_STALK
       # Select by the observed protocol and harness, never the model name.
       # Runtime CRC/counter/driver checks still precede each new Kick request.
       kick = kick_compatible(fingerprint, CAN.ECAN, ret.flags & HyundaiFlags.CAMERA_SCC) and params.get_bool("CanfdBlinkerKick")
@@ -160,6 +161,8 @@ class CarInterface(CarInterfaceBase):
       if kick:
         # panda admits the Kick ids only with this flag; read at fingerprint time, so it applies from the next onroad start
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_BLINKER_KICK.value
+        if stalk_address(fingerprint, CAN.ECAN) == ALT_STALK:
+          ret.extFlags |= HyundaiExtFlags.CANFD_ALT_BLINKER_STALKS.value
 
 
       if ret.flags & HyundaiFlags.CANFD_HDA2:
