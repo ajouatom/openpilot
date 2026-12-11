@@ -164,6 +164,7 @@ jobs:
           python -m pytest -o addopts='' -q
           openpilot/common/tests/test_params.py::TestParams::test_temporary_navigation_destination_lifecycle
           openpilot/selfdrive/navigation/tests/test_route_engine.py
+          openpilot/selfdrive/navigation/tests/test_mapbox_tiles.py
           openpilot/selfdrive/navigation/tests/test_vehicle_navi_route.py
           openpilot/selfdrive/carrot/tests/test_waze_mapbox_navigation.py
           openpilot/selfdrive/carrot/tests/test_carrot_serv_native_params.py
