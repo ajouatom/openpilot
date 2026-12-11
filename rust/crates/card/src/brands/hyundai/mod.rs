@@ -7,6 +7,7 @@ pub mod canfd_acc;
 pub mod canfd_buttons;
 pub mod canfd_cluster;
 pub mod canfd_maintenance;
+pub mod canfd_signals;
 pub mod canfd_steering;
 pub mod ccnc_display;
 pub mod cgw_kick;

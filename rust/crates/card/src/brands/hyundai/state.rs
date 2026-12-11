@@ -76,6 +76,8 @@ pub struct State {
     pub acc_mode: f64,
     pub lfa_icon: f64,
     pub bsm_channel: Option<Channel>,
+    /// carrot 51058773 `SteeringRateSign`: 0x125 rate direction from the angle.
+    pub steering_rate_sign: super::canfd_signals::SteeringRateSign,
     pub trailer_connected: bool,
     pub trailer_count: u32,
     pub avh_latched: bool,
@@ -186,6 +188,7 @@ impl State {
             acc_mode: 0.,
             lfa_icon: 0.,
             bsm_channel: None,
+            steering_rate_sign: super::canfd_signals::SteeringRateSign::default(),
             trailer_connected: false,
             trailer_count: 0,
             avh_latched: false,

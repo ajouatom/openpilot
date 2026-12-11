@@ -228,6 +228,20 @@ impl Inputs {
             .unwrap_or(0)
     }
 
+    /// The last frame time of `name` on `channel` (0 when never received).
+    pub fn stamp(&self, channel: Channel, name: &str) -> u64 {
+        let Ok(parser) = self.parser(channel) else {
+            return 0;
+        };
+        parser
+            .dbc
+            .names
+            .get(name)
+            .and_then(|address| parser.states.get(address))
+            .and_then(|state| state.timestamps.back().copied())
+            .unwrap_or(0)
+    }
+
     /// carrot `rear_gap._fresh`: no bus timeout, a frame of the expected size
     /// received within `max_age` ns of `now`.
     pub fn message_fresh(

@@ -34,6 +34,30 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     if state.config.longitudinal {
         cruise.set_enabled(state.inputs.signal(Channel::Pt, "TCS", "ACC_REQ", now)? == 1.);
         cruise.set_standstill(false);
+        // carrot 51058773: report the stock SCC gap when its frame is fresh.
+        let channel = if state.config.flags & f::CAMERA_SCC != 0 {
+            Channel::Cam
+        } else {
+            Channel::Pt
+        };
+        let latest = state
+            .inputs
+            .pt
+            .last_update
+            .max(state.inputs.cam.last_update);
+        if let Some(scc) = super::canfd_signals::fresh_values(
+            &state.inputs,
+            channel,
+            "SCC_CONTROL",
+            32,
+            latest,
+            150_000_000,
+        )? {
+            let gap = scc.get("DISTANCE_SETTING").copied().unwrap_or(0.);
+            if scc.get("MainMode_ACC") == Some(&1.) && (1. ..=4.).contains(&gap) {
+                ret.set_pcm_cruise_gap(int16(gap.trunc())?);
+            }
+        }
     } else {
         let channel = if state.config.flags & f::CAMERA_SCC != 0 {
             Channel::Cam
