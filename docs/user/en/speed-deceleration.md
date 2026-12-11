@@ -340,6 +340,10 @@ In mode 2, route-turn speed enters only when turn distance is roughly between -5
 
 Navigation-polyline turn speeds preview the distance traveled in about five seconds at the current speed. The lowest limit between the current point and that position is retained, so a long curve cannot consume this extra margin and a faster point beyond the exit cannot release the current curve early. Short valid routes limit the preview; actual braking is not guaranteed to begin exactly five seconds earlier. This fixed lead applies only to the route-turn candidate, not camera, bump or stock CAN curve calculations. There is no separate time setting.
 
+Small isolated kinks are checked against heading changes over a wider section to reduce excessive slowing. Sustained curves, S-bends and U-turns are distinguished separately; this cannot identify every map error. Braking uses the remaining distance to the curve and `AutoNaviSpeedDecelRate`, with a speed-dependent forward horizon bounded to 300–800 m.
+
+Once the curve is behind the vehicle on a straight, its old limit is not retained. With no further curve or other slowing constraint, the vehicle can accelerate toward the set speed through the existing longitudinal controller.
+
     route-turn candidate = route speed × factor / 100
 
 80% lowers the received value; 100% keeps it; 120% raises it. `AutoCurveSpeedLowerLimit` is then applied as the floor. Valid supported route-speed input is required.

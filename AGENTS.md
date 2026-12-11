@@ -1,5 +1,23 @@
 # Repository memory
 
+- 2026-12-11: Owner authorizes route-turn algorithm replacement, including
+  acceleration after curve exit. Replace time_wait with distance-domain v²
+  backward braking, retaining separate5s preview and downstream factor/floor.
+  Cache route XY/cumulative distance; sample bounded300..800m with NumPy,
+  display300m. Fix first-long-segment negative interpolation; retain progressive
+  nearest-leg matching. Circumcircle plus legacy conservative curvature bound,
+  absolute heading variation protects U-turns. Relax only concentrated small
+  kinks with160m forward support,10..20deg fade and at most half curvature;
+  sustained arcs/S-bends are not flattened by signed cancellation. Trimming
+  travelled points cannot change the forward-only decision. Short endpoints
+  use supported spans, never extrapolation; passed curves do not hold speed.
+  This supersedes the earlier instruction to retain the old backward profile.
+  Desktop605 and parked C4 604 checks pass; native headless HUD draw excluded,
+  retained in CI. Four recorded routes/1139 windows keep87 sharp-window limits;
+  received sparse gentle kink95->149kph is a calculated candidate, not road
+  ground truth. Native replay is faster, not closed-loop validation. Private
+  evidence: new-chat/work/route-quality-20261211. No production vehicle install.
+
 - 2026-12-11: Owner requests about5s earlier navigation-polyline turn slowing,
   fixed for now, without a new setting or camera/bump changes. Keep the existing
   backward speed profile; apply a separate current-speed*5s preview afterwards.
