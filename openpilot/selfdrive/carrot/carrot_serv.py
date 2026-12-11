@@ -1769,6 +1769,7 @@ class CarrotServ:
   def _apply_vehicle_navi_tbt(self, CS, delta_dist=0.0):
     self.vehicle_navi_guidance = None
     if (not getattr(self, "vehicleNaviRouteDrive", False) or self.external_navigation_active
+        or getattr(self, "mapbox_nav_active", False)
         or self.xTurnInfo >= 0 or getattr(self, "nGoPosDist", 0) > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
       self.vehicle_navi_tbt_display_type = 0
@@ -1841,6 +1842,7 @@ class CarrotServ:
         self.vehicle_navi_guidance = ("roundabout", modifier, turn_dist, labels.get(self.lang, labels["en"]))
 
   def update_nav_instruction(self, sm):
+    self.mapbox_nav_active = False
     if self._external_route_connected():
       return
     # Mapbox has no next-TBT field here. Never retain an old external turn, or
@@ -1850,6 +1852,7 @@ class CarrotServ:
     self.nGoPosDist = self.nGoPosTime = 0
     self.szTBTMainText = ""
     if sm.alive['navInstruction'] and sm.valid['navInstruction']:
+      self.mapbox_nav_active = True
       msg_nav = sm['navInstruction']
 
       self.nGoPosDist = int(msg_nav.distanceRemaining)

@@ -93,3 +93,33 @@ def test_default_cache_only_on_device(monkeypatch, tmp_path):
   assert mt.default_cache_dir() == tmp_path
   monkeypatch.setenv(mt.CACHE_DIR_ENV, '')
   assert mt.default_cache_dir() is None
+
+
+def test_mapbox_tiles_strips_token_handles_empty_404_and_gzip(monkeypatch, tmp_path):
+  import gzip
+  seen_params = []
+
+  class _StatusResp(_Resp):
+    def __init__(self, status_code, body=b''):
+      super().__init__(body)
+      self.status_code = status_code
+
+    def raise_for_status(self):
+      if self.status_code >= 400:
+        raise requests.HTTPError(f'HTTP {self.status_code}')
+
+  def get(url, **kwargs):
+    seen_params.append(kwargs.get('params'))
+    if url.endswith('/0/0.mvt'):
+      return _StatusResp(404, b'{"message":"Tile does not exist"}')
+    if url.endswith('/1/1.mvt'):
+      return _StatusResp(200, gzip.compress(b'mvt-payload'))
+    return _StatusResp(401, b'{"message":"Not Authorized"}')
+
+  monkeypatch.setattr(requests, 'Session', lambda: NS(get=get, close=lambda: None))
+  tiles = MapboxTiles('  pk.test-token \n', cache_dir=tmp_path)
+  assert tiles.get(15, 0, 0) == b''
+  assert tiles.get(15, 1, 1) == b'mvt-payload'
+  assert all(p == {'access_token': 'pk.test-token'} for p in seen_params)
+  with pytest.raises(OSError, match='^Mapbox tiles unavailable$'):
+    tiles.get(15, 2, 2)
