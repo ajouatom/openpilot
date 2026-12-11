@@ -1,5 +1,17 @@
 # Repository memory
 
+- 2026-12-11: Owner requests about5s earlier navigation-polyline turn slowing,
+  fixed for now, without a new setting or camera/bump changes. Keep the existing
+  backward speed profile; apply a separate current-speed*5s preview afterwards.
+  Take the minimum over current/intervening points and the interpolated boundary,
+  bounded by available geometry. Long curves cannot consume this extra margin;
+  never advance the release past a current curve or skip an intervening bend.
+  Keep route/source admission, factor/floor and stock CAN curve policies intact.
+  Remove unused camera-CtrlEnd initialization; do not tie route lead to it.
+  Related378 desktop checks pass, including production geometry and unchanged
+  camera/bump curves. Synthetic constant-speed comparison is not road validation.
+  KO/EN guides/catalog/Wiki describe fixed preview and short-route limitations.
+
 - 2026-12-11: Owner1279/1 CAN alert at12:04:58 follows100.150ms in card apply,
   117.592ms carState and112.034ms sendcan gaps; raw CAN remains live/valid.
   radarcan's100ms ego-batch timeout explains immediate disable; the blocking

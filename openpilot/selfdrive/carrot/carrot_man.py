@@ -35,6 +35,7 @@ from openpilot.common.constants import CV
 from openpilot.common.egpu_diagnostics import append_report
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
+from openpilot.selfdrive.carrot.route_speed import route_turn_speed_preview
 from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 from openpilot.selfdrive.carrot.server.services.web_settings import read_web_settings
@@ -562,7 +563,6 @@ class CarrotMan:
             out_speeds[-1] = speeds[-1]  # Set the last speed as the initial value
             v_ego_kph = self.sm['carState'].vEgo * 3.6
 
-            time_delay = self.carrot_serv.autoNaviSpeedCtrlEnd
             time_wait = 0
             for i in range(len(speeds) - 2, -1, -1):
                 target_speed = speeds[i]
@@ -586,9 +586,10 @@ class CarrotMan:
 
                 out_speeds[i] = adjusted_speed
 
-            #distance_advance = self.sm['carState'].vEgo * 3.0  # Advance distance by 3.0 seconds
-            #out_speed = interp(distance_advance, distances, out_speeds)
-            out_speed = out_speeds[0]
+            # Add anticipation after the backward pass: its time_wait may be
+            # consumed inside a curve, but this separate five-second window cannot.
+            # Retain the current/intervening limits so exits never release early.
+            out_speed = route_turn_speed_preview(out_speeds, distance_interval, self.sm['carState'].vEgo)
             #print(f"out_speeds= {[round(s, 1) for s in out_speeds]}")
     else:
         resampled_points = []
