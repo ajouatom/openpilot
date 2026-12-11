@@ -29,6 +29,8 @@ pub struct HudInput {
     pub lane_lines: [i16; 2],
     pub lane_visible: [bool; 2],
     pub lane_depart: [bool; 2],
+    /// carrot 6a9225b5: KIA_PV5 camera's own fresh lane-line display states.
+    pub stock_lane_lines: Option<[Option<f64>; 2]>,
     pub change_available: [bool; 2],
     pub blindspot: [bool; 2],
     pub blinker: [bool; 2],
@@ -273,6 +275,14 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
             } else {
                 1.
             }
+        } else if let Some(stock) = i
+            .stock_lane_lines
+            .and_then(|lines| lines[index])
+            .filter(|stock| color == 2. || *stock == 4.)
+        {
+            // Departure/BSD/boundary and availability colors win; the camera's
+            // orange also beats the green availability cue (carrot 6a9225b5).
+            stock
         } else if lane_display {
             // An orange warning line stays.
             if seen[index] || color == 4. {

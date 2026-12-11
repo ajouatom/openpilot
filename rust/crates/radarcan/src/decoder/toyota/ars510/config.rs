@@ -8,7 +8,11 @@ pub struct NativeInterfaceConfig {
     pub include_metadata: bool,
     pub min_publish_age: i64,
     pub relink_max_gap_s: f64,
+    /// Multiplies the decoded over-ground velocity (nominal 0.15 m/s/code).
     pub vground_scale: f64,
+    /// carrot 34932eba (cfd56da): Toyota 0xB4 reads below carState.vEgo, so the
+    /// ego reference is corrected here instead of scaling object velocity.
+    pub ego_speed_scale: f64,
     pub drop_unresolved_vrel: bool,
     pub range_fusion_gain: f64,
     pub drop_saturated_codes: bool,
@@ -57,6 +61,7 @@ impl Default for NativeInterfaceConfig {
             min_publish_age: 1,
             relink_max_gap_s: 0.0,
             vground_scale: 1.0,
+            ego_speed_scale: 1.0,
             drop_unresolved_vrel: false,
             range_fusion_gain: 0.0,
             drop_saturated_codes: false,
@@ -105,7 +110,7 @@ impl NativeInterfaceConfig {
         Self {
             min_publish_age: 60,
             relink_max_gap_s: 3.5,
-            vground_scale: 0.9933333333333333,
+            ego_speed_scale: 1. / 0.9865,
             drop_unresolved_vrel: true,
             drop_saturated_codes: true,
             ..Self::default()

@@ -279,11 +279,9 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
-            smooth(
-                model.desired_curvature + correction + boost + pocket,
-                self.desired,
-                0.1,
-            )
+            let target = model.desired_curvature + correction + boost + pocket;
+            let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
+            smooth(target, self.desired, tau)
         };
         if !lateral || self.lane_lines || self.config.meb() {
             self.centering = Centering::default();

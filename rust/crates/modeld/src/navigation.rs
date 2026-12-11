@@ -5,6 +5,10 @@
 /// Valhalla's command count; the input has one more slot for the distance.
 pub const VALHALLA_COMMAND_COUNT: usize = 46;
 pub const NAVIGATION_LEN: usize = VALHALLA_COMMAND_COUNT + 1;
+/// carrot 2e2c28f3: long highway distances (10-56 km) would push the distance
+/// slot (distance / 100) far outside the training range, so a maneuver beyond
+/// this is not fed to the model.
+pub const MAX_NAVIGATION_DISTANCE_M: f32 = 3000.;
 
 /// Mapbox step type/modifier to the Valhalla enum the model was trained on.
 pub fn valhalla_type(maneuver: &str, modifier: &str) -> Option<usize> {
@@ -16,9 +20,10 @@ pub fn valhalla_type(maneuver: &str, modifier: &str) -> Option<usize> {
         "fork" => Some((22, 23, 24)),
         "roundabout" | "rotary" | "roundabout turn" => Some((26, 26, 26)),
         "exit roundabout" | "exit rotary" => Some((27, 27, 27)),
-        "notification" => Some((28, 28, 28)),
         "turn" | "continue" | "new name" | "end of road" => None,
-        // Valhalla gives no maneuver at a merge, so the model never saw one.
+        // Valhalla gives no maneuver at a merge, so the model never saw one; a
+        // straight/tollgate notification is not Valhalla 28 either (that is
+        // kFerryEnter), carrot 2e2c28f3.
         _ => return None,
     };
     if let Some((straight, right, left)) = sided {
@@ -60,7 +65,10 @@ pub fn navigation_input<'a>(
     for maneuver in maneuvers {
         let distance = maneuver.distance - traveled;
         if let Some(command) = valhalla_type(maneuver.kind, maneuver.modifier) {
-            if command > 6 && distance.is_finite() && distance >= 0. {
+            if command > 6
+                && distance.is_finite()
+                && (0. ..=MAX_NAVIGATION_DISTANCE_M).contains(&distance)
+            {
                 navigation[command] = 1.;
                 navigation[NAVIGATION_LEN - 1] = distance / 100.;
                 break;
@@ -75,7 +83,11 @@ mod tests {
     use super::*;
 
     fn m<'a>(distance: f32, kind: &'a str, modifier: &'a str) -> Maneuver<'a> {
-        Maneuver { distance, kind, modifier }
+        Maneuver {
+            distance,
+            kind,
+            modifier,
+        }
     }
 
     #[test]
@@ -85,15 +97,29 @@ mod tests {
         assert_eq!(valhalla_type("off ramp", "slight right"), Some(20));
         assert_eq!(valhalla_type("fork", "left"), Some(24));
         assert_eq!(valhalla_type("merge", "left"), None);
+        assert_eq!(valhalla_type("notification", "straight"), None);
         assert_eq!(valhalla_type("unknown", "left"), None);
         // depart/arrive (<= 6) are skipped; a passed maneuver too.
         let input = navigation_input(
-            [m(50., "depart", "left"), m(80., "turn", "right"), m(300., "turn", "left")],
+            [
+                m(50., "depart", "left"),
+                m(80., "turn", "right"),
+                m(300., "turn", "left"),
+            ],
             100.,
         );
         assert_eq!(input[15], 1.);
         assert_eq!(input[10], 0.);
         assert!((input[46] - 2.).abs() < 1e-6);
-        assert_eq!(navigation_input([m(f32::NAN, "turn", "left")], 0.), [0.; NAVIGATION_LEN]);
+        assert_eq!(
+            navigation_input([m(f32::NAN, "turn", "left")], 0.),
+            [0.; NAVIGATION_LEN]
+        );
+        // carrot 2e2c28f3: nothing beyond 3 km reaches the model.
+        assert_eq!(
+            navigation_input([m(3500., "turn", "left")], 0.),
+            [0.; NAVIGATION_LEN]
+        );
+        assert_eq!(navigation_input([m(3000., "turn", "left")], 0.)[15], 1.);
     }
 }

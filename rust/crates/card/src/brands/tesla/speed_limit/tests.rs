@@ -81,25 +81,22 @@ fn controller_waits_for_stable_target_and_feedback() {
 }
 
 #[test]
-fn controller_waits_while_carrot_speed_control_is_active() {
-    for active_carrot in 2..=6 {
+fn controller_runs_regardless_of_carrot_navigation_state() {
+    // carrot 8fec13ec
+    for active_carrot in 0..=6 {
         let mut controller = controller();
         let mut state = fake_state();
         assert!(update(&mut controller, &control(active_carrot), &state, START).is_empty());
-        state.extras.tesla_speed_limit_target_nanos = 3_000_000_000;
-        assert!(update(
-            &mut controller,
-            &control(active_carrot),
-            &state,
-            3_000_000_000
-        )
-        .is_empty());
-        state.extras.tesla_speed_limit_target_nanos = 3_100_000_000;
-        assert!(update(&mut controller, &control(1), &state, 3_100_000_000).is_empty());
-        state.extras.tesla_speed_limit_target_nanos = 3_600_000_000;
-        state.extras.tesla_speed_button_template_nanos = 3_600_000_000;
+        state.extras.tesla_speed_limit_target_nanos = 2_500_000_000;
+        state.extras.tesla_speed_button_template_nanos = 2_500_000_000;
         assert_eq!(
-            update(&mut controller, &control(1), &state, 3_600_000_000).len(),
+            update(
+                &mut controller,
+                &control(active_carrot),
+                &state,
+                2_500_000_000
+            )
+            .len(),
             1
         );
     }

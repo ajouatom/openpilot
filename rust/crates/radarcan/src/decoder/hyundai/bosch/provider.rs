@@ -117,6 +117,8 @@ pub struct Provider {
     pub scc_obj_valid_ns: i64,
     pub can_error: bool,
     pub wrong_config: bool,
+    pub skipped_incomplete_count: u64,
+    pub last_incomplete_ns: Option<i64>,
     pub last_scan_timestamp_ns: Option<i64>,
     pub debug: Debug,
     pub frames: Vec<CanFrame>,
@@ -177,6 +179,8 @@ impl Provider {
             scc_obj_valid_ns: 0,
             can_error: false,
             wrong_config: false,
+            skipped_incomplete_count: 0,
+            last_incomplete_ns: None,
             last_scan_timestamp_ns: None,
             debug: Debug::default(),
             frames: vec![],
@@ -341,8 +345,10 @@ impl Provider {
             } else {
                 &[]
             };
-            output = Some(self.finish_scan(phase, tick, &assigned, &c, path)?);
-            self.last_output_ns = Some(c.now);
+            if let Some(scan) = self.finish_scan(phase, tick, &assigned, &c, path)? {
+                output = Some(scan);
+                self.last_output_ns = Some(c.now);
+            }
         }
         let oldest = self.anchors.first().map_or(c.now, |a| a.0) - 20_000_000;
         self.frames.retain(|f| f.timestamp_ns >= oldest);
@@ -396,7 +402,7 @@ impl Provider {
         frames: &[CanFrame],
         c: &Context<'_>,
         path: &[(f64, f64)],
-    ) -> Result<Vec<Object>, String> {
+    ) -> Result<Option<Vec<Object>>, String> {
         let mut bucket: BTreeMap<u32, &CanFrame> = BTreeMap::new();
         let mut malformed = self.pending_error || frames.iter().any(|f| f.payload.len() != 8);
         self.pending_error = false;
@@ -437,11 +443,29 @@ impl Provider {
             if availability <= previous {
                 self.can_error = true;
                 self.debug.objects.clear();
-                return Ok(vec![]);
+                return Ok(Some(vec![]));
             }
             let len = detections.len();
             detections.retain(|d| d.timestamp_ns > previous);
             malformed |= len != detections.len();
+        }
+        if !complete {
+            // carrot 3dd1b605: like the other Hyundai radar interfaces, skip one
+            // isolated incomplete scan instead of feeding partial slots to the
+            // tracker; fault at once on protocol/time corruption or a second drop
+            // within 1 s.
+            let repeated = self
+                .last_incomplete_ns
+                .is_some_and(|ns| (0..=1_000_000_000).contains(&(phase - ns)));
+            self.last_incomplete_ns = Some(phase);
+            if malformed || unsupported || repeated {
+                self.can_error = true;
+                self.wrong_config |= unsupported;
+                self.debug.objects.clear();
+                return Ok(Some(vec![]));
+            }
+            self.skipped_incomplete_count += 1;
+            return Ok(None);
         }
         let oem = bucket.get(&0x601);
         let oem_word = oem
@@ -632,7 +656,7 @@ impl Provider {
         );
         self.sidepass_lateral
             .update(&objects, availability, c.ego, path, validated)?;
-        Ok(objects)
+        Ok(Some(objects))
     }
 
     fn companion_pairs_update(&mut self, objects: &[Object]) -> BTreeMap<u32, u32> {
@@ -962,7 +986,7 @@ impl Provider {
         }
         let mut result = serde_json::Map::new();
         result.extend(json!({
-         "bus":self.config.bus,"phase_ns":self.debug.phase_ns,"scan_timestamp_ns":self.last_scan_timestamp_ns,"closed_ns":self.debug.closed_ns,"tick":self.debug.tick,"complete":self.debug.complete,"can_error":self.can_error,"wrong_config":self.wrong_config,
+         "bus":self.config.bus,"phase_ns":self.debug.phase_ns,"scan_timestamp_ns":self.last_scan_timestamp_ns,"closed_ns":self.debug.closed_ns,"tick":self.debug.tick,"complete":self.debug.complete,"skipped_incomplete_count":self.skipped_incomplete_count,"last_incomplete_ns":self.last_incomplete_ns,"can_error":self.can_error,"wrong_config":self.wrong_config,
          "oem_word":self.debug.oem_word,"oem_selected_slot":self.debug.oem_slot,"oem_match_count":self.debug.oem_matches,"slot_to_ids":self.slot_to_ids(),"processed_target_word":self.debug.processed_word,"processed_target_pids":self.debug.processed_pids,
          "p91_mode":self.p91.mode,"p91_would_suppress":self.p91.would_suppress,"p91_decisions":self.p91.decisions,
         }).as_object().expect("static debug map").clone());

@@ -13,7 +13,8 @@ impl Target192 {
     }
 }
 pub fn parse_0x192(data: &[u8]) -> Option<Target192> {
-    if data.len() < 4 || data[..4] == [0, 255, 0, 255] {
+    // carrot 34932eba: a word with any of the top three bits set is not a target.
+    if data.len() < 4 || data[..4] == [0, 255, 0, 255] || (data[0] | data[2]) & 0xE0 != 0 {
         return None;
     }
     Some(Target192 {
@@ -129,13 +130,37 @@ pub fn parse_acc_target_arel(data: &[u8]) -> Option<f64> {
         Some(f64::from(i16::from(data[2]) - 100) * 0.125)
     }
 }
+/// carrot 34932eba (a92a23d): check-byte contribution of the hidden thirteenth
+/// lateral bit. MIT-licensed ds-sebastian/ars510-radar
+/// upstream/ars510_acc_target.py.
+const LAT_CHECK: [u8; 56] = [
+    0x0f, 0x89, 0xca, 0x65, 0x99, 0xc2, 0x61, 0xbe, 0x5f, 0xa1, 0xde, 0x6f, 0xb9, 0xd2, 0x69, 0xba,
+    0x5d, 0x0a, 0x05, 0x8c, 0x46, 0x23, 0x9f, 0xc1, 0xee, 0x77, 0xb5, 0xd4, 0x6a, 0x35, 0x94, 0x4a,
+    0x25, 0x9c, 0x4e, 0x27, 0x9d, 0xc0, 0x60, 0x30, 0x18, 0x0c, 0x06, 0x03, 0x8f, 0x27, 0x2c, 0x2e,
+    0xef, 0xef, 0x98, 0x98, 0x77, 0x1d, 0x3a, 0x74,
+];
+
+pub fn lat_dist_wrapped(data: &[u8]) -> bool {
+    if data.len() != 8 {
+        return false;
+    }
+    let mut remainder = 0xfe ^ data[0];
+    for (i, column) in LAT_CHECK.iter().enumerate() {
+        if data[1 + i / 8] >> (7 - i % 8) & 1 != 0 {
+            remainder ^= column;
+        }
+    }
+    remainder == 0x14
+}
+
 pub fn parse_acc_target_position(data: &[u8]) -> Option<(f64, f64)> {
     if data.len() < 8 {
         None
     } else {
+        let wrap = if lat_dist_wrapped(data) { 40.96 } else { 0. };
         Some((
             be_field(data, 39, 13) as f64 * 0.025,
-            (be_field(data, 27, 12) as i64 - 2000) as f64 * 0.01,
+            (be_field(data, 27, 12) as i64 - 2000) as f64 * 0.01 + wrap,
         ))
     }
 }
@@ -169,7 +194,8 @@ pub fn parse_acc_target(data235: &[u8], data237: &[u8]) -> Option<AccTarget> {
     }
     let (d_rel, y_rel) = parse_acc_target_position(data237).expect("checked frame length");
     Some(AccTarget {
-        target_id: be_field(data235, 0, 5),
+        // six-bit target identity (carrot 34932eba, 57bb1d0)
+        target_id: be_field(data235, 0, 6),
         d_rel,
         y_rel,
         v_rel: parse_acc_target_vrel(data235).expect("checked frame length"),

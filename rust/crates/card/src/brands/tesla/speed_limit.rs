@@ -97,10 +97,7 @@ impl SpeedLimit {
             self.manual_override_active = true;
             self.reset_pending();
         }
-        if cc.get_hud_control()?.get_active_carrot() >= 2 {
-            self.reset(false);
-            return Ok(Vec::new());
-        }
+        // carrot 8fec13ec: runs during active Carrot navigation too.
         if cs.get_brake_pressed()
             || !cs.get_can_valid()
             || cs.get_vehicle_sensors_invalid()

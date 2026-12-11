@@ -66,6 +66,10 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
     } = input;
     if camera_scc > 0 {
         flags |= f::CAMERA_SCC;
+    } else if hda2 > 0 && flags & f::CANFD != 0 {
+        // carrot 3d43de5c: a stock HDA2 harness reads SCC on ECAN; a platform's
+        // HDA1 camera-SCC default must not override the selected harness topology.
+        flags &= !f::CAMERA_SCC;
     }
     let bus = CanBus::fingerprint(fp, hda2 > 0, camera_scc);
     let mut ext_flags = if candidate == "KIA_SORENTO" {
@@ -193,5 +197,36 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
         safety_model,
         safety_param,
         bus,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect, f, DetectionInput, Fingerprints};
+
+    fn run(flags: u32, camera_scc: i32, hda2: i32) -> u32 {
+        let fingerprints: &Fingerprints = &[];
+        detect(DetectionInput {
+            candidate: "KIA_EV9",
+            fingerprints,
+            flags,
+            has_radar_dbc: false,
+            camera_scc,
+            hda2,
+            radar_tracks: 0,
+            alpha_long: false,
+        })
+        .flags
+    }
+
+    #[test]
+    fn selected_hda2_harness_drops_a_platform_camera_scc_default() {
+        // carrot 3d43de5c
+        let platform = f::CANFD | f::CAMERA_SCC;
+        assert_eq!(run(platform, 0, 1) & f::CAMERA_SCC, 0);
+        assert_ne!(run(platform, 0, 0) & f::CAMERA_SCC, 0);
+        assert_ne!(run(f::CANFD, 1, 1) & f::CAMERA_SCC, 0);
+        // not CAN-FD: unchanged
+        assert_ne!(run(f::CAMERA_SCC, 0, 1) & f::CAMERA_SCC, 0);
     }
 }
