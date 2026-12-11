@@ -118,6 +118,7 @@ pub fn carrot(
     let selection = state.projected.as_ref().map(|p| &p.selection);
     let owner = selection.and_then(|s| s.snapshot.as_ref());
     carrot.set_navi_owner(owner.map_or("", |s| s.source.name()));
+    carrot.set_external_route_active(external_route_connected(state));
     carrot.set_navi_session_id(owner.map_or("", |s| s.session_id.as_str()));
     carrot.set_navi_sequence(owner.map_or(0, |s| s.sequence));
     carrot.set_navi_owner_age_ms(
@@ -162,8 +163,16 @@ pub fn carrot(
 
 /// carrot_serv `_external_navigation_connected`: connection freshness, not
 /// active guidance.
+#[cfg(test)]
 fn external_navigation_connected(state: &CarrotServ) -> bool {
     state.navi_active || state.nav.active_count > 0 || state.nav.active_kisa_count > 0
+}
+
+/// carrot c5bbdfd8f `_external_route_connected`: a Carrot app owning TBT and
+/// the route. Waze (KISA) supplies speed and hazards only, so Mapbox guidance
+/// keeps running beside it.
+pub fn external_route_connected(state: &CarrotServ) -> bool {
+    state.navi_active || state.nav.active_count > 0
 }
 
 pub fn instruction(
@@ -219,12 +228,25 @@ pub fn instruction(
             item.set_type(next.0);
             item.set_modifier(next.1);
         }
-    } else if let Some(fallback) = fallback.filter(|_| !external_navigation_connected(state)) {
-        // carrot_serv.py: with no external navigation connected, navd's
-        // (Mapbox) instruction is republished, valid, so a destination set on
-        // Carrot Web drives the N16 navigation inputs without a phone app.
+    } else if let Some(fallback) = fallback.filter(|_| !external_route_connected(state)) {
+        // carrot_serv.py: with no Carrot route app connected, navd's (Mapbox)
+        // instruction is republished, valid, so a destination set on Carrot
+        // Web drives the N16 navigation inputs without a phone app. Waze's
+        // road limit replaces Mapbox's while Waze is connected (c5bbdfd8f).
         event.set_valid(true);
         event.set_nav_instruction_carrot(fallback)?;
+        if state.nav.active_kisa_count > 0 {
+            let limit = if state.nav.road_limit > 0. {
+                state.nav.road_limit / 3.6
+            } else {
+                0.
+            };
+            if let event::NavInstructionCarrot(Ok(mut instruction)) =
+                event.reborrow().which().map_err(capnp::Error::from)?
+            {
+                instruction.set_speed_limit(float(limit)?);
+            }
+        }
     } else {
         event.init_nav_instruction_carrot();
     }

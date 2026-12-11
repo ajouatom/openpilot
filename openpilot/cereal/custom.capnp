@@ -68,6 +68,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	vehicleNaviJunctionType @50 : UInt8;
 	vehicleNaviJunctionSide @51 : UInt8;
 	vehicleNaviJunctionDistance @52 : Int32;
+	externalRouteActive @53 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {

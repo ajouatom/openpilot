@@ -35,6 +35,10 @@ fn parse(bytes: &[u8]) -> Kisa {
 }
 
 pub fn apply_kisa(serv: &mut CarrotServ, data: Kisa) -> Result<(), Error> {
+    if crate::wire::external_route_connected(serv) {
+        // c5bbdfd8f: a connected Carrot route app owns speed and guidance.
+        return Ok(());
+    }
     serv.nav.active_kisa_count = 100;
     if let Some(value) = data.values.get("kisawazeroadspdlimit") {
         let Value::Integer(limit) = value else {

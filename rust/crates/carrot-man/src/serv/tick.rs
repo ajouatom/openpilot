@@ -51,6 +51,12 @@ impl CarrotServ {
         self.nav.active_count = (self.nav.active_count - 1).max(0);
         self.nav.active_sdi_count = (self.nav.active_sdi_count - 1).max(0);
         self.nav.active_kisa_count = (self.nav.active_kisa_count - 1).max(0);
+        let route_connected = self.navi_active || self.nav.active_count > 0;
+        if route_connected {
+            // c5bbdfd8f: a Carrot session owns speed and guidance; Waze must
+            // send fresh data after it disconnects, not revive an old link.
+            self.nav.active_kisa_count = 0;
+        }
         let navigation_changed = self.update_external();
         if !self.speed.external_active {
             if let Some(car) = car.filter(|c| c.speed_limit > 0.) {
@@ -96,7 +102,16 @@ impl CarrotServ {
             self.nav.goal_distance = 0.;
         }
         let mut debug_text = String::new();
-        if self.nav.active_carrot <= 1 || self.nav.active_kisa_count > 0 {
+        if !route_connected {
+            // c5bbdfd8f: Mapbox has no next-TBT field. Never keep an old
+            // external turn, or a Mapbox turn once its instruction is stale.
+            self.nav.turn_info = -1;
+            self.nav.next_turn_info = -1;
+            self.nav.x_turn_distance = 0.;
+            self.nav.x_next_turn_distance = 0.;
+            self.nav.goal_distance = 0.;
+            self.nav.goal_time = 0.;
+            self.nav.main_text.clear();
             if let Some(instruction) = &input.nav_instruction {
                 self.nav.goal_distance = instruction.distance_remaining.trunc();
                 self.nav.goal_time = instruction.time_remaining.trunc();
