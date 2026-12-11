@@ -15,9 +15,15 @@ pub struct ParamsInput<'a> {
     pub settings: &'a Params,
 }
 fn contains(fingerprints: &[(u8, Vec<(u32, usize)>)], bus: u8, address: u32) -> bool {
+    size(fingerprints, bus, address).is_some()
+}
+fn size(fingerprints: &[(u8, Vec<(u32, usize)>)], bus: u8, address: u32) -> Option<usize> {
     fingerprints
         .iter()
-        .any(|(b, frames)| *b == bus && frames.iter().any(|(a, _)| *a == address))
+        .filter(|(b, _)| *b == bus)
+        .flat_map(|(_, frames)| frames.iter())
+        .find(|(a, _)| *a == address)
+        .map(|(_, len)| *len)
 }
 pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
     let mut message = vehicle_params::baseline(input.candidate)?;
@@ -30,12 +36,23 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
     cp.set_steer_control_type(SteerControlType::Angle);
     let mut flags = cp.reborrow_as_reader().get_flags();
     let mut safety = 0;
-    if !contains(input.fingerprints, 2, 0x293) {
+    // carrot 9518ffdc: only the observed Model Y Gen2 body protocol. Other buses
+    // reuse 0x399 with other lengths; a car with UI_warning (0x311, 7 bytes) stays legacy.
+    let fp = input.fingerprints;
+    let hw4_gen2 = input.candidate == "TESLA_MODEL_Y"
+        && size(fp, 2, 0x399) == Some(8)
+        && size(fp, 0, 0x1e5) == Some(8)
+        && size(fp, 0, 0x311) != Some(7);
+    if hw4_gen2 {
+        flags |= super::HW4_GEN2;
+        safety |= super::SAFETY_HW4_GEN2;
+        if [0x3f5, 0x40a].iter().all(|&a| size(fp, 1, a) == Some(8)) {
+            flags |= super::HW4_GEN2_VEHICLE_BUS;
+        }
+    } else if !contains(fp, 2, 0x293) {
         flags |= MISSING_DAS_SETTINGS;
     }
-    cp.set_radar_unavailable(
-        !contains(input.fingerprints, 1, 0x410) || platform.dbc_radar.is_none(),
-    );
+    cp.set_radar_unavailable(hw4_gen2 || !contains(fp, 1, 0x410) || platform.dbc_radar.is_none());
     let vehicle = contains(input.fingerprints, 1, 0x3df);
     if vehicle {
         flags |= HAS_VEHICLE_BUS;

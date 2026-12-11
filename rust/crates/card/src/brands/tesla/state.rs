@@ -131,7 +131,23 @@ impl State {
     ) -> Result<Self, Error> {
         let dbc = Arc::new(Dbc::load(&root.join("tesla_model3_party.dbc"))?);
         let defs = dbc.definitions()?;
-        let (vehicle, body) = if flags & HAS_VEHICLE_BUS != 0 {
+        let gen2 = flags & super::HW4_GEN2 != 0;
+        let (vehicle, body) = if gen2 {
+            // carrot 9518ffdc: Gen2 reads lighting and seatbelt on the vehicle bus;
+            // no infotainment gesture or TPMS telemetry.
+            if flags & super::HW4_GEN2_VEHICLE_BUS != 0 {
+                let mut p = Parser::new(
+                    Arc::new(Dbc::load(&root.join("tesla_model3_vehicle.dbc"))?),
+                    1,
+                    now,
+                );
+                p.add("ID3F5VCFRONT_lighting", Some(10.), false, now)?;
+                p.add("SeatBeltStatus", Some(5.), false, now)?;
+                (Some(p), None)
+            } else {
+                (None, None)
+            }
+        } else if flags & HAS_VEHICLE_BUS != 0 {
             let mut p = Parser::new(
                 Arc::new(Dbc::load(&root.join("tesla_model3_vehicle.dbc"))?),
                 1,
@@ -156,9 +172,19 @@ impl State {
         };
         let mut out = Message::new_default();
         out.init_root::<car_state::Builder>();
+        let mut party = Parser::new(Arc::clone(&dbc), 0, now);
+        let mut autopilot = Parser::new(dbc, 2, now);
+        if gen2 {
+            party.add("VehicleStatus", Some(100.), false, now)?;
+            party.add("DAS_settings", Some(2.), false, now)?;
+            autopilot.add("DAS_control", Some(25.), false, now)?;
+            autopilot.add("DAS_status_399", Some(2.), false, now)?;
+            // Original status fields stay readable without a Gen2 receive watchdog.
+            autopilot.add("DAS_status", Some(f64::NAN), false, now)?;
+        }
         Ok(Self {
-            party: Parser::new(Arc::clone(&dbc), 0, now),
-            autopilot: Parser::new(dbc, 2, now),
+            party,
+            autopilot,
             vehicle,
             body,
             defs,
@@ -594,17 +620,62 @@ impl State {
                 _ => car_state::GearShifter::Unknown,
             },
         );
-        ret.set_door_open(self.party.signal_lazy("UI_warning", "anyDoorOpen", now)? == 1.);
-        ret.set_left_blinker([1., 2.].contains(&self.party.signal_lazy(
-            "UI_warning",
-            "leftBlinkerBlinking",
-            now,
-        )?));
-        ret.set_right_blinker([1., 2.].contains(&self.party.signal_lazy(
-            "UI_warning",
-            "rightBlinkerBlinking",
-            now,
-        )?));
+        let gen2 = self.flags & super::HW4_GEN2 != 0;
+        if gen2 {
+            // carrot 9518ffdc: HW4 Gen2 body state lives in other messages. A frame
+            // of the wrong length on a shared ID must not clear a fault (carrot
+            // enforces the size); here it marks the measurements invalid.
+            let short =
+                |p: &Parser, address: u32| p.raw.get(&address).is_some_and(|d| d.len() != 8);
+            if short(&self.party, 0x1e5) || short(&self.autopilot, 0x399) {
+                invalid.push("Gen2 body frame length".to_owned());
+            }
+            ret.set_door_open(
+                self.party
+                    .signal_lazy("VehicleStatus", "allDoorsClosed", now)?
+                    == 0.,
+            );
+            if let Some(vehicle) = &mut self.vehicle {
+                if short(vehicle, 0x3f5) || short(vehicle, 0x40a) {
+                    invalid.push("Gen2 vehicle frame length".to_owned());
+                }
+                ret.set_left_blinker(
+                    vehicle.signal_lazy(
+                        "ID3F5VCFRONT_lighting",
+                        "VCFRONT_indicatorLeftRequest",
+                        now,
+                    )? != 0.,
+                );
+                ret.set_right_blinker(
+                    vehicle.signal_lazy(
+                        "ID3F5VCFRONT_lighting",
+                        "VCFRONT_indicatorRightRequest",
+                        now,
+                    )? != 0.,
+                );
+                ret.set_seatbelt_unlatched(
+                    vehicle.signal_lazy("SeatBeltStatus", "driverBuckleStatus", now)? != 1.,
+                );
+            } else {
+                ret.set_left_blinker(false);
+                ret.set_right_blinker(false);
+                // Missing body wiring cannot establish that the driver is buckled.
+                ret.set_seatbelt_unlatched(true);
+            }
+            ret.set_generic_toggle(false);
+        } else {
+            ret.set_door_open(self.party.signal_lazy("UI_warning", "anyDoorOpen", now)? == 1.);
+            ret.set_left_blinker([1., 2.].contains(&self.party.signal_lazy(
+                "UI_warning",
+                "leftBlinkerBlinking",
+                now,
+            )?));
+            ret.set_right_blinker([1., 2.].contains(&self.party.signal_lazy(
+                "UI_warning",
+                "rightBlinkerBlinking",
+                now,
+            )?));
+        }
         if let Some(stalk) = &mut self.stalk {
             let out = stalk.update(now);
             ret.set_turn_signal_driver_valid(out.valid);
@@ -612,20 +683,33 @@ impl State {
             ret.set_left_blinker_stalk_count(out.counts[0]);
             ret.set_right_blinker_stalk_count(out.counts[1]);
         }
-        ret.set_generic_toggle(self.party.signal_lazy("UI_warning", "highBeam", now)? == 1.);
-        ret.set_seatbelt_unlatched(
-            self.party.signal_lazy("UI_warning", "buckleStatus", now)? != 1.,
-        );
-        ret.set_left_blindspot(
-            self.autopilot
-                .signal_lazy("DAS_status", "DAS_blindSpotRearLeft", now)?
-                != 0.,
-        );
-        ret.set_right_blindspot(
-            self.autopilot
-                .signal_lazy("DAS_status", "DAS_blindSpotRearRight", now)?
-                != 0.,
-        );
+        if gen2 {
+            ret.set_left_blindspot(
+                self.autopilot
+                    .signal_lazy("DAS_status_399", "DAS_blindSpotRearLeft", now)?
+                    != 0.,
+            );
+            ret.set_right_blindspot(
+                self.autopilot
+                    .signal_lazy("DAS_status_399", "DAS_blindSpotRearRight", now)?
+                    != 0.,
+            );
+        } else {
+            ret.set_generic_toggle(self.party.signal_lazy("UI_warning", "highBeam", now)? == 1.);
+            ret.set_seatbelt_unlatched(
+                self.party.signal_lazy("UI_warning", "buckleStatus", now)? != 1.,
+            );
+            ret.set_left_blindspot(
+                self.autopilot
+                    .signal_lazy("DAS_status", "DAS_blindSpotRearLeft", now)?
+                    != 0.,
+            );
+            ret.set_right_blindspot(
+                self.autopilot
+                    .signal_lazy("DAS_status", "DAS_blindSpotRearRight", now)?
+                    != 0.,
+            );
+        }
         ret.set_stock_aeb(
             self.autopilot
                 .signal_lazy("DAS_control", "DAS_aebEvent", now)?
@@ -637,10 +721,14 @@ impl State {
                 != 0.,
         );
         if self.flags & MISSING_DAS_SETTINGS == 0 {
+            // Gen2 carries DAS_settings on the party bus (carrot 9518ffdc).
+            let settings = if gen2 {
+                &mut self.party
+            } else {
+                &mut self.autopilot
+            };
             ret.set_invalid_lkas_setting(
-                self.autopilot
-                    .signal_lazy("DAS_settings", "DAS_autosteerEnabled", now)?
-                    != 0.,
+                settings.signal_lazy("DAS_settings", "DAS_autosteerEnabled", now)? != 0.,
             );
             let angle = self.autopilot.signal_lazy(
                 "DAS_steeringControl",
@@ -675,7 +763,7 @@ impl State {
                 }
             }
         }
-        if let Some(vehicle) = &mut self.vehicle {
+        if let Some(vehicle) = self.vehicle.as_mut().filter(|_| !gen2) {
             // The pinned Python ret.buttonEvents self-copy clears its existing Cap'n Proto readers.
             // Preserve that source behavior when the vehicle-bus infotainment list is rebuilt.
             buttons.fill((Button::Unknown, false));
