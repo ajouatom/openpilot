@@ -245,6 +245,8 @@ Stock and external navigation cameras and bumps use the configured deceleration 
 
 `AutoNaviSpeedDecelRate` defaults to `120` (1.20 m/s²); a lower value begins slowing farther away. Updating the software does not change an existing saved value. `AutoNaviSpeedSafetyFactor` applies a percentage of the event limit as the target. Before tuning either value, confirm that the event type, limit, and remaining distance are being received correctly.
 
+Navigation route-turn speed previews lower limits over a fixed five-second distance while retaining the current curve limit. `MapTurnSpeedFactor` scales that speed; it does not set the lead time. Camera and bump calculations do not use this preview.
+
 `TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal.
 
 <a id="vnavi"></a>
