@@ -6,6 +6,22 @@ pub const DISPLAY_PATH: &str = "/dev/shm/carrot_signal_display.json";
 pub const STATUS_PATH: &str = "/dev/shm/carrot_signal_display_status.json";
 pub type CameraFrame = (u32, f64, usize, usize, bool);
 
+/// Signal records from elsewhere instead of `DISPLAY_PATH` and Params: the
+/// phone HUD takes them from the comma's snapshots (`hud_signal.py`'s
+/// `RemoteSignals`). `(enabled, record in this device's clock)`.
+static REMOTE: std::sync::Mutex<Option<(bool, Value)>> = std::sync::Mutex::new(None);
+
+/// Uses `record` (timestamps in this device's monotonic clock) as the
+/// current signal display and `enabled` as `SignalAssistMode` 1|2.
+pub fn set_remote(enabled: bool, record: Value) {
+    if let Ok(mut remote) = REMOTE.lock() {
+        *remote = Some((enabled, record));
+    }
+}
+fn remote() -> Option<(bool, Value)> {
+    REMOTE.lock().ok()?.clone()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub id: i64,
@@ -248,7 +264,10 @@ impl Reader {
         camera: Option<CameraFrame>,
         requested: impl FnOnce() -> bool,
     ) -> Vec<Track> {
-        if now >= self.next_flag {
+        let remote = remote();
+        if let Some((enabled, _)) = &remote {
+            self.enabled = *enabled;
+        } else if now >= self.next_flag {
             self.enabled = requested();
             self.next_flag = now + 0.5;
         }
@@ -258,7 +277,10 @@ impl Reader {
             self.continuity = Continuity::default();
             return Vec::new();
         }
-        if now >= self.next_read {
+        if let Some((_, record)) = remote {
+            self.record = record;
+            self.bytes = None;
+        } else if now >= self.next_read {
             self.next_read = now + 0.05;
             let bytes = fs::File::open(DISPLAY_PATH)
                 .and_then(|file| {
@@ -415,6 +437,9 @@ pub fn monotonic() -> f64 {
     time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
 }
 pub fn display_requested() -> bool {
+    if let Some((enabled, _)) = remote() {
+        return enabled;
+    }
     let now = monotonic();
     DISPLAY_REQUEST.with(|cache| {
         let (next, mut enabled) = cache.get();
@@ -430,6 +455,10 @@ pub fn display_requested() -> bool {
     })
 }
 pub fn signal_display_status() -> (u8, bool, bool) {
+    if let Some((enabled, record)) = remote() {
+        return STATUS_READER
+            .with(|reader| reader.borrow_mut().read_record(monotonic(), enabled, &record));
+    }
     STATUS_READER.with(|reader| reader.borrow_mut().read(monotonic(), display_requested()))
 }
 pub fn ring_rgb(color: u8, held: bool) -> [u8; 3] {

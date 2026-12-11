@@ -62,7 +62,7 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
     let cameras = std::env::var("HUD_CAMERA_JPEG").ok().and_then(|path| std::fs::read(path).ok()).map_or_else(
         || json!({}),
         |jpeg| json!({"road": {"width": 384, "height": 240, "frame": now / 50_000_000,
-            "time": sent - 0.02, "source_width": 1928, "source_height": 1208,
+            "time": sent - 0.02, "source_width": 1344, "source_height": 760,
             "capture_time": sent - 0.05, "jpeg": STANDARD.encode(jpeg)}}),
     );
     let (mut events, mut received, mut mono, mut valid, mut alive) =
@@ -94,6 +94,15 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
         "valid": valid,
         "alive": alive,
         "cameras": cameras,
+        // HUD_SIGNAL: a red light over the preview (SignalAssistMode on).
+        "signal_display": if std::env::var_os("HUD_SIGNAL").is_some() {
+            json!({"version": 1, "enabled": true, "record": {"version": 1, "stream": "road",
+                "size": [1344, 760], "timestamp": sent - 0.05, "frame_id": now / 50_000_000,
+                "session": "example", "tracks": [{"id": 7, "box": [700.0, 180.0, 760.0, 300.0],
+                "age": 0.0, "state": "red", "raw": "red"}]}})
+        } else {
+            json!({"version": 1, "enabled": false, "record": null})
+        },
     }))
     .expect("snapshot JSON")
 }

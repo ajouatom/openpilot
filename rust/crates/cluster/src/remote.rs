@@ -8,7 +8,7 @@
 use crate::{
     live,
     models::ClusterUiState,
-    renderer::{CaptureOptions, ClusterUiRenderer, Options, RenderedFrame},
+    renderer::{CaptureOptions, ClusterUiRenderer, Options, RenderedFrame, StatsProvider, SystemStats},
     runtime_preferences::{Reader, Snapshot},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -66,6 +66,48 @@ pub struct RemoteHud {
     network: Option<String>,
     frames: Vec<f64>,
     camera: std::sync::Arc<crate::camera::remote::Feed>,
+    /// Last signal observation (session, comma timestamp, frame) and its
+    /// time in this device's clock (`RemoteSignals`).
+    signal: Option<((String, f64, u64), f64)>,
+    /// The comma's CPU, memory and disk for the system panel (`hud.py`'s
+    /// `VehicleSystemStats`), not this phone's.
+    stats: std::sync::Arc<std::sync::Mutex<SystemStats>>,
+}
+
+/// The system panel's figures from the comma's `deviceState`.
+struct CommaStats(std::sync::Arc<std::sync::Mutex<SystemStats>>);
+impl StatsProvider for CommaStats {
+    fn sample(&mut self, _now: f64) -> SystemStats {
+        self.0.lock().map(|stats| stats.clone()).unwrap_or_default()
+    }
+    fn close(&mut self) {}
+}
+
+fn device_stats(bytes: &[u8]) -> Option<SystemStats> {
+    use openpilot_cereal::log_capnp::event;
+    let message =
+        capnp::serialize::read_message(&mut &bytes[..], capnp::message::ReaderOptions::new())
+            .ok()?;
+    let root = message.get_root::<event::Reader<'_>>().ok()?;
+    let event::DeviceState(Ok(device)) = root.which().ok()? else {
+        return None;
+    };
+    let cores: Vec<Option<f64>> = device
+        .get_cpu_usage_percent()
+        .ok()?
+        .iter()
+        .map(|value| Some(f64::from(value)))
+        .collect();
+    let count = cores.len().to_f64().filter(|count| *count > 0.0);
+    let cpu = count.map(|count| cores.iter().flatten().sum::<f64>() / count);
+    let free = f64::from(device.get_free_space_percent());
+    Some(SystemStats {
+        memory_used_percent: Some(f64::from(device.get_memory_usage_percent())),
+        cpu_core_percents: cores,
+        cpu_used_percent: cpu,
+        disk_used_percent: (0.0..=100.0).contains(&free).then_some(100.0 - free),
+        ..SystemStats::default()
+    })
 }
 
 impl RemoteHud {
@@ -96,6 +138,8 @@ impl RemoteHud {
         let camera = std::sync::Arc::new(crate::camera::remote::Feed::default());
         let mut renderer = ClusterUiRenderer::new(root, options);
         renderer.use_remote_camera(std::sync::Arc::clone(&camera));
+        let stats = std::sync::Arc::default();
+        renderer.set_stats_provider(Box::new(CommaStats(std::sync::Arc::clone(&stats))));
         Ok(Self {
             input,
             renderer,
@@ -111,6 +155,8 @@ impl RemoteHud {
             network: None,
             frames: Vec::new(),
             camera,
+            signal: None,
+            stats,
         })
     }
 
@@ -204,6 +250,7 @@ impl RemoteHud {
             .is_none_or(|received| now - received > STALE_SECONDS)
         {
             self.input.subscriber.state.mirror_lost();
+            openpilot_ui_core::signal_display::set_remote(false, Value::Null);
         } else {
             // Nothing new: keep alive/valid, apply no event twice.
             self.input.subscriber.state.mirror(&[])?;
@@ -279,6 +326,17 @@ impl RemoteHud {
             })
             .collect();
         self.input.subscriber.state.mirror(&entries)?;
+        if let Some(stats) = names
+            .iter()
+            .zip(&decoded)
+            .find(|((name, _), _)| *name == "deviceState")
+            .and_then(|(_, bytes)| bytes.as_deref())
+            .and_then(device_stats)
+        {
+            if let Ok(mut slot) = self.stats.lock() {
+                *slot = stats;
+            }
+        }
         for ((name, generation), bytes) in names.into_iter().zip(&decoded) {
             if bytes.is_some() {
                 self.generations.insert(name.to_owned(), generation);
@@ -287,8 +345,41 @@ impl RemoteHud {
         if let Some(cameras) = record.get("cameras") {
             self.camera.publish(cameras, sent, shift);
         }
+        self.signal_display(record.get("signal_display"), sent, received);
         self.last_received = Some(received);
         Ok(())
+    }
+
+    /// `hud_signal.py`'s `RemoteSignals.record`: the comma's traffic-light
+    /// observation in this device's clock, for the camera overlay.
+    fn signal_display(&mut self, value: Option<&Value>, sent: f64, received: f64) {
+        let Some(value) = value.filter(|value| value["version"] == 1) else {
+            openpilot_ui_core::signal_display::set_remote(false, Value::Null);
+            return;
+        };
+        let enabled = value["enabled"] == true;
+        let mut record = value["record"].clone();
+        let key = (
+            record["session"].as_str().map(str::to_owned),
+            record["timestamp"].as_f64().filter(|stamp| stamp.is_finite()),
+            record["frame_id"].as_u64(),
+        );
+        let (Some(session), Some(timestamp), Some(frame)) = key else {
+            openpilot_ui_core::signal_display::set_remote(enabled, Value::Null);
+            return;
+        };
+        let key = (session, timestamp, frame);
+        let mut stamp = received - (sent - timestamp);
+        // A repeated observation never gets a later capture time from
+        // arrival jitter.
+        if let Some((previous, previous_stamp)) = &self.signal {
+            if *previous == key {
+                stamp = stamp.min(*previous_stamp);
+            }
+        }
+        record["timestamp"] = serde_json::json!(stamp);
+        self.signal = Some((key, stamp));
+        openpilot_ui_core::signal_display::set_remote(enabled, record);
     }
 
     fn write_params(&mut self, params: &Map<String, Value>) -> Result<()> {

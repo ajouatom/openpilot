@@ -19,6 +19,8 @@ typedef struct {
   int width, height;
   // Pictures released to the reader that have not been taken yet.
   int pending;
+  // Access units queued and pictures copied out, for the log.
+  long queued, pictures;
 } carrot_h264;
 
 static void report(char *error, size_t capacity, const char *what, int code) {
@@ -68,7 +70,14 @@ carrot_h264 *carrot_h264_new(int width, int height, char *error, size_t capacity
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, width * height);
+  // Picture out as soon as it is decoded. Without this the Qualcomm decoder
+  // holds 12-21 pictures, and the map video comes in short bursts: a burst
+  // shorter than that never shows. Unknown keys are ignored by other codecs.
   AMediaFormat_setInt32(format, "low-latency", 1);
+  AMediaFormat_setInt32(format, "vendor.qti-ext-dec-low-latency.enable", 1);
+  AMediaFormat_setInt32(format, "vendor.qti-ext-dec-picture-order.enable", 1);
+  AMediaFormat_setInt32(format, "vendor.rtc-ext-dec-low-latency.enable", 1);
+  AMediaFormat_setInt32(format, "priority", 0);
   status = AMediaCodec_configure(decoder->codec, format, window, NULL, 0);
   AMediaFormat_delete(format);
   if (status != AMEDIA_OK) {
@@ -123,6 +132,11 @@ static int take(carrot_h264 *decoder, int wait_ms, uint8_t *y, uint8_t *u, uint8
   }
   if (status != AMEDIA_OK || !image) return 0;
   decoder->pending = 0;
+  decoder->pictures++;
+  if (decoder->pictures == 1 || decoder->pictures % 1000 == 0) {
+    __android_log_print(ANDROID_LOG_INFO, "carrot_hud", "navi H.264 picture %ld after %ld access units",
+                        decoder->pictures, decoder->queued);
+  }
   AImageCropRect crop = {0, 0, decoder->width, decoder->height};
   AImage_getCropRect(image, &crop);
   int width = crop.right - crop.left, height = crop.bottom - crop.top;
@@ -175,6 +189,7 @@ int carrot_h264_decode(carrot_h264 *decoder, const uint8_t *data, size_t length,
     report(error, capacity, "AMediaCodec_queueInputBuffer failed", status);
     return -1;
   }
+  decoder->queued++;
   // Drain every finished picture to the reader; wait a little for this one.
   int64_t output_wait = wait_us < 30000 ? wait_us : 30000;
   for (int rounds = 0; rounds < 16; rounds++) {

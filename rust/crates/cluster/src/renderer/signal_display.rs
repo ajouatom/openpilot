@@ -177,12 +177,9 @@ fn signal_caption(
     caption
 }
 
+/// `SignalAssistMode` 1|2 (cached; the comma's flag on a phone HUD).
 fn signal_assist_enabled() -> bool {
-    openpilot_params::Params::for_runtime()
-        .ok()
-        .and_then(|params| params.get("SignalAssistMode").ok().flatten())
-        .and_then(|bytes| openpilot_ui_core::numeric::integer(&bytes))
-        .is_some_and(|mode| matches!(mode, 1 | 2))
+    openpilot_ui_core::signal_display::display_requested()
 }
 
 fn summary_caption(korean: bool) -> String {
