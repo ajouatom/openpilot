@@ -157,6 +157,21 @@ pub struct ClusterUiState {
     pub cruise_override_kph: Option<f64>,
     pub cruise_override_label: Option<String>,
     pub cruise_override_color_mode: i64,
+    /// Stock-navi curve/ramp speed (carrot `vehicle_navi_curve_speed_kph`).
+    #[serde(default)]
+    pub vehicle_navi_curve_speed_kph: Option<f64>,
+    #[serde(default)]
+    pub vehicle_navi_curve_is_ramp: bool,
+    /// Stock-navi fork/merge badge (carrot `format_vehicle_navi_junction`).
+    #[serde(default)]
+    pub vehicle_navi_junction_badge: String,
+    /// `CarParams.carFingerprint`, selects the P/R screen car model.
+    #[serde(default)]
+    pub car_fingerprint: String,
+    /// carrotMan position (degrees) for the parked-screen weather when the
+    /// comma's `LastGPSPosition` is not readable (phone HUD).
+    #[serde(default)]
+    pub weather_position: Option<(f64, f64)>,
     pub recorded_cutin_active: bool,
     pub recorded_cutin_sound: bool,
     pub alert: Option<ClusterAlert>,

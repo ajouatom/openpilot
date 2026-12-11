@@ -4,10 +4,14 @@
 //!
 //! `cargo run -p openpilot-cluster --example remote_hud_png -- \
 //!     <rlog> <asset root> <out dir> [start s] [frames] [width] [height]`
+//!
+//! Screen checks: `HUD_GEAR=P|R` (onroad P/R screens), `HUD_INDICATOR`
+//! (automatic-indicator line), `HUD_VNAVI` (stock-navi curve and fork),
+//! `HUD_WEATHER` (parked-screen weather; run with `EV6_WEATHER_NO_FETCH=1`).
 #![allow(clippy::cast_precision_loss)] // log clocks as seconds, as the comma does
 use base64::{engine::general_purpose::STANDARD, Engine};
 use capnp::{message::ReaderOptions, serialize};
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
 use openpilot_cluster::{remote::RemoteHud, route_replay::read_log_bytes};
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -41,6 +45,67 @@ const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
+
+/// `HUD_GEAR` / `HUD_VNAVI`: the logged event with display inputs changed.
+fn patched(raw: &[u8], name: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let gear = std::env::var("HUD_GEAR").ok();
+    let vnavi = std::env::var_os("HUD_VNAVI").is_some();
+    if !((name == "carState" && gear.is_some()) || (name == "carrotMan" && vnavi)) {
+        return Ok(raw.to_vec());
+    }
+    let mut slice = raw;
+    let message = serialize::read_message_from_flat_slice(&mut slice, ReaderOptions::new())?;
+    let mut builder = capnp::message::Builder::new_default();
+    builder.set_root(message.get_root::<event::Reader<'_>>()?)?;
+    match builder.get_root::<event::Builder<'_>>()?.which()? {
+        event::CarState(car) => {
+            let mut car = car?;
+            let reverse = gear.as_deref() == Some("R");
+            car.set_gear_shifter(if reverse { GearShifter::Reverse } else { GearShifter::Park });
+            if reverse {
+                car.set_v_ego(1.2);
+                car.set_steering_angle_deg(120.0);
+                car.set_left_blindspot(true);
+            }
+        }
+        event::CarrotMan(man) => {
+            let mut man = man?;
+            man.set_vehicle_navi_curve_current_speed(45.0);
+            man.set_vehicle_navi_junction_type(1);
+            man.set_vehicle_navi_junction_side(2);
+            man.set_vehicle_navi_junction_distance(350);
+        }
+        _ => {}
+    }
+    Ok(serialize::write_message_to_words(&builder))
+}
+
+fn base_params() -> Map<String, Value> {
+    let mut params = Map::new();
+    for (key, value) in [
+        ("IsMetric", "1"),
+        ("LanguageSetting", "main_ko"),
+        ("ShowDateTime", "1"),
+        ("IsOnroad", "1"),
+    ] {
+        params.insert(key.into(), json!(STANDARD.encode(value)));
+    }
+    if std::env::var_os("HUD_CAMERA_JPEG").is_some() {
+        // Road camera behind the cluster, as a comma with it switched on.
+        params.insert("ClusterHudCameraViewMode".into(), json!(STANDARD.encode("2")));
+    }
+    if std::env::var_os("HUD_WEATHER").is_some() {
+        openpilot_cluster::renderer::gear_weather_preview(openpilot_cluster::renderer::GearWeather {
+            kind: "partly".into(),
+            label: "오늘 비 40%".into(),
+            temp: 18.0,
+            max: Some(21.0),
+            min: Some(12.0),
+            dust: Some(1),
+        });
+    }
+    params
+}
 
 struct Latest {
     bytes: Vec<u8>,
@@ -94,6 +159,13 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
         "valid": valid,
         "alive": alive,
         "cameras": cameras,
+        // HUD_INDICATOR: an ATC lane-change request waiting on its conditions.
+        "indicator_display": if std::env::var_os("HUD_INDICATOR").is_some() {
+            json!({"version": 1, "stamp": sent - 0.1, "state": "request", "origin": "lane",
+                   "direction": "left", "reason": "waiting_conditions", "lamp": "left"})
+        } else {
+            Value::Null
+        },
         // HUD_SIGNAL: a red light over the preview (SignalAssistMode on).
         "signal_display": if std::env::var_os("HUD_SIGNAL").is_some() {
             json!({"version": 1, "enabled": true, "record": {"version": 1, "stream": "road",
@@ -123,19 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut slice = data.as_slice();
     let mut first = None;
     let mut latest = BTreeMap::new();
-    let mut params = Map::new();
-    for (key, value) in [
-        ("IsMetric", "1"),
-        ("LanguageSetting", "main_ko"),
-        ("ShowDateTime", "1"),
-        ("IsOnroad", "1"),
-    ] {
-        params.insert(key.into(), json!(STANDARD.encode(value)));
-    }
-    if std::env::var_os("HUD_CAMERA_JPEG").is_some() {
-        // Road camera behind the cluster, as a comma with it switched on.
-        params.insert("ClusterHudCameraViewMode".into(), json!(STANDARD.encode("2")));
-    }
+    let mut params = base_params();
     let mut boundaries = (0..frames)
         .map(|index| start + index as f64 * 0.5)
         .collect::<Vec<_>>()
@@ -166,10 +226,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if SERVICES.contains(&name.as_str()) {
+            let bytes = patched(raw, &name)?;
             latest.insert(
                 name,
                 Latest {
-                    bytes: raw.to_vec(),
+                    bytes,
                     mono,
                     valid: reader.get_valid(),
                 },

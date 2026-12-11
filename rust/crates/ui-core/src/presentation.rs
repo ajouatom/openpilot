@@ -28,18 +28,36 @@ fn label(source: &str) -> String {
         "hda" => "cam".into(),
         "hda_section" => "section".into(),
         "hda_bump" => "bump".into(),
+        "hda_curve" => "curve".into(),
+        "hda_ramp" => "ramp".into(),
+        "hda_atc" => "atc".into(),
         "cam" | "section" | "bump" | "police" | "waze" | "road" | "route" | "school" | "gas"
         | "vturn" | "model" | "turn" => source.into(),
         _ => source.chars().take(8).collect(),
     }
 }
-pub fn reason(source: &str, provider: &str) -> (String, ColorMode) {
+/// `deceleration_source_presentation`; `vehicle_navi_active` is the stock
+/// navigation being the active guide (available and no external navigation).
+pub fn reason(source: &str, provider: &str, vehicle_navi_active: bool) -> (String, ColorMode) {
     let source = strip(source).to_lowercase();
     let (mut text, mode) = if source.is_empty() {
         ("apply".into(), ColorMode::Apply)
+    } else if source == "gas" && vehicle_navi_active {
+        ("gas".into(), ColorMode::Vehicle)
     } else if matches!(
         source.as_str(),
-        "hda" | "hda_section" | "hda_bump" | "school" | "cam:v" | "bump:v" | "school:v"
+        "hda"
+            | "hda_section"
+            | "hda_bump"
+            | "hda_curve"
+            | "hda_ramp"
+            | "hda_atc"
+            | "school"
+            | "cam:v"
+            | "bump:v"
+            | "curve:v"
+            | "ramp:v"
+            | "school:v"
     ) {
         (label(&source), ColorMode::Vehicle)
     } else if matches!(
@@ -54,7 +72,10 @@ pub fn reason(source: &str, provider: &str) -> (String, ColorMode) {
     } else if let Some(base) = source.strip_suffix(":v") {
         (
             label(base),
-            if matches!(base, "cam" | "section" | "bump" | "school") {
+            if matches!(
+                base,
+                "cam" | "section" | "bump" | "curve" | "ramp" | "school"
+            ) {
                 ColorMode::Vehicle
             } else {
                 ColorMode::Apply
@@ -75,6 +96,30 @@ pub fn reason(source: &str, provider: &str) -> (String, ColorMode) {
         text = format!("{prefix} {text}");
     }
     (text, mode)
+}
+/// `format_vehicle_navi_junction`: the stock-navi fork/merge badge, or empty.
+#[must_use]
+pub fn vehicle_navi_junction(junction_type: u64, side: u64, distance_m: f64) -> String {
+    let kind = match junction_type {
+        1 => "FORK",
+        2 => "MERGE",
+        _ => return String::new(),
+    };
+    let rounded = if distance_m.is_finite() {
+        distance_m.round_ties_even().max(0.0)
+    } else {
+        0.0
+    };
+    let distance = if rounded == 0.0 {
+        "NOW".to_owned()
+    } else {
+        format!("{rounded:.0}m")
+    };
+    match side {
+        1 => format!("<- {kind} {distance}"),
+        2 => format!("{kind} -> {distance}"),
+        _ => format!("{kind} {distance}"),
+    }
 }
 pub struct Navigation<'a> {
     pub vehicle_available: bool,
@@ -125,6 +170,7 @@ pub struct SetSpeed<'a> {
     pub provider: &'a str,
     pub set_speed_kph: f64,
     pub max_label: &'a str,
+    pub vehicle_navi_active: bool,
 }
 impl SetSpeed<'_> {
     pub fn compute(&self) -> Override {
@@ -144,7 +190,7 @@ impl SetSpeed<'_> {
             .desired_speed
             .filter(|speed| *speed > 0.0 && *speed < 200.0 && *speed < self.set_speed_kph)
         {
-            let (label, mode) = reason(self.source, self.provider);
+            let (label, mode) = reason(self.source, self.provider, self.vehicle_navi_active);
             return Override {
                 active: true,
                 speed_kph: speed,

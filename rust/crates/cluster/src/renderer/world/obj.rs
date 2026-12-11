@@ -117,6 +117,17 @@ impl ObjMesh {
     /// # Errors
     /// Returns malformed geometry or invalid face-index errors.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_with(bytes, material)
+    }
+    /// # Errors
+    /// Returns file access or source OBJ parsing errors.
+    pub fn load_with(path: &Path, material: fn(&str) -> [u8; 4]) -> Result<Self> {
+        Self::parse_with(&fs::read(path)?, material)
+    }
+    /// `_load_obj_mesh` with a material colour table (`park_materials`).
+    /// # Errors
+    /// Returns malformed geometry or invalid face-index errors.
+    pub fn parse_with(bytes: &[u8], material: fn(&str) -> [u8; 4]) -> Result<Self> {
         let mut vertices = Vec::new();
         let mut normals = Vec::new();
         let mut color = material("");

@@ -15,6 +15,9 @@ use crate::renderer::tokens::{
     SPEED_LIMIT_SIGN_RING_WIDTH, SPEED_MODEL_TRAFFIC_CENTER_X, SPEED_MODEL_TRAFFIC_CENTER_Y,
     SPEED_MODEL_TRAFFIC_ICON_SIZE, SPEED_PANEL_H, SPEED_PANEL_W, SPEED_PANEL_X, SPEED_PANEL_Y,
     SPEED_VALUE_CENTER_X, SPEED_VALUE_CENTER_Y, SPEED_VALUE_FONT_SIZE,
+    VEHICLE_CURVE_LABEL_CENTER_Y, VEHICLE_CURVE_LABEL_FONT_SIZE, VEHICLE_CURVE_SPEED_CENTER_X,
+    VEHICLE_CURVE_SPEED_CENTER_Y, VEHICLE_CURVE_SPEED_FONT_SIZE, VEHICLE_JUNCTION_CENTER_X,
+    VEHICLE_JUNCTION_CENTER_Y, VEHICLE_JUNCTION_FONT_SIZE,
 };
 use crate::renderer::{
     with_alpha, Anchor, ClusterUiRenderer, IntoColor, Point, Rect, Result, StaticImage, StrokeStyle,
@@ -83,6 +86,7 @@ impl ClusterUiRenderer {
             self.draw_tpms_status(state)?;
         }
         self.draw_cruise_override(state)?;
+        self.draw_vehicle_navi_badges(state)?;
         if state.speed_limit_kph.is_some() || state.navi_debug.is_some() {
             self.draw_speed_limit(state.speed_limit_kph.map(AsPrimitive::as_))?;
         }
@@ -304,6 +308,50 @@ impl ClusterUiRenderer {
             color,
             style,
         )
+    }
+    /// carrot 1cf494712: stock-navi curve/ramp speed and fork/merge badge.
+    fn draw_vehicle_navi_badges(&mut self, state: &ClusterUiState) -> Result<()> {
+        let style = StrokeStyle {
+            color: [0, 0, 0, 255],
+            ..stroke(2, false)
+        };
+        if let Some(speed) = state
+            .vehicle_navi_curve_speed_kph
+            .filter(|speed| *speed > 0.0 && *speed < 250.0)
+        {
+            let label = if state.vehicle_navi_curve_is_ramp {
+                "ramp"
+            } else {
+                "curve"
+            };
+            self.draw_text_with_stroke(
+                label,
+                VEHICLE_CURVE_SPEED_CENTER_X,
+                VEHICLE_CURVE_LABEL_CENTER_Y,
+                VEHICLE_CURVE_LABEL_FONT_SIZE,
+                VEHICLE_NAVI,
+                style,
+            )?;
+            self.draw_text_with_stroke(
+                &integer_speed(speed, self.is_metric),
+                VEHICLE_CURVE_SPEED_CENTER_X,
+                VEHICLE_CURVE_SPEED_CENTER_Y,
+                VEHICLE_CURVE_SPEED_FONT_SIZE,
+                VEHICLE_NAVI,
+                style,
+            )?;
+        }
+        if !state.vehicle_navi_junction_badge.is_empty() {
+            self.draw_text_with_stroke(
+                &state.vehicle_navi_junction_badge,
+                VEHICLE_JUNCTION_CENTER_X,
+                VEHICLE_JUNCTION_CENTER_Y,
+                VEHICLE_JUNCTION_FONT_SIZE,
+                VEHICLE_NAVI,
+                style,
+            )?;
+        }
+        Ok(())
     }
     fn draw_speed_limit(&mut self, limit: Option<f64>) -> Result<()> {
         let center = Point::new(SPEED_LIMIT_SIGN_CENTER_X, SPEED_LIMIT_SIGN_CENTER_Y);

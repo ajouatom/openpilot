@@ -2597,6 +2597,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unicode-general-category 0.6.0",
+ "ureq",
  "zlib-rs",
  "zstd",
  "zune-jpeg",

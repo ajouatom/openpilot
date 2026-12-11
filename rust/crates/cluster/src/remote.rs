@@ -66,6 +66,9 @@ pub struct RemoteHud {
     network: Option<String>,
     frames: Vec<f64>,
     camera: std::sync::Arc<crate::camera::remote::Feed>,
+    /// Last indicator record's comma stamp and its time in this device's
+    /// clock (`blink_display.Remote`).
+    indicator: Option<(f64, f64)>,
     /// Last signal observation (session, comma timestamp, frame) and its
     /// time in this device's clock (`RemoteSignals`).
     signal: Option<((String, f64, u64), f64)>,
@@ -138,6 +141,12 @@ impl RemoteHud {
         let camera = std::sync::Arc::new(crate::camera::remote::Feed::default());
         let mut renderer = ClusterUiRenderer::new(root, options);
         renderer.use_remote_camera(std::sync::Arc::clone(&camera));
+        // The phone has no comma shm/data: the indicator line comes from the
+        // snapshot and the weather cache sits beside the mirrored params.
+        openpilot_ui_core::indicator_display::set_remote(None);
+        crate::renderer::gear_weather_cache(
+            params_dir.parent().unwrap_or(params_dir).join("ev6_weather_cache.json"),
+        );
         let stats = std::sync::Arc::default();
         renderer.set_stats_provider(Box::new(CommaStats(std::sync::Arc::clone(&stats))));
         Ok(Self {
@@ -155,6 +164,7 @@ impl RemoteHud {
             network: None,
             frames: Vec::new(),
             camera,
+            indicator: None,
             signal: None,
             stats,
         })
@@ -251,11 +261,13 @@ impl RemoteHud {
         {
             self.input.subscriber.state.mirror_lost();
             openpilot_ui_core::signal_display::set_remote(false, Value::Null);
+            openpilot_ui_core::indicator_display::set_remote(None);
         } else {
             // Nothing new: keep alive/valid, apply no event twice.
             self.input.subscriber.state.mirror(&[])?;
         }
         let mut state = self.input.project_at(now)?;
+        self.renderer.set_utc_offset(Some(utc_offset_seconds));
         self.adorn(&mut state, now, utc_offset_seconds);
         Ok(state)
     }
@@ -346,8 +358,36 @@ impl RemoteHud {
             self.camera.publish(cameras, sent, shift);
         }
         self.signal_display(record.get("signal_display"), sent, received);
+        self.indicator_display(record.get("indicator_display"), sent, received);
         self.last_received = Some(received);
         Ok(())
+    }
+
+    /// `blink_display.Remote.read`: the comma's indicator record with its
+    /// stamp moved to this device's clock.
+    fn indicator_display(&mut self, value: Option<&Value>, sent: f64, received: f64) {
+        use openpilot_ui_core::indicator_display::{clean, set_remote};
+        let Some(value) = value.and_then(|value| clean(value, sent)) else {
+            set_remote(None);
+            return;
+        };
+        let mut stamp = received - (sent - value.stamp);
+        // Repeated packets never renew the source observation's lifetime.
+        if let Some((key, previous)) = self.indicator {
+            if key.to_bits() == value.stamp.to_bits() {
+                stamp = stamp.min(previous);
+            }
+        }
+        self.indicator = Some((value.stamp, stamp));
+        set_remote(Some(serde_json::json!({
+            "version": 1,
+            "stamp": stamp,
+            "state": value.state,
+            "origin": value.origin,
+            "direction": value.direction,
+            "reason": value.reason,
+            "lamp": value.lamp,
+        })));
     }
 
     /// `hud_signal.py`'s `RemoteSignals.record`: the comma's traffic-light

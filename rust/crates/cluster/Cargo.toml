@@ -59,6 +59,8 @@ openpilot-hardware-info = { path = "../hardware-info" }
 capnp = "=0.27.2"
 # Camera previews in the phone HUD's snapshots (384x240 JPEG).
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+# Parked-screen weather (Open-Meteo); already in the tree through carrot-navi.
+ureq = { version = "=3.4.2", features = ["rustls"] }
 openpilot-startup-ui = { path = "../startup-ui" }
 rustix = { version = "=1.1.5", features = ["net", "event", "fs", "time", "param", "process", "thread"] }
 serde = { version = "1", features = ["derive", "rc"] }

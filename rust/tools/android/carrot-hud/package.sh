@@ -49,6 +49,15 @@ assets=(
   openpilot/selfdrive/carrot/cluster/assets/images/tpms_toy_car.png
   openpilot/selfdrive/carrot/cluster/assets/models/cybertruck/cybertruck_cluster.obj
   openpilot/selfdrive/carrot/cluster/assets/models/cybertruck/cybertruck_cluster.mtl
+  # P/R screens (renderer/gear): the EV6 fallback and the fingerprint families.
+  openpilot/selfdrive/carrot/cluster/assets/models/ev6/ev6_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/ev6/ev6_cluster.mtl
+  openpilot/selfdrive/carrot/cluster/assets/models/others/carnival_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/others/ev9_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/others/ioniq5_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/others/sportage_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/others/staria_cluster.obj
+  openpilot/selfdrive/carrot/cluster/assets/models/others/tucson_cluster.obj
 )
 for asset in "${assets[@]}"; do
   mkdir -p "$OUT/assets/cluster/$(dirname "$asset")"
