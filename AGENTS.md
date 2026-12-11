@@ -1,5 +1,19 @@
 # Repository memory
 
+- 2026-12-11: Owner1279/1 CAN alert at12:04:58 follows100.150ms in card apply,
+  117.592ms carState and112.034ms sendcan gaps; raw CAN remains live/valid.
+  radarcan's100ms ego-batch timeout explains immediate disable; the blocking
+  subcall is unproven. SPI retry burst starts about2s later. Add bounded wall/CPU
+  phase metrics for card/Kick/Hyundai controller and a separate correlated apply
+  peak, preserving state-tail peak, CPU placement, timeouts and CAN commands.
+  Restore configured camera/bump approach rate and distance for stock/external
+  navigation: remove PR610's2s lead and0.8 rate scale, keep stock support and
+  separate exit-taper lead. Owner settings25kph/5s/1.5m/s2 remain unchanged.
+  Related827 desktop checks and25Wiki checks pass;2 native cases defer to Linux.
+  Source route preview's old3s lookup is commented out; no lead-time setting.
+  Recorded diagnostics/local tests do not prove the100ms cause or road behavior.
+  Private evidence: new-chat/work/drive-20261211. Preserve vehicle SPI experiments.
+
 - 2026-12-10: Owner-authorized parked C4 CPU trials restore selfdrived7->6
   at unchanged FIFO53. Stable Jetson USB intervals: main-thread runnable wait
   selfdrived204->83ms/s, DM119->8ms/s; state-loop p99 period22->19ms, model

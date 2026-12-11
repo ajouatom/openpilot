@@ -1,6 +1,7 @@
 """Coordinate native Kick output with external adapters and model lamp isolation."""
 from collections import deque
 from openpilot.common.tbt_signal import lane_request
+from openpilot.common.runtime_diagnostics import PhaseTiming
 from openpilot.selfdrive.car.bluetooth_tap import BluetoothTap
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
@@ -17,6 +18,7 @@ class KickOutput:
     self.configured = (cp.brand == 'hyundai' and not cp.passive and
                        any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in cp.safetyConfigs))
     self.params = params
+    self.update_timing = PhaseTiming()
     self.event = event
     self.owner = Owner('CANFD Kick')
     self.bus = CanBus(cp).ECAN if self.configured else None
@@ -96,10 +98,13 @@ class KickOutput:
     cs.leftBlinkerStalkCount, cs.rightBlinkerStalkCount = self.driver_counts
 
   def update(self, valid, now):
+    self.update_timing.reset()
     enabled = self.configured and valid and self.params.get_bool('IsOnroad') and self.params.get_bool('CanfdBlinkerKick')
+    self.update_timing.mark('kick_params')
     if not enabled or now >= self.next_update:
       self.owner.acquire(enabled)
       self.next_update = now + .05
+    self.update_timing.mark('kick_owner')
     if not enabled or not self.owner.held:
       self.contract = StockMonitor(self.bus)
       self.contract_admitted = False
@@ -111,6 +116,7 @@ class KickOutput:
       self.contract_admitted = stock_ready
     driver_active = self.driver_direction not in (None, 0) or 0 <= now - self.driver_pressed_at < .2
     driver_valid = self.driver_direction is not None and 0 <= now - self.driver_stamp < .35
+    self.update_timing.mark('kick_contract')
     return enabled and self.owner.held and self.contract_admitted and driver_valid and not driver_active
 
   def request(self, cs, now, initialized, ready, *, clock=None, model=None, lateral_active=False):
