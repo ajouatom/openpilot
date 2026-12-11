@@ -1,3 +1,4 @@
+from openpilot.common.runtime_diagnostics import PhaseTiming
 import ast
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -84,7 +85,7 @@ def test_final_card_boundary_uses_gated_control_and_fresh_intent(gate, suspend_n
   path = Path(__file__).parents[1] / "card.py"
   tree = ast.parse(path.read_text())
   method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
-  ns = {"car": car, "REPLAY": False, "can_list_to_can_capnp": can_list_to_can_capnp, "turn_signal_context": turn_signal_context,
+  ns = {"PhaseTiming": PhaseTiming, "car": car, "REPLAY": False, "can_list_to_can_capnp": can_list_to_can_capnp, "turn_signal_context": turn_signal_context,
         "time": NS(monotonic=lambda: (N - suspend_ns) / 1e9, monotonic_ns=lambda: N - suspend_ns,
                    clock_gettime_ns=lambda clock: N if clock == 7 else N - suspend_ns, CLOCK_BOOTTIME=7, CLOCK_MONOTONIC=1)}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), ns)
@@ -124,9 +125,9 @@ def test_final_card_boundary_uses_gated_control_and_fresh_intent(gate, suspend_n
     applied.append(args)
     return car.CarControl.Actuators.new_message().as_reader(), []
 
-  controller = NS(apply=apply)
+  controller = NS(CC=None, apply=apply)
   stages = ("apply", "sendcan", "total")
-  card = NS(kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
+  card = NS(apply_timing=PhaseTiming(), apply_detail={}, kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
             spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True, params=params, sm=sm, CI=controller,
             xiaoge_vision_result=None,
             pm=NS(send=lambda *args: sent.append(args)), tesla_signals=signals,
@@ -154,7 +155,7 @@ def test_production_card_loop_lamp_observations_preserve_controls(direction, gat
   path = Path(__file__).parents[1] / "card.py"
   method = next(n for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
   clock = [N]
-  ns = {"car": car, "REPLAY": False, "can_list_to_can_capnp": can_list_to_can_capnp, "turn_signal_context": turn_signal_context,
+  ns = {"PhaseTiming": PhaseTiming, "car": car, "REPLAY": False, "can_list_to_can_capnp": can_list_to_can_capnp, "turn_signal_context": turn_signal_context,
         "should_log_card_diagnostics": lambda *args: False,
         "time": NS(monotonic=lambda: clock[0]/1e9, monotonic_ns=lambda: clock[0],
                    clock_gettime_ns=lambda _: clock[0], CLOCK_BOOTTIME=7, CLOCK_MONOTONIC=1)}
@@ -178,10 +179,10 @@ def test_production_card_loop_lamp_observations_preserve_controls(direction, gat
     return car.CarControl.Actuators.new_message().as_reader(), []
 
   stages = ("apply", "sendcan", "total")
-  card = NS(kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
+  card = NS(apply_timing=PhaseTiming(), apply_detail={}, kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
             spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True,
             params=NS(get_bool=lambda name: gate == "dashcam" and name == "ImpactDashcamReboot"),
-            sm=sm, CI=NS(apply=apply), pm=NS(send=lambda *args: sent.append(args)), tesla_signals=signals,
+            sm=sm, CI=NS(CC=None, apply=apply), pm=NS(send=lambda *args: sent.append(args)), tesla_signals=signals,
             lateral_startup=LateralStartupGate(ready=gate != "startup"),
             card_diag_stage_names=stages, card_diag_stage_current=dict.fromkeys(stages, 0),
             card_diag_stage_sum_us=dict.fromkeys(stages, 0), card_diag_stage_max_us=dict.fromkeys(stages, 0),
