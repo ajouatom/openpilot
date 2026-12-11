@@ -186,6 +186,8 @@ At a 60 km/h target (about 16.7 m/s), 6 seconds is about 100 m and 10 seconds is
 
 ### `AutoNaviSpeedDecelRate`
 
+Stock and external navigation cameras and bumps use the configured rate and completion margin directly. No fixed two-second lead or 80% rate scaling is added.
+
 The catalog default and initial Params value are both `120`, corresponding to `1.20 m/s²`. Updating the software does not change an existing saved setting.
 
 The stored value is multiplied by `0.01 m/s²` to calculate the approach curve for cameras and speed bumps:
