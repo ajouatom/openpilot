@@ -51,6 +51,8 @@ impl Inputs {
                     "NEW_MSG_4B4",
                     "NEW_MSG_4B9",
                     "NEW_MSG_4BE",
+                    // GV80 head units send the PROLONG profile on 0x4B8 (carrot a76e989f).
+                    "NEW_MSG_4B8",
                     "NEW_MSG_4BA",
                     "NEW_MSG_4B7",
                     "NEW_MSG_4B0",

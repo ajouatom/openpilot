@@ -14,6 +14,7 @@ pub struct NavigationData {
     segment: Option<Values>,
     curve_segment: Option<Values>,
     profile: Option<Values>,
+    profile_4b8: Option<Values>,
     status: Option<Values>,
     proshort: Option<Values>,
     proshort_4b7: Option<Values>,
@@ -21,6 +22,7 @@ pub struct NavigationData {
     ramp_4b0: Option<Values>,
     stub: Option<Values>,
     profile_timestamp: u64,
+    profile_4b8_timestamp: u64,
     position_timestamp: u64,
     segment_timestamp: u64,
     hda_timestamp: u64,
@@ -49,6 +51,7 @@ impl NavigationData {
             segment: self.segment.as_ref(),
             curve_segment: self.curve_segment.as_ref(),
             profile: self.profile.as_ref(),
+            profile_4b8: self.profile_4b8.as_ref(),
             status: self.status.as_ref(),
             proshort: self.proshort.as_ref(),
             proshort_4b7: self.proshort_4b7.as_ref(),
@@ -56,6 +59,7 @@ impl NavigationData {
             ramp_4b0: self.ramp_4b0.as_ref(),
             stub: self.stub.as_ref(),
             profile_timestamp: self.profile_timestamp,
+            profile_4b8_timestamp: self.profile_4b8_timestamp,
             position_timestamp: self.position_timestamp,
             segment_timestamp: self.segment_timestamp,
             hda_timestamp: self.hda_timestamp,
@@ -87,6 +91,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         // PV5 only: 0x099 feeds the curve route state, never the camera route filter (source does the same).
         curve_segment: state.inputs.captured("navi_curve_segment_099")?,
         profile: state.inputs.captured("navi_profile_4be")?,
+        profile_4b8: state.inputs.captured("navi_profile_4b8")?,
         status: state.inputs.captured("navi_status_380")?,
         proshort: state.inputs.captured("navi_proshort_094")?,
         proshort_4b7: state.inputs.captured("navi_proshort_4b7")?,
@@ -103,6 +108,12 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             },
             None,
         ),
+        // Legacy head units only (carrot a76e989f): PV5/EV4 carry the profile on 0x093.
+        profile_4b8_timestamp: if wrapped_or_ev4 {
+            0
+        } else {
+            timestamp(state, Channel::Pt, "NEW_MSG_4B8", None)
+        },
         position_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B4", None),
         segment_timestamp: timestamp(
             state,

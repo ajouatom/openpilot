@@ -59,7 +59,13 @@ pub fn messages(
     }
     if matches!(
         config.candidate.as_str(),
-        "GENESIS_G90" | "GENESIS_G90_2019" | "KIA_K9" | "KIA_K7" | "KIA_K7_PE"
+        "GENESIS_G90"
+            | "GENESIS_G90_2019"
+            | "KIA_K9"
+            | "KIA_K7"
+            | "KIA_K7_PE"
+            | "KIA_K7_HEV"
+            | "KIA_K7_HEV_PE"
     ) {
         if let Some(mdps) = captures.get("mdps12") {
             let mut mdps = mdps.clone();

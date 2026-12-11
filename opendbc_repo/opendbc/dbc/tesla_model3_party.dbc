@@ -36,6 +36,17 @@ BS_:
 BU_: CH DIPF DIPR ETH FC HVI HVS PARTY SDCV VEH VIRT
 
 
+BO_ 485 VehicleStatus: 8 XXX
+ SG_ VehicleStatusChecksum : 56|8@1+ (1,0) [0|255] ""  X
+ SG_ VehicleStatusCounter : 53|2@1+ (1,0) [0|3] ""  X
+ SG_ allDoorsClosed : 18|1@1+ (1,0) [0|1] ""  X
+
+BO_ 921 DAS_status_399: 8 PARTY
+ SG_ DAS_statusChecksum : 56|8@1+ (1,0) [0|255] ""  aps
+ SG_ DAS_statusCounter : 52|4@1+ (1,0) [0|15] ""  aps
+ SG_ DAS_blindSpotRearRight : 6|2@1+ (1,0) [0|3] ""  aps
+ SG_ DAS_blindSpotRearLeft : 4|2@1+ (1,0) [0|3] ""  aps
+
 BO_ 905 DAS_status2: 8 PARTY
  SG_ DAS_status2Checksum : 56|8@1+ (1,0) [0|255] ""  aps
  SG_ DAS_status2Counter : 52|4@1+ (1,0) [0|15] ""  aps

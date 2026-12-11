@@ -190,6 +190,11 @@ impl Monitor {
                             false,
                             now,
                         )?;
+                        inputs.capture(
+                            (Channel::Pt, "NEW_MSG_4B8", "navi_profile_4b8"),
+                            false,
+                            now,
+                        )?;
                     }
                 }
                 inputs.capture(
