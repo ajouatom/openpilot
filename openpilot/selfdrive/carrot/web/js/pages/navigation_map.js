@@ -62,6 +62,7 @@
           position: tr("현재 GPS 위치를 기다리는 중입니다.", "Waiting for a current GPS position."),
           instruction: tr("현재 경로의 안내를 기다리는 중입니다.", "Waiting for current route instructions."),
           route_position: tr("현재 위치가 안내 경로에서 벗어나 있습니다.", "Current position is away from the route."),
+          route_match: tr("순정 내비 안내에 맞는 주변 도로를 확인하고 있습니다.", "Matching stock navigation guidance to nearby map roads."),
           slow: tr("지도 로딩 중입니다. 잠시 기다려 주세요.", "Loading map data. Please wait."),
         };
         const reason = response.headers.get("X-Nav-Map-Status");

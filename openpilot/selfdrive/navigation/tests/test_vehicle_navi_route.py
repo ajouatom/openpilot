@@ -275,6 +275,20 @@ def test_route_source_stock_navi_priority_and_map_input_handshake(monkeypatch):
   assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
   sm['carrotNavi'].connected = False
 
+  # When externalRouteActive is present on carrotMan, stale HTTP remote IP, Waze (2), or rear-camera hold (3)
+  # must not block stock-navi Mapbox tile rendering.
+  sm['carrotMan'].externalRouteActive = False
+  sm['carrotMan'].remote = '192.168.1.10'
+  sm['carrotMan'].activeCarrot = 2
+  assert stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
+  sm['carrotMan'].activeCarrot = 3
+  assert stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
+  sm['carrotMan'].externalRouteActive = True
+  assert not stock_navi_map_active(sm, route_id=777, tracker=None, fresh_tbt=True, enabled=True)
+  sm['carrotMan'].externalRouteActive = False
+  sm['carrotMan'].remote = ''
+  sm['carrotMan'].activeCarrot = 5
+
   # Verify stock maps retain the base branch command policy; explicit test override still disables it.
   monkeypatch.setattr(map_client.time, 'monotonic', lambda: 10.0)
   client = MapInput(nav_command_enabled=False)

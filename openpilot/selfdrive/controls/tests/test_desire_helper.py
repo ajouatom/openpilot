@@ -108,7 +108,9 @@ class TestDesireHelperDriverIntent:
     self.update()
     self.update()
     assert self.helper.lane_change_state != log.LaneChangeState.laneChangeStarting
-class TestAtcPreLaneMove:
+
+
+class TestAtcNoPreLaneMove:
   def setup_method(self):
     self.helper = DesireHelper()
     self.helper._update_params_periodic = lambda: None
@@ -118,7 +120,6 @@ class TestAtcPreLaneMove:
     self.helper.laneChangeBsd = 0
     self.helper.laneLineCheck = 0
     self.helper.laneChangeDelay = 0.0
-    self.helper.atcPreLaneChange = True
     for side in (self.helper.left, self.helper.right):
       side.lane_available = True
       side.edge_available = False
@@ -131,95 +132,35 @@ class TestAtcPreLaneMove:
       side.lane_line_info_mod = 5
       side.lane_line_info_edge_detect = False
       side.lane_change_available_released = False
-      side.lane_available_trigger = False   # no newly appearing exit lane: an existing lane to move into
+      side.lane_available_trigger = False
       side.lane_appeared = False
-      side.lane_exist_count.counter = 10    # a lane exists on that side -> not the last lane
+      side.lane_exist_count.counter = 10
 
-  def step(self, car, carrot_man):
+  def run(self, atc_type, dist, *, highway=True, frames=10):
+    car = make_car_state()
+    car.vehicleNaviControlledAccessRoad = highway
     car.gearShifter = "drive"
     car.steerFaultTemporary = car.steerFaultPermanent = False
     car.leftBlindspot = car.rightBlindspot = car.tbtRightRearBlocked = False
     car.tbtRearInputsAvailable = True
-    car.laneLineInfoMonoTime = int((time.monotonic() - 0.01) * 1e9)
     radar = SimpleNamespace(radarErrors=SimpleNamespace(canError=False, radarFault=False,
                             wrongConfig=False, radarUnavailableTemporary=False),
                             leadsLeft=[], leadsRight=[], leadLeft=SimpleNamespace(status=False),
                             leadRight=SimpleNamespace(status=False))
-    self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, radar, atc_valid=True)
-
-  def run(self, atc_type, dist, *, highway=True, frames=10, stock_atc=False):
-    car = make_car_state()
-    car.vehicleNaviControlledAccessRoad = highway
     carrot_man = SimpleNamespace(atcType=atc_type, xDistToTurn=dist, carrotCmdIndex=0, carrotCmd="", carrotArg="")
-    carrot_man.vehicleNaviAtcActive = stock_atc
     for _ in range(frames):
-      self.step(car, carrot_man)
+      car.laneLineInfoMonoTime = int((time.monotonic() - 0.01) * 1e9)
+      self.helper.update(car, SimpleNamespace(), True, 0.1, carrot_man, radar, atc_valid=True)
     return self.helper.lane_change_state, self.helper.lane_change_direction
 
-  @pytest.mark.parametrize('atc_type,direction', [
-    ('fork right prepare', log.LaneChangeDirection.right),   # 1.5 km before the exit, still in a middle lane
-    ('fork left prepare', log.LaneChangeDirection.left),     # left forks move automatically too
-    ('fork right', log.LaneChangeDirection.right),
-    ('fork left', log.LaneChangeDirection.left),
+  @pytest.mark.parametrize('atc_type,dist,highway', [
+    ('fork right prepare', 1500, True),
+    ('fork left prepare', 1500, True),
+    ('turn right prepare', 400, False),
+    ('turn left prepare', 400, False),
   ])
-  def test_moves_toward_fork_within_2km_on_freeway(self, atc_type, direction):
-    state, lc_dir = self.run(atc_type, 1500)
-    assert state == log.LaneChangeState.laneChangeStarting and lc_dir == direction
+  def test_prepare_guidance_does_not_start_automatic_lane_change(self, atc_type, dist, highway):
+    assert self.run(atc_type, dist, highway=highway)[0] == log.LaneChangeState.off
 
-  @pytest.mark.parametrize('stock,separate,shared,stock_pre_move,expected', [
-    (False, True, True, False, True),
-    (False, True, False, True, False),
-    (True, False, True, False, True),
-    (True, False, False, True, False),
-    (True, True, True, False, False),
-    (True, True, False, True, True),
-  ])
-  def test_pre_lane_move_uses_settings_for_active_navigation(self, stock, separate, shared, stock_pre_move, expected):
-    self.helper.atcPreLaneChange = shared
-    self.helper.vehicleNaviAtcSeparateSettings = separate
-    self.helper.vehicleNaviAtcPreLaneChange = stock_pre_move
-    state, _ = self.run('fork left prepare', 1500, stock_atc=stock)
-    assert (state == log.LaneChangeState.laneChangeStarting) == expected
-
-  @pytest.mark.parametrize('kwargs', [
-    {'atc_type': 'fork right prepare', 'dist': 2500},                    # beyond 2 km
-    {'atc_type': 'fork right prepare', 'dist': 1500, 'highway': False},  # city road
-  ])
-  def test_no_pre_lane_move_outside_window(self, kwargs):
-    state, _ = self.run(**kwargs)
-    assert state == log.LaneChangeState.off
-
-  def test_stops_in_last_lane_and_respects_blindspot(self):
-    self.helper.right.lane_exist_count.counter = 0
-    self.helper.right.lane_change_available_geom = False
-    self.helper.right.lane_change_available = False
-    assert self.run('fork right prepare', 1500)[0] == log.LaneChangeState.off   # already in the last lane
-    self.setup_method()
-    self.helper.right.bsd_hold_counter = 10
-    self.helper.right.lane_change_available = False
-    assert self.run('fork right prepare', 1500)[0] != log.LaneChangeState.laneChangeStarting
-
-  def test_disabled_setting_keeps_previous_behavior(self):
-    self.helper.atcPreLaneChange = False
-    assert self.run('fork right prepare', 1500)[0] == log.LaneChangeState.off
-    assert self.run('fork left', 150)[0] != log.LaneChangeState.laneChangeStarting   # left stays manual-only
-
-
-  def test_city_left_atc_lane_change_is_automatic(self):
-    # Left-turn pocket appearing on a city road: same automatic gate as a right one, no driver blinker needed.
-    self.helper.left.lane_exist_count.counter = 0
-    self.helper.left.lane_change_available_geom = False
-    self.helper.left.lane_appeared = True
-    self.helper.left.edge_available = True
-    car = make_car_state()
-    car.vehicleNaviControlledAccessRoad = False
-    carrot_man = SimpleNamespace(atcType="atc left", xDistToTurn=120, carrotCmdIndex=0, carrotCmd="", carrotArg="")
-    for _ in range(2):
-      self.step(car, carrot_man)
-    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
-    self.helper.left.lane_change_available_geom = True
-    self.helper.left.lane_change_available = True
-    for _ in range(8):
-      self.step(car, carrot_man)
-    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
-    assert self.helper.lane_change_direction == log.LaneChangeDirection.left
+  def test_left_fork_remains_manual_only(self):
+    assert self.run('fork left', 150, highway=True)[0] != log.LaneChangeState.laneChangeStarting

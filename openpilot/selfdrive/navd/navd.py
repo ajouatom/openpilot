@@ -93,9 +93,10 @@ class RouteEngine:
     return coordinate_from_param('NavDestination', self.params)
 
   def refresh_token(self):
-    token = os.environ.get("MAPBOX_TOKEN") or self.params.get("MapboxPublicKey") or ""
-    if isinstance(token, bytes):
-      token = token.decode('utf-8')
+    raw_token = os.environ.get("MAPBOX_TOKEN", "").strip() or self.params.get("MapboxPublicKey") or ""
+    if isinstance(raw_token, bytes):
+      raw_token = raw_token.decode('utf-8', errors='ignore')
+    token = raw_token.strip()
     if token != self.mapbox_token:
       self.mapbox_token = token
       self.clear_route()
