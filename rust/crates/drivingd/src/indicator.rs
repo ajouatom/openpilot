@@ -77,6 +77,33 @@ pub fn startup_journal() -> Option<(f64, i64, Option<i64>)> {
 
 /// `boundary-indicator.json` as `(time, mask)`, and whether the lamp was lit
 /// without moving the lever (the card's SPAS on a car with no stock SPAS).
+/// carrot `tbt_signal`: the short native lamp permissions of a fresh journal
+/// (`(tbt lane request, bluetooth lane side)`).
+fn lane_permissions(journal: &Value, now: f64) -> (bool, u8) {
+    let Some(stamp) = journal.get("time").and_then(Value::as_f64) else {
+        return (false, 0);
+    };
+    if !stamp.is_finite() || !(0. ..0.2).contains(&(now - stamp)) {
+        return (false, 0);
+    }
+    let direction = journal.get("direction").and_then(Value::as_i64);
+    let mask = journal.get("mask").map_or(Some(0), Value::as_i64);
+    let request = |key: &str| {
+        journal
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.is_empty() && r.len() <= 100)
+    };
+    let tbt = direction == Some(2) && matches!(mask, Some(2 | 3)) && request("tbt_lane_request");
+    let bluetooth = match (direction, mask) {
+        (Some(d @ (1 | 2)), Some(m @ 1..=3)) if m & d != 0 && request("bluetooth_lane_request") => {
+            d as u8
+        }
+        _ => 0,
+    };
+    (tbt, bluetooth)
+}
+
 fn periodic_journal() -> (Option<(f64, i64)>, bool) {
     let journal = read("boundary-indicator.json");
     let solo = journal.get("source").and_then(Value::as_str) == Some("spas_solo");
@@ -101,6 +128,8 @@ fn config(params: &Params, support: Support) -> Result<IndicatorConfig, Error> {
     };
     let lamp = supported && matches!(mode, 1 | 2) && !flag(params, "CanfdBlinkerControl")?;
     Ok(IndicatorConfig {
+        kick,
+        auto_blinker_mode2: mode == 2,
         manual_minimum: if (support.kick || support.kick_no_lever) && kick {
             2.
         } else {
@@ -227,6 +256,11 @@ pub fn inputs(
     } else {
         (None, false)
     };
+    let (tbt_lane_request, bluetooth_lane) = if helper.kick_supported {
+        lane_permissions(&read("boundary-indicator.json"), now)
+    } else {
+        (false, 0)
+    };
     Ok(Indicator {
         now,
         valid,
@@ -258,6 +292,8 @@ pub fn inputs(
         turn_hold_allowed,
         turn_pose,
         boot: boot as f64 / 1e9,
+        tbt_lane_request,
+        bluetooth_lane,
     })
 }
 

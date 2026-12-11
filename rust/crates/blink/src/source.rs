@@ -47,6 +47,24 @@ pub struct Record {
     pub tbt_phase: &'static str,
     pub observation_phase: String,
     pub indicator_origin: Option<String>,
+    /// carrot bd6e53745: the id of an admitted high-speed TBT right lane
+    /// request; only it may turn its native lamp into lane-change input.
+    pub tbt_lane_request: Option<String>,
+}
+
+/// carrot `tbt_signal.lane_request`: the short native TBT lane permission in a
+/// fresh ownership journal (right lamp, own mask).
+pub fn lane_request(journal: &Value, now: f64) -> Option<String> {
+    let stamp = journal.get("time")?.as_f64()?;
+    let request = journal.get("tbt_lane_request")?.as_str()?;
+    let mask = journal.get("mask").map_or(Some(0), Value::as_i64)?;
+    (stamp.is_finite()
+        && (0. ..0.2).contains(&(now - stamp))
+        && journal.get("direction").and_then(Value::as_i64) == Some(2)
+        && matches!(mask, 2 | 3)
+        && !request.is_empty()
+        && request.len() <= 100)
+        .then(|| request.to_owned())
 }
 
 /// What the transport reports back (`worker.send(...)`).
@@ -151,6 +169,25 @@ fn atomic_json(path: &Path, value: &Value) -> std::io::Result<()> {
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, value.to_string())?;
     std::fs::rename(&temporary, path)
+}
+
+/// The current ownership journal (`boundary-indicator.json`).
+pub fn ownership_journal() -> Value {
+    read_json(&Path::new(RUNTIME).join("boundary-indicator.json"))
+}
+
+/// Remove the short TBT lane permission `id` from the ownership journal; the
+/// isolation mask itself stays (carrot bd6e53745). It also expires on its own
+/// after 200 ms without renewal.
+pub fn revoke_tbt_lane_request(id: &str) {
+    let path = Path::new(RUNTIME).join("boundary-indicator.json");
+    let mut journal = read_json(&path);
+    if journal.get("tbt_lane_request").and_then(Value::as_str) == Some(id) {
+        if let Some(map) = journal.as_object_mut() {
+            map.remove("tbt_lane_request");
+        }
+        let _ = atomic_json(&path, &journal);
+    }
 }
 
 /// `record_ownership`: keep a fresh earlier mask across rapid requests.
@@ -386,11 +423,19 @@ impl Worker {
         }
         // The ATC add-on lights the real right indicator; its CAN feedback
         // goes through the unchanged driver-blinker lane-change path.
-        let tbt_distance = match crate::setting_int(settings, "AutoTurnControlRightLaneChange") {
-            1 => 250,
-            d @ 0..=500 => d,
-            _ => 0,
-        };
+        // carrot bd6e53745: only a fresh, explicit motorway/expressway category
+        // (plannerd's shared road policy) extends the window past 500 m; lane
+        // count or a missing road class never does.
+        let highway = event_of(topic("longitudinalPlan").filter(|t| fresh_topic(t, now, 0.35)))
+            .and_then(|e| match e.which().ok()? {
+                event::Which::LongitudinalPlan(v) => v.ok(),
+                _ => None,
+            })
+            .is_some_and(|plan| plan.get_signal_detection_suspended());
+        let tbt_distance = crate::tbt::right_lane_change_distance(
+            crate::setting_int(settings, "AutoTurnControlRightLaneChange"),
+            highway,
+        );
         let tbt_enabled = !spas
             && mode == 2
             && matches!(crate::setting_int(settings, "AutoTurnControl"), 1 | 2)
@@ -791,6 +836,18 @@ impl Worker {
                 hold = None;
             }
         }
+        // Only this admitted high-speed TBT request may use its native lamp as
+        // ordinary lane-change input; voice and observation holds stay isolated
+        // even with source=lane (carrot bd6e53745).
+        let tbt_lane_request = hold
+            .as_ref()
+            .filter(|h| {
+                kick && voice_hold.is_none()
+                    && matches!(tbt_auto, Some(("lane", Side::Right)))
+                    && h.source == "lane"
+                    && h.direction == Side::Right
+            })
+            .map(|h| h.id.clone());
         // wire_hold: observation and low-speed TBT holds travel as "lane".
         let origin = hold.as_ref().map(|h| h.source.clone());
         let wire = hold.clone().map(|mut h| {
@@ -813,6 +870,7 @@ impl Worker {
             tbt_phase: self.tbt.reason,
             observation_phase: observed_source,
             indicator_origin: origin,
+            tbt_lane_request,
         });
         if let (Some(vh), Some(h)) = (&voice_hold, &hold) {
             if vh.id == h.id {

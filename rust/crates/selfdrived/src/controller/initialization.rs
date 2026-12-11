@@ -125,6 +125,7 @@ impl Controller {
             big_model_ready_time: 0.0,
             state_machine: StateMachine::default(),
             atc_type_previous: String::new(),
+            atc_lane_state_previous: None,
             atc_turn_start: 0,
             atc_turn_direction: openpilot_cereal::log_capnp::LaneChangeDirection::None,
             vehicle_faults: Default::default(),

@@ -46,6 +46,10 @@ pub struct IndicatorConfig {
     pub model_path: bool,
     /// carrot `manual_indicator_minimum`: 2 s with the Kick on, else 0.
     pub manual_minimum: f64,
+    /// `CanfdBlinkerKick` is on.
+    pub kick: bool,
+    /// `AutoBlinkerControl` is 2.
+    pub auto_blinker_mode2: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -276,6 +280,12 @@ pub struct Indicator {
     pub turn_pose: Option<(u64, f64)>,
     /// `CLOCK_BOOTTIME` seconds for App request deadlines.
     pub boot: f64,
+    /// carrot bd6e53745 `tbt_signal.lane_request`: the fresh journal carries
+    /// an admitted native TBT right lane permission.
+    pub tbt_lane_request: bool,
+    /// carrot 40d6e529a `bluetooth_lane_direction`: the side (1/2) of a fresh,
+    /// accepted remote tap whose own lamp may count as driver input, else 0.
+    pub bluetooth_lane: u8,
 }
 
 impl Default for Input {

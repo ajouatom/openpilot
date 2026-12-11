@@ -133,13 +133,49 @@ impl Controller {
         effects: &mut impl Effects,
     ) -> Result<(), Error> {
         let views = Views { state };
+        // Announce an actual ATC lane start once, including preparation-distance
+        // requests and later lanes; a navigation phase change is not a start
+        // (carrot 563bcf440, 28827bbf9). Only a change the ATC itself started
+        // is announced (carrot 1aebc9dc4).
+        let model = state.topic("modelV2")?;
+        if !model.alive || !model.valid {
+            self.atc_lane_state_previous = None;
+        } else if model.updated {
+            let meta = views.model()?.get_meta()?;
+            let lane_state = meta.get_lane_change_state()?;
+            let carrot = state.topic("carrotMan")?;
+            if lane_state == log_capnp::LaneChangeState::LaneChangeStarting
+                && meta.get_atc_lane_change()
+                && matches!(
+                    self.atc_lane_state_previous,
+                    Some(
+                        log_capnp::LaneChangeState::Off | log_capnp::LaneChangeState::PreLaneChange
+                    )
+                )
+                && carrot.alive
+                && carrot.valid
+            {
+                let direction = match meta.get_lane_change_direction()? {
+                    log_capnp::LaneChangeDirection::Left => "left",
+                    log_capnp::LaneChangeDirection::Right => "right",
+                    _ => "",
+                };
+                let kind = views.carrot()?.get_atc_type()?.to_str()?;
+                let kind = kind.strip_suffix(" prepare").unwrap_or(kind);
+                if !direction.is_empty()
+                    && ["fork", "atc", "turn"]
+                        .iter()
+                        .any(|prefix| kind == format!("{prefix} {direction}"))
+                {
+                    self.events.add(E::AudioLaneChange, false);
+                }
+            }
+            self.atc_lane_state_previous = Some(lane_state);
+        }
         if state.topic("carrotMan")?.alive {
             let kind = views.carrot()?.get_atc_type()?.to_str()?;
             if kind != self.atc_type_previous {
                 if !kind.contains("prepare") && self.atc_type_previous.contains("prepare") {
-                    if kind.contains("fork") {
-                        self.events.add(E::AudioLaneChange, false);
-                    }
                 } else if kind.contains("prepare") {
                 } else if kind.contains("turn") && !self.atc_type_previous.contains("turn") {
                     self.events.add(E::AudioTurn, false);

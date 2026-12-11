@@ -169,6 +169,7 @@ pub fn apply_desire(
     let nanos = |seconds: f64| (seconds * 1e9) as u64;
     meta.set_auto_turn_signal(direction(helper.auto_turn_signal)?);
     meta.set_auto_turn_signal_lane_change(helper.auto_turn_signal_lane_change);
+    meta.set_atc_lane_change(helper.atc_lane_change);
     meta.set_auto_turn_signal_direction(direction(helper.tesla.signal_direction)?);
     meta.set_auto_turn_signal_request_id(helper.tesla.signal_request_id);
     meta.set_assistant_lane_signal_id(helper.assistant.signal_id());

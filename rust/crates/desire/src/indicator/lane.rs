@@ -10,7 +10,13 @@ pub fn finite(values: &[f64]) -> bool {
     values.iter().all(|v| v.is_finite())
 }
 
-/// Directional boundary exclusion for manual indication only, never steering.
+/// carrot 8300c95f8: manual lamp observation does not classify centre lines
+/// or road edges.
+pub fn manual_boundary(_car: &Car, _model: &Model, direction: u8, _now: f64) -> bool {
+    matches!(direction, 1 | 2)
+}
+
+/// Directional boundary exclusion for model indication only, never steering.
 pub fn adjacent_lane(car: &Car, model: &Model, direction: u8, now: f64) -> bool {
     match direction {
         1 => {

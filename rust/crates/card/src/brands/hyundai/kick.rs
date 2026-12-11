@@ -22,7 +22,10 @@ use super::{
 };
 use crate::blink::{
     owner::Owner,
-    source::{record_ownership, Feedback, Mode, Record, Worker},
+    source::{
+        lane_request, ownership_journal, record_ownership, revoke_tbt_lane_request, Feedback, Mode,
+        Record, Worker,
+    },
     Side,
 };
 use openpilot_can::{Frame, Packet};
@@ -52,6 +55,8 @@ const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
 const APRK_REPLY_FRAMES: u32 = 40;
 /// The stock SPAS stream must stay off ECAN this long before we send.
 const APRK_QUIET: f64 = 0.1;
+/// carrot bf11c1388: how long an unanswered probe is remembered.
+const APRK_NO_REPLY_CACHE: f64 = 60.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aprk {
@@ -93,6 +98,9 @@ pub struct Kick {
     seen: VecDeque<String>,
     pub request_id: Option<String>,
     request_side: u8,
+    /// carrot bd6e53745: the current request when it is an admitted
+    /// high-speed TBT right lane request.
+    tbt_lane_id: Option<String>,
     accepted_id: Option<String>,
     last_sent: f64,
     first_sent: Option<f64>,
@@ -125,6 +133,9 @@ pub struct Kick {
     pub aprk: Aprk,
     aprk_frame: u32,
     aprk_at: f64,
+    /// carrot bf11c1388: when the last probe went unanswered with a healthy
+    /// stock stream (0 = none); skips the 400 ms probe of the next request.
+    aprk_no_reply_at: f64,
     aprk_acked: bool,
     aprk_buses: Vec<u8>,
     aprk_request_id: Option<String>,
@@ -170,6 +181,7 @@ impl Kick {
             seen: VecDeque::with_capacity(256),
             request_id: None,
             request_side: 0,
+            tbt_lane_id: None,
             accepted_id: None,
             last_sent: -1.,
             first_sent: None,
@@ -189,6 +201,7 @@ impl Kick {
             test_serial: 0,
             test_status: "idle",
             can_at: 0.,
+            aprk_no_reply_at: 0.,
             stock_at: 0.,
             ack_at: 0.,
             nack_at: 0.,
@@ -486,7 +499,17 @@ impl Kick {
                 })
             };
             let opposite = if self.request_side == 3 { right } else { left };
-            if !healthy || !continuing || opposite || now - self.request_started >= 300. {
+            let ended = !healthy || !continuing || opposite || now - self.request_started >= 300.;
+            if let Some(tbt) = self.tbt_lane_id.clone() {
+                if ended || record.and_then(|r| r.tbt_lane_request.as_deref()) != Some(tbt.as_str())
+                {
+                    // Keep remaining flashes isolated after cancellation or
+                    // handover: only the short permission goes, never its mask.
+                    revoke_tbt_lane_request(&tbt);
+                    self.tbt_lane_id = None;
+                }
+            }
+            if ended {
                 self.request_id = None;
                 self.request_side = 0;
                 self.accepted_id = None;
@@ -507,6 +530,10 @@ impl Kick {
                 {
                     self.request_id = Some(id.clone());
                     self.request_side = side_code(*side);
+                    self.tbt_lane_id = (self.request_side == 4
+                        && hold.is_some_and(|h| h.source == "lane")
+                        && record.and_then(|r| r.tbt_lane_request.as_deref()) == Some(id.as_str()))
+                    .then(|| id.clone());
                     self.request_started = now;
                     self.tap_until = now + 1.6;
                     self.first_sent = None;
@@ -630,6 +657,19 @@ impl Kick {
         }
         let side = if want { direction } else { 0 };
         let now = self.can_at;
+        // Repeated unanswered probes add 400 ms to every lamp. Remember only a
+        // recent failed probe while the verified stock stream and the output
+        // owner stay healthy; mode 0, a late reply or lost continuity needs a
+        // new probe (carrot bf11c1388).
+        if self.kick_mode == 0
+            || !self.enabled()
+            || !self.output_ready
+            || !(0. ..APRK_QUIET).contains(&(now - self.stock_at))
+            || self.ack_at > self.aprk_no_reply_at
+            || !(0. ..APRK_NO_REPLY_CACHE).contains(&(now - self.aprk_no_reply_at))
+        {
+            self.aprk_no_reply_at = 0.;
+        }
         let give_back = |kick: &mut Self, mut out: Vec<Frame>| {
             out.extend(uds(spas::DEFAULT, &kick.aprk_buses));
             kick.aprk = if want { Aprk::Failed } else { Aprk::Idle };
@@ -638,6 +678,14 @@ impl Kick {
         };
         match self.aprk {
             _ if !want => return Ok(give_back(self, out)),
+            Aprk::Idle if self.aprk_no_reply_at > 0. => {
+                // Follow the stock stream without another UDS session; fresh
+                // policy admission and every cancellation guard remain.
+                self.aprk = Aprk::Active;
+                self.aprk_frame = frame;
+                self.aprk_at = now;
+                self.aprk_acked = false;
+            }
             Aprk::Idle => {
                 self.aprk_buses = vec![self.bus.ecan, self.bus.acan];
                 out.extend(uds(spas::EXTENDED, &self.aprk_buses));
@@ -647,6 +695,7 @@ impl Kick {
             }
             Aprk::Ask => {
                 if self.ack_at >= self.aprk_at && self.ack_at > 0. {
+                    self.aprk_no_reply_at = 0.;
                     out.extend(uds(APRK_COM_DISABLE, &self.aprk_buses));
                     self.aprk = Aprk::WaitQuiet;
                     self.aprk_frame = frame;
@@ -663,6 +712,9 @@ impl Kick {
                     self.aprk_frame = frame;
                     self.aprk_at = now;
                     self.aprk_acked = false;
+                    if (0. ..APRK_QUIET).contains(&(now - self.stock_at)) {
+                        self.aprk_no_reply_at = now;
+                    }
                 }
             }
             Aprk::WaitQuiet => {
@@ -739,7 +791,11 @@ impl Kick {
 
     /// Whether the APRK path still has to run (or give the ECU back).
     pub fn aprk_running(&self) -> bool {
-        self.enabled() || self.aprk != Aprk::Idle || self.tail_left > 0
+        // carrot 77dd33357: a switched-off kick still invalidates its probe memory.
+        self.enabled()
+            || self.aprk != Aprk::Idle
+            || self.tail_left > 0
+            || self.aprk_no_reply_at > 0.
     }
 
     /// carrot `isolate`: SPAS frames go out only after modeld acknowledged
@@ -771,9 +827,22 @@ impl Kick {
             return frames;
         }
         if self.owner.held {
-            if (direction != self.journal_direction || now - self.last_journal >= 0.1)
-                && record_ownership(now, &json!({"time": now, "direction": direction})).is_ok()
-            {
+            let renew = direction != self.journal_direction || now - self.last_journal >= 0.1;
+            let mut journal = json!({"time": now, "direction": direction});
+            if renew && direction == 2 {
+                if let Some(id) = self.tbt_lane_permission(now) {
+                    // Never repurpose another indication's mask; our own
+                    // acknowledgement may renew the same request.
+                    if isolation_mask == Some(0)
+                        || (isolation_mask.is_some()
+                            && lane_request(&ownership_journal(), now).as_deref()
+                                == Some(id.as_str()))
+                    {
+                        journal["tbt_lane_request"] = json!(id);
+                    }
+                }
+            }
+            if renew && record_ownership(now, &journal).is_ok() {
                 self.journal_direction = direction;
                 self.last_journal = now;
             }
@@ -785,6 +854,23 @@ impl Kick {
             .into_iter()
             .filter(|f| f.address != 0x165 && f.address != 0x16a)
             .collect()
+    }
+
+    /// carrot bd6e53745: the TBT request id this right lamp may carry as a
+    /// lane-change permission, when every binding still holds.
+    fn tbt_lane_permission(&self, now: f64) -> Option<String> {
+        let id = self.tbt_lane_id.as_ref()?;
+        let record = self.record.as_ref()?;
+        let hold = record.hold.as_ref()?;
+        (self.ready
+            && self.request_id.as_ref() == Some(id)
+            && record.tbt_lane_request.as_ref() == Some(id)
+            && &hold.id == id
+            && hold.source == "lane"
+            && hold.direction == Side::Right
+            && record.ok
+            && fresh(record.stamp, now, 0.2))
+        .then(|| id.clone())
     }
 
     /// carrot `feedback`: acknowledge submitted SPAS frames to the worker.
