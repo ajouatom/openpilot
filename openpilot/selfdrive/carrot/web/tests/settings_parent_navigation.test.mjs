@@ -168,7 +168,8 @@ test("geometry numeric entry and step buttons skip the unsupported gap in both d
 });
 
 test("geometry zero label shows vehicle default without a misleading percent suffix", () => {
-  const context = vm.createContext({ LANG: "ko", getDeclaredSettingOptionLabel: () => null, getSettingDisplayUnit: () => "%" });
+  const context = vm.createContext({ LANG: "ko", getDeclaredSettingOptionLabel: () => null,
+    getSettingUnits: () => ({ format: (value) => `${value}%` }) });
   vm.runInContext(functionSource(settings, "formatSettingDisplayValue"), context);
   const p = { name: "CenterToFrontRatio", zero_label: { ko: "0 · 차량 기본", en: "0 · Vehicle default" } };
   assert.equal(context.formatSettingDisplayValue(p, 0), "0 · 차량 기본");

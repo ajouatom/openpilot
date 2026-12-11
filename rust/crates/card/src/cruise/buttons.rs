@@ -39,7 +39,19 @@ fn name(button: Button) -> &'static str {
         Button::PaddleRight => "paddleRight",
     }
 }
-fn long_speed(speed: Number, button: Button) -> Number {
+/// carrot 80844a266: the stored speed stays km/h; a long press snaps to tens
+/// in the driver's selected unit.
+fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
+    if !is_metric {
+        const MPH: f64 = 1.609344;
+        let selected = (speed.value / MPH * 1e6).round() / 1e6;
+        let tens = if button == Button::AccelCruise {
+            (selected / 10.).floor() + 1.
+        } else {
+            (selected / 10.).ceil() - 1.
+        };
+        return Number::float(tens * 10. * MPH);
+    }
     let remainder = speed.value.rem_euclid(10.);
     speed.with_value(if button == Button::AccelCruise {
         speed.value + 10. - remainder
@@ -60,7 +72,7 @@ impl CruiseCarrot {
             if REMOTE_BUTTONS.contains(&base) {
                 let bt = remote_button(base).ok_or(Error::Numeric)?;
                 if [Button::AccelCruise, Button::DecelCruise].contains(&bt) {
-                    speed = long_speed(speed, bt);
+                    speed = long_speed(speed, bt, self.s.is_metric);
                 }
                 return Ok((speed, bt, true));
             }
@@ -121,7 +133,7 @@ impl CruiseCarrot {
                     && !self.s.long_pressed
                     && [Button::AccelCruise, Button::DecelCruise].contains(&bt)
                 {
-                    speed = long_speed(speed, bt);
+                    speed = long_speed(speed, bt, self.s.is_metric);
                     button = bt;
                 } else if !self.s.long_pressed {
                     if bt == Button::AccelCruise {
@@ -162,7 +174,7 @@ impl CruiseCarrot {
             self.s.long_pressed = true;
             let bt = Button::try_from(self.s.button_prev)?;
             if [Button::AccelCruise, Button::DecelCruise].contains(&bt) {
-                speed = long_speed(speed, bt);
+                speed = long_speed(speed, bt, self.s.is_metric);
                 button = bt;
                 if self.s.button_long_time == 0 {
                     return Err(Error::Numeric);
