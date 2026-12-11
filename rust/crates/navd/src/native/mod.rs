@@ -140,12 +140,17 @@ fn token(
     params: &Params,
     logger: &mut openpilot_logging::producer::Logger,
 ) -> Result<String, Error> {
+    // carrot 0bf62edd4: a pasted key often carries a newline or spaces.
     if let Ok(token) = std::env::var("MAPBOX_TOKEN") {
-        if !token.is_empty() {
-            return Ok(token);
+        if !token.trim().is_empty() {
+            return Ok(token.trim().to_owned());
         }
     }
-    Ok(openpilot_params_typed::get_string(params, "MapboxPublicKey", logger)?.unwrap_or_default())
+    Ok(
+        openpilot_params_typed::get_string(params, "MapboxPublicKey", logger)?
+            .map(|t| t.trim().to_owned())
+            .unwrap_or_default(),
+    )
 }
 
 fn ui_pid(state: &State) -> Result<Option<i32>, Error> {

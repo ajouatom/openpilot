@@ -7,7 +7,10 @@ use crate::{
     tiles::Remote,
     Error,
 };
+use flate2::read::GzDecoder;
 use std::{io::Read, time::Duration};
+
+const MAX_TILE_BYTES: u64 = 1 << 20;
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -39,8 +42,25 @@ pub struct Mapbox {
 
 impl Mapbox {
     pub fn new(token: String) -> Self {
-        Self { token, agent: agent(Duration::from_secs(8)) }
+        Self { token: token.trim().to_owned(), agent: agent(Duration::from_secs(8)) }
     }
+}
+
+/// carrot 0bf62edd4: Mapbox may answer a gzip body; bound the decoded size
+/// too (concatenated members included).
+fn decoded(data: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if !data.starts_with(&[0x1f, 0x8b]) {
+        return Ok(data);
+    }
+    let mut out = Vec::new();
+    GzDecoder::new(data.as_slice())
+        .take(MAX_TILE_BYTES + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| Error::Remote("Mapbox tiles unavailable".into()))?;
+    if out.len() as u64 > MAX_TILE_BYTES {
+        return Err(Error::Remote("response exceeds its limit".into()));
+    }
+    Ok(out)
 }
 
 impl Remote for Mapbox {
@@ -57,7 +77,8 @@ impl Remote for Mapbox {
             .call()
             .map_err(|_| Error::Remote("Mapbox tiles unavailable".into()))?;
         match response.status().as_u16() {
-            200 => Ok(Some(read_body(&mut response, 1 << 20)?)),
+            200 => Ok(Some(decoded(read_body(&mut response, MAX_TILE_BYTES)?)?)),
+            // Streets v8 answers 404 for an empty tile (water, no features).
             404 => Ok(None),
             status => Err(Error::Remote(format!("Mapbox tiles answered {status}"))),
         }
