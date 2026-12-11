@@ -107,6 +107,8 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
             || kick_no_stock);
     if kick_no_lever || kick_no_stock {
         detection.ext_flags |= flags::ext::KICK_NO_LEVER;
+    } else if kick && super::spas::stalk_address(ecan_size) == Some(super::spas::ALT_STALK) {
+        detection.ext_flags |= flags::ext::CANFD_ALT_BLINKER_STALKS;
     }
     if kick_no_stock {
         detection.ext_flags |= flags::ext::KICK_NO_STOCK;

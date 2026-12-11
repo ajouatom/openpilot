@@ -176,15 +176,16 @@ pub fn ownership_journal() -> Value {
     read_json(&Path::new(RUNTIME).join("boundary-indicator.json"))
 }
 
-/// Remove the short TBT lane permission `id` from the ownership journal; the
-/// isolation mask itself stays (carrot bd6e53745). It also expires on its own
+/// Remove the short lane permission `key` (`tbt_lane_request`,
+/// `bluetooth_lane_request`) for `id` from the ownership journal; the isolation
+/// mask itself stays (carrot bd6e53745, 40d6e529a). It also expires on its own
 /// after 200 ms without renewal.
-pub fn revoke_tbt_lane_request(id: &str) {
+pub fn revoke_lane_request(key: &str, id: &str) {
     let path = Path::new(RUNTIME).join("boundary-indicator.json");
     let mut journal = read_json(&path);
-    if journal.get("tbt_lane_request").and_then(Value::as_str) == Some(id) {
+    if journal.get(key).and_then(Value::as_str) == Some(id) {
         if let Some(map) = journal.as_object_mut() {
-            map.remove("tbt_lane_request");
+            map.remove(key);
         }
         let _ = atomic_json(&path, &journal);
     }

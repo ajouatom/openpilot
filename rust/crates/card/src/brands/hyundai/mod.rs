@@ -1,5 +1,6 @@
 pub mod authority;
 pub mod blink_hold;
+pub mod bluetooth_tap;
 pub mod bus;
 pub mod bvm;
 pub mod camera_sync;

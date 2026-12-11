@@ -286,15 +286,55 @@ pub fn compatible(fingerprint: &BTreeMap<u8, BTreeMap<u32, usize>>, bus: u8) -> 
     })
 }
 
+/// carrot 9f212fae5 `stalks.py`: the classic lever and the Carnival one.
+pub const CLASSIC_STALK: u32 = 0x3c1;
+pub const ALT_STALK: u32 = 0x417;
+
+/// carrot `stalk_address`: the independent lever input, bound at fingerprint
+/// time (never switched during an output request).
+pub fn stalk_address(size: impl Fn(u32) -> Option<usize>) -> Option<u32> {
+    [CLASSIC_STALK, ALT_STALK]
+        .into_iter()
+        .find(|&address| size(address) == Some(8))
+}
+
+/// carrot `decode_stalk`: `(direction mask, one-touch mask)`, `None` for an
+/// invalid frame. 0x417 uses the same CRC8 (poly 0x1D) with xor-out 0x30.
+pub fn decode_stalk(address: u32, data: &[u8]) -> Option<(u8, u8)> {
+    if data.len() != 8 {
+        return None;
+    }
+    let xor = match address {
+        CLASSIC_STALK => 0,
+        ALT_STALK => 0x55,
+        _ => return None,
+    };
+    if data[0] != super::spas_signals::lever_crc(&data[1..]) ^ xor {
+        return None;
+    }
+    if address == ALT_STALK {
+        let direction = u8::from(data[5] & 4 != 0) | (u8::from(data[5] & 16 != 0) << 1);
+        let tap = u8::from(data[7] & 1 != 0) | (u8::from(data[7] & 4 != 0) << 1);
+        if tap & !direction != 0 {
+            return None;
+        }
+        Some((direction, tap))
+    } else {
+        let direction = u8::from(data[3] & 0x40 != 0) | (u8::from(data[4] & 1 != 0) << 1);
+        let tap = u8::from(data[4] & 0x10 != 0) | (u8::from(data[4] & 0x40 != 0) << 1);
+        Some((direction, tap))
+    }
+}
+
 /// carrot `kick_compatible`: panda's Kick output uses ECAN0/ACAN1 on the
-/// camera-SCC harness, and the independent classic stalk (0x3C1, DLC 8) is
-/// required for driver priority.
+/// camera-SCC harness, and an independent, recognized lever input (0x3C1 or,
+/// carrot 9f212fae5, 0x417) is required for driver priority.
 pub fn kick_compatible_with(
     size: impl Fn(u32) -> Option<usize>,
     bus: u8,
     camera_scc: bool,
 ) -> bool {
-    camera_scc && bus % 4 == 0 && compatible_with(&size) && size(0x3c1) == Some(8)
+    camera_scc && bus % 4 == 0 && compatible_with(&size) && stalk_address(&size).is_some()
 }
 
 /// No stock SPAS sender at all on ECAN (no APRK: Niro HEV 2nd gen, the
@@ -314,7 +354,12 @@ pub fn kick_no_lever_with(
     bus: u8,
     camera_scc: bool,
 ) -> bool {
-    camera_scc && bus.is_multiple_of(4) && compatible_with(&size) && size(0x3c1).is_none()
+    // A recognized 0x417 lever makes it the verified-lever Kick instead.
+    camera_scc
+        && bus.is_multiple_of(4)
+        && compatible_with(&size)
+        && size(CLASSIC_STALK).is_none()
+        && stalk_address(&size).is_none()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -777,3 +822,52 @@ impl PatchSequence {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stalk_tests {
+    use super::*;
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// carrot 9f212fae5 `test_carnival_stalks.py`: stock Carnival RX bytes.
+    #[test]
+    fn carnival_lever_frames_decode_and_classic_layout_rejects_them() {
+        for (data, expected) in [
+            ("8210000700000000", (0, 0)),
+            ("4f20000700040001", (1, 1)),
+            ("3050000700100004", (2, 2)),
+            ("2300000700100000", (2, 0)),
+            ("8a60000700000000", (0, 0)),
+        ] {
+            assert_eq!(decode_stalk(ALT_STALK, &hex(data)), Some(expected), "{data}");
+            assert_eq!(decode_stalk(CLASSIC_STALK, &hex(data)), None, "{data}");
+        }
+        let neutral = hex("8210000700000000");
+        assert_eq!(decode_stalk(ALT_STALK, &neutral[..7]), None);
+        assert_eq!(decode_stalk(0x413, &neutral), None);
+        let mut detent = neutral.clone();
+        detent[7] = 1;
+        detent[0] = super::super::spas_signals::lever_crc(&detent[1..]) ^ 0x55;
+        assert_eq!(decode_stalk(ALT_STALK, &detent), None, "a tap needs its direction");
+    }
+
+    #[test]
+    fn classic_lever_has_priority() {
+        let both = |a| match a {
+            CLASSIC_STALK | ALT_STALK => Some(8),
+            _ => None,
+        };
+        assert_eq!(stalk_address(both), Some(CLASSIC_STALK));
+        let wrong = |a| match a {
+            CLASSIC_STALK => Some(24),
+            ALT_STALK => Some(32),
+            _ => None,
+        };
+        assert_eq!(stalk_address(wrong), None);
+    }
+}

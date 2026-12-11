@@ -54,6 +54,9 @@ pub mod ext {
     /// `CanfdBlinkerKickNoStock`: the Kick runs on a car with no stock SPAS
     /// sender (no APRK); always together with `KICK_NO_LEVER`.
     pub const KICK_NO_STOCK: u32 = 1 << 21;
+    /// carrot 9f212fae5 `CANFD_ALT_BLINKER_STALKS` (2**20 there, taken here by
+    /// `KICK_NO_LEVER`): the ECAN 0x417/DLC8 lever is used instead of 0x3C1.
+    pub const CANFD_ALT_BLINKER_STALKS: u32 = 1 << 22;
 }
 
 pub mod safety {

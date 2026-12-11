@@ -345,6 +345,7 @@ mod tests {
             },
             kick: false,
             kick_no_lever: false,
+            kick_alt_stalk: false,
             kick_no_stock: false,
             classic_cgw: false,
         }

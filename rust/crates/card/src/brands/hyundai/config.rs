@@ -18,6 +18,8 @@ pub struct CarConfig {
     pub kick: bool,
     /// The Kick runs without a lever message (`ext::KICK_NO_LEVER`).
     pub kick_no_lever: bool,
+    /// carrot 9f212fae5: the Kick's lever is 0x417 (Carnival), not 0x3C1.
+    pub kick_alt_stalk: bool,
     /// The Kick runs on a car with no stock SPAS sender (`ext::KICK_NO_STOCK`).
     pub kick_no_stock: bool,
     /// `HyundaiSafetyFlags.CLASSIC_CGW_BLINKER` on a non-passive classic-CAN car.
@@ -51,6 +53,7 @@ impl CarConfig {
                     .iter()
                     .any(|config| config.get_safety_param() & f::safety::CANFD_BLINKER_KICK != 0),
             kick_no_lever: cp.get_ext_flags() & f::ext::KICK_NO_LEVER != 0,
+            kick_alt_stalk: cp.get_ext_flags() & f::ext::CANFD_ALT_BLINKER_STALKS != 0,
             kick_no_stock: cp.get_ext_flags() & f::ext::KICK_NO_STOCK != 0,
             classic_cgw: !cp.get_passive()
                 && flags & f::CANFD == 0

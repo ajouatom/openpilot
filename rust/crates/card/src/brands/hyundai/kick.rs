@@ -12,18 +12,18 @@
 //!
 //! It complements the SPAS solo/lease path (`spas_signals`), which owns cars
 //! without a stock SPAS sender; the two flags are exclusive at fingerprint.
+use super::bluetooth_tap::{BluetoothTap, LaneState};
 use super::{
     bus::CanBus,
     canfd_maintenance,
     spas::{self, Session, SPAS},
-    spas_signals::lever_crc,
     wire::CanWriter,
     Error,
 };
 use crate::blink::{
     owner::Owner,
     source::{
-        lane_request, ownership_journal, record_ownership, revoke_tbt_lane_request, Feedback, Mode,
+        lane_request, ownership_journal, record_ownership, revoke_lane_request, Feedback, Mode,
         Record, Worker,
     },
     Side,
@@ -35,7 +35,6 @@ use openpilot_params::Params;
 use serde_json::json;
 use std::collections::VecDeque;
 
-const LEVER: u32 = 0x3c1;
 /// Parked Kick test (1 left, 2 right): the same output path as a driving
 /// request, 3 s in P with the car standing and not engaged.
 pub const TEST_KEY: &str = "CanfdBlinkerKickTest";
@@ -101,6 +100,10 @@ pub struct Kick {
     /// carrot bd6e53745: the current request when it is an admitted
     /// high-speed TBT right lane request.
     tbt_lane_id: Option<String>,
+    /// carrot 40d6e529a/5ab1b474d: an explicit Bluetooth tap's request, the
+    /// device that sent it and its bounded flash/lane observer.
+    bluetooth_lane: Option<(String, String)>,
+    pub bluetooth_tap: Option<BluetoothTap>,
     accepted_id: Option<String>,
     last_sent: f64,
     first_sent: Option<f64>,
@@ -147,6 +150,10 @@ pub struct Kick {
     /// back as the driver by the ownership journal + isolation mask (`isolate`,
     /// unchanged), and drivingd treats the car as an external-output car.
     pub no_lever: bool,
+    /// carrot 9f212fae5: the selected independent lever message.
+    pub stalk_address: u32,
+    /// Its latest one-touch mask.
+    driver_tap: u8,
     /// `CanfdBlinkerKickNoStock` on a car with no stock SPAS sender at all
     /// (Niro HEV 2nd gen, 12-01): no APRK handshake, SPAS sent directly at
     /// the stock 50 Hz while no stock frame is seen, and every session ends
@@ -182,6 +189,8 @@ impl Kick {
             request_id: None,
             request_side: 0,
             tbt_lane_id: None,
+            bluetooth_lane: None,
+            bluetooth_tap: None,
             accepted_id: None,
             last_sent: -1.,
             first_sent: None,
@@ -214,6 +223,8 @@ impl Kick {
             direction: 0,
             output_ready: false,
             no_lever: false,
+            stalk_address: super::spas::CLASSIC_STALK,
+            driver_tap: 0,
             no_stock: false,
             tail_left: 0,
             burst_start: 0,
@@ -336,20 +347,16 @@ impl Kick {
                             self.contract_admitted = false;
                         }
                     }
-                    if frame.address != LEVER {
+                    if frame.address != self.stalk_address {
                         continue;
                     }
-                    let data = &frame.data;
-                    if data.len() != 8
-                        || data[0] != lever_crc(&data[1..])
-                        || !fresh(stamp, now, 0.35)
-                    {
+                    let lever = super::spas::decode_stalk(frame.address, &frame.data);
+                    let Some((direction, tap)) = lever.filter(|_| fresh(stamp, now, 0.35)) else {
                         self.driver_direction = None;
                         self.driver_stamp = -1.;
                         continue;
-                    }
-                    let direction =
-                        u8::from(data[3] & 0x40 != 0) | (u8::from(data[4] & 1 != 0) << 1);
+                    };
+                    self.driver_tap = tap;
                     // Establish neutral after startup, loss or an invalid
                     // frame before accepting a press; count a press and
                     // release that land in one batch.
@@ -381,6 +388,16 @@ impl Kick {
         } else {
             0
         });
+        if self.stalk_address == super::spas::ALT_STALK && valid {
+            // carrot 9f212fae5: the Carnival lever is the only lever source.
+            cs.set_blinker_lever(if self.driver_tap != 0 {
+                1
+            } else if self.driver_direction.is_some_and(|d| d != 0) {
+                2
+            } else {
+                0
+            });
+        }
         cs.set_left_blinker_stalk_count(self.driver_counts[0]);
         cs.set_right_blinker_stalk_count(self.driver_counts[1]);
     }
@@ -430,6 +447,8 @@ impl Kick {
         initialized: bool,
         subs: &Subscribers,
         settings: &Params,
+        lane: LaneState,
+        lateral_active: bool,
     ) -> Result<u8, Error> {
         let enabled = self.enabled();
         if !enabled {
@@ -475,6 +494,18 @@ impl Kick {
         let healthy = self.ready && record.is_some_and(|r| fresh(r.stamp, now, 0.2) && r.ok);
         let hold = record.and_then(|r| r.hold.as_ref());
         // (id, side, time) of the hold, else of a recent tap.
+        // Only validated explicit Bluetooth taps carry a device.
+        let tap_device = hold.is_none().then(|| {
+            record.and_then(|r| {
+                let start = r.events.len().saturating_sub(4);
+                r.events[start..]
+                    .iter()
+                    .rev()
+                    .find(|e| fresh(e.time, now, 0.4))
+                    .and_then(|e| e.device.clone())
+            })
+        });
+        let devices: &[String] = record.map_or(&[], |r| r.devices.as_slice());
         let candidate = hold
             .map(|h| (h.id.clone(), h.direction, h.time))
             .or_else(|| {
@@ -498,18 +529,37 @@ impl Kick {
                     *id == current && side_code(*side) == self.request_side
                 })
             };
+            let continuing = match &mut self.bluetooth_tap {
+                // carrot 5ab1b474d: an explicit remote tap keeps its lamp through
+                // three flashes or the lane change it admitted.
+                Some(tap) => {
+                    healthy
+                        && hold.is_none()
+                        && devices.contains(&tap.device)
+                        && tap.update(now, cs, lane, lateral_active)
+                }
+                None => continuing,
+            };
             let opposite = if self.request_side == 3 { right } else { left };
             let ended = !healthy || !continuing || opposite || now - self.request_started >= 300.;
+            if let Some((id, _)) = self.bluetooth_lane.clone() {
+                if ended || !self.bluetooth_lane_live(now) {
+                    // Fails closed within 200 ms without renewal; the mask stays.
+                    revoke_lane_request("bluetooth_lane_request", &id);
+                    self.bluetooth_lane = None;
+                }
+            }
             if let Some(tbt) = self.tbt_lane_id.clone() {
                 if ended || record.and_then(|r| r.tbt_lane_request.as_deref()) != Some(tbt.as_str())
                 {
                     // Keep remaining flashes isolated after cancellation or
                     // handover: only the short permission goes, never its mask.
-                    revoke_tbt_lane_request(&tbt);
+                    revoke_lane_request("tbt_lane_request", &tbt);
                     self.tbt_lane_id = None;
                 }
             }
             if ended {
+                self.bluetooth_tap = None;
                 self.request_id = None;
                 self.request_side = 0;
                 self.accepted_id = None;
@@ -538,6 +588,16 @@ impl Kick {
                     self.tap_until = now + 1.6;
                     self.first_sent = None;
                     self.tapping = hold.is_none();
+                    // Autonomous observations and low-speed held turns stay
+                    // lamp-only (carrot 40d6e529a).
+                    if let Some(device) = tap_device.clone().flatten() {
+                        if self.tapping && devices.contains(&device) {
+                            self.bluetooth_lane = Some((id.clone(), device.clone()));
+                            let direction = self.request_side - 2;
+                            self.bluetooth_tap =
+                                Some(BluetoothTap::new(now, direction, device, lane));
+                        }
+                    }
                 }
             }
         }
@@ -842,6 +902,11 @@ impl Kick {
                     }
                 }
             }
+            if renew && self.bluetooth_lane_live(now) && direction + 2 == self.request_side {
+                if let Some((id, _)) = &self.bluetooth_lane {
+                    journal["bluetooth_lane_request"] = json!(id);
+                }
+            }
             if renew && record_ownership(now, &journal).is_ok() {
                 self.journal_direction = direction;
                 self.last_journal = now;
@@ -854,6 +919,24 @@ impl Kick {
             .into_iter()
             .filter(|f| f.address != 0x165 && f.address != 0x16a)
             .collect()
+    }
+
+    /// carrot 40d6e529a `bluetooth_lane_live`: the remote tap's short lane
+    /// permission still holds.
+    fn bluetooth_lane_live(&self, now: f64) -> bool {
+        let (Some((id, device)), Some(tap), Some(record)) =
+            (&self.bluetooth_lane, &self.bluetooth_tap, &self.record)
+        else {
+            return false;
+        };
+        self.ready
+            && self.tapping
+            && tap.permission(now)
+            && self.request_id.as_ref() == Some(id)
+            && record.devices.contains(device)
+            && record.hold.is_none()
+            && record.ok
+            && fresh(record.stamp, now, 0.2)
     }
 
     /// carrot bd6e53745: the TBT request id this right lamp may carry as a
@@ -882,11 +965,16 @@ impl Kick {
                     && (f.data[16] >> 5) & 7 == self.request_side
             });
         if sent {
+            // carrot 5ab1b474d: only the first frame starts the tap window; a
+            // recovered acknowledgement must not extend it.
             if self.first_sent.is_none() {
                 self.first_sent = Some(now);
+                if self.tapping {
+                    self.tap_until = now + 1.;
+                }
             }
-            if self.tapping && self.accepted_id != self.request_id {
-                self.tap_until = now + 1.;
+            if let Some(tap) = &mut self.bluetooth_tap {
+                tap.sent(now);
             }
             self.accepted_id.clone_from(&self.request_id);
             self.last_sent = now;
