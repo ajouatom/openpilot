@@ -172,6 +172,7 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverPreview(compact=True)
     self._confidence_ball = ConfidenceBall()
+    self._side_shown = False  # last frame was settled on this screen while onroad (side column label trigger)
     self._traffic_light = TrafficLight()
     self._offroad_label = UnifiedLabel("start the car to\nuse openpilot", 54, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
@@ -216,8 +217,12 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
-    if not self._bookmark_icon.interacting():
-      super()._handle_mouse_release(mouse_pos)
+    if self._bookmark_icon.interacting():
+      return
+    if ui_state.started and ui_state.obd_ble_dongle and mouse_pos.x >= self.rect.x + self.rect.width - SIDE_PANEL_WIDTH:
+      self._hud_renderer.show_side_labels()  # OBD side column tap: name its numbers for 5 s, stay on the driving screen
+      return
+    super()._handle_mouse_release(mouse_pos)
 
   def _render(self, _):
     # plotMode 갱신(가끔 파일 읽기)은 drawTime 창 밖에서 — total을 오염시키지 않는다
@@ -304,6 +309,12 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
     ds_ms = (time.monotonic() - _t) * 1000.0
     _t = time.monotonic()
+    # Settled on the driving screen (hand-over after boot, or back from home after a tap): name the side numbers once.
+    shown = ui_state.started and abs(self.rect.x) < 1
+    if shown and not self._side_shown:
+      self._hud_renderer.show_side_labels()
+    self._side_shown = shown
+    self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball
     self._traffic_light.render(self.rect)
     if not self._traffic_light.is_visible():
       self._confidence_ball.render(self.rect)

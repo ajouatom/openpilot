@@ -1,4 +1,4 @@
-# mici "(true speed · diff %)" under the current speed (GpsSpeedCalib -> GpsSpeedRatio): wiring + text format.
+# mici true speed ("95") under the current speed (GpsSpeedCalib -> GpsSpeedRatio): wiring + text format.
 # hud_renderer needs pyray/msgq, so the helper is compiled out of its AST (same trick as test_obd_tire_panel).
 import ast
 from pathlib import Path
@@ -30,10 +30,10 @@ def test_text_format():
   f = _helper()
   assert f(25.0, 0.0, True, 94.0) == ""  # off or not learned
   # owner's car: cluster 94.0 km/h for vEgo 25 m/s (90 km/h), true 88.0 -> 88/94 - 1 = -6.4 %
-  assert f(25.0, 0.978, True, 94.0) == "(88)"  # owner 12-09: just the true speed under the big number
-  assert f(25.0, 0.978, False, 94.0 * CV.KPH_TO_MPH) == "(55)"  # mph
-  assert f(25.0, 1.02, True, 90.0) == "(92)"
-  assert f(-1.0, 0.978, True, 0.0) == "(0)"  # standstill: no percent (divide by ~0)
+  assert f(25.0, 0.978, True, 94.0) == "88"  # owner 12-09: just the true speed under the big number; 12-11: no parentheses
+  assert f(25.0, 0.978, False, 94.0 * CV.KPH_TO_MPH) == "55"  # mph
+  assert f(25.0, 1.02, True, 90.0) == "92"
+  assert f(-1.0, 0.978, True, 0.0) == "0"  # standstill
 
 
 def test_big_number_is_the_cluster_speed():
@@ -47,7 +47,7 @@ def test_hud_draws_it_in_the_speed_panel_from_ui_state():
   tree = _tree(HUD)
   draw = ast.unparse(_method(tree, "HudRenderer", "_draw_set_speed"))
   assert "true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)" in draw
-  assert draw.index("draw_text_ui_style(cur_text") < draw.index("draw_text_ui_style(true_text")  # "(95)" under the number
+  assert draw.index("draw_text_ui_style(cur_text") < draw.index("draw_text_ui_style(true_text")  # "95" under the number
   assert "self.v_ego = car_state.vEgo" in ast.unparse(_method(tree, "HudRenderer", "_update_state"))
 
 
@@ -64,12 +64,16 @@ def test_calibrating_text_until_learned():
   exec(compile(ast.Module(body=[fn], type_ignores=[]), "hud", "exec"), ns)
   f = ns["calibrating_text"]
   assert f(False, 0.0, 120.0) == ""  # toggle off
-  assert f(True, 0.978, 500.0) == ""  # learned: "(95)" under the speed instead
+  assert f(True, 0.978, 500.0) == ""  # learned: "95" under the speed instead
   assert f(True, 0.0, 120.0) == "속도 보정 중 40%"  # badge like "Jetson 사용 중"
   assert f(True, 0.0, 0.0) == "속도 보정 중 0%"
   assert f(True, 0.0, 400.0) == "속도 보정 중 99%"  # never 100 % before the ratio is published
 
 
-def test_calibrating_badge_is_drawn_before_the_tire_panel():
+def test_calibrating_badge_is_drawn_after_the_egpu_badge():
   src = ast.unparse(_method(_tree(HUD), "HudRenderer", "_paint"))
-  assert src.index("self._draw_egpu_badge(rect)") < src.index("self._draw_speed_calib_badge(rect)") < src.index("self._draw_obd_tires(rect)")
+  assert src.index("self._draw_egpu_badge(rect)") < src.index("self._draw_speed_calib_badge(rect)")
+
+
+def test_true_speed_font():
+  assert "true_font = 30" in ast.unparse(_method(_tree(HUD), "HudRenderer", "_draw_set_speed"))  # owner 12-11: bigger than 18
