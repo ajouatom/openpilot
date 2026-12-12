@@ -69,6 +69,14 @@ test("small screens scale the whole HUD instead of hiding zones; no clock", asyn
   assert.doesNotMatch(read("../src/features/drive/contents/vision/hud/layout.js"), /applyHudDegradation|apply\("p\d"\)/);
 });
 
+test("no fuel gauge; tires and accel/steer share the bottom-right zone in one row", () => {
+  const index = read("../src/features/drive/contents/vision/hud/index.js");
+  assert.match(index, /const zoneTR = el\(doc, "div", \{ class: "chud-zone chud-zone--tr" \}, \[\]\);/);
+  assert.match(index, /const zoneBR = el\(doc, "div", \{ class: "chud-zone chud-zone--br" \}, \[\n\s+tpms\.el,\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[accel\.el\]\),\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[steer\.el, def\.el\]\),/);
+  assert.doesNotMatch(index, /label: "fuel"/);
+  assert.match(read("../src/features/drive/contents/vision/hud/style.js"), /\.chud-zone--br\{right:0;bottom:0;/);
+});
+
 test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
   const compact = read("../js/realtime/vision_compact.js");
   assert.match(compact, /"longitudinalPlan", "obdData",\n {2}\];/);
