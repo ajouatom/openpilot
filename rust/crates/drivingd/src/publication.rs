@@ -91,11 +91,14 @@ impl Publication {
                 v_ego_stopping: state.settings.v_ego_stopping,
             },
         );
-        state.complete_action(action, sources.live_lateral_delay);
+        let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {
                 prediction: output.prediction,
-                timing: output.timing,
+                timing: ModelTiming {
+                    valid: output.timing.valid && action_valid,
+                    ..output.timing
+                },
                 action,
                 raw_predictions: output.raw_predictions,
             },

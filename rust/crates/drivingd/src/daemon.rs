@@ -1,5 +1,5 @@
 use crate::{process, Options};
-use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man};
+use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
@@ -472,6 +472,7 @@ pub fn run(
         let inference_finished = process::monotonic();
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
         let published = prediction.is_some();
+        let mut model_valid = false;
         if let Some(prediction) = prediction {
             // Use the current lines for desire, but commit the filter only once
             // this frame has passed the same publication deadline as modelV2.
@@ -495,6 +496,7 @@ pub fn run(
             } else {
                 idle_navigation
             };
+            let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
                 Output {
@@ -542,10 +544,14 @@ pub fn run(
                 || config.clone().unwrap_or_default(),
                 |allowed| commands.read(allowed, process::monotonic()),
             )?;
+            model_valid = messages
+                .model
+                .get_root_as_reader::<event::Reader>()?
+                .get_valid();
             let mut fresh = true;
             if let Some((aux, next, mut out, mono_ns, boot_ns)) = pending_aux {
                 fresh = external.valid_at_publish();
-                out.valid &= calibration.seen() && fresh;
+                out.valid &= model_valid && fresh;
                 if out.valid {
                     noo_aux_filter = next;
                 }
@@ -555,7 +561,9 @@ pub fn run(
                 )?;
             }
             fresh = fresh && external.valid_at_publish();
-            if fresh && calibration.seen() {
+            // A Jetlink frame may expire while publication is built.
+            model_valid &= fresh;
+            if model_valid {
                 noo_aux_filter.lane_change(
                     match publication.desire.lane_change_state {
                         openpilot_desire::types::State::Off => 0,
@@ -565,6 +573,9 @@ pub fn run(
                     },
                     publication.desire.lane_change_direction,
                 );
+            } else {
+                // Never smooth the next action against a rejected model frame.
+                state.previous_action = previous_action;
             }
             jetlink::persist(&params, &mut external_stored, &external.status)?;
             jetlink::publication(&mut messages, &external.status, fresh)?;
@@ -589,10 +600,7 @@ pub fn run(
             if let Some(active_recovery) = &mut recovery {
                 let now = process::monotonic();
                 let camera_age = now - frame.metadata.timestamp_eof as f64 * 1e-9;
-                let healthy = published
-                    && !external_frame
-                    && calibration.seen()
-                    && (0. ..0.15).contains(&camera_age);
+                let healthy = model_valid && !external_frame && (0. ..0.15).contains(&camera_age);
                 let join_topics = ["carState", "selfdriveState", "carControl"];
                 let mut valid = [false; 3];
                 let mut received = [0.; 3];

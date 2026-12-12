@@ -70,7 +70,12 @@ impl Planner {
                 warning,
                 clock.message_time()?,
                 available
-                    && state.all_checks(&["carState", "carControl", "modelV2", "liveParameters"])?,
+                    && state.all_checks(&[
+                        "carState",
+                        "carControl",
+                        "modelV2",
+                        "liveParameters",
+                    ])?,
             ),
         )?;
         Ok([model_age, (clock.monotonic() - started) * 1000.])
