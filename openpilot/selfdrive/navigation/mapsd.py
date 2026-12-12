@@ -191,7 +191,9 @@ def main():
             else:
               result = None
             valid = result is not None and result.valid
-            reason = ('ready' if valid else 'route_match' if (tracker is None and pose is None)
+            reason = ('ready' if valid
+                      else 'tiles' if (tracker is None and pose is None and synthesizer.last_failure == 'tiles')
+                      else 'route_match' if (tracker is None and pose is None)
                       else 'route_position' if pose is None else 'tiles')
             if valid:
               image = result.image
@@ -222,7 +224,8 @@ def main():
           next_preview = finished + .5
         diagnostics.record(render_ms=(finished - started) * 1000, cpu_ms=cpu * 1000,
                            context={'map_valid': valid, 'route_points': rendered_route_points, 'interval': render_interval(cpu),
-                                    'parked_position_hold': position.held, 'stock_navi_route': stock_navi_mode})
+                                    'parked_position_hold': position.held, 'stock_navi_route': stock_navi_mode,
+                                    'synth_failure': synthesizer.last_failure if stock_navi_mode else None})
       turn_status = synthesizer.turn_status if stock_navi_mode else None
       if turn_status != last_turn_status:
         write_turn_status(turn_status)
