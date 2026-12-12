@@ -3,6 +3,7 @@ from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from opendbc.can import CANParser
@@ -1411,6 +1412,21 @@ TRUE_OVER_VEGO = 1.0074  # GPS / vEgo, largest drive median (2026-09-30)
 def _section_ret(v_ego=16.0, speed=80.0, speed_limit=80.0, dist=1.0, clu_ratio=CLU_RATIO):
   return SimpleNamespace(vEgo=v_ego, vehicleNaviSectionActive=True, vehicleNaviSpeed=speed,
                          speedLimit=speed_limit, speedLimitDistance=dist, vCluRatio=clu_ratio)
+
+
+@pytest.mark.parametrize(("cruise_kph", "expected"), [(94, 90), (94.5, 90), (95, 95 / 1.05), (96, 96 / 1.05)])
+def test_section_numpy_cruise_writes_car_state(cruise_kph, expected):
+  state = _section_state()
+  state.speedcamSafetyFactor = 1.05
+  state.speedcam_v_cruise = np.float64(cruise_kph)
+  ret = structs.CarState(vEgo=24.0, vCluRatio=CLU_RATIO, vehicleNaviSectionActive=True, vehicleNaviSpeed=90.0)
+  state._apply_section_average(ret, False, False, False)
+
+  # Bank time so the cruise cap binds. A namespace would miss Cap'n Proto type errors.
+  state.speedcam_time += 60.0
+  state.totalDistance += 500.0
+  state._apply_section_average(ret, False, False, False)
+  assert ret.vehicleNaviSpeed == pytest.approx(expected)
 
 
 def test_section_always_auto_unlocks_and_spends_banked_time_up_to_cruise():
