@@ -1137,11 +1137,20 @@ impl DesireHelper {
             self.auto_lane_change_enable = false;
             self.next_lane_change = false;
         }
-        if !input.lateral_active
+        let blocked = !input.lateral_active
             || self.lane_change_timer > 10.0
             || trailer
-            || self.desire_disable_count > 0
-        {
+            || self.desire_disable_count > 0;
+        // Input::validate guarantees at least 16 samples. A missing yaw
+        // measurement must not poison the integrated angle across frames.
+        let turn_allowed = !blocked
+            && vehicle_ready
+            && self.enable_turn_desires
+            && self.turn_disable_count == 0
+            && [0_usize, 5, 10, 15]
+                .into_iter()
+                .all(|i| input.model.orientation_rate_z[i].is_finite());
+        if blocked {
             self.lane_change_state = State::Off;
             self.lane_change_direction = 0;
             self.turn_direction = 0;
@@ -1204,7 +1213,9 @@ impl DesireHelper {
                     && !driver_enabled
                     && self.tesla.app_direction == 0
                     && matches!(self.atc_type.as_str(), "turn left" | "turn right");
-                if !atc_turn {
+                if !turn_allowed {
+                    self.turn_near_open = false;
+                } else if !atc_turn {
                     self.turn_near_open = true;
                 } else if !self.turn_near_open {
                     // md: the recognizer's stop line decides when it is seen;
@@ -1231,7 +1242,7 @@ impl DesireHelper {
                         && !turn_line_hold_passed(&input.navigation, side);
                     self.turn_near_open = open && !self.noo_turn_held;
                 }
-                if self.turn_disable_count > 0 {
+                if !turn_allowed {
                     self.turn_direction = 0;
                     self.lane_change_direction = 0;
                 } else if !self.turn_near_open {
@@ -1272,6 +1283,7 @@ impl DesireHelper {
                                 && (!below_speed || pocket || pocket_request)
                         }) {
                             self.lane_change_state = State::PreLaneChange;
+                            self.lane_change_direction = blinker;
                             self.lane_change_ll_prob = 1.0;
                             self.lane_change_delay = self.config.delay_tenths * 0.1;
                             self.auto_lane_change_enable = last_lane(side);
@@ -1280,7 +1292,7 @@ impl DesireHelper {
                     }
                     State::PreLaneChange => {
                         if let Some(side) = side {
-                            self.lane_change_direction = if blinker == 1 { 1 } else { 2 };
+                            self.lane_change_direction = blinker;
                             if self.next_lane_change && driver_enabled && stalk_press == blinker {
                                 self.next_lane_change = false;
                             }
@@ -1457,6 +1469,7 @@ impl DesireHelper {
                             self.lane_change_direction = 0;
                             if enabled {
                                 self.lane_change_state = State::PreLaneChange;
+                                self.lane_change_direction = blinker;
                                 self.next_lane_change =
                                     !(driver_enabled && self.queued_lane_change == blinker);
                                 self.queued_wait = 0.0;
@@ -1523,7 +1536,16 @@ impl DesireHelper {
         } else {
             hold
         };
-        self.hold_turn(input, driver);
+        // A navigation dropout may keep a turn, but a cancellation or a
+        // new lane change must never revive the previous turn direction.
+        if turn_allowed && self.lane_change_state == State::Off {
+            self.hold_turn(input, driver);
+        } else {
+            self.clear_turn_hold();
+        }
+        if self.lane_change_state == State::Off && self.turn_direction == 0 {
+            self.lane_change_direction = 0;
+        }
         self.lever_turn = lever_decided_turn && self.turn_direction != 0;
         self.desire = if self.turn_direction != 0 {
             self.lane_change_direction = self.turn_direction;
@@ -1674,10 +1696,14 @@ impl DesireHelper {
             self.turn_hold_heading += rate * DT;
             self.turn_hold_time += DT;
         } else {
-            self.turn_hold_side = 0;
-            self.turn_hold_heading = 0.0;
-            self.turn_hold_time = 0.0;
+            self.clear_turn_hold();
         }
+    }
+
+    fn clear_turn_hold(&mut self) {
+        self.turn_hold_side = 0;
+        self.turn_hold_heading = 0.0;
+        self.turn_hold_time = 0.0;
     }
 }
 
@@ -2740,6 +2766,53 @@ mod pocket_tests {
         against.car.steering_torque = 1.;
         step(&mut helper, &against);
         assert_eq!(helper.desire, 0, "released by the driver");
+    }
+
+    #[test]
+    fn a_held_turn_cannot_reappear_after_cancellation_or_bad_input() {
+        for reason in ["trailer", "off", "can", "sensors", "gear", "yaw", "lat"] {
+            let mut helper = DesireHelper::new(false, None);
+            run(&mut helper, &turning(20., "turn right", -0.3, -60.), 30);
+            assert_eq!(helper.desire, 2);
+            let mut frame = turning(20., "turn right", -0.3, -60.);
+            match reason {
+                "trailer" => frame.car.trailer_connected = true,
+                "off" => helper.desire_disable_count = 1,
+                "can" => frame.car.can_valid = false,
+                "sensors" => frame.car.vehicle_sensors_invalid = true,
+                "gear" => frame.car.drive = false,
+                "yaw" => frame.model.orientation_rate_z[0] = f64::NAN,
+                _ => frame.lateral_active = false,
+            }
+            step(&mut helper, &frame);
+            assert_eq!(helper.desire, 0, "{reason}");
+            assert_eq!(helper.auto_turn_signal, 0, "{reason}");
+            assert_eq!(helper.lane_change_direction, 0, "{reason}");
+            assert_eq!(helper.turn_hold_heading, 0., "{reason}");
+            helper.desire_disable_count = 0;
+            step(&mut helper, &turning(20., "none", -0.3, -60.));
+            assert_eq!(helper.desire, 0, "{reason}");
+        }
+    }
+
+    #[test]
+    fn pre_lane_change_has_a_direction_on_the_first_frame() {
+        for (kind, direction) in [("atc left", 1), ("atc right", 2)] {
+            let mut helper = atc_ready();
+            helper.turn_hold_side = 3 - direction;
+            helper.turn_hold_heading = 25.;
+            let frame = middle_lane(60., kind);
+            for _ in 0..20 {
+                step(&mut helper, &frame);
+                if helper.lane_change_state == State::PreLaneChange {
+                    break;
+                }
+            }
+            assert_eq!(helper.lane_change_state, State::PreLaneChange, "{kind}");
+            assert_eq!(helper.lane_change_direction, direction, "{kind}");
+            assert_eq!(helper.turn_hold_side, 0, "{kind}");
+            assert_eq!(helper.desire, 0, "{kind}");
+        }
     }
 
     #[test]

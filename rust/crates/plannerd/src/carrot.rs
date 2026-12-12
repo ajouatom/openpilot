@@ -513,6 +513,51 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn gap_relief_needs_matching_model_and_lamp_directions() -> Result<(), Error> {
+        use crate::lane_change_gap::Reason;
+        use openpilot_cereal::log_capnp::{LaneChangeDirection as D, LaneChangeState};
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        let mut model = Model::default();
+        model.meta.lane_change_state = LaneChangeState::LaneChangeStarting;
+        model.meta.desire_state = vec![0., 0., 0., 0.7, 0.3];
+        let radar = Radar::default();
+        let mut stamp = 0;
+        for (direction, left, right, expected) in [
+            (D::Left, true, false, 0.7),
+            (D::Left, false, true, 0.),
+            (D::Right, true, true, 0.),
+            (D::Right, false, false, 0.),
+            (D::None, false, true, 0.),
+            (D::Right, false, true, 0.3),
+            (D::Left, true, false, 0.7),
+        ] {
+            let car = CarState {
+                left_blinker: left,
+                right_blinker: right,
+                v_ego: 11.,
+                ..CarState::default()
+            };
+            model.meta.lane_change_direction = direction;
+            stamp += 50_000_000;
+            let mut input = observation(&car, &model, &radar);
+            input.model_ns = stamp;
+            input.radar_ns = stamp;
+            input.lane_valid = true;
+            planner.observe_model(stamp);
+            planner.update_desire(&input)?;
+            assert!(planner.lane_change_active);
+            assert_eq!(planner.desire_state, expected);
+            assert_eq!(planner.desire_state_count, u64::from(expected > 0.));
+            if expected == 0. {
+                assert_eq!(planner.lane_change_tracker.direction(), 0);
+                assert_eq!(planner.lane_change_gap.reason, Reason::InvalidInput);
+                assert_eq!(planner.lane_change_gap.confidence, 0.);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn invalid_change_desire_drops_gap_credit_and_restarts_counting() -> Result<(), Error> {
         use crate::lane_change_gap::Reason;
         use openpilot_cereal::log_capnp::LaneChangeState;
@@ -525,6 +570,7 @@ mod stop_release_tests {
         let radar = Radar::default();
         let mut model = Model::default();
         model.meta.lane_change_state = LaneChangeState::LaneChangeStarting;
+        model.meta.lane_change_direction = openpilot_cereal::log_capnp::LaneChangeDirection::Left;
         let desires = [Some(0.7), None, Some(f64::NAN), Some(1.1), Some(0.6)];
         for (index, value) in desires.into_iter().enumerate() {
             model.meta.desire_state = vec![0.; 3];
