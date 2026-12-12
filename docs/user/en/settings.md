@@ -247,6 +247,8 @@ Stock and external navigation cameras and bumps use the configured deceleration 
 
 Navigation route turns adjust braking allowance to remaining distance and the current-to-target speed difference. `MapTurnSpeedFactor` scales the curve target; that factor and the minimum speed are applied before approach braking is calculated. Camera and bump calculations remain separate.
 
+Compact sharp turns also use a shorter geometry window to avoid flattening them into broad curves. For route turns, holding the accelerator overrides the limit; releasing it resumes the current route ceiling. Road-limit, camera and bump pedal-override policies remain unchanged.
+
 Route geometry checks small isolated kinks against a wider section and plans braking from the remaining distance. Once a curve is behind the vehicle, its old limit is released so the existing controller can accelerate on the straight if no other constraint applies.
 
 `TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal.

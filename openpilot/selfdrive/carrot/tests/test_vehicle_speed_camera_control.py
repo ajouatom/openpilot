@@ -48,6 +48,22 @@ def _car_state(*, gas=False, brake=False, speed_limit=50, distance=300, v_ego=20
   )
 
 
+def test_route_gas_override_releases_before_next_turn_target():
+  serv = _serv(2)
+  serv.source_last = "route"
+  assert serv._apply_speed_source_gas_floor(_car_state(gas=True), 80, "route", 65, False) == (80, "route")
+  assert serv._apply_speed_source_gas_floor(_car_state(gas=True), 50, "route", 65, False) == (65, "gas")
+  assert serv._apply_speed_source_gas_floor(_car_state(), 45, "route", 62, False) == (45, "route")
+  assert serv.gas_override_speed == 0
+
+
+def test_route_does_not_inherit_latched_road_override():
+  serv = _serv(2)
+  serv.source_last = "road"
+  serv.gas_override_speed = 80
+  assert serv._apply_speed_source_gas_floor(_car_state(), 25, "route", 60, False) == (25, "route")
+
+
 @pytest.mark.parametrize(("mode", "gas_pressed", "expected"), (
   (0, False, False),
   (0, True, False),

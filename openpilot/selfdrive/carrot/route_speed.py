@@ -124,6 +124,20 @@ class RouteGeometry:
     # vertices to release it once the next 80 m are straight; resampled chords
     # would retain up to one extra sample of the already travelled turn.
     positions = sample_at[:len(curvature)]
+    # An 80 m window can flatten a compact multi-vertex city turn. Add a
+    # centred 40 m estimate only for large chord-heading changes (30..45 deg
+    # fade). Gentle map kinks and broad curves keep the existing estimator.
+    # Require real support on both sides; do not extrapolate route endpoints.
+    before = np.column_stack([np.interp(positions - 20., self.distance, self.xy[:, axis]) for axis in (0, 1)])
+    after = np.column_stack([np.interp(positions + 20., self.distance, self.xy[:, axis]) for axis in (0, 1)])
+    v1, v2 = points[:len(curvature)] - before, after - points[:len(curvature)]
+    cross = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
+    angle = np.abs(np.arctan2(cross, np.sum(v1 * v2, axis=1)))
+    denominator = np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1) * np.linalg.norm(v1 + v2, axis=1)
+    tight = np.divide(2 * np.abs(cross), denominator, out=np.zeros(len(cross)), where=denominator > 1e-6)
+    weight = np.clip((angle - math.radians(30)) / math.radians(15), 0., 1.)
+    weight *= (positions >= 20.) & (positions + 20. <= self.distance[-1])
+    curvature += weight * np.maximum(0., tight - curvature)
     begin = np.searchsorted(self.turn_at, positions - 1e-4)
     end = np.searchsorted(self.turn_at, positions + 80., side='right')
     curvature = np.where(self.turn_sum[end] - self.turn_sum[begin] > 1e-5, curvature, 0.)
