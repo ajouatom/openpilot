@@ -183,35 +183,8 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
 .chud-gear-box.is-muted{stroke:var(--chud-muted)}
 .chud-speed-traffic{overflow:visible}
 
-/* degradation: 좁으면 우선순위 낮은 것부터 숨김(P0 속도판은 항상 유지) */
-.chud[data-shed~="p5"] .chud-zone--br{display:none}
-.chud[data-shed~="p4"] .chud-zone--tr{display:none}
-/* 게이지 열이 빠지면 타이어 배지가 그 자리(우측 끝)로 간다 — 좁은 화면에서 속도판과 겹치지 않게. */
-.chud[data-shed~="p4"] .chud-zone--br{right:0}
-.chud[data-shed~="p3"] .chud-lfa,
-.chud[data-shed~="p3"] .chud-wifi,
-.chud[data-shed~="p2"] .chud-clock{display:none}
-.chud[data-shed~="p1"] .chud-limit{display:none}
-
-/* reposition: 축소 단계마다 남은 위젯의 여백/배율을 조여 겹침 방지(요건 a).
- * 숨김과 별개로, 좁아질수록 상단 아이콘/여백을 단계적으로 축소. P0 속도판은 유지. */
-.chud[data-shed~="p3"] .chud-zone--tl{padding:clamp(8px,2.4cqw,20px);gap:clamp(7px,1.8cqw,16px)}
-.chud[data-shed~="p2"] .chud-zone--bl{padding:clamp(8px,2.4cqw,18px)}
-.chud[data-shed~="p1"] .chud-zone{padding:clamp(6px,2cqw,12px)}
-
-/* 작은 영상 영역에서는 축소 한계만 소폭 키워 가독성을 확보한다.
- * 커진 결과가 다른 존을 침범하면 layout.js가 낮은 우선순위부터 제거한다. */
-@container chud (max-width:520px){
-  .chud-gauge,.chud-level{width:clamp(44px,16cqw,64px)}
-  .chud-lfa{--chud-lfa-size:clamp(32px,12cqw,46px);--chud-lfa-lane-width:clamp(64px,24cqw,92px)}
-  .chud-wifi{width:clamp(28px,10cqw,40px);height:clamp(28px,10cqw,40px)}
-  .chud-clock{font-size:clamp(28px,10cqw,40px);height:clamp(28px,10cqw,40px)}
-  .chud-limit{width:clamp(52px,16cqw,68px)}
-  /* 이 구간은 제한속도 표지가 커져 밴드 중심이 내려가므로 topCenter 하강값을 보정. */
-  .chud-zone--tc{padding-top:clamp(60px,15cqw,86px)}
-  .chud-turn{width:clamp(132px,42cqw,200px)}
-  .chud-speed{width:clamp(188px,68cqw,208px)}
-}
+/* joongyu01 12-12 (owner): no clock, and no hiding — layout.js scales the whole HUD down instead. */
+.chud-clock{display:none}
 `;
 
 export function injectStyle(doc) {

@@ -1,5 +1,5 @@
 // joongyu01 12-12: drive HUD tire badge shows the OBD dongle's 4 tires (psi .1 + degC), CAN TPMS otherwise,
-// and survives narrow screens by dropping the gauge column first.
+// and every zone stays visible on small screens (the whole HUD scales down; the clock is off).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -50,11 +50,23 @@ test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures",
   assert.equal(fl.getAttribute("x"), "10");
 });
 
-test("narrow screens drop the gauges before the tires, which then hug the right edge", () => {
-  const layout = read("../src/features/drive/contents/vision/hud/layout.js");
-  assert.ok(layout.indexOf('apply("p4")') < layout.indexOf('apply("p5")'));
-  assert.match(read("../src/features/drive/contents/vision/hud/style.js"),
-    /\.chud\[data-shed~="p4"\] \.chud-zone--br\{right:0\}/);
+test("small screens scale the whole HUD instead of hiding zones; no clock", async () => {
+  const { HUD_FIT_SIZE, hudScale, applyHudScale } = await import("../src/features/drive/contents/vision/hud/layout.js");
+  assert.deepEqual({ ...HUD_FIT_SIZE }, { width: 480, height: 270 });  // smallest size where every zone fits (12-12)
+  assert.equal(hudScale(350, 197), 350 / 480);  // the tighter side wins
+  assert.equal(hudScale(960, 540), 1);
+  const root = { style: {}, parentElement: { clientWidth: 350, clientHeight: 197 } };
+  const vars = { "--carrot-viewport-width": "300px", "--carrot-viewport-height": "169px" };
+  const target = { getComputedStyle: () => ({ getPropertyValue: (name) => vars[name] || "" }) };
+  assert.equal(applyHudScale(root, target), 0.625);
+  assert.deepEqual(root.style, { width: "480px", height: "270.4px", transformOrigin: "0 0", transform: "scale(0.625)" });
+  vars["--carrot-viewport-width"] = "960px"; vars["--carrot-viewport-height"] = "540px";
+  assert.equal(applyHudScale(root, target), 1);
+  assert.deepEqual(root.style, { width: "", height: "", transformOrigin: "", transform: "" });
+  const css = read("../src/features/drive/contents/vision/hud/style.js");
+  assert.doesNotMatch(css, /data-shed|@container chud/);
+  assert.match(css, /\.chud-clock\{display:none\}/);
+  assert.doesNotMatch(read("../src/features/drive/contents/vision/hud/layout.js"), /applyHudDegradation|apply\("p\d"\)/);
 });
 
 test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
