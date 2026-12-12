@@ -128,7 +128,7 @@ def preview(monkeypatch, request):
       self.logMonoTime = {'driverMonitoringState': 10_000_000_000, 'driverStateV2': 10_000_000_000}
 
   sm = SM(driverMonitoringState=dm, driverStateV2=model, selfdriveState=NS(enabled=True))
-  ui = NS(sm=sm, started=True, started_frame=1, always_on_dm=False)  # No writable Params API.
+  ui = NS(sm=sm, started=True, started_frame=1, always_on_dm=False, dm_preview_always=False)  # No writable Params API.
   for name, attrs in {
     'msgq.visionipc': {}, 'openpilot.selfdrive.ui.onroad.cameraview': {},  # Camera imports would fail.
     'openpilot.selfdrive.ui.ui_state': {'ui_state': ui},
@@ -234,6 +234,9 @@ def test_alert_offroad_disengagement_and_close_discard_expression(preview):
   assert p.inset._expression is None
   p.sm['selfdriveState'].enabled = False
   assert not p.inset.draw_onroad(p.rect, False)
+  p.ui.dm_preview_always = True  # C4 picture-only switch
+  assert p.inset.draw_onroad(p.rect, False) == p.inset.compact  # the C3 preview ignores it
+  p.ui.dm_preview_always = False
   p.ui.always_on_dm = True
   assert p.inset.draw_onroad(p.rect, False)
   p.ui.started = False

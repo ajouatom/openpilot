@@ -44,8 +44,11 @@ class DriverPreview(Widget):
     # Parent views may not call us at all while offroad.
     if self._started_frame != ui_state.started_frame:
       self._reset_expression()
+    # DmPreviewAlways (joongyu01 12-12): the C4 (compact) preview shows the eyes without cruise too. Only the picture:
+    # monitoring alerts still follow AlwaysOnDM / engagement in dmonitoringd, and the C3 preview is unchanged.
+    always = ui_state.always_on_dm or (self.compact and ui_state.dm_preview_always)
     visible = (not self._closed and ui_state.started and
-               (sm['selfdriveState'].enabled or ui_state.always_on_dm) and not alert_visible)
+               (sm['selfdriveState'].enabled or always) and not alert_visible)
     if not visible:
       self._reset_expression()
       return False
