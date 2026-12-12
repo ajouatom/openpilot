@@ -89,7 +89,9 @@ impl Estimator {
         if self.buckets.calculable() {
             raw = fit.estimate(&self.buckets.sample(&mut self.random)?)?;
             if self.buckets.valid() {
-                if raw.iter().any(|v| v.is_nan()) {
+                // An infinite offset would poison every subsequent filter
+                // update. Check the range actually representable on the bus.
+                if raw.iter().any(|v| !(*v as f32).is_finite()) {
                     self.reset();
                 } else {
                     live_valid = true;
