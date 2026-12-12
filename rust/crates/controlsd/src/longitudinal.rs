@@ -189,10 +189,20 @@ impl Longitudinal {
                 output
             }
         };
-        self.last = clip(output, limits[0], limits[1]);
-        Ok([self.last, plan.acceleration, plan.jerk])
+        let accel = limit_accel(output, limits, &mut self.last);
+        Ok([accel, plan.acceleration, plan.jerk])
     }
 }
+
+fn limit_accel(output: f64, limits: [f64; 2], last: &mut f64) -> f64 {
+    let accel = clip(output, limits[0], limits[1]);
+    // Keep the offending value for sanitize::apply, but seed Stopping
+    // with the zero that the sanitizer actually sends on a bad frame.
+    let valid = (accel as f32).is_finite();
+    *last = if valid { accel } else { 0. };
+    accel
+}
+
 fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
     let p = &input.longitudinal;
     let cs = &input.car;
@@ -249,6 +259,18 @@ pub fn relief(speed: f64, target: f64, percent: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_history_tracks_the_sanitized_command() {
+        let limits = [-2., 1.];
+        let mut last = 0.;
+        assert_eq!(limit_accel(2., limits, &mut last), 1.);
+        assert_eq!(last, 1.);
+        assert!(limit_accel(f64::NAN, limits, &mut last).is_nan());
+        assert_eq!(last, 0.);
+        assert_eq!(limit_accel(-3., limits, &mut last), -2.);
+        assert_eq!(last, -2.);
+    }
 
     #[test]
     fn tuning_reuses_buffers_and_keeps_the_previous_set_on_a_bad_value() {

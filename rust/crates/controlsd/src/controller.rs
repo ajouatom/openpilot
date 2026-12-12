@@ -30,6 +30,45 @@ fn keeping_lane(desire: &[f64]) -> bool {
     })
 }
 
+// The rate limiter and smoothing must use the same starting point.
+fn curvature_seed(previous: f64, measured: f64, starting: bool) -> f64 {
+    if starting || !previous.is_finite() {
+        measured
+    } else {
+        previous
+    }
+}
+
+fn current_model(input: &Inputs) -> bool {
+    let model = &input.model;
+    input.model_checks && !model.jetlink_latched && model.desired_curvature.is_finite()
+}
+
+// The runtime reuses the last decoded model between publications. Apply
+// freshness and route admission to the lamp and its request ID together.
+fn lane_signals(input: &Inputs, lateral: bool, reboot: bool) -> (bool, bool, &str) {
+    let model = &input.model;
+    let off = (false, false, "");
+    if !input.selfdrive.current
+        || !current_model(input)
+        || !input.car.can_valid
+        || input.car.can_timeout
+        || !input.car.driving_gear
+        || input.vehicle_fault
+        || reboot
+        || !model.lane_change
+        || model.lane_left == model.lane_right
+    {
+        return off;
+    }
+    let id = match model.assistant_route.as_str() {
+        "" | "ordinary" => "",
+        "native" if lateral && !model.assistant_id.is_empty() => model.assistant_id.as_str(),
+        _ => return off,
+    };
+    (model.lane_left, model.lane_right, id)
+}
+
 // liveDelay includes laneless smoothing. The lane path has its own time
 // constant. The nominal actuator delay already excludes that filter.
 fn lane_timing(smooth: f64, setting: f64, live: f64, nominal: f64, meb: bool) -> (f64, f64) {
@@ -224,10 +263,9 @@ impl Controls {
         if !lateral {
             self.lateral.reset();
         }
-        if lateral && !self.lateral_started {
-            self.desired = self.curvature;
-            self.lateral_started = true;
-        }
+        let starting = lateral && !self.lateral_started;
+        self.desired = curvature_seed(self.desired, self.curvature, starting);
+        self.lateral_started |= lateral;
         if !longitudinal {
             self.longitudinal.reset();
         }
@@ -240,7 +278,7 @@ impl Controls {
             self.longitudinal
                 .update(&self.config, params, longitudinal, input, limits)?;
         let finite_target = input.model.desired_curvature.is_finite();
-        let model_current = input.model_checks && !input.model.jetlink_latched && finite_target;
+        let model_current = current_model(input);
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
         let requested = lane.use_lane_lines
@@ -390,24 +428,14 @@ impl Controls {
                 curvature_limited,
             },
         )?;
-        let route = input.model.assistant_route.as_str();
-        let native_voice = route == "native" && !input.model.assistant_id.is_empty() && lateral;
-        let lane_lamps = input.selfdrive.current
-            && input.model.lane_change
-            && (matches!(route, "" | "ordinary") || native_voice);
+        let (left, right, assistant_id) = lane_signals(input, lateral, impact_reboot);
         let mut command = Command {
             enabled: input.selfdrive.enabled && !impact_reboot,
             lateral,
             longitudinal,
-            // carrot voice_indicator.set_lane_change_blinkers: only ordinary or
-            // admitted native voice maneuvers drive the lane-change lamps.
-            left: lane_lamps && input.model.lane_left,
-            right: lane_lamps && input.model.lane_right,
-            assistant_id: if native_voice {
-                input.model.assistant_id.clone()
-            } else {
-                String::new()
-            },
+            left,
+            right,
+            assistant_id: assistant_id.to_owned(),
             accel: accel as f32,
             target: target as f32,
             jerk: jerk as f32,
@@ -424,7 +452,66 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
-    use super::{keeping_lane, lane_timing};
+    use super::{curvature_seed, keeping_lane, lane_signals, lane_timing, Inputs};
+    use openpilot_control_policy::{drive::clip_curvature, math::smooth};
+
+    #[test]
+    fn invalid_curvature_history_recovers_from_measurement_under_the_rate_limit() {
+        let actual = 0.005;
+        for previous in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let seed = curvature_seed(previous, actual, false);
+            assert_eq!(seed, actual);
+            let request = smooth(0.02, seed, 0.1);
+            let (next, limited) = clip_curvature(20., seed, request, 0.).unwrap();
+            assert!(limited);
+            assert!(next > actual && next < request);
+            assert_eq!(curvature_seed(next, actual, false), next);
+            assert_eq!(curvature_seed(next, actual, true), actual);
+        }
+    }
+
+    #[test]
+    fn a_cached_signal_and_its_request_expire_together() {
+        let mut input = Inputs::default();
+        input.selfdrive.current = true;
+        input.car.can_valid = true;
+        input.model_checks = true;
+        input.model.lane_change = true;
+        input.model.lane_left = true;
+        let off = (false, false, "");
+        let left = (true, false, "");
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.car.driving_gear = true;
+        assert_eq!(lane_signals(&input, true, false), left);
+        input.model.lane_right = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.lane_left = false;
+        input.model.assistant_route = "ordinary".into();
+        let ordinary = (false, true, "");
+        assert_eq!(lane_signals(&input, true, false), ordinary);
+        input.model.assistant_route = "native".into();
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.assistant_id = "request".into();
+        let right = (false, true, "request");
+        assert_eq!(lane_signals(&input, true, false), right);
+        assert_eq!(lane_signals(&input, false, false), off);
+        assert_eq!(lane_signals(&input, true, true), off);
+        input.model_checks = false;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model_checks = true;
+        input.model.jetlink_latched = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.jetlink_latched = false;
+        input.car.can_timeout = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.car.can_timeout = false;
+        assert_eq!(lane_signals(&input, true, false), right);
+        input.vehicle_fault = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.vehicle_fault = false;
+        input.model.desired_curvature = f64::NAN;
+        assert_eq!(lane_signals(&input, true, false), off);
+    }
 
     #[test]
     fn lane_timing_uses_actuator_units_and_ignores_bad_overrides() {

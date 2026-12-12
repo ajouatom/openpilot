@@ -23,31 +23,43 @@ fn ordinal<T: Into<u16>>(value: Result<T, capnp::NotInSchema>) -> u16 {
     }
 }
 
+fn driving_gear(gear: Result<GearShifter, capnp::NotInSchema>) -> bool {
+    use GearShifter as G;
+    matches!(
+        gear,
+        Ok(G::Drive | G::Sport | G::Low | G::Brake | G::Eco | G::Manumatic)
+    )
+}
+
 pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
     let model = service!(state, "modelV2", ModelV2);
     let meta = model.get_meta()?;
     let jetlink = model.get_jetlink()?;
+    let phase = meta.get_lane_change_state().ok();
+    let route = meta
+        .get_assistant_lane_signal_route()
+        .ok()
+        .and_then(|t| t.to_str().ok());
+    // A malformed route must not fall back to the ordinary lamp path.
+    let side = phase
+        .and(route)
+        .and_then(|_| meta.get_lane_change_direction().ok());
     let mut value = Model {
         desired_curvature: f64::from(model.get_action()?.get_desired_curvature()),
         jetlink_latched: jetlink.get_loss_latched(),
         jetlink: jetlink.get_source() == Ok(log_capnp::jetlink_frame_status::Source::Jetlink),
-        lane_change: meta.get_lane_change_state() != Ok(log_capnp::LaneChangeState::Off),
-        lane_change_starting: meta.get_lane_change_state()
-            == Ok(log_capnp::LaneChangeState::LaneChangeStarting),
-        lane_left: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Left),
-        lane_right: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Right),
+        // An unknown phase inhibits centering but cannot request a lamp.
+        lane_change: phase != Some(log_capnp::LaneChangeState::Off),
+        lane_change_starting: phase == Some(log_capnp::LaneChangeState::LaneChangeStarting),
+        lane_left: side == Some(log_capnp::LaneChangeDirection::Left),
+        lane_right: side == Some(log_capnp::LaneChangeDirection::Right),
         assistant_id: meta
             .get_assistant_lane_signal_id()
             .ok()
             .and_then(|t| t.to_str().ok())
             .unwrap_or_default()
             .to_owned(),
-        assistant_route: meta
-            .get_assistant_lane_signal_route()
-            .ok()
-            .and_then(|t| t.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
+        assistant_route: route.unwrap_or_default().to_owned(),
         desire: floats(meta.get_desire_state()?),
         orientation_x: floats(model.get_orientation()?.get_x()?),
         orientation_y: floats(model.get_orientation()?.get_y()?),
@@ -101,6 +113,7 @@ pub fn decode(state: &State, now: f64) -> Result<Inputs, Error> {
 pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs, Error> {
     let car = service!(state, "carState", CarState);
     let cruise = car.get_cruise_state()?;
+    let gear = car.get_gear_shifter();
     let car = CarState {
         speed: f64::from(car.get_v_ego()),
         accel: f64::from(car.get_a_ego()),
@@ -111,16 +124,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         blinker: car.get_left_blinker() || car.get_right_blinker(),
         can_valid: car.get_can_valid(),
         can_timeout: car.get_can_timeout(),
-        drive: matches!(car.get_gear_shifter(), Ok(GearShifter::Drive)),
+        drive: gear == Ok(GearShifter::Drive),
         parking_brake: car.get_parking_brake(),
         brake_hold: car.get_brake_hold_active(),
-        driving_gear: !matches!(
-            car.get_gear_shifter(),
-            Ok(GearShifter::Neutral
-                | GearShifter::Park
-                | GearShifter::Reverse
-                | GearShifter::Unknown)
-        ),
+        driving_gear: driving_gear(gear),
         lat_enabled: car.get_lat_enabled(),
         fault_temporary: car.get_steer_fault_temporary(),
         fault_permanent: car.get_steer_fault_permanent(),
@@ -241,8 +248,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let carrot_fresh = carrot.desired > 0. && carrot.desired <= 250.;
     let plan_topic = state.topic("longitudinalPlan")?;
     let radar_topic = state.topic("radarState")?;
+    let assistance = state.topic("driverAssistance")?;
+    let startup = crate::readiness::decode(state)?;
     let mut input = Inputs {
-        startup: crate::readiness::decode(state)?,
+        startup,
         car,
         live,
         torque,
@@ -272,9 +281,9 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         distracted: service!(state, "driverMonitoringState", DriverMonitoringState)
             .get_alert_level()
             == Ok(log_capnp::driver_monitoring_state::AlertLevel::Three),
-        assistance_valid: state.topic("driverAssistance")?.valid,
+        assistance_valid: assistance.seen && assistance.valid && assistance.alive,
         torque_checks: state.all_checks(&["liveTorqueParameters"])?,
-        model_checks: state.all_checks(&["modelV2"])?,
+        model_checks: startup.services.model.checks,
         carrot_fresh,
         // Only export a current, enabled DM warning (including AlwaysOnDM).
         driver_monitoring_alert: {
@@ -333,6 +342,34 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_gear_cannot_enable_always_lateral() {
+        use GearShifter as G;
+        let forward = [G::Drive, G::Sport, G::Low, G::Brake, G::Eco, G::Manumatic];
+        for gear in forward {
+            assert!(driving_gear(Ok(gear)));
+        }
+        for gear in [G::Park, G::Reverse, G::Neutral, G::Unknown] {
+            assert!(!driving_gear(Ok(gear)));
+        }
+        assert!(!driving_gear(Err(capnp::NotInSchema(u16::MAX))));
+    }
+
+    #[test]
+    fn expired_lane_departure_is_not_replayed_on_the_hud() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        event.init_driver_assistance().set_left_lane_departure(true);
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(1., &[bytes]).unwrap();
+        assert!(decode(&state, 1.).unwrap().left_depart);
+        state.update(3., &[]).unwrap();
+        let expired = decode(&state, 3.).unwrap();
+        assert!(!expired.assistance_valid && !expired.left_depart);
+    }
 
     #[test]
     fn a_queued_or_future_plan_is_not_made_current_by_delivery() {
