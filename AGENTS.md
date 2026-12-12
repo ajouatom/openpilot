@@ -1,5 +1,63 @@
 # Repository memory
 
+- 2026-12-11: Owner explicitly approves PR622 removal of freeway/city pre-lane
+  preparation and automatic left ATC admission, including both settings. Keep
+  manual/assistant lane changes, right ATC dashed admission, recent-solid hold,
+  earlier-exit and OEM BSD vetoes. Integrate Mapbox token trimming, empty404,
+  gzip MVT and externalRouteActive gating; valid arrival instructions retain
+  priority over stock TBT even below1m. Add end/stale priority-release checks.
+  Submitted gzip path fails four regressions: truncated/corrupt streams escape
+  OSError handling and decoded/multimember payloads bypass1MiB bound. Use bounded
+  GzipFile reading and normalize decode errors, never caching failed payloads.
+  Related desktop914 checks pass/9 skips, final changed tests100 pass. This is
+  automated validation, not road validation; retain route-speed and SPI work.
+
+- 2026-12-11: Carnival2e2 has Kick enabled but no ECAN0 0x3C1/8; SPAS CRCs
+  are valid, safetyParam188 lacks Kick and no indicator frames are submitted.
+  Inspect93 uploaded segments;25 contain lamps. ECAN0 0x417/8 is independent
+  lever input: byte5 bits2/4 left/right, byte7 bits0/2 detents, CRC8 poly1D
+  init0 xor30.7674 observed frames pass; short releases precede lamp tails,
+  held levers persist, hazards alone stay neutral. Counter repeats while idle.
+  Bind 0x3C1 or0x417 at fingerprint time, prefer3C1, no runtime substitution
+  or model allowlist. Keep SPAS/harness checks, neutral recovery, freshness,
+  exclusive output and driver priority. Alternate lever fields are published
+  only from the verified Kick observer. No new TX address or Panda firmware
+  change.26 monotonic-time-aligned log replays/155094 states recognize12left/
+  16right presses and admit a synthetic tap on latest neutral inputs; not
+  closed-loop or physical lamp validation.1270 desktop checks/2native skips,
+  25Wiki pass; APRK/Panda tests require Linux CI. Private evidence under
+  .analysis/scratch/2026-12-11-carnival-bt. No vehicle changes.
+
+- 2026-12-11: Owner authorizes route-turn algorithm replacement, including
+  acceleration after curve exit. Replace time_wait with distance-domain v²
+  backward braking, retaining separate5s preview and downstream factor/floor.
+  Cache route XY/cumulative distance; sample bounded300..800m with NumPy,
+  display300m. Fix first-long-segment negative interpolation; retain progressive
+  nearest-leg matching. Circumcircle plus legacy conservative curvature bound,
+  absolute heading variation protects U-turns. Relax only concentrated small
+  kinks with160m forward support,10..20deg fade and at most half curvature;
+  sustained arcs/S-bends are not flattened by signed cancellation. Trimming
+  travelled points cannot change the forward-only decision. Short endpoints
+  use supported spans, never extrapolation; passed curves do not hold speed.
+  This supersedes the earlier instruction to retain the old backward profile.
+  Desktop605 and parked C4 604 checks pass; native headless HUD draw excluded,
+  retained in CI. Four recorded routes/1139 windows keep87 sharp-window limits;
+  received sparse gentle kink95->149kph is a calculated candidate, not road
+  ground truth. Native replay is faster, not closed-loop validation. Private
+  evidence: new-chat/work/route-quality-20261211. No production vehicle install.
+
+- 2026-12-11: Owner requests about5s earlier navigation-polyline turn slowing,
+  fixed for now, without a new setting or camera/bump changes. Keep the existing
+  backward speed profile; apply a separate current-speed*5s preview afterwards.
+  Take the minimum over current/intervening points and the interpolated boundary,
+  bounded by available geometry. Long curves cannot consume this extra margin;
+  never advance the release past a current curve or skip an intervening bend.
+  Keep route/source admission, factor/floor and stock CAN curve policies intact.
+  Remove unused camera-CtrlEnd initialization; do not tie route lead to it.
+  Related378 desktop checks pass, including production geometry and unchanged
+  camera/bump curves. Synthetic constant-speed comparison is not road validation.
+  KO/EN guides/catalog/Wiki describe fixed preview and short-route limitations.
+
 - 2026-12-11: Owner1279/1 CAN alert at12:04:58 follows100.150ms in card apply,
   117.592ms carState and112.034ms sendcan gaps; raw CAN remains live/valid.
   radarcan's100ms ego-batch timeout explains immediate disable; the blocking

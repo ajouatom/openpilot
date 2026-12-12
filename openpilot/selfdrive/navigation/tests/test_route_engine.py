@@ -152,3 +152,14 @@ def test_waze_does_not_pause_mapbox_but_carrot_route_owner_does(engine, monkeypa
   engine.update()
   assert calls == ['compute', 'instruction']
   assert not engine.was_external
+
+
+def test_refresh_token_strips_whitespace_and_ignores_blank_env(engine, monkeypatch):
+  engine, values, _ = engine
+  monkeypatch.setenv('MAPBOX_TOKEN', '   \n')
+  values['MapboxPublicKey'] = '  pk.trimmed-token \n'
+  engine.refresh_token()
+  assert engine.mapbox_token == 'pk.trimmed-token'
+  monkeypatch.setenv('MAPBOX_TOKEN', ' pk.env-token\t')
+  engine.refresh_token()
+  assert engine.mapbox_token == 'pk.env-token'

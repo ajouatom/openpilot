@@ -190,6 +190,8 @@ The camera or vehicle can misclassify markings, and value `2` does not make cros
 
 Hyundai CAN-FD cars also read the lever itself (`0x3C1`), separate from the lamp: every press is counted and the lever position (released, one-touch, latched) is known, so a press made while the lamp is already flashing is seen.
 
+Panda/SPAS also supports the ECAN 0x417 (8-byte) lever input identified in Carnival logs. It selects one observed lever protocol at startup, preferring 0x3C1 when both are present. The selected input must have a valid checksum, fresh reception and an established neutral state; lamp status 0x413 is not a substitute for driver input. Restart after updating and verify physical indication on the vehicle.
+
 - A press after the car centre has crossed the line during a lane change (from the model lane lines) asks for the next change; a press before the crossing is ignored, so it never crosses two lanes at once. Without a detected crossing only a press in the finishing phase counts. The queued request keeps the turn signal on until the next change starts, which needs no steering torque but still passes the existing lane-line and BSD checks; if it stays blocked it is dropped after 5 flashes (about 4 s).
 - `BlinkerLatchedTurn` (km/h, `0` = off): at or below the set speed a one-touch press, then latching the lever after the lamp has lit, gone dark and lit again (about 0.8 s), is a left/right turn; a plain latch or a one-touch press is a lane change (a latch can hold the signal for the next lane); no lane change starts while the lever is still in the one-touch position (a latch passes through it for about 0.1 s). Above the set speed a latched lever is a lane change only. While the turn model is active, however it was started (lever or automatic turn), the cluster background flashes red, the same display as a held paddle.
 - `LaneChangeLeverWait` (default off): when a one-touch lane change is not approved at once (BSD, side vehicle, lane lines: the existing checks), the turn signal is held and the request waits for 5 flashes (about 4 s) from the press. If it clears in time the change starts; otherwise the request is dropped and the remaining flashes do not start it. A latched lever keeps waiting as before.
@@ -235,7 +237,7 @@ When a usable TBT point and raw vehicle GPS are available, passage evidence supp
 
 A TBT hold with confirmed transmission and illumination continues through a receiver `driver_override` status until normal completion or the driver steering cancellation. A missing initial transmission acknowledgement or invalid communication/vehicle input prevents hold output.
 
-## Stock navigation routes and automatic lane preparation
+## Stock navigation routes and ATC
 
 `VehicleNaviRouteDrive` (vNAVI Route Driving) is OFF by default. It uses compatible stock TBT turn/fork guidance for ATC and builds a local route from map roads and the current instruction. It does not recover the entire stock route; ambiguous nearby parallel roads or branches suppress route synthesis. Connected external navigation and external destination guidance take priority.
 
@@ -245,6 +247,4 @@ This fallback covers 45–135-degree left/right turns on ordinary roads. It does
 
 Hyundai/Kia CAN-FD can receive compatible 24-byte TBT without a model whitelist, checking length, bus, CRC, reserved fields and freshness. Existing 32-byte camera decoding is preserved. Synthetic CAN checks passed for Ioniq 5, EV6 and EV9; reception of this message on those actual vehicles is not confirmed. EV4 current/total lane decoding and empirical distance corrections remain vehicle-specific.
 
-`AtcPreLaneChange` and `VehicleNaviAtcPreLaneChange` are both OFF by default. Freeway preparation moves one lane at a time within 2 km of a fork. City turn preparation requires verified current/total lane data (currently EV4) and a turn within 500 m. The setting also permits automatic left ATC lane changes. Both sides require fresh inputs, a known dashed boundary, front clearance, rear-side information and sustained confirmation. Recent solid lines, earlier exits and OEM blind-spot warnings block automatic starts. Repeated moves require a confirmed crossing and a new admission check.
-
-Enable `VehicleNaviAtcSeparateSettings` to use the stock-specific values. Otherwise `AutoTurnControl*` and `AtcPreLaneChange` apply, so enabling only the stock-specific preparation switch is insufficient. Turning the feature off stops new automatic preparation requests. Restart after updating and first verify instruction direction, distance and lane indications. Automated checks do not replace vehicle validation.
+Enable `VehicleNaviAtcSeparateSettings` to use the stock-specific ATC values; otherwise `AutoTurnControl*` applies. Restart after updating and first verify instruction direction, distance and lane indications. Automated checks do not replace vehicle validation.

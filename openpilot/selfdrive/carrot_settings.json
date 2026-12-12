@@ -17,8 +17,7 @@
             "AutoTurnControlRightLaneChange",
             "AutoTurnControlSpeedTurn",
             "AutoTurnControlTurnEnd",
-            "AutoTurnMapChange",
-            "AtcPreLaneChange"
+            "AutoTurnMapChange"
           ]
         },
         {
@@ -49,8 +48,7 @@
                 "UseHiPass",
                 "VehicleNaviAtcTurnEnd",
                 "VehicleNaviAtcMapChange",
-                "VehicleNaviAtcRightLaneChange",
-                "VehicleNaviAtcPreLaneChange"
+                "VehicleNaviAtcRightLaneChange"
               ]
             }
           ]
@@ -2041,40 +2039,6 @@
       "control": "slider",
       "risk": "high",
       "display_unit": "distanceM"
-    },
-    {
-      "group": "순정 내비 (vNAVI)",
-      "name": "VehicleNaviAtcPreLaneChange",
-      "title": "vNAVI ATC 분기 사전 차로 이동",
-      "descr": "기본 꺼짐입니다. 고속도로·자동차전용도로의 분기 2km 이내에서 분기 방향으로 한 차로씩 이동합니다. 일반도로 회전 준비는 500m 이내이며 검증된 현재 차로·전체 차로 정보가 필요합니다(현재 EV4). 좌측 ATC 자동 차로변경도 허용합니다. 좌우 모두 최신 차량·차선 입력, 알려진 점선, 전방 간격, 후측방 정보와 연속 확인을 요구하며 정보가 없으면 시작하지 않습니다.",
-      "egroup": "Stock Navi (vNAVI)",
-      "etitle": "vNAVI ATC pre-lane move before forks",
-      "edescr": "Off by default. Moves one lane at a time toward a freeway fork within 2 km. City turn preparation is limited to 500 m and requires verified current/total lane data (currently EV4). Also enables automatic left ATC lane changes. Both sides require fresh vehicle/lane inputs, a known dashed boundary, front clearance, rear-side information and sustained confirmation; missing information prevents a start.",
-      "cgroup": "原车导航 (vNAVI)",
-      "ctitle": "vNAVI ATC 分岔提前变道",
-      "cdescr": "默认关闭。在高速公路分岔前2公里内逐条向目标方向变道。市区转弯准备限于500米内，且需已验证的当前及总车道信息（目前为EV4）。也启用左侧ATC自动变道。左右两侧均需新鲜车辆及车道数据、已知虚线、前方间距、后侧信息及持续确认；缺少信息则不开始。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1,
-      "control": "toggle",
-      "risk": "high"
-    },
-    {
-      "group": "조향일반",
-      "name": "AtcPreLaneChange",
-      "title": "ATC 분기 사전 차로 이동(0)",
-      "descr": "기본 꺼짐입니다. 고속도로·자동차전용도로의 분기 2km 이내에서 분기 방향으로 한 차로씩 이동합니다. 일반도로 회전 준비는 500m 이내이며 검증된 현재 차로·전체 차로 정보가 필요합니다(현재 EV4). 좌측 ATC 자동 차로변경도 허용합니다. 좌우 모두 최신 차량·차선 입력, 알려진 점선, 전방 간격, 후측방 정보와 연속 확인을 요구하며 정보가 없으면 시작하지 않습니다.",
-      "egroup": "LATSET",
-      "etitle": "ATC pre-lane move before forks(0)",
-      "edescr": "Off by default. Moves one lane at a time toward a freeway fork within 2 km. City turn preparation is limited to 500 m and requires verified current/total lane data (currently EV4). Also enables automatic left ATC lane changes. Both sides require fresh vehicle/lane inputs, a known dashed boundary, front clearance, rear-side information and sustained confirmation; missing information prevents a start.",
-      "cgroup": "转向设置",
-      "ctitle": "ATC 分岔提前变道(0)",
-      "cdescr": "默认关闭。在高速公路分岔前2公里内逐条向目标方向变道。市区转弯准备限于500米内，且需已验证的当前及总车道信息（目前为EV4）。也启用左侧ATC自动变道。左右两侧均需新鲜车辆及车道数据、已知虚线、前方间距、后侧信息及持续确认；缺少信息则不开始。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
     },
     {
       "group": "조향일반",
@@ -5206,13 +5170,13 @@
       "group": "감속제어",
       "name": "MapTurnSpeedFactor",
       "title": "경로턴속도반영비율(100%)",
-      "descr": "작을수록 경로에 따라 속도가 많이 줄어듭니다. (APN 연결시에만)",
+      "descr": "낮추면 네비 경로턴 목표속도가 낮아집니다. 경로턴 감속은 현재 차속 기준 약 5초 앞의 낮은 제한을 미리 반영하며, 현재 커브의 제한도 유지합니다. 작은 단독 꺾임은 주변 경로와 함께 판단하며, 지난 커브의 제한은 직선에서 해제합니다. 유효한 경로 길이에 따라 선행 범위가 제한됩니다. 카메라·방지턱과 순정 CAN 커브에는 이 보정을 적용하지 않습니다.",
       "egroup": "SPEED",
       "etitle": "MapTurnSpeedFactor",
-      "edescr": "The smaller the value, the more the speed will decrease along the route.",
+      "edescr": "Lower values reduce the navigation route-turn target speed. Route turns preview lower limits about five seconds ahead at current speed while retaining the current curve limit. Small isolated kinks are checked against surrounding geometry, and past curve limits release on the following straight. Available valid route length bounds the preview. This lead does not apply to cameras, bumps or stock CAN curves.",
       "cgroup": "速度控制",
       "ctitle": "地图转向速度因子",
-      "cdescr": "值越小，沿路线减速越多。",
+      "cdescr": "数值越低，导航路线转弯目标速度越低。按当前车速提前约五秒采用较低限速，同时保留当前弯道限制。预览范围受有效路线长度限制。此提前量不适用于摄像头、减速带或原车CAN弯道。",
       "min": 50,
       "max": 300,
       "default": 100,
