@@ -142,15 +142,21 @@ def calibrating_text(enabled: bool, ratio: float, samples: float, min_samples: i
 
 
 # CPU-core + GPU usage bars next to the CPU/SR debug lines (owner 12-12). Pure helpers so the layout is testable.
-USAGE_BAR_W, USAGE_BAR_GAP, USAGE_SEP = 5, 1, 5  # px: bar width, gap between CPU bars, gap holding the CPU|GPU line
-# 65 px box: right of "SR: 15.8" (x 95-178 at font 18) it ends at x ~249, before the "jetSON 사용 중" badge (x 259)
+USAGE_PAD, USAGE_GAP, USAGE_SEP, USAGE_BAR_MAX = 3, 1, 4, 10  # px: box padding, gap between CPU bars, CPU|GPU gap, max bar
 
 
-def usage_bar_xs(x, n_cpu):
-  """(bar x list: n CPU bars then the GPU bar, separator x, total width) for a box starting at x with 4 px padding."""
-  xs = [x + 4 + i * (USAGE_BAR_W + USAGE_BAR_GAP) for i in range(n_cpu)]
-  gpu_x = xs[-1] + USAGE_BAR_W + USAGE_SEP
-  return xs + [gpu_x], xs[-1] + USAGE_BAR_W + USAGE_SEP // 2, gpu_x + USAGE_BAR_W + 4 - x
+def usage_bar_layout(x, right, n_cpu):
+  """Bars stretched to fill [x, right] (owner: as close to the CPU text and the Jetson badge as possible).
+
+  Returns (bar x list: n CPU bars then the GPU bar, bar width, separator x, box width) or None when the space cannot
+  hold 3 px bars. Bars never get wider than USAGE_BAR_MAX, so without a badge the box simply ends earlier.
+  """
+  bar_w = min(USAGE_BAR_MAX, (right - x - 2 * USAGE_PAD - (n_cpu - 1) * USAGE_GAP - USAGE_SEP) / (n_cpu + 1))
+  if n_cpu < 1 or bar_w < 3:
+    return None
+  xs = [x + USAGE_PAD + i * (bar_w + USAGE_GAP) for i in range(n_cpu)]
+  gpu_x = xs[-1] + bar_w + USAGE_SEP
+  return xs + [gpu_x], bar_w, xs[-1] + bar_w + USAGE_SEP / 2, gpu_x + bar_w + USAGE_PAD - x
 
 
 def usage_level(pct):
@@ -875,9 +881,10 @@ class HudRenderer(Widget):
 
     draw_text_ui_style(sr_text, info_x, sr_y, side_font, rl.Color(255, 255, 255, 210), font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
 
-    # owner 12-12: CPU cores + GPU as bars as tall as the CPU/SR lines, right of them; never into the right badges
-    right_limit = min(info_right if info_right is not None else float('inf'), self._badges_left_prev - 6)
-    self._draw_usage_bars(info_x + max(cpu_size.x, sr_size.x) + 6, cpu_y, sr_y + sr_size.y - cpu_y, right_limit)
+    # owner 12-12: CPU cores + GPU as bars as tall as the CPU/SR lines, filling the space from 3 px after the text to
+    # 3 px before the right badges (last frame's left edge) or info_right
+    right_limit = min(info_right if info_right is not None else float('inf'), self._badges_left_prev) - 3
+    self._draw_usage_bars(info_x + max(cpu_size.x, sr_size.x) + 3, cpu_y, sr_y + sr_size.y - cpu_y, right_limit)
 
     if road_name:
       draw_text_ui_style(road_name, info_x, road_y, side_font, rl.Color(255, 255, 255, 210), font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
@@ -888,19 +895,18 @@ class HudRenderer(Widget):
     (gpuUsagePercent). Fill height = usage; amber >= 85 %, red >= 95 %. Skipped when it would not fit."""
     ds = ui_state.sm['deviceState']
     cpus = [max(0, min(100, int(u))) for u in ds.cpuUsagePercent]
-    if not cpus:
+    layout = usage_bar_layout(x, right_limit, len(cpus)) if cpus else None
+    if layout is None or height < 12:
       return
-    xs, sep_x, width = usage_bar_xs(x, len(cpus))
-    if x + width > right_limit or height < 12:
-      return
+    xs, bar_w, sep_x, width = layout
     rl.draw_rectangle_rounded(rl.Rectangle(x, top, width, height), 0.2, 6, rl.Color(0, 0, 0, 110))
     colors = (rl.Color(255, 255, 255, 150), rl.Color(250, 199, 117, 190), rl.Color(255, 80, 80, 190))
     bar_top, bar_h = top + 4, height - 8
     for bx, pct in zip(xs, cpus + [max(0, min(100, int(ds.gpuUsagePercent)))]):
-      rl.draw_rectangle_lines_ex(rl.Rectangle(bx, bar_top, USAGE_BAR_W, bar_h), 1, rl.Color(255, 255, 255, 70))
-      fill = round((bar_h - 2) * pct / 100)
+      rl.draw_rectangle_lines_ex(rl.Rectangle(bx, bar_top, bar_w, bar_h), 1, rl.Color(255, 255, 255, 70))
+      fill = (bar_h - 2) * pct / 100
       if fill > 0:
-        rl.draw_rectangle(int(bx + 1), int(bar_top + bar_h - 1 - fill), USAGE_BAR_W - 2, fill, colors[usage_level(pct)])
+        rl.draw_rectangle_rec(rl.Rectangle(bx + 1, bar_top + bar_h - 1 - fill, bar_w - 2, fill), colors[usage_level(pct)])
     rl.draw_line_ex(rl.Vector2(sep_x, bar_top), rl.Vector2(sep_x, bar_top + bar_h), 1, rl.Color(255, 255, 255, 110))
 
   def _get_gear_text(self) -> str:
