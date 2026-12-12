@@ -492,6 +492,8 @@ function drivingHudUpdateFromCarPayload(j) {
     Math.round((Number(payload.tpms?.rr) || 0) * 10),
     (payload.tpms?.temp || []).map((t) => Math.round(Number(t) || 0)).join(","),
     payload.tpms?.batt == null ? "-" : Math.round(payload.tpms.batt),
+    payload.tpms?.volt == null ? "-" : Math.round(payload.tpms.volt),
+    payload.tpms?.power == null ? "-" : Math.round(payload.tpms.power),
     payload.trafficState ?? "-",
     payload.gpsOk ?? "-",
     payload.driveMode?.name ?? "-",

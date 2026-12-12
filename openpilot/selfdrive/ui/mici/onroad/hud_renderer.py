@@ -148,10 +148,14 @@ OBD_TIRE_NAMES = ("FL", "FR", "RL", "RR")
 OBD_SIDE_LABEL_SEC = 5.0  # what-is-this labels after entering the driving screen or tapping the column
 
 
-def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp):
+OBD_SIDE_TOP_KINDS = ("volt", "power", "regen")  # rows stacked above the tire-pressure row
+
+
+def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan, pack_power=math.nan):
   """[(value, unit, label, kind)] top to bottom (owner 12-11: one number per item instead of the 2x2 tire grid).
 
-  kind picks the colour: "psi" | "low" | "tire_temp" | "batt_temp".
+  kind picks the colour: "volt" | "power" | "regen" | "psi" | "low" | "tire_temp" | "batt_temp".
+  - pack voltage (V) and power (kW, + driving / - regen "regen", green) on top (owner 12-12); EV only like the battery.
   - tire pressure: 4-tire average. An average hides one low tire (30 + 40 x 3 = 37.5), so when any read is below
     OBD_TIRE_LOW_PSI the lowest tire's psi and position show instead (kind "low", red).
   - tire temperature: 4-tire average.
@@ -165,6 +169,10 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp):
   temp = [t.temperatureC for t in tires if fresh and math.isfinite(t.temperatureC)]
   lowest = min(psi, default=None)
   rows = []
+  if math.isfinite(pack_voltage) and pack_voltage > 0:
+    rows.append((f"{round(pack_voltage)}", "V", "pack voltage", "volt"))
+  if math.isfinite(pack_power):
+    rows.append((f"{round(pack_power)}", "kW", "power", "regen" if pack_power < 0 else "power"))
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
     rows.append((f"{lowest[0]:.1f}", lowest[1], "tire pressure", "low"))  # position in the unit slot: "29.8RR"
   elif psi:
@@ -497,13 +505,17 @@ class HudRenderer(Widget):
       return
     sm = ui_state.sm
     obd = sm['obdData']
-    batt = obd.battTempMax if obd.profile == "ev" and sm.alive['obdData'] else math.nan
-    rows = obd_side_rows(obd.tires, obd.tiresMonoTime, time.monotonic_ns(), batt)
+    ev = obd.profile == "ev" and sm.alive['obdData']
+    rows = obd_side_rows(obd.tires, obd.tiresMonoTime, time.monotonic_ns(), obd.battTempMax if ev else math.nan,
+                         obd.packVoltage if ev else math.nan, obd.packPower if ev else math.nan)
     if not rows:
       return
     colors = {"psi": rl.WHITE, "low": rl.Color(255, 70, 70, 255), "tire_temp": rl.Color(250, 199, 117, 255),  # amber
-              "batt_temp": rl.Color(105, 214, 242, 255)}  # cyan
-    font, right, first = self._font_display, rect.x + rect.width - 2, rect.y + 129
+              "batt_temp": rl.Color(105, 214, 242, 255), "volt": rl.WHITE, "power": rl.WHITE,  # cyan
+              "regen": rl.Color(0, 220, 90, 255)}
+    # the wide psi row stays at y 129 (above the DM preview); V/kW rows stack upward from it
+    first = rect.y + 129 - 30 * sum(kind in OBD_SIDE_TOP_KINDS for *_, kind in rows)
+    font, right = self._font_display, rect.x + rect.width - 2
     lefts = []
     for i, (value, unit, _, kind) in enumerate(rows):
       value_size, unit_size = measure_text_cached(font, value, 23), measure_text_cached(font, unit, 8)

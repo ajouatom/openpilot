@@ -185,6 +185,23 @@ def test_one_low_tire_is_not_hidden_by_the_average(helpers):
   assert _rows(helpers, _tires((40.0, 15.0), (40.0, 15.0), (40.0, 15.0), (30.0, 17.0)))[1][0] == "16"  # temp stays the average
 
 
+def test_pack_voltage_and_power_on_top(helpers):
+  rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 10.0, 742.4, 12.6)
+  assert [r[3] for r in rows] == ["volt", "power", "psi", "tire_temp", "batt_temp"]
+  assert rows[0][:2] == ("742", "V") and rows[1][:2] == ("13", "kW")
+  regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -5.4)
+  assert regen == [("740", "V", "pack voltage", "volt"), ("-5", "kW", "power", "regen")]
+  assert helpers.obd_side_rows([], 0, NOW, math.nan, math.nan, math.nan) == []  # non-EV / not read: nothing
+  assert helpers.obd_side_rows([], 0, NOW, math.nan, 0.0, math.nan) == []  # 0 V is no reading
+
+
+def test_tire_row_keeps_its_place_above_the_dm_preview():
+  draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
+  assert "first = rect.y + 129 - 30 * sum((kind in OBD_SIDE_TOP_KINDS for *_, kind in rows))" in draw
+  for needle in ("obd.packVoltage if ev else math.nan", "obd.packPower if ev else math.nan"):
+    assert needle in draw, needle
+
+
 def test_nan_tires_are_left_out_of_the_averages(helpers):
   tires = _tires((math.nan, 18.0), (40.0, math.nan), (41.0, 20.0), (42.0, 22.0))
   assert [r[0] for r in _rows(helpers, tires)] == ["41.0", "20"]

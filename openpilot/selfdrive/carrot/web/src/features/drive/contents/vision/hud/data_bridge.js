@@ -61,13 +61,20 @@ function gearLabel(value) {
 // ObdBleDongle (obdData): per-tire psi with one decimal plus degC, preferred over the car's CAN TPMS. obdd empties
 // the list when the read is older than 40 s; vision_raw drops obdData when no frame came for 5 s.
 function obdTpmsPayload(obd) {
-  const tires = obd?.connected && Array.isArray(obd.tires) && obd.tires.length === 4 ? obd.tires : null;
-  if (!tires) return null;
-  const psi = tires.map((tire) => pressure(tire?.pressurePsi));
-  if (psi.every((value) => value == null)) return null;
-  // battTempMax arrives as text ("nan" when not an EV / not read) so an unknown never shows as 0 degC
+  if (!obd?.connected) return null;
+  const tires = Array.isArray(obd.tires) && obd.tires.length === 4 ? obd.tires : [];
+  const psi = [0, 1, 2, 3].map((i) => pressure(tires[i]?.pressurePsi));
+  // text fields ("nan" when not an EV / not read) so an unknown never shows as 0 degC / 0 kW
   const batt = finite(obd.battTempMax);
-  return { fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: tires.map((tire) => finite(tire?.temperatureC)), batt, obd: true };
+  const rawVolt = finite(obd.packVoltage);
+  const volt = rawVolt != null && rawVolt > 0 ? rawVolt : null;
+  const power = finite(obd.packPower);
+  // tires refresh every 10 s, V/kW every ~1 s: keep whatever is there; nothing usable -> CAN TPMS fallback
+  if (psi.every((value) => value == null) && batt == null && volt == null && power == null) return null;
+  return {
+    fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: [0, 1, 2, 3].map((i) => finite(tires[i]?.temperatureC)),
+    batt, volt, power, obd: true,
+  };
 }
 
 function tpmsPayload(value) {
