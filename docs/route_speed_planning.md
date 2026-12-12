@@ -35,6 +35,17 @@ maximum response reserve alone reaches that target only within about 11 m,
 rather than moving it upstream by five seconds of current-speed travel.
 Geometry support, GPS error and other constraints still affect actual timing.
 
+Compact turns additionally use a centred 40 m circumcircle estimate, with a
+30–45 degree chord-heading gate that progressively enables the tighter result.
+Both support points must exist in the received route. Small map kinks keep
+the broad-window treatment; original future vertices still release passed
+bends. No extra fixed preview time is added.
+
+For the `route` source, the accelerator floor now exists only while the pedal
+is held. Releasing it resumes the current route ceiling, including the next
+bend. Other sources retain their existing override policies. The longitudinal
+controller continues to apply its acceleration and jerk limits.
+
 The response budget is a bounded approximation, not an identified model of
 MPC or actuators. No MPC weights, camera/bump calculations, stock CAN curve
 rules, ATC admission or source priority change. The factor is divided out when
@@ -55,3 +66,11 @@ and the revised candidate is approximately 50 km/h. TBT distance is not
 necessarily identical to distance along the geometry. Such replay cannot
 predict the actual trajectory after changing control, nor separate map error
 from true road curvature. Real driving remains to be checked.
+
+Evening feedback reproduced two separate issues in three consecutive segments:
+a latched accelerator floor hid a falling route ceiling, and an 80 m estimate
+flattened a compact multi-vertex turn. Anonymous-shape regressions reproduce
+both faults before the fix. At one recorded input 13 m before a right-turn TBT,
+the route candidate changes from 46.7 to approximately 26.5 km/h; at the TBT
+it changes from 39.5 to 18 km/h (the driver's configured minimum). These are
+same-input replay results, not measured post-fix vehicle speeds.

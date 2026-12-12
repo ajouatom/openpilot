@@ -800,6 +800,16 @@ class CarrotServ:
         return self.gas_override_speed, "gas"
       return desired_speed, source
 
+    if source == "route":
+      # A route contains successive bends, not one dismissible speed event.
+      # Honour the pedal while held, then resume the current spatial ceiling.
+      self.gas_override_speed = v_ego_kph if CS.gasPressed and not CS.brakePressed and CS.vEgo >= 0.1 else 0
+      self.gas_pressed_state = CS.gasPressed
+      self.source_last = source
+      if desired_speed < self.gas_override_speed:
+        return self.gas_override_speed, "gas"
+      return desired_speed, source
+
     # Vehicle speed-camera modes must not change the existing accelerator
     # override behavior for road limits, curves, or other navigation sources.
     if source != self.source_last:
