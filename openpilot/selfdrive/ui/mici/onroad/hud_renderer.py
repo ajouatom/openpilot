@@ -157,17 +157,20 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp):
   - tire temperature: 4-tire average.
   - battery temperature: BMS battTempMax; the caller passes NaN unless an EV profile is publishing, so the row only
     exists on EVs.
-  NaN tires are left out of the averages; '--' with no fresh read. tiresMonoTime and now_ns are both CLOCK_MONOTONIC.
+  NaN tires are left out of the averages. A row without a value is left out (owner 12-12: no "--"), so no fresh read
+  gives no tire rows at all. tiresMonoTime and now_ns are both CLOCK_MONOTONIC.
   """
   fresh = len(tires) == 4 and tires_mono_ns > 0 and 0 <= now_ns - tires_mono_ns <= OBD_TIRE_STALE_NS
   psi = [(t.pressurePsi, name) for t, name in zip(tires, OBD_TIRE_NAMES) if fresh and math.isfinite(t.pressurePsi)]
   temp = [t.temperatureC for t in tires if fresh and math.isfinite(t.temperatureC)]
   lowest = min(psi, default=None)
+  rows = []
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
-    rows = [(f"{lowest[0]:.1f}", lowest[1], "tire pressure", "low")]  # position in the unit slot: "29.8RR"
-  else:
-    rows = [(f"{sum(p for p, _ in psi) / len(psi):.1f}" if psi else "--", "psi", "tire pressure", "psi")]
-  rows.append((f"{round(sum(temp) / len(temp))}" if temp else "--", "°C", "tire temperature", "tire_temp"))
+    rows.append((f"{lowest[0]:.1f}", lowest[1], "tire pressure", "low"))  # position in the unit slot: "29.8RR"
+  elif psi:
+    rows.append((f"{sum(p for p, _ in psi) / len(psi):.1f}", "psi", "tire pressure", "psi"))
+  if temp:
+    rows.append((f"{round(sum(temp) / len(temp))}", "°C", "tire temperature", "tire_temp"))
   if math.isfinite(batt_temp):
     rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp"))
   return rows
@@ -496,6 +499,8 @@ class HudRenderer(Widget):
     obd = sm['obdData']
     batt = obd.battTempMax if obd.profile == "ev" and sm.alive['obdData'] else math.nan
     rows = obd_side_rows(obd.tires, obd.tiresMonoTime, time.monotonic_ns(), batt)
+    if not rows:
+      return
     colors = {"psi": rl.WHITE, "low": rl.Color(255, 70, 70, 255), "tire_temp": rl.Color(250, 199, 117, 255),  # amber
               "batt_temp": rl.Color(105, 214, 242, 255)}  # cyan
     font, right, first = self._font_display, rect.x + rect.width - 2, rect.y + 129

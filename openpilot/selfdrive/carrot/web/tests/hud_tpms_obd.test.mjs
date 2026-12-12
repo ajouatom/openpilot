@@ -62,6 +62,19 @@ test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures",
   assert.equal(fl.getAttribute("x"), "10");
 });
 
+test("missing values are not drawn; no tire at all hides the badge", () => {
+  const badge = createTpmsBadge(doc);
+  const [, fl, fr, rl, rr, tfl, tfr] = badge.el.children;
+  badge.update({ tpms: { fl: 40.6, fr: null, rl: 40.6, rr: 39.8, temp: [16, null, 17, 16], obd: true } });
+  assert.equal(fr.textContent, "");
+  assert.equal(tfr.textContent, "");  // no "--", and a null temp is not 0°
+  assert.equal(tfl.textContent, "16°");
+  assert.equal(badge.el.style.display, "");
+  badge.update({ tpms: null });
+  assert.equal(badge.el.style.display, "none");
+  assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["", "", "", ""]);
+});
+
 test("small screens scale the whole HUD instead of hiding zones; no clock", async () => {
   const { HUD_FIT_SIZE, hudScale, applyHudScale } = await import("../src/features/drive/contents/vision/hud/layout.js");
   assert.deepEqual({ ...HUD_FIT_SIZE }, { width: 480, height: 270 });  // smallest size where every zone fits (12-12)

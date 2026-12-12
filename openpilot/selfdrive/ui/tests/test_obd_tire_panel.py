@@ -56,6 +56,7 @@ def test_hud_draws_the_summary_in_the_side_column_from_obd_data():
                  "obd.profile == 'ev' and sm.alive['obdData']", "self._side_labels_until"):
     assert needle in draw, needle
   assert "dm_enabled" not in draw
+  assert "if not rows:" in draw  # nothing to show -> draw nothing (no labels box either)
   # owner 12-12: one line per item, tiny unit right after the value on its baseline, right-aligned
   assert "value_right = right - unit_size.x - 1" in draw
   assert "draw_text_ui_style(value, value_right, top, 23" in draw and "draw_text_ui_style(unit, right, baseline" in draw
@@ -156,7 +157,7 @@ def test_battery_row_only_with_a_value(helpers):
   tires = _tires(*[(40.0, 15.0)] * 4)
   assert _rows(helpers, tires, batt=23.6)[-1] == ("24", "°C", "battery temperature", "batt_temp")
   assert len(_rows(helpers, tires)) == 2  # non-EV / not read: NaN -> no row
-  assert _rows(helpers, [], 0, batt=-5.0)[-1] == ("-5", "°C", "battery temperature", "batt_temp")  # not tied to tire reads
+  assert _rows(helpers, [], 0, batt=-5.0) == [("-5", "°C", "battery temperature", "batt_temp")]  # not tied to tire reads
 
 
 @pytest.mark.parametrize("tires,mono", (
@@ -167,8 +168,8 @@ def test_battery_row_only_with_a_value(helpers):
   (_tires(*[(25.0, 15.0)] * 3), NOW),  # incomplete list
   (_tires(*[(math.nan, math.nan)] * 4), NOW),
 ))
-def test_missing_or_stale_reads_show_dashes_never_red(helpers, tires, mono):
-  assert [r[:2] + (r[3],) for r in _rows(helpers, tires, mono)] == [("--", "psi", "psi"), ("--", "°C", "tire_temp")]
+def test_missing_or_stale_reads_draw_no_tire_rows(helpers, tires, mono):
+  assert _rows(helpers, tires, mono) == []  # owner 12-12: nothing instead of "--"
 
 
 def test_thirty_seconds_old_is_still_shown(helpers):

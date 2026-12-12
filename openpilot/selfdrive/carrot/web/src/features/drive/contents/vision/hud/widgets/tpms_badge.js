@@ -59,19 +59,25 @@ export function createTpmsBadge(doc) {
     batt.style.display = showBatt ? "" : "none";
     setText(batt, showBatt ? `BAT ${Math.round(battTemp)}°` : "");
     root.setAttribute("viewBox", showBatt ? "0 0 80 84" : "0 0 80 68");
+    // owner 12-12: a value that is not there is not drawn (no "--"); no tire at all hides the whole badge
+    let anyTire = false;
     Object.entries(values).forEach(([key, text], i) => {
       const [x, y] = obd ? OBD_CELLS[key] : positions[key];
       text.setAttribute("x", x);
       text.setAttribute("y", y);
       text.setAttribute("font-size", obd ? 14 : 16);
-      const pressure = Number(tpms[key]);
+      const raw = tpms[key];
+      const pressure = raw == null ? NaN : Number(raw);
       const valid = Number.isFinite(pressure) && pressure >= 5 && pressure <= 100;
-      text.setAttribute("fill", !valid ? COLORS.muted : pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);
-      setText(text, valid ? (obd ? pressure.toFixed(1) : Math.round(pressure)) : "--");
-      const temp = obd ? Number(tpms.temp?.[i]) : NaN;
+      anyTire ||= valid;
+      text.setAttribute("fill", pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);
+      setText(text, valid ? (obd ? pressure.toFixed(1) : Math.round(pressure)) : "");
+      const rawTemp = obd ? tpms.temp?.[i] : null;
+      const temp = rawTemp == null ? NaN : Number(rawTemp);
       temps[key].style.display = obd ? "" : "none";
-      setText(temps[key], Number.isFinite(temp) ? `${Math.round(temp)}°` : "--");
+      setText(temps[key], valid && Number.isFinite(temp) ? `${Math.round(temp)}°` : "");
     });
+    root.style.display = anyTire || showBatt ? "" : "none";
   }
 
   return { el: root, update };
