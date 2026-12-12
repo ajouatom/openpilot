@@ -141,6 +141,23 @@ def calibrating_text(enabled: bool, ratio: float, samples: float, min_samples: i
   return f"속도 보정 중 {min(99, int(max(0.0, samples) * 100 / max(1, min_samples)))}%"
 
 
+# CPU-core + GPU usage bars next to the CPU/SR debug lines (owner 12-12). Pure helpers so the layout is testable.
+USAGE_BAR_W, USAGE_BAR_GAP, USAGE_SEP = 5, 1, 5  # px: bar width, gap between CPU bars, gap holding the CPU|GPU line
+# 65 px box: right of "SR: 15.8" (x 95-178 at font 18) it ends at x ~249, before the "jetSON 사용 중" badge (x 259)
+
+
+def usage_bar_xs(x, n_cpu):
+  """(bar x list: n CPU bars then the GPU bar, separator x, total width) for a box starting at x with 4 px padding."""
+  xs = [x + 4 + i * (USAGE_BAR_W + USAGE_BAR_GAP) for i in range(n_cpu)]
+  gpu_x = xs[-1] + USAGE_BAR_W + USAGE_SEP
+  return xs + [gpu_x], xs[-1] + USAGE_BAR_W + USAGE_SEP // 2, gpu_x + USAGE_BAR_W + 4 - x
+
+
+def usage_level(pct):
+  """0 normal (translucent white), 1 busy >= 85 % (amber), 2 saturated >= 95 % (red)."""
+  return 2 if pct >= 95 else 1 if pct >= 85 else 0
+
+
 # OBD side column (ObdBleDongle -> obdData). Pure helper so the rules are testable on a host.
 OBD_TIRE_STALE_NS = 30 * 10**9  # tiresMonoTime older than this shows "--"
 OBD_TIRE_LOW_PSI = 31.0  # below this the column shows that tire in red
@@ -260,6 +277,8 @@ class HudRenderer(Widget):
     self._can_draw_top_icons = True
     self._show_wheel_critical = False
     self._badges_bottom = 0.0  # lowest y of the eGPU/CAN badges in the last _paint; the calibration badge goes below
+    # leftmost x of the right badges (eGPU/Jetson, CAN, calibration); the usage bars stop short of last frame's value
+    self._badges_left = self._badges_left_prev = float('inf')
     self._side_labels_until = 0.0  # monotonic s until the side column names show (show_side_labels)
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -390,6 +409,7 @@ class HudRenderer(Widget):
     self._draw_steering_wheel(rect)
 
     self._badges_bottom = rect.y
+    self._badges_left_prev, self._badges_left = self._badges_left, float('inf')  # badges draw after the debug lines
     self._draw_egpu_badge(rect)
     self._draw_speed_calib_badge(rect)
 
@@ -444,6 +464,7 @@ class HudRenderer(Widget):
       color,
     )
     self._badges_bottom = badge.y + badge.height
+    self._badges_left = min(self._badges_left, badge.x)
     self._draw_can_badge(rect, badge)
 
   def _draw_can_badge(self, rect: rl.Rectangle, egpu) -> None:  # egpu: the drawn eGPU badge or None (pyray Rectangle is a factory, no `| None`)
@@ -462,6 +483,7 @@ class HudRenderer(Widget):
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, yellow)
     rl.draw_text_ex(self._font_semi_bold, "CAN", rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
     self._badges_bottom = badge.y + badge.height  # CAN is the lowest badge: alone at the top or under the eGPU badge
+    self._badges_left = min(self._badges_left, badge.x)
 
   def _draw_speed_calib_badge(self, rect: rl.Rectangle) -> None:
     # "속도 보정 중" while GpsSpeedCalib is on and no ratio is learned yet: same badge look/size as the eGPU/Jetson badge,
@@ -480,6 +502,7 @@ class HudRenderer(Widget):
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, yellow)
     rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
     self._badges_bottom = badge.y + badge.height
+    self._badges_left = min(self._badges_left, badge.x)
 
   def show_side_labels(self) -> bool:
     """Start the OBD_SIDE_LABEL_SEC labels. False when they are already up, so a tap then does its normal job."""
@@ -852,9 +875,33 @@ class HudRenderer(Widget):
 
     draw_text_ui_style(sr_text, info_x, sr_y, side_font, rl.Color(255, 255, 255, 210), font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
 
+    # owner 12-12: CPU cores + GPU as bars as tall as the CPU/SR lines, right of them; never into the right badges
+    right_limit = min(info_right if info_right is not None else float('inf'), self._badges_left_prev - 6)
+    self._draw_usage_bars(info_x + max(cpu_size.x, sr_size.x) + 6, cpu_y, sr_y + sr_size.y - cpu_y, right_limit)
+
     if road_name:
       draw_text_ui_style(road_name, info_x, road_y, side_font, rl.Color(255, 255, 255, 210), font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
 
+
+  def _draw_usage_bars(self, x: float, top: float, height: float, right_limit: float) -> None:
+    """Translucent box: one bar per CPU core (deviceState.cpuUsagePercent), a thin line, then the GPU bar
+    (gpuUsagePercent). Fill height = usage; amber >= 85 %, red >= 95 %. Skipped when it would not fit."""
+    ds = ui_state.sm['deviceState']
+    cpus = [max(0, min(100, int(u))) for u in ds.cpuUsagePercent]
+    if not cpus:
+      return
+    xs, sep_x, width = usage_bar_xs(x, len(cpus))
+    if x + width > right_limit or height < 12:
+      return
+    rl.draw_rectangle_rounded(rl.Rectangle(x, top, width, height), 0.2, 6, rl.Color(0, 0, 0, 110))
+    colors = (rl.Color(255, 255, 255, 150), rl.Color(250, 199, 117, 190), rl.Color(255, 80, 80, 190))
+    bar_top, bar_h = top + 4, height - 8
+    for bx, pct in zip(xs, cpus + [max(0, min(100, int(ds.gpuUsagePercent)))]):
+      rl.draw_rectangle_lines_ex(rl.Rectangle(bx, bar_top, USAGE_BAR_W, bar_h), 1, rl.Color(255, 255, 255, 70))
+      fill = round((bar_h - 2) * pct / 100)
+      if fill > 0:
+        rl.draw_rectangle(int(bx + 1), int(bar_top + bar_h - 1 - fill), USAGE_BAR_W - 2, fill, colors[usage_level(pct)])
+    rl.draw_line_ex(rl.Vector2(sep_x, bar_top), rl.Vector2(sep_x, bar_top + bar_h), 1, rl.Color(255, 255, 255, 110))
 
   def _get_gear_text(self) -> str:
     sm = ui_state.sm
