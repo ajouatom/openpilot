@@ -56,9 +56,10 @@ def test_hud_draws_the_summary_in_the_side_column_from_obd_data():
                  "obd.profile == 'ev' and sm.alive['obdData']", "self._side_labels_until"):
     assert needle in draw, needle
   assert "dm_enabled" not in draw
-  # value and unit right-aligned on the same edge (owner 12-12: centred values drifted off their units)
-  assert "draw_text_ui_style(value, right," in draw and "align='right_center'" in draw
-  assert "draw_text_ui_style(unit, right," in draw and "align='right_top'" in draw
+  # owner 12-12: one line per item, tiny unit right after the value on its baseline, right-aligned
+  assert "value_right = right - unit_size.x - 1" in draw
+  assert "draw_text_ui_style(value, value_right, top, 23" in draw and "draw_text_ui_style(unit, right, baseline" in draw
+  assert "rect.y + 129" in draw  # rows start above the compact DM preview (y 144)
 
 
 def test_road_view_draws_it_outside_the_scissor_under_the_ball():
@@ -152,9 +153,9 @@ def test_thirty_seconds_old_is_still_shown(helpers):
 
 def test_one_low_tire_is_not_hidden_by_the_average(helpers):
   # average 37.5 would look fine: show the low tire with its position, red
-  assert _rows(helpers, _tires((40.0, 15.0), (40.0, 15.0), (40.0, 15.0), (30.0, 16.0)))[0] == ("30.0", "RR psi", "tire pressure", "low")
-  assert _rows(helpers, _tires((30.5, 15.0), (40.0, 15.0), (40.0, 15.0), (29.84, 16.0)))[0][:2] == ("29.8", "RR psi")
-  assert _rows(helpers, _tires((30.9, 15.0), (31.0, 15.0), (40.0, 15.0), (40.0, 16.0)))[0][:2] == ("30.9", "FL psi")
+  assert _rows(helpers, _tires((40.0, 15.0), (40.0, 15.0), (40.0, 15.0), (30.0, 16.0)))[0] == ("30.0", "RR", "tire pressure", "low")
+  assert _rows(helpers, _tires((30.5, 15.0), (40.0, 15.0), (40.0, 15.0), (29.84, 16.0)))[0][:2] == ("29.8", "RR")
+  assert _rows(helpers, _tires((30.9, 15.0), (31.0, 15.0), (40.0, 15.0), (40.0, 16.0)))[0][:2] == ("30.9", "FL")
   assert _rows(helpers, _tires(*[(31.0, 15.0)] * 4))[0][3] == "psi"  # 31 itself is fine
   assert _rows(helpers, _tires((40.0, 15.0), (40.0, 15.0), (40.0, 15.0), (30.0, 17.0)))[1][0] == "16"  # temp stays the average
 

@@ -76,4 +76,5 @@ def test_calibrating_badge_is_drawn_after_the_egpu_badge():
 
 
 def test_true_speed_font():
-  assert "true_font = 30" in ast.unparse(_method(_tree(HUD), "HudRenderer", "_draw_set_speed"))  # owner 12-11: bigger than 18
+  draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "_draw_set_speed"))
+  assert "true_font = 36" in draw and "int(cur_y + cur_size.y - 14)" in draw  # owner 12-12: 18 -> 36, ends inside 240

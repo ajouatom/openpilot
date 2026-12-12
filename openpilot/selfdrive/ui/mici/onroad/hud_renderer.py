@@ -164,7 +164,7 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp):
   temp = [t.temperatureC for t in tires if fresh and math.isfinite(t.temperatureC)]
   lowest = min(psi, default=None)
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
-    rows = [(f"{lowest[0]:.1f}", f"{lowest[1]} psi", "tire pressure", "low")]
+    rows = [(f"{lowest[0]:.1f}", lowest[1], "tire pressure", "low")]  # position in the unit slot: "29.8RR"
   else:
     rows = [(f"{sum(p for p, _ in psi) / len(psi):.1f}" if psi else "--", "psi", "tire pressure", "psi")]
   rows.append((f"{round(sum(temp) / len(temp))}" if temp else "--", "°C", "tire temperature", "tire_temp"))
@@ -476,12 +476,14 @@ class HudRenderer(Widget):
     self._side_labels_until = time.monotonic() + OBD_SIDE_LABEL_SEC
 
   def draw_obd_tires_side(self, rect: rl.Rectangle) -> None:
-    """Tire psi / tire degC / battery degC (EV) at the bottom of the black 60 px side column. Display only.
+    """Tire psi / tire degC / battery degC (EV), one line each in the black 60 px side column. Display only.
 
     rect = the whole road view. Outside the HUD's scissor, so AugmentedRoadView calls it after end_scissor_mode. The
-    traffic light and confidence ball are drawn after it: they sit at the top while engaged; a ball sliding down on low
-    confidence covers the text. Values 23 = the old grid's psi size, the smallest the owner reads on the C4; units tiny
-    (owner 12-11). For OBD_SIDE_LABEL_SEC after show_side_labels() the English names show left of the column.
+    traffic light and confidence ball are drawn after it (top of the column while engaged; a ball sliding down on low
+    confidence covers the text). Owner 12-12: value 23 (the old grid's psi size, the smallest they read) with a tiny
+    unit on the same line, right-aligned, decimals kept. "40.3" + "psi" is ~72 px, wider than the column, so the rows
+    start at y 115: the psi row may reach x ~462 while the compact DM preview (x 382-466) begins at y 144.
+    For OBD_SIDE_LABEL_SEC after show_side_labels() the English names show left of the rows.
     """
     if not (ui_state.started and ui_state.obd_ble_dongle):
       return
@@ -491,23 +493,26 @@ class HudRenderer(Widget):
     rows = obd_side_rows(obd.tires, obd.tiresMonoTime, time.monotonic_ns(), batt)
     colors = {"psi": rl.WHITE, "low": rl.Color(255, 70, 70, 255), "tire_temp": rl.Color(250, 199, 117, 255),  # amber
               "batt_temp": rl.Color(105, 214, 242, 255)}  # cyan
-    side_x, right, bottom = rect.x + rect.width - SIDE_PANEL_WIDTH, rect.x + rect.width - 4, rect.y + rect.height - 2
-    labels = time.monotonic() < self._side_labels_until
-    if labels:
-      label_w = max(measure_text_cached(self._font_display, label, 23).x for _, _, label, _ in rows)
-      top = bottom - 42 * len(rows) - 2
-      rl.draw_rectangle_rounded(rl.Rectangle(side_x - label_w - 18, top, label_w + 16, bottom - top), 0.15, 8,
-                                rl.Color(0, 0, 0, 170))
-    for i, (value, unit, label, kind) in enumerate(rows):
-      row_bottom = bottom - 42 * (len(rows) - 1 - i)  # 42 px rows stacked up from the bottom edge
-      color = colors[kind]
-      # value and unit share the right edge so short values ("16") line up with their unit (owner 12-12)
-      draw_text_ui_style(value, right, row_bottom - 27, 23, color, font=self._font_display,
-                         border_width=1.0, shadow_offset=2.0, align="right_center", y_offset=0.0)
-      draw_text_ui_style(unit, right, row_bottom - 14, 12, rl.Color(255, 70, 70, 255) if kind == "low" else rl.Color(170, 170, 170, 235),
-                         font=self._font_display, border_width=0.0, shadow_offset=1.0, align="right_top", y_offset=0.0)
-      if labels:
-        draw_text_ui_style(label, side_x - 10, row_bottom - 27, 23, color, font=self._font_display, border_width=1.0,
+    font, right, first = self._font_display, rect.x + rect.width - 2, rect.y + 129
+    lefts = []
+    for i, (value, unit, _, kind) in enumerate(rows):
+      value_size, unit_size = measure_text_cached(font, value, 23), measure_text_cached(font, unit, 8)
+      top = first + 30 * i - value_size.y / 2
+      baseline = top + value_size.y * 0.88  # KaiGenGothicKR ascent / (ascent + descent): units sit on the digits' baseline
+      value_right = right - unit_size.x - 1
+      lefts.append(value_right - value_size.x)
+      draw_text_ui_style(value, value_right, top, 23, colors[kind], font=font, border_width=1.0, shadow_offset=2.0,
+                         align="right_top", y_offset=0.0)
+      draw_text_ui_style(unit, right, baseline - unit_size.y * 0.88, 8,
+                         colors["low"] if kind == "low" else rl.Color(170, 170, 170, 235), font=font, border_width=0.0,
+                         shadow_offset=1.0, align="right_top", y_offset=0.0)
+    if time.monotonic() < self._side_labels_until:
+      label_right = min(lefts) - 8
+      label_w = max(measure_text_cached(font, label, 23).x for _, _, label, _ in rows)
+      rl.draw_rectangle_rounded(rl.Rectangle(label_right - label_w - 8, first - 17, label_w + 14, 30 * (len(rows) - 1) + 34),
+                                0.15, 8, rl.Color(0, 0, 0, 170))
+      for i, (_, _, label, kind) in enumerate(rows):
+        draw_text_ui_style(label, label_right, first + 30 * i, 23, colors[kind], font=font, border_width=1.0,
                            shadow_offset=2.0, align="right_center", y_offset=0.0)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
@@ -922,7 +927,7 @@ class HudRenderer(Widget):
     cur_text = str(cur_speed_int)
 
     true_text = true_speed_text(self.v_ego, ui_state.gps_speed_ratio, ui_state.is_metric, self.speed)
-    true_font = 30  # owner 12-11: bigger than 18; 30 is the largest that ends inside the panel (top ~194 + 34.8 < 230)
+    true_font = 36  # owner 12-12: bigger again; 4 px higher (below) it ends at y ~232 of 240, 40 would touch the "100"
 
     cur_font = 80
     cur_size = measure_text_cached(self._font_display, cur_text, cur_font)
@@ -940,7 +945,7 @@ class HudRenderer(Widget):
     if true_text:
       true_size = measure_text_cached(self._font_display, true_text, true_font)
       true_x = max(panel_x + 4, int(cur_x + (cur_size.x - true_size.x) * 0.5))  # centred under the big number
-      draw_text_ui_style(true_text, true_x, int(cur_y + cur_size.y - 10), true_font, rl.Color(210, 210, 210, 235),
+      draw_text_ui_style(true_text, true_x, int(cur_y + cur_size.y - 14), true_font, rl.Color(210, 210, 210, 235),
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="left_top", y_offset=0.0)
 
     mode_text, mode_color = self._get_driving_mode_text_and_color()
