@@ -101,26 +101,26 @@ impl CarrotPlanner {
         // 1.4 -> 10 km/h). Once stopped, a green starts the car as before.
         let approaching = self.x_state == XState::E2eStop;
         let slow_roll = approaching && input.car.v_ego < 3.;
-        let start_candidate = if self.signal_detection_suspended {
+        if self.signal_detection_suspended {
             self.traffic_state = TrafficState::Off;
             self.stop_sign_count = 0;
             self.start_sign_count = 0;
-            false
         } else {
-            self.check_stopping(input, cruise, resumed)?
-        };
+            self.check_stopping(input, cruise, resumed)?;
+        }
         let detect = self.driving_mode != DrivingMode::High && self.config.traffic_light_mode != 0;
         if !detect {
             self.traffic_state = TrafficState::Off;
         }
-        // A start candidate reports Off before Green. Keep the existing
-        // MPC target until the state machine accepts release.
-        let pending_start = approaching
+        // Off can mean an inconclusive frame or an unconfirmed start.
+        // Neither should move an active line or remove it from the MPC.
+        let hold_line = approaching
             && detect
+            && !self.signal_detection_suspended
             && self.stop_distance < 300.
-            && start_candidate
-            && self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES;
-        let stop_hold = slow_roll || pending_start;
+            && self.traffic_state != TrafficState::Red
+            && (slow_roll || self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES);
+        let stop_hold = slow_roll || hold_line;
         let position = *input
             .model
             .position
@@ -128,7 +128,7 @@ impl CarrotPlanner {
             .get(31)
             .ok_or(Error::Contract("missing traffic stop horizon"))?;
         // A go horizon must not move the filtered line away if red returns.
-        if self.model_updated && !pending_start {
+        if self.model_updated && !hold_line {
             self.stop_filter.push(position);
             self.stop_filter2.push(self.stop_filter.median()?);
             self.x_stop = self.stop_filter2.mean()?;
@@ -136,7 +136,7 @@ impl CarrotPlanner {
         let stop_raw = self.x_stop;
         let stop_rl = match self.stop_x_rate_limited {
             None => stop_raw,
-            Some(previous) if !self.model_updated || pending_start => previous,
+            Some(previous) if !self.model_updated || hold_line => previous,
             Some(previous) if stop_raw > previous => stop_raw,
             Some(previous) => maximum(previous - (input.car.v_ego * 0.05 + 0.5), stop_raw),
         };

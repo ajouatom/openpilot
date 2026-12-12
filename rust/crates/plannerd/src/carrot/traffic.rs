@@ -11,14 +11,12 @@ use openpilot_control_policy::math::{interp, maximum, minimum};
 pub(super) const GREEN_RELEASE_FRAMES: u64 = 20;
 
 impl CarrotPlanner {
-    /// Return whether the horizon suggests starting. The raw speed can
-    /// preserve an existing stop while the filter catches up, never release it.
     pub(super) fn check_stopping(
         &mut self,
         input: &Input<'_>,
         cruise: f64,
         resumed: bool,
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
         let velocities = &input.model.velocity.x;
         let last_v = *velocities
             .last()
@@ -35,8 +33,7 @@ impl CarrotPlanner {
             self.velocity_filter.push(last_v);
         }
         let model_v = self.velocity_filter.mean()?;
-        let starts = |speed: f64| speed > 5. || speed > first_v + 2.;
-        let start = starts(model_v);
+        let start = model_v > 5. || model_v > first_v + 2.;
         let speed_kph = input.car.v_ego * 3.6;
         let stop = if speed_kph < 1. {
             model_x < 20. && model_v < 10.
@@ -78,7 +75,7 @@ impl CarrotPlanner {
         } else {
             TrafficState::Off
         };
-        Ok(!stop && (start || starts(last_v)))
+        Ok(())
     }
 
     pub(super) fn transition(
@@ -144,16 +141,17 @@ impl CarrotPlanner {
                         let ratio = interp(car.v_ego * 3.6, &[0., 100.], &[1., 0.7])?;
                         let stop = stop_rl * interp(stop_rl, &[0., 50.], &[1., ratio])?;
                         if stop_hold {
-                            // A green/off frame carries the model's go plan
-                            // (~140 m) into the stop filters for ~1 s. Track
-                            // only frames that plan a stop, so the target
-                            // dead-reckons through them onto the line.
+                            // Refine the line at low speed only if both the
+                            // filtered decision and the raw model plan a stop.
                             let v = &input.model.velocity.x;
                             let planned_stop = match (v.first(), v.last()) {
                                 (Some(first), Some(last)) => *last < maximum(3., first * 0.7),
                                 _ => false,
                             };
-                            let update = self.model_updated && car.v_ego < 3. && planned_stop;
+                            let update = self.model_updated
+                                && car.v_ego < 3.
+                                && self.traffic_state == TrafficState::Red
+                                && planned_stop;
                             if update && self.actual_stop_distance > 10. {
                                 if let Some(&x) = input.model.position.x.get(31) {
                                     let hold = x * interp(x, &[0., 50.], &[1., ratio])?;

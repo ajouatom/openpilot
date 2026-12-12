@@ -597,6 +597,56 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn an_inconclusive_frame_cannot_move_or_erase_an_active_stop() -> Result<(), Error> {
+        let radar = Radar::default();
+        for speed in [2., 11.] {
+            let car = CarState {
+                v_ego: speed,
+                ..CarState::default()
+            };
+            let mut red = Model::default();
+            red.position.x = vec![40.; 33];
+            red.position.y = vec![0.; 33];
+            red.velocity.x = vec![speed, 0.];
+            let mut uncertain = red.clone();
+            uncertain.position.x.fill(140.);
+            let mut go = uncertain.clone();
+            go.velocity.x[1] = 12.;
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            let mut input = observation(&car, &red, &radar);
+            for _ in 0..10 {
+                input.model_ns += 50_000_000;
+                step(&mut planner, &input)?;
+            }
+            assert_eq!(planner.traffic_state, TrafficState::Red);
+            assert_eq!(planner.x_state, XState::E2eStop);
+            let mut remaining = planner.stop_distance;
+            for frame in 0..=25 {
+                input.model = if frame == 0 { &uncertain } else { &go };
+                input.model_ns += 50_000_000;
+                remaining -= speed * 0.05;
+                for _ in 0..2 {
+                    input.radar_ns += 25_000_000;
+                    step(&mut planner, &input)?;
+                    if frame == 0 {
+                        assert_eq!(planner.traffic_state, TrafficState::Off);
+                        assert_eq!(planner.start_sign_count, 0);
+                    }
+                    if speed < 3. || planner.start_sign_count < 20 {
+                        assert_eq!(planner.x_state, XState::E2eStop);
+                        assert_eq!(planner.stop_distance, remaining);
+                        assert_eq!(planner.x_stop, 40.);
+                    } else {
+                        assert_eq!(planner.x_state, XState::E2eCruise);
+                        assert_eq!(planner.stop_distance, 1000.);
+                    }
+                }
+            }
+            assert!(planner.start_sign_count >= 20);
+        }
+        Ok(())
+    }
+    #[test]
     fn a_pedal_or_near_lead_still_overrides_a_pending_green() -> Result<(), Error> {
         let car = CarState {
             v_ego: 11.,
