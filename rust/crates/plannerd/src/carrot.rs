@@ -498,6 +498,88 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn invalid_change_desire_drops_gap_credit_and_restarts_counting() -> Result<(), Error> {
+        use crate::lane_change_gap::Reason;
+        use openpilot_cereal::log_capnp::LaneChangeState;
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        let car = CarState {
+            left_blinker: true,
+            v_ego: 11.,
+            ..CarState::default()
+        };
+        let radar = Radar::default();
+        let mut model = Model::default();
+        model.meta.lane_change_state = LaneChangeState::LaneChangeStarting;
+        let desires = [Some(0.7), None, Some(f64::NAN), Some(1.1), Some(0.6)];
+        for (index, value) in desires.into_iter().enumerate() {
+            model.meta.desire_state = vec![0.; 3];
+            model.meta.desire_state.extend(value);
+            let mut input = observation(&car, &model, &radar);
+            input.model_ns = (index as u64 + 1) * 50_000_000;
+            input.radar_ns = input.model_ns;
+            input.lane_valid = true;
+            planner.observe_model(input.model_ns);
+            planner.update_desire(&input)?;
+            assert!(planner.lane_change_active);
+            if index == 0 || index == 4 {
+                assert_eq!(planner.desire_state_count, 1);
+                assert_eq!(planner.desire_state, value.unwrap());
+            } else {
+                assert_eq!(planner.desire_state_count, 0);
+                assert_eq!(planner.desire_state, 0.);
+                assert_eq!(planner.lane_change_gap.reason, Reason::InvalidInput);
+                assert_eq!(planner.lane_change_gap.confidence, 0.);
+                assert!(planner.lane_change_gap.targets.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_pedal_or_near_lead_still_overrides_a_pending_green() -> Result<(), Error> {
+        let car = CarState {
+            v_ego: 11.,
+            ..CarState::default()
+        };
+        let gas = CarState {
+            gas_pressed: true,
+            ..car.clone()
+        };
+        let radar = Radar::default();
+        let mut near = radar;
+        near.lead_one.status = true;
+        near.lead_one.d_rel = 12.;
+        let mut go = Model::default();
+        go.position.x = vec![140.; 33];
+        go.position.y = vec![0.; 33];
+        go.velocity.x = vec![11., 12.];
+        for (driver, leads, expected) in [
+            (&gas, &radar, XState::E2eCruise),
+            (&car, &near, XState::Lead),
+        ] {
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            planner.x_state = XState::E2eStop;
+            planner.actual_stop_distance = 25.;
+            planner.stop_distance = 25.;
+            planner.x_stop = 25.;
+            let mut input = observation(&car, &go, &radar);
+            input.model_ns = 50_000_000;
+            step(&mut planner, &input)?;
+            assert_eq!(planner.start_sign_count, 1);
+            assert_eq!(planner.x_state, XState::E2eStop);
+            assert!(planner.stop_distance < 25.);
+            input.car = driver;
+            input.radar = leads;
+            input.radar_ns += 25_000_000;
+            step(&mut planner, &input)?;
+            assert_eq!(planner.x_state, expected);
+            assert_eq!(planner.stop_distance, 1000.);
+            assert_eq!(planner.start_sign_count, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn camera_loss_restarts_green_confirmation_and_keeps_the_line() -> Result<(), Error> {
         let car = CarState {
             v_ego: 11.,

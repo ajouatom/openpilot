@@ -14,11 +14,14 @@ impl CarrotPlanner {
             meta.lane_change_state,
             LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing
         );
-        if meta.lane_change_state == LaneChangeState::LaneChangeStarting {
-            self.desire_state = *meta
-                .desire_state
-                .get(if car.left_blinker { 3 } else { 4 })
-                .ok_or(Error::Contract("missing lane-change desire"))?;
+        let starting = meta.lane_change_state == LaneChangeState::LaneChangeStarting;
+        let desire = meta
+            .desire_state
+            .get(if car.left_blinker { 3 } else { 4 })
+            .copied()
+            .filter(|p| (0. ..=1.).contains(p));
+        if let Some(probability) = desire.filter(|_| starting) {
+            self.desire_state = probability;
             if self.model_updated {
                 self.desire_state_count = self.desire_state_count.saturating_add(1);
             }
@@ -38,7 +41,10 @@ impl CarrotPlanner {
         } else {
             self.lane_change_tracker.direction()
         };
+        // A partial prediction must neither terminate planning nor grant gap
+        // relief. Keep lane_change_active so other acceleration assists stay off.
         let valid = input.lane_valid
+            && (!starting || desire.is_some())
             && input.model_ns != 0
             && input.radar_ns != 0
             && input.model_ns.abs_diff(input.radar_ns) <= 200_000_000;

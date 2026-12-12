@@ -18,6 +18,28 @@ pub struct Decoded {
     pub curve_speed: f64,
 }
 
+// A valid event can still contain a short or nonfinite trajectory. The two
+// planners use different axes. A missing steering input must not suppress a
+// usable stop prediction, and a missing acceleration must not disable steering.
+pub(super) fn usable_trajectories(model: &Model) -> (bool, bool) {
+    let valid = |v: &[f64]| v.len() == 33 && v.iter().all(|x| x.is_finite());
+    let shared = valid(&model.position.x) && valid(&model.position.y) && valid(&model.velocity.x);
+    let longitudinal = shared
+        && valid(&model.acceleration.x)
+        && model.action.desired_acceleration.is_finite()
+        && model.action.desired_velocity.is_finite();
+    let lateral = shared
+        && valid(&model.position.t)
+        && model.position.t.windows(2).all(|pair| pair[0] < pair[1])
+        && valid(&model.position.z)
+        && valid(&model.velocity.y)
+        && valid(&model.velocity.z)
+        && model.orientation.x.len() == 33
+        && valid(&model.orientation.z)
+        && valid(&model.orientation_rate.z);
+    (longitudinal, lateral)
+}
+
 impl Decoded {
     pub fn read(views: &Views<'_>) -> Result<Self, Error> {
         let navigation = views.navigation()?;
@@ -182,6 +204,60 @@ fn noo_car(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn full_model() -> Model {
+        let axis = crate::model::Trajectory {
+            x: vec![0.; 33],
+            y: vec![0.; 33],
+            z: vec![0.; 33],
+            t: (0..33).map(f64::from).collect(),
+        };
+        Model {
+            position: axis.clone(),
+            velocity: axis.clone(),
+            acceleration: axis.clone(),
+            orientation: axis.clone(),
+            orientation_rate: axis,
+            ..Model::default()
+        }
+    }
+
+    #[test]
+    fn incomplete_motion_inputs_only_block_the_affected_plan() {
+        let mut model = full_model();
+        assert_eq!(usable_trajectories(&model), (true, true));
+        model.acceleration.x.truncate(32);
+        assert_eq!(usable_trajectories(&model), (false, true));
+        model.acceleration.x.push(0.);
+        model.action.desired_velocity = f64::NAN;
+        assert_eq!(usable_trajectories(&model), (false, true));
+        model.action.desired_velocity = 0.;
+        model.velocity.y.truncate(32);
+        assert_eq!(usable_trajectories(&model), (true, false));
+        model.velocity.y.push(0.);
+        model.orientation_rate.z[32] = f64::INFINITY;
+        assert_eq!(usable_trajectories(&model), (true, false));
+        model.orientation_rate.z[32] = 0.;
+        model.position.x[31] = f64::NAN;
+        assert_eq!(usable_trajectories(&model), (false, false));
+        model.position.x[31] = 0.;
+        model.position.y.clear();
+        assert_eq!(usable_trajectories(&model), (false, false));
+    }
+
+    #[test]
+    fn a_bad_time_axis_cannot_reapply_offsets_to_the_previous_path() {
+        let mut model = full_model();
+        for time in [9., 8., f64::NAN, f64::INFINITY] {
+            model.position.t[10] = time;
+            assert_eq!(usable_trajectories(&model), (true, false));
+        }
+        model.position.t[10] = 10.;
+        model.position.t.truncate(32);
+        assert_eq!(usable_trajectories(&model), (true, false));
+        model.position.t.push(32.);
+        assert_eq!(usable_trajectories(&model), (true, true));
+    }
 
     #[test]
     fn a_can_timeout_invalidates_even_a_nominally_valid_vehicle() -> Result<(), Error> {

@@ -1,4 +1,8 @@
-use super::{views::Views, Output, Planner};
+use super::{
+    inputs::{usable_trajectories, Decoded},
+    views::Views,
+    Output, Planner,
+};
 use crate::{platform::Clock, radar_decode, types::PlannerMode, Error};
 use openpilot_cereal::log_capnp::longitudinal_plan::PlanningTrigger;
 use openpilot_logging::{Fields, Number, Value};
@@ -92,7 +96,7 @@ impl Planner {
         }
         let model_topic = state.topic("modelV2")?;
         let model_ns = model_topic.log_mono_time;
-        let previous = self.last_lateral_ns;
+        let previous = self.last_model_ns;
         let model_ready = model_ns >= previous && current_sample(model_topic, now_ns);
         let lateral_due = model_ready && model_topic.updated && model_ns > previous;
         let gap = lateral_due
@@ -132,14 +136,28 @@ impl Planner {
             longitudinal_run: run,
             timings: Vec::new(),
         };
-        // Both steps see the same immutable subscriber state. Never keep the
-        // decoded trajectories beyond this tick, including on liveTracks ticks.
-        let decoded = if run {
-            let (elapsed, decoded) = self.longitudinal_step(
+        if !run && !lateral_due {
+            return Ok(tick);
+        }
+        // Decode once even on simultaneous model and liveTracks updates.
+        let started = clock.monotonic();
+        let decoded = Decoded::read(&views)?;
+        let (longitudinal, lateral) = usable_trajectories(&decoded.model);
+        if !longitudinal {
+            self.carrot.interrupt_model();
+        }
+        if !lateral {
+            self.lateral.interrupt_model();
+        }
+        tick.longitudinal_run = run && longitudinal;
+        if tick.longitudinal_run {
+            let elapsed = self.longitudinal_step(
                 &views,
+                &decoded,
                 &radar,
                 radar_valid,
                 trigger,
+                started,
                 parameters,
                 clock,
                 output,
@@ -147,17 +165,24 @@ impl Planner {
             self.last_longitudinal_ns = topic.log_mono_time;
             tick.timings
                 .push(("longitudinal_ms".into(), Number::Float(elapsed)));
-            Some(decoded)
-        } else {
-            None
-        };
+        }
         if lateral_due {
-            let [age, elapsed] = self.lateral_step(&views, decoded, parameters, clock, output)?;
-            self.last_lateral_ns = model_ns;
-            tick.timings
-                .push(("model_age_at_lateral_ms".into(), Number::Float(age)));
-            tick.timings
-                .push(("lateral_and_assistance_ms".into(), Number::Float(elapsed)));
+            // A malformed lateral axis must not look like an interruption of
+            // otherwise continuous longitudinal camera evidence.
+            self.last_model_ns = model_ns;
+            if lateral {
+                let started = if tick.longitudinal_run {
+                    clock.monotonic()
+                } else {
+                    started
+                };
+                let [age, elapsed] =
+                    self.lateral_step(&views, &decoded, started, parameters, clock, output)?;
+                tick.timings
+                    .push(("model_age_at_lateral_ms".into(), Number::Float(age)));
+                tick.timings
+                    .push(("lateral_and_assistance_ms".into(), Number::Float(elapsed)));
+            }
         }
         Ok(tick)
     }

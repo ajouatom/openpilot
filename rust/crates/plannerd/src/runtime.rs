@@ -52,7 +52,7 @@ pub struct Planner {
     departure: LaneDeparture,
     live_tracks: bool,
     model_frame: u64,
-    last_lateral_ns: u64,
+    last_model_ns: u64,
     last_longitudinal_ns: u64,
     signals: signals::RuntimeSignals,
 }
@@ -97,7 +97,7 @@ impl Planner {
                 departure,
                 live_tracks,
                 model_frame: 0,
-                last_lateral_ns: 0,
+                last_model_ns: 0,
                 last_longitudinal_ns: 0,
                 signals: signals::RuntimeSignals::new_at(signal_mode, signal_constructed_at),
             },

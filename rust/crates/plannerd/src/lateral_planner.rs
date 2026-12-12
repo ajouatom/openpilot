@@ -184,25 +184,22 @@ impl LateralPlanner {
         self.ego_speed = speed;
         self.curve_speed = input.curve_speed;
         let model = input.model;
-        if model.position.x.len() == 33
-            && model.orientation.x.len() == 33
-            && model.velocity.x.len() == 33
-        {
-            self.path = columns(&model.position)?;
-            self.times.clone_from(&model.position.t);
-            self.yaw = array(&model.orientation.z)?;
-            self.yaw_rate = array(&model.orientation_rate.z)?;
-            self.planned_speed = columns(&model.velocity)?
-                .map(|[x, y, z]| clip((x * x + y * y + z * z).sqrt(), 1., f64::INFINITY));
-            self.ego_speed = self.planned_speed[0];
-            self.laneless_only = !self.model_speed_guard.update(
-                input.car.v_ego,
-                model.velocity.x[0],
-                model.velocity.x[32],
-            );
-        } else {
+        if model.orientation.x.len() != 33 || model.position.t.len() != 33 {
             self.interrupt_model();
+            return Err(Error::Contract("lateral model trajectory dimensions"));
         }
+        self.path = columns(&model.position)?;
+        self.times.clone_from(&model.position.t);
+        self.yaw = array(&model.orientation.z)?;
+        self.yaw_rate = array(&model.orientation_rate.z)?;
+        self.planned_speed = columns(&model.velocity)?
+            .map(|[x, y, z]| clip((x * x + y * y + z * z).sqrt(), 1., f64::INFINITY));
+        self.ego_speed = self.planned_speed[0];
+        self.laneless_only = !self.model_speed_guard.update(
+            input.car.v_ego,
+            model.velocity.x[0],
+            model.velocity.x[32],
+        );
         self.lane.parse_model(model)?;
         if self.lane_speed == 0. || self.laneless_only {
             self.lane_mode = false;

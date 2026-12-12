@@ -18,20 +18,21 @@ impl Planner {
     pub(super) fn longitudinal_step(
         &mut self,
         views: &Views<'_>,
+        decoded: &Decoded,
         radar: &Radar,
         radar_valid: bool,
         trigger: PlanningTrigger,
+        started: f64,
         parameters: &mut impl Parameters,
         clock: &impl Clock,
         output: &mut impl Output,
-    ) -> Result<(f64, Decoded), Error> {
+    ) -> Result<f64, Error> {
         let state = views.0;
         let radar_topic = state.topic("radarState")?;
         let model_topic = state.topic("modelV2")?;
         let live = state.topic("liveTracks")?;
         let use_live = trigger == PlanningTrigger::LiveTracks;
         let experimental = views.selfdrive()?.get_experimental_mode();
-        let started = clock.monotonic();
         let fast_started = if use_live {
             Some(clock.monotonic())
         } else {
@@ -43,7 +44,7 @@ impl Planner {
                 radar,
                 points.each_ref().map(Option::as_ref),
                 FastInput {
-                    ego_speed: f64::from(views.car()?.get_v_ego()),
+                    ego_speed: decoded.car.v_ego,
                     radar_mono_ns: radar_topic.log_mono_time,
                     live_mono_ns: live.log_mono_time,
                     radar_valid,
@@ -63,8 +64,8 @@ impl Planner {
                     && views.controls()?.get_long_control_state()? == LongControlState::Stopping
                     && !experimental
                     && self.carrot.mode == PlannerMode::Acc
-                    && !views.car()?.get_gas_pressed(),
-                speed: f64::from(views.car()?.get_v_ego()),
+                    && !decoded.car.gas_pressed,
+                speed: decoded.car.v_ego,
                 mono_time_ns: radar_topic.log_mono_time,
                 valid: radar_valid
                     && views.available(&["carState", "controlsState"])?
@@ -73,7 +74,6 @@ impl Planner {
             live.log_mono_time,
             live_mask,
         )?;
-        let decoded = Decoded::read(views)?;
         let input = decoded.longitudinal(views, &stopping, radar_valid)?;
         let mut signals = super::super::signals::Source::new(
             &mut self.signals,
@@ -124,6 +124,6 @@ impl Planner {
         if let Some(bytes) = publication::noo_stop(&self.longitudinal, clock.message_time()?)? {
             output.send("nooStop", &bytes)?;
         }
-        Ok(((clock.monotonic() - started) * 1000., decoded))
+        Ok((clock.monotonic() - started) * 1000.)
     }
 }
