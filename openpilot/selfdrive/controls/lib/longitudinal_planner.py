@@ -24,7 +24,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   get_lead_preview_request,
   rate_limit_preview,
 )
-from openpilot.selfdrive.controls.lib.stop_go_assist import DEPART_ACCEL, departure_go, soft_stop, stop_guard
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH
+from openpilot.selfdrive.controls.lib.stop_go_assist import departure_accel, departure_go, soft_stop, stop_guard
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
@@ -431,7 +432,8 @@ class LongitudinalPlanner:
     cs = sm['carState']
     self.since_standstill = 0.0 if cs.standstill else self.since_standstill + self.dt
     mode = carrot.stopGoAssist
-    if (mode <= 0 or reset_state or self.mpc.mode != 'acc' or cs.gasPressed or cs.brakePressed
+    stop_strength = getattr(carrot, 'stopGoStopStrength', DEFAULT_STRENGTH)
+    if (mode <= 0 or stop_strength == 0 or reset_state or self.mpc.mode != 'acc' or cs.gasPressed or cs.brakePressed
         or carrot.soft_hold_active or carrot.lane_change_active):
       return
     lead = sm['radarState'].leadOne
@@ -440,17 +442,18 @@ class LongitudinalPlanner:
     allow_relax = not force_slow_decel and self.mpc.source == 'lead0' and not sm['radarState'].leadTwo.status
     a_target = self.output_a_target
     if mode >= 1:
-      a_target = stop_guard(a_target, cs.vEgo, lead, carrot.stop_distance)
+      a_target = stop_guard(a_target, cs.vEgo, lead, carrot.stop_distance, stop_strength)
     if mode >= 3 and allow_relax:
       a_target = soft_stop(a_target, cs.vEgo, lead)
     # No go toward a red light / signal stop. A lead pulling away overrides the MPC's own shouldStop (it holds us while
     # the gap is under the stop distance, 10-28 drive). Only together with the stop guard: replays with the lead braking
     # hard after a boosted start stay at the baseline minimum gap only when the guard is on.
-    if (mode >= 2 and allow_relax and v_cruise > cs.vEgo and accel_max > 0
+    start_strength = getattr(carrot, 'stopGoStartStrength', DEFAULT_STRENGTH)
+    if (mode >= 2 and start_strength > 0 and allow_relax and v_cruise > cs.vEgo and accel_max > 0
         and carrot.xState.name not in ('e2eStop', 'e2eStopped') and carrot.trafficState.name != 'red'
         and departure_go(cs.vEgo, lead, self.since_standstill, lead_track_frames[0] >= LEAD_ACCEL_MIN_TRACK_FRAMES)):
       self.output_should_stop = False
-      a_target = max(a_target, min(DEPART_ACCEL, accel_max, (v_cruise - cs.vEgo) / self.dt))
+      a_target = max(a_target, min(departure_accel(start_strength), accel_max, (v_cruise - cs.vEgo) / self.dt))
     if a_target != self.output_a_target:
       # Keep the PID speed term and the next MPC start from undoing the correction (as in signal stop prepare).
       v_next = max(0., cs.vEgo + a_target * self.dt)

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH
+from openpilot.selfdrive.controls.lib import lead_close_brake
 from openpilot.selfdrive.controls.lib.longitudinal_gap_recovery import (
   LeadGapState, advance_headroom, distance_recovery_weight, gap_reference, displayed_follow_distance,
 )
@@ -29,6 +31,7 @@ def load_mpc_update(path):
     def constraints_set(self, *args): pass
 
   ns = {'np': np, 'math': math, 'struct': struct, 'log': SimpleNamespace(LongitudinalPersonality=SimpleNamespace(standard=1, aggressive=0)),
+            'DEFAULT_STRENGTH': DEFAULT_STRENGTH, 'lead_close_brake': lead_close_brake,
             'DT_MDL': .05, 'N': 12, 'COMFORT_BRAKE': 2.5, 'STOP_DISTANCE': 6., 'ACCEL_MIN': -3.5, 'LEAD_ACCEL_TAU': 1.5,
             'MODEL_NAME': 'long', 'ACADOS_SOLVER_TYPE': 'SQP_RTI', 'COST_DIM': 6, 'COST_E_DIM': 5, 'X_DIM': 3, 'PARAM_DIM': 8,
             'A_CHANGE_COST': 200., 'A_CHANGE_COST_STARTING': 10., 'LEAD_DANGER_FACTOR': .8, 'LIMIT_COST': 1e6,
@@ -59,7 +62,7 @@ def load_mpc_update(path):
 
 def run_update(cls, level=1, *, distance=45.15, speed=79.04/3.6, lead_speed=None,
                frames=10, status=True, radar=True, enabled=True, reset=False, lane_change=False, mode='acc', lead_index=0,
-               lead_accel=0., driving_mode=3, ego_accel=0., gap_enabled=True, relative_speed=None, stop_distance=6.):
+               lead_accel=0., driving_mode=3, ego_accel=0., gap_enabled=True, relative_speed=None, stop_distance=6., stop_strengths=None):
   if lead_speed is None:
     lead_speed = speed-1.96
   lead = SimpleNamespace(status=status, radar=radar, radarTrackId=49, dRel=distance, vLead=lead_speed,
@@ -73,7 +76,9 @@ def run_update(cls, level=1, *, distance=45.15, speed=79.04/3.6, lead_speed=None
   mpc = cls(mode=mode)
   mpc.set_cur_state(speed, ego_accel)
   mpc.set_accel_limits(-1.2, 2.)
-  for _ in range(20):
+  for strength in stop_strengths if stop_strengths is not None else (0,) * 20:
+    carrot.stopGoAssist = 1
+    carrot.stopGoStopStrength = strength
     mpc.update(carrot, reset, rs, 30., *(np.zeros(13) for _ in range(4)), lead_accel_response_enabled=enabled, lead_gap_enabled=gap_enabled and enabled,
                lead_track_frames=(frames, frames))
   return mpc
@@ -82,6 +87,18 @@ def run_update(cls, level=1, *, distance=45.15, speed=79.04/3.6, lead_speed=None
 @pytest.fixture
 def mpc_class():
   return load_mpc_update(Path(__file__).resolve().parents[1]/'lib/longitudinal_mpc_lib/long_mpc.py')
+
+
+def test_zero_stop_strength_clears_existing_mpc_extra(mpc_class):
+  scenario = {'distance': 4., 'speed': 10., 'lead_speed': 7., 'lead_accel': -1.}
+  high = run_update(mpc_class, **scenario, stop_strengths=[10] * 21)
+  assert high.close_extra == pytest.approx(0.6)
+  assert high.t_follow > 0.65
+  assert high.solver.weights[0, 'W'][0, 0] == pytest.approx(5.0 * 7.0)
+  disabled = run_update(mpc_class, **scenario, stop_strengths=[10] * 21 + [0])
+  assert disabled.close_extra == 0.0
+  assert disabled.t_follow == 0.65
+  assert disabled.solver.weights[0, 'W'][0, 0] == 5.0
 
 
 @pytest.mark.parametrize('level', range(6))

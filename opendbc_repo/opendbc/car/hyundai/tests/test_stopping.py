@@ -8,6 +8,7 @@ from opendbc.car.hyundai import carcontroller
 from opendbc.car.hyundai.hyundaicanfd import create_acc_control, create_acc_control_scc2
 from opendbc.car.hyundai.stopping import CanfdStopping, StopPhase, DT, ENTRY_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
+from openpilot.common.params import Params
 
 
 def make_car_controller(monkeypatch, *, canfd=True, longitudinal=True):
@@ -577,6 +578,28 @@ def test_roll_after_unconfirmed_hold_brakes_until_scc_holds():
     assert (cmd.stop_req, cmd.raw, cmd.value) == (1, -0.5, -0.5)
   cmd = step(controller, speed=0., held=True, previous_value=cmd.value)
   assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
+
+
+@pytest.mark.parametrize(('mode', 'stop', 'start', 'expected_jerk'), [
+  (0, 5, 5, 0.0), (1, 5, 5, 0.0), (2, 5, 1, 1.4), (2, 5, 5, 3.0), (2, 5, 10, 5.0), (3, 5, 10, 5.0),
+  (2, 0, 10, 0.0), (3, 0, 10, 0.0), (2, 5, 0, 0.0), (2, None, None, 3.0),
+])
+def test_stop_go_strength_keeps_unheld_brake(tmp_path, mode, stop, start, expected_jerk):
+  controller = carcontroller.CarController.__new__(carcontroller.CarController)
+  controller.canfd_stopping = CanfdStopping()
+  params = Params(str(tmp_path / "params"))
+  params.put("StopGoLongAssist", mode)
+  if stop is not None:
+    params.put("StopGoStopStrength", stop)
+  if start is not None:
+    params.put("StopGoStartStrength", start)
+  controller.update_stop_go_assist(params)
+  assert controller.depart_jerk_upper == pytest.approx(expected_jerk)
+  assert controller.canfd_stopping.unheld_brake is (mode >= 1)
+  for _ in range(20):
+    step(controller.canfd_stopping, speed=.02, previous_value=0.)
+  command = step(controller.canfd_stopping, speed=.08, previous_value=0.)
+  assert command.raw == (-0.5 if mode >= 1 else 0.0)
 
 
 def test_unheld_roll_brake_ends_with_the_stop_request():

@@ -7,6 +7,7 @@ import numpy as np
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH
 from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function
@@ -430,7 +431,8 @@ class LongitudinalMpc:
     a_ego = self.x0[2]
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
     t_follow = carrot.get_T_FOLLOW(personality, v_ego, a_ego)
-    close_brake = self.mode == 'acc' and getattr(carrot, 'stopGoAssist', 0) >= 1
+    stop_strength = getattr(carrot, 'stopGoStopStrength', DEFAULT_STRENGTH)
+    close_brake = self.mode == 'acc' and getattr(carrot, 'stopGoAssist', 0) >= 1 and stop_strength > 0
     if not close_brake:
       self.close_extra = 0.0
     t_follow += self.close_extra
@@ -575,7 +577,7 @@ class LongitudinalMpc:
       jerk_factor=jerk_factor,
       a_change_cost_starting=a_change_cost_starting,
       a_change_cost_factor=min(response_request.a_change_cost_factor,
-                               lead_close_brake.a_change_cost_factor(v_ego, radarstate.leadOne, A_CHANGE_COST))
+                               lead_close_brake.a_change_cost_factor(v_ego, radarstate.leadOne, A_CHANGE_COST, stop_strength))
                            if close_brake else response_request.a_change_cost_factor,
       jerk_cost_factor=response_request.jerk_cost_factor,
       obstacle_cost_factor=lead_close_brake.obstacle_cost_factor(self.close_extra) if close_brake else 1.0,
@@ -643,7 +645,7 @@ class LongitudinalMpc:
     self.t_follow = t_follow
     if close_brake:
       request = (0.0 if getattr(carrot, 'lane_change_active', False) else
-                 lead_close_brake.tf_extra_request(v_ego, radarstate.leadOne, self.base_desired_distances[0]))
+                 lead_close_brake.tf_extra_request(v_ego, radarstate.leadOne, self.base_desired_distances[0], stop_strength))
       self.close_extra = lead_close_brake.ramp_extra(self.close_extra, request, self.dt)
 
     self.run()

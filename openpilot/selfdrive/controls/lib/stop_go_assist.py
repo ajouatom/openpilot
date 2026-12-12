@@ -1,9 +1,10 @@
-# Low-speed stop & go corrections on the planner's output accel (StopGoLongAssist: 1 stop guard, 2 also departure go, 3 also
-# soft stop; every level also enables lead_close_brake in the MPC).
+# Low-speed stop & go corrections on the planner's output acceleration (StopGoLongAssist mode and configured strengths).
 # Replays of 17 stops / 25 departures behind a lead (02_logs/measurements.md §22-23): the MPC overshoots the stop
 # distance by ~0.9 m (too weak braking below 3 m/s) and trails an accelerating lead after standstill.
 # 10-28 drive (§28): the car keeps the decel it has when StopReq starts (-1.2 -> a jolt), and a creeping lead (aLeadK 0.2)
 # left us waiting 1 s at standstill because the gap was under the stop distance.
+
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH
 
 LOW_SPEED = 3.0  # m/s
 
@@ -34,11 +35,12 @@ def _stop_accel(v_ego, lead, stop_distance):
   return -v_ego ** 2 / (2.0 * max(lead.dRel - stop_distance, STOP_GUARD_MIN_GAP))
 
 
-def stop_guard(a_target, v_ego, lead, stop_distance):
+def stop_guard(a_target, v_ego, lead, stop_distance, strength=DEFAULT_STRENGTH):
   # Only strengthens braking the planner already wants: brake at least as hard as a constant decel stop at stop_distance.
-  if not _stopped_lead(a_target, v_ego, lead, LOW_SPEED):
+  if strength == 0 or not _stopped_lead(a_target, v_ego, lead, LOW_SPEED):
     return a_target
-  return min(a_target, max(STOP_GUARD_MIN_ACCEL, _stop_accel(v_ego, lead, stop_distance)))
+  min_accel = STOP_GUARD_MIN_ACCEL - 0.2 * (strength - DEFAULT_STRENGTH)
+  return min(a_target, max(min_accel, _stop_accel(v_ego, lead, stop_distance)))
 
 
 def soft_stop(a_target, v_ego, lead):
@@ -54,3 +56,7 @@ def departure_go(v_ego, lead, since_standstill, track_stable):
   # A stable radar lead pulling away right after standstill: go even inside the stop distance.
   return (since_standstill <= DEPART_WINDOW and v_ego < LOW_SPEED and track_stable and lead.status and lead.radar
           and lead.vLead - v_ego > DEPART_LEAD_DV and lead.aLeadK > DEPART_LEAD_ACCEL and lead.dRel > DEPART_MIN_GAP)
+
+
+def departure_accel(strength):
+  return DEPART_ACCEL + 0.2 * (strength - DEFAULT_STRENGTH)

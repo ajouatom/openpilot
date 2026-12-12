@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH
 from openpilot.selfdrive.controls.lib import stop_go_assist as sga
-from openpilot.selfdrive.controls.lib.stop_go_assist import DEPART_ACCEL, departure_go, soft_stop, stop_guard
+from openpilot.selfdrive.controls.lib.stop_go_assist import departure_go, soft_stop, stop_guard
 
 STOP = 4.3
 MIN = sga.SOFT_MIN_GAP
@@ -93,20 +94,23 @@ def planner_hook():
   path = Path(sga.__file__).with_name('longitudinal_planner.py')
   cls = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(n, ast.ClassDef) and n.name == 'LongitudinalPlanner')
   fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'apply_stop_go_assist')
-  namespace = {'stop_guard': stop_guard, 'soft_stop': soft_stop, 'departure_go': departure_go, 'DEPART_ACCEL': DEPART_ACCEL,
+  namespace = {'stop_guard': stop_guard, 'soft_stop': soft_stop, 'departure_go': departure_go, 'departure_accel': sga.departure_accel,
+               'DEFAULT_STRENGTH': DEFAULT_STRENGTH,
                'LEAD_ACCEL_MIN_TRACK_FRAMES': 3}
   exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), 'exec'), namespace)
   return namespace['apply_stop_go_assist']
 
 
 def run_hook(mode, xstate='lead', traffic='off', should_stop=False, v=0.0, a=0.2, lead_=None, standstill=False,
-             source='lead0', second_lead=False, force_slow=False, v_cruise=10.0, accel_max=1.65):
+             source='lead0', second_lead=False, force_slow=False, v_cruise=10.0, accel_max=1.65,
+             stop_strength=5, start_strength=5, gas=False, brake=False):
   planner = SimpleNamespace(since_standstill=0.5, dt=0.05, mpc=SimpleNamespace(mode='acc', source=source), output_a_target=a,
                             output_should_stop=should_stop, output_v_target_now=v, a_desired=a)
-  cs = SimpleNamespace(standstill=standstill, gasPressed=False, brakePressed=False, vEgo=v)
+  cs = SimpleNamespace(standstill=standstill, gasPressed=gas, brakePressed=brake, vEgo=v)
   sm = {'carState': cs, 'radarState': SimpleNamespace(leadOne=lead_ or lead(3.9, vLead=0.5, aLeadK=0.6),
                                                    leadTwo=SimpleNamespace(status=second_lead))}
   carrot = SimpleNamespace(stopGoAssist=mode, soft_hold_active=0, lane_change_active=False, stop_distance=STOP, v_cruise=10.0,
+                           stopGoStopStrength=stop_strength, stopGoStartStrength=start_strength,
                            xState=SimpleNamespace(name=xstate), trafficState=SimpleNamespace(name=traffic))
   planner_hook()(planner, sm, carrot, False, accel_max, (10, 0), v_cruise, force_slow)
   return planner
@@ -124,6 +128,8 @@ def test_hook_departure_overrides_the_mpc_stop_inside_the_stop_distance():
 
 @pytest.mark.parametrize('kw', (
   dict(mode=0), dict(mode=1), dict(mode=2, traffic='red'), dict(mode=2, xstate='e2eStopped'), dict(mode=2, xstate='e2eStop'),
+  {'mode': 3, 'stop_strength': 0, 'start_strength': 10}, {'mode': 2, 'start_strength': 0},
+  {'mode': 2, 'gas': True}, {'mode': 2, 'brake': True},
 ))
 def test_hook_departure_gates(kw):
   p = run_hook(should_stop=True, **kw)
@@ -165,5 +171,23 @@ def test_soft_stop_preserves_other_braking_constraints(kw):
 
 
 def test_departure_respects_cruise_speed():
-  p = run_hook(2, a=0, v_cruise=0.025)
+  p = run_hook(2, a=0, v_cruise=0.025, start_strength=10)
   assert p.output_a_target == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(('strength', 'expected'), [(1, 0.4), (5, 1.2), (10, 2.2)])
+def test_departure_strength(strength, expected):
+  p = run_hook(2, a=0, start_strength=strength, accel_max=2.5)
+  assert p.output_a_target == pytest.approx(expected)
+  assert run_hook(2, a=0, start_strength=strength, accel_max=0.3).output_a_target == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize(('strength', 'expected'), [(0, -0.2), (1, -0.7), (5, -1.5), (10, -2.5)])
+def test_guard_when_lead_stops_after_departure(strength, expected):
+  p = run_hook(2, v=1.2, a=-0.2, lead_=lead(3.3), stop_strength=strength, start_strength=10)
+  assert p.output_a_target == pytest.approx(expected)
+
+
+def test_zero_stop_strength_disables_soft_stop():
+  p = run_hook(3, v=0.5, a=-1.2, lead_=lead(STOP + 1), stop_strength=0)
+  assert p.output_a_target == -1.2
