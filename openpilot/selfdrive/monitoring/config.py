@@ -3,7 +3,13 @@ import os
 
 
 def experimental_mode(params):
-  return params.get_int("DriverMonitoringMode") == 1
+  return params.get_int("DriverMonitoringMode") >= 1
+
+
+def pda_test_level(params):
+  """DriverMonitoringMode 2/3 (joongyu01 12-12): experimental mode plus the work-PDA trial reliefs, 1 = no phone
+  check, 2 = no phone and no head-pose check (DriverMonitoring2.pda_test_mode); 0 for modes 0/1."""
+  return min(2, max(0, params.get_int("DriverMonitoringMode") - 1))
 
 
 def configure_monitoring(params, environ=None):

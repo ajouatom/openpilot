@@ -288,6 +288,7 @@ def test_live_mode_reads_params_and_ignores_retired_startup_environment(monkeypa
   from openpilot.selfdrive.monitoring.config import experimental_mode
   monkeypatch.setenv('CARROT_DM_MODE', '0' if saved == 1 else '1')
   params = FakeParams({'DriverMonitoringMode': saved})
-  assert experimental_mode(params) == (saved == 1)
-  params.put_int('DriverMonitoringMode', 1 if saved != 1 else 0)
-  assert experimental_mode(params) == (saved != 1)
+  assert experimental_mode(params) == (saved >= 1)  # 2/3 = experimental + work-PDA trial reliefs
+  changed = 1 if saved != 1 else 0
+  params.put_int('DriverMonitoringMode', changed)
+  assert experimental_mode(params) == (changed >= 1)

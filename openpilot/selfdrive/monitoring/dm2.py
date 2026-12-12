@@ -17,6 +17,12 @@ class DriverMonitoring2(DriverMonitoring):
     self.relax_pose = False
     self.wheel_factor = self.vision_factor = 1.0
     self.forward_score = 0.0
+    # DriverMonitoringMode 2/3 (joongyu01 12-12 test, config.pda_test_level): police/government work-PDA trials where
+    # the driver uses no phone. The model cannot tell a phone-shaped PDA from a phone (phoneProb is a pose/object score).
+    # 1: phoneProb ignored (no phone distraction, no phone term in the forward score).
+    # 2: also no head-pose distraction (glancing down at a mounted/held PDA). Eye closure and sleep stay monitored, and a
+    #    face the model loses still counts as "maybe distracted".
+    self.pda_test_mode = 0
     self.forward_frames = 0
     self.forward_recovery = False
     self.last_input_event = -math.inf
@@ -181,6 +187,10 @@ class DriverMonitoring2(DriverMonitoring):
         self.settings._PHONE_THRESH = 0.98
 
       super()._get_distracted_types()
+      if self.pda_test_mode >= 1:
+        self.distracted_types['phone'] = False
+      if self.pda_test_mode >= 2:
+        self.distracted_types['pose'] = False
     finally:
       for field, value in zip(fields, previous, strict=True):
         setattr(self.settings, field, value)
@@ -198,7 +208,8 @@ class DriverMonitoring2(DriverMonitoring):
     # Evidence score, not a calibrated gaze or wakefulness probability.
     self.forward_score = max(0.0, min(driver.faceProb, driver.leftEyeProb, driver.rightEyeProb,
                                       1 - driver.leftBlinkProb, 1 - driver.rightBlinkProb,
-                                      1 - driver.sleepProb, 1 - driver.phoneProb, 1 - driver.sunglassesProb,
+                                      1 - driver.sleepProb, 1 - (0.0 if self.pda_test_mode >= 1 else driver.phoneProb),
+                                      1 - driver.sunglassesProb,
                                       1 - abs(self.pose.pitch - pitch_center) / 1.5,
                                       1 - abs(self.pose.yaw - yaw_center) / 1.5))
     confident = self.experimental_active and self.forward_score >= 0.9 and self.pose.low_std and not self.driver_distracted

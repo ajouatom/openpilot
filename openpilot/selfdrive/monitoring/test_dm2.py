@@ -335,3 +335,43 @@ def test_standard_camera_matches_stock_including_face_loss_and_inputs(experiment
       policy._update_events(i % 53 == 0, True, False, False)
     for field in ('awareness', 'alert_level', 'active_policy', 'alert_3_cnt', 'no_response_cnt', 'too_distracted'):
       assert getattr(dm, field) == getattr(standard, field)
+
+
+@pytest.mark.parametrize('experimental', [False, True])
+def test_pda_test_mode_levels(experimental):
+  # pda_test_mode (DriverMonitoringMode 2/3, work-PDA trials): 1 drops the phone check, 2 also head pose; eyes, sleep stay.
+  dm = DriverMonitoring2(experimental=experimental)
+  dm.configure_context(1, True)
+  dm.pose.yaw, dm.pose.pitch = dm.settings._YAW_NATURAL_OFFSET + .6, dm.settings._PITCH_NATURAL_OFFSET
+  dm.phone_prob, dm.sleep_prob = .99, .99
+  for mode, phone, pose in ((0, True, True), (1, False, True), (2, False, False)):
+    dm.pda_test_mode = mode
+    dm._get_distracted_types()
+    assert (dm.distracted_types['phone'], dm.distracted_types['pose']) == (phone, pose), mode
+    assert dm.distracted_types['sleep']  # never relaxed
+
+
+def test_pda_test_mode_drops_phone_from_the_forward_score():
+  msg = make_msg(True)
+  msg.leftDriverData.phoneProb = .99
+  dm = DriverMonitoring2(experimental=True)
+  dm.configure_context(1, True)
+  dm._update_states(msg, [0, 0, 0], 20, True, False)
+  assert dm.forward_score == pytest.approx(0.01, abs=1e-3)
+  dm.pda_test_mode = 1
+  dm._update_states(msg, [0, 0, 0], 20, True, False)
+  assert dm.forward_score > .5
+
+
+@pytest.mark.parametrize('saved,experimental,level', [(0, False, 0), (1, True, 0), (2, True, 1), (3, True, 2), (9, True, 2)])
+def test_driver_monitoring_mode_2_and_3_are_experimental_plus_pda_reliefs(saved, experimental, level):
+  from types import SimpleNamespace
+  from openpilot.selfdrive.monitoring.config import experimental_mode, pda_test_level
+  params = SimpleNamespace(get_int=lambda name: saved)
+  assert (experimental_mode(params), pda_test_level(params)) == (experimental, level)
+
+
+def test_dm2d_refreshes_the_pda_level_with_the_live_mode():
+  from pathlib import Path
+  src = (Path(__file__).parent / 'dm2d.py').read_text(encoding='utf-8')
+  assert 'dm.set_experimental(experimental_mode(params))\n      dm.pda_test_mode = pda_test_level(params)' in src
