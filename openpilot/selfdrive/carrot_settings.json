@@ -714,6 +714,7 @@
           "params": [
             "DriverMonitoringEnabled",
             "DriverMonitoringMode",
+            "AlwaysOnDM",
             "CarrotVisionEnabled",
             "MuteDoor",
             "MuteSeatbelt"
@@ -2848,6 +2849,23 @@
         ]
       },
       "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "AlwaysOnDM",
+      "title": "운전자 감시 항상 켜기",
+      "descr": "켜면 크루즈를 켜지 않아도 운전자 감시와 C4 눈 모양 미리보기가 동작합니다.",
+      "egroup": "START",
+      "etitle": "Always-On Driver Monitoring",
+      "edescr": "When on, driver monitoring and the C4 eye preview run even without cruise engaged.",
+      "cgroup": "启动设置",
+      "ctitle": "始终开启驾驶员监控",
+      "cdescr": "开启后，即使未启用巡航，驾驶员监控和 C4 眼睛预览也会运行。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",
