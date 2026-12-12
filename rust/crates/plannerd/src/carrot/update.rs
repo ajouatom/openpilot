@@ -37,7 +37,7 @@ impl CarrotPlanner {
         };
         let resumed = self.signal_detection_suspended && !suspended;
         self.signal_policy(input, suspended);
-        self.signal_lead_present = input.radar.lead_one.status;
+        self.signal_lead_present = input.traffic_lead();
         self.parameters_update(parameters)?;
         self.observe_model(input.model_ns);
         // A live radar refresh reuses the camera's 50 ms step. It can
@@ -146,8 +146,7 @@ impl CarrotPlanner {
             Some(source) => Some(source.start()?),
             None => None,
         };
-        let lead = input.radar.lead_one;
-        let lead_follow = super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw);
+        let lead_follow = input.lead_in_stop_range(stop_raw);
         let start_hold = self.signal_start(input, start_read.as_ref(), lead_follow);
         if let (Some(source), Some(decision)) = (signals.as_deref_mut(), &self.start_decision) {
             source.record_start(decision, input.car.v_ego, stop_rl)?;

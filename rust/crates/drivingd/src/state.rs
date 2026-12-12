@@ -127,11 +127,17 @@ mod tests {
         let first = predict(state.previous_action, 0.2);
         assert!(state.complete_action(first, 0.15));
         let old = state.previous_action;
-        assert_eq!(old.desired_velocity, f64::from(first.desired_velocity as f32));
+        assert_eq!(
+            old.desired_velocity,
+            f64::from(first.desired_velocity as f32)
+        );
         let bad = predict(old, f32::NAN);
         assert!(!state.complete_action(bad, f64::NAN));
         assert_eq!(state.previous_action.desired_velocity, old.desired_velocity);
-        assert_eq!(state.previous_action.desired_curvature, old.desired_curvature);
+        assert_eq!(
+            state.previous_action.desired_curvature,
+            old.desired_curvature
+        );
         assert_eq!(state.lateral_delay, 0.15);
         let next = predict(state.previous_action, -0.1);
         assert!(state.complete_action(next, 0.1));

@@ -93,6 +93,16 @@ impl Planner {
         if radar_topic.updated {
             self.fast
                 .observe(&radar, radar_topic.log_mono_time, radar_valid);
+            // A handoff or fault may occur between longitudinal solves. The
+            // solve also checks its selected input against this same stamp.
+            let car = views.car()?;
+            let usable = radar_valid
+                && car.get_can_valid()
+                && !car.get_can_timeout()
+                && !car.get_vehicle_sensors_invalid()
+                && state.all_checks(&["carState", "radarState"])?;
+            self.longitudinal
+                .observe_tracks(&radar, radar_topic.log_mono_time, usable);
         }
         let model_topic = state.topic("modelV2")?;
         let model_ns = model_topic.log_mono_time;

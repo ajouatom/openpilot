@@ -41,7 +41,7 @@ impl CarrotPlanner {
         let stop = if speed_kph < 1. {
             model_x < 20. && model_v < 10.
         } else if speed_kph < 82. {
-            let distance = if input.radar.lead_one.status {
+            let distance = if input.traffic_lead() {
                 input.radar.lead_one.d_rel
             } else {
                 1000.
@@ -92,7 +92,8 @@ impl CarrotPlanner {
     ) -> Result<(), Error> {
         let [stop_raw, stop_rl] = stop;
         let car = input.car;
-        let lead = input.radar.lead_one;
+        let lead_present = input.traffic_lead();
+        let follow = input.lead_in_stop_range(stop_raw);
         if car.gas_pressed || car.brake_pressed {
             self.user_stop_distance = -1.;
         }
@@ -109,7 +110,7 @@ impl CarrotPlanner {
                 XState::E2eStopped => {
                     if car.gas_pressed {
                         self.x_state = XState::E2eCruise;
-                    } else if super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw) {
+                    } else if follow {
                         self.x_state = XState::Lead;
                     } else if self.stopping_count == 0
                         && self.traffic_state == TrafficState::Green
@@ -130,7 +131,7 @@ impl CarrotPlanner {
                     if car.gas_pressed {
                         self.x_state = XState::E2eCruise;
                         self.traffic_starting_count = 200;
-                    } else if super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw) {
+                    } else if follow {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Green
                         && self.start_sign_count >= GREEN_RELEASE_FRAMES
@@ -176,7 +177,7 @@ impl CarrotPlanner {
                     }
                 }
                 XState::E2ePrepare => {
-                    if lead.status {
+                    if lead_present {
                         self.x_state = XState::Lead;
                     } else if self.atc_active {
                         if car.gas_pressed {
@@ -196,7 +197,7 @@ impl CarrotPlanner {
                     if self.model_updated {
                         self.traffic_starting_count = self.traffic_starting_count.saturating_sub(1);
                     }
-                    if lead.status {
+                    if lead_present {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Red
                         && entry_allowed(car.steering_angle_deg)

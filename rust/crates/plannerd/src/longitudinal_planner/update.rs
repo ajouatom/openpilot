@@ -174,8 +174,14 @@ impl LongitudinalPlanner {
         turn_limits[0] = minimum(turn_limits[0], self.desired_acceleration + 0.05);
         turn_limits[1] =
             lead_obstacles::apply_predecel(turn_limits[1], self.desired_acceleration, cutin);
-        self.update_tracks(input.carrot.radar);
-        let response_enabled = carrot.lead_response > 0
+        let observed = self.observe_tracks(
+            input.carrot.radar,
+            input.carrot.radar_ns,
+            input.carrot.mode_checks && input.tesla.can_valid && !input.tesla.sensors_invalid,
+        );
+        let response_enabled = observed
+            && !car.brake_pressed
+            && carrot.lead_response > 0
             && !carrot.lane_change_active
             && !reset
             && !car.gas_pressed
@@ -202,8 +208,10 @@ impl LongitudinalPlanner {
                 gap_enabled,
                 track_frames: self.track_frames,
                 measured_acceleration: car.a_ego,
-                cutout_enabled: !reset
+                cutout_enabled: observed
+                    && !reset
                     && !car.gas_pressed
+                    && !car.brake_pressed
                     && !input.force_deceleration
                     && !self.should_stop,
                 tesla_stop_distance,

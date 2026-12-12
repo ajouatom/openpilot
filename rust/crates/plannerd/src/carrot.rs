@@ -277,6 +277,21 @@ impl CarrotPlanner {
 }
 
 impl<'a> Input<'a> {
+    // A cached lead can still be a physical obstacle, but a missing or
+    // invalid radar observation cannot release a traffic stop.
+    fn traffic_lead(&self) -> bool {
+        let lead = &self.radar.lead_one;
+        self.mode_checks
+            && self.radar_ns != 0
+            && lead.status
+            && lead.d_rel.is_finite()
+            && lead.d_rel > 0.
+    }
+
+    fn lead_in_stop_range(&self, stop: f64) -> bool {
+        signal::lead_in_stop_range(self.traffic_lead(), self.radar.lead_one.d_rel, stop)
+    }
+
     pub fn current_navigation(&self, clock: &mut impl FnMut() -> f64) -> Option<&'a Navigation> {
         let navigation = self.navigation?;
         if let Some(received) = self.navigation_receive_time {
@@ -571,11 +586,43 @@ mod stop_release_tests {
             input.car = driver;
             input.radar = leads;
             input.radar_ns += 25_000_000;
+            input.mode_checks = true;
             step(&mut planner, &input)?;
             assert_eq!(planner.x_state, expected);
             assert_eq!(planner.stop_distance, 1000.);
             assert_eq!(planner.start_sign_count, 1);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stale_lead_cannot_hide_red_or_take_over_a_stop() -> Result<(), Error> {
+        let car = CarState {
+            v_ego: 11.,
+            ..CarState::default()
+        };
+        let mut red = Model::default();
+        red.position.x = vec![25.; 33];
+        red.position.y = vec![0.; 33];
+        red.velocity.x = vec![11., 0.];
+        let mut radar = Radar::default();
+        radar.lead_one.status = true;
+        radar.lead_one.d_rel = 12.;
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        let mut input = observation(&car, &red, &radar);
+        input.radar_ns = 25_000_000;
+        for _ in 0..3 {
+            input.model_ns += 50_000_000;
+            step(&mut planner, &input)?;
+            assert_eq!(planner.traffic_state, TrafficState::Red);
+            assert_eq!(planner.x_state, XState::E2eStop);
+            assert!(planner.stop_distance < 25.);
+        }
+        input.mode_checks = true;
+        input.radar_ns = input.model_ns;
+        step(&mut planner, &input)?;
+        assert_eq!(planner.x_state, XState::Lead);
+        assert_eq!(planner.stop_distance, 1000.);
         Ok(())
     }
 

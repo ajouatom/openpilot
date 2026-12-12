@@ -127,7 +127,7 @@ impl CarrotPlanner {
             gas: input.car.gas_pressed,
             speed: input.car.v_ego,
             departure: self.traffic_state == TrafficState::Green
-                || input.radar.lead_one.status
+                || input.traffic_lead()
                 || !self.stopping(),
         };
         self.signal_observation_color = start::observation_color(&request);
