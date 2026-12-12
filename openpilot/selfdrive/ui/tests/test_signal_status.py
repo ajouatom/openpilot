@@ -62,14 +62,15 @@ def test_c3_pause_replaces_red_and_green_icons(display):
   renderer._draw_texture_rect.assert_not_called()
 
 
-def test_c4_navigation_lamp_replaces_counter_with_pause(display):
+def test_c4_pause_is_not_drawn_over_the_cpu_line(display):
+  # owner 12-12: the motorway pause hid CPU temp/SR next to the clock; the right slot (traffic_light.py) still shows it
   _, rl, ui = display
   ns = methods(ROOT/'mici/onroad/hud_renderer.py', {'_get_traffic_light_info', '_draw_traffic_light_info'}, dict(ui_state=ui))
-  renderer = NS()
+  renderer = NS(_debug_traffic_light=False)
   renderer._traffic_light_info = ns['_get_traffic_light_info'](renderer)
-  assert renderer._traffic_light_info == dict(lamp='paused', remain=0)
-  assert ns['_draw_traffic_light_info'](renderer, 100, 200)
-  assert rl.draw_circle.call_args.args[:3] == (124, 200, 24)
+  assert renderer._traffic_light_info is None
+  assert not ns['_draw_traffic_light_info'](renderer, 100, 200)
+  rl.draw_circle.assert_not_called()
 
 
 def test_c4_model_lamp_switches_immediately_and_does_not_fade_green(display):
