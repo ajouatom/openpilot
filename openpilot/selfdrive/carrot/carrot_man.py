@@ -36,7 +36,7 @@ from openpilot.common.egpu_diagnostics import append_report
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
 from openpilot.selfdrive.carrot.route_speed import (
-  RouteGeometry, backward_route_speed, route_horizon, route_turn_speed_preview,
+  RouteGeometry, route_horizon, route_turn_speed_preview,
 )
 from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
@@ -477,8 +477,11 @@ class CarrotMan:
     v_ego = self.sm['carState'].vEgo
     deceleration = self.carrot_serv.autoNaviSpeedDecelRate
     points, distances, speeds = geometry.speeds(at, route_horizon(v_ego, deceleration), self.carrot_serv.nRoadLimitSpeed)
-    profile = backward_route_speed(speeds, 10., deceleration)
-    out_speed = route_turn_speed_preview(profile, 10., v_ego)
+    # Plan against the same physical targets that update_navi will select.
+    # Apply the user's factor/floor before braking, not to the braking slope.
+    factor = max(.01, self.carrot_serv.mapTurnSpeedFactor)
+    targets = np.maximum(speeds * factor, self.carrot_serv.autoCurveSpeedLowerLimit)
+    out_speed = route_turn_speed_preview(targets, 10., v_ego, deceleration) / factor
 
     # Keep the existing display coordinate convention and 300 m display horizon.
     heading = math.radians(self.carrot_serv.bearing)

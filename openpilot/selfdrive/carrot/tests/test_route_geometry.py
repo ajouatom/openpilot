@@ -47,13 +47,16 @@ def test_only_isolated_gentle_kink_is_relaxed():
   assert max(k) > .001  # Bounded relaxation, never declare it a straight.
 
 
-def test_trimming_travelled_route_does_not_change_future_curve_speed():
+def test_trimmed_route_keeps_supported_future_curve_and_conservative_boundary():
   tail = [(240, 0), (500, 260 * math.tan(math.radians(6)))]
   full = RouteGeometry(lonlat([(0, 0), *tail]))
   trimmed = RouteGeometry(lonlat([(200, 0), *tail]))
   _, _, expected = full.speeds(200., 300., 0.)
   _, _, actual = trimmed.speeds(0., 300., 0.)
-  assert actual == pytest.approx(expected, abs=.01)
+  # The first 40 m lack past support: one-sided estimation is conservative.
+  # Where the centred support is available, the same physical curve is kept.
+  assert actual[4:] == pytest.approx(expected[4:], abs=.01)
+  assert route_turn_speed_preview(actual, 10., 30.) <= route_turn_speed_preview(expected, 10., 30.)
 
 
 @pytest.mark.parametrize('amplitude', [10., 20., 40.])
@@ -85,8 +88,8 @@ def test_distance_braking_obeys_deceleration_and_releases_past_curve():
   assert out[0] == pytest.approx(min(130., math.sqrt((40 / 3.6) ** 2 + 2 * 1.5 * 300) * 3.6))
   assert max(out[30:50]) == 40.
   assert min(out[50:]) == 130.
-  assert route_turn_speed_preview(out[49:], 10., 30.) == 40.
-  assert route_turn_speed_preview(out[50:], 10., 30.) == 130.
+  assert route_turn_speed_preview(speeds[49:], 10., 30.) == pytest.approx(40.)
+  assert route_turn_speed_preview(speeds[50:], 10., 30.) == pytest.approx(130.)
 
 
 def test_geometric_curve_exit_does_not_keep_past_speed_limit():
@@ -99,7 +102,26 @@ def test_geometric_curve_exit_does_not_keep_past_speed_limit():
   _, _, inside = g.speeds(max(0, end - 40), 300, 0)
   _, _, outside = g.speeds(end + .01, 300, 0)
   assert min(inside) < 60.
-  assert route_turn_speed_preview(backward_route_speed(outside, 10., 1.5), 10., 20.) > 299.9
+  assert route_turn_speed_preview(outside, 10., 20.) > 299.9
+
+
+def test_right_angle_low_target_is_at_corner_not_start_of_support_window():
+  g = RouteGeometry(lonlat([(0, 0), (300, 0), (300, 300)]))
+  _, offsets, speeds = g.speeds(100., 400., 0.)
+  low = offsets[:len(speeds)][speeds < 22.]
+  assert len(low) and min(low) >= 190.
+  assert min(low) <= 200.
+  assert g.speeds(311., 200., 0.)[2].min() > 299.
+
+
+@pytest.mark.parametrize('radius', [30., 60., 200., 400.])
+def test_centered_speed_table_preserves_sustained_arc(radius):
+  theta = np.arange(0., min(math.pi, 1000 / radius), 1 / radius)
+  g = RouteGeometry(lonlat(np.column_stack((radius * np.sin(theta), radius * (1 - np.cos(theta))))))
+  _, _, speeds = g.speeds(50., 100., 0.)
+  expected = np.interp(1 / radius, [0., 1/800, 1/670, 1/560, 1/440, 1/360, 1/265, 1/190, 1/135, 1/85, 1/55, 1/30, 1/25],
+                       [300, 150, 120, 110, 100, 90, 80, 70, 60, 50, 40, 15, 5])
+  assert np.allclose(speeds, expected, rtol=.06)
 
 
 @pytest.mark.parametrize('points', [[(0, 0), (0, 0), (500, 0)], [(0, 0), (0, 0)], [(0, 0), (5, 0)]])
