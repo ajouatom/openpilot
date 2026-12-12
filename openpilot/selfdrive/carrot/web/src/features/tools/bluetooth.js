@@ -3,7 +3,7 @@ import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS
 const WORDS = {
   ko: {
     obdHowTitle: "OBD2 동글 연결 순서",
-    obdSteps: "OBD 포트에 블루투스 ELM327 동글을 꽂습니다. 폰 앱은 끄세요(동글은 한 기기에만 붙습니다).\nJoongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다.\n정차·크루즈 해제 상태에서 ‘장치 검색 (30초)’을 누릅니다.\n내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다.\n폰에서 PIN(보통 1234)을 넣고 쓰던 동글이면: 2번을 끈 채로 검색하고 ‘OBD2 동글로 사용 (PIN 페어링)’을 눌러 PIN을 넣은 뒤 2번을 켭니다.\n1분 안에 화면 우측 상단에 타이어 압력·온도가 나오면 끝입니다. 진단기는 도구 > OBD 진단기에 있습니다.\n동글을 바꿀 때는 ‘삭제’를 누르고 새로 고릅니다.",
+    obdSteps: "OBD 포트에 블루투스 ELM327 동글을 꽂습니다. 폰 앱은 끄세요(동글은 한 기기에만 붙습니다).\nJoongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다.\n정차·크루즈 해제 상태에서 ‘장치 검색 (30초)’을 누릅니다.\n내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다.\n폰에서 PIN(보통 1234)을 넣고 쓰던 동글이면: 2번을 끈 채로 검색하고 ‘OBD2 동글로 사용 (PIN 페어링)’을 눌러 PIN을 넣은 뒤 2번을 켭니다.\n1분 안에 화면 오른쪽 검은 칸에 타이어 압력·온도가 나오면 끝입니다. 진단기는 도구 > OBD 진단기에 있습니다.\n동글을 바꿀 때는 ‘삭제’를 누르고 새로 고릅니다.",
     remoteHow: "블루투스 리모컨: ‘블루투스 리모컨으로 사용’을 누르면 페어링 후 리모컨 설정이 열립니다.",
     obdUse: "OBD2 동글로 사용", obdPinUse: "OBD2 동글로 사용 (PIN 페어링)", obdTag: "OBD2 동글", obdNone: "OBD2 동글: 선택 안 됨", remoteUse: "블루투스 리모컨으로 사용", remoteSettings: "리모컨 설정",
     forgetConfirm: "이 장치의 저장된 연결 정보(페어링, 리모컨 매핑, OBD2 동글 지정)를 지웁니다. 장치는 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.", obdHint: "ELM327 추정 (FFF0)",
@@ -45,7 +45,7 @@ const WORDS = {
   },
   en: {
     obdHowTitle: "Connecting the OBD2 dongle",
-    obdSteps: "Plug a Bluetooth ELM327 dongle into the OBD port. Close the phone app (the dongle accepts one device at a time).\nTurn on Joongyu Lab > Device > OBD dongle (BLE).\nStationary with cruise off, press ‘Scan devices (30s)’.\nFind your dongle and press ‘Use as OBD2 dongle’. No pairing is needed.\nA dongle that asked your phone for a PIN (usually 1234): with step 2 off, scan, press ‘Use as OBD2 dongle (PIN pairing)’, enter the PIN, then turn step 2 on.\nWithin a minute the tire pressure and temperature appear at the top right of the screen. The diagnostic tool is under Tools > OBD diagnostics.\nTo change dongles, press ‘Delete’ and choose the new one.",
+    obdSteps: "Plug a Bluetooth ELM327 dongle into the OBD port. Close the phone app (the dongle accepts one device at a time).\nTurn on Joongyu Lab > Device > OBD dongle (BLE).\nStationary with cruise off, press ‘Scan devices (30s)’.\nFind your dongle and press ‘Use as OBD2 dongle’. No pairing is needed.\nA dongle that asked your phone for a PIN (usually 1234): with step 2 off, scan, press ‘Use as OBD2 dongle (PIN pairing)’, enter the PIN, then turn step 2 on.\nWithin a minute the tire pressure and temperature appear in the black column on the right of the screen. The diagnostic tool is under Tools > OBD diagnostics.\nTo change dongles, press ‘Delete’ and choose the new one.",
     remoteHow: "Bluetooth remote: press ‘Use as Bluetooth remote’; after pairing, the remote settings open.",
     obdUse: "Use as OBD2 dongle", obdPinUse: "Use as OBD2 dongle (PIN pairing)", obdTag: "OBD2 dongle", obdNone: "OBD2 dongle: none selected", remoteUse: "Use as Bluetooth remote", remoteSettings: "Remote settings",
     forgetConfirm: "Delete this device's saved connection (pairing, remote mapping, OBD2 dongle choice)? It shows up again when you scan, and you can choose it again.", obdHint: "likely ELM327 (FFF0)",
@@ -87,7 +87,7 @@ const WORDS = {
   },
   zh: {
     obdHowTitle: "OBD2 适配器连接步骤",
-    obdSteps: "将蓝牙 ELM327 适配器插入 OBD 接口，并关闭手机 App（适配器同时只能连接一台设备）。\n开启 Joongyu Lab > 设备 > OBD 适配器(BLE)。\n在停车且退出巡航的状态下点击“扫描设备 (30秒)”。\n找到你的适配器并点击“用作 OBD2 适配器”，无需配对。\n手机连接时要求输入 PIN（通常为 1234）的适配器：在第 2 步关闭的状态下扫描，点击“用作 OBD2 适配器 (PIN 配对)”并输入 PIN，然后开启第 2 步。\n一分钟内屏幕右上角显示胎压和温度即完成。诊断工具在 工具 > OBD 诊断。\n更换适配器时点击“删除”后重新选择。",
+    obdSteps: "将蓝牙 ELM327 适配器插入 OBD 接口，并关闭手机 App（适配器同时只能连接一台设备）。\n开启 Joongyu Lab > 设备 > OBD 适配器(BLE)。\n在停车且退出巡航的状态下点击“扫描设备 (30秒)”。\n找到你的适配器并点击“用作 OBD2 适配器”，无需配对。\n手机连接时要求输入 PIN（通常为 1234）的适配器：在第 2 步关闭的状态下扫描，点击“用作 OBD2 适配器 (PIN 配对)”并输入 PIN，然后开启第 2 步。\n一分钟内屏幕右侧黑色栏显示胎压和温度即完成。诊断工具在 工具 > OBD 诊断。\n更换适配器时点击“删除”后重新选择。",
     remoteHow: "蓝牙遥控器：点击“用作蓝牙遥控器”，配对完成后会打开遥控器设置。",
     obdUse: "用作 OBD2 适配器", obdPinUse: "用作 OBD2 适配器 (PIN 配对)", obdTag: "OBD2 适配器", obdNone: "OBD2 适配器: 未选择", remoteUse: "用作蓝牙遥控器", remoteSettings: "遥控器设置",
     forgetConfirm: "删除该设备保存的连接信息（配对、遥控映射、OBD2 适配器选择）？重新扫描后仍会显示，可以重新选择。", obdHint: "疑似 ELM327 (FFF0)",
