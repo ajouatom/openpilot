@@ -74,9 +74,14 @@ def test_labels_on_entering_the_driving_screen(screen):
   view._render(None)  # settled on the driving screen while onroad
   view._render(None)
   view._hud_renderer.show_side_labels.assert_called_once()  # once per entry, not every frame
-  view.rect.x = -200  # scrolling away to home
+  view.rect.x = -400  # scrolled away to home (more than half out)
   view._render(None)
-  view.rect.x = 0  # back
+  view.rect.x = -3  # back, resting a few px off 0 (seen on the device 12-12): still counts
+  view._render(None)
+  assert view._hud_renderer.show_side_labels.call_count == 2
+  view.rect.x = -200  # less than half out and back: same visit, no second call
+  view._render(None)
+  view.rect.x = 0
   view._render(None)
   assert view._hud_renderer.show_side_labels.call_count == 2
   state.started = False
@@ -85,11 +90,13 @@ def test_labels_on_entering_the_driving_screen(screen):
   assert view._hud_renderer.show_side_labels.call_count == 2  # offroad: nothing to name
 
 
-def test_side_column_tap_names_the_numbers_instead_of_going_home():
+def test_tap_names_the_numbers_instead_of_going_home_only_while_obd_is_connected():
   release = ast.unparse(_method(_tree(ROAD_VIEW), "AugmentedRoadView", "_handle_mouse_release"))
   tap = release.index("self._hud_renderer.show_side_labels()")
-  assert "mouse_pos.x >= self.rect.x + self.rect.width - SIDE_PANEL_WIDTH" in release
-  assert "ui_state.obd_ble_dongle" in release  # without the column a side tap still goes home
+  # anywhere on the screen (owner 12-12), but only with the dongle connected; otherwise the tap goes home as before
+  assert "mouse_pos.x" not in release
+  for needle in ("ui_state.obd_ble_dongle", "sm.alive['obdData']", "sm['obdData'].connected"):
+    assert needle in release, needle
   assert release.index("self._bookmark_icon.interacting()") < tap < release.index("super()._handle_mouse_release(mouse_pos)")
 
 
