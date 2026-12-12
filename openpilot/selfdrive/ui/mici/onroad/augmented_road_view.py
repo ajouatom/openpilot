@@ -219,11 +219,11 @@ class AugmentedRoadView(CameraView):
     # Don't trigger click callback if bookmark was triggered
     if self._bookmark_icon.interacting():
       return
+    # owner 12-12: with the OBD dongle connected the first tap names the side numbers for 5 s and stays here; a tap while
+    # they show (or without the dongle) goes home as before
     sm = ui_state.sm
-    if ui_state.started and ui_state.obd_ble_dongle and sm.alive['obdData'] and sm['obdData'].connected:
-      # owner 12-12: with the OBD dongle connected a tap anywhere names the side numbers for 5 s instead of going home
-      # (swipe still goes home); without it the tap goes home as before
-      self._hud_renderer.show_side_labels()
+    if (ui_state.started and ui_state.obd_ble_dongle and sm.alive['obdData'] and sm['obdData'].connected and
+        self._hud_renderer.show_side_labels()):
       return
     super()._handle_mouse_release(mouse_pos)
 

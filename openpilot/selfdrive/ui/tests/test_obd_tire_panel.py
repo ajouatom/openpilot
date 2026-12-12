@@ -98,6 +98,23 @@ def test_tap_names_the_numbers_instead_of_going_home_only_while_obd_is_connected
   for needle in ("ui_state.obd_ble_dongle", "sm.alive['obdData']", "sm['obdData'].connected"):
     assert needle in release, needle
   assert release.index("self._bookmark_icon.interacting()") < tap < release.index("super()._handle_mouse_release(mouse_pos)")
+  # the label call is the last term of the guard: it only runs (and only blocks going home) with OBD connected
+  assert "sm['obdData'].connected and self._hud_renderer.show_side_labels()" in release
+
+
+def test_first_tap_shows_labels_second_tap_goes_home():
+  fn = _method(_tree(HUD), "HudRenderer", "show_side_labels")
+  clock = SimpleNamespace(t=100.0)
+  ns = {"time": SimpleNamespace(monotonic=lambda: clock.t), "OBD_SIDE_LABEL_SEC": 5.0}
+  cls = ast.ClassDef(name="H", bases=[], keywords=[], body=[fn], decorator_list=[], type_params=[])
+  exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(HUD), "exec"), ns)
+  hud = ns["H"]()
+  hud._side_labels_until = 0.0
+  assert hud.show_side_labels() is True  # first tap: labels, stay on the driving screen
+  clock.t = 104.9
+  assert hud.show_side_labels() is False  # tap while they show: normal tap (home)
+  clock.t = 105.0
+  assert hud.show_side_labels() is True  # after 5 s the next tap shows them again
 
 
 def test_road_view_no_longer_gates_the_dm_preview():

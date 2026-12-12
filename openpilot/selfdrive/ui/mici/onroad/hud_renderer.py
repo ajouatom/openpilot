@@ -472,8 +472,13 @@ class HudRenderer(Widget):
     rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, yellow)
     self._badges_bottom = badge.y + badge.height
 
-  def show_side_labels(self) -> None:
-    self._side_labels_until = time.monotonic() + OBD_SIDE_LABEL_SEC
+  def show_side_labels(self) -> bool:
+    """Start the OBD_SIDE_LABEL_SEC labels. False when they are already up, so a tap then does its normal job."""
+    now = time.monotonic()
+    if now < self._side_labels_until:
+      return False
+    self._side_labels_until = now + OBD_SIDE_LABEL_SEC
+    return True
 
   def draw_obd_tires_side(self, rect: rl.Rectangle) -> None:
     """Tire psi / tire degC / battery degC (EV), one line each in the black 60 px side column. Display only.
