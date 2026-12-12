@@ -155,6 +155,33 @@ impl Controller {
         effects: &mut impl Effects,
         publications: &mut impl Publications,
     ) -> Result<(), Error> {
+        let car = input.0;
+        self.process_frame(input, effects, publications)?;
+        self.previous = CarFrame::read(car.bytes.clone())?;
+        Ok(())
+    }
+
+    // The native loop owns this validated frame. Move it into history only
+    // after publication so pedal and button edges still compare two frames.
+    pub(crate) fn step_owned(
+        &mut self,
+        input: (CarFrame, &mut State, bool),
+        effects: &mut impl Effects,
+        publications: &mut impl Publications,
+    ) -> Result<(), Error> {
+        let (mut car, state, lagging) = input;
+        self.process_frame((&car, state, lagging), effects, publications)?;
+        car.timestamp = None;
+        self.previous = car;
+        Ok(())
+    }
+
+    fn process_frame(
+        &mut self,
+        input: (&CarFrame, &mut State, bool),
+        effects: &mut impl Effects,
+        publications: &mut impl Publications,
+    ) -> Result<(), Error> {
         let (car, state, lagging) = input;
         if let Some(timestamp) = car.timestamp {
             self.observe_car_state_timestamp(timestamp);
@@ -172,21 +199,18 @@ impl Controller {
             }
         }
         if !self.config.passive && self.initialized {
-            let categories = self
-                .events
+            let events = &self.events;
+            let categories = events
                 .names()
                 .iter()
-                .flat_map(|event| self.events.categories(*event).map(|item| item.category))
-                .collect::<Vec<_>>();
-            let flags = self.state_machine.update(&categories);
+                .flat_map(|event| events.categories(*event).map(|item| item.category));
+            let flags = self.state_machine.update_iter(categories);
             self.enabled = flags.enabled;
             self.active = flags.active;
         }
         self.update_alerts(cs, state, effects)?;
         self.update_system_ready_alert(cs, state, effects)?;
         self.update_nnff_alert(cs, state, effects)?;
-        self.publish(state, effects, publications)?;
-        self.previous = CarFrame::read(car.bytes.clone())?;
-        Ok(())
+        self.publish(state, effects, publications)
     }
 }

@@ -7,12 +7,17 @@ pub struct Candidate {
 }
 
 pub fn promoted(candidates: &[Candidate], lead_two: Option<Candidate>) -> Vec<Candidate> {
+    promoted_iter(candidates.iter().copied(), lead_two)
+}
+
+pub(crate) fn promoted_iter(
+    candidates: impl Iterator<Item = Candidate>,
+    lead_two: Option<Candidate>,
+) -> Vec<Candidate> {
     let Some(lead) = lead_two.filter(|lead| lead.track_id >= 0) else {
         return Vec::new();
     };
     candidates
-        .iter()
-        .copied()
         .filter(|candidate| {
             candidate.track_id == lead.track_id
                 && (candidate.d_rel - lead.d_rel).abs() <= 0.1
@@ -60,4 +65,44 @@ fn same_object(current: &Candidate, previous: &Candidate) -> bool {
     (current.d_rel - previous.d_rel).abs() <= distance
         && (current.y_rel - previous.y_rel).abs() <= lateral
         && (current.v_rel - previous.v_rel).abs() <= velocity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_promoted_track_skips_candidate_decoding() {
+        let mut reads = 0;
+        let unread = std::iter::from_fn(|| {
+            reads += 1;
+            None
+        });
+        assert!(promoted_iter(unread, None).is_empty());
+        assert_eq!(reads, 0);
+    }
+
+    #[test]
+    fn only_matching_cutin_alerts_once_until_tracking_resets() {
+        let lead = Candidate {
+            track_id: 23,
+            d_rel: 20.0,
+            y_rel: -1.2,
+            v_rel: 0.5,
+        };
+        let other = Candidate {
+            track_id: 24,
+            ..lead
+        };
+        let candidates = [other, lead];
+        let matched = promoted(&candidates, Some(lead));
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].track_id, 23);
+        let mut tracker = Tracker::default();
+        assert!(tracker.update(&matched, true));
+        assert!(!tracker.update(&matched, true));
+        tracker.reset();
+        assert!(tracker.previous().is_empty());
+        assert!(tracker.update(&matched, true));
+    }
 }
