@@ -1,0 +1,12 @@
+{
+  "crate": "zune-jpeg",
+  "version": "0.5.15",
+  "archive_url": "https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate",
+  "archive_sha256": "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296",
+  "upstream_repository": "https://github.com/etemesi254/zune-image",
+  "upstream_commit": "31d81fed7551c8ccea456d9d8e2b1fd8bebb6995",
+  "upstream_path": "crates/zune-jpeg",
+  "license": "MIT OR Apache-2.0 OR Zlib; original licences retained",
+  "reason": "the phone HUD's JPEG decoder (cluster camera::remote); kept here so the comma's offline build (device-inputs sdk vendor, which lacks it) resolves without a new SDK bundle",
+  "modifications": []
+}
