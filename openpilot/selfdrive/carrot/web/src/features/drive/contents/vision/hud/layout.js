@@ -46,11 +46,12 @@ export function applyHudDegradation(root, zones = {}) {
       || peers.some((peer) => intersects(source, rect(zones[peer])));
   };
 
-  // P5 TPMS: 보호 속도판 또는 우측 상단과 충돌하면 가장 먼저 제거.
-  if (conflicts("bottomRight", ["bottomLeft", "topRight"])) apply("p5");
-  // P4 accel/steer/fuel/DEF: 좌측·속도판 침범 시 우측 HUD 전체 제거.
+  // P4 accel/steer/fuel/DEF: 좌측·속도판·타이어 배지 침범 시 우측 HUD 전체 제거.
   //   (방향지시등/비상등=topCenter은 peer에서 제외 — 다른 UI를 가리지 않는다.)
+  // joongyu01 12-12: 타이어(OBD 4바퀴)를 게이지보다 먼저 살린다 — P4가 먼저 빠지면 배지는 우측 끝으로 붙는다(style.js).
   if (conflicts("topRight", ["topLeft", "bottomLeft", "bottomRight"])) apply("p4");
+  // P5 TPMS: 그래도 보호 속도판 또는 우측 상단과 충돌하면 제거.
+  if (conflicts("bottomRight", ["bottomLeft", "topRight"])) apply("p5");
   // 이후에도 상단이 좁으면 좌측의 낮은 우선순위부터 단계적으로 제거.
   if (conflicts("topLeft", ["topRight", "bottomLeft"])) apply("p3");
   if (conflicts("topLeft", ["topRight", "bottomLeft"])) apply("p2");

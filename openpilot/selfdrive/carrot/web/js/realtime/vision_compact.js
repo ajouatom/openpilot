@@ -6,7 +6,7 @@ window.CarrotVisionCompact = (() => {
   const BATCH_MAGIC = [0x43, 0x56, 0x42, 0x31]; // CVB1
   const HUD_SERVICES = [
     "carState", "controlsState", "deviceState", "peripheralState",
-    "carrotMan", "selfdriveState", "gpsLocationExternal", "longitudinalPlan",
+    "carrotMan", "selfdriveState", "gpsLocationExternal", "longitudinalPlan", "obdData",
   ];
   const OVERLAY_SERVICES = [
     "modelV2", "liveCalibration", "roadCameraState", "lateralPlan",
@@ -220,6 +220,11 @@ window.CarrotVisionCompact = (() => {
       ["angularVelocityDevice", "struct", xyzMeasurement],
       ["inputsOK", "bool"], ["posenetOK", "bool"], ["sensorsOK", "bool"],
       ["timestamp", "u64"],
+    ]]],
+    // ObdBleDongle per-tire read for the drive HUD tire badge (compact_state.py OBD_TIRE_SCHEMA)
+    [22, ["obdData", [
+      ["connected", "bool"],
+      ["tires", "structlist", [["pressurePsi", "f32"], ["temperatureC", "f32"]]],
     ]]],
   ]);
 

@@ -486,10 +486,11 @@ function drivingHudUpdateFromCarPayload(j) {
     payload.rightBlinker ? 1 : 0,
     Math.round((Number(payload.fuelGauge) || 0) * 100),
     Math.round((Number(payload.ureaGauge) || 0) * 100),
-    Math.round(Number(payload.tpms?.fl) || 0),
-    Math.round(Number(payload.tpms?.fr) || 0),
-    Math.round(Number(payload.tpms?.rl) || 0),
-    Math.round(Number(payload.tpms?.rr) || 0),
+    Math.round((Number(payload.tpms?.fl) || 0) * 10), // OBD psi has one decimal
+    Math.round((Number(payload.tpms?.fr) || 0) * 10),
+    Math.round((Number(payload.tpms?.rl) || 0) * 10),
+    Math.round((Number(payload.tpms?.rr) || 0) * 10),
+    (payload.tpms?.temp || []).map((t) => Math.round(Number(t) || 0)).join(","),
     payload.trafficState ?? "-",
     payload.gpsOk ?? "-",
     payload.driveMode?.name ?? "-",
@@ -711,7 +712,9 @@ function deriveCompactHudPayload(state) {
     && Number.isFinite(Number(carState?.gearStep)) && Number(carState.gearStep) > 0
     ? Math.round(Number(carState.gearStep))
     : null;
-  const vehiclePayload = window.CarrotHudDataBridge?.deriveVehicleHudPayload?.(state) || {};
+  // obdData is 1 Hz; a dongle or obdd that went quiet must not leave its last tires on screen (CAN TPMS takes over)
+  const obdFresh = Date.now() - (RAW_STATE_UPDATED_AT.obdData || 0) < 5000;
+  const vehiclePayload = window.CarrotHudDataBridge?.deriveVehicleHudPayload?.(obdFresh ? state : { ...state, obdData: null }) || {};
   const trafficState = Number(vehiclePayload.trafficState);
   const cruiseKph = compactHudCruiseKph(state);
   const payload = {

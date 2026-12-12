@@ -58,6 +58,16 @@ function gearLabel(value) {
   return labels[raw] || raw.slice(0, 2).toUpperCase();
 }
 
+// ObdBleDongle (obdData): per-tire psi with one decimal plus degC, preferred over the car's CAN TPMS. obdd empties
+// the list when the read is older than 40 s; vision_raw drops obdData when no frame came for 5 s.
+function obdTpmsPayload(obd) {
+  const tires = obd?.connected && Array.isArray(obd.tires) && obd.tires.length === 4 ? obd.tires : null;
+  if (!tires) return null;
+  const psi = tires.map((tire) => pressure(tire?.pressurePsi));
+  if (psi.every((value) => value == null)) return null;
+  return { fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: tires.map((tire) => finite(tire?.temperatureC)), obd: true };
+}
+
 function tpmsPayload(value) {
   if (!value || typeof value !== "object") return null;
   const payload = {
@@ -335,7 +345,7 @@ export function deriveVehicleHudPayload(state = {}) {
     rightBlinker: Boolean(carState.rightBlinker),
     fuelGauge: level(carState.fuelGauge),
     ureaGauge: level(carState.ureaGauge),
-    tpms: tpmsPayload(carState.tpms),
+    tpms: obdTpmsPayload(state.obdData) ?? tpmsPayload(carState.tpms),
   };
 }
 

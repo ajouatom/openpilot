@@ -1,0 +1,70 @@
+// joongyu01 12-12: drive HUD tire badge shows the OBD dongle's 4 tires (psi .1 + degC), CAN TPMS otherwise,
+// and survives narrow screens by dropping the gauge column first.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { deriveVehicleHudPayload } from "../src/features/drive/contents/vision/hud/data_bridge.js";
+import { createTpmsBadge } from "../src/features/drive/contents/vision/hud/widgets/tpms_badge.js";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+class FakeNode {
+  constructor(name) { this.nodeName = name; this.attrs = {}; this.children = []; this.textContent = ""; this.style = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  append(...cs) { this.children.push(...cs); }
+  appendChild(c) { this.children.push(c); return c; }
+}
+const doc = { createElementNS: (_ns, name) => new FakeNode(name), createElement: (name) => new FakeNode(name) };
+
+const tires = (...pairs) => pairs.map(([pressurePsi, temperatureC]) => ({ pressurePsi, temperatureC }));
+const OBD = { connected: true, tires: tires([40.6, 16], [40.2, 15], [40.6, 17], [39.8, 16]) };
+const CAN = { tpms: { fl: 41, fr: 40, rl: 41, rr: 40 } };
+
+test("OBD tires win over CAN TPMS, with decimals and temperatures", () => {
+  const { tpms } = deriveVehicleHudPayload({ carState: CAN, obdData: OBD });
+  assert.deepEqual(tpms, { fl: 40.6, fr: 40.2, rl: 40.6, rr: 39.8, temp: [16, 15, 17, 16], obd: true });
+});
+
+test("no usable OBD read falls back to the car's TPMS", () => {
+  for (const obdData of [null, { ...OBD, connected: false }, { connected: true, tires: [] },
+    { connected: true, tires: tires([0, 0], [0, 0], [0, 0], [0, 0]) }]) {  // NaN is encoded as 0 on the wire
+    assert.deepEqual(deriveVehicleHudPayload({ carState: CAN, obdData }).tpms, { fl: 41, fr: 40, rl: 41, rr: 40 });
+  }
+});
+
+test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures", () => {
+  const badge = createTpmsBadge(doc);
+  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr] = badge.el.children;
+  badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], obd: true } });
+  assert.equal(car.style.display, "none");
+  assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["40.6", "40.2", "30.4", "39.8"]);
+  assert.deepEqual([tfl, tfr, trl, trr].map((n) => n.textContent), ["16°", "15°", "17°", "16°"]);
+  assert.equal(rl.getAttribute("fill"), "#de4840");  // below 31 psi
+  assert.equal(fl.getAttribute("x"), "20");
+  badge.update({ tpms: { fl: 41, fr: 40, rl: 41, rr: 40 } });
+  assert.equal(car.style.display, "");
+  assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["41", "40", "41", "40"]);
+  assert.equal(tfl.style.display, "none");
+  assert.equal(fl.getAttribute("x"), "10");
+});
+
+test("narrow screens drop the gauges before the tires, which then hug the right edge", () => {
+  const layout = read("../src/features/drive/contents/vision/hud/layout.js");
+  assert.ok(layout.indexOf('apply("p4")') < layout.indexOf('apply("p5")'));
+  assert.match(read("../src/features/drive/contents/vision/hud/style.js"),
+    /\.chud\[data-shed~="p4"\] \.chud-zone--br\{right:0\}/);
+});
+
+test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
+  const compact = read("../js/realtime/vision_compact.js");
+  assert.match(compact, /"longitudinalPlan", "obdData",\n {2}\];/);
+  assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],/);
+  assert.match(read("../index.html"), /vision_compact\.js\?v=028/);
+  const python = read("../../realtime/compact_state.py");
+  assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),/);
+  assert.match(python, /OBD_TIRE_SCHEMA = \(\n\s+\("pressurePsi", "f32"\),\n\s+\("temperatureC", "f32"\),/);
+  const raw = read("../js/realtime/vision_raw.js");
+  assert.match(raw, /const obdFresh = Date\.now\(\) - \(RAW_STATE_UPDATED_AT\.obdData \|\| 0\) < 5000;/);
+});

@@ -186,6 +186,8 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
 /* degradation: 좁으면 우선순위 낮은 것부터 숨김(P0 속도판은 항상 유지) */
 .chud[data-shed~="p5"] .chud-zone--br{display:none}
 .chud[data-shed~="p4"] .chud-zone--tr{display:none}
+/* 게이지 열이 빠지면 타이어 배지가 그 자리(우측 끝)로 간다 — 좁은 화면에서 속도판과 겹치지 않게. */
+.chud[data-shed~="p4"] .chud-zone--br{right:0}
 .chud[data-shed~="p3"] .chud-lfa,
 .chud[data-shed~="p3"] .chud-wifi,
 .chud[data-shed~="p2"] .chud-clock{display:none}

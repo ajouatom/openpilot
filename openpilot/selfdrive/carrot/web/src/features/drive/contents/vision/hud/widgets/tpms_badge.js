@@ -4,6 +4,9 @@ import { svg, setText } from "../dom.js";
 import { COLORS } from "../tokens.js";
 
 const LOW_PRESSURE_PSI = 31;
+const TEMP_COLOR = "#fac775"; // amber, same as the C4 tire temperature
+// OBD dongle mode (owner 12-12): 2x2 grid in the same 80x68 box, psi with one decimal over degC, no car outline.
+const OBD_CELLS = { fl: [20, 14], fr: [60, 14], rl: [20, 46], rr: [60, 46] };
 
 export function createTpmsBadge(doc) {
   const root = svg(doc, "svg", {
@@ -32,16 +35,32 @@ export function createTpmsBadge(doc) {
       "text-anchor": "middle", "dominant-baseline": "central",
     }),
   ]));
-  root.append(car, values.fl, values.fr, values.rl, values.rr);
+  const temps = Object.fromEntries(Object.entries(OBD_CELLS).map(([key, [x, y]]) => [
+    key,
+    svg(doc, "text", {
+      class: "chud-tpms-value", x, y: y + 15, "font-size": 10, fill: TEMP_COLOR,
+      "text-anchor": "middle", "dominant-baseline": "central",
+    }),
+  ]));
+  root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr);
 
   function update(data = {}) {
     const tpms = data.tpms && typeof data.tpms === "object" ? data.tpms : {};
-    for (const [key, text] of Object.entries(values)) {
+    const obd = tpms.obd === true;
+    car.style.display = obd ? "none" : "";
+    Object.entries(values).forEach(([key, text], i) => {
+      const [x, y] = obd ? OBD_CELLS[key] : positions[key];
+      text.setAttribute("x", x);
+      text.setAttribute("y", y);
+      text.setAttribute("font-size", obd ? 14 : 16);
       const pressure = Number(tpms[key]);
       const valid = Number.isFinite(pressure) && pressure >= 5 && pressure <= 100;
       text.setAttribute("fill", !valid ? COLORS.muted : pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);
-      setText(text, valid ? Math.round(pressure) : "--");
-    }
+      setText(text, valid ? (obd ? pressure.toFixed(1) : Math.round(pressure)) : "--");
+      const temp = obd ? Number(tpms.temp?.[i]) : NaN;
+      temps[key].style.display = obd ? "" : "none";
+      setText(temps[key], Number.isFinite(temp) ? `${Math.round(temp)}°` : "--");
+    });
   }
 
   return { el: root, update };
