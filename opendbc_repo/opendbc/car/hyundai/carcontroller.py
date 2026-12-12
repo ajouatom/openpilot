@@ -25,6 +25,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 from openpilot.common.params import Params
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH, read_stop_go_strengths
 from openpilot.common.runtime_diagnostics import PhaseTiming
 
 # EPS faults if you apply torque while the steering angle is above 90 degrees for more than 1 second
@@ -351,7 +352,7 @@ class CarController(CarControllerBase):
     self.blinking_signal = False # 1Hz
     self.blinking_frame = int(1.0 / DT_CTRL)
     self.soft_hold_mode = 2
-    self.depart_jerk = False
+    self.depart_jerk_upper = 0.0
     self.blinker_control = False
     self.blinker_kick_mode = 1  # CanfdBlinkerKickMode: 0 only after an ack, 1 panda piggyback, 2 direct 25 Hz, 3 direct 100 Hz
     self.spas2_only = 0  # CanfdBlinkerSpas2Only: 0 SPAS1+SPAS2, 1 ECU left on + SPAS2 only, 2 ECU silenced + SPAS2 only, 3/4 = 1 in bursts
@@ -799,6 +800,14 @@ class CarController(CarControllerBase):
         self.hazard_shot_sent, self.hazard_shot_frame = True, self.frame  # given back next frame unless another test runs
     return ret
 
+  def update_stop_go_assist(self, params):
+    mode = params.get_int("StopGoLongAssist")
+    stop_strength, start_strength = read_stop_go_strengths(params)
+    self.depart_jerk_upper = (CANFD_DEPART_JERK_UPPER + 0.4 * (start_strength - DEFAULT_STRENGTH)
+                             if mode >= 2 and stop_strength > 0 and start_strength > 0 else 0.0)
+    if self.canfd_stopping is not None:
+      self.canfd_stopping.unheld_brake = mode >= 1
+
   def update(self, CC, CS, now_nanos):
     self.runtime_timing.reset()
 
@@ -855,9 +864,7 @@ class CarController(CarControllerBase):
         self.steerDeltaDownLC = self.steerDeltaDown
 
       self.soft_hold_mode = 1 if params.get_int("AutoCruiseControl") > 1 else 2
-      self.depart_jerk = params.get_int("StopGoLongAssist") >= 2
-      if self.canfd_stopping is not None:
-        self.canfd_stopping.unheld_brake = params.get_int("StopGoLongAssist") >= 1  # stop guard level (stopping.py)
+      self.update_stop_go_assist(params)
       self.blinker_control = params.get_bool("CanfdBlinkerKick")
       self.blinker_kick_mode = params.get_int("CanfdBlinkerKickMode")
       self.spas2_only = params.get_int("CanfdBlinkerSpas2Only")
@@ -1195,9 +1202,9 @@ class CarController(CarControllerBase):
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
         if CS.out.standstill:
           self.standstill_frame = self.frame
-        if (self.depart_jerk and accel > 0.0 and CS.out.vEgo < CANFD_DEPART_SPEED
+        if (self.depart_jerk_upper > 0.0 and accel > 0.0 and CS.out.vEgo < CANFD_DEPART_SPEED
             and (self.frame - self.standstill_frame) * DT_CTRL < CANFD_DEPART_TIME):
-          self.hyundai_jerk.jerk_u = max(self.hyundai_jerk.jerk_u, CANFD_DEPART_JERK_UPPER)
+          self.hyundai_jerk.jerk_u = max(self.hyundai_jerk.jerk_u, self.depart_jerk_upper)
         self.hyundai_jerk.check_carrot_cruise(CC, CS, hud_control, stopping, accel, actuators.aTarget)
         self.runtime_timing.mark('hyundai_jerk')
 

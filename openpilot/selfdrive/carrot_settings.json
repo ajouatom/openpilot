@@ -168,6 +168,8 @@
             "AutoRoadSpeedOnEngage",
             "PaddleSignalPriority",
             "StopGoLongAssist",
+            "StopGoStopStrength",
+            "StopGoStartStrength",
             "GpsSpeedCalib"
           ]
         },
@@ -1602,6 +1604,38 @@
       "min": 0,
       "max": 3,
       "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "Joongyu Lab",
+      "name": "StopGoStopStrength",
+      "title": "정차·출발 보정 정차 강도",
+      "descr": "보정 모드 1 이상에서 근접 감속과 정지 가드의 강도를 조절합니다. 5는 기존 강도입니다. 0은 근접 감속·정지 가드·부드러운 정지와 출발 보정을 끕니다. CAN-FD의 SCC 홀드 미확인 후 밀림 제동은 보정 모드 1 이상에서 유지됩니다.",
+      "egroup": "Joongyu Lab",
+      "etitle": "Stop & Go Assist Stop Strength",
+      "edescr": "Adjusts close-gap braking and the stop guard in assist modes 1 and above. 5 keeps the original strength. 0 disables close-gap braking, the stop guard, soft stop, and departure assist. CAN-FD braking after an unconfirmed SCC hold remains active in assist modes 1 and above.",
+      "cgroup": "Joongyu Lab",
+      "ctitle": "停车·起步辅助停车强度",
+      "cdescr": "辅助模式 1 及以上可调节近距减速和停车保护强度。5 保持原有强度。0 关闭近距减速、停车保护、柔和停车和起步辅助。辅助模式 1 及以上仍保留 CAN-FD 在 SCC 未确认保持时的溜车制动。",
+      "min": 0,
+      "max": 10,
+      "default": 5,
+      "unit": 1
+    },
+    {
+      "group": "Joongyu Lab",
+      "name": "StopGoStartStrength",
+      "title": "정차·출발 보정 출발 강도",
+      "descr": "보정 모드 2 이상에서 앞차를 따라 출발할 때 가속과 CAN-FD jerk 보정 강도를 조절합니다. 5는 기존 강도입니다. 출발 강도 또는 정차 강도가 0이면 출발 보정이 꺼집니다.",
+      "egroup": "Joongyu Lab",
+      "etitle": "Stop & Go Assist Departure Strength",
+      "edescr": "Adjusts acceleration and the CAN-FD jerk boost when following a departing lead in assist modes 2 and above. 5 keeps the original strength. Departure assist is disabled if either strength is 0.",
+      "cgroup": "Joongyu Lab",
+      "ctitle": "停车·起步辅助起步强度",
+      "cdescr": "辅助模式 2 及以上跟随前车起步时，可调节加速度和 CAN-FD 加加速度补偿。5 保持原有强度。起步或停车强度为 0 时关闭起步辅助。",
+      "min": 0,
+      "max": 10,
+      "default": 5,
       "unit": 1
     },
     {

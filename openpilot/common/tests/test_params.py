@@ -8,6 +8,17 @@ import uuid
 from pathlib import Path
 
 from openpilot.common.params import Params, ParamKeyFlag, UnknownKeyName
+from openpilot.common.stop_go_params import read_stop_go_strengths
+
+
+def test_stop_go_strength_preserves_zero_and_uses_default_when_missing(tmp_path):
+  params = Params(str(tmp_path / "params"))
+  assert read_stop_go_strengths(params) == (5, 5)
+  params.put("StopGoStopStrength", 0)
+  params.put("StopGoStartStrength", 20)
+  assert read_stop_go_strengths(params) == (0, 10)
+  params.put("StopGoStartStrength", -1)
+  assert read_stop_go_strengths(params) == (0, 0)
 
 
 @pytest.mark.parametrize("saved", [None, 0, 1])

@@ -3,6 +3,7 @@ from enum import Enum
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
+from openpilot.common.stop_go_params import DEFAULT_STRENGTH, read_stop_go_strengths
 import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.constants import CV
@@ -173,6 +174,8 @@ class CarrotPlanner:
 
     self.aChangeCostStarting = 10.0
     self.stopGoAssist = 0
+    self.stopGoStopStrength = DEFAULT_STRENGTH
+    self.stopGoStartStrength = DEFAULT_STRENGTH
 
     self.trafficLightDetectMode = 2 # 0: None, 1:Stop, 2:Stop&Go
     self.trafficState_carrot = 0
@@ -241,6 +244,7 @@ class CarrotPlanner:
       self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
       self.aChangeCostStarting = self.params.get_float("AChangeCostStarting")
       self.stopGoAssist = self.params.get_int("StopGoLongAssist")
+      self.stopGoStopStrength, self.stopGoStartStrength = read_stop_go_strengths(self.params)
       self.trafficStopDistanceAdjust = self.params.get_float("TrafficStopDistanceAdjust") / 100.
       self.paddleSignalPriority = self.params.get_int("PaddleSignalPriority") > 0
       try:

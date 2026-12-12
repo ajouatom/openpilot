@@ -38,14 +38,24 @@ def test_ramps_and_obstacle_weight_follow_extra():
   assert lcb.ramp_extra(0.0, 0.3, dt) == pytest.approx(0.03)   # rises 0.6 s/s
   assert lcb.ramp_extra(0.3, 0.0, dt) == pytest.approx(0.295)  # falls 0.1 s/s
   assert lcb.ramp_extra(0.29, 0.3, dt) == pytest.approx(0.3)
-  assert lcb.obstacle_cost_factor(0.0) == 1.0 and lcb.obstacle_cost_factor(lcb.TF_EXTRA) == lcb.OBSTACLE_COST_MAX
-  assert lcb.obstacle_cost_factor(lcb.TF_EXTRA / 2) == pytest.approx(1 + (lcb.OBSTACLE_COST_MAX - 1) / 2)
+  assert lcb.obstacle_cost_factor(0.0) == 1.0 and lcb.obstacle_cost_factor(lcb.TF_EXTRA) == lcb.DEFAULT_OBSTACLE_COST_FACTOR
+  assert lcb.obstacle_cost_factor(lcb.TF_EXTRA / 2) == pytest.approx(1 + (lcb.DEFAULT_OBSTACLE_COST_FACTOR - 1) / 2)
 
 
 def test_a_change_cost_only_while_lead_brakes():
   assert lcb.a_change_cost_factor(30 * KPH, lead(aLeadK=-0.4), 200.) == 1.0
   assert lcb.a_change_cost_factor(30 * KPH, lead(aLeadK=-1.0, status=False), 200.) == 1.0
   assert lcb.a_change_cost_factor(30 * KPH, lead(aLeadK=-1.0), 200.) * 200. == pytest.approx(lcb.BRAKING_A_CHANGE_COST)
+
+
+@pytest.mark.parametrize(('strength', 'tf_extra', 'change_factor'), ((0, 0.0, 1.0), (1, 0.06, 0.85), (5, 0.3, 0.25), (10, 0.6, 0.1)))
+def test_strength_scales_extra_time_and_change_cost(strength, tf_extra, change_factor):
+  v = 40 * KPH
+  braking = lead(vLead=v - 0.5, aLeadK=-1.0)
+  short_gap = lead(dRel=10., vLead=85 * KPH - 1.5, aLeadK=-1.0)
+  assert lcb.tf_extra_request(v, braking, 10.0, strength) == pytest.approx(tf_extra)
+  assert lcb.tf_extra_request(85 * KPH, short_gap, 30.0, strength) == pytest.approx(tf_extra)
+  assert lcb.a_change_cost_factor(v, braking, 200., strength) == pytest.approx(change_factor)
 
 
 def test_highway_short_gap_recorded():

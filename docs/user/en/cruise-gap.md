@@ -106,6 +106,15 @@ Tune the speed band containing the symptom instead of changing the whole table. 
 | `StopDistanceCarrot` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
 | `VEgoStopping` | `50` → 0.50 m/s | Higher values enter stopping state at a higher planned speed |
 | `AChangeCostStarting` | MPC acceleration-change cost | Higher values smooth initial acceleration changes |
+| `StopGoStopStrength` | `0–10`, default `5` | Increases the close-gap braking and stop-guard correction |
+| `StopGoStartStrength` | `0–10`, default `5` | Increases the departure acceleration and CAN-FD jerk correction |
+
+### Stop & go assist strength
+
+Find both settings under **Joongyu Lab → Cruise & Speed**. The existing `StopGoLongAssist` mode still selects the enabled features. At strength `5`, each correction is the same as before.
+
+- **Stop strength** applies from mode `1`. With strength `0`, close-gap braking, the stop guard, mode `3` soft stop, and departure assist are inactive. CAN-FD roll braking after an unconfirmed SCC hold still applies from mode `1`.
+- **Departure strength** applies from mode `2` while both strengths are above `0`. The planner's acceleration and cruise-speed limits still bound the added acceleration. Setting departure strength to `0` disables the added acceleration and CAN-FD jerk correction.
 
 ### `StopDistanceCarrot`
 
