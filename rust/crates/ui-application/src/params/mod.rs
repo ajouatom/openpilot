@@ -2,7 +2,7 @@
 use crate::Error;
 pub mod binding;
 pub mod datetime;
-pub mod numeric;
+pub use openpilot_ui_core::numeric;
 pub mod store;
 pub trait Read {
     fn bytes(&self, key: &str) -> Result<Option<Vec<u8>>, Error>;

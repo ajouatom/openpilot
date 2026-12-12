@@ -3,7 +3,7 @@ use crate::{
     renderer::{Error, Graphics, PointBuffer2D, RawPoint, Result},
     scene::MeshStrip,
 };
-use openpilot_ui_application::onroad::model_renderer::math::float;
+use openpilot_ui_core::float;
 
 #[derive(Default)]
 pub(super) struct Scratch {

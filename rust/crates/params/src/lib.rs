@@ -159,7 +159,12 @@ impl Params {
             .truncate(false)
             .mode(0o775)
             .open(self.root.join(".lock"))?;
+        // std's File::lock is flock(2) on Linux but "lock() not supported" on
+        // Android, where the Jetlink app's phone HUD keeps its own Params.
+        #[cfg(not(target_os = "android"))]
         lock.lock()?;
+        #[cfg(target_os = "android")]
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
         Ok(lock)
     }
 

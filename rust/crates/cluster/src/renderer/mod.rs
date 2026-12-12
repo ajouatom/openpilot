@@ -5,10 +5,12 @@ mod core;
 pub mod display;
 mod error;
 mod frame;
+mod gear;
 pub mod geometry;
 mod graphics;
 mod graphics_3d;
 pub mod hud;
+mod indicator;
 pub mod linux_stats;
 mod media;
 mod media_draw;
@@ -48,3 +50,14 @@ pub use types::{
 #[cfg(test)]
 #[path = "display_tests.rs"]
 mod tests;
+
+/// Where the parked-screen weather cache lives (default `/data`).
+pub fn gear_weather_cache(path: std::path::PathBuf) {
+    gear::weather::set_cache_path(path);
+}
+
+/// Shows `weather` on the parked screen as if just fetched (previews).
+pub fn gear_weather_preview(weather: gear::weather::Weather) {
+    gear::weather::set(weather);
+}
+pub use gear::weather::Weather as GearWeather;

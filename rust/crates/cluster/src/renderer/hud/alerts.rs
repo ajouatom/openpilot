@@ -6,7 +6,7 @@ use crate::renderer::tokens::{
     TOP_STATUS_CENTER_Y,
 };
 use crate::renderer::{Anchor, ClusterUiRenderer, Result, StrokeStyle};
-use openpilot_ui_application::onroad::hud::presentation::{ColorMode, Navigation};
+use openpilot_ui_core::presentation::{ColorMode, Navigation};
 
 impl ClusterUiRenderer {
     /// # Errors

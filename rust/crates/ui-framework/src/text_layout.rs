@@ -5,15 +5,8 @@ use crate::{
     text::{whitespace, Font},
     Error,
 };
-use num_traits::ToPrimitive;
 
-pub fn float(value: f64) -> f32 {
-    value.to_f32().unwrap_or(if value.is_sign_negative() {
-        f32::NEG_INFINITY
-    } else {
-        f32::INFINITY
-    })
-}
+pub use openpilot_ui_core::float;
 pub fn measure(draw: &dyn Draw, font: Font, text: &str, size: f64, spacing: f64) -> Point {
     let font = draw.resolve_font(font, text);
     let (plain, count) = crate::text::strip_emoji(text);

@@ -100,6 +100,17 @@ impl Topic {
     }
 }
 
+/// One service of a mirrored remote SubMaster (see [`State::mirror`]).
+pub struct Mirror<'a> {
+    pub name: &'a str,
+    /// Serialized Event, only when it changed since the last mirror.
+    pub event: Option<&'a [u8]>,
+    pub valid: bool,
+    pub alive: bool,
+    pub receive_time: f64,
+    pub log_mono_time: u64,
+}
+
 pub struct State {
     frame: i64,
     pub update_frequency: f64,
@@ -306,6 +317,67 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// Apply a SubMaster that runs on another device (the Jetlink HUD
+    /// snapshot): its alive/valid verdicts and receive times are kept as sent,
+    /// already shifted into this process's monotonic clock. A service without
+    /// `event` keeps its last message and is not marked updated.
+    pub fn mirror(&mut self, entries: &[Mirror<'_>]) -> Result<(), Error> {
+        let mut messages = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let index = *self
+                .indices
+                .get(entry.name)
+                .ok_or_else(|| Error::UnknownService(entry.name.to_owned()))?;
+            let message = match entry.event {
+                Some(bytes) => {
+                    let message = read_message(bytes)?;
+                    let event: event::Reader<'_> = message.get_root()?;
+                    let dynamic_value::Reader::Struct(dynamic) = event.into() else {
+                        return Err(Error::Configuration("Event schema must be a struct"));
+                    };
+                    let field = dynamic
+                        .which()?
+                        .ok_or(Error::Configuration("missing Event service"))?;
+                    if field.get_proto().get_name()?.to_str()? != entry.name {
+                        return Err(Error::Configuration("mirrored service identity mismatch"));
+                    }
+                    Some(message)
+                }
+                None => None,
+            };
+            messages.push((index, message));
+        }
+        self.frame = self.frame.saturating_add(1);
+        for topic in &mut self.topics {
+            topic.updated = false;
+        }
+        for (entry, (index, message)) in entries.iter().zip(messages) {
+            let topic = &mut self.topics[index];
+            if let Some(message) = message {
+                topic.seen = true;
+                topic.updated = true;
+                topic.receive_frame = self.frame;
+                topic.message = message;
+            }
+            topic.receive_time = entry.receive_time;
+            topic.log_mono_time = entry.log_mono_time;
+            topic.valid = entry.valid;
+            topic.alive = entry.alive;
+            topic.frequency_ok = entry.alive;
+        }
+        Ok(())
+    }
+
+    /// Every service down: the remote snapshot stopped arriving.
+    pub fn mirror_lost(&mut self) {
+        for topic in &mut self.topics {
+            topic.updated = false;
+            topic.alive = false;
+            topic.valid = false;
+            topic.frequency_ok = false;
+        }
     }
 
     fn all_matching(

@@ -9,14 +9,20 @@ publish = false
 [[bin]]
 name = "openpilot-cluster"
 path = "src/bin/openpilot-cluster.rs"
+required-features = ["device"]
 
 [[bin]]
 name = "openpilot-cluster-autorun"
 path = "src/bin/openpilot-cluster-autorun.rs"
+required-features = ["device"]
 
 [features]
-default = []
-native-media = ["dep:openpilot-encoderd"]
+default = ["device"]
+# The comma's HUD process: USB/H264 output, autorun and CPU scheduling. Without
+# it the crate is the renderer and live-state core the Jetlink app's phone HUD
+# builds for Android (no ui-application, whose Wi-Fi uses D-Bus).
+device = ["dep:openpilot-ui-application", "dep:openpilot-jetlink", "dep:openpilot-usbgpu"]
+native-media = ["device", "dep:openpilot-encoderd"]
 
 [dependencies]
 openpilot-cluster-wifi = { path = "../cluster-wifi" }
@@ -32,13 +38,14 @@ num-traits = "=0.2.19"
 num-bigint = "=0.4.8"
 signal-hook = "0.3"
 unicode-general-category = "=0.6.0"
-openpilot-usbgpu = { path = "../usbgpu" }
-openpilot-jetlink = { path = "../jetlink" }
+openpilot-usbgpu = { path = "../usbgpu", optional = true }
+openpilot-jetlink = { path = "../jetlink", optional = true }
 openpilot-mapsd = { path = "../mapsd" }
 zlib-rs = "=0.6.8"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 openpilot-params = { path = "../params" }
-openpilot-ui-application = { path = "../ui-application" }
+openpilot-ui-application = { path = "../ui-application", optional = true }
+openpilot-ui-core = { path = "../ui-core" }
 openpilot-msgq = { path = "../msgq" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-cereal = { path = "../cereal" }
@@ -50,6 +57,10 @@ openpilot-process-supervision = { path = "../process-supervision" }
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-hardware-info = { path = "../hardware-info" }
 capnp = "=0.27.2"
+# Camera previews in the phone HUD's snapshots (384x240 JPEG).
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+# Parked-screen weather (Open-Meteo); already in the tree through carrot-navi.
+ureq = { version = "=3.4.2", features = ["rustls"] }
 openpilot-startup-ui = { path = "../startup-ui" }
 rustix = { version = "=1.1.5", features = ["net", "event", "fs", "time", "param", "process", "thread"] }
 serde = { version = "1", features = ["derive", "rc"] }

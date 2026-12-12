@@ -7,6 +7,17 @@ pub(super) mod ffi {
         pub valid: bool,
     }
 
+    /// This thread's errno (bionic names the accessor `__errno`).
+    unsafe fn errno() -> *mut libc::c_int {
+        #[cfg(target_os = "android")]
+        // SAFETY: bionic's per-thread errno location.
+        let location = unsafe { libc::__errno() };
+        #[cfg(not(target_os = "android"))]
+        // SAFETY: glibc/musl per-thread errno location.
+        let location = unsafe { libc::__errno_location() };
+        location
+    }
+
     pub fn params_float(bytes: &[u8]) -> FloatResult {
         if bytes.is_empty() {
             return FloatResult { value: 0.0, valid: true };
@@ -19,11 +30,11 @@ pub(super) mod ffi {
         // SAFETY: `text` is NUL-terminated and outlives the call; errno is
         // this thread's.
         let value = unsafe {
-            *libc::__errno_location() = 0;
+            *errno() = 0;
             libc::strtof(text.as_ptr().cast(), &mut rest)
         };
         // SAFETY: as above.
-        let range = unsafe { *libc::__errno_location() } == libc::ERANGE;
+        let range = unsafe { *errno() } == libc::ERANGE;
         if rest.cast_const() == text.as_ptr().cast() || range {
             return FloatResult { value: 0.0, valid: false };
         }

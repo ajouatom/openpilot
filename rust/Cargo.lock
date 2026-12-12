@@ -2588,6 +2588,7 @@ dependencies = [
  "openpilot-sdl2",
  "openpilot-startup-ui",
  "openpilot-ui-application",
+ "openpilot-ui-core",
  "openpilot-usbgpu",
  "rustix",
  "serde",
@@ -2596,8 +2597,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unicode-general-category 0.6.0",
+ "ureq",
  "zlib-rs",
  "zstd",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "openpilot-cluster-phone"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "openpilot-cluster",
 ]
 
 [[package]]
@@ -3408,6 +3419,7 @@ name = "openpilot-params"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -4013,6 +4025,7 @@ dependencies = [
  "openpilot-runtime-version",
  "openpilot-startup-ui",
  "openpilot-timed",
+ "openpilot-ui-core",
  "openpilot-ui-framework",
  "openpilot-uploader",
  "openpilot-usbgpu",
@@ -4029,6 +4042,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-ui-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "num-traits",
+ "openpilot-params",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "openpilot-ui-framework"
 version = "0.1.0"
 dependencies = [
@@ -4036,6 +4062,7 @@ dependencies = [
  "openpilot-params",
  "openpilot-runtime-core",
  "openpilot-startup-ui",
+ "openpilot-ui-core",
  "openpilot-wifi",
  "png",
  "regex",
@@ -6804,4 +6831,15 @@ checksum = "0ef0a8027ec3ee71300ab3bcbcd0393f434aa72b91ca6d635a39941deae8eea0"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.4"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+dependencies = [
+ "zune-core",
 ]
