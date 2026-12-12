@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import numpy as np
 
 
-ROUTE_TURN_LEAD_SECONDS = 5.0
+ROUTE_RESPONSE_SECONDS = 2.0
 ROUTE_STEP_M = 10.0
 V_CURVE_LOOKUP_BP = [0., 1./800., 1./670., 1./560., 1./440., 1./360., 1./265., 1./190., 1./135., 1./85., 1./55., 1./30., 1./25.]
 V_CRUVE_LOOKUP_VALS = [300, 150, 120, 110, 100, 90, 80, 70, 60, 50, 40, 15, 5]
@@ -15,7 +15,7 @@ def route_horizon(v_ego: float, deceleration: float) -> float:
   """Bound work while covering braking distance, the lead and geometry support."""
   v = max(0., v_ego) if math.isfinite(v_ego) else 0.
   a = max(.1, deceleration) if math.isfinite(deceleration) else 1.5
-  return float(np.clip(v * ROUTE_TURN_LEAD_SECONDS + v * v / (2 * a) + 80., 300., 800.))
+  return float(np.clip(v * ROUTE_RESPONSE_SECONDS + v * v / (2 * a) + 160., 300., 800.))
 
 
 def backward_route_speed(speeds: Sequence[float], step_m: float, deceleration: float) -> list[float]:
@@ -87,6 +87,11 @@ class RouteGeometry:
     self.scale = np.array([40008000 / 360 * math.cos(math.radians(ll[0, 1])), 40008000 / 360])
     self.xy = (ll - self.origin) * self.scale
     self.distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(self.xy, axis=0), axis=1))]
+    segments = np.diff(self.xy, axis=0)
+    valid = np.flatnonzero(np.linalg.norm(segments, axis=1) > 1e-6)
+    headings = np.unwrap(np.arctan2(segments[valid, 1], segments[valid, 0]))
+    self.turn_at = self.distance[valid[1:]]
+    self.turn_sum = np.r_[0., np.cumsum(np.abs(np.diff(headings)))]
 
   def position(self, index: int, point) -> float:
     xy = (np.asarray(point) - self.origin) * self.scale
@@ -98,28 +103,55 @@ class RouteGeometry:
     offsets = np.arange(count, dtype=float) * ROUTE_STEP_M
     sample_at = at + offsets
     points = np.column_stack([np.interp(sample_at, self.distance, self.xy[:, axis]) for axis in (0, 1)])
-    curvature = route_curvatures(points)
+    # The three-point estimate describes its middle support point, not the
+    # start of its 80 m window. Keep the position of a curve separate from
+    # the braking distance calculated below. Extra context is bounded and is
+    # used only for geometry, never as additional speed-planning distance.
+    context_at = np.arange(at - 40., min(at + horizon + 160., self.distance[-1]) + 1e-6, ROUTE_STEP_M)
+    context = np.column_stack([np.interp(context_at, self.distance, self.xy[:, axis]) for axis in (0, 1)])
+    forward = route_curvatures(context)
+    indices = np.arange(len(forward))
+    spans = np.minimum(4, (len(context) - 1 - indices) // 2)
+    centers = context_at[indices + spans]
+    curvature = np.interp(sample_at[:max(0, count - 2)], centers, forward) if len(forward) else np.empty(0)
+    # At the beginning of a trimmed route there is no past support. Use the
+    # supported one-sided estimate rather than inventing travelled geometry.
+    unsupported = sample_at[:len(curvature)] < 40.
+    if np.any(unsupported):
+      fallback = route_curvatures(points)
+      curvature[unsupported] = fallback[unsupported]
+    # A centred window still contains the bend just passed. Use original
+    # vertices to release it once the next 80 m are straight; resampled chords
+    # would retain up to one extra sample of the already travelled turn.
+    positions = sample_at[:len(curvature)]
+    begin = np.searchsorted(self.turn_at, positions - 1e-4)
+    end = np.searchsorted(self.turn_at, positions + 80., side='right')
+    curvature = np.where(self.turn_sum[end] - self.turn_sum[begin] > 1e-5, curvature, 0.)
     speeds = np.interp(curvature, V_CURVE_LOOKUP_BP, V_CRUVE_LOOKUP_VALS)
     speeds = np.where(curvature < .02, np.maximum(speeds, road_limit), speeds)
     return points - points[0], offsets, speeds
 
 
-def route_turn_speed_preview(speeds: Sequence[float], step_m: float, v_ego: float) -> float:
-  """Advance reductions by five seconds of current speed, never advance release.
+def route_turn_speed_preview(speeds: Sequence[float], step_m: float, v_ego: float,
+                             deceleration: float = 1.5) -> float:
+  """Current ceiling from spatial curve targets and speed-dependent response.
 
-  Index zero is the existing current-profile output. Apply this *after* the
-  backward deceleration pass so a long curve cannot consume the extra margin.
-  Only consider supplied points; short/missing routes cannot extend the horizon.
+  Use RAW targets, not an already braked profile. For each constraint, reserve
+  response time bounded by the remaining speed-reduction time (up to 2 s).
+  Invert distance = (approach_speed² - target_speed²)/(2*a) + approach_speed*T.
+  The allowance vanishes when ego speed reaches target, instead of dragging
+  a low-speed plateau upstream by a fixed ego_speed*5 s. The target itself
+  is a lower bound: a response reserve must never demand a slower curve speed.
+  All intervening constraints participate, including the current curve.
   """
-  if not speeds:
+  if not len(speeds):
     return 300.0
-  current = float(speeds[0])
-  if not math.isfinite(v_ego) or v_ego <= 0 or not math.isfinite(step_m) or step_m <= 0:
-    return current
-  ahead = min(v_ego * ROUTE_TURN_LEAD_SECONDS / step_m, len(speeds) - 1)
-  index = int(ahead)
-  limit = min(speeds[:index + 1])
-  if index + 1 < len(speeds):
-    endpoint = speeds[index] + (speeds[index + 1] - speeds[index]) * (ahead - index)
-    limit = min(limit, endpoint)
-  return float(limit)
+  if not math.isfinite(step_m) or step_m <= 0:
+    return float(speeds[0])
+  a = max(.1, deceleration) if math.isfinite(deceleration) else 1.5
+  v = max(0., v_ego) if math.isfinite(v_ego) else 0.
+  targets = np.asarray(speeds, dtype=float) / 3.6
+  response = np.clip((v - targets) / a, 0., ROUTE_RESPONSE_SECONDS)
+  distance = np.arange(len(targets)) * step_m
+  ceilings = np.maximum(targets, np.sqrt(targets ** 2 + (a * response) ** 2 + 2 * a * distance) - a * response)
+  return float(np.min(ceilings) * 3.6)

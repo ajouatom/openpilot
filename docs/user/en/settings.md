@@ -245,7 +245,7 @@ Stock and external navigation cameras and bumps use the configured deceleration 
 
 `AutoNaviSpeedDecelRate` defaults to `120` (1.20 m/s²); a lower value begins slowing farther away. Updating the software does not change an existing saved value. `AutoNaviSpeedSafetyFactor` applies a percentage of the event limit as the target. Before tuning either value, confirm that the event type, limit, and remaining distance are being received correctly.
 
-Navigation route-turn speed previews lower limits over a fixed five-second distance while retaining the current curve limit. `MapTurnSpeedFactor` scales that speed; it does not set the lead time. Camera and bump calculations do not use this preview.
+Navigation route turns adjust braking allowance to remaining distance and the current-to-target speed difference. `MapTurnSpeedFactor` scales the curve target; that factor and the minimum speed are applied before approach braking is calculated. Camera and bump calculations remain separate.
 
 Route geometry checks small isolated kinks against a wider section and plans braking from the remaining distance. Once a curve is behind the vehicle, its old limit is released so the existing controller can accelerate on the straight if no other constraint applies.
 
