@@ -1,79 +1,108 @@
 import math
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 
-from openpilot.selfdrive.carrot.route_speed import route_turn_speed_preview
+from openpilot.selfdrive.carrot.route_speed import backward_route_speed, route_turn_speed_preview
 
 
-@pytest.mark.parametrize('speed_kph', [36., 54., 72., 90.])
-@pytest.mark.parametrize('curve_length_m', [20, 100, 300])
-def test_five_second_advance_does_not_depend_on_curve_length(speed_kph, curve_length_m):
-  # A continuous, already deceleration-limited profile; travel at constant speed
-  # for this same-input comparison, not a closed-loop vehicle simulation.
-  v = speed_kph / 3.6
-  profile = [80. - min(50., max(0., x - 150.) * .5) if x <= 250 + curve_length_m else 80.
-             for x in range(601)]
-  lead_m = int(v * 5.)
-  for position in range(220 - lead_m):
-    assert route_turn_speed_preview(profile[position:], 1., v) == profile[position + lead_m]
+@pytest.mark.parametrize('distance', [10., 50., 100., 200.])
+def test_fast_approach_reserves_more_response_without_a_long_low_speed_plateau(distance):
+  targets = [300.] * int(distance / 10) + [20.]
+  slow = route_turn_speed_preview(targets, 10., 20 / 3.6)
+  fast = route_turn_speed_preview(targets, 10., 100 / 3.6)
+  assert 20. <= fast < slow
+  if distance > 20 / 3.6 * 2.:
+    assert fast > 20.
+  assert slow == pytest.approx(math.sqrt((20 / 3.6) ** 2 + 2 * 1.5 * distance) * 3.6)
 
 
-def test_interpolates_preview_boundary_and_keeps_intervening_minimum():
-  assert route_turn_speed_preview([80., 60., 40.], 10., 3.) == 50.
-  # Looking only at the endpoint would skip this tight bend and return 80.
-  assert route_turn_speed_preview([80., 30., 80., 80.], 10., 6.) == 30.
+@pytest.mark.parametrize('curve_length', [1, 10, 30])
+@pytest.mark.parametrize('v', [0., 5., 20., 40.])
+def test_allowance_does_not_flatten_approach_or_depend_on_curve_length(v, curve_length):
+  speeds = [300.] * 30 + [20.] * curve_length + [300.] * 10
+  ceiling = [route_turn_speed_preview(speeds[i:], 10., v) for i in range(31)]
+  assert all(a > b for a, b in zip(ceiling[:-2], ceiling[1:-1], strict=True))
+  assert all(a >= b for a, b in zip(ceiling[:-1], ceiling[1:], strict=True))
+  assert ceiling[-1] == pytest.approx(20.)
+  assert route_turn_speed_preview(speeds[30 + curve_length:], 10., v) == pytest.approx(300.)
 
 
-@pytest.mark.parametrize('v', [1., 10., 30., 100.])
-def test_never_releases_current_curve_early(v):
-  assert route_turn_speed_preview([25., 25., 40., 60., 80.], 10., v) == 25.
-  assert route_turn_speed_preview([80.] * 20, 10., v) == 80.
+def test_intervening_tighter_bend_cannot_be_skipped():
+  assert route_turn_speed_preview([300., 20., 300., 300., 80.], 10., 30.) < 30.
+  assert route_turn_speed_preview([20., 300., 300.], 10., 30.) == pytest.approx(20.)
 
 
 @pytest.mark.parametrize('v', [0., -1., math.nan, math.inf])
-def test_stationary_or_invalid_speed_does_not_add_preview(v):
-  assert route_turn_speed_preview([80., 30.], 10., v) == 80.
+def test_invalid_or_stationary_speed_keeps_distance_braking_without_extra_margin(v):
+  targets = [300.] * 10 + [30.]
+  assert route_turn_speed_preview(targets, 10., v) == pytest.approx(backward_route_speed(targets, 10., 1.5)[0])
 
 
-def test_short_horizon_is_bounded_and_no_route_has_no_turn_limit():
+def test_empty_and_short_horizon():
   assert route_turn_speed_preview([], 10., 20.) == 300.
-  assert route_turn_speed_preview([70.], 10., 20.) == 70.
-  assert route_turn_speed_preview([70., 50.], 10., 100.) == 50.
+  assert route_turn_speed_preview([70.], 10., 20.) == pytest.approx(70.)
+  assert route_turn_speed_preview([70., 50.], 10., 100.) == pytest.approx(50.)
 
 
-@pytest.mark.parametrize('curve_length', [30., 180.])
-def test_production_route_geometry_adds_preview_and_reuses_cache(monkeypatch, curve_length):
+@pytest.mark.parametrize('speed', [20., 50., 100.])
+def test_ceiling_continuous_as_speed_gap_closes(speed):
+  targets = [300.] * 10 + [speed]
+  values = [route_turn_speed_preview(targets, 10., v / 3.6) for v in np.arange(speed - 1., speed + 1., .01)]
+  assert max(abs(np.diff(values))) < .011
+
+
+@pytest.mark.parametrize('initial', [40., 80., 120.])
+@pytest.mark.parametrize('target', [20., 35.])
+@pytest.mark.parametrize('lag', [.5, 1.5])
+def test_feedback_approach_with_bounded_acceleration_and_response_lag(initial, target, lag):
+  # Sensitivity model, NOT the vehicle's MPC: first-order speed response,
+  # 1 m/s³ jerk and 1.5 m/s² braking. Exercises recomputation as ego slows.
+  v, distance, accel, dt = initial / 3.6, 500., 0., .1
+  for _ in range(2000):
+    ceiling = route_turn_speed_preview([300., target], distance, v) / 3.6
+    wanted = np.clip((min(initial / 3.6, ceiling) - v) / lag, -1.5, 1.)
+    accel = float(np.clip(wanted, accel - dt, accel + dt))
+    v = max(0., v + accel * dt)
+    distance -= v * dt
+    if distance > 100.:
+      assert v * 3.6 > target + 4.
+    if distance <= 0.:
+      break
+  assert distance <= 0.
+  assert target - .5 <= v * 3.6 <= target + 4.
+
+
+@pytest.mark.parametrize('factor,floor', [(1., 18.), (1.17, 18.), (.8, 30.)])
+def test_production_uses_physical_targets_once_and_reuses_geometry_cache(monkeypatch, factor, floor):
   from openpilot.selfdrive.carrot import carrot_man as module
   from openpilot.selfdrive.carrot.carrot_man import CarrotMan
   from openpilot.selfdrive.carrot.tests.test_route_geometry import lonlat
 
-  path = [(0., float(d)) for d in range(0, 161, 5)]
-  path += [(30. * (1 - math.cos(d / 30.)), 160. + 30. * math.sin(d / 30.))
-           for d in range(5, int(curve_length) + 1, 5)]
-  path = lonlat(path)
+  path = lonlat([(0., 0.), (200., 0.), (200., 200.)])
   man = CarrotMan.__new__(CarrotMan)
   man.params = NS(get_bool=lambda _: True)
   man.navi_points_active, man.navd_active = True, False
   man.navi_points_start_index, man.navi_points = 0, path
   man.carrot_serv = NS(active_carrot=2, vpPosPointLon=path[0][0], vpPosPointLat=path[0][1], bearing=0.,
-                       nRoadLimitSpeed=0., autoNaviSpeedDecelRate=1.5)
+                       nRoadLimitSpeed=0., autoNaviSpeedDecelRate=1.5,
+                       mapTurnSpeedFactor=factor, autoCurveSpeedLowerLimit=floor)
   man.sm = {'carState': NS(vEgo=20.)}
   seen = []
 
-  def capture(profile, step, speed):
-    seen.append(list(profile))
-    return profile[0]
+  def capture(targets, step, speed, deceleration):
+    seen.append(list(targets))
+    return route_turn_speed_preview(targets, step, speed, deceleration)
 
   monkeypatch.setattr(module, 'route_turn_speed_preview', capture)
-  baseline = man.carrot_navi_route()
+  first = man.carrot_navi_route()
   cache = man._route_geometry
-  monkeypatch.setattr(module, 'route_turn_speed_preview', route_turn_speed_preview)
-  result = man.carrot_navi_route()
+  assert man.carrot_navi_route() == first
   assert man._route_geometry is cache
-  assert result[:2] == baseline[:2]
-  assert result[2] == route_turn_speed_preview(seen[0], 10., 20.)
-  assert result[2] < baseline[2]
+  raw = cache.speeds(0., 400., 0.)[2]
+  assert seen[0] == pytest.approx(np.maximum(raw[:len(seen[0])] * factor, floor))
+  assert first[2] * factor == pytest.approx(route_turn_speed_preview(seen[0], 10., 20., 1.5))
   man.navi_points = list(path)
   man.carrot_navi_route()
   assert man._route_geometry is not cache
