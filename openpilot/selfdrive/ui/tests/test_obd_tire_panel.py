@@ -53,9 +53,12 @@ def test_hud_draws_the_summary_in_the_side_column_from_obd_data():
   assert "_draw_obd_tires" not in ast.unparse(_method(tree, "HudRenderer", "_paint"))  # no top-right 2x2 grid any more
   draw = ast.unparse(_method(tree, "HudRenderer", "draw_obd_tires_side"))
   for needle in ("ui_state.started", "ui_state.obd_ble_dongle", "obdData", "obd_side_rows", "tiresMonoTime",
-                 "SIDE_PANEL_WIDTH / 2", "obd.profile == 'ev' and sm.alive['obdData']", "self._side_labels_until"):
+                 "obd.profile == 'ev' and sm.alive['obdData']", "self._side_labels_until"):
     assert needle in draw, needle
   assert "dm_enabled" not in draw
+  # value and unit right-aligned on the same edge (owner 12-12: centred values drifted off their units)
+  assert "draw_text_ui_style(value, right," in draw and "align='right_center'" in draw
+  assert "draw_text_ui_style(unit, right," in draw and "align='right_top'" in draw
 
 
 def test_road_view_draws_it_outside_the_scissor_under_the_ball():

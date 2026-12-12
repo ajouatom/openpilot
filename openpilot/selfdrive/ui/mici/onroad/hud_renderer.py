@@ -495,14 +495,15 @@ class HudRenderer(Widget):
     labels = time.monotonic() < self._side_labels_until
     if labels:
       label_w = max(measure_text_cached(self._font_display, label, 23).x for _, _, label, _ in rows)
-      top = bottom - 40 * len(rows) - 2
+      top = bottom - 42 * len(rows) - 2
       rl.draw_rectangle_rounded(rl.Rectangle(side_x - label_w - 18, top, label_w + 16, bottom - top), 0.15, 8,
                                 rl.Color(0, 0, 0, 170))
     for i, (value, unit, label, kind) in enumerate(rows):
-      row_bottom = bottom - 40 * (len(rows) - 1 - i)  # 40 px rows stacked up from the bottom edge
+      row_bottom = bottom - 42 * (len(rows) - 1 - i)  # 42 px rows stacked up from the bottom edge
       color = colors[kind]
-      draw_text_ui_style(value, side_x + SIDE_PANEL_WIDTH / 2, row_bottom - 27, 23, color, font=self._font_display,
-                         border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
+      # value and unit share the right edge so short values ("16") line up with their unit (owner 12-12)
+      draw_text_ui_style(value, right, row_bottom - 27, 23, color, font=self._font_display,
+                         border_width=1.0, shadow_offset=2.0, align="right_center", y_offset=0.0)
       draw_text_ui_style(unit, right, row_bottom - 14, 12, rl.Color(255, 70, 70, 255) if kind == "low" else rl.Color(170, 170, 170, 235),
                          font=self._font_display, border_width=0.0, shadow_offset=1.0, align="right_top", y_offset=0.0)
       if labels:
