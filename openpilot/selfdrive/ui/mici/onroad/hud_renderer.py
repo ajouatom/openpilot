@@ -148,14 +148,12 @@ OBD_TIRE_NAMES = ("FL", "FR", "RL", "RR")
 OBD_SIDE_LABEL_SEC = 5.0  # what-is-this labels after entering the driving screen or tapping the column
 
 
-OBD_SIDE_TOP_KINDS = ("volt", "power", "regen")  # rows stacked above the tire-pressure row
-
-
 def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan, pack_power=math.nan):
   """[(value, unit, label, kind)] top to bottom (owner 12-11: one number per item instead of the 2x2 tire grid).
 
-  kind picks the colour: "volt" | "power" | "regen" | "psi" | "low" | "tire_temp" | "batt_temp".
-  - pack voltage (V) and power (kW, + driving / - regen "regen", green) on top (owner 12-12); EV only like the battery.
+  Owner 12-12 order: battery group (pack voltage, power kW + driving / - regen, battery temperature; EV only, green)
+  then tire group (pressure, temperature; white, a low tire red). kind: "volt" | "power" | "batt_temp" | "psi" | "low"
+  | "tire_temp".
   - tire pressure: 4-tire average. An average hides one low tire (30 + 40 x 3 = 37.5), so when any read is below
     OBD_TIRE_LOW_PSI the lowest tire's psi and position show instead (kind "low", red).
   - tire temperature: 4-tire average.
@@ -172,15 +170,15 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
   if math.isfinite(pack_voltage) and pack_voltage > 0:
     rows.append((f"{round(pack_voltage)}", "V", "pack voltage", "volt"))
   if math.isfinite(pack_power):
-    rows.append((f"{round(pack_power)}", "kW", "power", "regen" if pack_power < 0 else "power"))
+    rows.append((f"{round(pack_power)}", "kW", "power", "power"))
+  if math.isfinite(batt_temp):
+    rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp"))
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
     rows.append((f"{lowest[0]:.1f}", lowest[1], "tire pressure", "low"))  # position in the unit slot: "29.8RR"
   elif psi:
     rows.append((f"{sum(p for p, _ in psi) / len(psi):.1f}", "psi", "tire pressure", "psi"))
   if temp:
     rows.append((f"{round(sum(temp) / len(temp))}", "°C", "tire temperature", "tire_temp"))
-  if math.isfinite(batt_temp):
-    rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp"))
   return rows
 
 
@@ -492,14 +490,13 @@ class HudRenderer(Widget):
     return True
 
   def draw_obd_tires_side(self, rect: rl.Rectangle) -> None:
-    """Tire psi / tire degC / battery degC (EV), one line each in the black 60 px side column. Display only.
+    """OBD rows (obd_side_rows: battery group green, tire group white), one line each in the black 60 px side column.
 
     rect = the whole road view. Outside the HUD's scissor, so AugmentedRoadView calls it after end_scissor_mode. The
     traffic light and confidence ball are drawn after it (top of the column while engaged; a ball sliding down on low
     confidence covers the text). Owner 12-12: value 23 (the old grid's psi size, the smallest they read) with a tiny
-    unit on the same line, right-aligned, decimals kept. "40.3" + "psi" is ~72 px, wider than the column, so the rows
-    start at y 115: the psi row may reach x ~462 while the compact DM preview (x 382-466) begins at y 144.
-    For OBD_SIDE_LABEL_SEC after show_side_labels() the English names show left of the rows.
+    unit on the same line, right-aligned, decimals kept. "40.3" + "psi" is ~72 px, wider than the column (reaches x
+    ~462). Display only. For OBD_SIDE_LABEL_SEC after show_side_labels() the English names show left of the rows.
     """
     if not (ui_state.started and ui_state.obd_ble_dongle):
       return
@@ -510,31 +507,32 @@ class HudRenderer(Widget):
                          obd.packVoltage if ev else math.nan, obd.packPower if ev else math.nan)
     if not rows:
       return
-    colors = {"psi": rl.WHITE, "low": rl.Color(255, 70, 70, 255), "tire_temp": rl.Color(250, 199, 117, 255),  # amber
-              "batt_temp": rl.Color(105, 214, 242, 255), "volt": rl.WHITE, "power": rl.WHITE,  # cyan
-              "regen": rl.Color(0, 220, 90, 255)}
-    # the wide psi row stays at y 129 (above the DM preview); V/kW rows stack upward from it
-    first = rect.y + 129 - 30 * sum(kind in OBD_SIDE_TOP_KINDS for *_, kind in rows)
+    green, red = rl.Color(0, 220, 90, 255), rl.Color(255, 70, 70, 255)
+    colors = {"volt": green, "power": green, "batt_temp": green, "psi": rl.WHITE, "low": red, "tire_temp": rl.WHITE}
+    # 32 px rows from y 80: the top row clears the confidence ball's black ring (y ~59), five rows end at y ~223. The
+    # compact DM preview's rect is x 382-466 but its eyes/label end at x ~456, so the wide psi row (from x ~462) never
+    # touches them.
+    first, pitch = rect.y + 80, 32
     font, right = self._font_display, rect.x + rect.width - 2
     lefts = []
     for i, (value, unit, _, kind) in enumerate(rows):
       value_size, unit_size = measure_text_cached(font, value, 23), measure_text_cached(font, unit, 8)
-      top = first + 30 * i - value_size.y / 2
+      top = first + pitch * i - value_size.y / 2
       baseline = top + value_size.y * 0.88  # KaiGenGothicKR ascent / (ascent + descent): units sit on the digits' baseline
       value_right = right - unit_size.x - 1
       lefts.append(value_right - value_size.x)
       draw_text_ui_style(value, value_right, top, 23, colors[kind], font=font, border_width=1.0, shadow_offset=2.0,
                          align="right_top", y_offset=0.0)
       draw_text_ui_style(unit, right, baseline - unit_size.y * 0.88, 8,
-                         colors["low"] if kind == "low" else rl.Color(170, 170, 170, 235), font=font, border_width=0.0,
+                         red if kind == "low" else rl.Color(170, 170, 170, 235), font=font, border_width=0.0,
                          shadow_offset=1.0, align="right_top", y_offset=0.0)
     if time.monotonic() < self._side_labels_until:
       label_right = min(lefts) - 8
       label_w = max(measure_text_cached(font, label, 23).x for _, _, label, _ in rows)
-      rl.draw_rectangle_rounded(rl.Rectangle(label_right - label_w - 8, first - 17, label_w + 14, 30 * (len(rows) - 1) + 34),
+      rl.draw_rectangle_rounded(rl.Rectangle(label_right - label_w - 8, first - 17, label_w + 14, pitch * (len(rows) - 1) + 34),
                                 0.15, 8, rl.Color(0, 0, 0, 170))
       for i, (_, _, label, kind) in enumerate(rows):
-        draw_text_ui_style(label, label_right, first + 30 * i, 23, colors[kind], font=font, border_width=1.0,
+        draw_text_ui_style(label, label_right, first + pitch * i, 23, colors[kind], font=font, border_width=1.0,
                            shadow_offset=2.0, align="right_center", y_offset=0.0)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:

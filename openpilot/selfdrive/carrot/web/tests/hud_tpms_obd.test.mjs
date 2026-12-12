@@ -62,7 +62,9 @@ test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures",
   assert.equal(batt.textContent, "BAT 10°");
   assert.deepEqual([volt.textContent, power.textContent], ["742V", "-5kW"]);
   assert.equal(power.getAttribute("fill"), "#00dc5a");  // regen
-  assert.equal(badge.el.getAttribute("viewBox"), "0 -18 80 102");
+  assert.equal(badge.el.getAttribute("viewBox"), "0 -36 80 104");  // V/kW line, BAT line, then the grid
+  assert.deepEqual([volt.getAttribute("y"), batt.getAttribute("y")], ["-27", "-9"]);
+  assert.equal(tfl.getAttribute("fill"), "#ffffff");  // tire group white
   assert.equal(car.style.display, "none");
   assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["40.6", "40.2", "30.4", "39.8"]);
   assert.deepEqual([tfl, tfr, trl, trr].map((n) => n.textContent), ["16°", "15°", "17°", "16°"]);

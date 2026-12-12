@@ -60,7 +60,6 @@ def test_hud_draws_the_summary_in_the_side_column_from_obd_data():
   # owner 12-12: one line per item, tiny unit right after the value on its baseline, right-aligned
   assert "value_right = right - unit_size.x - 1" in draw
   assert "draw_text_ui_style(value, value_right, top, 23" in draw and "draw_text_ui_style(unit, right, baseline" in draw
-  assert "rect.y + 129" in draw  # rows start above the compact DM preview (y 144)
 
 
 def test_road_view_draws_it_outside_the_scissor_under_the_ball():
@@ -155,7 +154,7 @@ def test_real_22c00b_read_shows_the_averages(helpers):
 
 def test_battery_row_only_with_a_value(helpers):
   tires = _tires(*[(40.0, 15.0)] * 4)
-  assert _rows(helpers, tires, batt=23.6)[-1] == ("24", "°C", "battery temperature", "batt_temp")
+  assert _rows(helpers, tires, batt=23.6)[0] == ("24", "°C", "battery temperature", "batt_temp")
   assert len(_rows(helpers, tires)) == 2  # non-EV / not read: NaN -> no row
   assert _rows(helpers, [], 0, batt=-5.0) == [("-5", "°C", "battery temperature", "batt_temp")]  # not tied to tire reads
 
@@ -187,17 +186,18 @@ def test_one_low_tire_is_not_hidden_by_the_average(helpers):
 
 def test_pack_voltage_and_power_on_top(helpers):
   rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 10.0, 742.4, 12.6)
-  assert [r[3] for r in rows] == ["volt", "power", "psi", "tire_temp", "batt_temp"]
+  assert [r[3] for r in rows] == ["volt", "power", "batt_temp", "psi", "tire_temp"]  # owner 12-12 order
   assert rows[0][:2] == ("742", "V") and rows[1][:2] == ("13", "kW")
   regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -5.4)
-  assert regen == [("740", "V", "pack voltage", "volt"), ("-5", "kW", "power", "regen")]
+  assert regen == [("740", "V", "pack voltage", "volt"), ("-5", "kW", "power", "power")]  # regen = minus sign
   assert helpers.obd_side_rows([], 0, NOW, math.nan, math.nan, math.nan) == []  # non-EV / not read: nothing
   assert helpers.obd_side_rows([], 0, NOW, math.nan, 0.0, math.nan) == []  # 0 V is no reading
 
 
-def test_tire_row_keeps_its_place_above_the_dm_preview():
+def test_rows_are_evenly_spaced_under_the_ball_and_grouped_by_colour():
   draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
-  assert "first = rect.y + 129 - 30 * sum((kind in OBD_SIDE_TOP_KINDS for *_, kind in rows))" in draw
+  assert "first, pitch = (rect.y + 80, 32)" in draw  # five rows from y ~64 to ~223
+  assert "colors = {'volt': green, 'power': green, 'batt_temp': green, 'psi': rl.WHITE, 'low': red, 'tire_temp': rl.WHITE}" in draw
   for needle in ("obd.packVoltage if ev else math.nan", "obd.packPower if ev else math.nan"):
     assert needle in draw, needle
 
