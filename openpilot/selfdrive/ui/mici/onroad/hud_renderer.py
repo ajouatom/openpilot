@@ -954,6 +954,9 @@ class HudRenderer(Widget):
     cur_x = panel_x + 18
 
     cur_y = int(panel_y + panel_h * 0.48 - cur_size.y * 0.5) - 2
+    true_y = cur_y  # the true speed keeps its place; only the big number and the drive mode move up
+    lift = 10 if true_text else 0  # owner 12-12: the true speed touched the big number (~2 px), lift gives ~12 px
+    cur_y -= lift
     if true_text:
       # "100" over "(95)" (owner 12-09): same top (clear of the drive-mode label above), smaller number so the
       # true speed fits under it inside the panel instead of on the bottom wave / navi label row.
@@ -965,7 +968,7 @@ class HudRenderer(Widget):
     if true_text:
       true_size = measure_text_cached(self._font_display, true_text, true_font)
       true_x = max(panel_x + 4, int(cur_x + (cur_size.x - true_size.x) * 0.5))  # centred under the big number
-      draw_text_ui_style(true_text, true_x, int(cur_y + cur_size.y - 14), true_font, rl.Color(210, 210, 210, 235),
+      draw_text_ui_style(true_text, true_x, int(true_y + cur_size.y - 14), true_font, rl.Color(210, 210, 210, 235),
                          font=self._font_display, border_width=1.0, shadow_offset=2.0, align="left_top", y_offset=0.0)
 
     mode_text, mode_color = self._get_driving_mode_text_and_color()
@@ -978,7 +981,7 @@ class HudRenderer(Widget):
       mode_size = measure_text_cached(self._font_semi_bold, mode_text, mode_font)
 
       mode_x = panel_x + 5
-      mode_y = int(panel_y + panel_h * 0.05 - mode_size.y * 0.5 - 15)
+      mode_y = int(panel_y + panel_h * 0.05 - mode_size.y * 0.5 - 15) - lift  # still ~13 px under the wheel icon
 
       draw_text_ui_style(mode_text, mode_x, mode_y, mode_font, mode_color, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
 
