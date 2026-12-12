@@ -185,7 +185,8 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
   | "psi" | "low" | "tire_temp".
   - limit (one line, smaller font; owner 12-12): follows the power row's sign. Discharging -> available discharge
     power ("277", green), regen (power row shows a minus) -> available charge power with the same minus ("-147",
-    orange like the regen power).
+    orange like the regen power). Unit "max" and drawn translucent and smaller so it reads as a side value, not the
+    current power (owner 12-12, over a box or a usage bar).
   - tire pressure: 4-tire average. An average hides one low tire (30 + 40 x 3 = 37.5), so when any read is below
     OBD_TIRE_LOW_PSI the lowest tire's psi and position show instead (kind "low", red).
   - tire temperature: 4-tire average.
@@ -207,7 +208,7 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
     rows.append((f"{round(pack_power)}", "kW", "power", "power", flow_rgb))
   limit = limit_in if regen else limit_out
   if math.isfinite(limit) and limit > 0:
-    rows.append((f"{'-' if regen else ''}{round(limit)}", "kW", "max charge" if regen else "max discharge", "limit",
+    rows.append((f"{'-' if regen else ''}{round(limit)}", "max", "max charge" if regen else "max discharge", "limit",
                  flow_rgb))
   if math.isfinite(batt_temp):
     rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp", OBD_BATT_RGB))
@@ -561,8 +562,9 @@ class HudRenderer(Widget):
     font, right = self._font_display, rect.x + rect.width - 2
     lefts = []
     for i, (value, unit, _, kind, rgb) in enumerate(rows):
-      size = 18 if kind == "limit" else 23
-      color = rl.Color(*rgb, 255) if rgb is not None else tire_colors[kind]
+      side = kind == "limit"  # the BMS limit: smaller and translucent, a side value under the power row
+      size = 16 if side else 23
+      color = rl.Color(*rgb, 140 if side else 255) if rgb is not None else tire_colors[kind]
       value_size, unit_size = measure_text_cached(font, value, size), measure_text_cached(font, unit, 8)
       top = first + pitch * i - value_size.y / 2
       baseline = top + value_size.y * 0.88  # KaiGenGothicKR ascent / (ascent + descent): units sit on the digits' baseline
@@ -571,7 +573,7 @@ class HudRenderer(Widget):
       draw_text_ui_style(value, value_right, top, size, color, font=font, border_width=1.0, shadow_offset=2.0,
                          align="right_top", y_offset=0.0)
       draw_text_ui_style(unit, right, baseline - unit_size.y * 0.88, 8,
-                         red if kind == "low" else rl.Color(170, 170, 170, 235), font=font, border_width=0.0,
+                         red if kind == "low" else rl.Color(170, 170, 170, 140 if side else 235), font=font, border_width=0.0,
                          shadow_offset=1.0, align="right_top", y_offset=0.0)
     if time.monotonic() < self._side_labels_until:
       label_right = min(lefts) - 8

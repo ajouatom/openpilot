@@ -198,7 +198,7 @@ def test_pack_voltage_and_power_on_top(helpers):
 def test_six_rows_fit_under_the_ball():
   draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
   assert "first, pitch = (rect.y + 72, 30)" in draw  # six rows from y ~61 to ~235
-  assert "size = 18 if kind == 'limit' else 23" in draw
+  assert "size = 16 if side else 23" in draw and "rl.Color(*rgb, 140 if side else 255)" in draw  # limit: side value
   onroad = HUD.parent
   assert "status_dot_radius = 24" in (onroad / "confidence_ball.py").read_text(encoding="utf-8")  # owner: ball as before
   assert "self._radius = 24" in (onroad / "traffic_light.py").read_text(encoding="utf-8")
@@ -210,11 +210,11 @@ def test_six_rows_fit_under_the_ball():
 def test_limit_row_follows_discharge_or_charge_with_fixed_colours(helpers):
   rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 24.0, 742.4, 95.0, 277.0, 147.0)
   assert [r[3] for r in rows] == ["volt", "power", "limit", "batt_temp", "psi", "tire_temp"]
-  assert rows[2][:3] == ("277", "kW", "max discharge")  # discharging: how much more it can give
+  assert rows[2][:3] == ("277", "max", "max discharge")  # discharging: how much more it can give
   assert {rows[i][4] for i in (0, 1, 2, 3)} == {helpers.OBD_BATT_RGB}  # discharging: battery rows all light green
   assert rows[4][4] is None and rows[5][4] is None  # tires keep fixed colours
   regen = helpers.obd_side_rows([], 0, NOW, 24.0, 740.0, -42.0, 277.0, 147.0)
-  assert regen[2][:3] == ("-147", "kW", "max charge")  # regen: how much it can take, minus like the kW row
+  assert regen[2][:3] == ("-147", "max", "max charge")  # regen: how much it can take, minus like the kW row
   assert [r[4] for r in regen] == [helpers.OBD_BATT_RGB, helpers.OBD_CHARGE_RGB, helpers.OBD_CHARGE_RGB,
                                    helpers.OBD_BATT_RGB]  # charging power + limit orange, the rest stays green
   assert helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, 120.0)[1][4] == helpers.OBD_BATT_RGB  # no value scale
