@@ -197,8 +197,8 @@ def test_pack_voltage_and_power_on_top(helpers):
 
 def test_six_rows_fit_under_the_smaller_ball():
   draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
-  assert "first, pitch = (rect.y + 62, 31)" in draw  # six rows from y ~48 to ~230
-  assert "size = 18 if kind == 'limit' else 23" in draw
+  assert "first, pitch = (rect.y + 60, 27)" in draw  # seven rows from y ~47 to ~235
+  assert "size = 18 if kind in ('limit_out', 'limit_in') else 23" in draw
   onroad = HUD.parent
   assert "status_dot_radius = 18" in (onroad / "confidence_ball.py").read_text(encoding="utf-8")
   assert "self._radius = 18" in (onroad / "traffic_light.py").read_text(encoding="utf-8")
@@ -207,19 +207,20 @@ def test_six_rows_fit_under_the_smaller_ball():
     assert needle in draw, needle
 
 
-def test_limit_row_and_value_colours(helpers):
+def test_limit_rows_and_only_power_changes_colour(helpers):
   rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 24.0, 742.4, 95.0, 277.0, 147.0)
-  assert [r[3] for r in rows] == ["volt", "power", "limit", "batt_temp", "psi", "tire_temp"]  # owner 12-12 order
-  assert rows[2][:2] == ("277/147", "kW")
-  assert rows[0][4] == helpers.OBD_VOLT_RGB and rows[4][4] is None and rows[5][4] is None  # tires keep fixed colours
+  assert [r[3] for r in rows] == ["volt", "power", "limit_out", "limit_in", "batt_temp", "psi", "tire_temp"]  # 7 rows
+  assert rows[2][:2] == ("277", "kW") and rows[3][:2] == ("147", "kW")
+  assert {rows[i][4] for i in (0, 2, 3, 4)} == {helpers.OBD_BATT_RGB}  # battery rows: one fixed light green
+  assert rows[5][4] is None and rows[6][4] is None  # tires keep fixed colours
+  hot = helpers.obd_side_rows([], 0, NOW, 55.0)[0][4]
+  assert hot == helpers.OBD_BATT_RGB  # battery temperature does not change colour
   regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -40.0)[1][4]
   assert regen[0] == 255 and regen[2] < 100  # orange
   drive_low, drive_high = (helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, kw)[1][4] for kw in (5.0, 120.0))
   assert drive_high[0] < drive_low[0]  # more output -> deeper green
-  rgb = lambda t: helpers.obd_side_rgb(t, helpers.OBD_BATT_TEMP)
-  assert rgb(-10) == (170, 215, 255) and rgb(24) == (200, 255, 215) and rgb(60) == (255, 80, 70)
-  assert rgb(45)[2] < rgb(40)[2]  # warming up turns it yellow/orange
-  assert len(helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, 10.0, 277.0, math.nan)) == 2  # both limits or none
+  only_out = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, 10.0, 277.0, math.nan)
+  assert [r[3] for r in only_out] == ["volt", "power", "limit_out"]  # a missing limit is just left out
 
 
 def test_nan_tires_are_left_out_of_the_averages(helpers):
