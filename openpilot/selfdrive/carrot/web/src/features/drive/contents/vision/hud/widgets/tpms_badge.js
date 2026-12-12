@@ -44,7 +44,8 @@ export function createTpmsBadge(doc) {
       "text-anchor": "middle", "dominant-baseline": "central",
     }),
   ]));
-  // EV battery lines above the tire grid: "742V 13kW", then "BAT 10°". Drawn at negative y so the grid keeps its
+  // EV battery lines above the tire grid: "742V 13kW", "277/147kW" (BMS available discharge / charge; owner 12-12:
+  // both on mobile, the C4 shows the one in use), then "BAT 10°". Drawn at negative y so the grid keeps its
   // coordinates and the viewBox only grows upward, one 18-unit line each.
   const line = (x) => svg(doc, "text", {
     class: "chud-tpms-value", x, y: -9, "font-size": 11, fill: BATTERY_COLOR,
@@ -53,7 +54,9 @@ export function createTpmsBadge(doc) {
   const batt = line(40);
   const volt = line(20);
   const power = line(60);  // kW, + driving / - regen
-  root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr, batt, volt, power);
+  const limits = line(40);
+  root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr, batt, volt, power,
+    limits);
 
   function update(data = {}) {
     const tpms = data.tpms && typeof data.tpms === "object" ? data.tpms : {};
@@ -68,9 +71,16 @@ export function createTpmsBadge(doc) {
     setText(volt, Number.isFinite(voltage) ? `${Math.round(voltage)}V` : "");
     setText(power, Number.isFinite(kw) ? `${Math.round(kw)}kW` : "");
     const showPack = Number.isFinite(voltage) || Number.isFinite(kw);
-    volt.setAttribute("y", showBatt ? -27 : -9);
-    power.setAttribute("y", showBatt ? -27 : -9);
-    const topLine = 18 * ((showPack ? 1 : 0) + (showBatt ? 1 : 0));
+    const out = obd && tpms.limitOut != null ? Number(tpms.limitOut) : NaN;
+    const inp = obd && tpms.limitIn != null ? Number(tpms.limitIn) : NaN;
+    const showLimits = Number.isFinite(out) || Number.isFinite(inp);
+    const fmt = (value) => (Number.isFinite(value) ? Math.round(value) : "");
+    setText(limits, showLimits ? `${fmt(out)}/${fmt(inp)}kW` : "");
+    // stack the shown lines upward from the grid: the last one at y -9, each earlier one 18 higher
+    const shown = [[volt, showPack], [limits, showLimits], [batt, showBatt]].filter(([, on]) => on);
+    shown.forEach(([node], i) => node.setAttribute("y", -9 - 18 * (shown.length - 1 - i)));
+    if (showPack) power.setAttribute("y", volt.getAttribute("y"));
+    const topLine = 18 * shown.length;
     root.setAttribute("viewBox", `0 ${-topLine} 80 ${68 + topLine}`);
     // owner 12-12: a value that is not there is not drawn (no "--"); no tire at all hides the whole badge
     let anyTire = false;

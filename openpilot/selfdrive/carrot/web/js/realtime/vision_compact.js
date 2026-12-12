@@ -228,6 +228,8 @@ window.CarrotVisionCompact = (() => {
       ["battTempMax", "text"],
       ["packVoltage", "text"],
       ["packPower", "text"],
+      ["availDischargePower", "text"],
+      ["availChargePower", "text"],
     ]]],
   ]);
 

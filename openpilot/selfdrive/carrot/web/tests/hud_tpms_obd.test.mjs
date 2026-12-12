@@ -20,13 +20,13 @@ const doc = { createElementNS: (_ns, name) => new FakeNode(name), createElement:
 
 const tires = (...pairs) => pairs.map(([pressurePsi, temperatureC]) => ({ pressurePsi, temperatureC }));
 const OBD = { connected: true, tires: tires([40.6, 16], [40.2, 15], [40.6, 17], [39.8, 16]), battTempMax: "10.0",
-  packVoltage: "742.4", packPower: "12.6" };
+  packVoltage: "742.4", packPower: "12.6", availDischargePower: "277.0", availChargePower: "147.0" };
 const CAN = { tpms: { fl: 41, fr: 40, rl: 41, rr: 40 } };
 
 test("OBD tires win over CAN TPMS, with decimals and temperatures", () => {
   const { tpms } = deriveVehicleHudPayload({ carState: CAN, obdData: OBD });
   assert.deepEqual(tpms, { fl: 40.6, fr: 40.2, rl: 40.6, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, volt: 742.4, power: 12.6,
-    obd: true });
+    limitOut: 277, limitIn: 147, obd: true });
 });
 
 test("pack voltage and power: text keeps unknowns out, 0 kW and regen stay, tires not required", () => {
@@ -56,13 +56,19 @@ test("no usable OBD read falls back to the car's TPMS", () => {
 
 test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures", () => {
   const badge = createTpmsBadge(doc);
-  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr, batt, volt, power] = badge.el.children;
+  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr, batt, volt, power, limits] = badge.el.children;
   badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, volt: 742.4, power: -5.4,
-    obd: true } });
+    limitOut: 277, limitIn: 147, obd: true } });
   assert.equal(batt.textContent, "BAT 10°");
   assert.deepEqual([volt.textContent, power.textContent], ["742V", "-5kW"]);
+  assert.equal(limits.textContent, "277/147kW");  // owner 12-12: both limits on mobile
   assert.equal(power.getAttribute("fill"), "#00dc5a");  // regen
-  assert.equal(badge.el.getAttribute("viewBox"), "0 -36 80 104");  // V/kW line, BAT line, then the grid
+  assert.equal(badge.el.getAttribute("viewBox"), "0 -54 80 122");  // V/kW, limits, BAT, then the grid
+  assert.deepEqual([volt, power, limits, batt].map((n) => n.getAttribute("y")), ["-45", "-45", "-27", "-9"]);
+  badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, volt: 742.4, power: -5.4,
+    obd: true } });
+  assert.equal(limits.textContent, "");  // no limits read: the line goes away
+  assert.equal(badge.el.getAttribute("viewBox"), "0 -36 80 104");
   assert.deepEqual([volt.getAttribute("y"), batt.getAttribute("y")], ["-27", "-9"]);
   assert.equal(tfl.getAttribute("fill"), "#ffffff");  // tire group white
   assert.equal(car.style.display, "none");
@@ -123,10 +129,10 @@ test("no fuel gauge; accel/steer top-right, the tire badge alone at the bottom-r
 test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
   const compact = read("../js/realtime/vision_compact.js");
   assert.match(compact, /"longitudinalPlan", "obdData",\n {2}\];/);
-  assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],\n\s+\["battTempMax", "text"\],\n\s+\["packVoltage", "text"\],\n\s+\["packPower", "text"\],/);
-  assert.match(read("../index.html"), /vision_compact\.js\?v=030/);
+  assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],\n\s+\["battTempMax", "text"\],\n\s+\["packVoltage", "text"\],\n\s+\["packPower", "text"\],\n\s+\["availDischargePower", "text"\],\n\s+\["availChargePower", "text"\],/);
+  assert.match(read("../index.html"), /vision_compact\.js\?v=031/);
   const python = read("../../realtime/compact_state.py");
-  assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),\n\s+\("battTempMax", "text"\),.*\n\s+\("packVoltage", "text"\),\n\s+\("packPower", "text"\),/);
+  assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),\n\s+\("battTempMax", "text"\),.*\n\s+\("packVoltage", "text"\),\n\s+\("packPower", "text"\),.*\n\s+\("availDischargePower", "text"\),.*\n\s+\("availChargePower", "text"\),/);
   assert.match(python, /OBD_TIRE_SCHEMA = \(\n\s+\("pressurePsi", "f32"\),\n\s+\("temperatureC", "f32"\),/);
   const raw = read("../js/realtime/vision_raw.js");
   assert.match(raw, /const obdFresh = Date\.now\(\) - \(RAW_STATE_UPDATED_AT\.obdData \|\| 0\) < 5000;/);

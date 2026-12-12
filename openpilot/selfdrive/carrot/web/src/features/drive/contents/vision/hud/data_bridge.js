@@ -69,11 +69,14 @@ function obdTpmsPayload(obd) {
   const rawVolt = finite(obd.packVoltage);
   const volt = rawVolt != null && rawVolt > 0 ? rawVolt : null;
   const power = finite(obd.packPower);
+  const positive = (value) => { const v = finite(value); return v != null && v > 0 ? v : null; };
+  const limitOut = positive(obd.availDischargePower);  // BMS available discharge / charge power, kW
+  const limitIn = positive(obd.availChargePower);
   // tires refresh every 10 s, V/kW every ~1 s: keep whatever is there; nothing usable -> CAN TPMS fallback
   if (psi.every((value) => value == null) && batt == null && volt == null && power == null) return null;
   return {
     fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: [0, 1, 2, 3].map((i) => finite(tires[i]?.temperatureC)),
-    batt, volt, power, obd: true,
+    batt, volt, power, limitOut, limitIn, obd: true,
   };
 }
 

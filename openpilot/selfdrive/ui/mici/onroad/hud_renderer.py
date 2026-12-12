@@ -193,10 +193,11 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
 
   rgb: the battery group's colour (power by value, the rest OBD_BATT_RGB), None for the fixed tire colours.
 
-  Owner 12-12 order (seven rows): battery group (pack voltage, power kW + driving / - regen, BMS available output,
-  available input (each its own line, smaller font), battery temperature; EV only) then tire group (pressure,
-  temperature; white, a low tire red). kind: "volt" | "power" | "limit_out" | "limit_in" | "batt_temp" | "psi" | "low"
-  | "tire_temp".
+  Owner 12-12 order: battery group (pack voltage, power kW + driving / - regen, BMS limit, battery temperature; EV
+  only) then tire group (pressure, temperature; white, a low tire red). kind: "volt" | "power" | "limit" | "batt_temp"
+  | "psi" | "low" | "tire_temp".
+  - limit (one line, smaller font; owner 12-12): follows the power row's sign. Discharging -> available discharge
+    power ("277"), regen (power row shows a minus) -> available charge power with the same minus ("-147").
   - tire pressure: 4-tire average. An average hides one low tire (30 + 40 x 3 = 37.5), so when any read is below
     OBD_TIRE_LOW_PSI the lowest tire's psi and position show instead (kind "low", red).
   - tire temperature: 4-tire average.
@@ -215,10 +216,11 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
   if math.isfinite(pack_power):
     rgb = obd_side_rgb(-pack_power, OBD_KW_REGEN) if pack_power < 0 else obd_side_rgb(pack_power, OBD_KW_DRIVE)
     rows.append((f"{round(pack_power)}", "kW", "power", "power", rgb))
-  if math.isfinite(limit_out) and limit_out > 0:
-    rows.append((f"{round(limit_out)}", "kW", "max output", "limit_out", OBD_BATT_RGB))
-  if math.isfinite(limit_in) and limit_in > 0:
-    rows.append((f"{round(limit_in)}", "kW", "max input", "limit_in", OBD_BATT_RGB))
+  regen = math.isfinite(pack_power) and round(pack_power) < 0  # same test as the "-5" the power row shows
+  limit = limit_in if regen else limit_out
+  if math.isfinite(limit) and limit > 0:
+    rows.append((f"{'-' if regen else ''}{round(limit)}", "kW", "max charge" if regen else "max discharge", "limit",
+                 OBD_BATT_RGB))
   if math.isfinite(batt_temp):
     rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp", OBD_BATT_RGB))
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
@@ -564,14 +566,14 @@ class HudRenderer(Widget):
       return
     red = rl.Color(255, 70, 70, 255)
     tire_colors = {"psi": rl.WHITE, "low": red, "tire_temp": rl.WHITE}
-    # 27 px rows from y 60: with the 18 px confidence ball / traffic light (black ring to y ~45) seven rows fit, the last
-    # ending at y ~235. The compact DM preview's rect is x 382-466 but its eyes/label end at x ~456: the widest rows
-    # ("40.3psi", "-120kW") start at x ~462, so they never touch them.
-    first, pitch = rect.y + 60, 27
+    # 31 px rows from y 62: with the 18 px confidence ball / traffic light (black ring to y ~45) six rows fit, ending at
+    # y ~230. The compact DM preview's rect is x 382-466 but its eyes/label end at x ~456: the widest rows ("40.3psi",
+    # "-120kW") start at x ~462, so they never touch them.
+    first, pitch = rect.y + 62, 31
     font, right = self._font_display, rect.x + rect.width - 2
     lefts = []
     for i, (value, unit, _, kind, rgb) in enumerate(rows):
-      size = 18 if kind in ("limit_out", "limit_in") else 23
+      size = 18 if kind == "limit" else 23
       color = rl.Color(*rgb, 255) if rgb is not None else tire_colors[kind]
       value_size, unit_size = measure_text_cached(font, value, size), measure_text_cached(font, unit, 8)
       top = first + pitch * i - value_size.y / 2
@@ -585,11 +587,11 @@ class HudRenderer(Widget):
                          shadow_offset=1.0, align="right_top", y_offset=0.0)
     if time.monotonic() < self._side_labels_until:
       label_right = min(lefts) - 8
-      label_w = max(measure_text_cached(font, label, 21).x for _, _, label, _, _ in rows)
+      label_w = max(measure_text_cached(font, label, 23).x for _, _, label, _, _ in rows)
       rl.draw_rectangle_rounded(rl.Rectangle(label_right - label_w - 8, first - 17, label_w + 14, pitch * (len(rows) - 1) + 34),
                                 0.15, 8, rl.Color(0, 0, 0, 170))
       for i, (_, _, label, kind, rgb) in enumerate(rows):
-        draw_text_ui_style(label, label_right, first + pitch * i, 21, rl.Color(*rgb, 255) if rgb is not None else tire_colors[kind],
+        draw_text_ui_style(label, label_right, first + pitch * i, 23, rl.Color(*rgb, 255) if rgb is not None else tire_colors[kind],
                            font=font, border_width=1.0, shadow_offset=2.0, align="right_center", y_offset=0.0)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:

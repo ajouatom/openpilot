@@ -197,8 +197,8 @@ def test_pack_voltage_and_power_on_top(helpers):
 
 def test_six_rows_fit_under_the_smaller_ball():
   draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
-  assert "first, pitch = (rect.y + 60, 27)" in draw  # seven rows from y ~47 to ~235
-  assert "size = 18 if kind in ('limit_out', 'limit_in') else 23" in draw
+  assert "first, pitch = (rect.y + 62, 31)" in draw  # six rows from y ~48 to ~230
+  assert "size = 18 if kind == 'limit' else 23" in draw
   onroad = HUD.parent
   assert "status_dot_radius = 18" in (onroad / "confidence_ball.py").read_text(encoding="utf-8")
   assert "self._radius = 18" in (onroad / "traffic_light.py").read_text(encoding="utf-8")
@@ -207,20 +207,20 @@ def test_six_rows_fit_under_the_smaller_ball():
     assert needle in draw, needle
 
 
-def test_limit_rows_and_only_power_changes_colour(helpers):
+def test_limit_row_follows_discharge_or_charge_and_only_power_changes_colour(helpers):
   rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 24.0, 742.4, 95.0, 277.0, 147.0)
-  assert [r[3] for r in rows] == ["volt", "power", "limit_out", "limit_in", "batt_temp", "psi", "tire_temp"]  # 7 rows
-  assert rows[2][:2] == ("277", "kW") and rows[3][:2] == ("147", "kW")
-  assert {rows[i][4] for i in (0, 2, 3, 4)} == {helpers.OBD_BATT_RGB}  # battery rows: one fixed light green
-  assert rows[5][4] is None and rows[6][4] is None  # tires keep fixed colours
-  hot = helpers.obd_side_rows([], 0, NOW, 55.0)[0][4]
-  assert hot == helpers.OBD_BATT_RGB  # battery temperature does not change colour
-  regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -40.0)[1][4]
-  assert regen[0] == 255 and regen[2] < 100  # orange
+  assert [r[3] for r in rows] == ["volt", "power", "limit", "batt_temp", "psi", "tire_temp"]
+  assert rows[2][:3] == ("277", "kW", "max discharge")  # discharging: how much more it can give
+  regen_rows = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -42.0, 277.0, 147.0)
+  assert regen_rows[2][:3] == ("-147", "kW", "max charge")  # regen: how much it can take, minus like the kW row
+  assert helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -0.4, 277.0, 147.0)[2][0] == "277"  # shows "0": discharge
+  assert len(helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -42.0, 277.0, math.nan)) == 2  # limit not read: no row
+  assert {rows[i][4] for i in (0, 2, 3)} == {helpers.OBD_BATT_RGB}  # battery rows: one fixed light green
+  assert rows[4][4] is None and rows[5][4] is None  # tires keep fixed colours
+  assert helpers.obd_side_rows([], 0, NOW, 55.0)[0][4] == helpers.OBD_BATT_RGB  # battery temperature does not change
+  assert regen_rows[1][4][0] == 255 and regen_rows[1][4][2] < 100  # regen power orange
   drive_low, drive_high = (helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, kw)[1][4] for kw in (5.0, 120.0))
   assert drive_high[0] < drive_low[0]  # more output -> deeper green
-  only_out = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, 10.0, 277.0, math.nan)
-  assert [r[3] for r in only_out] == ["volt", "power", "limit_out"]  # a missing limit is just left out
 
 
 def test_nan_tires_are_left_out_of_the_averages(helpers):

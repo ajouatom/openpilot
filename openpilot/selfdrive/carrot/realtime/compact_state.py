@@ -444,6 +444,8 @@ SERVICE_SCHEMAS: dict[str, tuple[int, tuple[tuple[Any, ...], ...]]] = {
     ("battTempMax", "text"),  # text keeps NaN (non-EV / not read) apart from a real 0 degC; f32 would send 0
     ("packVoltage", "text"),
     ("packPower", "text"),  # kW, + driving / - regen; 0 kW is a real value, so NaN must stay NaN
+    ("availDischargePower", "text"),  # BMS limits, kW
+    ("availChargePower", "text"),
   )),
 }
 

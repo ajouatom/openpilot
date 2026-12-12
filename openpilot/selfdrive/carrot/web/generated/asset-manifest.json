@@ -13,7 +13,7 @@
       "kind": "bundle",
       "source": "src/entries/drive.js",
       "path": "js/generated/drive.js",
-      "hash": "5bfd4838ef1844095c8260f8457fede05e30d194e1e108193800cf42b69bd2a1"
+      "hash": "4a7a3e736f4f0f6deb2c1007c8034e6ec345e7a5b9e6591f13be817094304e98"
     },
     {
       "id": "replay.runtime",
