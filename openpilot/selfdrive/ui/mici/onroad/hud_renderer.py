@@ -169,35 +169,23 @@ OBD_TIRE_STALE_NS = 30 * 10**9  # tiresMonoTime older than this shows "--"
 OBD_TIRE_LOW_PSI = 31.0  # below this the column shows that tire in red
 OBD_TIRE_NAMES = ("FL", "FR", "RL", "RR")
 OBD_SIDE_LABEL_SEC = 5.0  # what-is-this labels after entering the driving screen or tapping the column
-# Colours (owner 12-12): only power changes with its value (greener with output, orange with regen; (kW, (r, g, b))
-# anchors, linear in between) since voltage and the rest barely move; every other battery row is a fixed light green.
-OBD_BATT_RGB = (200, 255, 215)
-OBD_KW_DRIVE = ((0, (215, 255, 225)), (40, (160, 245, 180)), (120, (70, 225, 120)))
-OBD_KW_REGEN = ((0, (255, 215, 160)), (20, (255, 175, 80)), (60, (255, 130, 20)))
-
-
-def obd_side_rgb(value, anchors):
-  """Colour for value on a piecewise-linear anchor scale (clamped at both ends)."""
-  if value <= anchors[0][0]:
-    return anchors[0][1]
-  for (v0, c0), (v1, c1) in zip(anchors, anchors[1:]):
-    if value <= v1:
-      t = (value - v0) / (v1 - v0)
-      return tuple(round(a + (b - a) * t) for a, b in zip(c0, c1))
-  return anchors[-1][1]
+# Colours (owner 12-12, fixed): battery rows light green; power and the BMS limit turn orange while charging (regen).
+OBD_BATT_RGB, OBD_CHARGE_RGB = (200, 255, 215), (255, 160, 60)
 
 
 def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan, pack_power=math.nan,
                   limit_out=math.nan, limit_in=math.nan):
   """[(value, unit, label, kind, rgb)] top to bottom (owner 12-11: one number per item instead of the 2x2 tire grid).
 
-  rgb: the battery group's colour (power by value, the rest OBD_BATT_RGB), None for the fixed tire colours.
+  rgb: the battery group's colour (OBD_CHARGE_RGB for power and limit while charging, else OBD_BATT_RGB), None for the
+  fixed tire colours.
 
   Owner 12-12 order: battery group (pack voltage, power kW + driving / - regen, BMS limit, battery temperature; EV
   only) then tire group (pressure, temperature; white, a low tire red). kind: "volt" | "power" | "limit" | "batt_temp"
   | "psi" | "low" | "tire_temp".
   - limit (one line, smaller font; owner 12-12): follows the power row's sign. Discharging -> available discharge
-    power ("277"), regen (power row shows a minus) -> available charge power with the same minus ("-147").
+    power ("277", green), regen (power row shows a minus) -> available charge power with the same minus ("-147",
+    orange like the regen power).
   - tire pressure: 4-tire average. An average hides one low tire (30 + 40 x 3 = 37.5), so when any read is below
     OBD_TIRE_LOW_PSI the lowest tire's psi and position show instead (kind "low", red).
   - tire temperature: 4-tire average.
@@ -213,14 +201,14 @@ def obd_side_rows(tires, tires_mono_ns, now_ns, batt_temp, pack_voltage=math.nan
   rows = []
   if math.isfinite(pack_voltage) and pack_voltage > 0:
     rows.append((f"{round(pack_voltage)}", "V", "pack voltage", "volt", OBD_BATT_RGB))
-  if math.isfinite(pack_power):
-    rgb = obd_side_rgb(-pack_power, OBD_KW_REGEN) if pack_power < 0 else obd_side_rgb(pack_power, OBD_KW_DRIVE)
-    rows.append((f"{round(pack_power)}", "kW", "power", "power", rgb))
   regen = math.isfinite(pack_power) and round(pack_power) < 0  # same test as the "-5" the power row shows
+  flow_rgb = OBD_CHARGE_RGB if regen else OBD_BATT_RGB
+  if math.isfinite(pack_power):
+    rows.append((f"{round(pack_power)}", "kW", "power", "power", flow_rgb))
   limit = limit_in if regen else limit_out
   if math.isfinite(limit) and limit > 0:
     rows.append((f"{'-' if regen else ''}{round(limit)}", "kW", "max charge" if regen else "max discharge", "limit",
-                 OBD_BATT_RGB))
+                 flow_rgb))
   if math.isfinite(batt_temp):
     rows.append((f"{round(batt_temp)}", "°C", "battery temperature", "batt_temp", OBD_BATT_RGB))
   if lowest is not None and lowest[0] < OBD_TIRE_LOW_PSI:
@@ -566,10 +554,10 @@ class HudRenderer(Widget):
       return
     red = rl.Color(255, 70, 70, 255)
     tire_colors = {"psi": rl.WHITE, "low": red, "tire_temp": rl.WHITE}
-    # 31 px rows from y 62: with the 18 px confidence ball / traffic light (black ring to y ~45) six rows fit, ending at
-    # y ~230. The compact DM preview's rect is x 382-466 but its eyes/label end at x ~456: the widest rows ("40.3psi",
+    # 30 px rows from y 72: the top row's digits start under the confidence ball's black ring (y ~59), six rows end at
+    # y ~235. The compact DM preview's rect is x 382-466 but its eyes/label end at x ~456: the widest rows ("40.3psi",
     # "-120kW") start at x ~462, so they never touch them.
-    first, pitch = rect.y + 62, 31
+    first, pitch = rect.y + 72, 30
     font, right = self._font_display, rect.x + rect.width - 2
     lefts = []
     for i, (value, unit, _, kind, rgb) in enumerate(rows):

@@ -49,7 +49,7 @@ class ConfidenceBall(Widget):
       self.rect.height,
     )
 
-    status_dot_radius = 18  # joongyu01 12-12: 24 -> 18 so the OBD side column fits six rows under it
+    status_dot_radius = 24
     dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius) + status_dot_radius
     dot_height = self._rect.y + dot_height
 

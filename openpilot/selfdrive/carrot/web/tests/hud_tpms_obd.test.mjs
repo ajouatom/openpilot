@@ -56,18 +56,18 @@ test("no usable OBD read falls back to the car's TPMS", () => {
 
 test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures", () => {
   const badge = createTpmsBadge(doc);
-  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr, batt, volt, power, limits] = badge.el.children;
+  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr, batt, volt, power, limitOut, limitIn] = badge.el.children;
   badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, volt: 742.4, power: -5.4,
     limitOut: 277, limitIn: 147, obd: true } });
   assert.equal(batt.textContent, "BAT 10°");
   assert.deepEqual([volt.textContent, power.textContent], ["742V", "-5kW"]);
-  assert.equal(limits.textContent, "277/147kW");  // owner 12-12: both limits on mobile
-  assert.equal(power.getAttribute("fill"), "#00dc5a");  // regen
+  assert.deepEqual([limitOut.textContent, limitIn.textContent], ["277kW", "-147kW"]);  // owner 12-12: both on mobile
+  assert.deepEqual([limitOut, limitIn, power].map((n) => n.getAttribute("fill")), ["#00dc5a", "#ffa03c", "#ffa03c"]);
   assert.equal(badge.el.getAttribute("viewBox"), "0 -54 80 122");  // V/kW, limits, BAT, then the grid
-  assert.deepEqual([volt, power, limits, batt].map((n) => n.getAttribute("y")), ["-45", "-45", "-27", "-9"]);
+  assert.deepEqual([volt, power, limitOut, limitIn, batt].map((n) => n.getAttribute("y")), ["-45", "-45", "-27", "-27", "-9"]);
   badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, volt: 742.4, power: -5.4,
     obd: true } });
-  assert.equal(limits.textContent, "");  // no limits read: the line goes away
+  assert.deepEqual([limitOut.textContent, limitIn.textContent], ["", ""]);  // no limits read: the line goes away
   assert.equal(badge.el.getAttribute("viewBox"), "0 -36 80 104");
   assert.deepEqual([volt.getAttribute("y"), batt.getAttribute("y")], ["-27", "-9"]);
   assert.equal(tfl.getAttribute("fill"), "#ffffff");  // tire group white

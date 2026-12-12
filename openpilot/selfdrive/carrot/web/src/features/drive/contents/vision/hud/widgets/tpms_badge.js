@@ -6,6 +6,7 @@ import { COLORS } from "../tokens.js";
 const LOW_PRESSURE_PSI = 31;
 // owner 12-12, same as the C4 column: battery group (V, kW, battery temperature) green, tire group white, low tire red
 const BATTERY_COLOR = "#00dc5a";
+const CHARGE_COLOR = "#ffa03c";  // owner 12-12: charging (regen kW, available charge power) orange, the C4's colour
 const TEMP_COLOR = COLORS.white;
 // OBD dongle mode (owner 12-12): 2x2 grid in the same 80x68 box, psi with one decimal over degC, no car outline.
 const OBD_CELLS = { fl: [20, 14], fr: [60, 14], rl: [20, 46], rr: [60, 46] };
@@ -44,8 +45,8 @@ export function createTpmsBadge(doc) {
       "text-anchor": "middle", "dominant-baseline": "central",
     }),
   ]));
-  // EV battery lines above the tire grid: "742V 13kW", "277/147kW" (BMS available discharge / charge; owner 12-12:
-  // both on mobile, the C4 shows the one in use), then "BAT 10°". Drawn at negative y so the grid keeps its
+  // EV battery lines above the tire grid: "742V 13kW", "277kW -147kW" (BMS available discharge green / charge orange;
+  // owner 12-12: both on mobile, the C4 shows the one in use), then "BAT 10°". Drawn at negative y so the grid keeps its
   // coordinates and the viewBox only grows upward, one 18-unit line each.
   const line = (x) => svg(doc, "text", {
     class: "chud-tpms-value", x, y: -9, "font-size": 11, fill: BATTERY_COLOR,
@@ -54,9 +55,11 @@ export function createTpmsBadge(doc) {
   const batt = line(40);
   const volt = line(20);
   const power = line(60);  // kW, + driving / - regen
-  const limits = line(40);
+  const limitOut = line(20);
+  const limitIn = line(60);
+  limitIn.setAttribute("fill", CHARGE_COLOR);
   root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr, batt, volt, power,
-    limits);
+    limitOut, limitIn);
 
   function update(data = {}) {
     const tpms = data.tpms && typeof data.tpms === "object" ? data.tpms : {};
@@ -70,16 +73,18 @@ export function createTpmsBadge(doc) {
     const kw = obd && tpms.power != null ? Number(tpms.power) : NaN;
     setText(volt, Number.isFinite(voltage) ? `${Math.round(voltage)}V` : "");
     setText(power, Number.isFinite(kw) ? `${Math.round(kw)}kW` : "");
+    power.setAttribute("fill", Math.round(kw) < 0 ? CHARGE_COLOR : BATTERY_COLOR);  // same rounding as the text
     const showPack = Number.isFinite(voltage) || Number.isFinite(kw);
     const out = obd && tpms.limitOut != null ? Number(tpms.limitOut) : NaN;
     const inp = obd && tpms.limitIn != null ? Number(tpms.limitIn) : NaN;
     const showLimits = Number.isFinite(out) || Number.isFinite(inp);
-    const fmt = (value) => (Number.isFinite(value) ? Math.round(value) : "");
-    setText(limits, showLimits ? `${fmt(out)}/${fmt(inp)}kW` : "");
+    setText(limitOut, Number.isFinite(out) ? `${Math.round(out)}kW` : "");
+    setText(limitIn, Number.isFinite(inp) ? `-${Math.round(inp)}kW` : "");  // minus like the regen kW / the C4
     // stack the shown lines upward from the grid: the last one at y -9, each earlier one 18 higher
-    const shown = [[volt, showPack], [limits, showLimits], [batt, showBatt]].filter(([, on]) => on);
+    const shown = [[volt, showPack], [limitOut, showLimits], [batt, showBatt]].filter(([, on]) => on);
     shown.forEach(([node], i) => node.setAttribute("y", -9 - 18 * (shown.length - 1 - i)));
     if (showPack) power.setAttribute("y", volt.getAttribute("y"));
+    if (showLimits) limitIn.setAttribute("y", limitOut.getAttribute("y"));
     const topLine = 18 * shown.length;
     root.setAttribute("viewBox", `0 ${-topLine} 80 ${68 + topLine}`);
     // owner 12-12: a value that is not there is not drawn (no "--"); no tire at all hides the whole badge
