@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.signal_status import signal_detection_paused, draw_s
 class TrafficLight(Widget):
   def __init__(self):
     super().__init__()
-    self._radius = 24
+    self._radius = 18  # joongyu01 12-12: 24 -> 18 (matches the confidence ball; room for the OBD side column)
     self._current_state = 0
     self._green_start_time = None
 

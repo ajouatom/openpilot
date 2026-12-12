@@ -37,11 +37,12 @@ def helpers():
   tree = _tree(HUD)
   keep = [n for n in tree.body
           if (isinstance(n, ast.FunctionDef) and n.name.startswith("obd_side_")) or
-          (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith(("OBD_TIRE_", "OBD_SIDE_"))
-                                             for t in n.targets))]
+          (isinstance(n, ast.Assign) and any(name.startswith("OBD_") for t in n.targets
+                                             for name in ([t.id] if isinstance(t, ast.Name) else
+                                                          [e.id for e in getattr(t, "elts", []) if isinstance(e, ast.Name)])))]
   ns = {"math": math}
   exec(compile(ast.Module(body=keep, type_ignores=[]), str(HUD), "exec"), ns)
-  return SimpleNamespace(**{k: v for k, v in ns.items() if k.startswith(("obd_side_", "OBD_TIRE_", "OBD_SIDE_"))})
+  return SimpleNamespace(**{k: v for k, v in ns.items() if k.startswith(("obd_side_", "OBD_"))})
 
 
 def _tires(*pairs):
@@ -59,7 +60,7 @@ def test_hud_draws_the_summary_in_the_side_column_from_obd_data():
   assert "if not rows:" in draw  # nothing to show -> draw nothing (no labels box either)
   # owner 12-12: one line per item, tiny unit right after the value on its baseline, right-aligned
   assert "value_right = right - unit_size.x - 1" in draw
-  assert "draw_text_ui_style(value, value_right, top, 23" in draw and "draw_text_ui_style(unit, right, baseline" in draw
+  assert "draw_text_ui_style(value, value_right, top, size" in draw and "draw_text_ui_style(unit, right, baseline" in draw
 
 
 def test_road_view_draws_it_outside_the_scissor_under_the_ball():
@@ -143,7 +144,7 @@ def test_ui_state_subscribes_and_refreshes_the_two_params():
 
 
 def _rows(helpers, tires, mono=NOW, batt=math.nan):
-  return helpers.obd_side_rows(tires, mono, NOW, batt)
+  return [r[:4] for r in helpers.obd_side_rows(tires, mono, NOW, batt)]  # colours are checked separately
 
 
 def test_real_22c00b_read_shows_the_averages(helpers):
@@ -188,18 +189,37 @@ def test_pack_voltage_and_power_on_top(helpers):
   rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 10.0, 742.4, 12.6)
   assert [r[3] for r in rows] == ["volt", "power", "batt_temp", "psi", "tire_temp"]  # owner 12-12 order
   assert rows[0][:2] == ("742", "V") and rows[1][:2] == ("13", "kW")
-  regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -5.4)
+  regen = [r[:4] for r in helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -5.4)]
   assert regen == [("740", "V", "pack voltage", "volt"), ("-5", "kW", "power", "power")]  # regen = minus sign
   assert helpers.obd_side_rows([], 0, NOW, math.nan, math.nan, math.nan) == []  # non-EV / not read: nothing
   assert helpers.obd_side_rows([], 0, NOW, math.nan, 0.0, math.nan) == []  # 0 V is no reading
 
 
-def test_rows_are_evenly_spaced_under_the_ball_and_grouped_by_colour():
+def test_six_rows_fit_under_the_smaller_ball():
   draw = ast.unparse(_method(_tree(HUD), "HudRenderer", "draw_obd_tires_side"))
-  assert "first, pitch = (rect.y + 80, 32)" in draw  # five rows from y ~64 to ~223
-  assert "colors = {'volt': green, 'power': green, 'batt_temp': green, 'psi': rl.WHITE, 'low': red, 'tire_temp': rl.WHITE}" in draw
-  for needle in ("obd.packVoltage if ev else math.nan", "obd.packPower if ev else math.nan"):
+  assert "first, pitch = (rect.y + 62, 31)" in draw  # six rows from y ~48 to ~230
+  assert "size = 18 if kind == 'limit' else 23" in draw
+  onroad = HUD.parent
+  assert "status_dot_radius = 18" in (onroad / "confidence_ball.py").read_text(encoding="utf-8")
+  assert "self._radius = 18" in (onroad / "traffic_light.py").read_text(encoding="utf-8")
+  for needle in ("obd.availDischargePower if ev else math.nan", "obd.availChargePower if ev else math.nan",
+                 "obd.packVoltage if ev else math.nan", "obd.packPower if ev else math.nan"):
     assert needle in draw, needle
+
+
+def test_limit_row_and_value_colours(helpers):
+  rows = helpers.obd_side_rows(_tires(*[(40.0, 15.0)] * 4), NOW, NOW, 24.0, 742.4, 95.0, 277.0, 147.0)
+  assert [r[3] for r in rows] == ["volt", "power", "limit", "batt_temp", "psi", "tire_temp"]  # owner 12-12 order
+  assert rows[2][:2] == ("277/147", "kW")
+  assert rows[0][4] == helpers.OBD_VOLT_RGB and rows[4][4] is None and rows[5][4] is None  # tires keep fixed colours
+  regen = helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, -40.0)[1][4]
+  assert regen[0] == 255 and regen[2] < 100  # orange
+  drive_low, drive_high = (helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, kw)[1][4] for kw in (5.0, 120.0))
+  assert drive_high[0] < drive_low[0]  # more output -> deeper green
+  rgb = lambda t: helpers.obd_side_rgb(t, helpers.OBD_BATT_TEMP)
+  assert rgb(-10) == (170, 215, 255) and rgb(24) == (200, 255, 215) and rgb(60) == (255, 80, 70)
+  assert rgb(45)[2] < rgb(40)[2]  # warming up turns it yellow/orange
+  assert len(helpers.obd_side_rows([], 0, NOW, math.nan, 740.0, 10.0, 277.0, math.nan)) == 2  # both limits or none
 
 
 def test_nan_tires_are_left_out_of_the_averages(helpers):
