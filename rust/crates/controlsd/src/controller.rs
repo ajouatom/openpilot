@@ -44,26 +44,34 @@ fn current_model(input: &Inputs) -> bool {
     input.model_checks && !model.jetlink_latched && model.desired_curvature.is_finite()
 }
 
-// The runtime reuses the last decoded model between publications. Apply
-// freshness and route admission to the lamp and its request ID together.
+// Both the indicator and the optional steering boost consume the cached
+// model. An external adapter may own the lamp on a valid maneuver.
+fn directed_lane_change(input: &Inputs) -> bool {
+    let model = &input.model;
+    input.selfdrive.current
+        && current_model(input)
+        && input.car.can_valid
+        && !input.car.can_timeout
+        && input.car.driving_gear
+        && !input.vehicle_fault
+        && model.lane_change
+        && model.lane_left != model.lane_right
+        && (model.assistant_route != "native" || !model.assistant_id.is_empty())
+}
+
+fn boost_starting(input: &Inputs) -> bool {
+    input.model.lane_change_starting && !input.car.steering_pressed && directed_lane_change(input)
+}
+
 fn lane_signals(input: &Inputs, lateral: bool, reboot: bool) -> (bool, bool, &str) {
     let model = &input.model;
     let off = (false, false, "");
-    if !input.selfdrive.current
-        || !current_model(input)
-        || !input.car.can_valid
-        || input.car.can_timeout
-        || !input.car.driving_gear
-        || input.vehicle_fault
-        || reboot
-        || !model.lane_change
-        || model.lane_left == model.lane_right
-    {
+    if reboot || !directed_lane_change(input) {
         return off;
     }
     let id = match model.assistant_route.as_str() {
         "" | "ordinary" => "",
-        "native" if lateral && !model.assistant_id.is_empty() => model.assistant_id.as_str(),
+        "native" if lateral => model.assistant_id.as_str(),
         _ => return off,
     };
     (model.lane_left, model.lane_right, id)
@@ -340,7 +348,7 @@ impl Controls {
                     gain: f64::from(params.integer("JetlinkLaneChangeBoost")?) * 0.01,
                     speed: cs.speed,
                     jetlink: model.jetlink,
-                    starting: model.lane_change_starting && !cs.steering_pressed,
+                    starting: boost_starting(input),
                     model_curvature: model.desired_curvature,
                     lane_x: &model.lane_x,
                     left_y: &model.left_y,
@@ -468,6 +476,40 @@ mod tests {
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
         }
+    }
+
+    #[test]
+    fn boost_requires_a_directed_maneuver_even_with_an_external_indicator() {
+        use super::boost_starting;
+
+        let mut input = Inputs::default();
+        input.selfdrive.current = true;
+        input.car.can_valid = true;
+        input.car.driving_gear = true;
+        input.model_checks = true;
+        input.model.jetlink = true;
+        input.model.lane_change = true;
+        input.model.lane_change_starting = true;
+        input.model.assistant_route = "external".into();
+        assert!(!boost_starting(&input));
+        input.model.lane_left = true;
+        assert!(boost_starting(&input));
+        assert_eq!(lane_signals(&input, true, false), (false, false, ""));
+        input.model.lane_right = true;
+        assert!(!boost_starting(&input));
+        input.model.lane_left = false;
+        input.car.steering_pressed = true;
+        assert!(!boost_starting(&input));
+        input.car.steering_pressed = false;
+        input.car.can_timeout = true;
+        assert!(!boost_starting(&input));
+        input.car.can_timeout = false;
+        input.model.assistant_route = "native".into();
+        assert!(!boost_starting(&input));
+        input.model.assistant_id = "request".into();
+        assert!(boost_starting(&input));
+        input.model.lane_change_starting = false;
+        assert!(!boost_starting(&input));
     }
 
     #[test]
