@@ -225,6 +225,7 @@ window.CarrotVisionCompact = (() => {
     [22, ["obdData", [
       ["connected", "bool"],
       ["tires", "structlist", [["pressurePsi", "f32"], ["temperatureC", "f32"]]],
+      ["battTempMax", "text"],
     ]]],
   ]);
 

@@ -121,14 +121,13 @@ export function createHudOverlay(doc) {
     limit.el,
   ]);
   const zoneTC = el(doc, "div", { class: "chud-zone chud-zone--tc" }, [turn.el]);
-  // joongyu01 12-12 (owner): no fuel gauge; accel/steer moved bottom-right beside the tires, top-right stays empty.
-  const zoneTR = el(doc, "div", { class: "chud-zone chud-zone--tr" }, []);
-  const zoneBL = el(doc, "div", { class: "chud-zone chud-zone--bl" }, [speed.el]);
-  const zoneBR = el(doc, "div", { class: "chud-zone chud-zone--br" }, [
-    tpms.el,
+  // joongyu01 12-12 (owner): no fuel gauge; accel/steer stay top-right, the OBD tires/battery badge bottom-right.
+  const zoneTR = el(doc, "div", { class: "chud-zone chud-zone--tr" }, [
     el(doc, "div", { class: "chud-gauge-column" }, [accel.el]),
     el(doc, "div", { class: "chud-gauge-column" }, [steer.el, def.el]),
   ]);
+  const zoneBL = el(doc, "div", { class: "chud-zone chud-zone--bl" }, [speed.el]);
+  const zoneBR = el(doc, "div", { class: "chud-zone chud-zone--br" }, [tpms.el]);
   // 코너 스트립은 존이 아니다: 인셋 0으로 화면 모서리에 밀착하고, 존보다 먼저
   // 붙어 같은 z-index에서 항상 다른 HUD 아래에 깔린다. degradation 대상도 아니다.
   const cornerBL = el(doc, "div", { class: "chud-corner chud-corner--bl" }, [devTemp.el]);

@@ -441,6 +441,7 @@ SERVICE_SCHEMAS: dict[str, tuple[int, tuple[tuple[Any, ...], ...]]] = {
   "obdData": (22, (
     ("connected", "bool"),
     ("tires", ("struct_list", OBD_TIRE_SCHEMA)),
+    ("battTempMax", "text"),  # text keeps NaN (non-EV / not read) apart from a real 0 degC; f32 would send 0
   )),
 }
 

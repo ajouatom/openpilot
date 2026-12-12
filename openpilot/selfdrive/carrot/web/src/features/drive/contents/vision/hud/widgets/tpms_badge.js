@@ -5,6 +5,7 @@ import { COLORS } from "../tokens.js";
 
 const LOW_PRESSURE_PSI = 31;
 const TEMP_COLOR = "#fac775"; // amber, same as the C4 tire temperature
+const BATT_COLOR = "#69d6f2"; // cyan, same as the C4 battery temperature
 // OBD dongle mode (owner 12-12): 2x2 grid in the same 80x68 box, psi with one decimal over degC, no car outline.
 const OBD_CELLS = { fl: [20, 14], fr: [60, 14], rl: [20, 46], rr: [60, 46] };
 
@@ -42,12 +43,22 @@ export function createTpmsBadge(doc) {
       "text-anchor": "middle", "dominant-baseline": "central",
     }),
   ]));
-  root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr);
+  // EV battery (BMS max) under the grid; the box grows to 80x84 only while it is shown
+  const batt = svg(doc, "text", {
+    class: "chud-tpms-value", x: 40, y: 77, "font-size": 11, fill: BATT_COLOR,
+    "text-anchor": "middle", "dominant-baseline": "central",
+  });
+  root.append(car, values.fl, values.fr, values.rl, values.rr, temps.fl, temps.fr, temps.rl, temps.rr, batt);
 
   function update(data = {}) {
     const tpms = data.tpms && typeof data.tpms === "object" ? data.tpms : {};
     const obd = tpms.obd === true;
     car.style.display = obd ? "none" : "";
+    const battTemp = obd ? Number(tpms.batt) : NaN;
+    const showBatt = tpms.batt != null && Number.isFinite(battTemp);
+    batt.style.display = showBatt ? "" : "none";
+    setText(batt, showBatt ? `BAT ${Math.round(battTemp)}°` : "");
+    root.setAttribute("viewBox", showBatt ? "0 0 80 84" : "0 0 80 68");
     Object.entries(values).forEach(([key, text], i) => {
       const [x, y] = obd ? OBD_CELLS[key] : positions[key];
       text.setAttribute("x", x);

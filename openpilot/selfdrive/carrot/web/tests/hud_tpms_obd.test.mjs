@@ -19,12 +19,20 @@ class FakeNode {
 const doc = { createElementNS: (_ns, name) => new FakeNode(name), createElement: (name) => new FakeNode(name) };
 
 const tires = (...pairs) => pairs.map(([pressurePsi, temperatureC]) => ({ pressurePsi, temperatureC }));
-const OBD = { connected: true, tires: tires([40.6, 16], [40.2, 15], [40.6, 17], [39.8, 16]) };
+const OBD = { connected: true, tires: tires([40.6, 16], [40.2, 15], [40.6, 17], [39.8, 16]), battTempMax: "10.0" };
 const CAN = { tpms: { fl: 41, fr: 40, rl: 41, rr: 40 } };
 
 test("OBD tires win over CAN TPMS, with decimals and temperatures", () => {
   const { tpms } = deriveVehicleHudPayload({ carState: CAN, obdData: OBD });
-  assert.deepEqual(tpms, { fl: 40.6, fr: 40.2, rl: 40.6, rr: 39.8, temp: [16, 15, 17, 16], obd: true });
+  assert.deepEqual(tpms, { fl: 40.6, fr: 40.2, rl: 40.6, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, obd: true });
+});
+
+test("battery temperature only when the text carries a number (\"nan\" = not an EV / not read)", () => {
+  const batt = (battTempMax) => deriveVehicleHudPayload({ carState: CAN, obdData: { ...OBD, battTempMax } }).tpms.batt;
+  assert.equal(batt("nan"), null);
+  assert.equal(batt(""), null);
+  assert.equal(batt("0.0"), 0);  // a real 0 degC stays visible
+  assert.equal(batt("-3.0"), -3);
 });
 
 test("no usable OBD read falls back to the car's TPMS", () => {
@@ -36,8 +44,10 @@ test("no usable OBD read falls back to the car's TPMS", () => {
 
 test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures", () => {
   const badge = createTpmsBadge(doc);
-  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr] = badge.el.children;
-  badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], obd: true } });
+  const [car, fl, fr, rl, rr, tfl, tfr, trl, trr, batt] = badge.el.children;
+  badge.update({ tpms: { fl: 40.6, fr: 40.2, rl: 30.4, rr: 39.8, temp: [16, 15, 17, 16], batt: 10, obd: true } });
+  assert.equal(batt.textContent, "BAT 10°");
+  assert.equal(badge.el.getAttribute("viewBox"), "0 0 80 84");
   assert.equal(car.style.display, "none");
   assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["40.6", "40.2", "30.4", "39.8"]);
   assert.deepEqual([tfl, tfr, trl, trr].map((n) => n.textContent), ["16°", "15°", "17°", "16°"]);
@@ -47,6 +57,8 @@ test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures",
   assert.equal(car.style.display, "");
   assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["41", "40", "41", "40"]);
   assert.equal(tfl.style.display, "none");
+  assert.equal(batt.style.display, "none");
+  assert.equal(badge.el.getAttribute("viewBox"), "0 0 80 68");
   assert.equal(fl.getAttribute("x"), "10");
 });
 
@@ -69,10 +81,10 @@ test("small screens scale the whole HUD instead of hiding zones; no clock", asyn
   assert.doesNotMatch(read("../src/features/drive/contents/vision/hud/layout.js"), /applyHudDegradation|apply\("p\d"\)/);
 });
 
-test("no fuel gauge; tires and accel/steer share the bottom-right zone in one row", () => {
+test("no fuel gauge; accel/steer top-right, the tire badge alone at the bottom-right edge", () => {
   const index = read("../src/features/drive/contents/vision/hud/index.js");
-  assert.match(index, /const zoneTR = el\(doc, "div", \{ class: "chud-zone chud-zone--tr" \}, \[\]\);/);
-  assert.match(index, /const zoneBR = el\(doc, "div", \{ class: "chud-zone chud-zone--br" \}, \[\n\s+tpms\.el,\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[accel\.el\]\),\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[steer\.el, def\.el\]\),/);
+  assert.match(index, /const zoneTR = el\(doc, "div", \{ class: "chud-zone chud-zone--tr" \}, \[\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[accel\.el\]\),\n\s+el\(doc, "div", \{ class: "chud-gauge-column" \}, \[steer\.el, def\.el\]\),/);
+  assert.match(index, /const zoneBR = el\(doc, "div", \{ class: "chud-zone chud-zone--br" \}, \[tpms\.el\]\);/);
   assert.doesNotMatch(index, /label: "fuel"/);
   assert.match(read("../src/features/drive/contents/vision/hud/style.js"), /\.chud-zone--br\{right:0;bottom:0;/);
 });
@@ -80,10 +92,10 @@ test("no fuel gauge; tires and accel/steer share the bottom-right zone in one ro
 test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
   const compact = read("../js/realtime/vision_compact.js");
   assert.match(compact, /"longitudinalPlan", "obdData",\n {2}\];/);
-  assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],/);
-  assert.match(read("../index.html"), /vision_compact\.js\?v=028/);
+  assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],\n\s+\["battTempMax", "text"\],/);
+  assert.match(read("../index.html"), /vision_compact\.js\?v=029/);
   const python = read("../../realtime/compact_state.py");
-  assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),/);
+  assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),\n\s+\("battTempMax", "text"\),/);
   assert.match(python, /OBD_TIRE_SCHEMA = \(\n\s+\("pressurePsi", "f32"\),\n\s+\("temperatureC", "f32"\),/);
   const raw = read("../js/realtime/vision_raw.js");
   assert.match(raw, /const obdFresh = Date\.now\(\) - \(RAW_STATE_UPDATED_AT\.obdData \|\| 0\) < 5000;/);

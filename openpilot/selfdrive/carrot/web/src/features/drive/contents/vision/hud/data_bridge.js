@@ -65,7 +65,9 @@ function obdTpmsPayload(obd) {
   if (!tires) return null;
   const psi = tires.map((tire) => pressure(tire?.pressurePsi));
   if (psi.every((value) => value == null)) return null;
-  return { fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: tires.map((tire) => finite(tire?.temperatureC)), obd: true };
+  // battTempMax arrives as text ("nan" when not an EV / not read) so an unknown never shows as 0 degC
+  const batt = finite(obd.battTempMax);
+  return { fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: tires.map((tire) => finite(tire?.temperatureC)), batt, obd: true };
 }
 
 function tpmsPayload(value) {

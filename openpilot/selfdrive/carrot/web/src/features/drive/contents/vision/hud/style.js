@@ -67,8 +67,8 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
  * 지정이 예약분을 덮어쓰지 못한다). */
 .chud-zone--bl{left:0;bottom:var(--chud-devtemp-height);padding:clamp(10px,3cqw,30px);
   flex-direction:column;align-items:flex-start;gap:clamp(6px,1.2cqw,12px)}
-/* joongyu01 12-12 (owner): tires and accel/steer share the bottom-right zone in one row, so they never overlap. */
-.chud-zone--br{right:0;bottom:0;padding:clamp(10px,3cqw,30px);align-items:flex-end;gap:clamp(6px,1.4cqw,14px)}
+/* joongyu01 12-12 (owner): without the fuel gauge the top-right column is short, so the tire badge can sit at the edge. */
+.chud-zone--br{right:0;bottom:0;padding:clamp(10px,3cqw,30px)}
 .chud-row{display:flex;align-items:center;gap:clamp(8px,1.6cqw,18px)}
 /* 코너 스트립 — 화면 모서리에 완전 밀착(인셋 0). 존과 같은 z-index지만 DOM에서
  * 먼저 오므로 겹칠 때 항상 다른 HUD 아래에 깔린다. 배경 그라디언트보다는 위. */
