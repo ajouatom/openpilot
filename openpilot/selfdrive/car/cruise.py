@@ -774,7 +774,13 @@ class VCruiseCarrot:
         gap_levels = cruise_gap_levels(self.params.get_int("CruiseGapLevels"), longitudinalPersonalityMax)
         if not self.CP.openpilotLongitudinalControl:
           gap_levels = longitudinalPersonalityMax
-        if remote == 'gapAdjustCruise' or CS.pcmCruiseGap == 0 or gap_levels < longitudinalPersonalityMax:
+        # openpilot long cycles its own gap (owner 12-12). Since 11-27 (PR #589) CAN-FD op long reports the camera's
+        # stock SCC gap as pcmCruiseGap, but the camera changes it 64-90 ms AFTER the button release (Ioniq 5 PE,
+        # 11-08/09 rlogs, 15/15 presses) while this runs on the release frame: it read the old gap, so the press was
+        # lost and CameraGapSync then pulled the camera back. The camera follows our bars through CameraGapSync.
+        # Stock ACC still follows the car's gap.
+        if (self.CP.openpilotLongitudinalControl or remote == 'gapAdjustCruise' or CS.pcmCruiseGap == 0 or
+            gap_levels < longitudinalPersonalityMax):
           personality = next_gap_personality(self.params.get_int('LongitudinalPersonality'), gap_levels)
         else:
           personality = int(np.clip(CS.pcmCruiseGap - 1, 0, longitudinalPersonalityMax - 1))

@@ -717,7 +717,8 @@ def test_gap_button_cycles_selected_levels(maximum, requested, pcm_gap, expected
 
 @pytest.mark.parametrize("openpilot_long,requested,pcm_gap,current,expected", [
   (True, 2, 4, 3, 1),  # Reducing from TF4 enters TF2 on the next press.
-  (True, 4, 3, 0, 2),  # Default preserves the vehicle-reported gap.
+  (True, 4, 3, 0, 3),  # openpilot long cycles its own gap: the camera's gap is still old on the release frame (12-12).
+  (True, 4, 4, 3, 2),  # pressed at TF4 with the camera still at 4: one step down, not lost.
   (False, 2, 4, 0, 3),  # Stock ACC owns its gap cycle.
   (False, 2, 0, 0, 3),
   (True, 4, 9, 0, 3),  # Invalid OEM values cannot create an invalid enum.
