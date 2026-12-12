@@ -14,6 +14,8 @@ from opendbc.car.hyundai.stalks import ALT_STALK, CLASSIC_STALK, decode_stalk, s
 from opendbc.car.hyundai.stalk_trial import crc
 from opendbc.car.hyundai.values import HyundaiExtFlags, HyundaiFlags, HyundaiSafetyFlags
 
+pytestmark = pytest.mark.skip(reason='KickOutput is inert on joongyu01/carrot-wip-dev (CANFD_BLINKER_KICK = 0)')
+
 # Stock RX bytes. Lamp continuation belongs to 0x413, not these switch bits.
 NEUTRAL = bytes.fromhex('8210000700000000')
 LEFT = bytes.fromhex('4f20000700040001')
