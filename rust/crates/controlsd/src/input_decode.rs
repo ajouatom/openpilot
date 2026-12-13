@@ -3,7 +3,10 @@ use openpilot_cereal::{
     car_capnp::car_state::GearShifter,
     log_capnp::{self, event},
 };
-use openpilot_messaging::state::{State, Topic};
+use openpilot_messaging::{
+    driving_gear,
+    state::{State, Topic},
+};
 
 macro_rules! service {
     ($state:expr, $name:literal, $variant:ident) => {
@@ -21,14 +24,6 @@ fn ordinal<T: Into<u16>>(value: Result<T, capnp::NotInSchema>) -> u16 {
         Ok(v) => v.into(),
         Err(capnp::NotInSchema(v)) => v,
     }
-}
-
-fn driving_gear(gear: Result<GearShifter, capnp::NotInSchema>) -> bool {
-    use GearShifter as G;
-    matches!(
-        gear,
-        Ok(G::Drive | G::Sport | G::Low | G::Brake | G::Eco | G::Manumatic)
-    )
 }
 
 pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
@@ -342,19 +337,6 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unknown_gear_cannot_enable_always_lateral() {
-        use GearShifter as G;
-        let forward = [G::Drive, G::Sport, G::Low, G::Brake, G::Eco, G::Manumatic];
-        for gear in forward {
-            assert!(driving_gear(Ok(gear)));
-        }
-        for gear in [G::Park, G::Reverse, G::Neutral, G::Unknown] {
-            assert!(!driving_gear(Ok(gear)));
-        }
-        assert!(!driving_gear(Err(capnp::NotInSchema(u16::MAX))));
-    }
 
     #[test]
     fn expired_lane_departure_is_not_replayed_on_the_hud() {

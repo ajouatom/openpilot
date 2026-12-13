@@ -1059,7 +1059,7 @@ impl DesireHelper {
         // as before; a pocket opening beside the last lane still starts by itself.
         // AtcLaneChangeNoBsd lets a car without BSD start them by itself anyway.
         let vehicle_ready = car.can_valid
-            && car.drive
+            && car.driving_gear
             && !car.vehicle_sensors_invalid
             && car.v_ego.is_finite()
             && car.v_ego >= 0.;
@@ -2469,7 +2469,7 @@ mod pocket_tests {
 
     #[test]
     fn invalid_car_data_cannot_prove_bsd_or_start_a_change() {
-        for (can_valid, sensors_invalid, drive) in [
+        for (can_valid, sensors_invalid, driving_gear) in [
             (false, false, true),
             (true, true, true),
             (true, false, false),
@@ -2480,7 +2480,7 @@ mod pocket_tests {
             let mut input = middle_lane(60., "atc right");
             input.car.can_valid = can_valid;
             input.car.vehicle_sensors_invalid = sensors_invalid;
-            input.car.drive = drive;
+            input.car.driving_gear = driving_gear;
             input.car.right_blindspot = true;
             step(&mut helper, &input);
             assert_eq!(helper.bsd_seen, [false, false]);
@@ -2769,6 +2769,31 @@ mod pocket_tests {
     }
 
     #[test]
+    fn sport_and_manual_gears_allow_lane_changes_and_turns() {
+        let mut helper = DesireHelper::new(false, None);
+        let mut frame = middle_lane(60., "");
+        frame.car.drive = false;
+        run(&mut helper, &frame, 20);
+        frame.car.left_blinker = true;
+        frame.car.blinker_lever = 1;
+        run(&mut helper, &frame, 20);
+        assert_eq!(helper.lane_change_state, State::PreLaneChange);
+        frame.car.steering_pressed = true;
+        frame.car.steering_torque = 1.;
+        let started = (0..60).any(|_| {
+            step(&mut helper, &frame);
+            helper.lane_change_state == State::Starting
+        });
+        assert!(started);
+
+        let mut helper = DesireHelper::new(false, None);
+        let mut frame = turning(20., "turn right", -0.3, -60.);
+        frame.car.drive = false;
+        run(&mut helper, &frame, 30);
+        assert_eq!(helper.desire, 2);
+    }
+
+    #[test]
     fn a_held_turn_cannot_reappear_after_cancellation_or_bad_input() {
         for reason in ["trailer", "off", "can", "sensors", "gear", "yaw", "lat"] {
             let mut helper = DesireHelper::new(false, None);
@@ -2780,7 +2805,7 @@ mod pocket_tests {
                 "off" => helper.desire_disable_count = 1,
                 "can" => frame.car.can_valid = false,
                 "sensors" => frame.car.vehicle_sensors_invalid = true,
-                "gear" => frame.car.drive = false,
+                "gear" => frame.car.driving_gear = false,
                 "yaw" => frame.model.orientation_rate_z[0] = f64::NAN,
                 _ => frame.lateral_active = false,
             }

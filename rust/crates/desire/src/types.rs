@@ -73,6 +73,8 @@ pub struct Car {
     pub stalk_counts: [u8; 2],
     /// `gearShifter == drive`.
     pub drive: bool,
+    /// Any forward gear, including sport, manual and regen modes.
+    pub driving_gear: bool,
     pub steer_fault_temporary: bool,
     pub steer_fault_permanent: bool,
     /// OEM lane type observation time (ns); zero means unknown.
@@ -106,6 +108,7 @@ impl Default for Car {
             blinker_lamp: 0,
             stalk_counts: [0, 0],
             drive: true,
+            driving_gear: true,
             steer_fault_temporary: false,
             steer_fault_permanent: false,
             lane_line_info_mono_time: 0,

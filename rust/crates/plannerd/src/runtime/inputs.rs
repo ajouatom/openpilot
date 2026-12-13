@@ -72,7 +72,8 @@ impl Decoded {
         let selfdrive = views.selfdrive()?;
         let pose = views.pose()?;
         let angular = pose.get_angular_velocity_device()?;
-        let tesla = tesla_car(views.car()?)?;
+        let car = views.car()?;
+        let tesla = tesla_car(car)?;
         Ok(longitudinal_planner::Input {
             carrot: carrot::Input {
                 car: &self.car,
@@ -84,7 +85,7 @@ impl Decoded {
                 navigation: self.navigation.as_ref(),
                 navigation_receive_time: Some(views.0.topic("carrotMan")?.receive_time),
                 mode_checks: radar_valid && views.0.all_checks(&["carState", "radarState"])?,
-                lane_valid: tesla.drive
+                lane_valid: openpilot_messaging::driving_gear(car.get_gear_shifter())
                     && tesla.can_valid
                     && !tesla.sensors_invalid
                     && radar_valid

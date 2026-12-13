@@ -71,6 +71,7 @@ pub fn desire_input(
                 car.get_right_blinker_stalk_count(),
             ],
             drive: car.get_gear_shifter() == Ok(car_state::GearShifter::Drive),
+            driving_gear: openpilot_messaging::driving_gear(car.get_gear_shifter()),
             steer_fault_temporary: car.get_steer_fault_temporary(),
             steer_fault_permanent: car.get_steer_fault_permanent(),
             lane_line_info_mono_time: car.get_lane_line_info_mono_time(),
@@ -208,7 +209,8 @@ mod tests {
         let mut car = Builder::new_default();
         let mut nav = Builder::new_default();
         let mut radar = Builder::new_default();
-        car.init_root::<car_state::Builder>();
+        car.init_root::<car_state::Builder>()
+            .set_gear_shifter(car_state::GearShifter::Sport);
         nav.init_root::<carrot_man::Builder>();
         radar.init_root::<radar_state::Builder>();
         let input = desire_input(
@@ -223,6 +225,7 @@ mod tests {
         assert_eq!(input.model.lane_line_x.map(|x| x[0]), [10., 11., 12., 13.]);
         assert_eq!(input.model.lane_lines.map(|y| y[0]), [-2., -1., 0., 1.]);
         assert_eq!(input.model.road_edges.map(|y| y[0]), [-6., 7.]);
+        assert_eq!((input.car.drive, input.car.driving_gear), (false, true));
         Ok(())
     }
 }
