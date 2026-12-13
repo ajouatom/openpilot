@@ -128,7 +128,7 @@ def preview(monkeypatch, request):
       self.logMonoTime = {'driverMonitoringState': 10_000_000_000, 'driverStateV2': 10_000_000_000}
 
   sm = SM(driverMonitoringState=dm, driverStateV2=model, selfdriveState=NS(enabled=True))
-  ui = NS(sm=sm, started=True, started_frame=1, always_on_dm=False, dm_preview_always=False)  # No writable Params API.
+  ui = NS(sm=sm, started=True, started_frame=1, always_on_dm=False, dm_preview_always=False, dm_enabled=True)  # No writable Params API.
   for name, attrs in {
     'msgq.visionipc': {}, 'openpilot.selfdrive.ui.onroad.cameraview': {},  # Camera imports would fail.
     'openpilot.selfdrive.ui.ui_state': {'ui_state': ui},
@@ -161,6 +161,18 @@ def test_pearl_eyes_are_passive_without_camera_resources_or_box(preview):
   for rect, *_ in rounded:
     assert x <= rect.x < rect.x + rect.width <= x + w
     assert y <= rect.y < rect.y + rect.height <= y + h
+
+
+def test_no_eyes_while_dm_is_off_even_with_preview_always(preview):
+  # owner 12-13: DM OFF in the setting or by 3x CANCEL for this drive -> the C4 preview draws nothing; C3 unchanged
+  p = preview
+  p.ui.dm_preview_always = p.ui.always_on_dm = True
+  p.ui.dm_enabled = False
+  shapes = len(p.shapes)
+  assert p.inset.draw_onroad(p.rect, False) is (not p.inset.compact)
+  assert (len(p.shapes) == shapes) is p.inset.compact
+  p.ui.dm_enabled = True
+  assert p.inset.draw_onroad(p.rect, False)
 
 
 def test_stalled_model_frame_drops_pose_even_with_fresh_publications(preview):

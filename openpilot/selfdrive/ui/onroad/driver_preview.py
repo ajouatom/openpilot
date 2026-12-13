@@ -47,7 +47,9 @@ class DriverPreview(Widget):
     # DmPreviewAlways (joongyu01 12-12): the C4 (compact) preview shows the eyes without cruise too. Only the picture:
     # monitoring alerts still follow AlwaysOnDM / engagement in dmonitoringd, and the C3 preview is unchanged.
     always = ui_state.always_on_dm or (self.compact and ui_state.dm_preview_always)
-    visible = (not self._closed and ui_state.started and
+    # owner 12-13: the C4 preview draws nothing while DM is off (setting OFF, or 3x CANCEL for this drive), even with
+    # DmPreviewAlways. The C3 preview is left as it was.
+    visible = (not self._closed and ui_state.started and (ui_state.dm_enabled or not self.compact) and
                (sm['selfdriveState'].enabled or always) and not alert_visible)
     if not visible:
       self._reset_expression()

@@ -82,6 +82,7 @@ class RealtimeUiParamSnapshot:
   is_metric: bool = False
   always_on_dm: bool = False
   dm_preview_always: bool = False
+  dm_enabled: bool = True  # DriverMonitoringEnabled and not turned off for this drive (3x CANCEL)
 
 
 def read_border_params(params, params_memory) -> BorderParamSnapshot:
@@ -113,6 +114,7 @@ def read_realtime_ui_params(params) -> RealtimeUiParamSnapshot:
     is_metric=params.get_bool("IsMetric"),
     always_on_dm=params.get_bool("AlwaysOnDM"),
     dm_preview_always=params.get_bool("DmPreviewAlways"),
+    dm_enabled=params.get_bool("DriverMonitoringEnabled") and not params.get_bool("DriverMonitoringSessionDisabled"),
   )
 
 
