@@ -1,0 +1,13 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: XXX
+
+CM_ "Receive-only 8-byte 0x2D3 GNSS heading/speed variant (e.g., GENESIS_GV80_PE). The common 32-byte EV4_RX_2D3 remains unchanged.";
+
+BO_ 723 VEHICLE_HEADING_2D3: 8 XXX
+ SG_ HEADING : 0|16@1+ (0.0054931640625,0) [0|360] "deg" XXX
+ SG_ SPEED : 16|16@1+ (0.01,0) [0|655.35] "m/s" XXX

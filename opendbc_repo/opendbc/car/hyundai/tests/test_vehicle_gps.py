@@ -182,3 +182,28 @@ def test_canfd_206_acquisition_native_heading_at_standstill_and_moving():
   # Zero coordinates or corrupted CRC are rejected.
   cp.update([[int(1.8 * 1e9), [(0x206, canfd_frame(0.0, 0.0, heading=0.0, speed=0.0, counter=8), 0)]]])
   assert not gps.update(cp, 0.0)['valid']
+
+
+def test_high_rate_2d2_2d3_acquisition_priority_and_native_heading():
+  cp = register_vehicle_gps(CANParser('hyundai_canfd_generated', [], 0, dbc_overlay='hyundai_canfd_heading_2d3_8'))
+  gps = VehicleGPS()
+  assert 0x2D2 in cp.addresses and 0x2D3 in cp.addresses
+  assert cp.message_states[0x2D2].ignore_alive and cp.message_states[0x2D3].ignore_alive
+
+  # Real GV80 PE 10 Hz frames: 0x2D2 (35.396376, 128.834918) + 0x2D3 (77.52 deg, 13.01 m/s).
+  f2d2 = bytes.fromhex('b2b62b1987ae9d5b')
+  f2d3 = bytes.fromhex('2037150500000000')
+  for i in range(3):
+    t = 1.0 + i * 0.1
+    cp.update([[int(t * 1e9), [(0x374, frame(37.0, 127.0), 0), (0x2D2, f2d2, 0), (0x2D3, f2d3, 0)]]])
+    state = gps.update(cp, 0.0)
+  assert state['valid'] and state['headingValid']
+  assert state['latitude'] == pytest.approx(35.396376, abs=1e-4)
+  assert state['longitude'] == pytest.approx(128.834918, abs=1e-4)
+  assert state['headingDeg'] == pytest.approx(77.52, abs=0.1)
+
+  # Invalid 0x2D3 heading sentinel (0xFFFF) disables native heading while keeping position valid.
+  cp.update([[int(1.4 * 1e9), [(0x2D2, f2d2, 0), (0x2D3, bytes.fromhex('ffff150500000000'), 0)]]])
+  state_bad_hdg = gps.update(cp, 10.0)
+  assert state_bad_hdg['valid']
+  assert state_bad_hdg['headingDeg'] == pytest.approx(77.52, abs=0.1)

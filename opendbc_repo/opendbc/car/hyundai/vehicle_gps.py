@@ -4,6 +4,8 @@ import struct
 
 MESSAGE = 'VEHICLE_POSITION_374'
 CANFD_MESSAGE = 'CANFD_VEHICLE_POSITION_206'
+HIGH_RATE_MESSAGE = 'VEHICLE_POSITION_2D2'
+HIGH_RATE_HEADING_MESSAGE = 'VEHICLE_HEADING_2D3'
 TIMEOUT = 2.5
 CANFD_COORD_SCALE = 180.0 / (1 << 31)
 CANFD_HEADING_SCALE = 360.0 / 65536.0
@@ -40,11 +42,40 @@ def supports_canfd_vehicle_gps(cp):
   return True
 
 
+def supports_high_rate_vehicle_gps(cp):
+  message = cp.dbc.name_to_msg.get(HIGH_RATE_MESSAGE)
+  if message is None or message.address != 0x2D2 or message.size != 8:
+    return False
+  for name, bit in (('LATITUDE', 0), ('LONGITUDE', 32)):
+    signal = message.sigs.get(name)
+    if (signal is None or signal.start_bit != bit or signal.size != 32 or
+        not signal.is_little_endian or not signal.is_signed or
+        not math.isclose(signal.factor, CANFD_COORD_SCALE, rel_tol=1e-9) or signal.offset != 0):
+      return False
+  return True
+
+
+def supports_high_rate_vehicle_heading(cp):
+  message = cp.dbc.name_to_msg.get(HIGH_RATE_HEADING_MESSAGE)
+  if message is None or message.address != 0x2D3 or message.size != 8:
+    return False
+  heading = message.sigs.get('HEADING')
+  if (heading is None or heading.start_bit != 0 or heading.size != 16 or
+      not heading.is_little_endian or heading.is_signed or
+      not math.isclose(heading.factor, CANFD_HEADING_SCALE, rel_tol=1e-9) or heading.offset != 0):
+    return False
+  return True
+
+
 def register_vehicle_gps(cp):
   if supports_vehicle_gps(cp):
     cp._add_message(MESSAGE, math.nan)
   if supports_canfd_vehicle_gps(cp):
     cp._add_message(CANFD_MESSAGE, math.nan)
+  if supports_high_rate_vehicle_gps(cp):
+    cp._add_message(HIGH_RATE_MESSAGE, math.nan)
+  if supports_high_rate_vehicle_heading(cp):
+    cp._add_message(HIGH_RATE_HEADING_MESSAGE, math.nan)
   return cp
 
 
@@ -74,7 +105,7 @@ class VehicleGPS:
     self.accepted = False
     self.frozen = False
 
-  def _decode_frame(self, message, cp):
+  def _decode_frame(self, message, cp, now=0):
     if message == MESSAGE:
       dat = cp.dat.get(0x374, b'')
       if len(dat) != 8:
@@ -85,6 +116,28 @@ class VehicleGPS:
       if not (0 < point[0] <= 85.05112878 and 0 < point[1] <= 180):
         return None, None
       return point, None
+
+    if message == HIGH_RATE_MESSAGE:
+      dat = cp.dat.get(0x2D2, b'')
+      if len(dat) != 8:
+        return None, None
+      raw_lat, raw_lon = struct.unpack('<ii', dat)
+      if raw_lat in INVALID_INT32 or raw_lon in INVALID_INT32:
+        return None, None
+      lat = raw_lat * CANFD_COORD_SCALE
+      lon = raw_lon * CANFD_COORD_SCALE
+      if not (math.isfinite(lat) and math.isfinite(lon) and abs(lat) <= 85.05112878 and abs(lon) <= 180):
+        return None, None
+      if abs(lat) < 1e-4 and abs(lon) < 1e-4:
+        return None, None
+      native_heading = None
+      hdg_stamp = cp.ts_nanos.get(HIGH_RATE_HEADING_MESSAGE, {}).get('HEADING', 0)
+      hdg_dat = cp.dat.get(0x2D3, b'')
+      if hdg_stamp > 0 and 0 <= (now - hdg_stamp) / 1e9 <= TIMEOUT and len(hdg_dat) == 8:
+        raw_heading = struct.unpack_from('<H', hdg_dat, 0)[0]
+        if raw_heading != 0xFFFF:
+          native_heading = (raw_heading * CANFD_HEADING_SCALE) % 360.0
+      return (lat, lon), native_heading
 
     dat = cp.dat.get(0x206, b'')
     if len(dat) != 32:
@@ -105,7 +158,8 @@ class VehicleGPS:
   def update(self, cp, speed, reverse=False):
     has_legacy = supports_vehicle_gps(cp)
     has_canfd = supports_canfd_vehicle_gps(cp)
-    if not (has_legacy or has_canfd):
+    has_high_rate = supports_high_rate_vehicle_gps(cp)
+    if not (has_legacy or has_canfd or has_high_rate):
       return {}
     now = cp._last_update_nanos
     dt = (now - self.tick) / 1e9 if self.tick else 0.
@@ -120,16 +174,20 @@ class VehicleGPS:
 
     legacy_stamp = cp.ts_nanos.get(MESSAGE, {}).get('LATITUDE', 0) if has_legacy else 0
     canfd_stamp = cp.ts_nanos.get(CANFD_MESSAGE, {}).get('LATITUDE', 0) if has_canfd else 0
+    high_rate_stamp = cp.ts_nanos.get(HIGH_RATE_MESSAGE, {}).get('LATITUDE', 0) if has_high_rate else 0
     legacy_fresh = legacy_stamp > 0 and 0 <= (now - legacy_stamp) / 1e9 <= TIMEOUT and not cp.bus_timeout
     canfd_fresh = canfd_stamp > 0 and 0 <= (now - canfd_stamp) / 1e9 <= TIMEOUT and not cp.bus_timeout
+    high_rate_fresh = high_rate_stamp > 0 and 0 <= (now - high_rate_stamp) / 1e9 <= TIMEOUT and not cp.bus_timeout
 
-    if legacy_fresh:
-      message, stamp, fresh, min_elapsed = MESSAGE, legacy_stamp, True, 0.5
+    if high_rate_fresh:
+      message, stamp, fresh, min_elapsed = HIGH_RATE_MESSAGE, high_rate_stamp, True, 0.05
     elif canfd_fresh:
       message, stamp, fresh, min_elapsed = CANFD_MESSAGE, canfd_stamp, True, 0.05
+    elif legacy_fresh:
+      message, stamp, fresh, min_elapsed = MESSAGE, legacy_stamp, True, 0.5
     else:
-      message = self.active_message or (MESSAGE if has_legacy else CANFD_MESSAGE)
-      stamp = legacy_stamp if message == MESSAGE else canfd_stamp
+      message = self.active_message or (HIGH_RATE_MESSAGE if has_high_rate else (MESSAGE if has_legacy else CANFD_MESSAGE))
+      stamp = high_rate_stamp if message == HIGH_RATE_MESSAGE else (legacy_stamp if message == MESSAGE else canfd_stamp)
       fresh = False
       min_elapsed = 0.5 if message == MESSAGE else 0.05
 
@@ -140,7 +198,7 @@ class VehicleGPS:
     if stamp != self.stamp:
       elapsed = (stamp - self.stamp) / 1e9
       self.stamp = stamp
-      point, native_heading = self._decode_frame(message, cp)
+      point, native_heading = self._decode_frame(message, cp, now)
       layout = point is not None
       distance, course = displacement(self.point, point) if layout and self.point else (0., 0.)
       consistent = (self.point is not None and min_elapsed <= elapsed <= TIMEOUT and

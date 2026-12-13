@@ -93,6 +93,7 @@ CANFD_NAVI_RAMP_MSG = "CANFD_NAVI_RAMP_098"
 CANFD_NAVI_STUB_MSG = "CANFD_NAVI_STUB_09A"
 CANFD_NAVI_TBT_MSG = "CANFD_NAVI_TBT_2A3"
 CANFD_NAVI_TBT_DBC = "hyundai_canfd_navi_tbt_24"
+CANFD_HEADING_2D3_DBC = "hyundai_canfd_heading_2d3_8"
 VEHICLE_NAVI_TBT_TIMEOUT_NS = 2_000_000_000  # 0x2A3 runs at ~5.1 Hz on EV4/ccNC Bus 0
 # Stock-navi 0x2A3 distances are rounded to the nearest display step (100 m above 300 m, 10 m below), so right
 # after the value steps down to X the true remaining distance is ~X + step/2. Measured on EV4 stock-navi routes
@@ -3819,7 +3820,9 @@ class CarState(CarStateBase):
       ]
 
     CAN = CanBus(CP)
-    tbt_dbc = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else None
+    tbt_dbc = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else (
+      CANFD_HEADING_2D3_DBC if CP.carFingerprint == CAR.GENESIS_GV80_PE else None
+    )
     pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=tbt_dbc))
     # Validate route, turn and liveness frame sizes before they enter vl_all,
     # including malformed frames followed by a valid frame in the same batch.
