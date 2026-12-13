@@ -23,13 +23,18 @@ The user's factor and minimum speed first define physical curve targets `t`
 in m/s. For each target at distance `d`, with configured deceleration `a`:
 
 ```
-T = clip((v_ego - t) / a, 0, 2 seconds)
-u = max(t, sqrt(t² + (a*T)² + 2*a*d) - a*T)
+T = clip((v_ego - t) / a, 0, 4 seconds)
+B = min(T, 2 seconds)
+near_distance = d - 0.5 * max(d - t*B, 0)
+limit(d, T) = sqrt(t² + (a*T)² + 2*a*d) - a*T
+u = max(t, limit(d, T), limit(near_distance, B))
 route ceiling = min(u for all current and future constraints)
 ```
 
-This inverts `d = (u² - t²)/(2*a) + u*T`. A large speed difference reserves
-response time; an already slow vehicle has no additional reserve. The reserve
+This inverts `d = (u² - t²)/(2*a) + u*T`. The extra lead beyond the first
+two seconds can use at most half of the distance remaining before the
+original target-speed plateau. A small speed gap uses only the original
+allowance. An already slow vehicle has no additional reserve. The reserve
 does not demand a speed below the curve target. At a 20 km/h target, even the
 maximum response reserve alone reaches that target only within about 11 m,
 rather than moving it upstream by five seconds of current-speed travel.
@@ -39,7 +44,7 @@ Compact turns additionally use a centred 40 m circumcircle estimate, with a
 30–45 degree chord-heading gate that progressively enables the tighter result.
 Both support points must exist in the received route. Small map kinks keep
 the broad-window treatment; original future vertices still release passed
-bends. No extra fixed preview time is added.
+bends. There is no fixed lookahead shift.
 
 For the `route` source, the accelerator floor now exists only while the pedal
 is held. Releasing it resumes the current route ceiling, including the next
@@ -71,6 +76,11 @@ Evening feedback reproduced two separate issues in three consecutive segments:
 a latched accelerator floor hid a falling route ceiling, and an 80 m estimate
 flattened a compact multi-vertex turn. Anonymous-shape regressions reproduce
 both faults before the fix. At one recorded input 13 m before a right-turn TBT,
-the route candidate changes from 46.7 to approximately 26.5 km/h; at the TBT
+the then-revised route candidate changed from 46.7 to approximately 26.5 km/h. At the TBT
 it changes from 39.5 to 18 km/h (the driver's configured minimum). These are
 same-input replay results, not measured post-fix vehicle speeds.
+
+On two subsequent fast approaches, the updated ceiling first fell below
+recorded ego speed about 1.25 and 1.41 seconds earlier than the two-second
+version. The comparison uses the same trajectory and speed inputs. The
+actual onset of braking also depends on the active control source and MPC.

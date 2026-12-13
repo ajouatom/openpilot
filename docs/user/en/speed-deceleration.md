@@ -338,7 +338,7 @@ In mode 2, route-turn speed enters only when turn distance is roughly between -5
 
 ### `MapTurnSpeedFactor`
 
-Route-turn braking uses the remaining distance and the difference between current and target speed. Larger speed reductions reserve up to two seconds for control response; that extra allowance vanishes when current speed reaches the target. It no longer copies a low speed from a fixed five-second lookahead, and there is no separate time setting. This calculation applies only to route-turn candidates, not camera, bump or stock CAN curve calculations.
+Route-turn braking uses the remaining distance and the difference between current and target speed. Large speed reductions allow up to two extra seconds beyond the original two seconds. This extra lead tapers near the bend to keep the low-speed hold from extending upstream. The allowance drops to zero at the target speed. It no longer copies a low speed from a fixed five-second lookahead, and there is no separate time setting. This calculation applies only to route-turn candidates, not camera, bump or stock CAN curve calculations.
 
 Compact sharp turns also use a shorter geometry window to avoid flattening them into broad curves. For route turns, holding the accelerator overrides the limit; releasing it resumes the current route ceiling. Road-limit, camera and bump pedal-override policies remain unchanged.
 

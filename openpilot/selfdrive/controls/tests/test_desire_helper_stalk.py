@@ -2,6 +2,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, STALK_QUEUE_GUARD_S
@@ -78,11 +80,11 @@ class TestDesireHelperStalkRequest:
     self.left_count = 0
 
   def update(self, left_blinker=True, lane_change_prob=0.5, press=False, counters=True, lever=0, v_kph=90.0, lines=None,
-             driver_valid=False, driver_direction=0, indicator_fresh=True):
+             driver_valid=False, driver_direction=0, indicator_fresh=True, torque=0.0, pressed=False):
     if press:
       self.left_count = (self.left_count + 1) % 256
     car = SimpleNamespace(canValid=True, leftBlinker=left_blinker, rightBlinker=False, vEgo=v_kph / 3.6, aEgo=0.0,
-                          trailerConnected=False, steeringTorque=0.0, steeringPressed=False, blinkerLever=lever,
+                          trailerConnected=False, steeringTorque=torque, steeringPressed=pressed, blinkerLever=lever,
                           turnSignalDriverValid=driver_valid, turnSignalDriverDirection=driver_direction)
     if counters:
       car.leftBlinkerStalkCount, car.rightBlinkerStalkCount = self.left_count, 0
@@ -382,6 +384,46 @@ class TestAtcPhysicalIndicator:
   setup_method = TestDesireHelperStalkRequest.setup_method
   update = TestDesireHelperStalkRequest.update
   start_and_cross = TestDesireHelperStalkRequest.start_and_cross
+
+  @pytest.mark.parametrize("cue, torque, pressed", [
+    ("fork right canceled", 574., True), ("fork right canceled", 0., False),
+    ("", 574., True), ("fork right", 574., True),
+  ])
+  @pytest.mark.parametrize("finishing", [False, True])
+  def test_driver_veto_stops_atc_change_and_signal_even_if_fork_cue_already_cleared(self, cue, torque, pressed, finishing):
+    self.carrot_man.atcType = "fork right"
+    self.update(left_blinker=False)
+    assert self.update(left_blinker=False) == LCS.preLaneChange
+    self.helper.right.lane_line_info_edge_detect = True
+    assert self.update(left_blinker=False) == LCS.laneChangeStarting
+    assert self.helper.auto_turn_signal == LCD.right
+    if finishing:
+      for _ in range(12):
+        self.update(left_blinker=False, lane_change_prob=0.)
+      assert self.helper.lane_change_state == LCS.laneChangeFinishing
+    self.carrot_man.atcType = cue
+    for _ in range(5):
+      assert self.update(left_blinker=False, torque=torque, pressed=pressed) == LCS.off
+      assert self.helper.desire == log.Desire.none
+      assert self.helper.lane_change_direction == self.helper.auto_turn_signal == LCD.none
+      assert not self.helper.atc_lane_change
+      torque, pressed = 0., False
+
+  def test_fork_cancellation_does_not_cancel_driver_change(self):
+    self.start_and_cross()
+    self.carrot_man.atcType = "fork left canceled"
+    assert self.update() == LCS.laneChangeStarting
+
+  def test_cue_loss_alone_is_not_a_driver_veto(self):
+    self.carrot_man.atcType = "fork right"
+    self.update(left_blinker=False)
+    self.update(left_blinker=False)
+    self.helper.right.lane_line_info_edge_detect = True
+    assert self.update(left_blinker=False) == LCS.laneChangeStarting
+    self.carrot_man.atcType = ""
+    assert self.update(left_blinker=False, torque=20.) == LCS.laneChangeStarting
+    assert self.update(left_blinker=False, torque=-500., pressed=True) == LCS.laneChangeStarting
+
   def test_turn_origin_persists_through_lamp_feedback_and_ends_with_desire(self):
     self.carrot_man.atcType = "turn left"
     self.helper.left.dist_to_edge_far = 8.0
