@@ -1,5 +1,29 @@
 # Repository memory
 
+- 2026-12-13: Owner wants route slowing 1–2 s earlier, ATC lane change and
+  indicator cancellation on countersteer, and external-only bump control when
+  connected. Extend route response by up to 2 s, using at most half of the
+  approach distance before the existing plateau. Same-input replay of two
+  fast approaches crosses ego speed 1.25/1.41 s earlier. Match executing ATC
+  direction to driver torque or explicit fork cancellation even after the
+  live cue drops. With one frame of input skew, recorded-input replay retains
+  97 right requests after cancellation before the fix and zero after it.
+  All 321 bump selections carry external SDI 22, no stock fallback. Preserve
+  existing source policy. Desktop checks 1160 and Wiki tests 25 pass. No
+  post-change driving or physical lamp validation. Private evidence in work/dec13.
+
+- 2026-12-12 evening: Owner reports late route braking in three uploaded segments
+  and authorizes fix/commit/push. All use afc25184a. First turn has route58.7->48.8
+  while a released-pedal gas floor holds65; route overrides now last only while
+  accelerator is held. Other source policies remain. Second compact turn is
+  flattened by80m support; add centred40m circumcircle with30..45deg chord-angle
+  fade and real endpoint support. Keep gentle-kink treatment, spatial2s-bounded
+  response, factor/floor, passed-bend release and camera/bump/CAN calculations.
+  Same-input replay changes right-turn TBT13m46.7->26.5kph; not road validation.
+  Five reproductions fail before fix;682 related desktop checks and25 Wiki tests
+  pass. Preserve vehicle SPI experiments; this turn requests push, not deployment.
+  Private evidence: new-chat/work/route-late-20261212.
+
 - 2026-12-12: Owner replaces fixed5s route lookahead with speed-gap-dependent
   response and requests commit/push to carrot-wip. Centre 80m curvature estimates
   at their middle support point; use original future heading changes to release

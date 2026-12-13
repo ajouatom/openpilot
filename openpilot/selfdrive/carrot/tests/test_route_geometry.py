@@ -158,3 +158,34 @@ def test_destination_and_uturn_matching_keep_route_order():
   assert p[1] in path and p[2] in path  # Do not jump to the nearby returning leg.
   short, _, _ = get_path_after_distance(0, lonlat([(0, 0), (25, 0)]), p[0], 300.)
   assert len(short) == 2
+
+
+@pytest.mark.parametrize('phase', [0., 2.5, 5., 7.5])
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_compact_multi_vertex_turn_is_not_smoothed_into_fast_curve(phase, side):
+  # Anonymous shape: most of a city turn is concentrated into 25 m, with
+  # another bend at the exit. An 80 m chord hides its tight inner radius.
+  points = [(0., 0.), (300., 0.)]
+  heading = 0.
+  for turn, length in [(-38.6, 8.5), (-11.1, 6.), (-10.2, 26.), (-24.7, 200.)]:
+    heading += side * math.radians(turn)
+    x, y = points[-1]
+    points.append((x + length * math.cos(heading), y + length * math.sin(heading)))
+  g = RouteGeometry(lonlat(points))
+  _, offsets, speeds = g.speeds(200. + phase, 300., 70.)
+  targets = np.maximum(18., speeds * 1.17)
+  assert min(targets) <= 25.
+  assert offsets[np.argmin(targets)] <= 120.
+  assert g.speeds(342., 100., 70.)[2].min() > 299.
+
+
+@pytest.mark.parametrize('angle', [6., 12., 20., 29.])
+def test_short_window_does_not_amplify_small_map_kinks(angle):
+  g = RouteGeometry(lonlat([(0, 0), (300, 0), (600, 300 * math.tan(math.radians(angle)))]))
+  # A short-window fit would greatly increase curvature even for map noise.
+  # These cases must retain the same broad-window result.
+  _, _, speeds = g.speeds(200., 300., 0.)
+  context = resample([(0, 0), (300, 0), (600, 300 * math.tan(math.radians(angle)))])
+  from openpilot.selfdrive.carrot.route_speed import V_CURVE_LOOKUP_BP, V_CRUVE_LOOKUP_VALS
+  expected = np.interp(max(route_curvatures(context)), V_CURVE_LOOKUP_BP, V_CRUVE_LOOKUP_VALS)
+  assert min(speeds) == pytest.approx(expected, abs=.01)

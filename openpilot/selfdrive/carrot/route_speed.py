@@ -6,6 +6,7 @@ import numpy as np
 
 
 ROUTE_RESPONSE_SECONDS = 2.0
+ROUTE_EXTRA_LEAD_SECONDS = 2.0
 ROUTE_STEP_M = 10.0
 V_CURVE_LOOKUP_BP = [0., 1./800., 1./670., 1./560., 1./440., 1./360., 1./265., 1./190., 1./135., 1./85., 1./55., 1./30., 1./25.]
 V_CRUVE_LOOKUP_VALS = [300, 150, 120, 110, 100, 90, 80, 70, 60, 50, 40, 15, 5]
@@ -15,7 +16,7 @@ def route_horizon(v_ego: float, deceleration: float) -> float:
   """Bound work while covering braking distance, the lead and geometry support."""
   v = max(0., v_ego) if math.isfinite(v_ego) else 0.
   a = max(.1, deceleration) if math.isfinite(deceleration) else 1.5
-  return float(np.clip(v * ROUTE_RESPONSE_SECONDS + v * v / (2 * a) + 160., 300., 800.))
+  return float(np.clip(v * (ROUTE_RESPONSE_SECONDS + ROUTE_EXTRA_LEAD_SECONDS) + v * v / (2 * a) + 160., 300., 800.))
 
 
 def backward_route_speed(speeds: Sequence[float], step_m: float, deceleration: float) -> list[float]:
@@ -124,6 +125,20 @@ class RouteGeometry:
     # vertices to release it once the next 80 m are straight; resampled chords
     # would retain up to one extra sample of the already travelled turn.
     positions = sample_at[:len(curvature)]
+    # An 80 m window can flatten a compact multi-vertex city turn. Add a
+    # centred 40 m estimate only for large chord-heading changes (30..45 deg
+    # fade). Gentle map kinks and broad curves keep the existing estimator.
+    # Require real support on both sides; do not extrapolate route endpoints.
+    before = np.column_stack([np.interp(positions - 20., self.distance, self.xy[:, axis]) for axis in (0, 1)])
+    after = np.column_stack([np.interp(positions + 20., self.distance, self.xy[:, axis]) for axis in (0, 1)])
+    v1, v2 = points[:len(curvature)] - before, after - points[:len(curvature)]
+    cross = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
+    angle = np.abs(np.arctan2(cross, np.sum(v1 * v2, axis=1)))
+    denominator = np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1) * np.linalg.norm(v1 + v2, axis=1)
+    tight = np.divide(2 * np.abs(cross), denominator, out=np.zeros(len(cross)), where=denominator > 1e-6)
+    weight = np.clip((angle - math.radians(30)) / math.radians(15), 0., 1.)
+    weight *= (positions >= 20.) & (positions + 20. <= self.distance[-1])
+    curvature += weight * np.maximum(0., tight - curvature)
     begin = np.searchsorted(self.turn_at, positions - 1e-4)
     end = np.searchsorted(self.turn_at, positions + 80., side='right')
     curvature = np.where(self.turn_sum[end] - self.turn_sum[begin] > 1e-5, curvature, 0.)
@@ -137,7 +152,9 @@ def route_turn_speed_preview(speeds: Sequence[float], step_m: float, v_ego: floa
   """Current ceiling from spatial curve targets and speed-dependent response.
 
   Use RAW targets, not an already braked profile. For each constraint, reserve
-  response time bounded by the remaining speed-reduction time (up to 2 s).
+  response time bounded by the remaining speed-reduction time (up to 4 s).
+  The extra 2 s can consume at most half the distance still available
+  before the original curve-speed plateau. Keep the original release point.
   Invert distance = (approach_speed² - target_speed²)/(2*a) + approach_speed*T.
   The allowance vanishes when ego speed reaches target, instead of dragging
   a low-speed plateau upstream by a fixed ego_speed*5 s. The target itself
@@ -151,7 +168,14 @@ def route_turn_speed_preview(speeds: Sequence[float], step_m: float, v_ego: floa
   a = max(.1, deceleration) if math.isfinite(deceleration) else 1.5
   v = max(0., v_ego) if math.isfinite(v_ego) else 0.
   targets = np.asarray(speeds, dtype=float) / 3.6
-  response = np.clip((v - targets) / a, 0., ROUTE_RESPONSE_SECONDS)
+  response = np.clip((v - targets) / a, 0., ROUTE_RESPONSE_SECONDS + ROUTE_EXTRA_LEAD_SECONDS)
   distance = np.arange(len(targets)) * step_m
-  ceilings = np.maximum(targets, np.sqrt(targets ** 2 + (a * response) ** 2 + 2 * a * distance) - a * response)
+  ceilings = np.sqrt(targets ** 2 + (a * response) ** 2 + 2 * a * distance) - a * response
+  # Invert both limits on the extra lead: speed * extra time, and half
+  # the remaining approach distance. The smaller advance gives the higher
+  # ceiling. At d <= target * base the advance is zero.
+  base = np.minimum(response, ROUTE_RESPONSE_SECONDS)
+  remaining = distance - .5 * np.maximum(distance - targets * base, 0.)
+  near = np.sqrt(targets ** 2 + (a * base) ** 2 + 2 * a * remaining) - a * base
+  ceilings = np.maximum(targets, np.maximum(ceilings, near))
   return float(np.min(ceilings) * 3.6)
