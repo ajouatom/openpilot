@@ -13,6 +13,16 @@ from openpilot.selfdrive.carrot.radar.lateral import set_radar_track_flip
 from openpilot.selfdrive.pandad import can_capnp_to_list
 from opendbc.car.car_helpers import interfaces
 
+# 단발성 IPC CAN 패킷 누락(1~2프레임, 10~20ms)은 레이더 상태를 리셋해 안전 복구하고,
+# 연속 누락(3회 이상)이나 100ms 입력 타임아웃·기타 오류는 즉시 canError를 발행한다.
+TRANSIENT_MISSING_CAN_LIMIT = 3
+
+
+def _should_publish_input_error(reason: str, consecutive_missing_can: int) -> bool:
+  if reason != 'missingCanPacket':
+    return True
+  return consecutive_missing_can >= TRANSIENT_MISSING_CAN_LIMIT
+
 
 def _set_bosch_context(radar, sm, now_ns):
   radar.set_bosch_context(
@@ -54,6 +64,7 @@ def main():
   last_can_input_ns = last_input_ns
   last_error_publish_ns = 0
   needs_reset = False
+  consecutive_missing_can = 0
   replay = 'REPLAY' in os.environ
   replay_ns = last_input_ns
   bosch_replay_ns = 0
@@ -97,8 +108,19 @@ def main():
       ego, packets, error = batch
       now_ns = now()
       if error:
+        if error == 'missingCanPacket':
+          consecutive_missing_can += 1
+          if not _should_publish_input_error(error, consecutive_missing_can):
+            needs_reset = True
+            cloudlog.warning(
+              f'radarcan transient missingCanPacket ({consecutive_missing_can}/{TRANSIENT_MISSING_CAN_LIMIT}); resetting radar state'
+            )
+            continue
+        else:
+          consecutive_missing_can = 0
         publish_error(error, now_ns)
         continue
+      consecutive_missing_can = 0
       if packets:
         last_can_input_ns = ego.receive_ns
       elif now_ns - last_can_input_ns > MAX_INPUT_AGE_NS:

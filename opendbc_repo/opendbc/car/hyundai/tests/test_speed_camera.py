@@ -2262,3 +2262,28 @@ def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
   ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret_frc4, False)
   assert ret_frc4.speedBumpDistance == 0.0
+
+
+def test_section_average_casts_numpy_cruise_speed_to_python_float():
+  import numpy as np
+
+  state = _speedcam_state()
+  state.speedcamSectionAvgControl = True
+  state.vehicleNaviCanControl = True
+  state.speedcamSafetyFactor = 1.1
+  state.speedcam_v_cruise = np.float64(130.0)
+  state.speedcam_time = 0.0
+  state.totalDistance = 0.0
+
+  for _ in range(3000):
+    state.totalDistance += 20.0 * 0.01
+    ret = SimpleNamespace(
+      vEgo=20.0, vCluRatio=1.0,
+      vehicleNaviSectionActive=True, vehicleNaviSpeed=100.0,
+      speedLimit=100.0, speedLimitDistance=0.0,
+    )
+    state._apply_section_average(ret, False, False, False)
+
+  assert ret.vehicleNaviSpeed > 100.0
+  assert type(ret.vehicleNaviSpeed) is float
+  assert abs(ret.vehicleNaviSpeed - (130.0 / 1.1)) < 1e-6

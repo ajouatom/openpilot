@@ -1257,12 +1257,13 @@ class CarState(CarStateBase):
 
     allowance_ego = section.allowance_kph(self.speedcam_time, self.totalDistance, remaining_distance=ev4_rem)
     if allowance_ego > 0.0:
-      desired_cluster_kph = allowance_ego / clu_ratio
-      if 0.0 < self.speedcam_v_cruise < 250.0:
-        desired_cluster_kph = min(desired_cluster_kph, self.speedcam_v_cruise)
-      navi_speed = desired_cluster_kph / safety_factor
+      desired_cluster_kph = float(allowance_ego) / float(clu_ratio)
+      speedcam_v_cruise = float(self.speedcam_v_cruise)
+      if 0.0 < speedcam_v_cruise < 250.0:
+        desired_cluster_kph = min(desired_cluster_kph, speedcam_v_cruise)
+      navi_speed = float(desired_cluster_kph / safety_factor)
       if navi_speed > section_speed:
-        ret.vehicleNaviSpeed = navi_speed
+        ret.vehicleNaviSpeed = float(navi_speed)
 
     # Preserve spot deceleration for start, intermediate, and end cameras so cameras are passed
     # at limit * safety_factor while allowing flexible speed inside the section.

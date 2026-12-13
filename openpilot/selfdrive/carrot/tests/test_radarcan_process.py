@@ -182,3 +182,21 @@ def test_rebuild_after_actual_batch_fault_waits_for_a_new_native_record():
   assert recovered.points[0].trackId > first_id
   assert restarted.tracks[recovered.points[0].trackId].cnt == 1
   assert cp.to_dict() == before
+
+
+def test_transient_missing_can_packet_policy():
+  from openpilot.selfdrive.carrot.radar.radarcan import (
+    TRANSIENT_MISSING_CAN_LIMIT,
+    _should_publish_input_error,
+  )
+
+  # 단발성 IPC 패킷 누락(1~2회)은 레이더 리셋으로 복구하고 즉시 canError를 올리지 않는다.
+  for count in range(1, TRANSIENT_MISSING_CAN_LIMIT):
+    assert not _should_publish_input_error('missingCanPacket', count)
+  # 연속 누락이 임계치에 도달하면 즉시 canError를 발행한다.
+  assert _should_publish_input_error('missingCanPacket', TRANSIENT_MISSING_CAN_LIMIT)
+  assert _should_publish_input_error('missingCanPacket', TRANSIENT_MISSING_CAN_LIMIT + 1)
+  # 타임아웃 및 기타 입력 오류는 1회라도 즉시 canError를 발행한다.
+  for reason in ('canTimeout', 'inputTimeout', 'staleEgoState', 'stateOverflow', 'processingTimeout'):
+    assert _should_publish_input_error(reason, 0)
+    assert _should_publish_input_error(reason, 1)
