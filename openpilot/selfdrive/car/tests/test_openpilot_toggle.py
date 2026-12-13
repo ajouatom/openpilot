@@ -21,6 +21,14 @@ class TestCruiseMainOpenpilotToggle(unittest.TestCase):
     self.assertFalse(toggle.update([], engaged=False, now=10.0))
     self.assertFalse(toggle.update([button_event(False)], engaged=False, now=10.1))
 
+  def test_threshold_is_one_second(self):
+    # owner 12-13: holding MAIN for 1 s (was 2 s) switches dashcam mode
+    self.assertEqual(CRUISE_MAIN_LONG_PRESS_SECONDS, 1.0)
+    toggle = CruiseMainOpenpilotToggle(MAIN_BUTTON)
+    self.assertFalse(toggle.update([button_event(True)], engaged=False, now=1.0))
+    self.assertFalse(toggle.update([], engaged=False, now=1.9))
+    self.assertTrue(toggle.update([], engaged=False, now=2.0))
+
   def test_short_press_does_not_trigger(self):
     toggle = CruiseMainOpenpilotToggle(MAIN_BUTTON)
 

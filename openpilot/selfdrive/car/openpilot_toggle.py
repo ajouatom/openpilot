@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 
 
-CRUISE_MAIN_LONG_PRESS_SECONDS = 2.0
+CRUISE_MAIN_LONG_PRESS_SECONDS = 1.0  # owner 12-13: was 2 s; dashcam-mode toggle and its sound share it
 
 
 class CruiseMainOpenpilotToggle:
