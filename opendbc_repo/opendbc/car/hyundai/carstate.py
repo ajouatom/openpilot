@@ -120,6 +120,7 @@ VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M = 20.0
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
+LEGACY_NAVI_RAMP_4DC_MSG = "NEW_MSG_4DC"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80 PE), selected by receipt.
 LEGACY_NAVI_STUB_MSG = "NEW_MSG_4BF"
 LEGACY_NAVI_PROFILE_4B8_MSG = "NEW_MSG_4B8"  # Alternate 8-byte PROLONG address, selected by receipt rather than vehicle model.
 # 일부 현대·기아·제네시스 CAN FD 순정내비는 경로 상태(세그먼트)를 0x4B9가 아니라 0x4B5로 보낸다.
@@ -380,6 +381,7 @@ class CarState(CarStateBase):
     self.navi_proshort_4b7 = None
     self.navi_ramp_098 = None
     self.navi_ramp_4b0 = None
+    self.navi_ramp_4dc = None
     self.navi_stub_09a = None
     self.navi_tbt_2a3 = None
     self.vehicleNaviTbtAnchorKey = None
@@ -393,6 +395,7 @@ class CarState(CarStateBase):
     self.vehicleNaviCurveSegmentTimestamp = 0
     self.vehicleNaviRampTimestamp = 0
     self.vehicleNaviRamp4b0Timestamp = 0
+    self.vehicleNaviRamp4dcTimestamp = 0
     self.vehicleNaviStubTimestamp = 0
     self.vehicleNaviCurves = []
     self.vehicleNaviRampCurves = []
@@ -787,11 +790,14 @@ class CarState(CarStateBase):
               add_and_cache(self.cp, CANFD_NAVI_STUB_MSG, "navi_stub_09a")
               add_and_cache(self.cp, CANFD_NAVI_TBT_MSG, "navi_tbt_2a3")
             else:
+              if self.CP.carFingerprint == CAR.GENESIS_GV80_PE and self.cp_alt is not None:
+                add_and_cache(self.cp_alt, CANFD_NAVI_STATUS_MSG, "navi_status_380")
               add_and_cache(self.cp, LEGACY_NAVI_SEGMENT_4B5_MSG, "navi_segment_4b5")
               add_and_cache(self.cp, LEGACY_NAVI_POSITION_4DE_MSG, "navi_position_4de")
               add_and_cache(self.cp, LEGACY_NAVI_PROSHORT_MSG, "navi_proshort_094")
               add_and_cache(self.cp, LEGACY_NAVI_PROSHORT_4B7_MSG, "navi_proshort_4b7")
               add_and_cache(self.cp, LEGACY_NAVI_RAMP_4B0_MSG, "navi_ramp_4b0")
+              add_and_cache(self.cp, LEGACY_NAVI_RAMP_4DC_MSG, "navi_ramp_4dc")
               add_and_cache(self.cp, LEGACY_NAVI_STUB_MSG, "navi_stub_09a")
           add_and_cache(self.cp, LEGACY_NAVI_PROFILE_4B8_MSG, "navi_profile_4b8")
           add_and_cache(self.cp, "STEER_TOUCH_2AF", "steer_touch_2af")
@@ -1642,6 +1648,17 @@ class CarState(CarStateBase):
         self.vehicleNaviProshort4b7Timestamp = timestamp_4b7
         self._consume_vehicle_navi_proshort_values(self.navi_proshort_4b7, timestamp_4b7, allow_ev4_section=False)
 
+  def _consume_legacy_ramp_values(self, cp, msg_name, address, values, timestamp_attr):
+    if len(cp.dat.get(address, b"")) != 8 or values is None or msg_name not in cp.ts_nanos:
+      return
+    timestamp = self._vehicle_navi_curve_timestamp(cp, msg_name)
+    if timestamp > getattr(self, timestamp_attr):
+      setattr(self, timestamp_attr, timestamp)
+      if timestamp > self.vehicleNaviRouteResetTimestamp:
+        curve = self._decode_vehicle_navi_curve(values)
+        if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
+          self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
+
   def _consume_vehicle_navi_ramp_and_stub(self, cp):
     if self.navi_ramp_msg is not None and self.navi_ramp_098 is not None and self.navi_ramp_msg in cp.ts_nanos:
       timestamp = self._vehicle_navi_curve_timestamp(cp, self.navi_ramp_msg)
@@ -1652,17 +1669,13 @@ class CarState(CarStateBase):
           if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
             self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
 
-    # Alternate 8-byte ramp PROSHORT address (0x4B0, path=9, e.g., GV80): same layout as 0x098.
-    if (self._is_alt_legacy_navi_arch() and
-        len(cp.dat.get(0x4B0, b"")) == 8 and self.navi_ramp_4b0 is not None and
-        LEGACY_NAVI_RAMP_4B0_MSG in cp.ts_nanos):
-      timestamp_4b0 = self._vehicle_navi_curve_timestamp(cp, LEGACY_NAVI_RAMP_4B0_MSG)
-      if timestamp_4b0 > self.vehicleNaviRamp4b0Timestamp:
-        self.vehicleNaviRamp4b0Timestamp = timestamp_4b0
-        if timestamp_4b0 > self.vehicleNaviRouteResetTimestamp:
-          curve = self._decode_vehicle_navi_curve(self.navi_ramp_4b0)
-          if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
-            self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
+    # Alternate 8-byte ramp PROSHORT addresses (0x4B0 pre-PE GV80, 0x4DC GV80 PE): same layout as 0x098.
+    if self._is_alt_legacy_navi_arch():
+      self._consume_legacy_ramp_values(cp, LEGACY_NAVI_RAMP_4B0_MSG, 0x4B0, self.navi_ramp_4b0,
+                                       "vehicleNaviRamp4b0Timestamp")
+    elif not self.canfd_wrapped_navi and not self.canfd_ev4_navi:
+      self._consume_legacy_ramp_values(cp, LEGACY_NAVI_RAMP_4DC_MSG, 0x4DC, self.navi_ramp_4dc,
+                                       "vehicleNaviRamp4dcTimestamp")
 
     if self.navi_stub_09a is not None:
       # A navigation burst can end in MPP/empty padding. vl contains only that
@@ -2119,15 +2132,17 @@ class CarState(CarStateBase):
   def _update_ev4_navi_status(self, cp, cp_alt):
     # EV4 never reports MapSource=2 for school zones on E-CAN 0x364. Its A-CAN
     # 0x380/24B shows the cluster limit (byte 12) and warning code (byte 10).
+    # GENESIS_GV80_PE also broadcasts A-CAN 0x380/24B with matching limit/alert bytes.
     previous = getattr(self, "ev4NaviStatus", None)
     self.ev4NaviStatus = None
-    if not self.canfd_ev4_navi or not self.is_metric:
+    is_gv80_pe = self.CP.carFingerprint == CAR.GENESIS_GV80_PE
+    if not (self.canfd_ev4_navi or is_gv80_pe) or not self.is_metric:
       return
     if not self._pv5_navi_message_fresh(cp, cp_alt, CANFD_NAVI_STATUS_MSG, 0x380, 24):
       return
     raw = cp_alt.dat.get(0x380, b"")
     self.ev4NaviStatus = (raw[12], raw[10])
-    if raw[10] == EV4_NAVI_SECTION_ALERT and self.ev4NaviStatus != previous:
+    if self.canfd_ev4_navi and raw[10] == EV4_NAVI_SECTION_ALERT and self.ev4NaviStatus != previous:
       now_ns = cp._last_update_nanos
       cam_pass_ns = getattr(self, "vehicleNaviLastCamPassNanos", 0)
       notice = getattr(self, "ev4SectionNotice", None)
@@ -2580,7 +2595,7 @@ class CarState(CarStateBase):
       CANFD_NAVI_PROSHORT_MSG: (0x094, 32), CANFD_NAVI_RAMP_MSG: (0x098, 16),
       CANFD_NAVI_STUB_MSG: (0x09A, 24), CANFD_NAVI_SEGMENT_MSG: (0x099, 24),
       LEGACY_NAVI_PROSHORT_MSG: (0x4BA, 8), LEGACY_NAVI_PROSHORT_4B7_MSG: (0x4B7, 8),
-      LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
+      LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_RAMP_4DC_MSG: (0x4DC, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
       "NEW_MSG_4B9": (0x4B9, 8), "HDA_INFO_4A3": (0x4A3, 8), CANFD_HDA_INFO_MSG: (0x364, 16),
     }
     address, size = layouts[name]
@@ -2759,7 +2774,8 @@ class CarState(CarStateBase):
             # When live 0x364 is streaming, also require confirmed start-gate passage
             # (or an already entered 0x094 section) so non-section caution alerts and
             # mid-section merges cannot falsely latch section enforcement.
-            status_confirmed = getattr(self, "ev4NaviStatus", None) == (event[1], EV4_NAVI_SECTION_ALERT)
+            status_confirmed = (self.canfd_ev4_navi and
+                                getattr(self, "ev4NaviStatus", None) == (event[1], EV4_NAVI_SECTION_ALERT))
             if status_confirmed and self.canfd_ev4_navi and hda_fresh:
               ev4_sec = getattr(self, "ev4Section", None)
               ev4_entered = (ev4_sec is not None and ev4_sec.get("entered") and
@@ -3229,6 +3245,8 @@ class CarState(CarStateBase):
           self.vehicleNaviSpeedZoneActive = True
           self.vehicleNaviSpeedZoneSpeed = ret.speedLimit
           self.vehicleNaviSpeedZoneUsesPosition = True
+          self.vehicleNaviSpeedZoneUsesNaviStatus = False
+          self.vehicleNaviSpeedZoneLostNanos = None
 
     if range_active_now and not getattr(self, "vehicleNaviPrevRangeSectionActive", False):
       if self._vehicle_navi_recent_merge_without_start_cam(range_section_limit, now_ns):
@@ -3666,6 +3684,12 @@ class CarState(CarStateBase):
 
     if self.canfd_wrapped_navi:
       speed_limit_cam = self._update_pv5_camera_warning(cp, cp_alt)
+    elif (self.CP.carFingerprint == CAR.GENESIS_GV80_PE and ret.speedLimit == 0 and
+          self._pv5_navi_message_fresh(cp, cp_alt, CANFD_NAVI_STATUS_MSG, 0x380, 24)):
+      # A-CAN 0x380/24B byte 12 carries cluster speed limit (km/h) as fallback when 0x4A3 reports 0.
+      status_limit = cp_alt.dat.get(0x380, b"")[12]
+      if 0 < status_limit < 255:
+        ret.speedLimit = status_limit if self.is_metric else status_limit * CV.MPH_TO_KPH
 
     ret.gearStep = cp.vl["GEAR"]["GEAR_STEP"] if self.GEAR else 0
     if 1 <= ret.gearStep <= 8 and ret.gearShifter == GearShifter.unknown:
@@ -3809,9 +3833,10 @@ class CarState(CarStateBase):
         (LEGACY_NAVI_PROSHORT_MSG, math.nan),
         (LEGACY_NAVI_PROSHORT_4B7_MSG, math.nan),
         (LEGACY_NAVI_RAMP_4B0_MSG, math.nan),
+        (LEGACY_NAVI_RAMP_4DC_MSG, math.nan),
         (LEGACY_NAVI_STUB_MSG, math.nan),
       ]
-      alt_msgs = []
+      alt_msgs = [(CANFD_NAVI_STATUS_MSG, math.nan)] if CP.carFingerprint == CAR.GENESIS_GV80_PE else []
     msgs.append((LEGACY_NAVI_PROFILE_4B8_MSG, math.nan))
     if not (CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       # TODO: this can be removed once we add dynamic support to vl_all
