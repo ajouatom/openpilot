@@ -42,6 +42,7 @@ __pycache__/
 *.vcd
 *.qm
 *_pyx.cpp
+openpilot/selfdrive/carrot/lane_type/_strip_native.cpp
 config.json
 clcache
 compile_commands.json
