@@ -9,7 +9,7 @@ use crate::{
     geos::Geos,
     owner::Owner,
     route::{RouteInput, RouteUpdate},
-    serv::TickInput,
+    serv::{merge::Place, TickInput},
     Error,
 };
 use openpilot_messaging::runtime::{PubMaster, SubMaster};
@@ -304,16 +304,37 @@ const MERGE_STEP_M: f64 = 25.;
 /// against the main line there.
 const MERGE_SIDE_BACK_M: f64 = 40.;
 
+/// What the node-link shows at (latitude, longitude), within 20 m.
+fn place<R: std::io::Read + std::io::Seek>(
+    links: &mut crate::nodelink::NodeLinks<R>,
+    (latitude, longitude): (f64, f64),
+    bearing: f64,
+) -> Option<Place> {
+    let here = links.matched(latitude, longitude, bearing, 20., 45.)?;
+    Some(if main_line(&here) {
+        Place::MainLine
+    } else if ramp(&here) {
+        Place::Ramp {
+            beside_main_line: links
+                .nearest(latitude, longitude, bearing, 20., 45., main_line)
+                .is_some(),
+        }
+    } else {
+        Place::Road
+    })
+}
+
 /// The next point along the route where it leaves a ramp for the main line,
-/// while the car is on a ramp (merge.rs).
+/// while the car is on a ramp it came along (merge.rs).
 fn merge_ahead(owner: &mut Owner) -> Option<crate::serv::merge::MergeAhead> {
     let links = owner.nodelink.as_mut()?;
     let gps = &owner.serv.gps;
     if gps.latitude.abs() < 1. || gps.longitude.abs() < 1. {
         return None;
     }
-    let here = links.matched(gps.latitude, gps.longitude, gps.bearing, 20., 45.)?;
-    if !ramp(&here) {
+    let place = place(links, (gps.latitude, gps.longitude), gps.bearing);
+    let came_along_ramp = owner.serv.merge.on_ramp.update(place);
+    if !came_along_ramp || !matches!(place, Some(Place::Ramp { .. })) {
         return None;
     }
     let position = (gps.longitude, gps.latitude);

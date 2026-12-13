@@ -8,6 +8,9 @@
 //! asks "merge left" or "merge right"; drivingd's desire helper changes one
 //! lane once the main line's lane is beside the car, with the ATC lane
 //! change's own checks (lane shape, side object, blind spot).
+//! Only a car that came along the ramp merges (`OnRamp`): beside the
+//! acceleration lane the ramp and the main line are 0-5 m apart, less than
+//! the position's error, so the nearest link alone cannot tell them apart.
 //! A precise lane map would replace the node-link guess here.
 
 /// Arm the merge this far (m) before the node-link's merge point. Replayed on
@@ -18,6 +21,48 @@
 pub const MERGE_ARM_M: f64 = 100.;
 /// Keep asking this far (m) past it: an acceleration lane is 200-300 m.
 pub const MERGE_AFTER_M: f64 = 400.;
+
+/// What the node-link shows where the car is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The nearest link is an expressway's main line.
+    MainLine,
+    /// The nearest link is a ramp. With the main line in reach as well, the
+    /// car may be on either.
+    Ramp { beside_main_line: bool },
+    /// Any other road.
+    Road,
+}
+
+/// Lookups (one a second) on a ramp with no main line in reach before the car
+/// counts as having come along it.
+pub const RAMP_LOOKUPS: u8 = 3;
+
+/// Whether the car came here along a ramp. The nearest link alone took a car
+/// in lane 2 of 대구포항고속도로 for one on the on-ramp joining from the right
+/// (Niro 000009e3 segment 3, 5 s: ramp 3.1 m, main line 3.7 m) and changed it
+/// to lane 1 twice. Replayed on 38 h of recorded drives, 118 merges were armed
+/// that way, 91 of them by cars already on the main line; with this, the 27
+/// that came along a ramp are left, the 13 known on-ramp merges among them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OnRamp {
+    lookups: u8,
+}
+
+impl OnRamp {
+    /// `place` is None when no link is near the position: nothing is learnt.
+    pub fn update(&mut self, place: Option<Place>) -> bool {
+        match place {
+            Some(Place::Ramp {
+                beside_main_line: false,
+            }) => self.lookups = self.lookups.saturating_add(1),
+            Some(Place::MainLine | Place::Road) => self.lookups = 0,
+            // Beside the main line: as it was before the two came together.
+            Some(Place::Ramp { .. }) | None => {}
+        }
+        self.lookups >= RAMP_LOOKUPS
+    }
+}
 
 /// The node-link's next ramp -> main-line point along the route.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +75,7 @@ pub struct MergeAhead {
 
 #[derive(Clone, Debug, Default)]
 pub struct Merge {
+    pub on_ramp: OnRamp,
     /// Odometer (m) up to which the merge is asked.
     end: Option<f64>,
     left: bool,
@@ -93,6 +139,52 @@ mod tests {
         );
         assert_eq!(m.update(None, 360. + 90. + MERGE_AFTER_M + 1.), None);
         assert_eq!(m.update(None, 2000.), None);
+    }
+
+    const ALONE: Option<Place> = Some(Place::Ramp {
+        beside_main_line: false,
+    });
+    const BESIDE: Option<Place> = Some(Place::Ramp {
+        beside_main_line: true,
+    });
+
+    #[test]
+    fn a_car_on_the_main_line_is_not_on_the_ramp_that_joins_it() {
+        // Niro 000009e3 segment 3: main line, then the ramp nearest for 3 s.
+        let mut on = OnRamp::default();
+        for _ in 0..30 {
+            assert!(!on.update(Some(Place::MainLine)));
+        }
+        for _ in 0..30 {
+            assert!(!on.update(BESIDE), "however long the two run together");
+        }
+    }
+
+    #[test]
+    fn a_car_that_came_along_the_ramp_stays_on_it_beside_the_main_line() {
+        let mut on = OnRamp::default();
+        for _ in 1..RAMP_LOOKUPS {
+            assert!(!on.update(ALONE));
+        }
+        assert!(on.update(ALONE));
+        for place in [BESIDE, None, BESIDE, BESIDE] {
+            assert!(on.update(place));
+        }
+        assert!(!on.update(Some(Place::MainLine)), "merged");
+        assert!(
+            !on.update(BESIDE),
+            "the next on-ramp passed on the main line"
+        );
+    }
+
+    #[test]
+    fn an_exit_ramp_left_for_another_road_is_forgotten() {
+        let mut on = OnRamp::default();
+        for _ in 0..10 {
+            on.update(ALONE);
+        }
+        assert!(!on.update(Some(Place::Road)));
+        assert!(!on.update(BESIDE));
     }
 
     #[test]
