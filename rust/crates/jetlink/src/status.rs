@@ -71,6 +71,10 @@ pub fn read_fresh(path: &Path, now: f64) -> Value {
         json!({})
     }
 }
+/// Whether the Jetlink model is the one driving now.
+pub fn model_active(path: &Path, now: f64) -> bool {
+    read_fresh(path, now)["active"] == true
+}
 pub fn read_recovery(path: &Path, now: f64) -> Value {
     let value = read_fresh(path, now);
     if matches!(

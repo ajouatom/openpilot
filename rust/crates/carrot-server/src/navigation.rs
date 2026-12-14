@@ -8,6 +8,8 @@ use crate::{
 };
 use http_body_util::BodyExt;
 use hyper::{header, Method, Request, Response, StatusCode};
+use openpilot_jetlink::status;
+use openpilot_mapsd::noo;
 use serde_json::{json, Value};
 use std::{
     io::Read,
@@ -34,7 +36,35 @@ pub fn matches(path: &str) -> bool {
             | "/api/navigation/search"
             | "/api/navigation/destination"
             | "/api/navigation/map.png"
+            | "/api/navigation/noo"
     )
+}
+
+/// The state the device's own NOO badge shows, for Carrot Vision. Pages ask
+/// about once a second; one tracker serves them all.
+static NOO: Mutex<noo::Tracker> = Mutex::new(noo::Tracker::new());
+
+/// `guided=1`: the page sees the navigation app guiding (`nGoPosDist`), which
+/// this server does not subscribe to.
+fn noo_state(app: &Application, query: &str) -> Value {
+    let guided = url::form_urlencoded::parse(query.as_bytes())
+        .any(|pair| pair == ("guided".into(), "1".into()));
+    let now = crate::egpu_library::monotonic();
+    let state = NOO.lock().ok().and_then(|mut tracker| {
+        tracker.read(
+            now,
+            || {
+                read_text(params(app).as_ref(), "UsbGpuActive") == "1"
+                    || status::model_active(Path::new(status::MODEL_STATUS), now)
+            },
+            guided,
+        )
+    });
+    json!({"state": state.map(|state| match state {
+        noo::State::Active => "active",
+        noo::State::Waiting => "waiting",
+        noo::State::NoMap => "no_map",
+    })})
 }
 
 /// One search at a time and at most one a second (`SearchState`).
@@ -336,6 +366,10 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
         }
         "/api/navigation/search" => search(&request, &app, head).await,
         "/api/navigation/map.png" => preview(&app, head),
+        "/api/navigation/noo" => {
+            let state = noo_state(&app, request.uri().query().unwrap_or(""));
+            json_reply(StatusCode::OK, &state, head, true)
+        }
         _ => match method {
             Method::POST => {
                 let Some(value) = read_body(request)
@@ -409,12 +443,13 @@ mod tests {
     }
 
     #[test]
-    fn routes_are_the_original_four() {
+    fn routes_are_the_original_four_and_the_noo_badge() {
         for path in [
             "/navigation",
             "/api/navigation/search",
             "/api/navigation/destination",
             "/api/navigation/map.png",
+            "/api/navigation/noo",
         ] {
             assert!(matches(path));
         }
