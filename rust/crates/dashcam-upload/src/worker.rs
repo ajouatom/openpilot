@@ -114,6 +114,9 @@ pub struct Request {
     pub parent_pid: u32,
     #[serde(default)]
     pub include_all_files: bool,
+    /// Send to the owner's Google Drive instead of the upload server.
+    #[serde(default)]
+    pub drive: bool,
     pub root: PathBuf,
     pub id: String,
     pub segments: Vec<String>,
@@ -159,6 +162,9 @@ pub fn clock() -> Clock {
 #[derive(Clone)]
 pub(crate) struct Output(Arc<Mutex<io::Stdout>>);
 impl Output {
+    pub(crate) fn stdout() -> Self {
+        Self(Arc::new(Mutex::new(io::stdout())))
+    }
     pub(crate) fn emit(&self, event: Event) -> Result<(), Error> {
         let mut writer = self
             .0
@@ -185,7 +191,7 @@ pub fn run() -> Result<(), Error> {
     if rustix::process::getppid().map(|pid| pid.as_raw_pid() as u32) != Some(request.parent_pid) {
         return Err(Error::Runtime("upload manager no longer exists".into()));
     }
-    let output = Output(Arc::new(Mutex::new(io::stdout())));
+    let output = Output::stdout();
     let canceled = Arc::new(AtomicBool::new(false));
     let control = canceled.clone();
     thread::spawn(move || {
@@ -201,10 +207,12 @@ pub fn run() -> Result<(), Error> {
         .map_or_else(|| Settings::for_runtime(&mut logger), Ok)
         .and_then(|mut settings| {
             settings.root = request.root;
+            let config = openpilot_web_upload::drive_config_path();
             crate::engine::run(
                 settings,
                 request.segments,
                 request.include_all_files,
+                crate::engine::drive_target(request.drive, &config)?,
                 canceled,
                 output.clone(),
             )

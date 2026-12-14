@@ -98,6 +98,7 @@ pub(super) async fn run(
     let request = Request {
         parent_pid: std::process::id(),
         include_all_files,
+        drive: false,
         root: config.root.clone(),
         id: uuid::Uuid::new_v4().simple().to_string(),
         segments,
