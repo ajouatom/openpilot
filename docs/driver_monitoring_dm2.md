@@ -38,8 +38,10 @@ allowance after input, rather than immediately resuming camera evaluation.
   2026-09-29 follow-up removed the gear and speed restrictions; gear and speed
   changes, including stopping, do not reset it by themselves.
   Ambiguous stock-ACC speed-button echoes conservatively reset it because their
-  source cannot be distinguished. The three-CANCEL session marker stops the
-  model during normal onroad operation and blocks alerts, monitoring-triggered
+  source cannot be distinguished. The three-CANCEL session marker pauses DM
+  model inference during normal onroad operation (since 2026-12-14 the process
+  keeps running: restarting it mid-drive forked the manager, which froze its
+  loop for 1-24 s and raised managerState commIssue) and blocks alerts, monitoring-triggered
   forceDecel and lockout until the next ignition-on or manager/device restart.
   That boundary clears only the session marker; monitoring resumes only if the
   saved DriverMonitoringEnabled setting is on. A Web OFF remains off until
