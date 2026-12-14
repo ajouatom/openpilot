@@ -3343,7 +3343,17 @@ dependencies = [
 name = "openpilot-obdd"
 version = "0.1.0"
 dependencies = [
+ "capnp",
+ "dbus",
+ "openpilot-bluetooth",
+ "openpilot-cereal",
+ "openpilot-managed-entry",
+ "openpilot-messaging",
+ "openpilot-params",
+ "rustix",
+ "signal-hook",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

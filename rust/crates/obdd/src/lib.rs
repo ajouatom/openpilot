@@ -3,6 +3,9 @@
 pub mod decode;
 pub mod diag;
 pub mod elm327;
+pub mod link;
+pub mod obdd;
+pub mod wire;
 
 #[cfg(test)]
 mod fake;
