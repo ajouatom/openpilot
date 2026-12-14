@@ -6,7 +6,12 @@ use crate::{
 };
 
 impl Catalog {
-    pub fn for_brand(&self, brand: &str, ray_pedal_control: bool) -> Result<Self, Error> {
+    pub fn for_brand(
+        &self,
+        brand: &str,
+        ray_pedal_control: bool,
+        hda1_ccnc: bool,
+    ) -> Result<Self, Error> {
         let brand = brand.trim().to_lowercase();
         let mut hidden = Vec::new();
         if !brand.is_empty() {
@@ -31,6 +36,17 @@ impl Catalog {
                     .iter()
                     .any(|gain| *name == Value::text(gain))
             });
+        }
+        // visible_hda1 (joongyu01/carrot-wip-dev): an HDA1 CCNC-only setting is
+        // listed only on such a car and stays hidden while the car is unknown.
+        if !hda1_ccnc {
+            for (_, items) in fields(&self.groups)? {
+                for item in array(items)? {
+                    if item.get("visible_hda1").truth() {
+                        hidden.push(item.get("name").py_string()?);
+                    }
+                }
+            }
         }
         if hidden.is_empty() {
             return Ok(self.clone());
