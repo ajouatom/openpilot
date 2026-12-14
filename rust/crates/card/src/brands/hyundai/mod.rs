@@ -52,6 +52,7 @@ mod runtime;
 pub mod settings_float;
 pub mod side_radar;
 pub mod spas;
+pub mod spas2_echo;
 pub mod spas_signals;
 pub mod stalks;
 mod startup;

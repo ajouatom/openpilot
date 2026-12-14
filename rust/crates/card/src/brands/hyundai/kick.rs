@@ -19,6 +19,7 @@ use super::{
     bus::CanBus,
     canfd_maintenance,
     spas::{self, Session, SPAS},
+    spas2_echo,
     wire::CanWriter,
     Error,
 };
@@ -270,6 +271,11 @@ pub struct Kick {
     /// The last frame a SPAS2 of the stock-present path went out; a burst
     /// session starts `SPAS2_BURST_OFF` after it.
     spas2_sent: Option<u32>,
+    /// GENESIS_GV80: our SPAS2 carries the car's own constant fields
+    /// (joongyu01/carrot-wip-dev `spas2_template`).
+    pub gv80: bool,
+    /// The car's latest valid SPAS2; all zero before the first.
+    spas2_stock: [u8; 32],
 }
 
 impl Kick {
@@ -340,6 +346,8 @@ impl Kick {
             aprk_spas2_only: 0,
             aprk_refused: false,
             spas2_sent: None,
+            gv80: false,
+            spas2_stock: [0; 32],
         }
     }
 
@@ -464,6 +472,9 @@ impl Kick {
             for frame in &packet.frames {
                 if frame.bus == ecan && SPAS.iter().any(|(a, _)| *a == frame.address) {
                     self.stock_at = self.stock_at.max(received);
+                    if self.gv80 {
+                        spas2_echo::remember(&mut self.spas2_stock, frame);
+                    }
                 } else if frame.address == spas::RESPONSE
                     && (frame.bus == ecan || frame.bus == self.bus.acan)
                     && frame.data.len() >= 3
@@ -1039,10 +1050,13 @@ impl Kick {
                 }
                 // Every frame (100 Hz), twice APRK's 50 Hz.
                 let spas1 = self.spas2_only == 0 && !self.aprk_refused;
+                // The GV80 gets its own SPAS2 back with the request in it.
+                let stock = self.gv80.then_some(&self.spas2_stock);
                 out.extend(
                     canfd_maintenance::spas(writer, self.bus, [side == 3, side == 4])?
                         .into_iter()
-                        .filter(|f| spas1 || f.address == 0x16a),
+                        .filter(|f| spas1 || f.address == 0x16a)
+                        .map(|f| spas2_echo::echo(f, stock)),
                 );
                 self.spas2_sent = Some(frame);
             }
@@ -1768,6 +1782,43 @@ mod tests {
         kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
         let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
         assert_eq!(sent(&out), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_gv80_sends_its_own_spas2_with_the_request() {
+        // hyundaicanfd.create_spas_messages `spas2_template`
+        // (tests/test_spas_echo.py).
+        let checked =
+            |data: &[u8]| u16::from_le_bytes([data[0], data[1]]) == spas::checksum(0x16a, data);
+        let drive = drive_cs();
+        let cs = drive.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let (mut kick, mut writer) = ready(1);
+        kick.gv80 = true;
+        let stock = spas2_echo::gv80_stock(9);
+        let packet = Packet {
+            mono_time: 1_050_000_000,
+            frames: vec![stock.clone()],
+        };
+        let mut message = capnp::message::Builder::new_default();
+        kick.observe(
+            &[packet],
+            message.init_root::<car_state::Builder<'_>>(),
+            1.05,
+        );
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        let data = &out.iter().find(|f| f.address == 0x16a).unwrap().data;
+        assert_eq!(data[3..16], stock.data[3..16]);
+        assert_eq!((data[16] >> 5, data[18]), (3, 0x40));
+        assert!(checked(data), "checksum redone");
+        // Every other car: the zero-filled frame, as before.
+        let (mut kick, mut writer) = ready(1);
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        let data = &out.iter().find(|f| f.address == 0x16a).unwrap().data;
+        assert!(data[3..16].iter().all(|b| *b == 0));
+        assert!(data[16] == 3 << 5 && data[17..].iter().all(|b| *b == 0));
+        assert!(checked(data), "the writer's checksum is the SPAS one");
     }
 
     #[test]
