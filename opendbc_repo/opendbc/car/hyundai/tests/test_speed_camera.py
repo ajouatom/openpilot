@@ -2293,3 +2293,21 @@ def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
   ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret_frc4, False)
   assert ret_frc4.speedBumpDistance == 0.0
+
+
+@pytest.mark.parametrize("cached, metric, ts_ns, bus_timeout, size, expected", [
+  ({"SPEEDLIMIT": 50}, True, 1_500_000_000, False, 32, 50.0),       # fresh sign
+  (None, True, 1_500_000_000, False, 32, 0.0),                      # 0x162 never seen on the cam bus
+  ({"SPEEDLIMIT": 50}, True, 800_000_000, False, 32, 0.0),          # 1.2 s old: the cached dict keeps stale values
+  ({"SPEEDLIMIT": 50}, True, 1_500_000_000, True, 32, 0.0),         # cam bus timeout
+  ({"SPEEDLIMIT": 50}, True, 1_500_000_000, False, 24, 0.0),        # wrong frame size
+  ({"SPEEDLIMIT": 255}, True, 1_500_000_000, False, 32, 0.0),       # invalid
+  ({"SPEEDLIMIT": 0}, True, 1_500_000_000, False, 32, 0.0),         # blank sign
+  ({"SPEEDLIMIT": 30}, False, 1_500_000_000, False, 32, 30 * 1.609344),  # mph cluster
+])
+def test_cluster_speed_limit_reads_only_a_fresh_valid_0x162(cached, metric, ts_ns, bus_timeout, size, expected):
+  cs = CarState.__new__(CarState)
+  cs.ccnc_0x162, cs.is_metric = cached, metric
+  cp = SimpleNamespace(_last_update_nanos=2_000_000_000)
+  cam = SimpleNamespace(ts_nanos={"CCNC_0x162": {"SPEEDLIMIT": ts_ns}}, bus_timeout=bus_timeout, dat={0x162: bytes(size)})
+  assert cs._cluster_speed_limit(cp, cam) == pytest.approx(expected)
