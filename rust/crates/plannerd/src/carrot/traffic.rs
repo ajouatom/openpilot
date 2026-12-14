@@ -185,6 +185,10 @@ impl CarrotPlanner {
                     } else if self.traffic_state == TrafficState::Red
                         && entry_allowed(car.steering_angle_deg)
                         && self.traffic_starting_count == 0
+                        // joongyu01: a gas still held when the red appears is
+                        // no answer to a stop yet. Entering here let the next
+                        // frame's gas arm the 10 s red-ignore.
+                        && !car.gas_pressed
                     {
                         self.add_signal_event(EventName::TrafficStopping, clock);
                         self.x_state = XState::E2eStop;

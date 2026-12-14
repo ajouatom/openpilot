@@ -364,4 +364,19 @@ mod tests {
         scene.run(&mut p, &mut s, 80., 20); // stopped at the line: the green now starts as before
         assert_eq!(p.x_state, XState::E2eCruise);
     }
+
+    #[test]
+    fn red_seen_under_gas_waits_for_release_instead_of_arming_the_red_ignore() {
+        // Not a paddle rule; from the same Python test file. 11-09 00:11:29.5:
+        // gas held when the red appeared armed the 10 s ignore; the driver
+        // braked at -4.2 m/s2
+        let ((mut p, mut s), mut scene) = (planner(true), red_scene(None));
+        scene.car.gas_pressed = true;
+        scene.run(&mut p, &mut s, 80., 20);
+        assert_eq!(p.x_state, XState::E2eCruise);
+        assert_eq!(p.traffic_starting_count, 0);
+        scene.car.gas_pressed = false;
+        scene.run(&mut p, &mut s, 80., 1);
+        assert_eq!(p.x_state, XState::E2eStop);
+    }
 }
