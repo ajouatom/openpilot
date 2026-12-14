@@ -117,7 +117,7 @@ impl Decoded {
                     "modelV2",
                 ])?,
             navigation_seen: views.0.topic("carrotMan")?.seen,
-            noo: noo_car(views, &tesla)?,
+            noo: noo_car(views, &tesla, &self.car, &self.model, radar)?,
             tesla,
             long_active_checks: views.control()?.get_long_active()
                 && views.0.all_checks(&[
@@ -168,8 +168,8 @@ fn tesla_car(
             Ok(Light::Yellow) => 3,
             _ => 0,
         },
-        light_held: false,
         status: traffic.get_status()?.to_str()?.to_owned(),
+        ..Default::default()
     })
 }
 
@@ -178,6 +178,9 @@ fn tesla_car(
 fn noo_car(
     views: &Views<'_>,
     vehicle: &crate::tesla_traffic_stop::Car,
+    car: &CarState,
+    model: &Model,
+    radar: &Radar,
 ) -> Result<Option<crate::tesla_traffic_stop::Car>, Error> {
     let topic = views.0.topic("nooAux")?;
     if !topic.seen {
@@ -199,6 +202,16 @@ fn noo_car(
             aux.get_turn(),
             aux.get_left_arrow_prob(),
         ),
+        light_probs: [
+            aux.get_red_prob(),
+            aux.get_green_prob(),
+            aux.get_left_arrow_prob(),
+        ]
+        .map(f64::from),
+        turn: aux.get_turn(),
+        model_go: crate::noo_signal_stop::model_go(&model.velocity.x),
+        lead: radar.lead_one.status,
+        blinkers: [car.left_blinker, car.right_blinker],
         status: String::new(),
         ..*vehicle
     }))
