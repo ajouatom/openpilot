@@ -110,12 +110,13 @@ pub fn styled(
     )
 }
 
+/// The driving model's badge; where it was drawn, for what sits beside it.
 pub(crate) fn badge(
     context: &Context,
     jetson: &mut super::jetson::JetsonHud,
     draw: &mut dyn Draw,
     rect: Rect,
-) -> Result<(), Error> {
+) -> Result<Option<Rect>, Error> {
     let ui = context.ui.borrow();
     let status = &ui.slow;
     let mici = context.device_type == "mici";
@@ -140,7 +141,7 @@ pub(crate) fn badge(
         || status.usbgpu_startup_failed
         || status.internal_model_badge.is_some())
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut style = if status.usbgpu_startup_failed {
         "error"
@@ -192,7 +193,9 @@ pub(crate) fn badge(
     }
     if mici && !status.usbgpu_active && status.recovery_badge.is_none() {
         if let Some((value, tint)) = &jetson.timing {
-            return jetson.paint_connected(draw, rect, context.big, text, value, *tint);
+            return jetson
+                .paint_connected(draw, rect, context.big, text, value, *tint)
+                .map(Some);
         }
     }
     let big = context.big;
@@ -254,5 +257,6 @@ pub(crate) fn badge(
             spacing: 0.0,
             color: tint,
         },
-    )
+    )?;
+    Ok(Some(badge))
 }

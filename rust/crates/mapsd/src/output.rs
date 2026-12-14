@@ -73,13 +73,24 @@ pub fn changed_image(last_render: &mut Option<u64>, now_ns: u64) -> Option<Vec<u
     changed_at(Path::new(PATH), last_render, now_ns)
 }
 
+/// Whether the model would be sent this map: `changed_image`'s test.
+fn usable(map: &Map, now_ns: u64) -> bool {
+    map.valid
+        && map.rendered_ns != 0
+        && now_ns
+            .checked_sub(map.rendered_ns)
+            .is_some_and(|age| age < 500_000_000)
+}
+
+/// Whether the model has a route map now, from the header alone (screens).
+pub fn live(path: &Path, now_ns: u64) -> bool {
+    open_map(path).is_some_and(|(_, map)| usable(&map, now_ns))
+}
+
 fn changed_at(path: &Path, last_render: &mut Option<u64>, now_ns: u64) -> Option<Vec<u8>> {
     if let Some((file, map)) = open_map(path) {
         let stamp = map.rendered_ns;
-        let fresh = now_ns
-            .checked_sub(stamp)
-            .is_some_and(|age| age < 500_000_000);
-        if map.valid && stamp != 0 && fresh {
+        if usable(&map, now_ns) {
             // Camera frames arrive faster than mapsd renders the 256x256 image.
             if *last_render == Some(stamp) {
                 return None;
@@ -111,6 +122,9 @@ mod tests {
         let blank = vec![0; MAP_BYTES];
         write(&path, &map).unwrap();
         assert_eq!(changed_at(&path, &mut last, 999_999_999).unwrap(), blank);
+        assert!(!super::live(&path, 999_999_999));
+        assert!(super::live(&path, 1_499_999_999));
+        assert!(!super::live(&path, 1_500_000_000));
         let initial = changed_at(&path, &mut last, map.rendered_ns).unwrap();
         assert_eq!(initial, map.image);
         assert!(changed_at(&path, &mut last, 1_499_999_999).is_none());
