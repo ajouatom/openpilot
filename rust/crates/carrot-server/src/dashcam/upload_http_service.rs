@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc, thread};
 use tokio::sync::{mpsc, oneshot};
 
 enum Operation {
-    Start(Vec<String>, bool),
+    Start(Vec<String>, bool, bool),
     Snapshot(String),
     Cancel(String),
 }
@@ -66,11 +66,12 @@ impl Uploads {
                 let mut manager = Manager::new(executable);
                 while let Some(command) = receiver.blocking_recv() {
                     let result = match command.operation {
-                        Operation::Start(segments, include_all_files) => manager.start_scoped(
+                        Operation::Start(segments, all_files, drive) => manager.start_target(
                             &worker_root,
                             &segments,
                             settings.clone(),
-                            include_all_files,
+                            all_files,
+                            drive,
                         ),
                         Operation::Snapshot(id) => manager.snapshot(&id),
                         Operation::Cancel(id) => manager.cancel(&id),
@@ -155,8 +156,9 @@ impl Uploads {
         &self,
         segments: Vec<String>,
         include_all_files: bool,
+        drive: bool,
     ) -> Result<Value, Failure> {
-        self.request(Operation::Start(segments, include_all_files))
+        self.request(Operation::Start(segments, include_all_files, drive))
             .await
     }
     pub(super) async fn snapshot(&self, id: String) -> Result<Value, Failure> {

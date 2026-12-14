@@ -12,6 +12,7 @@ enum Route {
     Start,
     Job,
     Cancel,
+    Drive,
 }
 fn decoded_is(value: &str, expected: &str) -> bool {
     percent_encoding::percent_decode_str(value)
@@ -34,6 +35,7 @@ fn route(path: &str) -> Option<Route> {
         ("start", Route::Start),
         ("job", Route::Job),
         ("cancel", Route::Cancel),
+        ("drive", Route::Drive),
     ]
     .into_iter()
     .find_map(|(name, route)| decoded_is(operation, name).then_some(route))
@@ -78,7 +80,7 @@ pub async fn handle(request: Request<RequestBody>, uploads: Arc<Uploads>) -> Res
         return text(StatusCode::NOT_FOUND, "404: Not Found", head);
     };
     let (allowed, methods) = match route {
-        Route::Job => (
+        Route::Job | Route::Drive => (
             matches!(request.method(), &Method::GET | &Method::HEAD),
             "GET,HEAD",
         ),
@@ -96,6 +98,11 @@ pub async fn handle(request: Request<RequestBody>, uploads: Arc<Uploads>) -> Res
         return response;
     }
     let result = match route {
+        Route::Drive => {
+            // whether Google Drive is configured; the credentials themselves never leave the device
+            let configured = Value::Bool(openpilot_web_upload::Drive::configured());
+            return reply(200, Value::object([("configured", configured)]), head);
+        }
         Route::Job => {
             let id = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
                 .find(|(key, _)| key == "id")
@@ -145,8 +152,10 @@ pub async fn handle(request: Request<RequestBody>, uploads: Arc<Uploads>) -> Res
                     }
                     Err(error) => Err(error),
                 },
-                Route::Start => match parse::segments(&body) {
-                    Ok(segments) => uploads.start(segments, include_all_files).await,
+                Route::Start => match parse::start(&body) {
+                    Ok((segments, drive)) => {
+                        uploads.start(segments, include_all_files, drive).await
+                    }
                     Err(error) => Err(error),
                 },
                 Route::Cancel => {
@@ -157,7 +166,7 @@ pub async fn handle(request: Request<RequestBody>, uploads: Arc<Uploads>) -> Res
                     };
                     uploads.cancel(id).await
                 }
-                Route::Job => return failed(head),
+                Route::Job | Route::Drive => return failed(head),
             }
         }
     };
