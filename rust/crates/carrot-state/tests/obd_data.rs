@@ -1,6 +1,6 @@
-//! obdData compact frame (id 22) for the drive HUD tire / battery badge:
-//! joongyu01/carrot-wip-dev realtime/compact_state.py SERVICE_SCHEMAS["obdData"],
-//! decoded by web/js/realtime/vision_compact.js.
+//! The `obdData` compact frame (id 22) for the drive HUD tire / battery badge:
+//! joongyu01/carrot-wip-dev `realtime/compact_state.py` (`SERVICE_SCHEMAS`),
+//! decoded by `web/js/realtime/vision_compact.js`.
 use openpilot_cereal::{custom_capnp::obd_data, log_capnp::event};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
