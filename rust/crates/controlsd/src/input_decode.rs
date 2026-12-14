@@ -113,6 +113,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         fault_temporary: car.get_steer_fault_temporary(),
         fault_permanent: car.get_steer_fault_permanent(),
         standstill: car.get_standstill(),
+        paddle_pause: car.get_paddle_pause(),
         brake: car.get_brake_pressed(),
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
@@ -345,5 +346,18 @@ mod tests {
             .update(1.14, &[capnp::serialize::write_message_to_words(&message)])
             .unwrap();
         assert!(!decode(&state, 1.14).unwrap().selfdrive.enabled);
+    }
+
+    #[test]
+    fn the_paddle_pause_of_car_state_reaches_the_controls() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        assert!(!decode(&state, 1.).unwrap().car.paddle_pause);
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        event.init_car_state().set_paddle_pause(true);
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(1., &[bytes]).unwrap();
+        assert!(decode(&state, 1.).unwrap().car.paddle_pause);
     }
 }

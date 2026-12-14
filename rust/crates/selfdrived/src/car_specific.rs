@@ -3,7 +3,9 @@
 mod brands;
 mod common;
 mod input;
+mod park_cancel;
 pub use common::CommonOptions;
+use park_cancel::ParkCancel;
 
 use crate::callbacks::{AlertParams, NativeParams};
 use crate::events::Catalog;
@@ -69,6 +71,9 @@ pub struct CarSpecificEvents {
     carrot_cruise_prev: i16,
     tesla_lkas_button_prev: bool,
     tesla_standstill_steer_fault_frames: u64,
+    /// joongyu01 `park_cancel_frames`: a cancel press being held in P.
+    #[serde(skip)]
+    park_cancel: ParkCancel,
 }
 
 impl CarSpecificEvents {
@@ -88,6 +93,7 @@ impl CarSpecificEvents {
             carrot_cruise_prev: 0,
             tesla_lkas_button_prev: false,
             tesla_standstill_steer_fault_frames: 0,
+            park_cancel: ParkCancel::default(),
         }
     }
 

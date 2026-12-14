@@ -18,6 +18,8 @@ pub struct CarState {
     pub fault_temporary: bool,
     pub fault_permanent: bool,
     pub standstill: bool,
+    /// carState.paddlePause: the car is not applying our accel (held paddle).
+    pub paddle_pause: bool,
     pub brake: bool,
     pub gas: bool,
     pub soft_hold: bool,

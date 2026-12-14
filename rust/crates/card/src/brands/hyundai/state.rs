@@ -86,6 +86,9 @@ pub struct State {
     pub lane_hold: super::lane_hold::LaneHold,
     pub lane_hold_settings: [bool; 2],
     pub lane_hold_refresh: u32,
+    /// carState.naviMotorway (`motorway`): frames in a row with a fresh
+    /// stock HDA LinkClass 1.
+    pub motorway_frames: u32,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -200,6 +203,7 @@ impl State {
             lane_hold: super::lane_hold::LaneHold::default(),
             lane_hold_settings: [false; 2],
             lane_hold_refresh: 0,
+            motorway_frames: 0,
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
