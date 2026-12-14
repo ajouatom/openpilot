@@ -1,6 +1,6 @@
 use super::{
     context::{Context, Reply},
-    runner::Failure,
+    runner::{Completed, Failure},
 };
 use crate::Value;
 
@@ -31,6 +31,24 @@ pub(super) async fn fetch(context: &Context) -> Result<Reply, Failure> {
     if listed.code != 0 {
         return context.result(listed, None);
     }
+    // Shallow clone: foreign refs are not fetched; list origin's branches from
+    // the server.
+    let listed = match context.shallow_remote_refs().await? {
+        Some(server) if server.code != 0 => {
+            context.append(&format!("{}\n", server.output))?;
+            return context.result(server, None);
+        }
+        Some(server) => Completed {
+            output: server
+                .output
+                .lines()
+                .filter_map(|line| line.strip_prefix("origin/"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            ..server
+        },
+        None => listed,
+    };
     let branches: std::collections::BTreeSet<_> = listed
         .output
         .lines()
