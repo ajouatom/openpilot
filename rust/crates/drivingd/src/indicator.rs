@@ -126,9 +126,12 @@ fn config(params: &Params, support: Support) -> Result<IndicatorConfig, Error> {
     } else {
         support.external
     };
-    let lamp = supported && matches!(mode, 1 | 2) && !flag(params, "CanfdBlinkerControl")?;
+    // joongyu01/carrot-wip-dev: with the Kick on, card's kick_pulse asks for
+    // the lamp and the observer indicators stay off.
+    let lamp = !kick && supported && matches!(mode, 1 | 2) && !flag(params, "CanfdBlinkerControl")?;
     Ok(IndicatorConfig {
         kick,
+        kick_model: kick && parameters::integer(params, "CanfdBlinkerKickModelMode")? != 1,
         auto_blinker_mode2: mode == 2,
         manual_minimum: if (support.kick || support.kick_no_lever) && kick {
             2.

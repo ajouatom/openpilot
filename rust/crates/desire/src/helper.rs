@@ -1472,6 +1472,17 @@ impl DesireHelper {
                                     self.lane_change_direction = 0;
                                 }
                                 if can_start {
+                                    if self.indicator_config.kick_model
+                                        && !driver_enabled
+                                        && !(car.left_blinker || car.right_blinker)
+                                    {
+                                        // card's kick_pulse lights this side on
+                                        // the Starting edge only when this mask
+                                        // bit rides in the same modelV2: the
+                                        // kicked lamp must never read back as
+                                        // the driver's blinker.
+                                        self.boundary_indicator.own(now, blinker);
+                                    }
                                     self.lane_change_state = State::Starting;
                                     if pocket_request {
                                         self.pocket_done = true;
@@ -2896,6 +2907,40 @@ mod remote_lane_tests {
             lamp,
             Some((1, true)),
             "left lamp requested as a lane change"
+        );
+    }
+
+    #[test]
+    fn a_lane_change_start_owns_the_lamp_for_the_kick_model() {
+        // joongyu01/carrot-wip-dev: card's kick_pulse lights the lamp on the
+        // Starting edge only when this side's mask bit is already set.
+        let owned = |kick_model: bool| {
+            let input = input(60., true);
+            let mut helper = DesireHelper::new(true, None);
+            helper.indicator_config.kick_model = kick_model;
+            for _ in 0..40 {
+                helper
+                    .update(&input, Config::default, |_| None)
+                    .expect("valid model");
+            }
+            let mut pending = true;
+            for _ in 0..20 {
+                helper
+                    .update(&input, Config::default, |allowed| {
+                        (allowed && std::mem::take(&mut pending)).then(|| "laneLeft".to_owned())
+                    })
+                    .expect("valid model");
+                if helper.lane_change_state == State::Starting {
+                    return helper.boundary_indicator.blocked;
+                }
+            }
+            panic!("the lane change did not start");
+        };
+        assert_eq!(owned(true) & 1, 1, "left bit owned at the start");
+        assert_eq!(
+            owned(false),
+            0,
+            "KickModelMode 1 or the Kick off: untouched"
         );
     }
 

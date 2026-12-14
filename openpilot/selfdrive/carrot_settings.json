@@ -479,6 +479,8 @@
               "params": [
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
+                "CanfdBlinkerKickModelMode",
+                "CanfdBlinkerSpas2Only",
                 "CanfdBlinkerKickNoLever",
                 "CanfdBlinkerKickNoStock",
                 "CanfdBlinkerKickTest",
@@ -2392,6 +2394,63 @@
       "min": 0,
       "max": 1,
       "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBlinkerKickModelMode",
+      "title": "CANFD(HDA1·HDA2)·CAN(CGW1) 모델 차로변경 Turnlight",
+      "descr": "리모컨·앱·음성·내비 차로변경 때도 깜빡이를 켭니다(「Turnlight 자동」 필요).\n0: 새 차로에 들어설 때까지(기본)\n1: 끔\n2/3/4: 3/5/7번\n주의: 시작 후 최소 12초간 같은 쪽 레버가 무시될 수 있습니다.",
+      "egroup": "START",
+      "etitle": "CANFD(HDA1·HDA2)·CAN(CGW1) Turnlight for model lane changes",
+      "edescr": "Also lights the blinker for remote, app, voice and navigation lane changes (needs \"Turnlight auto\").\n0: Until the car is in the new lane (default)\n1: Off\n2/3/4: 3/5/7 flashes\nCaution: the same-side lever may be ignored for at least 12 s after it starts.",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(HDA1·HDA2)·CAN(CGW1) 模型变道 Turnlight",
+      "cdescr": "遥控·App·语音·导航变道时也打开转向灯(需要「Turnlight 自动」)。\n0: 直到进入新车道(默认)\n1: 关闭\n2/3/4: 闪 3/5/7 次\n注意: 开始后至少 12 秒内同侧拨杆可能被忽略。",
+      "min": 0,
+      "max": 4,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "유지 (기본)",
+          "끔",
+          "3번",
+          "5번",
+          "7번"
+        ],
+        "en": [
+          "Hold (default)",
+          "Off",
+          "3 flashes",
+          "5 flashes",
+          "7 flashes"
+        ],
+        "zh": [
+          "保持（默认）",
+          "关闭",
+          "3次",
+          "5次",
+          "7次"
+        ]
+      },
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBlinkerSpas2Only",
+      "title": "CANFD(HDA1·HDA2) Kick SPAS2만 송신",
+      "descr": "주차 ECU가 응답하고, 깜빡이 시험 중 크루즈 오류가 뜨는 차(쏘렌토 HEV)용입니다. Kick과 명령 시험에 모두 적용됩니다.\n0: 끔(기본)\n1: 주차 ECU 유지, SPAS2만\n2: 주차 ECU 정지, SPAS2만\n3: 1을 0.35초씩 끊어서(크루즈 오류 피하기 시험)\n4: 1을 0.45초씩 끊어서(같은 시험, 더 길게)",
+      "egroup": "START",
+      "etitle": "CANFD(HDA1·HDA2) Kick SPAS2-only send",
+      "edescr": "For cars whose parking ECU answers and that show a cruise fault during the blinker test (Sorento HEV). Applies to both Kick and the command test.\n0: Off (default)\n1: Keep the parking ECU, SPAS2 only\n2: Silence the parking ECU, SPAS2 only\n3: 1 sent in 0.35 s bursts (test to avoid the cruise fault)\n4: 1 sent in 0.45 s bursts (same test, longer)",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(HDA1·HDA2) Kick 仅发送 SPAS2",
+      "cdescr": "适用于泊车 ECU 有响应、转向灯测试时出现巡航故障的车(索兰托 HEV)。Kick 与命令测试均适用。\n0: 关(默认)\n1: 保持泊车 ECU,仅 SPAS2\n2: 停止泊车 ECU,仅 SPAS2\n3: 1 按 0.35 秒分段发送(避免巡航故障的测试)\n4: 1 按 0.45 秒分段发送(同一测试,更长)",
+      "min": 0,
+      "max": 4,
+      "default": 0,
       "unit": 1
     },
     {

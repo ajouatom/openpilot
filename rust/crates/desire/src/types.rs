@@ -50,6 +50,11 @@ pub struct IndicatorConfig {
     pub kick: bool,
     /// `AutoBlinkerControl` is 2.
     pub auto_blinker_mode2: bool,
+    /// joongyu01/carrot-wip-dev `kick_model`: `CanfdBlinkerKick` with
+    /// `CanfdBlinkerKickModelMode` other than 1. card's kick_pulse lights
+    /// the lamp when a model lane change starts.
+    #[serde(default)]
+    pub kick_model: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

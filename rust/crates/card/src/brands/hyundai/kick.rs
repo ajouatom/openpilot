@@ -13,6 +13,8 @@
 //! It complements the SPAS solo/lease path (`spas_signals`), which owns cars
 //! without a stock SPAS sender; the two flags are exclusive at fingerprint.
 use super::bluetooth_tap::{BluetoothTap, LaneState};
+use super::kick_pulse::{self, KickPulse};
+use super::lane_crossing;
 use super::{
     bus::CanBus,
     canfd_maintenance,
@@ -30,6 +32,7 @@ use crate::blink::{
 };
 use openpilot_can::{Frame, Packet};
 use openpilot_cereal::car_capnp::car_state;
+use openpilot_cereal::log_capnp::{self, model_data_v2};
 use openpilot_messaging::state::State as Subscribers;
 use openpilot_params::Params;
 use serde_json::json;
@@ -74,6 +77,88 @@ fn side_code(side: Side) -> u8 {
     match side {
         Side::Left => 3,
         Side::Right => 4,
+    }
+}
+
+/// `CanfdBlinkerSpas2Only` 3/4: SPAS2 for this many 10 ms calls (0.35 s,
+/// 0.45 s), then `SPAS2_BURST_OFF` without, so the ESC never sees the 0.5 s
+/// in a row that turns ACC/FCA off (Sorento HEV 11-19/20).
+fn burst_on(spas2_only: i32) -> Option<u32> {
+    match spas2_only {
+        3 => Some(35),
+        4 => Some(45),
+        _ => None,
+    }
+}
+const SPAS2_BURST_OFF: u32 = 10;
+
+/// What `kick_pulse` reads from modelV2, copied out of the message.
+struct ModelLines {
+    frame_id: u32,
+    lines: Vec<Option<f64>>,
+    probs: Vec<f64>,
+    edges: Vec<Option<f64>>,
+    phase: kick_pulse::Phase,
+    bit: u8,
+    isolation_mask: u8,
+    hold_lines: Option<[f64; 2]>,
+}
+
+impl ModelLines {
+    /// `None` when the message cannot be read: no transition this frame.
+    fn read(model: model_data_v2::Reader<'_>) -> Option<Self> {
+        use log_capnp::{LaneChangeDirection, LaneChangeState};
+        let first = |list: capnp::struct_list::Reader<'_, log_capnp::x_y_z_t_data::Owned>| {
+            list.iter()
+                .map(|line| line.get_y().map(|y| y.iter().next().map(f64::from)))
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        };
+        let meta = model.get_meta().ok()?;
+        let lines = first(model.get_lane_lines().ok()?)?;
+        let hold_lines = match (lines.get(1), lines.get(2)) {
+            (Some(Some(left)), Some(Some(right))) => Some([*left, *right]),
+            _ => None,
+        };
+        Some(Self {
+            frame_id: model.get_frame_id(),
+            probs: model
+                .get_lane_line_probs()
+                .ok()?
+                .iter()
+                .map(f64::from)
+                .collect(),
+            edges: first(model.get_road_edges().ok()?)?,
+            phase: match meta.get_lane_change_state().ok()? {
+                LaneChangeState::Off => kick_pulse::Phase::Off,
+                LaneChangeState::PreLaneChange => kick_pulse::Phase::Pre,
+                LaneChangeState::LaneChangeStarting => kick_pulse::Phase::Starting,
+                LaneChangeState::LaneChangeFinishing => kick_pulse::Phase::Finishing,
+            },
+            bit: match meta.get_lane_change_direction().ok()? {
+                LaneChangeDirection::Left => 1,
+                LaneChangeDirection::Right => 2,
+                LaneChangeDirection::None => 0,
+            },
+            isolation_mask: meta.get_indicator_isolation_mask(),
+            hold_lines,
+            lines,
+        })
+    }
+
+    fn view(&self) -> kick_pulse::ModelView<'_> {
+        kick_pulse::ModelView {
+            lines: lane_crossing::Model {
+                frame_id: self.frame_id,
+                lines: &self.lines,
+                probs: &self.probs,
+                edges: &self.edges,
+            },
+            phase: self.phase,
+            bit: self.bit,
+            isolation_mask: self.isolation_mask,
+            hold_lines: self.hold_lines,
+        }
     }
 }
 
@@ -165,6 +250,23 @@ pub struct Kick {
     /// The current SPAS2 run started / the last SPAS2 went out (10 ms calls).
     burst_start: u32,
     last_spas2: Option<u32>,
+    /// joongyu01/carrot-wip-dev: the lamp request comes from `kick_pulse`
+    /// (the driver's lane crossing, a model lane change start), not from the
+    /// policy worker.
+    pub pulse: KickPulse,
+    /// `CanfdBlinkerKickModelMode`: 0 hold, 1 off, 2/3/4 = 3/5/7 flashes.
+    model_mode: i32,
+    /// `CanfdBlinkerSpas2Only`: 0 SPAS1+SPAS2, 1 the ECU left on and SPAS2
+    /// only, 2 the ECU silenced and SPAS2 only, 3/4 = 1 in 0.35/0.45 s bursts.
+    spas2_only: i32,
+    /// The value the running APRK session started with.
+    aprk_spas2_only: i32,
+    /// This session follows the stock stream after the ECU refused to go
+    /// quiet: SPAS2 only.
+    aprk_refused: bool,
+    /// The last frame a SPAS2 of the stock-present path went out; a burst
+    /// session starts `SPAS2_BURST_OFF` after it.
+    spas2_sent: Option<u32>,
 }
 
 impl Kick {
@@ -229,6 +331,12 @@ impl Kick {
             tail_left: 0,
             burst_start: 0,
             last_spas2: None,
+            pulse: KickPulse::default(),
+            model_mode: 0,
+            spas2_only: 0,
+            aprk_spas2_only: 0,
+            aprk_refused: false,
+            spas2_sent: None,
         }
     }
 
@@ -244,6 +352,69 @@ impl Kick {
         self.kick_mode =
             super::parameters::setting_int(settings, "CanfdBlinkerKickMode").unwrap_or(1);
         self.test_setting = super::parameters::setting_int(settings, TEST_KEY).unwrap_or(0);
+        self.model_mode =
+            super::parameters::setting_int(settings, "CanfdBlinkerKickModelMode").unwrap_or(0);
+        self.spas2_only =
+            super::parameters::setting_int(settings, "CanfdBlinkerSpas2Only").unwrap_or(0);
+    }
+
+    /// joongyu01/carrot-wip-dev `kick_pulse` as this cycle's request: the
+    /// policy worker's direction is not used. A Kick that may not run (not
+    /// in D, the other side's lamp on, the setting off) cuts its pulse.
+    pub fn pulse_request(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        model: Option<model_data_v2::Reader<'_>>,
+        frame: u32,
+    ) {
+        if self.testing() {
+            return;
+        }
+        // Policy requests neither restart nor end an APRK session here.
+        self.aprk_request_id.clone_from(&self.request_id);
+        let gear_drive = cs
+            .get_gear_shifter()
+            .unwrap_or(car_state::GearShifter::Unknown)
+            == car_state::GearShifter::Drive;
+        let lines = model.and_then(ModelLines::read);
+        let active = self.pulse.update(&kick_pulse::Input {
+            frame,
+            enabled: self.enabled(),
+            model_mode: self.model_mode,
+            cgw: false,
+            gear_drive,
+            cancel_latch: cs.get_cruise_cancel_state(),
+            lever: cs.get_blinker_lever() != 0,
+            trailer: cs.get_trailer_connected(),
+            lamp: cs.get_left_blinker() || cs.get_right_blinker(),
+            tunnel: cs.get_navi_tunnel() || cs.get_navi_roundabout(),
+            lane_colors: [
+                i32::from(cs.get_left_lane_line()),
+                i32::from(cs.get_right_lane_line()),
+            ],
+            torque: f64::from(cs.get_steering_torque()),
+            torque_min: lane_crossing::TORQUE_MIN,
+            model: lines.as_ref().map(ModelLines::view),
+            remote: 0,
+        });
+        let opposite = if self.pulse.side == 3 {
+            cs.get_right_blinker()
+        } else {
+            cs.get_left_blinker()
+        };
+        let kick = self.enabled() && gear_drive && active && !opposite;
+        if !kick {
+            self.pulse.end = self.pulse.end.min(frame);
+            self.pulse.model_pulse = false;
+        }
+        self.direction = if kick { self.pulse.side } else { 0 };
+    }
+
+    /// The handshake ate the start of the pulse: run its full length again.
+    fn restart_pulse(&mut self, frame: u32) {
+        if !self.testing() && frame < self.pulse.end {
+            self.pulse.restart(frame);
+        }
     }
 
     /// The parked test runs (or is winding down) this cycle.
@@ -738,6 +909,27 @@ impl Kick {
         };
         match self.aprk {
             _ if !want => return Ok(give_back(self, out)),
+            _ if self.aprk != Aprk::Idle && self.spas2_only != self.aprk_spas2_only => {
+                // The value changed mid-session: end it (10 01 if the ECU was
+                // silenced) and start over next frame, so one run is never
+                // half one value and half another.
+                out.extend(uds(spas::DEFAULT, &self.aprk_buses));
+                self.aprk = Aprk::Idle;
+                self.aprk_buses.clear();
+            }
+            Aprk::Idle if matches!(self.spas2_only, 1 | 3 | 4) => {
+                // No handshake: the ECU stays on, so no tester present and no
+                // 10 01 restore; not acknowledged, so a stock frame never
+                // ends it. A burst session still owes the last burst its gap.
+                self.aprk = Aprk::Active;
+                self.aprk_frame = match (burst_on(self.spas2_only), self.spas2_sent) {
+                    (Some(_), Some(sent)) => frame.max(sent + SPAS2_BURST_OFF + 1),
+                    _ => frame,
+                };
+                self.aprk_at = now;
+                self.aprk_acked = false;
+                self.aprk_spas2_only = self.spas2_only;
+            }
             Aprk::Idle if self.aprk_no_reply_at > 0. => {
                 // Follow the stock stream without another UDS session; fresh
                 // policy admission and every cancellation guard remain.
@@ -745,8 +937,11 @@ impl Kick {
                 self.aprk_frame = frame;
                 self.aprk_at = now;
                 self.aprk_acked = false;
+                self.aprk_spas2_only = self.spas2_only;
             }
             Aprk::Idle => {
+                self.aprk_spas2_only = self.spas2_only;
+                self.aprk_refused = false;
                 self.aprk_buses = vec![self.bus.ecan, self.bus.acan];
                 out.extend(uds(spas::EXTENDED, &self.aprk_buses));
                 self.aprk = Aprk::Ask;
@@ -772,6 +967,7 @@ impl Kick {
                     self.aprk_frame = frame;
                     self.aprk_at = now;
                     self.aprk_acked = false;
+                    self.restart_pulse(frame);
                     if (0. ..APRK_QUIET).contains(&(now - self.stock_at)) {
                         self.aprk_no_reply_at = now;
                     }
@@ -783,6 +979,7 @@ impl Kick {
                     self.aprk_frame = frame;
                     self.aprk_at = now;
                     self.aprk_acked = true;
+                    self.restart_pulse(frame);
                 } else if (self.nack_at >= self.aprk_at && self.nack_at > 0.)
                     || frame.wrapping_sub(self.aprk_frame) >= APRK_REPLY_FRAMES
                 {
@@ -801,6 +998,10 @@ impl Kick {
                     self.aprk_frame = frame;
                     self.aprk_at = now;
                     self.aprk_acked = false;
+                    // SPAS2 only from here: our SPAS1 next to the ECU's live
+                    // one is untested on such a car.
+                    self.aprk_refused = true;
+                    self.restart_pulse(frame);
                 }
             }
             Aprk::Active => {
@@ -811,12 +1012,22 @@ impl Kick {
                 if frame.is_multiple_of(100) {
                     out.extend(uds(spas::PRESENT, &self.aprk_buses));
                 }
+                if let Some(on) = burst_on(self.spas2_only) {
+                    // Burst gap: the ESC never sees 0.5 s of our SPAS2 in a
+                    // row. Negative while a restarted session waits it out.
+                    let run = i64::from(frame) - i64::from(self.aprk_frame);
+                    if run < 0 || run % i64::from(on + SPAS2_BURST_OFF) >= i64::from(on) {
+                        return Ok(out);
+                    }
+                }
                 // Every frame (100 Hz), twice APRK's 50 Hz.
-                out.extend(canfd_maintenance::spas(
-                    writer,
-                    self.bus,
-                    [side == 3, side == 4],
-                )?);
+                let spas1 = self.spas2_only == 0 && !self.aprk_refused;
+                out.extend(
+                    canfd_maintenance::spas(writer, self.bus, [side == 3, side == 4])?
+                        .into_iter()
+                        .filter(|f| spas1 || f.address == 0x16a),
+                );
+                self.spas2_sent = Some(frame);
             }
             Aprk::Failed => {}
         }
@@ -1395,5 +1606,227 @@ mod tests {
             .iter()
             .all(|f| f.address == spas::APRK && f.data[..2] == [0x02, 0x10]));
         assert_eq!(kick.aprk, Aprk::Idle);
+    }
+
+    // joongyu01/carrot-wip-dev: CanfdBlinkerSpas2Only and the kick_pulse
+    // request (tests/test_aprk_blinkers.py).
+
+    /// A left request in D with an idle APRK and a live stock stream.
+    fn ready(spas2_only: i32) -> (Kick, CanWriter) {
+        let (mut kick, writer) = waiting_after_a_refused_quiet(1);
+        kick.aprk = Aprk::Idle;
+        kick.aprk_buses.clear();
+        kick.ack_at = 0.;
+        kick.nack_at = 0.;
+        kick.spas2_only = spas2_only;
+        (kick, writer)
+    }
+
+    /// (SPAS1, SPAS2, 0x7B1) frames of one call.
+    fn sent(out: &[Frame]) -> (usize, usize, usize) {
+        let count = |address: u32| out.iter().filter(|f| f.address == address).count();
+        (count(0x165), count(0x16a), count(spas::APRK))
+    }
+
+    #[test]
+    fn spas2_only_1_leaves_the_parking_ecu_on() {
+        let (mut kick, mut writer) = ready(1);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let mut total = (0, 0, 0);
+        for frame in 3..40 {
+            let (spas1, spas2, uds) = sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap());
+            total = (total.0 + spas1, total.1 + spas2, total.2 + uds);
+        }
+        assert_eq!(kick.aprk, Aprk::Active);
+        assert!(!kick.aprk_acked && kick.aprk_buses.is_empty());
+        assert_eq!((total.0, total.2), (0, 0), "no SPAS1 of ours, no 0x7B1");
+        assert_eq!(total.1, 36, "SPAS2 on every frame after the start");
+    }
+
+    #[test]
+    fn spas2_only_3_and_4_send_spas2_in_bursts() {
+        for (value, on) in [(3, 35), (4, 45)] {
+            let (mut kick, mut writer) = ready(value);
+            let message = drive_cs();
+            let cs = message
+                .get_root_as_reader::<car_state::Reader<'_>>()
+                .unwrap();
+            let frames: Vec<u32> = (0..300)
+                .filter(|&frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1 > 0)
+                .collect();
+            let mut runs = vec![1_u32];
+            for pair in frames.windows(2) {
+                if pair[1] == pair[0] + 1 {
+                    *runs.last_mut().unwrap() += 1;
+                } else {
+                    assert!(
+                        pair[1] - pair[0] > SPAS2_BURST_OFF,
+                        "{value}: gap too short"
+                    );
+                    runs.push(1);
+                }
+            }
+            // The start frame itself sends nothing, so the first run is one short.
+            assert_eq!(runs[0], on - 1, "{value}: {runs:?}");
+            assert!(
+                runs.len() > 3 && runs[1..runs.len() - 1].iter().all(|&run| run == on),
+                "{value}: {runs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_restarted_burst_session_still_owes_the_gap() {
+        let (mut kick, mut writer) = ready(4);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let mut last = 0;
+        for frame in 0..20 {
+            if sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1 > 0 {
+                last = frame;
+            }
+        }
+        kick.direction = 0; // the request ends...
+        kick.aprk_blinkers(&mut writer, cs, 20).unwrap();
+        assert_eq!(kick.aprk, Aprk::Idle);
+        kick.direction = 3; // ...and comes straight back
+        let first = (21..80)
+            .find(|&frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1 > 0)
+            .unwrap();
+        assert!(first - last > SPAS2_BURST_OFF, "{last} -> {first}");
+    }
+
+    #[test]
+    fn spas2_only_2_silences_the_ecu_and_sends_spas2_only() {
+        let (mut kick, mut writer) = ready(2);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        assert_eq!(
+            (kick.aprk, sent(&out)),
+            (Aprk::Ask, (0, 0, 2)),
+            "10 03 on both buses"
+        );
+        kick.ack_at = kick.can_at; // the ECU answers...
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        assert_eq!(kick.aprk, Aprk::WaitQuiet);
+        kick.can_at += 0.2; // ...and its stream stops
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        assert!(kick.aprk == Aprk::Active && kick.aprk_acked);
+        let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
+        assert_eq!(sent(&out), (0, 1, 0));
+    }
+
+    #[test]
+    fn after_a_refusal_only_spas2_follows_the_stock_stream() {
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 4).unwrap();
+        assert_eq!(sent(&out), (0, 1, 0));
+    }
+
+    #[test]
+    fn an_answering_ecu_that_goes_quiet_still_gets_spas1() {
+        let (mut kick, mut writer) = ready(0);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.ack_at = kick.can_at;
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        kick.can_at += 0.2;
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
+        assert_eq!(sent(&out), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_spas2_only_change_mid_session_starts_over() {
+        let (mut kick, mut writer) = ready(1);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        assert_eq!(kick.aprk, Aprk::Active);
+        kick.spas2_only = 0;
+        let out = kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        assert_eq!((kick.aprk, sent(&out)), (Aprk::Idle, (0, 0, 0)));
+        let out = kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        assert_eq!(
+            (kick.aprk, sent(&out).2),
+            (Aprk::Ask, 2),
+            "a fresh handshake"
+        );
+    }
+
+    fn model(
+        state: log_capnp::LaneChangeState,
+        direction: log_capnp::LaneChangeDirection,
+        mask: u8,
+    ) -> capnp::message::Builder<capnp::message::HeapAllocator> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut meta = message
+            .init_root::<model_data_v2::Builder<'_>>()
+            .init_meta();
+        meta.set_lane_change_state(state);
+        meta.set_lane_change_direction(direction);
+        meta.set_indicator_isolation_mask(mask);
+        message
+    }
+
+    #[test]
+    fn the_pulse_not_the_policy_asks_for_the_lamp() {
+        use log_capnp::{LaneChangeDirection as Direction, LaneChangeState as State};
+        let (mut kick, _) = ready(0);
+        kick.direction = 4; // a policy request for the other side
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let off = model(State::Off, Direction::None, 0);
+        let off = off
+            .get_root_as_reader::<model_data_v2::Reader<'_>>()
+            .unwrap();
+        let starting = model(State::LaneChangeStarting, Direction::Left, 1);
+        let starting = starting
+            .get_root_as_reader::<model_data_v2::Reader<'_>>()
+            .unwrap();
+        kick.pulse_request(cs, Some(off), 1);
+        assert_eq!(
+            kick.direction, 0,
+            "no pulse: the policy direction is dropped"
+        );
+        kick.pulse_request(cs, Some(starting), 2);
+        assert_eq!(
+            kick.direction, 3,
+            "a model lane change start with its mask bit"
+        );
+        // The other side's lamp comes on: the kick may not run, its pulse is cut.
+        let mut lamp = drive_cs();
+        lamp.get_root::<car_state::Builder<'_>>()
+            .unwrap()
+            .set_right_blinker(true);
+        let lamp = lamp.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        kick.pulse_request(lamp, Some(starting), 3);
+        assert_eq!((kick.direction, kick.pulse.end), (0, 3));
+        // KickModelMode 1: no kick on a model lane change.
+        let (mut kick, _) = ready(0);
+        kick.model_mode = 1;
+        kick.pulse_request(cs, Some(off), 1);
+        kick.pulse_request(cs, Some(starting), 2);
+        assert_eq!(kick.direction, 0);
     }
 }
