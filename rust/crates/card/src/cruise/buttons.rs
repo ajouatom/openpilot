@@ -413,6 +413,12 @@ impl CruiseCarrot {
                         self.s._soft_hold_active = 0;
                     } else if self.s.carrot_cruise_active {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
+                    } else if !enabled && self.s.last_engaged_kph.value > 0. {
+                        // joongyu01 `_last_engaged_kph`: a RES+ engage
+                        // returns to the set speed last used while engaged,
+                        // not to a road limit.
+                        speed = self.s.last_engaged_kph;
+                        self.s._v_cruise_kph_at_brake = Number::int(0.);
                     } else if self.s._cruise_ready
                         || !enabled
                         || cs.get_cruise_state()?.get_standstill()
@@ -587,19 +593,28 @@ impl CruiseCarrot {
         if remote.as_deref() == Some("carrotCruise") {
             self.s.carrot_cruise_active = true;
         } else if remote.as_deref() == Some("paddleDecel") {
-            self.control(
-                -2,
-                CancelTimer::Bypass,
-                "Cruise off & Ready (Bluetooth paddle)",
-                false,
-                false,
-            );
-            self.s._paddle_decel_active = true;
+            if self.s.paddle_highway {
+                self.add_log("Paddle stop ignored (highway)");
+            } else {
+                self.control(
+                    -2,
+                    CancelTimer::Bypass,
+                    "Cruise off & Ready (Bluetooth paddle)",
+                    false,
+                    false,
+                );
+                self.s._paddle_decel_active = true;
+            }
         } else if self.s._paddle_mode > 0
             && [Button::PaddleLeft, Button::PaddleRight].contains(&button)
         {
             if self.s._paddle_mode == 3 {
                 self.s.carrot_cruise_active = true;
+            } else if self.s._paddle_mode == 2 && self.s.paddle_highway {
+                // Stop requests are for city lights, not motorways.
+                self.add_log("Paddle stop ignored (highway)");
+            } else if self.s._paddle_mode == 2 && button == Button::PaddleRight {
+                speed = self.cancel_paddle_stop(enabled, speed);
             } else {
                 self.control(
                     -2,

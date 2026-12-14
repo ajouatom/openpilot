@@ -81,6 +81,14 @@ pub(super) struct CruiseState {
     pub cluster_limit_kph: f64,
     #[serde(skip)]
     pub cluster_limit_hold_m: f64,
+    /// `_last_engaged_kph`: the set speed last used while engaged (0 none);
+    /// a RES+ engage returns to it.
+    #[serde(skip)]
+    pub last_engaged_kph: Number,
+    /// `_paddle_highway`: navigation says motorway, so paddle stop requests
+    /// are ignored.
+    #[serde(skip)]
+    pub paddle_highway: bool,
     pub carrot_cmd_index_last: i32,
     pub carrot_cmd_index: i32,
     pub carrot_cmd: String,
@@ -187,6 +195,8 @@ impl CruiseState {
             auto_road_speed_on_engage: false,
             cluster_limit_kph: 0.,
             cluster_limit_hold_m: 0.,
+            last_engaged_kph: Number::int(0.),
+            paddle_highway: false,
             carrot_cmd_index_last: 0,
             carrot_cmd_index: 0,
             carrot_cmd: String::new(),
