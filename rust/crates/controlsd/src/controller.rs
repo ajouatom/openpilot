@@ -184,7 +184,10 @@ impl Controls {
             self.desired = self.curvature;
             self.lateral_started = true;
         }
-        if !longitudinal {
+        // joongyu01 controlsd.py: LoC runs as off under a held paddle
+        // (carState.paddlePause); CC.longActive itself is unchanged.
+        let loc_active = crate::longitudinal::active(longitudinal, cs);
+        if !loc_active {
             self.longitudinal.reset();
         }
         let limits = self.interface.identity.accel_limits(
@@ -194,7 +197,7 @@ impl Controls {
         )?;
         let [accel, target, jerk] =
             self.longitudinal
-                .update(&self.config, params, longitudinal, input, limits)?;
+                .update(&self.config, params, loc_active, input, limits)?;
         self.lane_lines = input.lateral.lane_lines
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         let tau = params.float("LatSmoothSec")? * 0.01;
