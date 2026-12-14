@@ -1,4 +1,5 @@
 use crate::{
+    double_tap::DoubleTap,
     indicator::{
         boundary::BoundaryIndicator,
         lane::{manual_boundary, MANUAL_INDICATOR_MIN_SPEED},
@@ -62,6 +63,14 @@ pub struct DesireHelper {
     stalk_counts: Option<[u8; 2]>,
     #[serde(skip)]
     queued_lane_change: u8,
+    /// joongyu01/carrot-wip-dev: a double one-touch asks for a second lane
+    /// change after this one.
+    #[serde(skip)]
+    double_tap: DoubleTap,
+    /// modelV2.meta.laneChangeDouble: from the double press until the second
+    /// change starts.
+    #[serde(skip)]
+    pub lane_change_double: bool,
     #[serde(skip)]
     finishing_timer: f64,
     /// Seconds the driver has been steering against an ATC fork change.
@@ -214,6 +223,8 @@ impl Default for DesireHelper {
             fork_against: 0.0,
             stalk_counts: None,
             queued_lane_change: 0,
+            double_tap: DoubleTap::default(),
+            lane_change_double: false,
             finishing_timer: 0.0,
             queued_wait: 0.0,
             lever_wait: LeverRequestWait::default(),
@@ -1025,6 +1036,7 @@ impl DesireHelper {
             self.boundary_indicator.filter_lamp(physical_stalk_press)
         };
         let lever = car.blinker_lever;
+        self.double_tap.press(stalk_press, lever, self.frame);
         let forced_turn = self.lever_forced_turn.update(lever, car.blinker_lamp);
         if self.lever_wait.update(
             self.config.lever_wait,
@@ -1633,6 +1645,13 @@ impl DesireHelper {
         {
             self.queued_lane_change = 0;
         }
+        self.lane_change_double = self.double_tap.settle(
+            self.lane_change_state,
+            previous_state,
+            blinker,
+            self.frame,
+            &mut self.queued_lane_change,
+        );
         let hold = self.lever_wait.update_hold(self.lane_change_state, blinker);
         self.blinker_hold_direction = if self.queued_lane_change != 0 {
             self.queued_lane_change

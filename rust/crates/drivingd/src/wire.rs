@@ -169,6 +169,7 @@ pub fn apply_desire(
         helper.blinker_hold_direction,
     ))?);
     meta.set_lever_turn(helper.lever_turn);
+    meta.set_lane_change_double(helper.lane_change_double);
     meta.set_lane_width_left(helper.left.lane_width as f32);
     meta.set_lane_width_right(helper.right.lane_width as f32);
     meta.set_distance_to_road_edge_left(helper.left.dist_to_edge as f32);
