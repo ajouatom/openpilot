@@ -3,11 +3,11 @@
 /* 신규 Carrot HUD 오버레이(클러스터 룩) 조립·마운트.
  * - 스테이지(#carrotStage) 위에 self-mount하는 SVG 오버레이.
  * - 공통 HUD payload를 직접 소비한다. 데이터 공급자가 라이브/리플레이를 구분하지 않는다.
- * - 위젯=순수 SVG 컴포넌트(widgets/*), 배치/degradation=layout.js, 룩=tokens/style.
+ * - 위젯=순수 SVG 컴포넌트(widgets/*), 배치/작은 화면 축소=layout.js, 룩=tokens/style.
  * 아직 구 HUD(#driveHudCard)는 제거하지 않음(비교/안정화 후 정리). */
 
 import { injectStyle } from "./style.js";
-import { applyHudDegradation, createHudLayoutObserver } from "./layout.js";
+import { applyHudScale, createHudLayoutObserver } from "./layout.js";
 import { createSpeedPanel } from "./widgets/speed_panel.js";
 import { createSpeedLimitSign } from "./widgets/speed_limit_sign.js";
 import { createDriveModeBadge } from "./widgets/drive_mode.js";
@@ -108,10 +108,6 @@ export function createHudOverlay(doc) {
   speed.el.appendChild(driveMode.el);
   const accel = createAccelGauge(doc);
   const steer = createSteerGauge(doc);
-  const fuel = createLevelGauge(doc, {
-    valueKey: "fuelGauge", label: "fuel", ariaLabel: "Fuel or battery level",
-    hideWhenUnavailable: true,
-  });
   const def = createLevelGauge(doc, {
     valueKey: "ureaGauge", label: "DEF", normalColor: COLORS.blue,
     lowColor: COLORS.amber, ariaLabel: "Diesel exhaust fluid level",
@@ -126,8 +122,9 @@ export function createHudOverlay(doc) {
     limit.el,
   ]);
   const zoneTC = el(doc, "div", { class: "chud-zone chud-zone--tc" }, [turn.el]);
+  // joongyu01 12-12 (owner): no fuel gauge; accel/steer stay top-right, the OBD tires/battery badge bottom-right.
   const zoneTR = el(doc, "div", { class: "chud-zone chud-zone--tr" }, [
-    el(doc, "div", { class: "chud-gauge-column" }, [accel.el, fuel.el]),
+    el(doc, "div", { class: "chud-gauge-column" }, [accel.el]),
     el(doc, "div", { class: "chud-gauge-column" }, [steer.el, def.el]),
   ]);
   const zoneBL = el(doc, "div", { class: "chud-zone chud-zone--bl" }, [speed.el]);
@@ -136,17 +133,9 @@ export function createHudOverlay(doc) {
   // 붙어 같은 z-index에서 항상 다른 HUD 아래에 깔린다. degradation 대상도 아니다.
   const cornerBL = el(doc, "div", { class: "chud-corner chud-corner--bl" }, [devTemp.el]);
   root.append(cornerBL, zoneTL, zoneTC, zoneTR, zoneBL, zoneBR);
-  const layoutZones = {
-    topLeft: zoneTL,
-    topCenter: turn.el,
-    topRight: zoneTR,
-    bottomLeft: zoneBL,
-    bottomRight: zoneBR,
-  };
 
-  const widgets = [lfa, wifi, clock, limit, speed, driveMode, accel, steer, fuel, def, tpms, turn, devTemp];
+  const widgets = [lfa, wifi, clock, limit, speed, driveMode, accel, steer, def, tpms, turn, devTemp];
   const suppressions = new Set();
-  let visibilitySignature = "";
   let layoutObserver = null;
   let active = false;
   let destroyed = false;
@@ -168,7 +157,7 @@ export function createHudOverlay(doc) {
   }
 
   function applyLayout() {
-    applyHudDegradation(root, layoutZones);
+    applyHudScale(root, doc.defaultView || globalThis);
   }
 
   function scheduleLayout() {
@@ -181,17 +170,6 @@ export function createHudOverlay(doc) {
     const data = mapPayload(payload);
     lastData = data;
     for (const w of widgets) w.update(data);
-    const nextVisibilitySignature = [
-      data.speedLimit != null && data.speedLimit > 0,
-      data.leftBlinker,
-      data.rightBlinker,
-      data.fuelGauge != null && data.fuelGauge > 0 && data.fuelGauge <= 1,
-      data.ureaGauge != null && data.ureaGauge > 0 && data.ureaGauge <= 1,
-    ].join(":");
-    if (visibilitySignature !== nextVisibilitySignature) {
-      visibilitySignature = nextVisibilitySignature;
-      scheduleLayout();
-    }
     return true;
   }
 

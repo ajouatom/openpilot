@@ -54,6 +54,7 @@ pub mod setting_profiles;
 pub mod settings;
 mod settings_brand;
 mod settings_cache;
+mod settings_hda1;
 mod settings_menu;
 mod settings_snapshot;
 mod settings_snapshot_device;

@@ -12,7 +12,7 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
     // whole list failed: tags are skipped, and a slow or failed fetch still
     // lists the refs already fetched.
     let fetch = match context
-        .git(&["fetch", "--all", "--prune", "--no-tags"], 180, true)
+        .fetch_all(&["git", "fetch", "--all", "--prune", "--no-tags"], 180)
         .await
     {
         Ok(fetch) if fetch.code == 0 => fetch,
@@ -49,6 +49,8 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
             false,
         )
         .await?;
+    // Shallow clone: foreign branches are not fetched; list the server's.
+    let remote = context.shallow_remote_refs().await?.unwrap_or(remote);
     if context.streaming() && (!local.output.is_empty() || !remote.output.is_empty()) {
         context.append("\n$ git refs\n")?;
         if !local.output.is_empty() {
