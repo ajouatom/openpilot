@@ -51,17 +51,6 @@ impl Scheduler {
         }
         value
     }
-    /// joongyu01/carrot-wip-dev d5a465303 (ui.py): the C4 UI runs on core 7
-    /// unless an eGPU worker or Jetson HUD children already use it. Core 6
-    /// also carries camerad, controlsd and selfdrived there (UI 17 Hz
-    /// engaged); core 7 has only modeld and the DM model at real-time
-    /// priority, so the nice-19 UI takes just their idle time. A C3/C3X
-    /// (`include_little`) is unchanged. The next sweep (0.5 s) applies it.
-    pub fn c4_core(&mut self, accelerator: bool) {
-        if self.enabled && !self.include_little {
-            self.core = if accelerator { 6 } else { 7 };
-        }
-    }
     pub fn update(&mut self, request: Request, platform: &mut impl Platform) -> io::Result<()> {
         if !self.enabled {
             return Ok(());
@@ -139,29 +128,4 @@ pub fn bootstrap(platform: &mut impl Platform, board: bool) -> io::Result<()> {
     Err(io::Error::other(
         "UI must run SCHED_OTHER (realtime preemption contract)",
     ))
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod c4_core_tests {
-    use super::Scheduler;
-
-    /// test_camera_cpu_placement.py: core 7 on mici, core 6 with each
-    /// accelerator flag and on a C3.
-    #[test]
-    fn the_c4_ui_moves_to_core_7_unless_an_accelerator_uses_it() {
-        let mut c4 = Scheduler::for_ui(true, "mici");
-        assert_eq!(c4.core, 6, "the first sweep, before the loop");
-        c4.c4_core(false);
-        assert_eq!(c4.core, 7);
-        c4.c4_core(true); // eGPU present or active, or a Jetlink badge
-        assert_eq!(c4.core, 6);
-        for device in ["tici", "tizi"] {
-            let mut c3 = Scheduler::for_ui(true, device);
-            c3.c4_core(false);
-            assert_eq!(c3.core, 6, "{device} is unchanged");
-        }
-        let mut pc = Scheduler::for_ui(false, "mici");
-        pc.c4_core(false);
-        assert_eq!(pc.core, 6, "a disabled scheduler is left alone");
-    }
 }
