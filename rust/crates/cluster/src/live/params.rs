@@ -2,9 +2,11 @@ use super::{projection::Data, Input};
 use crate::models::EnergyGaugeLabel;
 use capnp::{message::ReaderOptions, serialize};
 use openpilot_cereal::{car_capnp::car_params, log_capnp::event};
+#[cfg(feature = "device")]
 use openpilot_jetlink::status;
 use openpilot_params::Params;
-use openpilot_ui_application::params::numeric;
+use openpilot_ui_core::numeric;
+#[cfg(feature = "device")]
 use std::path::Path;
 
 pub(super) struct Settings {
@@ -27,12 +29,16 @@ impl Settings {
     pub fn refresh_egpu(&mut self, now: f64) {
         if now >= self.next_egpu {
             self.egpu = self.persistent.get_bool("UsbGpuActive").unwrap_or(false);
-            let saved = status::read_json(Path::new(status::LINK_STATUS));
-            let link = status::read_fresh(Path::new(status::LINK_STATUS), now);
-            let model = status::read_fresh(Path::new(status::MODEL_STATUS), now);
-            self.external_compute_label = status::badge(&saved, &link, &model, now)
-                .filter(|badge| badge.style == "active")
-                .map_or_else(String::new, |badge| badge.text);
+            // The phone HUD is the external compute itself: no comma link files.
+            #[cfg(feature = "device")]
+            {
+                let saved = status::read_json(Path::new(status::LINK_STATUS));
+                let link = status::read_fresh(Path::new(status::LINK_STATUS), now);
+                let model = status::read_fresh(Path::new(status::MODEL_STATUS), now);
+                self.external_compute_label = status::badge(&saved, &link, &model, now)
+                    .filter(|badge| badge.style == "active")
+                    .map_or_else(String::new, |badge| badge.text);
+            }
             self.next_egpu = now + 1.0;
         }
     }

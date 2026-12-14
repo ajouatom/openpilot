@@ -36,19 +36,36 @@ impl Inputs {
             if super::vehicle_gps::supported(&dbc) {
                 pt.add(super::vehicle_gps::MESSAGE, Some(f64::NAN), false, now)?;
             }
-            let names = if config.candidate == "KIA_PV5" {
-                &["CANFD_HDA_INFO_364", "CANFD_NAVI_PROFILE_093"][..]
-            } else if config.candidate == "KIA_EV4" {
+            // PV5 and EV4 carry the same stock-navigation set (PV5 uses 0x099 for curves only).
+            let names = if matches!(config.candidate.as_str(), "KIA_PV5" | "KIA_EV4") {
                 &[
                     "CANFD_HDA_INFO_364",
                     "CANFD_NAVI_SEGMENT_099",
                     "CANFD_NAVI_PROFILE_093",
+                    "CANFD_NAVI_PROSHORT_094",
+                    "CANFD_NAVI_RAMP_098",
+                    "CANFD_NAVI_STUB_09A",
                 ][..]
             } else {
-                &["NEW_MSG_4B4", "NEW_MSG_4B9", "NEW_MSG_4BE"][..]
+                &[
+                    "NEW_MSG_4B4",
+                    "NEW_MSG_4B9",
+                    "NEW_MSG_4BE",
+                    // GV80 head units send the PROLONG profile on 0x4B8 (carrot a76e989f).
+                    "NEW_MSG_4B8",
+                    "NEW_MSG_4BA",
+                    "NEW_MSG_4B7",
+                    "NEW_MSG_4B0",
+                    "NEW_MSG_4BF",
+                ][..]
             };
+            // Stock-navigation inputs are optional: a DBC without one (an older
+            // installed rust/bin/radarcan-dbc) must not stop card. Readers already
+            // treat an unregistered message as absent.
             for name in names {
-                pt.add(name, Some(f64::NAN), false, now)?;
+                if dbc.names.contains_key(*name) {
+                    pt.add(name, Some(f64::NAN), false, now)?;
+                }
             }
             if config.candidate == "KIA_PV5" {
                 if let Some(parser) = &mut alt {
@@ -211,6 +228,20 @@ impl Inputs {
             .unwrap_or(0)
     }
 
+    /// The last frame time of `name` on `channel` (0 when never received).
+    pub fn stamp(&self, channel: Channel, name: &str) -> u64 {
+        let Ok(parser) = self.parser(channel) else {
+            return 0;
+        };
+        parser
+            .dbc
+            .names
+            .get(name)
+            .and_then(|address| parser.states.get(address))
+            .and_then(|state| state.timestamps.back().copied())
+            .unwrap_or(0)
+    }
+
     /// carrot `rear_gap._fresh`: no bus timeout, a frame of the expected size
     /// received within `max_age` ns of `now`.
     pub fn message_fresh(
@@ -289,5 +320,77 @@ impl Inputs {
             || self.cam.bus_timeout()
             || self.alt.as_ref().is_some_and(Parser::bus_timeout);
         [valid, timeout]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canfd(candidate: &str) -> CarConfig {
+        CarConfig {
+            candidate: candidate.into(),
+            flags: f::CANFD,
+            ext_flags: 0,
+            bsm: true,
+            longitudinal: true,
+            pcm: false,
+            wheel_speed_factor: 1.,
+            wheelbase: 2.756,
+            steer_ratio: 16.,
+            bus: super::super::bus::CanBus {
+                ecan: 0,
+                acan: 1,
+                cam: 2,
+            },
+            kick: false,
+            kick_no_lever: false,
+            kick_alt_stalk: false,
+            kick_no_stock: false,
+            classic_cgw: false,
+        }
+    }
+
+    /// Devices run card with the installed rust/bin/radarcan-dbc, which can be
+    /// older than the checkout (2026-12-08 Tucson: no NEW_MSG_4B7, card looped).
+    #[test]
+    fn older_dbc_without_new_stock_navigation_messages_still_starts() {
+        let current = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let source = std::fs::read_to_string(&current).unwrap();
+        let dropped = [
+            "NEW_MSG_4B7",
+            "NEW_MSG_4B0",
+            "NEW_MSG_4BF",
+            "CANFD_NAVI_PROSHORT_094",
+            "CANFD_NAVI_RAMP_098",
+            "CANFD_NAVI_STUB_09A",
+        ];
+        let mut skip = false;
+        let mut older = String::new();
+        for line in source.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("BO_ ") {
+                skip = dropped
+                    .iter()
+                    .any(|name| trimmed.contains(&format!(" {name}:")));
+            } else if !trimmed.starts_with("SG_ ") && !trimmed.is_empty() {
+                skip = false;
+            }
+            if !skip {
+                older.push_str(line);
+                older.push('\n');
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hyundai_canfd_generated.dbc");
+        std::fs::write(&path, older).unwrap();
+        for candidate in ["HYUNDAI_TUCSON_4TH_GEN", "KIA_EV4"] {
+            let inputs = Inputs::new(&path, &canfd(candidate), 0).unwrap();
+            assert!(!inputs.pt.states.contains_key(&0x4B7), "{candidate}");
+        }
+        let inputs = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
+        assert!(inputs.pt.states.contains_key(&0x4BA));
+        assert!(inputs.pt.states.contains_key(&0x4B7));
     }
 }

@@ -44,6 +44,7 @@ pub fn input(
         lane_lines: [cs.get_left_lane_line(), cs.get_right_lane_line()],
         lane_visible: [hud.get_left_lane_visible(), hud.get_right_lane_visible()],
         lane_depart: [hud.get_left_lane_depart(), hud.get_right_lane_depart()],
+        stock_lane_lines: pv5_stock_lane_lines(state, cs.get_can_valid())?,
         change_available: model.change_available,
         blindspot: [cs.get_left_blindspot(), cs.get_right_blindspot()],
         blinker: [cs.get_left_blinker(), cs.get_right_blinker()],
@@ -66,4 +67,46 @@ pub fn input(
             lane_wip_car: super::ccnc_display::lane_wip_car(candidate),
         },
     })
+}
+
+/// carrot 6a9225b5: display only. The PV5 camera's own 0x161 lane-line states,
+/// from a single newest frame at most 250 ms old; 0/1/2/4/6 are DBC display
+/// states and 8 appears in PV5 captures. Never fed to lane control.
+fn pv5_stock_lane_lines(state: &State, can_valid: bool) -> Result<Option<[Option<f64>; 2]>, Error> {
+    if state.config.candidate != "KIA_PV5" || !can_valid {
+        return Ok(None);
+    }
+    let parser = &state.inputs.cam;
+    let Some(message) = parser
+        .dbc
+        .names
+        .get("ADRV_0x161")
+        .and_then(|address| parser.states.get(address))
+    else {
+        return Ok(None);
+    };
+    let Some(&stamp) = message.timestamps.back() else {
+        return Ok(None);
+    };
+    // carrot's now_nanos is the CAN batch time: the newest parser update.
+    let now = state.inputs.pt.last_update.max(parser.last_update);
+    // An older packet delivered after a newer one, or a same-time batch, is ambiguous.
+    if stamp == 0
+        || now < stamp
+        || now - stamp > 250_000_000
+        || parser.last_update < stamp
+        || message.timestamps.iter().any(|&t| t > stamp)
+        || message.timestamps.iter().filter(|&&t| t == stamp).count() != 1
+    {
+        return Ok(None);
+    }
+    let Some(data) = state.inputs.captured("adrv_0x161")? else {
+        return Ok(None);
+    };
+    let display = |name: &str| {
+        data.get(name)
+            .copied()
+            .filter(|value| [0., 1., 2., 4., 6., 8.].contains(value))
+    };
+    Ok(Some([display("LANELINE_LEFT"), display("LANELINE_RIGHT")]))
 }

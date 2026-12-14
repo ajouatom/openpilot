@@ -11,11 +11,19 @@
 //! without a single instruction and missed the turn home.
 //!
 //! An app is connected when carrot names its owner (`naviOwner`) or reports
-//! 1 or 2 itself; a speed reason alone is not an app.
+//! a connected route app (`externalRouteActive`, carrot c5bbdfd8f); a speed
+//! reason or Waze's speed-only input alone is not one.
 
-/// Whether navd leaves guidance to an external app this tick.
-pub fn external_navigation(alive_and_valid: bool, active_carrot: i32, has_owner: bool) -> bool {
-    alive_and_valid && active_carrot > 0 && (has_owner || active_carrot <= 2)
+/// Whether navd leaves guidance to an external app this tick. carrot
+/// c5bbdfd8f: only a connected Carrot route app (`externalRouteActive`), not
+/// Waze's speed-only input, so Mapbox guidance runs beside Waze.
+pub fn external_navigation(
+    alive_and_valid: bool,
+    active_carrot: i32,
+    has_owner: bool,
+    route_active: bool,
+) -> bool {
+    alive_and_valid && (route_active || (has_owner && active_carrot > 0))
 }
 
 #[cfg(test)]
@@ -25,28 +33,30 @@ mod tests {
     #[test]
     fn an_app_owning_guidance_keeps_navd_aside_whatever_the_speed_reason() {
         for reason in 1..=6 {
-            assert!(external_navigation(true, reason, true));
+            assert!(external_navigation(true, reason, true, false));
         }
     }
 
     #[test]
     fn carrot_reporting_its_app_states_keeps_navd_aside_without_an_owner() {
-        assert!(external_navigation(true, 1, false));
-        assert!(external_navigation(true, 2, false));
+        assert!(external_navigation(true, 1, false, true));
+        assert!(external_navigation(true, 2, false, true));
+        // Waze alone reports 2 without a route: navd keeps Mapbox guidance.
+        assert!(!external_navigation(true, 2, false, false));
     }
 
     #[test]
     fn a_speed_reason_from_the_car_alone_does_not_blank_navd() {
         // 3 rear camera, 4 section, 5 speed bump, 6 school zone / limit.
         for reason in 3..=6 {
-            assert!(!external_navigation(true, reason, false));
+            assert!(!external_navigation(true, reason, false, false));
         }
     }
 
     #[test]
     fn nothing_active_or_a_stale_carrot_man_is_not_external() {
-        assert!(!external_navigation(true, 0, false));
-        assert!(!external_navigation(true, 0, true));
-        assert!(!external_navigation(false, 1, true));
+        assert!(!external_navigation(true, 0, false, false));
+        assert!(!external_navigation(true, 0, true, false));
+        assert!(!external_navigation(false, 1, true, true));
     }
 }

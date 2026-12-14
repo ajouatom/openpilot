@@ -116,6 +116,7 @@ fn text(params: &openpilot_params::Params, key: &str) -> String {
 fn mapbox_token(params: &openpilot_params::Params) -> String {
     std::env::var("MAPBOX_TOKEN")
         .ok()
+        .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| text(params, "MapboxPublicKey"))
 }

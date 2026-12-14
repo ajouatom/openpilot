@@ -77,6 +77,11 @@ pub struct ManualTurnIndicator {
     pub reason: &'static str,
     /// The last 0.25 s of steering angles (carrot 171f80bf7).
     recent_angles: std::collections::VecDeque<(f64, f64)>,
+    /// carrot bf11c1388: a confirmed peak reached while emission was blocked,
+    /// with its signed angle and time.
+    pending_growth: bool,
+    pending_peak: f64,
+    pending_at: f64,
 }
 
 impl Default for ManualTurnIndicator {
@@ -94,6 +99,9 @@ impl Default for ManualTurnIndicator {
             candidate: None,
             reason: "idle",
             recent_angles: std::collections::VecDeque::with_capacity(8),
+            pending_growth: false,
+            pending_peak: 0.,
+            pending_at: 0.,
         }
     }
 }
@@ -109,6 +117,7 @@ impl ManualTurnIndicator {
         self.candidate = None;
         self.reason = reason;
         self.recent_angles.clear();
+        self.pending_growth = false;
     }
 
     /// carrot `update(now, cs, frame, yaw_rate, *, allowed, following_curve,
@@ -173,6 +182,7 @@ impl ManualTurnIndicator {
             self.confirmed_since = None;
             self.pressed_since = Some(now);
             self.intent_confirmed = false;
+            self.pending_growth = false;
         }
         if direction != 0 {
             self.last_pressed = now;
@@ -187,6 +197,19 @@ impl ManualTurnIndicator {
         }
         let sign = if self.intent == 1 { 1. } else { -1. };
         let angle = car.steering_angle_deg;
+        let growing = (angle - previous.2) * sign > 0.;
+        if self.pending_growth {
+            if direction != self.intent
+                || self.pending_peak - angle * sign > 5.
+                || now - self.pending_at > 0.3
+                || (emit_allowed && growing)
+            {
+                self.pending_growth = false;
+            } else if angle * sign > self.pending_peak {
+                self.pending_peak = angle * sign;
+                self.pending_at = now;
+            }
+        }
         self.recent_angles.push_back((now, angle));
         while self
             .recent_angles
@@ -196,6 +219,9 @@ impl ManualTurnIndicator {
             self.recent_angles.pop_front();
         }
         if !emit_allowed {
+            if direction != self.intent {
+                self.pending_growth = false;
+            }
             // Bridge only the last quarter-second of the rearm boundary; reusing
             // a whole completed sweep could indicate a later alignment motion
             // (carrot 171f80bf7).
@@ -215,18 +241,27 @@ impl ManualTurnIndicator {
         let signed_yaw = -yaw_rate * sign;
         self.rotation += signed_yaw * dt;
         if following_curve {
+            self.pending_growth = false;
             self.confirmed_since = None;
             self.reason = "road_curve";
             return None;
         }
         self.candidate = Some((self.intent, "manual_turn"));
         self.reason = "confirming";
+        let peak = self.pending_growth && !growing;
         let turn = self.intent_confirmed
             && car.steering_angle_deg * sign >= 42.
-            && (car.steering_angle_deg - self.initial_angle) * sign >= 22.
+            && ((car.steering_angle_deg - self.initial_angle) * sign >= 22. || peak)
             && signed_yaw >= 3f64.to_radians()
             && self.rotation >= 1.5f64.to_radians()
-            && (!require_growth || (direction == self.intent && (angle - previous.2) * sign > 0.));
+            && (!require_growth || (direction == self.intent && (growing || peak)));
+        if !emit_allowed && require_growth && turn && !self.pending_growth {
+            // Bridge a confirmed peak that occurs while emission is blocked; once
+            // admitted, renewed growth uses the ordinary detector (carrot bf11c1388).
+            self.pending_peak = angle * sign;
+            self.pending_at = now;
+            self.pending_growth = true;
+        }
         self.confirmed_since = if turn {
             Some(self.confirmed_since.unwrap_or(now))
         } else {

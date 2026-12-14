@@ -18,6 +18,7 @@ path = "src/bin/ui.rs"
 unsafe_code = "deny"
 
 [dependencies]
+openpilot-ui-core = { path = "../ui-core" }
 openpilot-impact-dashcam = { path = "../impact-dashcam" }
 openpilot-managed-entry = { path = "../managed-entry" }
 rustls-native-certs = "=0.8.4"

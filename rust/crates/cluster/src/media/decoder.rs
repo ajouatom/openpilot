@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-pub(crate) struct DecodedFrame {
+pub struct DecodedFrame {
     pub width: i64,
     pub height: i64,
     pub planes: Option<[Arc<[u8]>; 3]>,
@@ -8,7 +8,11 @@ pub(crate) struct DecodedFrame {
     pub hardware: Option<Arc<super::HardwareFrame>>,
     pub sequence: Option<u64>,
 }
-pub(crate) trait Decoder {
+/// One H.264 stream's decoder (`FFmpeg`/`vidc` on the comma, `MediaCodec` on a phone).
+pub trait Decoder {
+    /// One access unit; the newest picture, if one is ready.
+    /// # Errors
+    /// Returns the decoder's failure for this access unit.
     fn decode(
         &mut self,
         packet: &[u8],
@@ -16,16 +20,21 @@ pub(crate) trait Decoder {
         width: i64,
         height: i64,
     ) -> Result<Option<DecodedFrame>, String>;
+    /// Forgets the stream (a new configuration or session follows).
+    /// # Errors
+    /// Returns the decoder's reset failure.
     fn reset(&mut self) -> Result<(), String>;
 }
-pub(crate) type Factory = Arc<dyn Fn() -> Result<Box<dyn Decoder>, String> + Send + Sync>;
+pub type Factory = Arc<dyn Fn() -> Result<Box<dyn Decoder>, String> + Send + Sync>;
 
 #[cfg(feature = "native-media")]
-pub(crate) fn factory() -> Factory {
+#[must_use]
+pub fn factory() -> Factory {
     Arc::new(|| Ok(Box::new(Native::default())))
 }
 #[cfg(not(feature = "native-media"))]
-pub(crate) fn factory() -> Factory {
+#[must_use]
+pub fn factory() -> Factory {
     Arc::new(|| Err("cluster H264 decoder requires the native-media FFmpeg provider".into()))
 }
 #[cfg(feature = "native-media")]
@@ -64,7 +73,7 @@ fn hardware_config(width: i64, height: i64) -> Result<super::vidc::Config, Strin
 }
 #[cfg(feature = "native-media")]
 fn decode_timeout(text: &str) -> Result<std::time::Duration, String> {
-    let text = openpilot_ui_application::params::typed::integer_text(text)
+    let text = openpilot_ui_core::typed_text::integer_text(text)
         .ok_or_else(|| "invalid CLUSTER_H264_DECODE_TIMEOUT_MS integer".to_owned())?;
     let millis = if text.starts_with('-') || text == "0" {
         1

@@ -18,7 +18,9 @@ pub enum Error {
     Range,
 }
 pub struct MediaInput {
-    socket: Subscriber,
+    socket: Option<Subscriber>,
+    /// Media from the Jetlink link (0x4001) instead of the local socket.
+    remote: Option<(super::remote::Assembler, super::remote::Gate)>,
     session: String,
     media: BTreeMap<String, Arc<NaviMediaFrame>>,
     items: BTreeMap<String, NaviItemStatus>,
@@ -50,19 +52,46 @@ impl MediaInput {
         } else {
             Subscriber::for_runtime("carrotNaviMedia", false, capacity)
         }?;
-        Ok(Self {
+        Ok(Self::with(Some(socket), decoder::factory()))
+    }
+    /// Media fed by [`Self::push_fragment`] (phone HUD), decoded by `factory`.
+    #[must_use]
+    pub fn remote(factory: decoder::Factory) -> Self {
+        let mut input = Self::with(None, factory);
+        input.remote = Some(Default::default());
+        input
+    }
+    fn with(socket: Option<Subscriber>, factory: decoder::Factory) -> Self {
+        Self {
             socket,
+            remote: None,
             session: String::new(),
             media: BTreeMap::new(),
             items: BTreeMap::new(),
             epoch: 0,
             configs: BTreeMap::new(),
-            worker: DecodeWorker::new(decoder::factory()),
+            worker: DecodeWorker::new(factory),
             last_received: 0.0,
             map_received: 0.0,
             received: 0,
             error: None,
-        })
+        }
+    }
+    /// One 0x4001 piece from the Jetlink link (`RemoteMediaSocket.drain`).
+    pub fn push_fragment(&mut self, packet: &[u8], now: f64) {
+        let Some((assembler, gate)) = &mut self.remote else {
+            return;
+        };
+        let Some((epoch, sequence, raw)) = assembler.feed(packet, now) else {
+            return;
+        };
+        gate.event(epoch, sequence);
+        if let Err(error) = self.consume(&raw, now) {
+            if let Some((_, gate)) = &mut self.remote {
+                gate.lost();
+            }
+            self.error = Some(error.to_string().chars().take(256).collect());
+        }
     }
     /// # Errors
     /// Returns transport errors or an unrepresentable timestamp/counter.
@@ -71,7 +100,10 @@ impl MediaInput {
         navi: Option<&NaviLiveState>,
         now: f64,
     ) -> Result<NaviDashboardState, Error> {
-        while let Some(bytes) = self.socket.receive(Duration::ZERO)? {
+        while let Some(bytes) = match &mut self.socket {
+            Some(socket) => socket.receive(Duration::ZERO)?,
+            None => None,
+        } {
             if let Err(error) = self.consume(&bytes, now) {
                 self.error = Some(error.to_string().chars().take(256).collect());
             }
@@ -112,7 +144,12 @@ impl MediaInput {
             .collect();
         Ok(NaviDashboardState {
             connected,
-            endpoint: "ipc://carrotNaviMedia".into(),
+            endpoint: if self.remote.is_some() {
+                "jetlink://0x4001"
+            } else {
+                "ipc://carrotNaviMedia"
+            }
+            .into(),
             session_id: self.session.clone(),
             received_count: self.received,
             last_received_age_ms: age(now, self.last_received)?,
@@ -151,6 +188,9 @@ impl MediaInput {
         }
         let key = format!("{kind}:{name}");
         let sequence = data.get_sequence();
+        if !self.admitted(session, kind, name, data) {
+            return Ok(());
+        }
         let present = data.get_present();
         let reason = data.get_reason()?.to_str()?;
         let reason = (!reason.is_empty()).then(|| reason.into());
@@ -231,6 +271,25 @@ impl MediaInput {
             _ => {}
         }
         Ok(())
+    }
+    /// Link media after a lost event waits for its stream's keyframe.
+    fn admitted(
+        &mut self,
+        session: &str,
+        kind: &str,
+        name: &str,
+        data: carrot_navi_media::Reader<'_>,
+    ) -> bool {
+        let Some((_, gate)) = &mut self.remote else {
+            return true;
+        };
+        let identity = (session.to_owned(), kind.to_owned(), name.to_owned());
+        gate.admit(
+            &identity,
+            data.get_message_type(),
+            data.get_sequence(),
+            data.get_flags() & 1 != 0,
+        )
     }
     fn clear(&mut self) {
         self.media.clear();

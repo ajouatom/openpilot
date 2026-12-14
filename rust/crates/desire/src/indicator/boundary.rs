@@ -1,12 +1,12 @@
 //! Driver-initiated boundary approach indication, with lamp-feedback
 //! isolation. Observes a manual maneuver; never supplies a lane-change
 //! desire. Port of carrot's `desire_lib/boundary_indicator.py`.
-use super::lane::{adjacent_lane, finite};
+use super::lane::{finite, manual_boundary};
 use crate::types::{Car, Model};
 
 /// Brief confidence loss during a continuous driver crossing.
 pub const TRACK_SEC: f64 = 1.0;
-/// Earliest new request; extinction is required independently.
+/// Ordinary rearm; short abandoned approaches have a bounded exception.
 pub const QUIET_SEC: f64 = 3.0;
 /// Keep delayed lamp feedback out of automatic steering.
 pub const ISOLATE_SEC: f64 = 12.0;
@@ -46,11 +46,14 @@ pub struct BoundaryIndicator {
     pub dark_since: Option<f64>,
     pub request_direction: u8,
     pub request_time: f64,
+    /// carrot 8300c95f8: `(time, direction)` of a short abandoned manual
+    /// attempt; an opposite correction 1-3 s later may start a new one.
+    pub short_attempt_end: Option<(f64, u8)>,
 }
 
 impl Default for BoundaryIndicator {
     fn default() -> Self {
-        Self::new(None, adjacent_lane, 30. / 3.6)
+        Self::new(None, manual_boundary, 30. / 3.6)
     }
 }
 
@@ -79,6 +82,7 @@ impl BoundaryIndicator {
             dark_since: None,
             request_direction: 0,
             request_time: 0.,
+            short_attempt_end: None,
         }
     }
 
@@ -92,6 +96,7 @@ impl BoundaryIndicator {
     }
 
     pub fn own(&mut self, now: f64, direction: u8) {
+        self.short_attempt_end = None;
         self.blocked |= direction;
         self.block_until = self.block_until.max(now + QUIET_SEC);
         self.isolate_until = self.isolate_until.max(now + ISOLATE_SEC);
@@ -166,6 +171,7 @@ impl BoundaryIndicator {
             self.blocked = 0;
         }
         if !enabled || !valid || busy {
+            self.short_attempt_end = None;
             self.request_direction = 0;
             self.reset_geometry();
             return;
@@ -181,11 +187,18 @@ impl BoundaryIndicator {
             || !car.steering_torque.is_finite()
             || car.v_ego < self.minimum_speed
         {
+            self.short_attempt_end = None;
             self.request_direction = 0;
             self.reset_geometry();
             return;
         }
-        if now < self.block_until || (self.blocked != 0 && !dark) {
+        let opposite_attempt = self.short_attempt_end.is_some_and(|(end, direction)| {
+            (1. ..=3.).contains(&(now - end))
+                && dark
+                && car.steering_pressed
+                && car.steering_torque * if direction == 1 { 1. } else { -1. } < 0.
+        });
+        if (now < self.block_until && !opposite_attempt) || (self.blocked != 0 && !dark) {
             self.reset_geometry();
             // Preserve the same fresh edge after torque release, never replay a timer.
             if !(0. ..0.2).contains(&(now - self.request_time))

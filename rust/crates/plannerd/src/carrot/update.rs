@@ -39,6 +39,15 @@ impl CarrotPlanner {
         self.signal_policy(input, suspended);
         self.signal_lead_present = input.traffic_lead();
         self.parameters_update(parameters)?;
+        // Guidance older than 1 s limits nothing.
+        let navigation = input.current_navigation(mono_clock);
+        self.vehicle_navi_junction_accel_limited = navigation.is_some_and(|nav| {
+            self.config.vehicle_navi_junction_assist
+                && matches!(nav.vehicle_navi_junction_type, 1 | 2)
+                && (0..=300).contains(&nav.vehicle_navi_junction_distance)
+                && input.car.v_ego > 10.0
+                && !input.car.gas_pressed
+        });
         self.observe_model(input.model_ns);
         // A live radar refresh reuses the camera's 50 ms step. It can
         // invalidate evidence immediately, but cannot add another step.
@@ -82,12 +91,7 @@ impl CarrotPlanner {
         self.comfort_brake = 2.4 * self.driving_mode.comfort_brake_factor();
         [self.safe_factor, self.follow_factor] = self.driving_mode.factors();
         let cruise_kph = self.eco_control(input.car.v_ego_cluster * 3.6, cruise_kph);
-        let (cruise_kph, atc_active) = self.navigation(
-            input,
-            input.current_navigation(mono_clock),
-            cruise_kph,
-            clock,
-        );
+        let (cruise_kph, atc_active) = self.navigation(input, navigation, cruise_kph, clock);
         self.atc_active = atc_active;
         let mut cruise = cruise_kph * (1. / 3.6);
         if input.car.v_clu_ratio > 0.5 {

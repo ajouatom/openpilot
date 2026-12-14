@@ -2,13 +2,13 @@
 use super::{
     camera_overlay::CameraOverlayProjection, ClusterUiRenderer, Rect, Result, StrokeStyle,
 };
-use openpilot_ui_application::signal_display::project_box;
+use openpilot_ui_core::signal_display::project_box;
 
 impl ClusterUiRenderer {
     fn draw_brake_observation(
         &mut self,
         projection: &CameraOverlayProjection,
-        brake: Option<&openpilot_ui_application::lead_brake::Observation>,
+        brake: Option<&openpilot_ui_core::lead_brake::Observation>,
     ) -> Result<()> {
         if let Some(observation) = brake {
             if let Some(bounds) = observation.bounds {
@@ -177,16 +177,13 @@ fn signal_caption(
     caption
 }
 
+/// `SignalAssistMode` 1|2 (cached; the comma's flag on a phone HUD).
 fn signal_assist_enabled() -> bool {
-    openpilot_params::Params::for_runtime()
-        .ok()
-        .and_then(|params| params.get("SignalAssistMode").ok().flatten())
-        .and_then(|bytes| openpilot_ui_application::params::numeric::integer(&bytes))
-        .is_some_and(|mode| matches!(mode, 1 | 2))
+    openpilot_ui_core::signal_display::display_requested()
 }
 
 fn summary_caption(korean: bool) -> String {
-    let (color, held, online) = openpilot_ui_application::signal_display::signal_display_status();
+    let (color, held, online) = openpilot_ui_core::signal_display::signal_display_status();
     let result = ["?", "R", "G", "R+G"][usize::from(color)];
     let status = match (korean, held, online) {
         (true, true, _) => "이전 판독",

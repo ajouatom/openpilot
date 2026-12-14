@@ -266,8 +266,11 @@ impl GitBranchStatusProvider {
                 thread::Builder::new()
                     .name("cluster-git-status".into())
                     .spawn(move || {
-                        use openpilot_ui_application::scheduling::{Native, Platform};
-                        let _ = Native { root: "/".into() }.set_other(0);
+                        #[cfg(feature = "device")]
+                        {
+                            use openpilot_ui_application::scheduling::{Native, Platform};
+                            let _ = Native { root: "/".into() }.set_other(0);
+                        }
                         let mut commands = super::git_command::NativeGitCommands::new(closed);
                         let next = read_git_status(repo.as_deref(), &mut commands, timeout);
                         *shared

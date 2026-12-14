@@ -100,3 +100,45 @@ pub fn clip_curvature(
     let final_value = clip(accel, -0.2, 0.2);
     Ok((final_value, accel != rate_limited || final_value != accel))
 }
+
+/// carrot 4e9f9869 laneless curvature smoothing: the baseline 0.10 s above
+/// 30 km/h and through real turns, plus gentle damping on straight or mild
+/// curvature below 30 km/h where 1/v² turns model action noise into a visible
+/// left-right wobble.
+pub const LANELESS_CURVATURE_SMOOTH_TAU: f64 = 0.10;
+const LANELESS_LOW_SPEED_SMOOTH_EXTRA_TAU: f64 = 0.16;
+/// ~11..30 km/h
+const LANELESS_LOW_SPEED_SMOOTH_BP: [f64; 2] = [3.0, 30.0 / 3.6];
+/// 1/m (R ~ 167..67 m): full damping straight, none on turns.
+const LANELESS_LOW_SPEED_CURVATURE_BP: [f64; 2] = [0.006, 0.015];
+
+pub fn laneless_curvature_smooth_tau(speed: f64, target: f64, previous: f64) -> Result<f64, Error> {
+    let speed_weight = interp(speed, &LANELESS_LOW_SPEED_SMOOTH_BP, &[1., 0.])?;
+    if speed_weight <= 0. {
+        return Ok(LANELESS_CURVATURE_SMOOTH_TAU);
+    }
+    let magnitude = target.abs().max(previous.abs());
+    let straight_weight = interp(magnitude, &LANELESS_LOW_SPEED_CURVATURE_BP, &[1., 0.])?;
+    Ok(LANELESS_CURVATURE_SMOOTH_TAU
+        + LANELESS_LOW_SPEED_SMOOTH_EXTRA_TAU * speed_weight * straight_weight)
+}
+
+#[cfg(test)]
+mod laneless_tau_tests {
+    use super::laneless_curvature_smooth_tau as tau;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn damps_low_speed_straight_wobble_only() {
+        assert!(close(tau(30. / 3.6, 0.001, 0.001).unwrap(), 0.10));
+        assert!(close(tau(25., 0.001, 0.001).unwrap(), 0.10));
+        assert!(close(tau(3., 0.002, 0.001).unwrap(), 0.26));
+        let mid = tau(20. / 3.6, 0.002, 0.002).unwrap();
+        assert!(0.15 < mid && mid < 0.22);
+        assert!(close(tau(3., 0.020, 0.005).unwrap(), 0.10));
+        assert!(close(tau(3., 0.002, -0.020).unwrap(), 0.10));
+    }
+}

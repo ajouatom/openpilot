@@ -47,6 +47,7 @@ const CanMsg HYUNDAI_CANFD_HDA2_LONG_TX_MSGS[] = {
   {0x2A4, 0, 24}, // CAM_0x2A4
   {0x51, 0, 32},  // ADRV_0x51
   {0x730, 1, 8},  // tester present for ADAS ECU disable
+  {0x400, 0, 8},  // SVM_STATUS_400 BVM_VIEW spoof (CanfdBvmView)
   {0x12A, 1, 16}, // LFA
   {0x160, 1, 16}, // ADRV_0x160
   {0x1E0, 1, 16}, // LFAHDA_CLUSTER
@@ -100,6 +101,7 @@ const CanMsg HYUNDAI_CANFD_HDA1_TX_MSGS[] = {
   {0x1E0, 0, 16}, // LFAHDA_CLUSTER
   {0x160, 0, 16}, // ADRV_0x160
   {0x7D0, 0, 8},  // tester present for radar ECU disable
+  {0x400, 0, 8},  // SVM_STATUS_400 BVM_VIEW spoof (CanfdBvmView)
   {0x1AA, 2, 16}, // CRUISE_ALT_BUTTONS , carrot
   {203, 0, 24}, // CB
   {373, 2, 24}, // TCS(0x175)
@@ -253,7 +255,7 @@ static uint32_t hyundai_canfd_get_checksum(const CANPacket_t* to_push) {
 
 typedef struct {
   int addr;
-  int bus;              // forwarding block ´ë»ó tx bus: 0 or 2
+  int bus;              // forwarding block ëŒ€ìƒ tx bus: 0 or 2
   int hz;
   uint32_t timeout_us;
   uint32_t last_tx_us;
@@ -261,7 +263,7 @@ typedef struct {
   bool tx_active;
 } CanfdTxState;
 
-// forwarding block¿ë: bus 0,2¸¸ »ç¿ë
+// forwarding blockìš©: bus 0,2ë§Œ ì‚¬ìš©
 CanfdTxState canfd_tx_states[] = {
   {0x50,  0, 100, 0U, 0U, 0U, false}, // 80:  LKAS
   {0x51,  0, 100, 0U, 0U, 0U, false}, // 81:  ADRV_0x51
@@ -360,12 +362,21 @@ static bool canfd_should_block_fwd(int tx_bus, int addr, uint32_t now) {
 #define CANFD_BFWD_MAX_QUEUE 6
 #define CANFD_BFWD_START_COUNT 2
 #define CANFD_BFWD_REUSE_MAX 2
+// Drain a persistent LFA backlog caused by producer/stock clock drift, one command
+// at a time. Require 100 consecutive deep, request-ON pops so fault-avoidance OFF
+// pulses and their minimum ON run are not shortened by trimming. Only skip when
+// the step from the last output is no larger than the ordinary next output's step,
+// and at most 10. Keep the six-entry burst reserve, prefill and other IDs unchanged.
+#define CANFD_BFWD_TARGET_COUNT 2U
+#define CANFD_BFWD_TRIM_POPS 100U  // > 89 valid request frames; <= 255 (uint8_t deep_pops)
+#define CANFD_BFWD_TRIM_MAX_STEP 10
 #define CANFD_BFWD_DIAG_INTERVAL_US 5000000U
 
 typedef struct {
   int addr;
   int dst_bus;
   bool enabled;
+  bool trim;
 
   bool started;
   uint8_t head;
@@ -379,6 +390,8 @@ typedef struct {
   uint32_t last_push_us;
   uint32_t last_push_dt_us;
   uint32_t overflow_count;
+  uint8_t deep_pops;
+  uint32_t trim_count;
   uint32_t reuse_diag_last_us;
   uint32_t reuse_diag_count;
   uint32_t reuse_diag_exhausted;
@@ -390,7 +403,7 @@ typedef struct {
 
 CanfdBufferedFwd canfd_bfwd[] = {
   {.addr = 0x1A0, .dst_bus = 0, .enabled = true },  // SCC_CONTROL
-  {.addr = 0x12A, .dst_bus = 0, .enabled = true },  // LFA
+  {.addr = 0x12A, .dst_bus = 0, .enabled = true, .trim = true },  // LFA
   {.addr = 0x0CB, .dst_bus = 0, .enabled = true },  // LFA_ALT
   {.addr = 0x0EA, .dst_bus = 2, .enabled = true },  // MDPS
   {.addr = 0x1AA, .dst_bus = 2, .enabled = true },  // CRUISE_ALT_BUTTONS
@@ -448,6 +461,8 @@ static void canfd_bfwd_reset(CanfdBufferedFwd* st) {
   st->last_push_us = 0U;
   st->last_push_dt_us = 0U;
   st->overflow_count = 0U;
+  st->deep_pops = 0U;
+  st->trim_count = 0U;
   st->reuse_diag_last_us = 0U;
   st->reuse_diag_count = 0U;
   st->reuse_diag_exhausted = 0U;
@@ -469,6 +484,7 @@ static void canfd_bfwd_push(CanfdBufferedFwd* st, const CANPacket_t* pkt) {
     st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
     st->count--;
     st->overflow_count++;
+    st->deep_pops = 0U;
   }
 
   canfd_copy_packet(&st->q[st->tail], pkt);
@@ -482,6 +498,28 @@ static void canfd_bfwd_push(CanfdBufferedFwd* st, const CANPacket_t* pkt) {
   }
 }
 
+// LFA layout as in hyundai_canfd_tx_hook: torque in bytes 5-6, steer request bit 52.
+static int canfd_bfwd_lfa_torque(const CANPacket_t* pkt) {
+  return (int)(((GET_BYTE(pkt, 6) & 0xFU) << 7U) | (GET_BYTE(pkt, 5) >> 1U)) - 1024;
+}
+
+static bool canfd_bfwd_trim_active(const CanfdBufferedFwd* st) {
+  const CANPacket_t* drop = &st->q[st->head];
+  const CANPacket_t* next = &st->q[(st->head + 1U) % CANFD_BFWD_MAX_QUEUE];
+  return GET_BIT(drop, 52U) && GET_BIT(next, 52U) &&
+         (!st->has_last_pkt || GET_BIT(&st->last_pkt, 52U));
+}
+
+static bool canfd_bfwd_trim_ok(const CanfdBufferedFwd* st) {
+  const CANPacket_t* drop = &st->q[st->head];
+  const CANPacket_t* next = &st->q[(st->head + 1U) % CANFD_BFWD_MAX_QUEUE];
+  int last = canfd_bfwd_lfa_torque(&st->last_pkt);
+  int step = canfd_bfwd_lfa_torque(next) - last;
+  int normal_step = canfd_bfwd_lfa_torque(drop) - last;
+  // Merely bounding the skipped step by 10 would turn 0 -> 5 -> 10 into 0 -> 10.
+  return st->has_last_pkt && (ABS(step) <= CANFD_BFWD_TRIM_MAX_STEP) && (ABS(step) <= ABS(normal_step));
+}
+
 static bool canfd_bfwd_pop(CanfdBufferedFwd* st, CANPacket_t* pkt) {
   if ((st == NULL) || !st->enabled) {
     return false;
@@ -491,11 +529,26 @@ static bool canfd_bfwd_pop(CanfdBufferedFwd* st, CANPacket_t* pkt) {
     return false;
   }
 
+  // Backlog trim, see CANFD_BFWD_TRIM_POPS.
+  if (st->trim && (st->count > CANFD_BFWD_TARGET_COUNT) && canfd_bfwd_trim_active(st)) {
+    if (st->deep_pops < CANFD_BFWD_TRIM_POPS) {
+      st->deep_pops++;
+    }
+    if ((st->deep_pops >= CANFD_BFWD_TRIM_POPS) && canfd_bfwd_trim_ok(st)) {
+      st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
+      st->count--;
+      st->trim_count++;
+      st->deep_pops = 0U;
+    }
+  } else {
+    st->deep_pops = 0U;
+  }
+
   canfd_copy_packet(pkt, &st->q[st->head]);
   st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
   st->count--;
 
-  // ¸¶Áö¸· Á¤»ó packet ÀúÀå
+  // ë§ˆì§€ë§‰ ì •ìƒ packet ì €ìž¥
   canfd_copy_packet(&st->last_pkt, pkt);
   st->has_last_pkt = true;
   st->reuse_left = CANFD_BFWD_REUSE_MAX;
@@ -733,6 +786,20 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
+  // SVM_STATUS_400(0x400) spoof: a cluster display status. Byte 4 is the camera view (a 3-bit single-window
+  // state: 1..3 left, 4..6 right, 7 the stock both-sides view); openpilot never sends 0 (off) or a probe
+  // value above 7. Every other byte must stay 0, exactly as the car sends it.
+  if (addr == 0x400) {
+    int bvm_view = GET_BYTE(to_send, 4);
+    bool shape_ok = (bvm_view >= 1) && (bvm_view <= 7) &&
+                    (GET_BYTE(to_send, 0) == 0U) && (GET_BYTE(to_send, 1) == 0U) &&
+                    (GET_BYTE(to_send, 2) == 0U) && (GET_BYTE(to_send, 3) == 0U) &&
+                    (GET_BYTE(to_send, 5) == 0U) && (GET_BYTE(to_send, 6) == 0U) && (GET_BYTE(to_send, 7) == 0U);
+    if (!shape_ok) {
+      tx = false;
+    }
+  }
+
   // ACCEL: safety check
   if (addr == 0x1a0) {
     int desired_accel_raw = (((GET_BYTE(to_send, 17) & 0x7U) << 8) | GET_BYTE(to_send, 16)) - 1023U;
@@ -765,7 +832,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   if (violation) {
     tx = false;
   }
-  else if (hyundai_canfd_buffered_fwd) {
+  // The outer hook still calls us for a rejected DLC/relay state. Such a packet
+  // must not enter a FIFO and be emitted later through stock forwarding.
+  const bool accepted = tx && !relay_malfunction &&
+                        tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len);
+  if (accepted && hyundai_canfd_buffered_fwd) {
     CanfdBufferedFwd* bfwd = canfd_bfwd_find(addr, GET_BUS(to_send));
     if (bfwd != NULL) {
       canfd_bfwd_push(bfwd, to_send);
@@ -778,8 +849,6 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
 
   // Only an accepted replacement may suppress stock forwarding. The outer
   // hook's allowlist/relay rejection happens after this hook returns.
-  const bool accepted = tx && !relay_malfunction &&
-                        tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len);
   canfd_record_tx_time(GET_BUS(to_send), addr, accepted);
 
   // Held only once accepted: the rx_tx hook sends a held frame without passing the tx hook or the allowlist again.
@@ -861,7 +930,7 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
       CANPacket_t buffered_pkt;
       bool use_buffered = canfd_bfwd_pop(bfwd, &buffered_pkt);
 
-      // queue°¡ ºñ¾úÀ¸¸é ¸¶Áö¸· Á¤»ó°ªÀ» 1~2È¸ Àç»ç¿ë
+      // queueê°€ ë¹„ì—ˆìœ¼ë©´ ë§ˆì§€ë§‰ ì •ìƒê°’ì„ 1~2íšŒ ìž¬ì‚¬ìš©
       if (!use_buffered) {
         use_buffered = canfd_bfwd_reuse_last(bfwd, &buffered_pkt);
         if (use_buffered) {
@@ -887,6 +956,7 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
             print(", max_age_us:"); putui(bfwd->reuse_diag_max_age_us);
             print(", max_dt_us:"); putui(bfwd->reuse_diag_max_dt_us);
             print(", overflow:"); putui(bfwd->overflow_count);
+            print(", trim:"); putui(bfwd->trim_count);
             print("\n");
             bfwd->reuse_diag_last_us = now_us;
             bfwd->reuse_diag_count = 0U;

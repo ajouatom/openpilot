@@ -8,6 +8,10 @@ impl Input {
     /// # Errors
     /// Returns a native connection/receive failure; absent or stale input has no frame.
     pub fn poll(&mut self, now: f64) -> Result<(), Error> {
+        if self.remote.is_some() {
+            self.poll_remote(now);
+            return Ok(());
+        }
         if !self.ensure_connection(now)? || now - self.last_poll < FRAME_POLL_SECONDS {
             return Ok(());
         }

@@ -21,7 +21,7 @@ use openpilot_control_policy::{
 /// (`desiredCurvatureTarget`), so `liveDelay` includes it; places that need
 /// the actuator alone subtract it. Same value as
 /// `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
-pub const LANELESS_SMOOTH_S: f64 = 0.1;
+pub const LANELESS_SMOOTH_S: f64 = drive::LANELESS_CURVATURE_SMOOTH_TAU;
 
 /// The model's left/right turn and lane change probabilities (desire indices 1..=4).
 fn keeping_lane(desire: &[f64]) -> bool {
@@ -384,7 +384,9 @@ impl Controls {
                     f64::from(params.integer("TurnCurvGain")?) * 0.01,
                 )
             };
-            (turn + correction + boost + pocket, Some(LANELESS_SMOOTH_S))
+            let target = turn + correction + boost + pocket;
+            let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
+            (target, Some(tau))
         };
         self.target = aim;
         let new = match filter {

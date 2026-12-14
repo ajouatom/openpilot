@@ -166,6 +166,7 @@ pub fn run(
                                                               // carrot 2accb1fa3: a Kick car has no native voice route.
         let native = !cp.get_passive()
             && !support.kick
+            && !support.kick_no_lever
             && ((brand == "volkswagen" && flags & 16384 != 0)
                 || (brand == "hyundai" && flags & HYUNDAI_NATIVE == HYUNDAI_NATIVE));
         (brand == "tesla" && flags & 32 != 0, native) // TeslaFlags.AUTO_TURN_SIGNALS
@@ -263,10 +264,11 @@ pub fn run(
         }
         let (lateral, longitudinal) = state.action_times();
         let model_controls = openpilot_driving_modeld::usb_model::Controls {
-            desire: i32::from(publication.desire.desire),
+            desire: i32::from(publication.desire.model_desire()),
             is_rhd: sources.monitoring.get_is_r_h_d(),
             lateral_time: lateral,
             longitudinal_time: longitudinal,
+            speed: f64::from(sources.car.get_v_ego()),
         };
         runtime.update_inputs(model_controls);
         let start = Instant::now();
@@ -306,7 +308,7 @@ pub fn run(
             ),
         };
         let mut desire = [0.0; 8];
-        let desire_index = usize::from(u16::from(publication.desire.desire));
+        let desire_index = usize::from(u16::from(publication.desire.model_desire()));
         if let Some(value) = desire.get_mut(desire_index) {
             *value = 1.0;
         }
@@ -538,6 +540,7 @@ pub fn run(
                         sources.control,
                         &params,
                         &publication.desire,
+                        support.kick_no_lever,
                         desire_now,
                     )?,
                 },

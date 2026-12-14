@@ -1,7 +1,11 @@
 use std::{env, path::PathBuf};
 
 fn main() {
-    if env::var_os("CARGO_FEATURE_NATIVE_SKIP_MIRI").is_none() {
+    // Android (the Jetlink app's phone HUD) has no POSIX shm_open: the phone
+    // renderer feeds isolated subscribers from USB snapshots, never msgq.
+    if env::var_os("CARGO_FEATURE_NATIVE_SKIP_MIRI").is_none()
+        || env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+    {
         return;
     }
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))

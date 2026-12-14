@@ -26,6 +26,10 @@ pub struct Hyundai {
     pub spas: super::spas_signals::SpasSignals,
     spas_logged: (String, f64),
     pub kick: super::kick::Kick,
+    kick_logged: &'static str,
+    /// `ClassicCgwBlinker` (classic CAN only, opt-in test switch).
+    pub cgw: super::cgw_kick::CgwKick,
+    cgw_logged: (&'static str, u8),
 }
 
 impl Hyundai {
@@ -51,9 +55,17 @@ impl Hyundai {
             state.config.bus.ecan,
             &state.config.candidate,
         );
-        let kick = super::kick::Kick::new(
+        let mut kick = super::kick::Kick::new(
             state.config.kick && state.config.flags & f::CANFD != 0,
             state.config.bus,
+        );
+        kick.no_lever = state.config.kick_no_lever;
+        if state.config.kick_alt_stalk {
+            kick.stalk_address = super::spas::ALT_STALK;
+        }
+        kick.no_stock = state.config.kick_no_stock;
+        let cgw = super::cgw_kick::CgwKick::new(
+            state.config.classic_cgw && state.config.flags & f::CANFD == 0,
         );
         Ok(Self {
             state,
@@ -61,6 +73,9 @@ impl Hyundai {
             spas,
             spas_logged: (String::new(), 0.),
             kick,
+            kick_logged: "idle",
+            cgw,
+            cgw_logged: ("idle", 0),
         })
     }
 
@@ -76,6 +91,10 @@ impl Hyundai {
             self.kick.refresh(&self.state.settings, now);
             self.kick
                 .observe(packets, message.get_root::<car_state::Builder<'_>>()?, now);
+        }
+        if self.cgw.configured {
+            self.cgw.refresh(&self.state.settings, now);
+            self.cgw.observe(packets, now);
         }
         Ok(message)
     }
@@ -128,15 +147,58 @@ impl Hyundai {
                 && fresh("carControl")
                 && fresh("modelV2");
             self.kick.update(valid, now);
+            // carrot 5ab1b474d: the model lane phase only while the kick inputs
+            // are valid.
+            let lane = input
+                .model
+                .filter(|_| valid)
+                .and_then(|model| {
+                    use openpilot_cereal::log_capnp::{LaneChangeDirection, LaneChangeState};
+                    let meta = model.get_meta().ok()?;
+                    let phase = match meta.get_lane_change_state().ok()? {
+                        LaneChangeState::Off => "off",
+                        LaneChangeState::PreLaneChange => "preLaneChange",
+                        LaneChangeState::LaneChangeStarting => "laneChangeStarting",
+                        LaneChangeState::LaneChangeFinishing => "laneChangeFinishing",
+                    };
+                    let direction = match meta.get_lane_change_direction().ok()? {
+                        LaneChangeDirection::Left => "left",
+                        LaneChangeDirection::Right => "right",
+                        LaneChangeDirection::None => "none",
+                    };
+                    Some(super::bluetooth_tap::LaneState { phase, direction })
+                })
+                .unwrap_or(super::bluetooth_tap::LaneState::UNKNOWN);
+            let lateral_active = input.control.get_lat_active();
             match input.subscribers {
                 Some(subs) => {
-                    self.kick
-                        .request(cs, now, input.initialized, subs, &self.state.settings)?;
+                    self.kick.request(
+                        cs,
+                        now,
+                        input.initialized,
+                        subs,
+                        &self.state.settings,
+                        lane,
+                        lateral_active,
+                    )?;
                 }
                 None => self.kick.direction = 0,
             }
             // The SPAS lease path owns APRK when it is on; an idle state
             // still gives the ECU back after the Kick was switched off.
+            if self.kick.test_status != self.kick_logged {
+                self.kick_logged = self.kick.test_status;
+                self.state.inputs.diagnostics.logs.push(crate::core::VehicleLog {
+                    level: crate::query::DiagnosticLevel::Info,
+                    message: format!(
+                        "hyundai_kick_test status={} direction={} output_ready={} no_lever={}",
+                        self.kick.test_status,
+                        self.kick.direction,
+                        self.kick.output_ready,
+                        self.kick.no_lever
+                    ),
+                });
+            }
             if self.state.config.flags & f::CANFD_SPAS_BLINKERS == 0 && self.kick.aprk_running() {
                 spas_sends.extend(self.kick.aprk_blinkers(
                     &mut self.controller.writer,
@@ -145,6 +207,33 @@ impl Hyundai {
                 )?);
             }
         }
+        if self.cgw.configured {
+            let fresh = |name: &str| {
+                input.subscribers.is_some_and(|subs| {
+                    subs.topic(name).is_ok_and(|t| {
+                        t.valid && t.alive && (0. ..0.2).contains(&(now - t.receive_time))
+                    })
+                })
+            };
+            let cs = self
+                .state
+                .out
+                .get_root_as_reader::<car_state::Reader<'_>>()?;
+            let valid = cs.get_can_valid()
+                && !input.impact_reboot
+                && input.model.is_some()
+                && fresh("carControl")
+                && fresh("modelV2");
+            self.cgw.update(valid, now);
+            match input.subscribers {
+                Some(subs) => {
+                    self.cgw
+                        .request(cs, now, input.initialized, subs, &self.state.settings)?;
+                }
+                None => self.cgw.direction = 0,
+            }
+        }
+        let engaged = input.control.get_enabled();
         let isolation_mask = input
             .model
             .and_then(|model| model.get_meta().ok())
@@ -164,7 +253,38 @@ impl Hyundai {
                 .get_root_as_reader::<car_state::Reader<'_>>()?;
             self.kick.feedback(cs, now, &output.can);
         }
+        if self.cgw.configured {
+            let cs = self
+                .state
+                .out
+                .get_root_as_reader::<car_state::Reader<'_>>()?;
+            let frames = self
+                .cgw
+                .frames(cs, engaged, isolation_mask, now, &self.state.settings);
+            self.cgw.feedback(now, &frames);
+            output.can.extend(frames);
+            self.log_cgw();
+        }
         Ok(output)
+    }
+    /// One line per status or side change, so a drive or parked test can be
+    /// read back from the rlog.
+    fn log_cgw(&mut self) {
+        let c = &self.cgw;
+        if (c.status, c.direction) != self.cgw_logged {
+            self.state
+                .inputs
+                .diagnostics
+                .logs
+                .push(crate::core::VehicleLog {
+                    level: crate::query::DiagnosticLevel::Info,
+                    message: format!(
+                        "hyundai_classic_cgw status={} direction={} sent={} test={} lamp_sent={}",
+                        c.status, c.direction, c.sent, c.test_value, c.lamp_sent
+                    ),
+                });
+            self.cgw_logged = (c.status, c.direction);
+        }
     }
     /// carrot card.py `cloudlog.event('hyundai_spas', ...)`: on every status
     /// change, and once a second while a session or a parked trial runs.

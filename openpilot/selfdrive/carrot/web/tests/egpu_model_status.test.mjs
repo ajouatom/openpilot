@@ -245,3 +245,25 @@ test("host reasons use Korean translations while preserving unknown diagnostics"
     assert.ok(elements.get("jetlinkHealth").textContent.endsWith(expected));
   }
 });
+
+test('Jetson card describes the connected engine and clears its name on disconnect', t => {
+  const saved = globalThis.document;
+  t.after(() => { globalThis.document = saved; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (id === "externalModelLibrary") return null;
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { remove() {} } });
+    return elements.get(id);
+  } };
+  const library = { effective: 'n16', models: [{ id: 'n16', name: 'N16 Nav' }] };
+  const host = {
+    label: 'jetSON', state: 'ready', severity: 'ok', addresses: ['10.132.239.70'],
+    temp_c: 60.7, sha256: '82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e',
+  };
+  CarrotEgpuModel.render({ available: false, library, jetlink: host });
+  assert.equal(elements.get('egpuModelTitle').textContent, 'jetSON N16 KR v8');
+  assert.match(elements.get('jetlinkHealth').textContent, /10\.132\.239\.70.*60\.7 °C/);
+  CarrotEgpuModel.render({ available: false, library, jetlink: { ...host, state: 'retrying', severity: 'error' } });
+  assert.equal(elements.get('egpuModelTitle').textContent, 'jetSON');
+  assert.equal(elements.get('egpuModelCard').dataset.state, 'error');
+});

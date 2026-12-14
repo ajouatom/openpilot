@@ -119,6 +119,7 @@ impl Preparation {
                 is_rhd: false,
                 lateral_time: 0.2,
                 longitudinal_time: 0.2,
+                speed: 0.0,
             });
             let started = Instant::now();
             model.infer(&frames, &frames, [identity, identity])?;

@@ -145,6 +145,12 @@ impl Navigation {
             if input.segment_timestamp > self.segment_timestamp && !padding {
                 self.segment_timestamp = input.segment_timestamp;
                 let segment = Segment::decode(data)?;
+                let curve_age = i128::from(input.last_update) - i128::from(input.segment_timestamp);
+                if input.segment_timestamp > 0
+                    && (0..=super::curve::HDA_TIMEOUT_NS).contains(&curve_age)
+                {
+                    self.curve.apply_segment(&segment, input.segment_timestamp);
+                }
                 let previous = (self.route_state, self.route_path);
                 self.route_state = segment.route;
                 self.route_path = if [0, 1].contains(&segment.route) {
@@ -173,6 +179,20 @@ impl Navigation {
             self.route_path = None;
             self.clear_route_filtered();
         }
+        // PV5 (source `navi_curve_segment_099`): 0x099 drives only the curve route state.
+        if let Some(data) = input.curve_segment {
+            let padding = (1..=8).all(|index| {
+                data.get(format!("BYTE_{index}").as_str())
+                    .copied()
+                    .unwrap_or(0.)
+                    == 255.
+            });
+            if input.segment_timestamp > self.curve.segment_timestamp && !padding {
+                let segment = Segment::decode(data)?;
+                self.curve.apply_segment(&segment, input.segment_timestamp);
+            }
+        }
+        self.curve.expire_route(input.last_update);
         Ok(())
     }
 }

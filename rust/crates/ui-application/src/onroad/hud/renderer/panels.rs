@@ -116,6 +116,7 @@ impl Hud {
                 .map_err(crate::Error::from)?,
             set_speed_kph: self.set_speed,
             max_label: &self.context.tr("MAX"),
+            vehicle_navi_active: false,
         }
         .compute();
         if override_.active {

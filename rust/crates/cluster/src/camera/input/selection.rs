@@ -7,6 +7,9 @@ impl Input {
     /// # Errors
     /// Returns a target queue/connection/receive failure. A switch waits for its first frame.
     pub fn select_stream(&mut self, prefer_wide: bool, now: f64) -> Result<bool, Error> {
+        if self.remote.is_some() {
+            return Ok(self.select_remote(prefer_wide, now));
+        }
         self.discover(now);
         let wide = self.available.contains(&VisionStream::WideRoad);
         let desired = if wide && (prefer_wide || !self.available.contains(&VisionStream::Road)) {

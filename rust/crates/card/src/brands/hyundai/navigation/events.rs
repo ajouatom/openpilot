@@ -17,8 +17,11 @@ impl Navigation {
             self.pv5_section(input)?;
         }
         let hda = self.ev4 && input.hda_timestamp > 0;
-        self.available =
-            self.available || input.profile_timestamp > 0 || hda || self.speed_zone_active;
+        self.available = self.available
+            || input.profile_timestamp > 0
+            || input.profile_4b8_timestamp > 0
+            || hda
+            || self.speed_zone_active;
         output.available = self.available;
         self.camera_target = None;
         let camera_speed = if camera { output.speed_limit } else { 0. };
@@ -45,6 +48,60 @@ impl Navigation {
         };
         let section = range > 0. && range < 511.;
         self.update_route(input)?;
+        let curve_reset = self
+            .route_reset_timestamp
+            .max(self.curve.route_reset_timestamp);
+        if let Some(proshort) = input.proshort {
+            self.curve.consume_proshort(
+                proshort,
+                input.proshort_timestamp,
+                curve_reset,
+                self.total_distance,
+                false,
+            );
+        }
+        if !self.wrapped && !self.ev4 && input.proshort_4b7_size == 8 {
+            if let Some(proshort) = input.proshort_4b7 {
+                self.curve.consume_proshort(
+                    proshort,
+                    input.proshort_4b7_timestamp,
+                    curve_reset,
+                    self.total_distance,
+                    true,
+                );
+            }
+        }
+        if let Some(ramp) = input.ramp {
+            self.curve.consume_ramp(
+                ramp,
+                input.ramp_timestamp,
+                curve_reset,
+                self.total_distance,
+                false,
+            );
+        }
+        if !self.wrapped && !self.ev4 && input.ramp_4b0_size == 8 {
+            if let Some(ramp) = input.ramp_4b0 {
+                self.curve.consume_ramp(
+                    ramp,
+                    input.ramp_4b0_timestamp,
+                    curve_reset,
+                    self.total_distance,
+                    true,
+                );
+            }
+        }
+        if let Some(stub) = input.stub {
+            self.curve
+                .consume_stub(stub, input.stub_timestamp, curve_reset, self.total_distance);
+        }
+        output.curve = self.curve.update_outputs(
+            self.total_distance,
+            input.hda,
+            input.hda_timestamp,
+            input.last_update,
+            input.blinkers,
+        );
         let controlled_access = self.controlled_access(input);
         if controlled_access {
             self.clear_school();
@@ -56,55 +113,15 @@ impl Navigation {
             let timestamp = input.profile_timestamp;
             if timestamp > self.profile_timestamp {
                 self.profile_timestamp = timestamp;
-                let profile = Profile::decode(data)?;
-                if profile.profile_type == 16
-                    && !self.wrapped
-                    && timestamp > self.route_reset_timestamp
-                {
-                    self.camera_policy.add_preview(
-                        profile.value,
-                        f64::from(profile.offset),
-                        self.total_distance,
-                    );
-                }
-                if let Some((kind, speed, subtype)) = profile.classify() {
-                    if timestamp > self.route_reset_timestamp {
-                        match kind {
-                            EventType::SpeedZone => {
-                                if !self.wrapped {
-                                    if self.profile_allowed(EventType::Camera, profile)
-                                        && speed > 30.
-                                    {
-                                        self.speed_zone_active = true;
-                                        self.speed_zone_speed = speed;
-                                    }
-                                    if self.school_control {
-                                        if speed == 30.
-                                            && camera
-                                            && output.speed_limit == 30.
-                                            && !controlled_access
-                                        {
-                                            self.school_active = true;
-                                            self.school_start_distance = self.total_distance;
-                                            self.school_uses_status = true;
-                                        } else {
-                                            self.clear_school();
-                                        }
-                                    }
-                                }
-                            }
-                            EventType::Camera | EventType::Bump => {
-                                if self.profile_allowed(kind, profile)
-                                    && (!controlled_access
-                                        || (kind != EventType::Bump
-                                            && !(kind == EventType::Camera && speed == 30.)))
-                                {
-                                    self.add_event(kind, speed, subtype, profile.offset);
-                                }
-                            }
-                        }
-                    }
-                }
+                self.handle_profile(data, timestamp, output, camera, controlled_access)?;
+            }
+        }
+        // carrot a76e989f: GV80 head units send the same PROLONG profile on 0x4B8.
+        if let Some(data) = input.profile_4b8 {
+            let timestamp = input.profile_4b8_timestamp;
+            if !self.wrapped && !self.ev4 && timestamp > self.profile_4b8_timestamp {
+                self.profile_4b8_timestamp = timestamp;
+                self.handle_profile(data, timestamp, output, camera, controlled_access)?;
             }
         }
         if position_seen {
@@ -234,5 +251,60 @@ impl Navigation {
             output.active = true;
         }
         Ok(has_camera)
+    }
+
+    fn handle_profile(
+        &mut self,
+        data: &super::Values,
+        timestamp: u64,
+        output: &Output,
+        camera: bool,
+        controlled_access: bool,
+    ) -> Result<(), Error> {
+        let profile = Profile::decode(data)?;
+        if profile.profile_type == 16 && !self.wrapped && timestamp > self.route_reset_timestamp {
+            self.camera_policy.add_preview(
+                profile.value,
+                f64::from(profile.offset),
+                self.total_distance,
+            );
+        }
+        if let Some((kind, speed, subtype)) = profile.classify() {
+            if timestamp > self.route_reset_timestamp {
+                match kind {
+                    EventType::SpeedZone => {
+                        if !self.wrapped {
+                            if self.profile_allowed(EventType::Camera, profile) && speed > 30. {
+                                self.speed_zone_active = true;
+                                self.speed_zone_speed = speed;
+                            }
+                            if self.school_control {
+                                if speed == 30.
+                                    && camera
+                                    && output.speed_limit == 30.
+                                    && !controlled_access
+                                {
+                                    self.school_active = true;
+                                    self.school_start_distance = self.total_distance;
+                                    self.school_uses_status = true;
+                                } else {
+                                    self.clear_school();
+                                }
+                            }
+                        }
+                    }
+                    EventType::Camera | EventType::Bump => {
+                        if self.profile_allowed(kind, profile)
+                            && (!controlled_access
+                                || (kind != EventType::Bump
+                                    && !(kind == EventType::Camera && speed == 30.)))
+                        {
+                            self.add_event(kind, speed, subtype, profile.offset);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

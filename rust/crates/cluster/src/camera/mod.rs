@@ -1,6 +1,7 @@
 //! `LiveRoadCamera`'s source-owned `VisionIPC` and NV12 upload path (MIT).
 mod external;
 pub mod input;
+pub mod remote;
 mod textures;
 use input::Input;
 use num_traits::ToPrimitive;
@@ -69,6 +70,20 @@ impl LiveRoadCamera {
             input,
             textures: Textures::default(),
             external: Some(external::External::new(context, renderer)?),
+        })
+    }
+    /// Draws the camera previews of Jetlink HUD snapshots (phone HUD).
+    /// # Errors
+    /// Returns shader initialization failure.
+    pub fn remote(
+        renderer: &mut Renderer,
+        feed: std::sync::Arc<remote::Feed>,
+    ) -> Result<Self, Error> {
+        renderer.camera_shader(openpilot_startup_ui::camera::Style::Cluster, false)?;
+        Ok(Self {
+            input: Input::remote(feed),
+            textures: Textures::default(),
+            external: None,
         })
     }
     #[must_use]

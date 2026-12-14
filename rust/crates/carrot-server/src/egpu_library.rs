@@ -72,10 +72,12 @@ fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
 /// drivingd reads it when it starts, so a change applies from the next drive.
 /// Keep in the order of drivingd's `internal_model::MODELS`.
 const INTERNAL_KEY: &str = "InternalDrivingModel";
-const INTERNAL_MODELS: [(&str, &str, &str); 3] = [
+const INTERNAL_MODELS: [(&str, &str, &str); 5] = [
     ("cd210", "CD210", "driving-models"),
     ("cheddar", "Cheddar", "driving-models-cheddar"),
     ("popv2", "POPv2", "driving-models-popv2"),
+    ("nd", "North Dakota", "driving-models-nd"),
+    ("dtr6", "DTR6", "driving-models-dtr6"),
 ];
 
 fn internal_status(repository: &Path) -> serde_json::Value {
@@ -131,6 +133,8 @@ pub fn status(repository: &Path) -> serde_json::Value {
         .status(monotonic())
         .unwrap_or_else(|error| serde_json::json!({"error": error.to_string()}));
     value["internal_model"] = internal_status(repository);
+    value["orin_model"] =
+        serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
     let cache = jetlink_cache();
     if let Some(pick) = openpilot_jetlink::app_pick::read(&cache) {
         let failed = openpilot_jetlink::app_pick::current(&cache).is_none();
@@ -174,10 +178,17 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let library = Library::for_runtime(&repository);
         let key = body["model"].as_str().unwrap_or_default();
+        if body["action"] == "orin" {
+            openpilot_jetlink::jetson_pick::save(&jetlink_cache(), key)
+                .map_err(|e| e.to_string())?;
+            return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
+        }
         if body["action"] == "internal" {
             select_internal(key)?;
             let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
             status["internal_model"] = internal_status(&repository);
+            status["orin_model"] =
+                serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
             return Ok(serde_json::json!({"ok": true, "library": status}));
         }
         let available = library.available().map_err(|e| e.to_string())?;
@@ -191,6 +202,8 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
         status["internal_model"] = internal_status(&repository);
+        status["orin_model"] =
+            serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
         if app_pick.is_ok() {
             status["app_pick"] = serde_json::json!({"model": key});
         }

@@ -42,22 +42,51 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         ),
         now,
     )?;
+    // carrot 51058773: optional fresh observations share one clock.
+    let latest = state
+        .inputs
+        .pt
+        .last_update
+        .max(state.inputs.cam.last_update);
+    let lamp_412 = super::canfd_signals::fresh_values(
+        &state.inputs,
+        Channel::Pt,
+        "BRAKE_LIGHT_412",
+        8,
+        latest,
+        300_000_000,
+    )?
+    .is_some_and(|lamp| lamp.get("STOP_LAMP") == Some(&1.));
     ret.set_brake_lights(
         brake
             || pt(state, ("TCS", "BrakeLight"), now)? == 1.
+            || lamp_412
             || ret.reborrow_as_reader().get_a_ego() < -0.5,
     );
-    ret.set_steering_rate_deg(float32(pt(
-        state,
-        ("STEERING_SENSORS", "STEERING_RATE"),
-        now,
-    )?)?);
+    if let Some(imu) = super::canfd_signals::fresh_values(
+        &state.inputs,
+        Channel::Pt,
+        "IMU_01_10MS",
+        32,
+        latest,
+        150_000_000,
+    )? {
+        if let Some(yaw) = imu.get("IMU_YawRtVal") {
+            ret.set_yaw_rate(float32(yaw.to_radians())?);
+        }
+    }
     let angle = if flags & f::ANGLE_CONTROL != 0 {
         pt(state, ("MDPS", "STEERING_ANGLE_2"), now)?
     } else {
         pt(state, ("STEERING_SENSORS", "STEERING_ANGLE"), now)?
     };
     ret.set_steering_angle_deg(float32(-angle)?);
+    // 0x125 carries an unsigned magnitude on this shared layout; its direction
+    // comes from the same sensor, angle-control cars included (carrot 51058773).
+    let mut rate_sign = std::mem::take(&mut state.steering_rate_sign);
+    let rate = rate_sign.update(&state.inputs, latest);
+    state.steering_rate_sign = rate_sign;
+    ret.set_steering_rate_deg(float32(rate?)?);
     let previous_trailer = state.trailer_connected;
     let trailer = state
         .inputs
@@ -131,6 +160,8 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             0
         });
     }
+    // carrot 51058773: an admitted front-corner BSD adds to either rear side.
+    let front = super::canfd_signals::front_bsd(&state.inputs, latest)?;
     if state.config.bsm {
         if let Some(channel) = state.bsm_channel {
             let left =
@@ -169,11 +200,6 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             ret.set_right_blindspot(right > 0.);
             // carrot rear_gap.tbt_bsd_inputs: fresh OEM right BSD only, for the
             // optional TBT physical-indicator trigger.
-            let latest = state
-                .inputs
-                .pt
-                .last_update
-                .max(state.inputs.cam.last_update);
             let available = state.inputs.message_fresh(
                 channel,
                 "BLINDSPOTS_REAR_CORNERS",
@@ -181,8 +207,9 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                 latest,
                 150_000_000,
             );
+            let front_right = front.is_some_and(|front| front[1]);
             ret.set_tbt_rear_inputs_available(available);
-            ret.set_tbt_right_rear_blocked(!available || right != 0.);
+            ret.set_tbt_right_rear_blocked(!available || right != 0. || front_right);
         } else if state.inputs.pt.seen_addresses.contains(&442) {
             state.bsm_channel = Some(Channel::Pt);
             state
@@ -197,6 +224,15 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                 .diagnostics
                 .prints
                 .push("######## BSM in CAM".into());
+        }
+    }
+    if state.config.bsm {
+        if let Some([left, right]) = front {
+            let reader = ret.reborrow_as_reader();
+            let (rear_left, rear_right) =
+                (reader.get_left_blindspot(), reader.get_right_blindspot());
+            ret.set_left_blindspot(rear_left || left);
+            ret.set_right_blindspot(rear_right || right);
         }
     }
     let previous_main = super::fd_buttons::main(state, now)?;
@@ -234,7 +270,16 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         ret.set_gear_shifter(GearShifter::Drive);
     }
     if state.capabilities.alt_gear {
-        ret.set_gear_step(int16(pt(state, ("GEAR_ALT", "GEAR_STEP"), now)?)?);
+        let step = int16(pt(state, ("GEAR_ALT", "GEAR_STEP"), now)?)?;
+        // carrot 51058773: GV80 GEAR_ALT holds a step only while in Drive.
+        let drive = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Drive;
+        ret.set_gear_step(
+            if state.config.candidate == "GENESIS_GV80" && !(drive && (1..=8).contains(&step)) {
+                0
+            } else {
+                step
+            },
+        );
     }
     let lanes = state
         .inputs

@@ -191,7 +191,8 @@ impl NativeInterface {
         }
         if bus == c.ego_speed_bus && address == 0xb4 {
             if let Some(v) = support::parse_toyota_speed_mps(data) {
-                self.set_ego_speed(v, time);
+                let scale = c.ego_speed_scale;
+                self.set_ego_speed(v * scale, time);
             }
             return Ok(None);
         }

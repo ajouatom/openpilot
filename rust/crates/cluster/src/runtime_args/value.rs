@@ -38,7 +38,7 @@ impl ArgumentValue for f64 {
 }
 impl ArgumentValue for i64 {
     fn parse_argument(value: &str) -> Result<Self, String> {
-        openpilot_ui_application::params::typed::integer_text(value)
+        openpilot_ui_core::typed_text::integer_text(value)
             .and_then(|value| value.parse().ok())
             .ok_or_else(|| format!("invalid or unrepresentable int value: {value:?}"))
     }

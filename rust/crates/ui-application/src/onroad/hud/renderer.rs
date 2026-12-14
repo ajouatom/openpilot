@@ -38,6 +38,7 @@ pub struct Snapshot {
 }
 type OverlayKey = (Option<crate::overlay_state::Key>, bool, bool, i32);
 pub struct Hud {
+    jetson: crate::onroad::hud::jetson::JetsonHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
     overlay_state: Option<crate::overlay_state::Shared>,
     state: WidgetState,
@@ -87,6 +88,7 @@ impl Hud {
             turns.push(canvas.texture(&format!("images/{path}.png"), Default::default())?);
         }
         Ok(Self {
+            jetson: Default::default(),
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(1),
             overlay_state: None,
             state: WidgetState::default(),
@@ -272,7 +274,7 @@ impl Hud {
         self.plot.paint(draw, rect)?;
         self.date(draw)?;
         self.tpms(draw)?;
-        common::badge(&self.context, draw, rect)?;
+        common::badge(&self.context, &mut self.jetson, draw, rect)?;
         Ok(())
     }
 }

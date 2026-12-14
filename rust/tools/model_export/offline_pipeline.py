@@ -87,14 +87,21 @@ def realize_prediction_heads(runner) -> int:
     Fusing head reductions into the final Concat makes every output lane run
     every head's reduction: Cheddar's r_645_… kernel (70 ms -> 32.7 ms once
     split), and the vision heads of CD210-style combined models (r_1576_…).
-    Descends through nested Concats (combine_outputs -> vision/policy).
+    Descends through nested Concats (combine_outputs -> vision/policy), and
+    through Slice/Gather/Reshape of a wrapped model's output
+    (wrap_legacy_supercombo.py reads North Dakota's heads out of nd/outputs,
+    whose own Concat would otherwise fuse into one r_6504_… kernel).
     """
     producers = {name: node for node in runner.graph_nodes for name in node.outputs}
     heads: list[Tensor] = []
+    seen: set[str] = set()
 
     def visit(name: str) -> None:
+        if name in seen:
+            return
+        seen.add(name)
         node = producers.get(name)
-        if node is not None and node.op in ("Cast", "Identity"):
+        if node is not None and node.op in ("Cast", "Identity", "Slice", "Gather", "Reshape"):
             visit(node.inputs[0])
         elif node is not None and node.op == "Concat":
             for source in node.inputs:
@@ -163,6 +170,9 @@ RECURRENT_STATES = ("state_img_q", "state_desire_q", "state_feat_q")
 # desire pulse (8), traffic convention (2), action times (2): the first twelve
 # values of CD210's packed inputs, so drivingd's PolicyInputs layout is shared.
 RECURRENT_PACKED = 12
+# A recurrent model that also takes v_ego [1,1] (the 2024 supercombo wrapper,
+# wrap_legacy_supercombo.py) gets it as a thirteenth packed value.
+RECURRENT_SPEED = "v_ego"
 
 
 def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, nv12: NV12Frame,
@@ -179,6 +189,10 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
     model_w, model_h = MEDMODEL_INPUT_SIZE
     if tuple(shapes["new_img"]) != (2, 6, model_h // 2, model_w // 2) or tuple(shapes["desire"]) != (8,):
         raise ExportError("unsupported recurrent driving input contract")
+    speed = RECURRENT_SPEED in shapes
+    if speed and tuple(shapes[RECURRENT_SPEED]) != (1, 1):
+        raise ExportError("unsupported recurrent speed input")
+    packed_len = RECURRENT_PACKED + int(speed)
     names = {"state_img_q": dtypes.uint8, "state_desire_q": dtypes.float32, "state_feat_q": dtypes.float32}
     initialized = list(loaded.initialized)
     states = {}
@@ -187,7 +201,7 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
         initialized.append(InitializedBuffer(states[name].uop.base, bytes(math.prod(shapes[name]) * dtype.itemsize)))
     with Context(DEV="CPU:LLVM"):
         host = {name: Tensor(np.zeros(shape, dtype=np.float32), device="NPY").realize()
-                for name, shape in (("tfm", (3, 3)), ("big_tfm", (3, 3)), ("packed_npy_inputs", (RECURRENT_PACKED,)))}
+                for name, shape in (("tfm", (3, 3)), ("big_tfm", (3, 3)), ("packed_npy_inputs", (packed_len,)))}
     frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
     big_frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
     frame_skip = ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ
@@ -198,8 +212,9 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
         packed = host["packed_npy_inputs"].to("QCOM")
         image = warped.to("QCOM")
         Tensor.realize(packed, image)
+        extra = {RECURRENT_SPEED: packed[12:13].reshape(1, 1)} if speed else {}
         outputs = loaded.runner({"new_img": image, "desire": packed[0:8], "traffic_convention": packed[8:10].reshape(1, 2),
-                                 "action_t": packed[10:12].reshape(1, 2), **states})
+                                 "action_t": packed[10:12].reshape(1, 2), **extra, **states})
         realize_prediction_heads(loaded.runner)
         model = outputs["outputs"].cast(dtypes.float32).contiguous()
         following = [outputs[f"next_{name}"].contiguous() for name in RECURRENT_STATES]

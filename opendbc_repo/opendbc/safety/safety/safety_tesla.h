@@ -334,6 +334,8 @@ static safety_config tesla_init(uint16_t param) {
 
   const uint16_t TESLA_FLAG_FSD_14 = 2;
   const uint16_t TESLA_FLAG_AUTO_SPEED_LIMIT = 4;
+  const uint16_t TESLA_FLAG_HW4_GEN2 = 16;
+  const bool tesla_hw4_gen2 = GET_FLAG(param, TESLA_FLAG_HW4_GEN2);
   tesla_fsd_14 = GET_FLAG(param, TESLA_FLAG_FSD_14);
   tesla_auto_speed_limit = GET_FLAG(param, TESLA_FLAG_AUTO_SPEED_LIMIT);
   tesla_auto_turn_signals = GET_FLAG(param, 8U);
@@ -373,6 +375,22 @@ static safety_config tesla_init(uint16_t param) {
     {.msg = {{0x311, 0, 7, .ignore_checksum = true, .ignore_counter = true,.frequency = 10U}, { 0 }, { 0 }}},   // UI_warning (blinkers, buckle switch & doors)
   };
 
+  static RxCheck tesla_model3_y_rx_checks_gen2[] = {
+    {.msg = {{0x1e5, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 100U}, { 0 }, { 0 }}},  // VehicleStatus replaces UI_warning
+    {.msg = {{0x2b9, 2, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 25U}, { 0 }, { 0 }}},   // DAS_control
+    {.msg = {{0x257, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 50U}, { 0 }, { 0 }}},   // DI_speed
+    {.msg = {{0x370, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 100U}, { 0 }, { 0 }}},  // EPAS3S_internalSAS
+    {.msg = {{0x118, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 100U}, { 0 }, { 0 }}},  // DI_systemStatus
+    {.msg = {{0x145, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 50U}, { 0 }, { 0 }}},   // ESP_status
+    {.msg = {{0x286, 0, 8, .ignore_checksum = true, .ignore_counter = true,.frequency = 10U}, { 0 }, { 0 }}},   // DI_state
+  };
+
+  if (tesla_hw4_gen2) {
+    if (tesla_longitudinal && tesla_auto_speed_limit) {
+      return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks_gen2, TESLA_M3_Y_AUTO_SPEED_TX_MSGS);
+    }
+    return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks_gen2, TESLA_M3_Y_TX_MSGS);
+  }
   if (tesla_longitudinal && tesla_auto_speed_limit) {
     return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks, TESLA_M3_Y_AUTO_SPEED_TX_MSGS);
   }

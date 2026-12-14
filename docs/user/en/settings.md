@@ -1,5 +1,8 @@
 # Understanding Settings
 
+
+Speed/distance display and entry follow the device metric preference. See [units and cruise long-press behavior](speed-deceleration.md).
+
 [한국어](../ko/settings.md)
 
 With **phone voice** in CarrotAssist 0.2.8, say “Find acceleration settings.” After granting setting access once on the device, say “Set acceleration setting zero to 240.” Direct commands work without ChatGPT or MCP registration. In the same voice session, you can follow a search with “Set the first one to 240”. [Phone voice instructions](carrot-assist.md)
@@ -180,7 +183,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
 | Steering limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
 
-`ATC lane change without BSD` (`AtcLaneChangeNoBsd`) defaults to `1`. Automatic turn control (ATC) starts by itself when it moves into an existing neighboring lane before a turn, without a BSD check, on the premise that the driver checks the side and rear. With `0` it starts by itself only after that side's BSD has worked this drive. See [the entry conditions](lane-change.md#atclanechangenobsd--atc-lane-change-without-bsd).
+`ATC lane change without BSD` (`AtcLaneChangeNoBsd`) defaults to `0`. When automatic turn control (ATC) moves into an existing neighboring lane before a turn, it starts by itself only after that side's BSD has worked this drive. On a car without BSD, set `1` to start without a BSD check; the driver must then check the side and rear. See [the entry conditions](lane-change.md#atclanechangenobsd--atc-lane-change-without-bsd).
 
 `Nav model map car heading` (`MapCarHeading`) defaults to `2`. The black-and-white route map navigation models such as N16 take is drawn at the position on the route, headed along the car's heading (`1`), and the route line is drawn only from 30 m behind to 260 m ahead with its first 10 m turned onto the car's heading (`2`). `0` is the original (position on the route, heading along the route 50 m behind and ahead). `Nav model command input` (`NavModelCommand`) defaults to `0`: the next maneuver type and distance (47 floats) are not given to the model, and the route reaches it through the map only; N16 does not use them as direction and they only shake its plan. `1` gives them as originally. `2` gives the NOO input v0 (route shape, current and next guidance, TMAP lane guidance, signal) and is only for models trained on it, not the current N16. Whatever the value, the same vector is logged on `nooInput` at 5 Hz while navigation or the recognizer is alive (to check it against the training data). The log also carries the recognizer stop line, crosswalk and line types, which the model does not get (the phone recognizer answers about once a second; NOO models learn them from the camera). See [the details](carrot-web.md#navigation-map-and-destination-search-navigation).
 
@@ -234,7 +237,7 @@ Hyundai/Kia/Genesis angle-control vehicles use the former combined mode 3 as sta
 
 Force-sensor trends do not establish loss of hand contact or driver consent to handover. Existing `steeringPressed` and driver monitoring remain unchanged. Making this behavior standard does not establish the same steering feel on every vehicle.
 
-### Speed and deceleration — 23 settings
+### Speed and deceleration — 29 settings
 
 | Section | Parameters | Purpose |
 |---|---|---|
@@ -242,6 +245,7 @@ Force-sensor trends do not establish loss of hand contact or driver consent to h
 | [Road speed limit](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit` | Desired-speed adjustment from the road limit |
 | [Speed bumps](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | Completion time, crossing speed, and early-release distance |
 | [Curves and turns](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | Curve slowing from curvature and distance, prompt recovery after confirmed easing, and route-turn speed |
+| [Stock navigation curves and junctions](#vehicle-navi-curve) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | Curve slowing from the CAN FD stock navigation curvature, exit-ramp curves, and an acceleration cap before forks and merges (trial, off by default) |
 | [Traffic lights](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust` | Stop/go detection, stop-position adjustment, and automatic stopped-vehicle alignment |
 
 `AutoNaviSpeedCtrlMode` is `0` off, `1` fixed speed cameras, `2` cameras plus speed bumps, or `3` those events plus mobile-camera events.
@@ -254,13 +258,17 @@ While external navigation is connected, deceleration, countdowns, and navigation
 
 `TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal.
 
-### Cruise and following gap — 30 settings overall, 27 on Hyundai/Kia/Genesis
+<a id="vehicle-navi-curve"></a>
+`VehicleNaviCurveControl` (stock navigation curve slowing) slows before curves from the route curvature that the CAN FD stock navigation sends (0x094/0x4BA·0x4B7, ramps 0x098/0x4B0, forks 0x09A/0x4BF) when no external navigation is connected. The default `0` is off. It acts only when the stock road class is motorway or IC/JC (1 or 2); the target speed is the speed from the curve radius × `VehicleNaviCurveSpeedFactor` (default 100%, 50–200%), never below `AutoCurveSpeedLowerLimit`. `VehicleNaviCurveCtrlEnd` (default 3 s) is how many seconds before the curve point slowing must be done. `VehicleNaviCurveMppControl` (default on) also slows without route guidance (most probable path), and `VehicleNaviRampCurveControl` (default on) adds the exit-ramp curves when an exit fork is within 600 m and only the blinker toward that exit is on. `VehicleNaviJunctionAssist` (default off) caps acceleration at 0.8 m/s² within 300 m of a fork or merge above 36 km/h while the accelerator is not pressed. Neither acts while external navigation is connected, and a curve route reset does not affect speed-camera or bump events. Trial feature, not yet verified on a car.
+
+### Cruise and following gap — 33 settings overall, 30 on Hyundai/Kia/Genesis
 
 | Section | Parameters | Purpose |
 |---|---|---|
 | [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | Eco, safe, normal, high-speed modes and automatic selection |
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | Stop position, stop entry, and restart behavior |
+| [Stop & go assist](#stop-go-assist) | `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength` | Low-speed slowing and stopping behind a lead, and following a departing lead at once (trial, off by default) |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Gap times, lane-change relief using selected leads, and deceleration margin (default 0%) |
 | [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
@@ -282,6 +290,9 @@ Deceleration preview operates independently of the response level. During active
 
 `LongTuning*` and `LongActuatorDelay` are advanced settings that directly affect vehicles using openpilot longitudinal control. Identified Ray EV Comma Pedal configurations expose these gains and apply saved values to speed PID. Other Hyundai, Kia, and Genesis configurations fix `LongTuningKpV`, `LongTuningKiV`, and `LongTuningKf` at the safe `100/0/100` values and hide them from settings. Toyota/Lexus fix and hide common gains at `0/0/100` to avoid duplicate correction before their dedicated controller. Some parameters have no effect when stock ACC remains responsible for acceleration and braking.
 
+<a id="stop-go-assist"></a>
+`StopGoLongAssist` (stop & go longitudinal assist) defaults to `0` (off). `1` adds up to 0.3 s of following time when closing on a slower lead inside the gap (up to 45 km/h, fading out by 65 km/h), strengthens weak braking behind a stopped lead below 3 m/s to fit the stop distance (down to -1.5 m/s²), and on CAN FD cars requests -0.5 m/s² braking if the car moves again after a stop that SCC has not confirmed as held. `2` also starts at once, without waiting for the stop distance, when a radar lead pulls away within 3 s of standstill (more than 0.3 m/s faster, 0.1 m/s² accelerating and 2.5 m away), up to 1.2 m/s²; it never does so during a signal stop, red light or E2E stop. `3` also eases the deceleration below 2 m/s behind a stopped lead, so the car may stop a little closer (at least 2.5 m from the lead). `StopGoStopStrength` and `StopGoStartStrength` (0–10, default 5 = the values above) scale the stop assist (0.06–0.6 s extra gap, braking floor -0.7 to -2.5 m/s²) and the departure assist (0.4–2.2 m/s², within the planner acceleration cap); `0` turns that part off. It does not act with the accelerator or brake pressed, during soft hold or a lane change. Trial feature, not yet verified on a car.
+
 `StoppingAccel` is adjustable again: default `-50`, range `-100 to -50`, step `10`. The stored value is multiplied by 0.01, with the same bounds enforced by control. Original stop-entry and braking behavior and vehicle-specific soft hold are restored; changes apply within about one second. See [Stopping and restarting](cruise-gap.md#stop-resume).
 
 `VEgoStopping` has a range of `10–100` and a default of `50`; `10` means `0.10 m/s`. Previously stored values below `10` are automatically raised to `10`, and control enforces the same minimum during driving.
@@ -295,11 +306,13 @@ These settings describe the car, harness, and device hardware configuration. Do 
 | Group | Parameters | Purpose |
 |---|---|---|
 | Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC connection, LDWS behavior, and speed-event haptics |
-| CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDA2 selection, cluster direct send, lane-change auto blinker, CAN FD diagnostics, HDP, and CCNC cluster display options |
+| CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 selection, cluster direct send, lane-change auto blinker, CAN FD diagnostics, HDP, CCNC cluster display options, and the cluster blind-spot camera view |
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC/front radar (including supported Bosch passive reception), front-track orientation, corner radar, and Carrot Radar processing and cut-in sensitivity |
 | Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
 | Vehicle assistance | `MaxAngleFrames`, `SpeedFromPCM` | Steering-angle frames and stock-SCC speed control |
 | Device hardware | `CommaPedalEnabled`, `HardwareC3xLite` | Comma Pedal permission for vehicles without ACC, and C3X Lite hardware configuration |
+
+`CanfdBvmView` (cluster blind-spot camera) sends 0x400 (SVM_STATUS) at the stock 5 Hz on CAN FD cars to show a side camera in the cluster. `0` off (default, back to `0` after a reboot), `1` left, `2` right, `3` the stock view value 7, `4` alternate sides (`CanfdBvmAltTime`, 0.1 s units, default 1.0 s, at least 0.2 s), `11–16` send the stock values 1–6 as-is (1–3 left, 4–6 right). `CanfdBvmReverse` shows `1` left or `2` right first while in reverse. Panda passes only the values 1–7, and nothing is sent on an HDA2 harness where ECAN is bus 1. Some cars have a stock SVM sending the same ID, so set it back to `0` if the cluster shows anything odd or warns. The panda safety code changed, so the panda firmware is updated after this update.
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
@@ -318,17 +331,35 @@ See [Radar tracks and corner radar](radar.md) before changing radar modes.
 
 Manual lane-change detection retains an established approach when valid width returns within 0.15s of the last valid observation. The output stage uses the detector’s lane-admission decision. [Detailed behavior](lane-change.md)
 
-Settings > Vehicle & Hardware > Indicator Control contains Automatic Indication, Output Device and Lever Behavior. Automatic Indication contains `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator` and `ModelPathIndicator`. Output Device contains `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerControl` and `CanfdBlinkerTest`. Lever Behavior contains `BlinkerLatchedTurn` and `LaneChangeLeverWait`.
+Settings > Vehicle & Hardware > Indicator Control contains Automatic Indication, Output Device and Lever Behavior. Automatic Indication contains `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator` and `ModelPathIndicator`. Output Device contains `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `CanfdBlinkerControl`, `CanfdBlinkerTest`, `ClassicCgwBlinker` and `ClassicCgwBlinkerTest`. Lever Behavior contains `BlinkerLatchedTurn` and `LaneChangeLeverWait`.
 
-**Panda/SPAS Indicator Output** (`CanfdBlinkerKick`) transmits requests from the common indication policy through Panda. It supports camera-SCC CAN-FD with ECAN SPAS 0x165 (24 bytes), 0x16A (32 bytes) and stalk 0x3C1 (8 bytes), without a model-name restriction. Manual lane changes, manual turns, model observations, navigation turns and voice lane changes use the existing common settings for starting, holding and ending indication. Physical lever input and stale inputs stop transmission. An ended request requires a new request to restart.
+**Panda/SPAS Indicator Output** (`CanfdBlinkerKick`) transmits requests from the common indication policy through Panda. It supports camera-SCC CAN-FD with ECAN SPAS 0x165 (24 bytes), 0x16A (32 bytes) and stalk 0x3C1 or 0x417 (8 bytes each), without a model-name restriction. Manual lane changes, manual turns, model observations, navigation turns and voice lane changes use the existing common settings for starting, holding and ending indication. Physical lever input and stale inputs stop transmission. An ended request requires a new request to restart.
+
+Panda/SPAS also supports the ECAN 0x417 (8-byte) lever input identified in Carnival logs. It selects one observed lever protocol at startup, preferring 0x3C1 when both are present. The selected input must have a valid checksum, fresh reception and an established neutral state; lamp status 0x413 is not a substitute for driver input. Restart after updating and verify physical indication on the vehicle.
 
 `CanfdBlinkerKickMode` selects ECU-acknowledged transmission with 0 or the existing stock-frame piggyback fallback with 1. Enabling applies on the next onroad start and requires updated Panda firmware. Disabling applies immediately. Enabling Kick suspends USB2CAN/BT2CAN output and waits for outstanding commands and exclusive ownership. It disables `CanfdBlinkerControl` on the next onroad start.
 
+In mode 1, a confirmed unanswered probe can be reused for 60 seconds from that probe while stock SPAS reception and output ownership remain healthy, avoiding another 0.4s reply wait on the next request. Interrupted reception, a new ECU reply, lost ownership, changed settings or expiry require another probe. Mode 0 still requires an ECU reply; stock-frame synchronization and driver cancellation remain.
+
 Saved output and common indication settings are retained. `AutoBlinkerControl=0` disables automatic indication, so select the desired common features. Explicit Bluetooth indicator buttons produce a single tap in D. The independent hold/3/5/7-flash `CanfdBlinkerKickModelMode` setting is retired. Residual physical flashing after a SPAS request ends depends on the vehicle.
+
+A valid explicit Bluetooth indicator tap enters ordinary lane-change admission once its matching physical lamp is on. Starting requires at least 30 km/h, active lateral control and the existing lane, blind-spot and steering-confirmation conditions. Model observation and automatic manual-turn indications do not become lane-change requests. Residual flashes after the request ends or the remote disconnects cannot start a new lane change.
+
+With Panda/SPAS, a BT tap normally ends after three observed lamp on/off cycles. A same-direction lane change started by that request keeps its indicator through starting and finishing; an early completion still finishes three flashes. Lever input, invalid inputs and remote disconnection take priority; losing lateral control, cancellation or opposite steering during the change ends the output immediately. Missing or stuck lamp phase is bounded to four seconds, and a continuing lane-change state to fifteen seconds. Extending indication does not create a new lane-change request.
 
 For manual lane changes and manual turns, Panda/SPAS delays normal completion until two seconds after the first transmission request. While transmission is preparing, normal completion can wait up to two seconds from observation start. Physical lever input, cruise cancellation, disabling the feature, opposite lamps and input or lane errors end the request immediately. Actual flash count requires vehicle verification.
 
 Automatic lamp feedback is isolated from steering requests. During exclusive ownership, a verified new physical lever operation reaches normal lane-change admission even during feedback isolation and stops Kick output.
+
+**Allow cars without a lever message (test)** (`CanfdBlinkerKickNoLever`) is a default-off test feature used together with `CanfdBlinkerKick`. From the next onroad start it enables the Kick only on camera-SCC CAN-FD cars whose ECAN has the stock SPAS `0x165` (24 bytes) and `0x16A` (32 bytes) but no `0x3C1` lever message (for example the Tucson HDA1). Cars with a `0x3C1` lever keep the existing conditions. Without a lever to check, it sends only after the own-lamp record and lamp isolation are confirmed, and stops at once when the hazards or the opposite lamp come on. A lever operation toward the same side cannot be told apart. The Panda firmware does not change. Check the lamp parked with a Bluetooth indicator button first, then test while driving.
+
+**Allow cars without stock SPAS (test)** (`CanfdBlinkerKickNoStock`) is a default-off test feature used together with `CanfdBlinkerKick`. From the next onroad start it enables the Kick on camera-SCC CAN-FD cars whose ECAN has no stock SPAS `0x165`/`0x16A` at all (no parking ECU, for example the Niro Hybrid 2nd gen); turning it on switches `CanfdBlinkerControl` off. It sends directly at 50 Hz only while no stock SPAS is seen and ends every session with 0.3 s of direction 0. It checks the own-lamp record and lamp isolation instead of a lever signal. The Panda firmware does not change.
+
+**Panda/SPAS indicator P test** (`CanfdBlinkerKickTest`): with the Kick on (after a restart), in P, not engaged and with the indicators off, `1` sends left and `2` right for 3 s through the same path as while driving, then it returns to `0`. A car with a lever needs it in neutral. If the exterior lamps flash, automatic indication while driving uses the same path. With `CanfdBlinkerKickMode` `0` nothing is sent on a car whose parking ECU does not answer; keep it at `1`. Hazards or leaving P stop it at once.
+
+**Classic CAN indicator output (CGW1, test)** (`ClassicCgwBlinker`) is a default-off test feature for classic-CAN Hyundai/Kia only. When it is on, from the next onroad start Panda admits this output only on a classic-CAN car with the stock 8-byte CGW1 (`0x541`) on bus 0 and no pedal interceptor. CAN-FD cars and cars without the switch keep the previous Panda behavior. It sends the stock CGW1 frame with only the lever side and that side's lamp bit changed, flashing every 0.35 s, right behind the stock frame. Automatic indication follows `AutoBlinkerControl` and the other common settings (1: ATC turns, 2: turns and navigation lane changes). A real lever or hazard switch stops the output at once, and turning it off applies immediately. One request runs for about 30 s at most; a longer one pauses for 1 s and continues.
+
+Results differ by car. With the same method the Palisade lit its exterior lamps and the K5 DL3 only its cluster and blind-spot display. Start with the **Classic CAN indicator P test** (`ClassicCgwBlinkerTest`): in P, not engaged, stock indicators off, it sends for 3 s, then returns to 0. 1 left / 2 right send CGW1 only, 3 left / 4 right CGW1 and `0x5B6` together, 5 left / 6 right `0x5B6` only. 3-6 are the K5 DL3 exterior lamp test: they start only on a car with a stock `0x5B6`, and Panda admits them only standing still and not engaged. Check from outside the car that the exterior lamps flash; if only the cluster lights, that value does not work on this car. Results are kept in the table in [Indicator adapters](indicator-adapters.md#classic-cgw1).
 
 `CcncClusterDisplay` and `CcncTrafficBackground` (both default `0`) change the CCNC cluster frames that openpilot re-sends. This needs Hyundai/Kia/Genesis CAN-FD with camera SCC and openpilot longitudinal control (`HyundaiCameraSCC` 1 or 2), and the camera's 0x161 frame (0x162 for the HDP icon) must have been received. `0` turns off only that key's items; the [always-on changes](#always-on-changes) apply regardless. `CcncClusterDisplay=1` shows lane visibility, steering state, the target-gap ring, engage popups, selected openpilot alert texts and the HDP icon like the stock HDA2 display. `CcncTrafficBackground=1` turns the background red while a red light is detected and green for 2 s after it turns green.
 
@@ -516,9 +547,9 @@ See the Wiki [Tuning introduction](https://github.com/ajouatom/openpilot/wiki/Gu
 
 ### Nav map and destinations on carrot-wip
 
-Open **Tools ? Nav Map / ?? ??** in Carrot Web to view the map, search/select a destination, or clear it. Register a Public key under **Settings ? Network ? Mapbox** first; this feature does not need a Secret key. Destinations survive restart. A connected external navigator owns both TBT and route; a missing external route is never replaced with saved Mapbox geometry.
+Open **Tools ? Nav Map / ?? ??** in Carrot Web to view the map, search/select a destination, or clear it. Register a Public key under **Settings ? Network ? Mapbox** first; this feature does not need a Secret key. Destinations survive restart. Waze speed limits and camera alerts can be used alongside Mapbox routes and turn instructions. A connected Carrot navigator takes priority for speed, TBT and route; a missing Carrot route is never replaced with saved Mapbox geometry.
 
-The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed and Light speed 2 do not support NOO; the internal model (CD210, Cheddar or POPv2, chosen in Carrot Web) and the driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
+The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed and Light speed 2 do not support NOO; the internal model (CD210, Cheddar, POPv2, North Dakota or DTR6, chosen in Carrot Web) and the driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
 # Lead brake lamp observation (trial)
 
 The `dev-md` candidate can forward saved Wi-Fi profiles privately to a compatible host during preparation. Passwords do not enter status files or logs. Host preparation and verified legacy-model transfer run offroad and stop on cable loss.
@@ -560,7 +591,9 @@ USB-CAN requests the initial blink; the existing vehicle indicator-hold function
 
 A hold-start request without confirmed lamp activation expires after four seconds, allowing the next button press to start a new request.
 
-`AutoTurnControlRightLaneChange` under ATC details adds to modes 1 and 2 and triggers the physical right indicator before a TBT right turn or right fork, at 10km/h or above and within the configured distance, until turning starts. It requires the supported USB2CAN indicator setup, a right lane, fresh OEM BSD and right-front gaps of at least 5 m both now and after three seconds; existing manual/Bluetooth lane-change behavior is unchanged. See [lane changes](lane-change.md).
+`AutoTurnControlRightLaneChange` under ATC details adds to modes 1 and 2 and triggers the physical right indicator before a TBT right turn or right fork, at 10km/h or above and within the configured distance, until turning starts. It requires the supported USB2CAN indicator setup, a right lane, fresh OEM BSD and right-front gaps of at least 5 m both now and after three seconds; existing manual/Bluetooth lane-change behavior is unchanged. The maximum setting is 2000m, with a 500m cap on local roads or when road information is unknown. See [lane changes](lane-change.md).
+
+The ATC lane-change announcement follows the actual start. This announcement does not play for a lane change initiated by the driver's ordinary turn signal, even when navigation points in the same direction.
 
 `ManualTurnIndicator` requests an indicator when driver steering and vehicle rotation agree. The wheel must reach 42 degrees and move at least 22 degrees from the start of steering. Detection resumes two seconds after the previous indication last renewed its hold, once both lamps have also been off for one continuous second. The setting defaults to off and can detect parking turns. [Manual turn conditions](lane-change.md)
 
@@ -570,9 +603,11 @@ Junction lane-position changes preserve manual turn detection, and confirmed sta
 
 Manual boundary tracking checks brief boundary retreat for 0.15s. If manual-turn conditions are also met, the same indication continues through turn completion. Model-turn indication additionally requires at least 15 degrees of same-direction steering and 3 degrees/s of measured rotation.
 
-`AutoTurnControlRightLaneChange` remains the separate ATC distance add-on. `ManualLaneChangeIndicator` detects manual lane changes from 5 km/h and retains recent driver intent for up to 1.5s. The left side excludes centre lines using fresh white-line classification; the right requires at least 2.5m from the target boundary to the road edge. Outer-line probability is not required. It never requests automatic steering. See [lane changes](lane-change.md).
+`AutoTurnControlRightLaneChange` remains the separate ATC distance add-on. `ManualLaneChangeIndicator` detects manual lane changes from 5 km/h and retains recent driver intent for up to 1.5s. Left marking classification and right road-edge clearance do not restrict manual indication. Outer-line probability is not required. It never requests automatic steering. See [lane changes](lane-change.md).
 
-An early boundary fluctuation is checked only within an existing request. Near-edge paired lane reassignment can wait 0.15s. When an uncertain target boundary retreats but the opposite boundary and driver steering support continued approach, stable lane geometry must return within three seconds. Opposite driver steering and invalid inputs still cancel.
+Manual lane-change indication no longer excludes OEM left marking colours or centre-line classifications, or right road-edge clearance. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Centre-line approaches and movements beyond the road can also indicate.
+
+During an existing manual indication, a boundary observed within 0.5m in the last 0.25s can bridge up to 0.25s of retreat. A confirmed paired lane reassignment on Panda/SPAS uses the existing two-second minimum from first submission, with rearm measured from the confirmed crossing. Opposite driver steering, stalk intervention and invalid inputs still cancel immediately. When an uncertain target boundary retreats but the opposite boundary and driver steering support continued approach, stable lane geometry must return within three seconds. Opposite driver steering and invalid inputs still cancel.
 
 The manual lane-change indicator can request again after at least three seconds, one continuous second of lamp extinction and fresh steering/approach conditions. Automatic-steering feedback isolation remains at least 12 seconds.
 
@@ -582,6 +617,6 @@ An ATC recovery attempt has a new four-second activation deadline. It does not e
 
 Manual indication projects 0.3s of measured boundary approach, advancing the centre-to-boundary threshold by at most 0.3m. Existing speed, centre-line and road-edge gates remain.
 
-After confirmed turn entry, the TBT indicator ends its hold as the wheel returns within ±15 degrees while moving, without waiting for the remaining 30m. Pre-turn traffic-light waits remain held; see [lane changes](lane-change.md) for the entry conditions.
+After confirmed turn entry, the TBT indicator ends its hold as the wheel returns within ±20 degrees while moving, without waiting for the remaining 30m. Pre-turn traffic-light waits remain held; see [lane changes](lane-change.md) for the entry conditions.
 
 The ATC right lane-change distance uses 0m for off and 50m steps up to 500m. The former ON setting migrates to 250m at restart.

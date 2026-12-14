@@ -1,7 +1,7 @@
 use super::{projection::Data, Error, Input};
 use crate::models::{ClusterUiState, CruiseDisplayState, EnergyGaugeLabel, SteeringOutputKind};
 use num_traits::ToPrimitive;
-use openpilot_ui_application::onroad::hud::presentation;
+use openpilot_ui_core::presentation;
 
 #[derive(Default)]
 struct Steering {
@@ -47,6 +47,29 @@ impl Input {
         state.navi_owner = man.field("naviOwner").text().unwrap_or_default();
         state.navi_lifecycle = man.field("naviLifecycle").text().unwrap_or_default();
         state.vehicle_navi_available = man.flag("vehicleNaviAvailable", false);
+        state.weather_position = man
+            .field("xPosLat")
+            .float()
+            .zip(man.field("xPosLon").float())
+            .filter(|(lat, lon)| *lat != 0.0 || *lon != 0.0);
+        // carrot `VEHICLE_NAVI_CURVE_SPEED_MAX_KPH`.
+        state.vehicle_navi_curve_speed_kph = man
+            .field("vehicleNaviCurveCurrentSpeed")
+            .float()
+            .filter(|speed| *speed > 0.0 && *speed < 250.0 && !state.external_nav_active);
+        state.vehicle_navi_curve_is_ramp = state.vehicle_navi_curve_speed_kph.is_some()
+            && man.flag("vehicleNaviCurveIsRamp", false);
+        state.vehicle_navi_junction_badge = if state.external_nav_active {
+            String::new()
+        } else {
+            presentation::vehicle_navi_junction(
+                man.field("vehicleNaviJunctionType").uint().unwrap_or(0),
+                man.field("vehicleNaviJunctionSide").uint().unwrap_or(0),
+                man.field("vehicleNaviJunctionDistance")
+                    .float()
+                    .unwrap_or(0.0),
+            )
+        };
         let plan = self.subscriber.state.topic("longitudinalPlan")?;
         state.driving_mode = state
             .driving_mode
@@ -67,6 +90,7 @@ impl Input {
                 provider: &provider,
                 set_speed_kph: cruise.to_f64().ok_or(Error::Clock)?,
                 max_label: "",
+                vehicle_navi_active: state.vehicle_navi_available && !state.external_nav_active,
             }
             .compute();
             if result.active {

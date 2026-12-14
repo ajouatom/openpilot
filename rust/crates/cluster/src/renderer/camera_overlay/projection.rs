@@ -12,9 +12,9 @@ use crate::{
     scene::{math::clamp, Vec3},
 };
 use num_traits::AsPrimitive;
-use openpilot_ui_application::onroad::{
-    calibration::{multiply, rotation, Matrix},
-    model_renderer::math::float,
+use openpilot_ui_core::{
+    calibration_math::{multiply, rotation, Matrix},
+    float,
 };
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]

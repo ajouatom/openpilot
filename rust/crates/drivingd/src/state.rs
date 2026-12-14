@@ -113,6 +113,7 @@ mod tests {
                 PlanActionInput {
                     plan: &plan,
                     direct_action: Some([1.0, acceleration]),
+                    direct_curvature: None,
                 },
                 previous,
                 ActionInputs {

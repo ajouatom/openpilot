@@ -3,6 +3,12 @@ use crate::{Error, Value};
 use openpilot_process_supervision::{CaptureError, CapturedCommand};
 use std::{os::unix::process::ExitStatusExt, path::Path, time::Duration};
 
+/// Effective-ID access check; Android's faccessat has no AT_EACCESS.
+#[cfg(not(target_os = "android"))]
+const EXEC_CHECK: rustix::fs::AtFlags = rustix::fs::AtFlags::EACCESS;
+#[cfg(target_os = "android")]
+const EXEC_CHECK: rustix::fs::AtFlags = rustix::fs::AtFlags::empty();
+
 #[derive(Clone, Copy)]
 pub(super) enum Deadline {
     Float(u64),
@@ -96,7 +102,7 @@ pub(super) fn run(
                         rustix::fs::CWD,
                         repository.directory,
                         rustix::fs::Access::EXEC_OK,
-                        rustix::fs::AtFlags::EACCESS,
+                        EXEC_CHECK,
                     )
                     .is_ok()
                 {

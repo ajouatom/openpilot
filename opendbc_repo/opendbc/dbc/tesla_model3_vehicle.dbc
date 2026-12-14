@@ -236,6 +236,9 @@ BO_ 1013 ID3F5VCFRONT_lighting: 8 VEH
  SG_ VCFRONT_indicatorRightRequest : 2|2@1+ (1,0) [0|2] ""  Receiver
  SG_ VCFRONT_indicatorLeftRequest : 0|2@1+ (1,0) [0|2] ""  Receiver
 
+BO_ 1034 SeatBeltStatus: 8 XXX
+ SG_ driverBuckleStatus : 3|1@1+ (1,0) [0|1] ""  Receiver
+
 BO_ 851 UI_status: 8 VehicleBus
  SG_ UI_touchActive : 0|1@1+ (1,0) [0|1] ""  VehicleBus
  SG_ UI_audioActive : 1|1@1+ (1,0) [0|1] ""  VehicleBus

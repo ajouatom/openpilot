@@ -1,7 +1,7 @@
 use crate::{
     indicator::{
         boundary::BoundaryIndicator,
-        lane::{adjacent_lane, MANUAL_INDICATOR_MIN_SPEED},
+        lane::{manual_boundary, MANUAL_INDICATOR_MIN_SPEED},
         observer::{ModelIndicator, ObserverInput},
     },
     lever::{
@@ -131,11 +131,31 @@ pub struct DesireHelper {
     pub model_indicator: ModelIndicator,
     #[serde(skip)]
     pub indicator_journal_time: f64,
-    /// modelV2.meta.autoTurnSignal: an ATC-originated maneuver only.
+    /// modelV2.meta.autoTurnSignal: an ATC- or Bluetooth-remote-originated maneuver.
     #[serde(skip)]
     pub auto_turn_signal: u8,
     #[serde(skip)]
     pub auto_turn_signal_lane_change: bool,
+    /// The pending or running lane change came from a Bluetooth remote
+    /// `laneLeft/laneRight` (not navigation `LANECHANGE`, not voice).
+    #[serde(skip)]
+    pub remote_lane: bool,
+    /// carrot 1aebc9dc4: latched at a maneuver start the ATC itself began;
+    /// for its audio only, never steering or lamp admission.
+    #[serde(skip)]
+    pub atc_lane_change: bool,
+    /// carrot bd6e53745/40d6e529a: an admitted native TBT lane permission and
+    /// a fresh accepted remote tap, from the ownership journal.
+    #[serde(skip)]
+    tbt_lane_signal: bool,
+    #[serde(skip)]
+    bluetooth_lane_signal: u8,
+    /// The driver blinker this frame came from the TBT permission.
+    #[serde(skip)]
+    tbt_lane_input: bool,
+    /// Turn desire re-pulse for the driving model (see `model_desire`).
+    #[serde(skip)]
+    pub turn_pulse: TurnPulse,
     /// Tesla automatic turn signals (carrot `tesla_auto_signals`).
     #[serde(skip)]
     pub tesla: Tesla,
@@ -230,20 +250,94 @@ impl Default for DesireHelper {
             indicator_config: IndicatorConfig::default(),
             boundary_indicator: BoundaryIndicator::new(
                 None,
-                adjacent_lane,
+                manual_boundary,
                 MANUAL_INDICATOR_MIN_SPEED,
             ),
             model_indicator: ModelIndicator::default(),
             indicator_journal_time: 0.,
             auto_turn_signal: 0,
             auto_turn_signal_lane_change: false,
+            remote_lane: false,
+            atc_lane_change: false,
+            tbt_lane_signal: false,
+            bluetooth_lane_signal: 0,
+            tbt_lane_input: false,
+            turn_pulse: TurnPulse::default(),
             tesla: Tesla::default(),
             assistant: crate::indicator::assistant::AssistantLane::default(),
         }
     }
 }
 
+/// The driving model sees a desire only as a pulse on its rising edge and
+/// forgets it about 6.6 s later (EV6 route 00000071, 12-01: ATC turns asked
+/// 40 m ahead at 20 km/h faded at +6.6/+6.7/+6.6 s and the car went straight
+/// or the driver turned). While a turn desire is held, the model has dropped
+/// it and the car has not begun the turn, the model input goes dark for one
+/// frame so the next frame is a fresh pulse. Never once the car has turned
+/// `TURN_DONE_DEG`: a finished turn must not be asked again.
+///
+/// That limit was first the steering wheel past 45°, which a slow turn reaches
+/// long before the car has turned: EV6 12-03 (routes 00000074 seg 3-4,
+/// 0000007a seg 17) asked the turn 51/52 m ahead, the model began it (wheel
+/// 127°/58°) and forgot it after 6.4/6.7 s, 16/11 m before the turn point,
+/// with the car only 36°/28° round; the wheel unwound and the driver turned.
+#[derive(Clone, Debug, Default)]
+pub struct TurnPulse {
+    held: u8,
+    since_pulse: f64,
+    /// Degrees the car has turned since the desire began (model yaw rate).
+    heading: f64,
+    gap: bool,
+}
+
+impl TurnPulse {
+    /// At least this long between pulses, so the model has answered the last.
+    pub const MIN_INTERVAL: f64 = 1.0;
+    /// The car turned this far since the desire began: the turn is done.
+    pub const TURN_DONE_DEG: f64 = 45.0;
+
+    /// `yaw_rate`: the model's orientation rate now (rad/s).
+    pub fn update(&mut self, desire: u8, desire_state: &[f64; 8], yaw_rate: f64) {
+        if !matches!(desire, 1 | 2) || desire != self.held {
+            *self = Self {
+                held: if matches!(desire, 1 | 2) { desire } else { 0 },
+                ..Self::default()
+            };
+            return;
+        }
+        self.since_pulse += DT;
+        if yaw_rate.is_finite() {
+            self.heading += yaw_rate.abs().to_degrees() * DT;
+        }
+        let forgotten = desire_state[usize::from(desire)] < 0.5;
+        self.gap = !self.gap
+            && forgotten
+            && self.since_pulse >= Self::MIN_INTERVAL
+            && self.heading < Self::TURN_DONE_DEG;
+        if self.gap {
+            self.since_pulse = 0.;
+        }
+    }
+
+    /// One dark frame before a re-pulse.
+    pub fn gap(&self) -> bool {
+        self.gap
+    }
+}
+
 impl DesireHelper {
+    /// The desire fed to the driving model: `desire`, except one dark frame
+    /// that re-arms a held turn the model forgot (`TurnPulse`). Publications
+    /// (modelV2.meta.desire, lamps) keep using `desire`.
+    pub fn model_desire(&self) -> u8 {
+        if self.turn_pulse.gap() {
+            0
+        } else {
+            self.desire
+        }
+    }
+
     /// carrot's `DesireHelper(boundary_indicator_supported=...)`; `journal`
     /// is `boundary-indicator.json` as `(time, direction, mask)`.
     pub fn new(supported: bool, journal: Option<(f64, i64, Option<i64>)>) -> Self {
@@ -251,7 +345,7 @@ impl DesireHelper {
             indicator_supported: supported,
             boundary_indicator: BoundaryIndicator::new(
                 journal.filter(|_| supported),
-                adjacent_lane,
+                manual_boundary,
                 MANUAL_INDICATOR_MIN_SPEED,
             ),
             ..Self::default()
@@ -504,6 +598,10 @@ impl DesireHelper {
                 self.indicator_config = config;
             }
         }
+        let kick = self.kick_supported && self.indicator_config.kick;
+        self.tbt_lane_signal =
+            kick && self.indicator_config.auto_blinker_mode2 && indicator.tbt_lane_request;
+        self.bluetooth_lane_signal = if kick { indicator.bluetooth_lane } else { 0 };
         if self.indicator_supported {
             // Restores masks after a restart and acknowledges low-speed TBT
             // ownership. Read every frame: a lamp the comma lights itself shows
@@ -679,6 +777,7 @@ impl DesireHelper {
         } else if !tesla && matches!(remote, Some("laneLeft" | "laneRight")) {
             self.carrot_lane_change_count = 4;
             self.carrot_blinker_state = if remote == Some("laneLeft") { 1 } else { 2 };
+            self.remote_lane = true;
             blinker = self.carrot_blinker_state;
         } else if !tesla
             && navigation.command_index != self.carrot_cmd_index_last
@@ -696,6 +795,7 @@ impl DesireHelper {
             if direction != 0 {
                 self.carrot_lane_change_count = 4;
                 self.carrot_blinker_state = direction;
+                self.remote_lane = false;
                 blinker = direction;
             }
         } else if matches!(kind, "turn left" | "turn right") {
@@ -899,6 +999,32 @@ impl DesireHelper {
             }
             lamp
         };
+        // An admitted native TBT signal or an explicit remote tap is
+        // intentional input, unlike manual/model/low-speed indication: it needs
+        // the real lamp and a neutral, valid driver lever; ordinary lane, BSD,
+        // torque and FSM admission still follows (carrot bd6e53745, 40d6e529a).
+        self.tbt_lane_input = false;
+        let requested = if self.bluetooth_lane_signal != 0 {
+            self.bluetooth_lane_signal
+        } else if self.tbt_lane_signal {
+            2
+        } else {
+            0
+        };
+        if requested != 0
+            && driver_input_valid
+            && raw_lamps == requested
+            && driver == 0
+            && self.tesla.manual_direction == 0
+            && car.v_ego >= MIN_SPEED
+            && (self.bluetooth_lane_signal != 0 || !car.steering_pressed)
+            && car.blinker_lever == 0
+            && car.turn_signal_driver_valid
+            && car.turn_signal_driver_direction == 0
+        {
+            driver = requested;
+            self.tbt_lane_input = self.tbt_lane_signal && self.bluetooth_lane_signal == 0;
+        }
         let mut driver_changed = driver != self.driver_blinker_state;
         self.driver_blinker_state = driver;
         let mut driver_enabled = matches!(driver, 1 | 2) && self.config.need_torque >= 0;
@@ -927,7 +1053,12 @@ impl DesireHelper {
         }
         let mut lever_decided_turn = false;
         self.turn_near_wait = 0;
-        let mut remote = command(input.lateral_active && car.can_valid && !below_speed && !trailer);
+        // A remote lane change is the driver's explicit request: it is taken
+        // from walking pace (POCKET_MIN_SPEED) and, below MIN_SPEED, starts
+        // only under the turn-pocket conditions (`remote_low` below).
+        let mut remote = command(
+            input.lateral_active && car.can_valid && car.v_ego >= POCKET_MIN_SPEED && !trailer,
+        );
         // Separate authenticated voice intent: never synthesize remote events,
         // steering torque or a lamp acknowledgement; all FSM gates remain.
         let now = input.indicator.now;
@@ -1022,6 +1153,11 @@ impl DesireHelper {
             self.tesla_app_request(input, remote.as_deref(), driver, stalk_press);
         }
         let (atc, atc_enabled) = self.atc_blinker(&input.navigation, driver, remote.as_deref());
+        if assistant_direction.is_some() {
+            // Voice intent travels as a synthesized remote event; it has its
+            // own admission and lamp, so it is not a Bluetooth request.
+            self.remote_lane = false;
+        }
         let mut enabled = driver_enabled || atc_enabled;
         let blinker = if driver_enabled { driver } else { atc };
         let side = match blinker {
@@ -1052,6 +1188,15 @@ impl DesireHelper {
         // Such a request now waits below MIN_SPEED and may start there once
         // `pocket_start_allowed`.
         let pocket = atc_only && matches!(self.atc_type.as_str(), "atc left" | "atc right");
+        // A Bluetooth remote lane change below MIN_SPEED: always a lane change
+        // (never the low-speed turn guess), started like a turn pocket.
+        let remote_low = self.remote_lane
+            && below_speed
+            && !driver_enabled
+            && !self.tesla.enabled
+            && self.carrot_lane_change_count > 0
+            && atc_enabled
+            && atc == self.carrot_blinker_state;
         // Automatic ATC lane changes into a lane that already exists need the car's
         // blind-spot sensing, seen working on that side this drive: carrot left them
         // to the driver's nudge, and some cars report no BSD and no side radar at all
@@ -1166,7 +1311,8 @@ impl DesireHelper {
                 ),
                 None => Maneuver::None,
             };
-            if (self.tesla.enabled && self.tesla.app_direction != 0) || pocket_request {
+            if (self.tesla.enabled && self.tesla.app_direction != 0) || remote_low || pocket_request
+            {
                 new_type = Maneuver::LaneChange;
             }
             if self.assistant.active.as_ref().is_some_and(|a| !a.began)
@@ -1280,7 +1426,7 @@ impl DesireHelper {
                                         && left_guided
                                         && self.atc_retry_timer >= ATC_RETRY_S
                                         && self.atc_cancels < ATC_CANCELS_MAX))
-                                && (!below_speed || pocket || pocket_request)
+                                && (!below_speed || pocket || remote_low || pocket_request)
                         }) {
                             self.lane_change_state = State::PreLaneChange;
                             self.lane_change_direction = blinker;
@@ -1312,7 +1458,9 @@ impl DesireHelper {
                             if atc_only && last_lane(side) {
                                 self.auto_lane_change_enable = true;
                             }
-                            if !enabled || (below_speed && !pocket && !pocket_request) {
+                            if !enabled
+                                || (below_speed && !pocket && !remote_low && !pocket_request)
+                            {
                                 self.lane_change_state = State::Off;
                                 self.lane_change_direction = 0;
                             } else {
@@ -1557,6 +1705,16 @@ impl DesireHelper {
         } else {
             0
         };
+        self.turn_pulse.update(
+            self.desire,
+            &input.model.desire_state,
+            input
+                .model
+                .orientation_rate_z
+                .first()
+                .copied()
+                .unwrap_or(0.0),
+        );
         if self.tesla.enabled {
             self.tesla_auto_signal(input, atc_enabled, atc, driver, previous_state);
             if self.lane_change_state == State::Off || self.tesla.lane_completed {
@@ -1589,6 +1747,19 @@ impl DesireHelper {
         }
         // Origin is latched before injected lamps can look like driver input.
         // preLaneChange is excluded: indicate only actual lane changes.
+        let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        // Record the initiator once: a matching route or releasing the driver's
+        // lever during a manual change must not make it an ATC announcement
+        // (carrot 1aebc9dc4).
+        if !changing {
+            self.atc_lane_change = false;
+        } else if !matches!(previous_state, State::Starting | State::Finishing) {
+            self.atc_lane_change = assistant_direction.is_none()
+                && self.tesla.app_direction == 0
+                && self.carrot_lane_change_count == 0
+                && ((atc_enabled && !driver_enabled && atc_only)
+                    || (self.tbt_lane_input && driver_enabled && physical_stalk_press == 0));
+        }
         // An ATC turn whose desire waits for the turn point keeps its lamp on
         // from the turn cue: lamps that follow the desire (CAN-FD SPAS) stayed
         // dark until 9-18 m before the junction (00000d17 segments 3-5).
@@ -1599,7 +1770,6 @@ impl DesireHelper {
         } else {
             self.turn_near_wait
         };
-        let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
         let (continuing, signal_side) = if self.auto_turn_signal_lane_change {
             (changing, self.lane_change_direction)
         } else {
@@ -1607,6 +1777,21 @@ impl DesireHelper {
         };
         if !continuing || signal_side != self.auto_turn_signal {
             self.auto_turn_signal = 0;
+        }
+        if self.auto_turn_signal == 0
+            && self.remote_lane
+            && !driver_enabled
+            && !self.tesla.enabled
+            && self.lane_change_state == State::Starting
+            && previous_state == State::PreLaneChange
+        {
+            // A remote lane change lights its lamp like an ATC one; carrot
+            // left it dark on every lamp-output car but Tesla.
+            self.auto_turn_signal = self.lane_change_direction;
+            self.auto_turn_signal_lane_change = true;
+        }
+        if self.lane_change_state == State::Off && self.carrot_lane_change_count == 0 {
+            self.remote_lane = false;
         }
         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
             if turning && matches!(self.atc_type.as_str(), "turn left" | "turn right") {
@@ -3078,5 +3263,180 @@ mod pocket_tests {
                 .expect("valid model");
         }
         assert_eq!(helper.lane_change_state, State::Off);
+    }
+}
+
+#[cfg(test)]
+mod remote_lane_tests {
+    use super::DesireHelper;
+    use crate::types::{Config, Input, State};
+
+    const N: usize = 33;
+
+    /// Ego lane ±1.75 m; with `left_lane` a 3.5 m lane opens on the left,
+    /// otherwise the road edge sits on the left line (a two-way road).
+    fn input(kph: f64, left_lane: bool) -> Input {
+        let mut input = Input {
+            lateral_active: true,
+            ..Input::default()
+        };
+        input.car.v_ego = kph / 3.6;
+        input.car.drive = true;
+        input.car.can_valid = true;
+        input.car.turn_signal_driver_valid = true;
+        let line = |y: f64| vec![y; N];
+        input.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
+        input.model.lane_line_probs = [if left_lane { 0.9 } else { 0.0 }, 0.9, 0.9, 0.0];
+        input.model.road_edges = [line(if left_lane { -5.6 } else { -2.0 }), line(5.6)];
+        input.model.orientation_rate_z = vec![0.; N];
+        input
+    }
+
+    /// Settle on `input`, press the remote's laneLeft once, run on.
+    /// Returns (reached Starting, any turn desire, lamp request at Starting).
+    fn press(input: &Input) -> (bool, bool, Option<(u8, bool)>) {
+        let mut helper = DesireHelper::new(true, None);
+        for _ in 0..40 {
+            helper
+                .update(input, Config::default, |_| None)
+                .expect("valid model");
+        }
+        let mut pending = true;
+        let (mut started, mut turned, mut lamp) = (false, false, None);
+        for _ in 0..20 {
+            helper
+                .update(input, Config::default, |allowed| {
+                    (allowed && std::mem::take(&mut pending)).then(|| "laneLeft".to_owned())
+                })
+                .expect("valid model");
+            turned |= matches!(helper.desire, 1 | 2);
+            if helper.lane_change_state == State::Starting && !started {
+                started = true;
+                lamp = Some((helper.auto_turn_signal, helper.auto_turn_signal_lane_change));
+            }
+        }
+        (started, turned, lamp)
+    }
+
+    #[test]
+    fn a_remote_lane_change_below_lane_change_speed_starts_into_a_seen_lane() {
+        let (started, turned, lamp) = press(&input(20., true));
+        assert!(started, "20 km/h, left lane seen");
+        assert!(!turned, "never the low-speed turn guess");
+        assert_eq!(
+            lamp,
+            Some((1, true)),
+            "left lamp requested as a lane change"
+        );
+    }
+
+    #[test]
+    fn a_remote_lane_change_at_speed_also_requests_its_lamp() {
+        let (started, _, lamp) = press(&input(60., true));
+        assert!(started);
+        assert_eq!(lamp, Some((1, true)));
+    }
+
+    #[test]
+    fn a_low_speed_remote_request_needs_the_lane_walking_pace_and_a_clear_side() {
+        let mut blind = input(20., true);
+        blind.car.left_blindspot = true;
+        for (case, why) in [
+            (input(20., false), "no lane on the left"),
+            (input(8., true), "below walking pace"),
+            (blind, "blind spot"),
+        ] {
+            let (started, turned, _) = press(&case);
+            assert!(!started, "{why}");
+            assert!(!turned, "{why}: no turn desire either");
+        }
+    }
+}
+
+#[cfg(test)]
+mod turn_pulse_tests {
+    use super::TurnPulse;
+
+    fn state(turn: u8, believed: bool) -> [f64; 8] {
+        let mut s = [0.; 8];
+        s[if believed { usize::from(turn) } else { 0 }] = 1.;
+        s
+    }
+
+    /// Frames (20 Hz) on which the model input goes dark.
+    fn gaps(
+        turn: u8,
+        frames: usize,
+        believed: impl Fn(usize) -> bool,
+        yaw_rate: impl Fn(usize) -> f64,
+    ) -> Vec<usize> {
+        let mut pulse = TurnPulse::default();
+        (0..frames)
+            .filter(|&k| {
+                pulse.update(turn, &state(turn, believed(k)), yaw_rate(k));
+                pulse.gap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_the_model_still_believes_is_never_repulsed() {
+        assert!(gaps(2, 400, |k| k > 0, |_| 0.).is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_turn_gets_one_dark_frame_then_waits_a_second() {
+        // The 00000071 shape: believed from the first output, dropped at +6.6 s.
+        let got = gaps(2, 200, |k| (1..132).contains(&k), |_| 0.);
+        assert_eq!(
+            got,
+            vec![132, 152, 172, 192],
+            "first gap when forgotten, then 1 s apart"
+        );
+    }
+
+    #[test]
+    fn the_first_second_never_counts_as_forgotten() {
+        // The model output lags the pulse; no gap while it catches up.
+        assert!(gaps(1, 19, |_| false, |_| 0.).is_empty());
+        assert_eq!(gaps(1, 21, |_| false, |_| 0.), vec![20]);
+    }
+
+    #[test]
+    fn once_the_car_has_turned_it_is_never_asked_again() {
+        // 0.5 rad/s for 2 s: 57° round before the model forgets at 5 s
+        let got = gaps(
+            1,
+            300,
+            |k| k < 100,
+            |k| if (40..80).contains(&k) { -0.5 } else { 0. },
+        );
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn a_turn_forgotten_half_way_round_is_asked_again() {
+        // 0000007a seg 17: wheel 58°, the car 28° round when the model forgot
+        let got = gaps(
+            1,
+            200,
+            |k| (1..134).contains(&k),
+            |k| if (40..134).contains(&k) { 0.1 } else { 0. },
+        );
+        assert_eq!(got.first(), Some(&134), "{got:?}");
+    }
+
+    #[test]
+    fn other_desires_and_a_new_turn_start_over() {
+        assert!(
+            gaps(3, 300, |_| false, |_| 0.).is_empty(),
+            "lane change is not re-pulsed"
+        );
+        let mut pulse = TurnPulse::default();
+        for _ in 0..30 {
+            pulse.update(1, &state(1, false), 0.);
+        }
+        pulse.update(2, &state(2, false), 0.);
+        assert!(!pulse.gap(), "a new turn starts its own interval");
     }
 }

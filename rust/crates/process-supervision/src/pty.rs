@@ -10,16 +10,23 @@ pub struct Pair {
 }
 impl Pair {
     pub fn open(rows: u16, cols: u16) -> std::io::Result<Self> {
-        use rustix::pty::{grantpt, ioctl_tiocgptpeer, openpt, ptsname, unlockpt, OpenptFlags};
+        use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
         let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
         let master = openpt(flags)?;
         grantpt(&master)?;
         unlockpt(&master)?;
-        let slave = match ioctl_tiocgptpeer(&master, flags) {
+        let by_name = |master: &rustix::fd::OwnedFd| -> std::io::Result<rustix::fd::OwnedFd> {
+            let path = ptsname(master, Vec::new())?;
+            Ok(rustix::fs::open(&path, flags.into(), rustix::fs::Mode::empty())?)
+        };
+        // Android's libc backend has no TIOCGPTPEER; open the peer by name.
+        #[cfg(target_os = "android")]
+        let slave = by_name(&master)?;
+        #[cfg(not(target_os = "android"))]
+        let slave = match rustix::pty::ioctl_tiocgptpeer(&master, flags) {
             Ok(slave) => slave,
             Err(rustix::io::Errno::NOTTY | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
-                let path = ptsname(&master, Vec::new())?;
-                rustix::fs::open(&path, flags.into(), rustix::fs::Mode::empty())?
+                by_name(&master)?
             }
             Err(error) => return Err(error.into()),
         };

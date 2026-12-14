@@ -210,7 +210,7 @@ impl TurnJourney {
         // Only a turn with measured rotation and selected-side steering ends
         // on wheel return; approach waits must not end at a straight wheel.
         let returned =
-            a.entered && a.peak_angle > 30. && i.angle.abs() <= 15. && i.speed >= 1. / 3.6;
+            a.entered && a.peak_angle > 30. && i.angle.abs() <= 20. && i.speed >= 1. / 3.6;
         let expired = travel.1 >= a.end && (complete || travel.1 >= a.end + 30.);
         if returned || expired {
             self.active = None;

@@ -5,7 +5,7 @@ use std::{
 };
 
 fn decimal(ch: char) -> bool {
-    openpilot_ui_application::params::typed::integer_text(&ch.to_string()).is_some()
+    openpilot_ui_core::typed_text::integer_text(&ch.to_string()).is_some()
 }
 
 #[must_use]
@@ -14,7 +14,7 @@ pub fn segment_index_from_name(name: &str) -> Option<i64> {
     if suffix.is_empty() || !suffix.chars().all(decimal) {
         return None;
     }
-    openpilot_ui_application::params::typed::integer_text(suffix)?
+    openpilot_ui_core::typed_text::integer_text(suffix)?
         .parse()
         .ok()
 }
@@ -176,7 +176,7 @@ pub fn adjacent_route_log_path(
     if digits.is_empty() {
         return Ok(None);
     }
-    let Some(index) = openpilot_ui_application::params::typed::integer_text(digits)
+    let Some(index) = openpilot_ui_core::typed_text::integer_text(digits)
         .and_then(|digits| digits.parse::<i64>().ok())
         .and_then(|index| index.checked_add(direction))
         .filter(|index| *index >= 0)

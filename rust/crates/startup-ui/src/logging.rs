@@ -19,6 +19,14 @@ pub(crate) fn trace_log(level: i32, message: &str) {
     emit(level, message);
 }
 pub fn emit(level: Level, message: String) {
+    // A phone has no logmessaged: the Jetlink app's HUD library sends its
+    // stderr to logcat (cluster-phone), so raylib's messages land there.
+    if cfg!(target_os = "android") {
+        match writeln!(std::io::stderr().lock(), "{} {message}", level.name()) {
+            Ok(()) | Err(_) => {}
+        }
+        return;
+    }
     let result = LOGGER
         .try_with(|logger| {
             let mut logger = logger

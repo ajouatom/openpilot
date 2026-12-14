@@ -58,7 +58,7 @@ pub(super) fn optional_bool(value: Option<JsonValue>) -> Option<bool> {
             match text.as_str() {
                 "1" | "true" | "yes" | "on" => Some(true),
                 "0" | "false" | "no" | "off" => Some(false),
-                _ => openpilot_ui_application::params::typed::integer_text(&text)
+                _ => openpilot_ui_core::typed_text::integer_text(&text)
                     .map(|value| value != "0"),
             }
         }

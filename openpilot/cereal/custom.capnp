@@ -62,6 +62,13 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	positionSource @45 :Text;
 	positionHeadingValid @46 :Bool;
 	atcLanes @47 :Text;
+	# Stock-navigation curve and junction outputs (appended to preserve fork wire ordinals).
+	vehicleNaviCurveCurrentSpeed @48 : Float32;
+	vehicleNaviCurveIsRamp @49 : Bool;
+	vehicleNaviJunctionType @50 : UInt8;
+	vehicleNaviJunctionSide @51 : UInt8;
+	vehicleNaviJunctionDistance @52 : Int32;
+	externalRouteActive @53 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {

@@ -45,6 +45,8 @@ def write_object_msg(f, addr):
   name = f"CORNER_RADAR_235_OBJECTS_{addr:x}"
   f.write(f"""
 BO_ {addr} {name}: 32 RADAR
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
  SG_ OBJ_QUAL_LEVEL : 24|7@1+ (1,0) [0|100] "%" XXX
  SG_ OBJ_AGE : 32|8@1+ (1,0) [0|255] "" XXX
  SG_ OBJ_OBJECT_ID : 44|7@1+ (1,0) [0|127] "" XXX
@@ -55,7 +57,7 @@ BO_ {addr} {name}: 32 RADAR
  SG_ OBJ_REL_ACCEL_X : 115|9@1- (0.05,0) [-12.8|12.75] "m/s^2" XXX
 """)
 
-  f.write(f"""CM_ BO_ {addr} "Corner radar object payload on bus 1. Only signals consumed by Hyundai radar_interface are defined.";
+  f.write(f"""CM_ BO_ {addr} "Corner radar object payload on bus 1.";
 BA_ "GenMsgCycleTime" BO_ {addr} 30;
 """)
 

@@ -19,7 +19,8 @@ pub enum Error {
 
 pub struct SubMaster {
     pub state: State,
-    subscriptions: MultiSubscriber,
+    /// `None`: fed through [`State::mirror`], no local transport.
+    subscriptions: Option<MultiSubscriber>,
     ready_indices: Vec<usize>,
     packets: Vec<Vec<u8>>,
 }
@@ -54,6 +55,16 @@ impl SubMaster {
         Self::open(names, options, true)
     }
 
+    /// State only, for services mirrored from another device.
+    pub fn detached(names: &[&str], options: Options) -> Result<Self, Error> {
+        Ok(Self {
+            state: State::new(names, options)?,
+            subscriptions: None,
+            ready_indices: Vec::new(),
+            packets: Vec::new(),
+        })
+    }
+
     fn open(names: &[&str], options: Options, isolated: bool) -> Result<Self, Error> {
         let state = State::new(names, options)?;
         let specifications: Vec<_> = state
@@ -72,18 +83,19 @@ impl SubMaster {
         };
         Ok(Self {
             state,
-            subscriptions,
+            subscriptions: Some(subscriptions),
             ready_indices: Vec::with_capacity(names.len()),
             packets: vec![Vec::new(); names.len()],
         })
     }
 
     pub fn update(&mut self, timeout: Duration) -> Result<(), Error> {
-        self.subscriptions
-            .poll_ready_into(timeout, &mut self.ready_indices)?;
+        let Some(subscriptions) = &mut self.subscriptions else {
+            return Ok(());
+        };
+        subscriptions.poll_ready_into(timeout, &mut self.ready_indices)?;
         for &index in &self.ready_indices {
-            self.subscriptions
-                .receive_one_into(index, &mut self.packets[index])?;
+            subscriptions.receive_one_into(index, &mut self.packets[index])?;
         }
         let messages = received(&self.ready_indices, &self.packets);
         Ok(self.state.update_slices(messages, || {

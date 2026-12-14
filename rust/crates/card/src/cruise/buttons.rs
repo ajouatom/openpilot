@@ -39,7 +39,19 @@ fn name(button: Button) -> &'static str {
         Button::PaddleRight => "paddleRight",
     }
 }
-fn long_speed(speed: Number, button: Button) -> Number {
+/// carrot 80844a266: the stored speed stays km/h; a long press snaps to tens
+/// in the driver's selected unit.
+fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
+    if !is_metric {
+        const MPH: f64 = 1.609344;
+        let selected = (speed.value / MPH * 1e6).round() / 1e6;
+        let tens = if button == Button::AccelCruise {
+            (selected / 10.).floor() + 1.
+        } else {
+            (selected / 10.).ceil() - 1.
+        };
+        return Number::float(tens * 10. * MPH);
+    }
     let remainder = speed.value.rem_euclid(10.);
     speed.with_value(if button == Button::AccelCruise {
         speed.value + 10. - remainder
@@ -60,7 +72,7 @@ impl CruiseCarrot {
             if REMOTE_BUTTONS.contains(&base) {
                 let bt = remote_button(base).ok_or(Error::Numeric)?;
                 if [Button::AccelCruise, Button::DecelCruise].contains(&bt) {
-                    speed = long_speed(speed, bt);
+                    speed = long_speed(speed, bt, self.s.is_metric);
                 }
                 return Ok((speed, bt, true));
             }
@@ -121,7 +133,7 @@ impl CruiseCarrot {
                     && !self.s.long_pressed
                     && [Button::AccelCruise, Button::DecelCruise].contains(&bt)
                 {
-                    speed = long_speed(speed, bt);
+                    speed = long_speed(speed, bt, self.s.is_metric);
                     button = bt;
                 } else if !self.s.long_pressed {
                     if bt == Button::AccelCruise {
@@ -162,7 +174,7 @@ impl CruiseCarrot {
             self.s.long_pressed = true;
             let bt = Button::try_from(self.s.button_prev)?;
             if [Button::AccelCruise, Button::DecelCruise].contains(&bt) {
-                speed = long_speed(speed, bt);
+                speed = long_speed(speed, bt, self.s.is_metric);
                 button = bt;
                 if self.s.button_long_time == 0 {
                     return Err(Error::Numeric);
@@ -287,9 +299,23 @@ impl CruiseCarrot {
                     && (self.s.speed_from_pcm == 1
                         || (self.s.speed_from_pcm == 3 && self.brand == "toyota")))
                 && self.s.carrot_cmd_index_last == self.s.carrot_cmd_index;
-            self.assistant_speed
-                .read(now, allowed, current, minimum, self.s._cruise_speed_max)
+            let gap_state = match (self.int("LongitudinalPersonality"), self.gap_levels()) {
+                (Ok(p), Ok(levels)) => Some((p + 1, levels)),
+                _ => None,
+            };
+            self.assistant_speed.read(
+                now,
+                allowed,
+                current,
+                minimum,
+                self.s._cruise_speed_max,
+                gap_state,
+            )
         };
+        if let Some(gap) = voice.as_ref().and_then(|v| v.gap_target) {
+            // carrot 5a745f058: a voice gap level, verified by finish().
+            self.put("LongitudinalPersonality", (gap - 1).to_string());
+        }
         if voice.as_ref().is_some_and(|v| v.action == "speed_up") {
             // Same RES/+ handling, without driver-attention input.
             remote = Some("accelCruise".to_owned());
@@ -415,17 +441,8 @@ impl CruiseCarrot {
                     self.s._cruise_speed_initialized = true;
                 }
                 Button::GapAdjustCruise => {
-                    let maximum = match self.int("LongitudinalPersonalityMax")? {
-                        3 => 3,
-                        4 => 4,
-                        _ => 3,
-                    };
-                    let requested = self.int("CruiseGapLevels")?;
-                    let mut levels = if requested > 0 {
-                        requested.max(2).min(maximum)
-                    } else {
-                        maximum
-                    };
+                    let maximum = self.gap_maximum()?;
+                    let mut levels = self.gap_levels()?;
                     if !self.openpilot_longitudinal {
                         levels = maximum;
                     }
@@ -607,5 +624,25 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{arg:?}: {e:?}"));
             assert_eq!(speed.value, expected, "{arg:?}");
         }
+    }
+}
+
+impl CruiseCarrot {
+    fn gap_maximum(&self) -> Result<i32, Error> {
+        Ok(match self.int("LongitudinalPersonalityMax")? {
+            4 => 4,
+            _ => 3,
+        })
+    }
+
+    /// carrot `cruise_gap_levels`: the configured number of gap levels.
+    fn gap_levels(&self) -> Result<i32, Error> {
+        let maximum = self.gap_maximum()?;
+        let requested = self.int("CruiseGapLevels")?;
+        Ok(if requested > 0 {
+            requested.max(2).min(maximum)
+        } else {
+            maximum
+        })
     }
 }

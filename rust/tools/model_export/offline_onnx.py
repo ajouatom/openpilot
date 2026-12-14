@@ -19,6 +19,9 @@ STATIC_OPERATORS: Final = frozenset({
     "LayerNormalization", "Squeeze", "Where", "Softmax", "Gather", "MaxPool", "Resize", "GlobalAveragePool", "Flatten", "Constant",
     # Cheddar: constant split sizes and reduction axes, so shapes stay static.
     "Split", "ReduceMax",
+    # 2024 supercombo (North Dakota): elementwise ops, constant axes/exponents;
+    # ArgMax picks the plan hypothesis in wrap_legacy_supercombo.py.
+    "Tanh", "Elu", "Pow", "Sqrt", "ReduceSum", "ArgMax",
 })
 
 

@@ -17,6 +17,12 @@ pub const HAS_VEHICLE_BUS: u32 = 8;
 pub const AUTO_SPEED_LIMIT: u32 = 16;
 pub const AUTO_TURN_SIGNALS: u32 = 32;
 pub const CAN_TRAFFIC_STOP: u32 = 64;
+/// carrot 9518ffdc: Model Y HW4 Gen2 body protocol (0x1E5 VehicleStatus, 0x399 DAS_status).
+pub const HW4_GEN2: u32 = 128;
+/// Gen2 with the vehicle-bus lighting (0x3F5) and seatbelt (0x40A) frames wired.
+pub const HW4_GEN2_VEHICLE_BUS: u32 = 256;
+/// TeslaSafetyFlags.HW4_GEN2
+pub const SAFETY_HW4_GEN2: u16 = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

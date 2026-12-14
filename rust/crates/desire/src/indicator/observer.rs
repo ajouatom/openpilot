@@ -36,6 +36,12 @@ pub struct Movement {
     return_anchor: Option<(f64, f64)>,
     /// `(start, anchor far line, peak far line)` of a boundary reassignment.
     geometry_recovery: Option<(f64, f64, f64)>,
+    /// carrot d1a4be183: the pair moved to the next lane after a bounded
+    /// retreat or a near-line reassignment, and when that happened.
+    pub recovered_crossing: bool,
+    pub crossing_time: Option<f64>,
+    /// The most recent close `(time, left, right)` pair before crossing.
+    near_anchor: Option<(f64, f64, f64)>,
     pub reason: &'static str,
 }
 
@@ -56,6 +62,9 @@ impl Movement {
             return_since: None,
             return_anchor: None,
             geometry_recovery: None,
+            recovered_crossing: false,
+            crossing_time: None,
+            near_anchor: (initial < 0.5).then_some((now, left, right)),
             reason: "active",
         })
     }
@@ -68,7 +77,7 @@ impl Movement {
         let angle = car.steering_angle_deg;
         let turn = self.source == "model_turn";
         let width = right - left;
-        let width_ok = if self.geometry_recovery.is_some() {
+        let width_ok = if self.geometry_recovery.is_some() || self.return_since.is_some() {
             2. < width && width < 6.
         } else {
             2.5 < width && width < 4.8
@@ -163,33 +172,51 @@ impl Movement {
                 anchor_right
             };
             let jump = (left - anchor_left).abs().max((right - anchor_right).abs()) > 0.5;
-            let relabel = jump
+            let mut relabel = jump
                 && self.minimum < 0.9
                 && selected - anchor_selected > 1.5
                 && ((left - anchor_left) - (right - anchor_right)).abs() < 0.5;
+            let mut recovered = relabel && self.return_since.is_some();
+            let near_pair = self.near_anchor;
+            let recent_near = near_pair.is_some_and(|(t, _, _)| (0. ..=0.25).contains(&(now - t)));
+            if self.source == "manual" && !driver_return && jump && !relabel && recent_near {
+                // Immediately before crossing, the model may widen one line and
+                // then reassign both. Compare with the recent close pair, not
+                // that spike (carrot d1a4be183).
+                if let Some((_, near_left, near_right)) = near_pair {
+                    let near_selected = if left_side { -near_left } else { near_right };
+                    relabel = selected - near_selected > 1.5
+                        && ((left - near_left) - (right - near_right)).abs() < 0.5;
+                    recovered = relabel;
+                }
+            }
             if jump && !relabel && self.return_anchor.is_none() {
                 self.reason = "relabel";
                 return false;
             }
             self.crossed |= selected <= 0. || relabel;
+            if recovered && !self.recovered_crossing {
+                self.crossing_time = Some(now);
+            }
+            self.recovered_crossing |= recovered;
             self.minimum = self.minimum.min(selected);
-            if !self.crossed && selected - self.minimum > 0.2 {
+            if !self.crossed && (self.return_since.is_some() || selected - self.minimum > 0.2) {
                 // A model boundary can retreat briefly before both lines are
-                // assigned to the next lane: keep the pre-retreat pair for that
-                // bounded rebase (carrot 171f80bf7).
+                // assigned to the next lane: keep the recent close pair for
+                // that bounded rebase (carrot 171f80bf7, d1a4be183).
                 if self.source != "manual"
                     || driver_return
-                    || self.minimum >= 0.3
-                    || (self.return_since.is_none() && now - self.started > 0.35)
+                    || self.minimum >= 0.5
+                    || (self.return_since.is_none() && !recent_near)
                 {
                     self.reason = "returned";
                     return false;
                 }
                 if self.return_since.is_none() {
                     self.return_since = Some(now);
-                    self.return_anchor = Some((old_left, old_right));
+                    self.return_anchor = near_pair.map(|(_, l, r)| (l, r));
                 }
-                if self.return_since.is_some_and(|since| now - since >= 0.15) {
+                if self.return_since.is_some_and(|since| now - since >= 0.25) {
                     self.reason = "returned";
                     return false;
                 }
@@ -212,6 +239,12 @@ impl Movement {
         if self.settled.is_some_and(|since| now - since >= 0.4) {
             self.reason = "completed";
             return false;
+        }
+        if self.source == "manual" && !self.crossed {
+            let selected = if self.direction == 1 { -left } else { right };
+            if selected <= self.minimum && selected < 0.5 {
+                self.near_anchor = Some((now, left, right));
+            }
         }
         true
     }
@@ -431,6 +464,9 @@ pub struct ModelIndicator {
     /// `(ended, required side)` after a recognized driver turn ended on an
     /// opposite steer, so a consecutive turn can be followed (carrot 171f80bf7).
     follow_turn: Option<(f64, u8)>,
+    /// carrot 8300c95f8: a short abandoned same-side boundary attempt may hand
+    /// over to an independently confirmed turn.
+    follow_lane_turn: bool,
     follow_observer: ManualTurnIndicator,
 }
 
@@ -448,6 +484,7 @@ impl Default for ModelIndicator {
             tap_echo: TapEcho::default(),
             manual_turn: ManualTurnIndicator::default(),
             follow_turn: None,
+            follow_lane_turn: false,
             follow_observer: ManualTurnIndicator::default(),
         }
     }
@@ -546,7 +583,27 @@ impl ModelIndicator {
             } else {
                 car.left_blinker
             };
-            let moving = promoted || a.update(now, car, model, i.yaw_rate);
+            let mut moving = promoted || a.update(now, car, model, i.yaw_rate);
+            let mut recovered_crossing = None;
+            if let Active::Lane(m) = a {
+                if m.source == "manual" && m.recovered_crossing {
+                    // The pair has moved to the next lane: complete this
+                    // observation instead of following another approach; native
+                    // minimums apply below (carrot d1a4be183).
+                    let sign = if m.direction == 1 { 1. } else { -1. };
+                    if car.steering_pressed
+                        && car.steering_torque * sign < 0.
+                        && car.steering_angle_deg * sign < 0.
+                    {
+                        moving = false;
+                        m.reason = "returned";
+                    } else if moving || m.reason == "relabel" {
+                        moving = false;
+                        m.reason = "completed";
+                    }
+                    recovered_crossing = m.crossing_time;
+                }
+            }
             // Delay normal completion only; every input, driver and geometry
             // cancellation still ends the request.
             let minimum = i.manual_minimum > 0.
@@ -563,11 +620,34 @@ impl ModelIndicator {
                 } else {
                     "cancelled"
                 };
-                // Only an independently recognized manual turn ended by an
-                // opposite steer seeds its successor; a lane crossing or an
-                // input/lever cancellation cannot (carrot 171f80bf7).
+                let direction = a.direction();
+                let short = source == "manual"
+                    && (0. ..=2.).contains(&(now - self.request_time))
+                    && now - self.request_time > 0.;
+                if short && matches!(self.reason, "returned" | "relabel" | "geometry") {
+                    isolation.short_attempt_end = Some((now, direction));
+                }
+                if i.manual_minimum > 0. && source == "manual" && self.reason == "completed" {
+                    if let Some(crossing) = recovered_crossing {
+                        // A minimum physical hold must not restart the rearm
+                        // clock after an already completed crossing; fresh input
+                        // and dark time remain required (carrot d1a4be183).
+                        isolation.block_until = isolation.block_until.min(crossing + QUIET_SEC);
+                    }
+                }
+                // Opposite-turn memory requires a recognized manual turn
+                // (carrot 171f80bf7). The separate same-side continuation never
+                // follows a driver/input cancellation (carrot 8300c95f8).
                 self.follow_turn = (source == "manual_turn" && self.reason == "driver_opposite")
-                    .then(|| (now, 3 - a.direction()));
+                    .then(|| (now, 3 - direction));
+                let sign = if direction == 1 { 1. } else { -1. };
+                self.follow_lane_turn = short
+                    && matches!(self.reason, "returned" | "relabel")
+                    && car.steering_pressed
+                    && car.steering_torque * sign > 0.;
+                if self.follow_lane_turn {
+                    self.follow_turn = Some((now, direction));
+                }
                 self.follow_observer.reset("previous_turn");
                 self.active = None;
             } else {
@@ -646,7 +726,15 @@ impl ModelIndicator {
             i.yaw_rate,
             self.follow_turn.is_some(),
             curve,
-            turn_ready,
+            turn_ready
+                || (self.follow_lane_turn
+                    && self.follow_turn.is_some_and(|(_, side)| {
+                        !if side == 1 {
+                            car.right_blinker
+                        } else {
+                            car.left_blinker
+                        }
+                    })),
             true,
         );
         if let Some(turn) = turn.or(follow) {

@@ -25,7 +25,22 @@ pub struct State {
     pub update_count: usize,
     #[serde(serialize_with = "crate::scalar::serialize_float")]
     pub a_lead: f64,
+    /// carrot 3dd1b605: the last raw lead speed, to bridge one skipped scan.
+    #[serde(skip)]
+    pub last_v_lead: f64,
 }
+
+impl State {
+    fn step(&mut self, v_lead: f64) -> Result<f64, Error> {
+        self.v_lead_filtered = 0.5 * self.v_lead_filtered + 0.5 * v_lead;
+        let stationary =
+            self.v_lead_filtered.abs() < 0.3 && (v_lead - self.v_lead_filtered).abs() < 0.05;
+        self.lead_filter.update(v_lead, stationary)
+    }
+}
+
+/// carrot 3dd1b605: more than 1.5 sample periods means the provider skipped one 10 Hz scan.
+const INTERP_GAP_NS: i64 = 150_000_000;
 #[derive(Serialize)]
 pub struct Estimator {
     #[serde(skip)]
@@ -99,15 +114,19 @@ impl Estimator {
             self.held_publication_count += 1;
             return Ok(&self.a_lead_by_pid);
         }
+        let mut previous_scan = self.last_scan_ns;
         if let Some(last) = self.last_scan_ns {
             if scan_ns < last {
                 self.clock_reset_count += 1;
                 self.reset("CLOCK_RESET");
+                previous_scan = None;
             } else if scan_ns - last >= 300_000_000 {
                 self.gap_reset_count += 1;
                 self.reset("SCAN_GAP");
+                previous_scan = None;
             }
         }
+        let skipped_scan = previous_scan.is_some_and(|last| scan_ns - last > INTERP_GAP_NS);
         self.a_lead_by_pid.clear();
         for object in objects {
             let pid = object.physical_track_id;
@@ -128,10 +147,20 @@ impl Estimator {
                     continue;
                 }
                 if let Some(state) = self.states.get_mut(&pid) {
-                    state.v_lead_filtered = 0.5 * state.v_lead_filtered + 0.5 * v_lead;
-                    let stationary = state.v_lead_filtered.abs() < 0.3
-                        && (v_lead - state.v_lead_filtered).abs() < 0.05;
-                    let filtered = state.lead_filter.update(v_lead, stationary)?;
+                    if skipped_scan && scan_ns - state.last_scan_ns > INTERP_GAP_NS {
+                        let previous = if state.last_v_lead.is_finite() {
+                            state.last_v_lead
+                        } else {
+                            state.v_lead_filtered
+                        };
+                        if !state.step(0.5 * (previous + v_lead))?.is_finite() {
+                            self.states.remove(&pid);
+                            self.a_lead_by_pid.insert(pid, f64::NAN);
+                            self.corrupt_state_count += 1;
+                            continue;
+                        }
+                    }
+                    let filtered = state.step(v_lead)?;
                     if !filtered.is_finite() {
                         self.states.remove(&pid);
                         self.a_lead_by_pid.insert(pid, f64::NAN);
@@ -139,6 +168,7 @@ impl Estimator {
                         continue;
                     }
                     state.last_scan_ns = scan_ns;
+                    state.last_v_lead = v_lead;
                     state.update_count += 1;
                     state.a_lead = if state.update_count >= 6 {
                         filtered
@@ -154,6 +184,7 @@ impl Estimator {
                             last_scan_ns: scan_ns,
                             update_count: 1,
                             a_lead: 0.,
+                            last_v_lead: v_lead,
                         },
                     );
                     self.allocation_count += 1;

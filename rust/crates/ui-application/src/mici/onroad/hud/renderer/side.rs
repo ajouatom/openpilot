@@ -9,7 +9,7 @@ use chrono::Datelike;
 use openpilot_ui_framework::{geometry::Point, text::Font, text_layout};
 impl Hud {
     pub(super) fn side(
-        &self,
+        &mut self,
         draw: &mut dyn Draw,
         wheel: Texture,
         position: [f64; 2],
@@ -27,6 +27,7 @@ impl Hud {
             .map_err(|_| Error::Contract("HUD weekday"))?;
         let date = format!("{}({})", now.format("%m-%d"), weekdays[day]);
         let time = now.format("%H:%M").to_string();
+        let mut bottom = y;
         match date_mode {
             1 => {
                 let time_font = (f64::from(wheel.height) * 1.05).trunc();
@@ -56,6 +57,7 @@ impl Hud {
                     color(255, 255, 255, 220),
                     Anchor::LeftTop,
                 )?;
+                bottom = base_y + total;
                 right = time_x + width;
             }
             2 | 3 => {
@@ -81,10 +83,12 @@ impl Hud {
                     tint,
                     Anchor::LeftTop,
                 )?;
+                bottom = y + f64::from(measured.y) / 2.0;
                 right = time_x + f64::from(measured.x);
             }
             _ => {}
         }
+        self.jetson.clock_edge = (right, bottom);
         if self.traffic(draw, [(right + 12.0).trunc(), y.trunc()])? || debug == 0 {
             return Ok(());
         }

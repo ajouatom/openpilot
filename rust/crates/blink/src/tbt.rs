@@ -8,6 +8,10 @@ pub const REPEAT_DELAY_SEC: f64 = 2.0;
 pub const START_TIMEOUT_SEC: f64 = 4.0;
 pub const MANEUVER_TIMEOUT_SEC: f64 = 15.0;
 pub const TBT_DISTANCE_MAX_M: f64 = 250.0;
+/// carrot bd6e53745 `atc_params`: the setting's maximum, and the cap used
+/// unless the road is a confirmed motorway/expressway.
+pub const RIGHT_LANE_CHANGE_MAX_M: i32 = 2000;
+pub const RIGHT_LANE_CHANGE_LOCAL_MAX_M: i32 = 500;
 pub const FRONT_GAP_MIN_M: f64 = 5.0;
 pub const FRONT_PREDICT_SEC: f64 = 3.0;
 pub const INDICATOR_SPEED_MIN: f64 = 10. / 3.6;
@@ -27,6 +31,20 @@ pub struct Nav {
     pub turn_info: i32,
     pub distance: f64,
     pub atc_type: String,
+}
+
+/// carrot `right_lane_change_distance`: metres from the stored setting, with
+/// the former ON value (1) restored as 250 m.
+pub fn right_lane_change_distance(setting: i32, highway: bool) -> i32 {
+    let distance = if setting == 1 { 250 } else { setting };
+    if !(0..=RIGHT_LANE_CHANGE_MAX_M).contains(&distance) {
+        return 0;
+    }
+    if highway {
+        distance
+    } else {
+        distance.min(RIGHT_LANE_CHANGE_LOCAL_MAX_M)
+    }
 }
 
 /// Checks the full target-lane list: `leadRight` omits gaps within 5 m.
@@ -169,7 +187,7 @@ impl TbtBlinker {
         self.last_time = Some(i.now);
         if !i.enabled
             || !i.distance_limit.is_finite()
-            || !(0. < i.distance_limit && i.distance_limit <= 500.)
+            || !(0. < i.distance_limit && i.distance_limit <= f64::from(RIGHT_LANE_CHANGE_MAX_M))
         {
             self.phase = "idle";
             self.ready_since = None;
@@ -241,10 +259,11 @@ impl TbtBlinker {
                 return None;
             } else if self.phase == "changing" {
                 return self.cancel("interrupted");
-            } else if (i.now - self.started >= START_TIMEOUT_SEC && !self.display_only)
-                || !i.front_clear
-                || !candidate(car, i.tbt, model, meta, nav, i.distance_limit)
-            {
+            } else if i.now - self.started >= START_TIMEOUT_SEC && !self.display_only {
+                return self.cancel("start_timeout");
+            } else if !i.front_clear {
+                return self.cancel("front");
+            } else if !candidate(car, i.tbt, model, meta, nav, i.distance_limit) {
                 return self.cancel("start");
             }
             self.reason = self.phase;
@@ -258,6 +277,13 @@ impl TbtBlinker {
         let preparing_right = state == "preLaneChange"
             && direction == "right"
             && matches!(nav.atc_type.as_str(), "atc right" | "fork right");
+        // Do not turn another indication's isolated lamp or tail into steering
+        // intent (carrot bd6e53745).
+        if car.v_ego >= LANE_CHANGE_SPEED_MIN && meta.isolation_mask != 0 {
+            self.ready_since = None;
+            self.reason = "isolation";
+            return None;
+        }
         if (state != "off" && !preparing_right)
             || car.left_blinker
             || car.right_blinker

@@ -110,10 +110,29 @@ pub fn styled(
     )
 }
 
-pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
+pub(crate) fn badge(
+    context: &Context,
+    jetson: &mut super::jetson::JetsonHud,
+    draw: &mut dyn Draw,
+    rect: Rect,
+) -> Result<(), Error> {
     let ui = context.ui.borrow();
     let status = &ui.slow;
-    if !(status.jetlink_badge.is_some()
+    let mici = context.device_type == "mici";
+    let jetlink = if mici {
+        jetson.refresh(context);
+        jetson
+            .badge
+            .as_ref()
+            .map(|b| (b.text.as_str(), b.style.as_str()))
+    } else {
+        status
+            .jetlink_badge
+            .as_ref()
+            .map(|b| (b.text.as_str(), b.style.as_str()))
+    };
+    if !(jetlink.is_some()
+        || status.recovery_badge.is_some()
         || status.delivery_badge.is_some()
         || status.usbgpu_present
         || status.usbgpu_active
@@ -162,12 +181,18 @@ pub fn badge(context: &Context, draw: &mut dyn Draw, rect: Rect) -> Result<(), E
         }
     }
     if !status.usbgpu_active {
-        for badge in [&status.jetlink_badge, &status.recovery_badge]
-            .into_iter()
-            .flatten()
-        {
+        if let Some((label, tone)) = jetlink {
+            text = label;
+            style = tone;
+        }
+        if let Some(badge) = &status.recovery_badge {
             text = &badge.text;
             style = &badge.style;
+        }
+    }
+    if mici && !status.usbgpu_active && status.recovery_badge.is_none() {
+        if let Some((value, tint)) = &jetson.timing {
+            return jetson.paint_connected(draw, rect, context.big, text, value, *tint);
         }
     }
     let big = context.big;

@@ -177,7 +177,7 @@ cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'
 # Selectable internal models ship as their own bundles so adding one does not
 # change the large runtime bundle. Optional: CD210 runs if one is missing.
-for internal in cheddar popv2; do
+for internal in cheddar popv2 nd dtr6; do
   grep -q " $internal\.tar\.zst\." device-inputs/MANIFEST || continue
   internal_id=$(bundle_id "$internal")
   internal_stamp=rust/bin/.$internal
@@ -330,6 +330,17 @@ for binary in "${binaries[@]}"; do
 done
 install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install ||
   fail 'Could not install the update helper'
+# card and radarcan read DBCs from the installed companion, which no update
+# refreshed: a DBC change in the checkout never reached them (Tucson 12-08,
+# card looped on NEW_MSG_4B7). Copy the checkout's DBC files over it.
+if [[ -d rust/bin/radarcan-dbc ]]; then
+  for dbc in opendbc_repo/opendbc/dbc/*.dbc; do
+    name=${dbc##*/}
+    cp "$dbc" "rust/bin/radarcan-dbc/.$name.tmp" &&
+      mv "rust/bin/radarcan-dbc/.$name.tmp" "rust/bin/radarcan-dbc/$name" ||
+      fail "Could not install $name"
+  done
+fi
 
 # A previous packaged runtime is no longer referenced by anything after this point.
 rm -rf rust/.runtime-packages rust/.runtime-active rust/.runtime-bootstrap \

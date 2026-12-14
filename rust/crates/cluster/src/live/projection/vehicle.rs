@@ -78,6 +78,9 @@ impl Projection {
     }
     pub(super) fn car_params(&mut self, params: Data<'_>) {
         self.radar.car_params(params);
+        // carrot fills this only in route replay; live it is set here so the
+        // P/R screens show the detected car instead of the EV6 fallback.
+        self.state.car_fingerprint = params.field("carFingerprint").text().unwrap_or_default();
         if let Some(value) = params
             .field("wheelbase")
             .float()

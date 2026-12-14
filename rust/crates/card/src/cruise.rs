@@ -260,7 +260,9 @@ impl CruiseCarrot {
         }
         self.s.cruise_state_available_last = cruise.get_available();
         self.s.enabled_last = cc.get_enabled();
-        self.assistant_speed.finish(now, self.s.v_cruise_kph.value);
+        let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
+        self.assistant_speed
+            .finish(now, self.s.v_cruise_kph.value, gap);
         Ok(())
     }
     fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(), Error> {

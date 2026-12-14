@@ -10,20 +10,25 @@ impl ClusterUiRenderer {
         clock: FrameClock,
         lights: Option<(bool, bool)>,
     ) -> Result<()> {
-        let lights = lights.unwrap_or_else(|| self.hud.signals.lights(state, clock.perf_counter));
-        let start = self.profile_start();
-        if matches!(self.screen_mode, 3 | 6) {
-            let clear_start = self.profile_start();
-            self.gfx.clear(self.current_theme().bg)?;
-            self.profile_add("render_world.clear_background", clear_start);
-        } else {
-            self.render_world(state, clock, lights)?;
+        // carrot c8454993d: onroad P/R screens replace the road view.
+        if !self.draw_gear_screen(state)? {
+            let lights =
+                lights.unwrap_or_else(|| self.hud.signals.lights(state, clock.perf_counter));
+            let start = self.profile_start();
+            if matches!(self.screen_mode, 3 | 6) {
+                let clear_start = self.profile_start();
+                self.gfx.clear(self.current_theme().bg)?;
+                self.profile_add("render_world.clear_background", clear_start);
+            } else {
+                self.render_world(state, clock, lights)?;
+            }
+            self.profile_add("render.world", start);
+            let start = self.profile_start();
+            self.draw_hud(state, clock, Some(lights))?;
+            self.profile_add("render.hud", start);
         }
-        self.profile_add("render.world", start);
         let start = self.profile_start();
-        self.draw_hud(state, clock, Some(lights))?;
-        self.profile_add("render.hud", start);
-        let start = self.profile_start();
+        self.draw_indicator_status(clock.monotonic)?;
         self.draw_alert_overlay(state.alert.as_ref())?;
         self.profile_add("render.alert", start);
         Ok(())

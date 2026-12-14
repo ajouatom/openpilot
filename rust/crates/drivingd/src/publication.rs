@@ -79,6 +79,7 @@ impl Publication {
             PlanActionInput {
                 plan: &output.prediction.plan,
                 direct_action: output.prediction.direct_action,
+                direct_curvature: output.prediction.direct_curvature,
             },
             state.previous_action,
             ActionInputs {

@@ -79,6 +79,8 @@ BO_ {a} RADAR_TRACK_{a:x}: 32 RADAR
     for a in range(0x3a5, 0x3a5 + 32):
         f.write(f"""
 BO_ {a} RADAR_TRACK_{a:x}: 24 RADAR
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ ALIVE_COUNTER : 16|8@1+ (1,0) [0|255] "" XXX
  SG_ VALID : 25|2@0+ (1,0) [0|3] "" XXX
  SG_ VALID2 : 28|2@0+ (1,0) [0|3] "" XXX
  SG_ PROB : 30|10@1+ (1,0) [0|1023] "" XXX

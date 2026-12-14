@@ -31,6 +31,11 @@ sha2 = "0.10"
 ureq = { version = "=3.4.2", features = ["rustls"] }
 rustls-native-certs = "=0.8.4"
 openpilot-http-transport = { path = "../http-transport" }
+openpilot-msgq = { path = "../msgq" }
+openpilot-jpeg = { path = "../jpeg" }
+openpilot-blink = { path = "../blink" }
+base64 = "=0.22.1"
+capnp = "=0.27.2"
 
 [dev-dependencies]
 

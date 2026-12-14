@@ -9,9 +9,9 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
 #if defined(__GLIBC__)
 #include <malloc.h>
-#include <sys/stat.h>
 #endif
 bool openpilot_raylib_symbol_available(const char *name);
 uint32_t openpilot_active_framebuffer();

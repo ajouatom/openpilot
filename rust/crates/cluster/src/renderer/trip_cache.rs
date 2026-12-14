@@ -40,6 +40,10 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns target allocation or trip-panel drawing errors.
     pub fn prepare_trip_report_cache(&mut self, state: &ClusterUiState, now: f64) -> Result<()> {
+        if self.prepare_gear_screens(state) {
+            self.trip_cache.visible = false;
+            return Ok(());
+        }
         if self.effective_screen_mode(state) != 5 {
             self.trip_cache.visible = false;
             return Ok(());

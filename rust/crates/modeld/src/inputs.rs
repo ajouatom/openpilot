@@ -43,6 +43,9 @@ pub struct FeatureCount;
 pub struct PolicyInputs {
     previous_desire: [f32; 8],
     packed: Vec<f32>,
+    /// v_ego for recurrent models that take it after the first twelve values
+    /// (the wrapped 2024 supercombo's lateral_control_params).
+    speed: f32,
 }
 
 impl PolicyInputs {
@@ -53,6 +56,7 @@ impl PolicyInputs {
         Ok(Self {
             previous_desire: [0.0; 8],
             packed: vec![0.0; 12 + feature_count],
+            speed: 0.0,
         })
     }
 
@@ -84,5 +88,37 @@ impl PolicyInputs {
 
     pub fn packed(&self) -> &[f32] {
         &self.packed
+    }
+
+    pub fn set_speed(&mut self, v_ego: f64) {
+        self.speed = v_ego as f32;
+    }
+
+    /// Packed inputs of a recurrent model: desire, traffic convention, action
+    /// times, then v_ego (read only by a bundle whose packed input has 13).
+    pub fn recurrent(&self) -> [f32; 13] {
+        let mut values = [0.0; 13];
+        values[..12].copy_from_slice(&self.packed[..12]);
+        values[12] = self.speed;
+        values
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PolicyInputs;
+
+    #[test]
+    fn recurrent_inputs_append_v_ego_after_the_first_twelve() {
+        let mut inputs = PolicyInputs::new(512).unwrap();
+        inputs.update(3, true, 0.3, 0.4);
+        inputs.set_features(&[9.0; 512]).unwrap();
+        inputs.set_speed(12.5);
+        let packed = inputs.recurrent();
+        assert_eq!(packed[3], 1.0);
+        assert_eq!(packed[8..10], [0.0, 1.0]);
+        assert_eq!(packed[10..12], [0.3, 0.4]);
+        assert_eq!(packed[12], 12.5);
+        assert_eq!(inputs.packed()[12], 9.0);
     }
 }

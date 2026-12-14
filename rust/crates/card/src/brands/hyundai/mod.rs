@@ -1,13 +1,17 @@
 pub mod authority;
 pub mod blink_hold;
+pub mod bluetooth_tap;
 pub mod bus;
+pub mod bvm;
 pub mod camera_sync;
 pub mod canfd_acc;
 pub mod canfd_buttons;
 pub mod canfd_cluster;
 pub mod canfd_maintenance;
+pub mod canfd_signals;
 pub mod canfd_steering;
 pub mod ccnc_display;
+pub mod cgw_kick;
 pub mod cluster_extras;
 pub mod cluster_fields;
 pub mod cluster_hud;

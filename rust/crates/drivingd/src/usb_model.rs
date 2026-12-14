@@ -12,6 +12,8 @@ pub struct Controls {
     pub is_rhd: bool,
     pub lateral_time: f64,
     pub longitudinal_time: f64,
+    /// v_ego; only North Dakota (internal) reads it.
+    pub speed: f64,
 }
 impl Controls {
     pub fn apply(self, inputs: &mut PolicyInputs) {
@@ -21,6 +23,7 @@ impl Controls {
             self.lateral_time,
             self.longitudinal_time,
         );
+        inputs.set_speed(self.speed);
     }
 }
 

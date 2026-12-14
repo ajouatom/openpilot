@@ -71,6 +71,239 @@ static const PedalInterceptorLimits HYUNDAI_RAY_PEDAL_INTERCEPTOR_LIMITS = {
   .driver_threshold1 = 272U, .driver_threshold2 = 513U,
 };
 
+// ClassicCgwBlinker (classic CAN only, opt-in, safetyParam 1024 = HyundaiSafetyFlags.CLASSIC_CGW_BLINKER): the
+// BCM's own CGW1 (0x541) with the lever side and that side's lamp bit, the way joongyu01/carrot-wip-dev drove the
+// Palisade (exterior lamps lit, 10-27) and the K5 DL3 (cluster only, 11-14). Without the flag nothing here runs:
+// 0x541 is not in any TX list, the tx hook refuses it and the rx/tx hook never sends.
+// Our frame is held and sent right behind the next stock CGW1 (10 Hz), never next to it: sending it directly at
+// 20 Hz made 32 bus-0 errors in 0.5 s on the Palisade (00000e46).
+#define HYUNDAI_CGW_FLAG 1024U
+#define HYUNDAI_CGW_TEMPLATE_US 250000U  // the stock frame we copy must be this fresh
+#define HYUNDAI_CGW_HOLD_US 150000U      // a held frame older than this is dropped, not sent
+#define HYUNDAI_CGW_RATE_US 50000U       // at most one accepted frame per 50 ms (the host sends every 60 ms)
+#define HYUNDAI_CGW_TRIAL_US 30000000U   // one continuous request at most 30 s ...
+#define HYUNDAI_CGW_REARM_US 1000000U    // ... then 1 s without any request before the next one
+
+static struct {
+  bool enabled, template_valid, attempted, sent, trial_active, cutoff, pending;
+  uint8_t template[8];
+  uint32_t template_ts, attempt_ts, sent_ts, trial_ts, push_ts;
+  CANPacket_t pkt;
+} hyundai_cgw;
+
+static void hyundai_lamp_reset(void);
+
+static void hyundai_cgw_init(uint16_t param) {
+  hyundai_cgw = (__typeof__(hyundai_cgw)){0};  // no libc in the host libsafety build
+  hyundai_cgw.enabled = GET_FLAG(param, HYUNDAI_CGW_FLAG);
+  hyundai_lamp_reset();
+}
+
+// The frame may differ from the stock one (tmpl) only in the lever side (byte 5 bits 1..2: 2 left, 1 right) and that
+// side's lamp bit (CF_Gway_TurnSigLh byte 2 bit 3, CF_Gway_TurnSigRh byte 7 bit 6), on or off. The stock frame must
+// show no hazard switch (byte 4 bits 1..2) and no lever of the driver's own.
+static bool hyundai_cgw_fits(const CANPacket_t *msg, const uint8_t *tmpl) {
+  unsigned int left = (GET_BYTE(msg, 2) >> 3) & 3U;
+  unsigned int right = GET_BYTE(msg, 7) >> 6;
+  unsigned int lever = (GET_BYTE(msg, 5) >> 1) & 3U;
+  bool fits = ((lever == 2U) && (left <= 1U) && (right == 0U)) || ((lever == 1U) && (left == 0U) && (right <= 1U));
+  fits = fits && ((tmpl[4] & 0x06U) == 0U) && ((tmpl[5] & 0x06U) == 0U);
+  for (int i = 0; i < 8; i++) {
+    uint8_t mask = (i == 2) ? 0xE7U : ((i == 7) ? 0x3FU : ((i == 5) ? 0xF9U : 0xFFU));
+    fits = fits && ((GET_BYTE(msg, i) & mask) == (tmpl[i] & mask));
+  }
+  return fits;
+}
+
+static void hyundai_lamp_rx(const CANPacket_t *to_push);
+
+static void hyundai_cgw_rx(const CANPacket_t *to_push) {
+  hyundai_lamp_rx(to_push);
+  if (hyundai_cgw.enabled && (GET_BUS(to_push) == 0) && (GET_ADDR(to_push) == 0x541)) {
+    bool valid = (GET_LEN(to_push) == 8) && !to_push->extended && !to_push->fd;
+    hyundai_cgw.template_valid = valid;
+    if (valid) {
+      for (int i = 0; i < 8; i++) {
+        hyundai_cgw.template[i] = to_push->data[i];
+      }
+      hyundai_cgw.template_ts = microsecond_timer_get();
+    }
+  }
+}
+
+static bool hyundai_cgw_tx(const CANPacket_t *msg) {
+  bool allowed = false;
+  if (hyundai_cgw.enabled) {
+    uint32_t now = microsecond_timer_get();
+    // A rejected request counts as activity too, so a sender cannot rearm itself by being refused.
+    if (hyundai_cgw.attempted && (get_ts_elapsed(now, hyundai_cgw.attempt_ts) >= HYUNDAI_CGW_REARM_US)) {
+      hyundai_cgw.trial_active = false;
+      hyundai_cgw.cutoff = false;
+    }
+    hyundai_cgw.attempted = true;
+    hyundai_cgw.attempt_ts = now;
+    if (hyundai_cgw.trial_active && (get_ts_elapsed(now, hyundai_cgw.trial_ts) >= HYUNDAI_CGW_TRIAL_US)) {
+      hyundai_cgw.cutoff = true;
+    }
+    allowed = !relay_malfunction && (GET_BUS(msg) == 0) && (GET_LEN(msg) == 8) && !msg->extended && !msg->fd &&
+              hyundai_cgw.template_valid && !hyundai_cgw.cutoff &&
+              (get_ts_elapsed(now, hyundai_cgw.template_ts) <= HYUNDAI_CGW_TEMPLATE_US) &&
+              (!hyundai_cgw.sent || (get_ts_elapsed(now, hyundai_cgw.sent_ts) >= HYUNDAI_CGW_RATE_US)) &&
+              hyundai_cgw_fits(msg, hyundai_cgw.template);
+    if (allowed) {
+      if (!hyundai_cgw.trial_active) {
+        hyundai_cgw.trial_active = true;
+        hyundai_cgw.trial_ts = now;
+      }
+      hyundai_cgw.sent = true;
+      hyundai_cgw.sent_ts = now;
+      hyundai_cgw.pkt = *msg;
+      hyundai_cgw.pending = true;
+      hyundai_cgw.push_ts = now;
+      extern bool safety_tx_buffered_for_fwd;
+      safety_tx_buffered_for_fwd = true;  // held here, not queued: hyundai_rx_tx_hook sends it
+    }
+  }
+  return allowed;
+}
+
+// ClassicCgwBlinkerTest 3..6 (parked only, same flag 1024): 0x5B6 with one side bit. K5 DL3 2021: byte 2 = 0x10 left /
+// 0x40 right for the whole real flash, 0x50 on hazard (joongyu 11-14 routes 249/24a, ours 000002ac seg 2), 5 Hz on bus 0;
+// a forged CGW1 lit only the cluster and BSM there and 0x5B6 did not follow it, so 0x5B6 is the next candidate for
+// the exterior lamps (joongyu 64abaefe3, never run on a car). Held and sent right behind the next stock 0x5B6 like
+// CGW1, only while not engaged and standing still (fresh WHL_SPD11), 3 s per trial, 1 s quiet to rearm.
+#define HYUNDAI_LAMP_ADDR 0x5B6
+#define HYUNDAI_LAMP_TEMPLATE_US 500000U  // stock is 5 Hz
+#define HYUNDAI_LAMP_HOLD_US 300000U      // one stock period plus margin
+#define HYUNDAI_LAMP_WHEELS_US 100000U    // WHL_SPD11 is 100 Hz
+#define HYUNDAI_LAMP_RATE_US 50000U
+#define HYUNDAI_LAMP_TRIAL_US 3000000U
+
+static struct {
+  bool template_valid, wheels_seen, attempted, sent, trial_active, cutoff, pending;
+  uint8_t template[8];
+  uint32_t template_ts, wheels_ts, attempt_ts, sent_ts, trial_ts, push_ts;
+  CANPacket_t pkt;
+} hyundai_lamp;
+
+// Ours = the stock frame plus exactly one side bit in byte 2 (0x10 left, 0x40 right); the stock frame shows neither.
+static void hyundai_lamp_reset(void) {
+  hyundai_lamp = (__typeof__(hyundai_lamp)){0};
+}
+
+static bool hyundai_lamp_fits(const CANPacket_t *msg, const uint8_t *tmpl) {
+  uint8_t side = GET_BYTE(msg, 2) ^ tmpl[2];
+  bool fits = ((side == 0x10U) || (side == 0x40U)) && ((tmpl[2] & 0x50U) == 0U);
+  for (int i = 0; i < 8; i++) {
+    fits = fits && ((i == 2) || (GET_BYTE(msg, i) == tmpl[i]));
+  }
+  return fits;
+}
+
+static void hyundai_lamp_rx(const CANPacket_t *to_push) {
+  if (hyundai_cgw.enabled && (GET_BUS(to_push) == 0)) {
+    bool valid = (GET_LEN(to_push) == 8) && !to_push->extended && !to_push->fd;
+    if (GET_ADDR(to_push) == HYUNDAI_LAMP_ADDR) {
+      hyundai_lamp.template_valid = valid;
+      if (valid) {
+        for (int i = 0; i < 8; i++) {
+          hyundai_lamp.template[i] = to_push->data[i];
+        }
+        hyundai_lamp.template_ts = microsecond_timer_get();
+      }
+    } else if ((GET_ADDR(to_push) == 0x386) && valid) {
+      // vehicle_moving itself is set further down in hyundai_rx_hook from this same frame
+      hyundai_lamp.wheels_seen = true;
+      hyundai_lamp.wheels_ts = microsecond_timer_get();
+    } else {
+    }
+  }
+}
+
+static bool hyundai_lamp_parked(uint32_t now) {
+  return !controls_allowed && !vehicle_moving && hyundai_lamp.wheels_seen &&
+         (get_ts_elapsed(now, hyundai_lamp.wheels_ts) <= HYUNDAI_LAMP_WHEELS_US);
+}
+
+static bool hyundai_lamp_tx(const CANPacket_t *msg) {
+  bool allowed = false;
+  if (hyundai_cgw.enabled) {
+    uint32_t now = microsecond_timer_get();
+    if (hyundai_lamp.attempted && (get_ts_elapsed(now, hyundai_lamp.attempt_ts) >= HYUNDAI_CGW_REARM_US)) {
+      hyundai_lamp.trial_active = false;
+      hyundai_lamp.cutoff = false;
+    }
+    hyundai_lamp.attempted = true;
+    hyundai_lamp.attempt_ts = now;
+    if (hyundai_lamp.trial_active && (get_ts_elapsed(now, hyundai_lamp.trial_ts) >= HYUNDAI_LAMP_TRIAL_US)) {
+      hyundai_lamp.cutoff = true;
+    }
+    allowed = !relay_malfunction && hyundai_lamp_parked(now) && (GET_BUS(msg) == 0) && (GET_LEN(msg) == 8) &&
+              !msg->extended && !msg->fd && hyundai_lamp.template_valid && !hyundai_lamp.cutoff &&
+              (get_ts_elapsed(now, hyundai_lamp.template_ts) <= HYUNDAI_LAMP_TEMPLATE_US) &&
+              (!hyundai_lamp.sent || (get_ts_elapsed(now, hyundai_lamp.sent_ts) >= HYUNDAI_LAMP_RATE_US)) &&
+              hyundai_lamp_fits(msg, hyundai_lamp.template);
+    if (allowed) {
+      if (!hyundai_lamp.trial_active) {
+        hyundai_lamp.trial_active = true;
+        hyundai_lamp.trial_ts = now;
+      }
+      hyundai_lamp.sent = true;
+      hyundai_lamp.sent_ts = now;
+      hyundai_lamp.pkt = *msg;
+      hyundai_lamp.pending = true;
+      hyundai_lamp.push_ts = now;
+      extern bool safety_tx_buffered_for_fwd;
+      safety_tx_buffered_for_fwd = true;  // held here, not queued: hyundai_rx_tx_hook sends it
+    }
+  }
+  return allowed;
+}
+
+static bool hyundai_rx_tx_hook(const CANPacket_t *to_push, CANPacket_t *to_send) {
+  bool send = false;
+  if (hyundai_cgw.enabled && hyundai_lamp.pending && (GET_BUS(to_push) == 0) && (GET_ADDR(to_push) == HYUNDAI_LAMP_ADDR)) {
+    hyundai_lamp.pending = false;
+    // Rechecked against the stock frame it rides behind: a real flash or hazard there, motion or engagement wins.
+    uint32_t now = microsecond_timer_get();
+    if ((get_ts_elapsed(now, hyundai_lamp.push_ts) < HYUNDAI_LAMP_HOLD_US) && hyundai_lamp_parked(now) &&
+        (GET_LEN(to_push) == 8) && !to_push->extended && !to_push->fd &&
+        hyundai_lamp_fits(&hyundai_lamp.pkt, to_push->data)) {
+      *to_send = hyundai_lamp.pkt;
+      send = true;
+    }
+  }
+  if (hyundai_cgw.enabled && hyundai_cgw.pending && (GET_BUS(to_push) == 0) && (GET_ADDR(to_push) == 0x541)) {
+    hyundai_cgw.pending = false;
+    // Checked again against the stock frame it rides behind: the driver's lever or hazard there now wins.
+    if ((get_ts_elapsed(microsecond_timer_get(), hyundai_cgw.push_ts) < HYUNDAI_CGW_HOLD_US) &&
+        (GET_LEN(to_push) == 8) && !to_push->extended && !to_push->fd &&
+        hyundai_cgw_fits(&hyundai_cgw.pkt, to_push->data)) {
+      *to_send = hyundai_cgw.pkt;
+      send = true;
+    }
+  }
+  return send;
+}
+
+// Only with the flag: the active TX list plus CGW1 and the 0x5B6 parked test on bus 0.
+static safety_config hyundai_cgw_tx_list(safety_config ret) {
+  safety_config out = ret;
+  if (hyundai_cgw.enabled && (ret.tx_msgs != NULL)) {
+    static CanMsg cgw_tx_msgs[24];
+    if ((ret.tx_msgs_len + 2) <= (int)(sizeof(cgw_tx_msgs) / sizeof(cgw_tx_msgs[0]))) {
+      for (int i = 0; i < ret.tx_msgs_len; i++) {
+        cgw_tx_msgs[i] = ret.tx_msgs[i];
+      }
+      cgw_tx_msgs[ret.tx_msgs_len] = (CanMsg){0x541, 0, 8};
+      cgw_tx_msgs[ret.tx_msgs_len + 1] = (CanMsg){HYUNDAI_LAMP_ADDR, 0, 8};  // parked test only, see hyundai_lamp_tx
+      out.tx_msgs = cgw_tx_msgs;
+      out.tx_msgs_len = ret.tx_msgs_len + 2;
+    }
+  }
+  return out;
+}
+
 static uint8_t hyundai_get_counter(const CANPacket_t *to_push) {
   int addr = GET_ADDR(to_push);
 
@@ -153,6 +386,8 @@ static uint32_t hyundai_compute_checksum(const CANPacket_t *to_push) {
 static void hyundai_rx_hook(const CANPacket_t *to_push) {
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
+
+  hyundai_cgw_rx(to_push);
 
   // SCC12 is on bus 2 for camera-based SCC cars, bus 0 on all others
   if (addr == 0x421) {
@@ -243,6 +478,14 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
 
   bool tx = true;
   int addr = GET_ADDR(to_send);
+
+  // ClassicCgwBlinker: refused unless the flag is set (and 0x541 is in no TX list without it)
+  if (addr == 0x541) {
+    return hyundai_cgw_tx(to_send);
+  }
+  if (addr == HYUNDAI_LAMP_ADDR) {
+    return hyundai_lamp_tx(to_send);
+  }
 
   if (hyundai_pedal_interceptor) {
     // Reject before the existing SCC hook can change controls_allowed, even
@@ -521,6 +764,7 @@ static safety_config hyundai_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  hyundai_cgw_init(param);
   hyundai_legacy = false;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_healthy = false;
@@ -549,7 +793,7 @@ static safety_config hyundai_init(uint16_t param) {
     hyundai_pedal_interceptor_cruise_rx = hyundai_pedal_interceptor_rx - 1;
     return BUILD_SAFETY_CFG(hyundai_pedal_interceptor_rx_checks, HYUNDAI_PEDAL_INTERCEPTOR_TX_MSGS);
   }
-  return hyundai_init_carrot(hyundai_legacy);
+  return hyundai_cgw_tx_list(hyundai_init_carrot(hyundai_legacy));
 
   safety_config ret;
   if (hyundai_longitudinal) {
@@ -586,11 +830,12 @@ static safety_config hyundai_legacy_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  hyundai_cgw_init(param);
   hyundai_legacy = true;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_rx = NULL;
 
-  return hyundai_init_carrot(hyundai_legacy);
+  return hyundai_cgw_tx_list(hyundai_init_carrot(hyundai_legacy));
 
   hyundai_longitudinal = false;
   hyundai_camera_scc = false;
@@ -602,6 +847,7 @@ const safety_hooks hyundai_hooks = {
   .rx = hyundai_rx_hook,
   .tx = hyundai_tx_hook,
   .fwd = hyundai_fwd_hook,
+  .rx_tx = hyundai_rx_tx_hook,
   .get_counter = hyundai_get_counter,
   .get_checksum = hyundai_get_checksum,
   .compute_checksum = hyundai_compute_checksum,
@@ -612,6 +858,7 @@ const safety_hooks hyundai_legacy_hooks = {
   .rx = hyundai_rx_hook,
   .tx = hyundai_tx_hook,
   .fwd = hyundai_fwd_hook,
+  .rx_tx = hyundai_rx_tx_hook,
   .get_counter = hyundai_get_counter,
   .get_checksum = hyundai_get_checksum,
   .compute_checksum = hyundai_compute_checksum,

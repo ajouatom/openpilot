@@ -20,7 +20,7 @@ fn origin(key: &str) -> Option<&'static str> {
     Some(match key {
         "turn" => "TBT 턴",
         "lane" => "ATC 차선변경",
-        "tbt" => "250m 우측",
+        "tbt" => "TBT 우측",
         "manual" => "운전자 차선접근",
         "manual_turn" => "운전자 수동 턴",
         "model_path" => "모델 경로",
@@ -56,6 +56,8 @@ fn reason(key: &str) -> Option<&'static str> {
         "disabled" => "기능 꺼짐",
         "start" => "시작 조건 종료",
         "atc" => "다른 ATC 동작",
+        "start_timeout" => "차선변경 시작 대기 초과",
+        "isolation" => "이전 표시 깜박이 종료 대기",
         "turn_started" => "턴 시작",
         "maneuver" => "차선변경 조건 종료",
         "interrupted" => "차선변경 중단",

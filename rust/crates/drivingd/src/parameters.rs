@@ -72,9 +72,9 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
     Ok(Config {
         need_torque: integer(params, "LaneChangeNeedTorque")?,
         bsd: integer(params, "LaneChangeBsd")?,
-        // default 1: a device that has never saved the setting starts automatically
-        atc_without_bsd: params.get("AtcLaneChangeNoBsd")?.is_none()
-            || integer(params, "AtcLaneChangeNoBsd")? == 1,
+        // default 0: without BSD seen this drive, an ATC change into an existing lane
+        // waits for the driver's nudge; cars without BSD set 1 (driver watches).
+        atc_without_bsd: integer(params, "AtcLaneChangeNoBsd")? == 1,
         line_check: integer(params, "LaneLineCheck")?,
         // default 0: on the 12-09 drive the NOO model read "solid" on 70-100 % of
         // automatic lane change requests and held them (00000d14)

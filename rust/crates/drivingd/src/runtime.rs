@@ -104,7 +104,8 @@ impl<'a> DrivingRuntime<'a> {
             .ok_or(Error::Contract("invalid hidden state"))?;
         let inputs = PolicyInputs::new(count)?;
         // CD210 takes desire, traffic, action times and the fed-back features
-        // (524 values); Cheddar only the first twelve.
+        // (524 values); Cheddar only the first twelve, North Dakota those and
+        // v_ego (13, PolicyInputs::recurrent).
         let packed = bundle
             .descriptor
             .inputs
@@ -112,7 +113,11 @@ impl<'a> DrivingRuntime<'a> {
             .find(|input| input.name == "packed_npy_inputs")
             .ok_or(Error::Contract("missing packed policy inputs"))?
             .bytes()?;
-        if packed % 4 != 0 || packed < 12 * 4 || packed > inputs.packed().len() * 4 {
+        if packed % 4 != 0
+            || packed < 12 * 4
+            || packed > inputs.packed().len() * 4
+            || (is_recurrent(bundle) && packed > 13 * 4)
+        {
             return Err(Error::Contract("invalid packed policy inputs"));
         }
         let output = bundle
@@ -223,11 +228,13 @@ impl<'a> DrivingRuntime<'a> {
             }
             self.backend.write(name, &bytes)?;
         }
-        for (target, value) in self
-            .input_bytes
-            .chunks_exact_mut(4)
-            .zip(self.inputs.packed())
-        {
+        let recurrent = self.inputs.recurrent();
+        let packed = if self.recurrent {
+            &recurrent[..]
+        } else {
+            self.inputs.packed()
+        };
+        for (target, value) in self.input_bytes.chunks_exact_mut(4).zip(packed) {
             target.copy_from_slice(&value.to_ne_bytes());
         }
         self.backend.write("packed_npy_inputs", &self.input_bytes)?;

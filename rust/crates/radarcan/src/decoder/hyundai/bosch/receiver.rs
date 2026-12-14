@@ -107,7 +107,9 @@ impl Receiver {
     }
     pub fn append(&mut self, data: &mut Data, ego: f64) -> Result<(), Error> {
         let scan = self.provider.last_scan_timestamp_ns;
-        let objects = if scan.is_some_and(|ns| (0..=150_000_000).contains(&(self.now - ns))) {
+        // carrot 3dd1b605: two 10 Hz observation periods plus one 20 Hz publication
+        // period (still below the 300 ms stale limit), so one skipped scan holds.
+        let objects = if scan.is_some_and(|ns| (0..=250_000_000).contains(&(self.now - ns))) {
             self.objects.as_slice()
         } else {
             &[]
