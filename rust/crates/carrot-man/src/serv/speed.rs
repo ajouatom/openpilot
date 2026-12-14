@@ -167,7 +167,16 @@ impl CarrotServ {
         let speed = if car.school_zone_active {
             30.
         } else if car.vehicle_navi_speed > 0. {
-            car.vehicle_navi_speed * self.settings.safety_factor
+            let speed = (car.vehicle_navi_speed * self.settings.safety_factor).trunc();
+            // joongyu01/carrot-wip-dev: an unlocked section overwrites
+            // vehicleNaviSpeed with its bank allowance (up to 250 km/h), so
+            // the display never exceeds the set speed; 0 = paddle decel.
+            let v_cruise = car.v_cruise_cluster.trunc();
+            if v_cruise > 0. && car.cruise_enabled {
+                speed.min(v_cruise)
+            } else {
+                speed
+            }
         } else if self.bump_active(car.speed_bump_distance) {
             self.settings.bump_speed
         } else {
@@ -325,6 +334,29 @@ mod vehicle_curve_tests {
             vehicle_navi_curve_is_ramp: is_ramp,
             ..CarState::default()
         }
+    }
+
+    #[test]
+    fn the_navi_display_speed_stays_at_or_below_the_set_speed_while_engaged() {
+        let mut serv = serv(false, false, false);
+        serv.settings.vehicle_can_control = 1;
+        let mut car = CarState {
+            vehicle_navi_active: true,
+            vehicle_navi_speed: 250., // an unlocked section's bank allowance
+            vehicle_navi_section_active: true,
+            v_cruise_cluster: 100.,
+            cruise_enabled: true,
+            ..CarState::default()
+        };
+        assert_eq!(serv.vehicle_display(Some(&car)), (true, 100, true));
+        car.cruise_enabled = false; // not engaged: the navigation value as is
+        assert_eq!(serv.vehicle_display(Some(&car)), (true, 250, true));
+        car.cruise_enabled = true;
+        car.v_cruise_cluster = 0.; // paddle decel shows 0: no cap
+        assert_eq!(serv.vehicle_display(Some(&car)), (true, 250, true));
+        car.v_cruise_cluster = 100.;
+        car.vehicle_navi_speed = 80.; // a lower navigation speed wins
+        assert_eq!(serv.vehicle_display(Some(&car)), (true, 80, true));
     }
 
     #[test]

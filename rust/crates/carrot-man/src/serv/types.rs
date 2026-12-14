@@ -8,6 +8,8 @@ pub struct CarState {
     pub v_clu_ratio: f64,
     pub v_ego_cluster: f64,
     pub v_cruise: f64,
+    pub v_cruise_cluster: f64,
+    pub cruise_enabled: bool,
     pub cruise_speed: f64,
     pub log_carrot: String,
     pub speed_limit: f64,
