@@ -1,5 +1,6 @@
 //! Port of openpilot/selfdrive/monitoring/policy.py and active scalar filters.
 //! This library owns policy and packet construction, not daemon IPC or Params.
+pub mod config;
 pub mod context;
 mod dm2;
 mod events;
@@ -62,6 +63,10 @@ pub struct DriverMonitoring {
     pub relax_pose: bool,
     #[serde(skip)]
     pub experimental_phone: bool,
+    /// DM2 work-PDA trial level (`config::pda_test_level`): 1 drops the phone
+    /// check, 2 also the head-pose check.
+    #[serde(skip)]
+    pub pda_test_mode: u8,
     pub wheelpos_offsetter: RunningStatFilter,
     pub pose: Pose,
     pub blink: Blink,
@@ -102,6 +107,7 @@ impl DriverMonitoring {
             timeouts: [[5., 8., 13.], [5., 15., 25.]],
             relax_pose: false,
             experimental_phone: false,
+            pda_test_mode: 0,
             wheelpos_offsetter: RunningStatFilter::new((0.03, 3. * 5.5e-5, 2), None),
             pose: Pose {
                 yaw: 0.,
