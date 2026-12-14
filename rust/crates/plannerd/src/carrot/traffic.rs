@@ -30,7 +30,8 @@ impl CarrotPlanner {
         let stop = if speed_kph < 1. {
             model_x < 20. && model_v < 10.
         } else if speed_kph < 82. {
-            let distance = if input.radar.lead_one.status {
+            // joongyu01: a paddle stop looks for the light past a moving lead.
+            let distance = if input.radar.lead_one.status && !self.paddle.moving_lead {
                 input.radar.lead_one.d_rel
             } else {
                 1000.
@@ -112,7 +113,9 @@ impl CarrotPlanner {
                     if car.gas_pressed {
                         self.x_state = XState::E2eCruise;
                         self.traffic_starting_count = 200;
-                    } else if super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw) {
+                    } else if !self.paddle.moving_lead
+                        && super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw)
+                    {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Green
                         && self.start_sign_count >= GREEN_RELEASE_FRAMES
@@ -175,7 +178,9 @@ impl CarrotPlanner {
                 }
                 XState::Lead | XState::Cruise | XState::E2eCruise | XState::E2eStopPrepare => {
                     self.traffic_starting_count = self.traffic_starting_count.saturating_sub(1);
-                    if lead.status {
+                    if lead.status
+                        && !(self.paddle.moving_lead && self.traffic_state == TrafficState::Red)
+                    {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Red
                         && entry_allowed(car.steering_angle_deg)

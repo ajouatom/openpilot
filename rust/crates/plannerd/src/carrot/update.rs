@@ -82,6 +82,19 @@ impl CarrotPlanner {
         }
         self.comfort_brake = 2.4 * self.driving_mode.comfort_brake_factor();
         [self.safe_factor, self.follow_factor] = self.driving_mode.factors();
+        // joongyu01 PaddleSignalPriority: card publishes vCruise 0 while a
+        // paddle stop is active; latch it across the hand-off to a light.
+        self.paddle.update(
+            cruise_kph,
+            input.car,
+            self.stopping(),
+            &input.radar.lead_one,
+        );
+        if self.paddle.hint {
+            // A paddle after the gas is a fresh stop request: drop the 10 s
+            // red-ignore the gas started.
+            self.traffic_starting_count = 0;
+        }
         let cruise_kph = self.eco_control(input.car.v_ego_cluster * 3.6, cruise_kph);
         let (cruise_kph, atc_active) = self.navigation(
             input,
@@ -117,7 +130,9 @@ impl CarrotPlanner {
         // to the line below 3 m/s, a green/off frame does not end it (the
         // model planned "go" 2 m before a red line and the car accelerated
         // 1.4 -> 10 km/h). Once stopped, a green starts the car as before.
-        let stop_hold = self.x_state == XState::E2eStop && input.car.v_ego < 3.;
+        // A paddle stop keeps its target the same way (joongyu01).
+        let stop_hold =
+            self.paddle.stop || (self.x_state == XState::E2eStop && input.car.v_ego < 3.);
         if self.signal_detection_suspended {
             self.traffic_state = TrafficState::Off;
             self.stop_sign_count = 0;
@@ -213,6 +228,9 @@ impl CarrotPlanner {
             lead_y_std: lead.map_or(f64::NAN, |lead| first(&lead.y_std)),
             lead_v_std: lead.map_or(f64::NAN, |lead| first(&lead.v_std)),
         })?;
+        if let Some(hint) = self.paddle.hint_speed(self.stopping(), input.car.v_ego) {
+            cruise = hint;
+        }
         if self.stopping() && stop < 300. {
             let soft = maximum(stop - 1., 0.);
             cruise = minimum(cruise, maximum(0., 2. * self.comfort_brake * soft).sqrt());

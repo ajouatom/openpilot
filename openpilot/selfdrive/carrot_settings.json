@@ -326,6 +326,7 @@
               "zh": "信号灯",
               "params": [
                 "TrafficLightDetectMode",
+                "PaddleSignalPriority",
                 "SignalAssistMode",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
@@ -4572,6 +4573,22 @@
       "min": 0,
       "max": 2,
       "default": 2,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
+      "name": "PaddleSignalPriority",
+      "title": "패들 정지: 신호 우선",
+      "descr": "패들시프트모드 2에서 − 패들로 정지할 때, 달리는 앞차가 있어도 빨간불이면 정지선에 섭니다.\n0: 끔(앞차 기준으로 섬)\n1: 켬(기본)",
+      "egroup": "SPEED",
+      "etitle": "Paddle Stop: Light First",
+      "edescr": "In PaddleShift Mode 2, when you stop with the − paddle, it stops at the stop line on a red light even with a moving car ahead.\n0: Off (stops by the lead car)\n1: On (default)",
+      "cgroup": "速度控制",
+      "ctitle": "拨片停车: 信号优先",
+      "cdescr": "换挡拨片模式 2 下用 − 拨片停车时，即使前方有行驶中的车辆，红灯时也会停在停止线。\n0: 关闭(按前车停车)\n1: 开启(默认)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
       "unit": 1
     },
     {
