@@ -136,7 +136,8 @@ pub fn messages(
     // Panda allows 0x400 on its bus 0 only (HDA1 / camera-SCC ECAN). An HDA2 harness puts ECAN on bus 1, where
     // every frame would be blocked, so the view is not sent there.
     let bvm_wanted = c.settings.bvm_view != 0 || matches!(c.settings.bvm_reverse, 1 | 2);
-    if bvm_wanted && config.bus.ecan % 4 == 0 {
+    // joongyu01 `stock_bvm_active`: while the car shows its own view, ours steps aside.
+    if bvm_wanted && config.bus.ecan % 4 == 0 && !state.bvm_stock.active() {
         let in_reverse = state
             .out
             .get_root_as_reader::<car_state::Reader<'_>>()?

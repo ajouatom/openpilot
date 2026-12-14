@@ -3,9 +3,56 @@
 //! Ported from `joongyu01/carrot-wip-dev` (`CarController.bvm_view_msg`):
 //! spoofs `SVM_STATUS_400` byte 4 at the stock 5 Hz rate (every 20 frames at 100 Hz).
 
-use openpilot_can::Frame;
+use openpilot_can::{Frame, Packet};
 
 pub const BVM_ADDR: u32 = 0x400;
+
+/// Stock 0x400 sends at 5 Hz, so 1 s = 5 missed frames before our view comes back.
+const STOCK_HOLD_NANOS: u64 = 1_000_000_000;
+
+/// The car is showing its own blind-spot view: our 0x400 steps aside. Port of
+/// joongyu01/carrot-wip-dev carstate `bvm_stock_nanos` (`_update_aprk`) and
+/// carcontroller `stock_bvm_active` (431b6b432).
+///
+/// The same id from two senders makes the cluster flip between both windows
+/// (I5 PE 12-09 route 17 seg13, CanfdBvmReverse 1 in R with the right blinker:
+/// stock went 0 -> 4 -> 6 while we kept 3 at 5 Hz). The stock value is used,
+/// not the blinker, because the car opens the view from several paths.
+#[derive(Default)]
+pub struct StockView {
+    /// Time of the last CAN batch (carstate `can_nanos`).
+    can_nanos: u64,
+    /// Last batch with a stock frame whose view (byte 4, 3 bits) was on.
+    stock_nanos: u64,
+}
+
+impl StockView {
+    /// One CAN batch. Only the 8-byte frame on ECAN counts: 0x400 is also a
+    /// radar track id (32/64 bytes) on some buses, and our own 0x400 comes
+    /// back as TX (bus 128+).
+    pub fn observe(&mut self, packets: &[Packet], ecan: u8) {
+        let mut seen = false;
+        for packet in packets {
+            self.can_nanos = packet.mono_time;
+            seen |= packet.frames.iter().any(|frame| {
+                frame.bus == ecan
+                    && frame.address == BVM_ADDR
+                    && frame.data.len() == 8
+                    && frame.data[4] & 0x07 != 0
+            });
+        }
+        if seen {
+            self.stock_nanos = self.can_nanos;
+        }
+    }
+
+    /// Stock view on within the last second: ours is not sent.
+    pub fn active(&self) -> bool {
+        self.stock_nanos != 0
+            && self.can_nanos >= self.stock_nanos
+            && self.can_nanos - self.stock_nanos < STOCK_HOLD_NANOS
+    }
+}
 
 /// Normalize `CanfdBvmView` setting: 1..=4 views, 11..=16 raw byte4 = 1..=6, anything else off.
 pub const fn sanitize_view(raw: i32) -> i32 {
@@ -149,6 +196,95 @@ mod tests {
             assert!(view_frame(f, 0, 0, 10, 1, false).is_none());
             assert!(view_frame(f, 0, 0, 10, 2, false).is_none());
         }
+    }
+
+    const S: u64 = 1_000_000_000; // CAN nanos per second
+
+    fn batch(mono_time: u64, data: Option<Vec<u8>>, bus: u8) -> [Packet; 1] {
+        let frames = data
+            .map(|data| Frame {
+                address: BVM_ADDR,
+                data,
+                bus,
+            })
+            .into_iter()
+            .collect();
+        [Packet { mono_time, frames }]
+    }
+
+    fn view(value: u8) -> Vec<u8> {
+        vec![0, 0, 0, 0, value, 0, 0, 0]
+    }
+
+    #[test]
+    fn stock_view_is_read_and_other_0x400_frames_are_ignored() {
+        let mut stock = StockView::default();
+        stock.observe(&batch(S, None, 0), 0);
+        stock.observe(&batch(2 * S, Some(view(0)), 0), 0); // stock idle frame (5 Hz, byte 4 = 0)
+        let mut wide = vec![0; 32];
+        wide[4] = 4;
+        stock.observe(&batch(3 * S, Some(wide), 0), 0); // a 32-byte frame on the same id is not BVM_VIEW
+        assert_eq!(stock.stock_nanos, 0);
+        stock.observe(&batch(4 * S, Some(view(4)), 0), 0); // logged right view, 12-09 route 17 seg13
+        assert_eq!(stock.stock_nanos, 4 * S);
+        stock.observe(&batch(5 * S, Some(view(0)), 0), 0);
+        assert_eq!(stock.stock_nanos, 4 * S);
+        // our own frame comes back as TX, and another bus is not ECAN
+        stock.observe(&batch(6 * S, Some(view(3)), 128), 0);
+        stock.observe(&batch(7 * S, Some(view(3)), 1), 0);
+        assert_eq!((stock.stock_nanos, stock.can_nanos), (4 * S, 7 * S));
+    }
+
+    #[test]
+    fn stock_view_holds_ours_off_for_one_second() {
+        let at = |can_nanos, stock_nanos| {
+            StockView {
+                can_nanos,
+                stock_nanos,
+            }
+            .active()
+        };
+        assert!(!at(10 * S, 0));
+        assert!(at(10 * S, 10 * S));
+        assert!(at(10 * S + STOCK_HOLD_NANOS - 1, 10 * S));
+        assert!(!at(10 * S + STOCK_HOLD_NANOS, 10 * S));
+    }
+
+    #[test]
+    fn reverse_left_steps_aside_for_the_right_blinker_view() {
+        // 12-09 route 17 seg13, CanfdBvmReverse 1 in R: stock 0x400 byte 4 was 0 at 5 Hz, then 4 from 812.344 s
+        // and 6 from 814.211 s while the right blinker ran, back to 0 after 815.781 s. We used to send 3 throughout.
+        let stock_value = |t: f64| {
+            if (812.344..814.211).contains(&t) {
+                4
+            } else if (814.211..=815.781).contains(&t) {
+                6
+            } else {
+                0
+            }
+        };
+        let mut stock = StockView::default();
+        let (mut ours, mut seen) = (Vec::new(), Vec::new());
+        for frame in 80_400..82_500_u32 {
+            let t = f64::from(frame) / 100.;
+            // stock frame at 5 Hz on its own phase
+            let value = Some(stock_value(t)).filter(|value| frame % 20 == 5 && *value != 0);
+            if value.is_some() {
+                seen.push(t);
+            }
+            stock.observe(&batch(u64::from(frame) * 10_000_000, value.map(view), 0), 0);
+            if !stock.active() {
+                if let Some(pkt) = view_frame(frame, 0, 0, 10, 1, true) {
+                    ours.push((t, pkt.data[4]));
+                }
+            }
+        }
+        assert!(ours.iter().all(|&(_, value)| value == 3));
+        // from the first stock right-view frame we can see until 1 s after its last one: none of ours next to it
+        let (first, last) = (seen[0], seen[seen.len() - 1]);
+        assert!(!ours.iter().any(|&(t, _)| first <= t && t < last + 1.0));
+        // R-left before and after
+        assert!(ours.iter().any(|&(t, _)| t < 812.3) && ours.iter().any(|&(t, _)| t > 817.0));
     }
 
     #[test]

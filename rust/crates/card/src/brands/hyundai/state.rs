@@ -86,6 +86,9 @@ pub struct State {
     pub lane_hold: super::lane_hold::LaneHold,
     pub lane_hold_settings: [bool; 2],
     pub lane_hold_refresh: u32,
+    /// joongyu01 carstate `bvm_stock_nanos`: the car's own blind-spot view
+    /// (stock 0x400), to which the controller's 0x400 yields.
+    pub bvm_stock: super::bvm::StockView,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -200,6 +203,7 @@ impl State {
             lane_hold: super::lane_hold::LaneHold::default(),
             lane_hold_settings: [false; 2],
             lane_hold_refresh: 0,
+            bvm_stock: super::bvm::StockView::default(),
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
@@ -223,6 +227,9 @@ impl State {
         now: u64,
     ) -> Result<Builder<HeapAllocator>, Error> {
         self.inputs.update(packets)?;
+        if self.config.flags & f::CANFD != 0 {
+            self.bvm_stock.observe(packets, self.config.bus.ecan);
+        }
         self.monitor
             .update(&mut self.inputs, &self.config, &self.settings, now)?;
         let mut message = Builder::new_default();
