@@ -1,7 +1,9 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
 mod panel;
 mod side;
+mod side_fit;
 mod speed_calib;
+mod usage_bars;
 mod wheel;
 use super::turn_intent::TurnIntent;
 use crate::{
@@ -61,6 +63,9 @@ pub struct Hud {
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
+    /// Leftmost x of the right badges (eGPU / Jetson, CAN, calibration) in
+    /// the last paint; the usage bars stop short of it.
+    badges_left: f64,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -99,6 +104,7 @@ impl Hud {
             critical: false,
             debug_speed: false,
             debug_traffic: false,
+            badges_left: f64::INFINITY,
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
@@ -307,7 +313,13 @@ impl Widget for Hud {
                 let bottom = can.or(egpu).map_or(f64::from(rect.y), |badge| {
                     f64::from(badge.y) + f64::from(badge.height)
                 });
-                self.speed_calib_badge(draw, bottom)
+                let calib = self.speed_calib_badge(draw, bottom)?;
+                self.badges_left = [egpu, can, calib]
+                    .into_iter()
+                    .flatten()
+                    .map(|badge| f64::from(badge.x))
+                    .fold(f64::INFINITY, f64::min);
+                Ok(())
             },
         );
         self.overlay = overlay;

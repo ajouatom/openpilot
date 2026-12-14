@@ -116,25 +116,40 @@ impl Hud {
         let font = ((f64::from(wheel.height) * 1.1).trunc() * 0.33)
             .trunc()
             .max(18.0);
-        let sizes = [&cpu, &ratio, road]
-            .map(|text| text_layout::measure(draw, Font::Medium, text, font, 0.0));
+        // The right status column stays free: a 128 px link badge and an
+        // 8 px gap.
+        let rect = self.state.rect;
+        let info_x = right + 12.0;
+        let info_right = f64::from(rect.x) + f64::from(rect.width) - 24.0 - 128.0 - 8.0;
+        let width = |text: &str, size: f64| {
+            f64::from(text_layout::measure(&*draw, Font::Display, text, size, 0.0).x)
+        };
+        let Some((font, lines)) =
+            side_fit::fit(&width, [&cpu, &ratio, road], font, info_right - info_x)
+        else {
+            return Ok(());
+        };
+        let sizes = lines
+            .each_ref()
+            .map(|text| text_layout::measure(draw, Font::Display, text, font, 0.0));
         let gap = (font * 0.15).trunc().max(4.0);
         let total = f64::from(sizes[0].y)
             + gap
             + f64::from(sizes[1].y)
-            + if road.is_empty() {
+            + if lines[2].is_empty() {
                 0.0
             } else {
                 gap + f64::from(sizes[2].y)
             };
-        let mut line_y = y - total / 2.0;
-        for (text, size) in [&cpu, &ratio, road].into_iter().zip(sizes) {
+        let top = y - total / 2.0;
+        let mut line_y = top;
+        for (text, size) in lines.iter().zip(sizes) {
             if !text.is_empty() {
                 style::text(
                     draw,
                     Text {
                         value: text,
-                        position: [right + 25.0, line_y],
+                        position: [info_x, line_y],
                         size: font,
                         font: Font::Display,
                         color: color(255, 255, 255, 210),
@@ -147,7 +162,18 @@ impl Hud {
                 line_y += f64::from(size.y) + gap;
             }
         }
-        Ok(())
+        // CPU cores + GPU as bars as tall as the CPU / SR lines: from 3 px
+        // after the text to 3 px before the right badges (their left edge
+        // in the last paint) or the status column.
+        self.usage_bars(
+            draw,
+            usage_bars::Area {
+                x: info_x + f64::from(sizes[0].x.max(sizes[1].x)) + 3.0,
+                top,
+                height: f64::from(sizes[0].y) + gap + f64::from(sizes[1].y),
+                right: info_right.min(self.badges_left) - 3.0,
+            },
+        )
     }
     pub(super) fn traffic_info(&self) -> Result<Option<TrafficInfo>, crate::Error> {
         if self.debug_traffic {
