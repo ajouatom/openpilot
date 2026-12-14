@@ -30,6 +30,7 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         ("1", "gapAdjustCruise"),
         ("2", "none"),
     ];
+    let obd = super::obd::dongle(service.params.as_ref());
     let mut result = Value::object([
         ("runtime", service.runtime()?),
         ("config", super::value(&service.settings())?),
@@ -47,6 +48,7 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
             ),
         ),
         ("radioEnabled", Value::Bool(service.radio_enabled().await?)),
+        ("obd", Value::object([("address", Value::text(&obd))])),
     ]);
     if let Some(b1) = &service.b1 {
         let enrolled: serde_json::Value = std::fs::read(crate::b1::ENROLLMENT)

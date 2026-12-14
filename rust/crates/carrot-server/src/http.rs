@@ -137,7 +137,9 @@ impl Application {
             egpu_model: Arc::new(crate::egpu_model::ModelFiles::original(&config.repository)),
             popular_values: crate::popular_values::Service::new(true),
             xiaoge_online: Arc::new(crate::xiaoge::Online::default()),
-            bluetooth_http: crate::bluetooth_http::Service::original(),
+            bluetooth_http: crate::bluetooth_http::Service::original(
+                params.native_params().cloned(),
+            ),
             screenrecord: crate::screenrecord::Screenrecord::original(&config),
             dashcam,
             dashcam_metadata,
