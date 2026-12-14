@@ -477,6 +477,9 @@ class CarState(CarStateBase):
     self.op_params.put_bool("HyundaiCameraSccHint", False)
 
     self.main_enabled = True if self.op_params.get_int("AutoEngage") == 2 else False
+    # MODE 버튼으로 순정 리미트(SLD)를 고르면 openpilot 크루즈 메인도 끈다(일반 CAN, 옵션·기본 꺼짐).
+    self.mode_limiter_sync = self.op_params.get_int("ModeLimiterSync") == 1
+    self.sld_main_buttons: deque = deque([0] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     # The APRK ack watch (_update_aprk) adds optional SPAS1/SPAS2/APRK_DIAG_RESP parser entries, so it runs only when
     # CANFD_BLINKER_KICK is set (CanfdBlinkerKick on at fingerprint time, KICK_CARS, camera-SCC harness: interface.py);
     # without it the parsers stay exactly as in carrot-wip. Like panda's Kick allowlist, it follows the next start.
@@ -614,6 +617,24 @@ class CarState(CarStateBase):
     if self.CRUISE_BUTTON_ALT:
       return cp.vl_all["CRUISE_BUTTON_ALT"]["CruiseSwMain"]
     return cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"]
+
+  def _get_legacy_sld_main_buttons(self, cp):
+    # 리미트(SLD) 버튼은 CLU11 에만 있다. 옵션이 꺼져 있거나 CRUISE_BUTTON_ALT 차량이면 읽지 않는다.
+    if not self.mode_limiter_sync or self.CRUISE_BUTTON_ALT:
+      return []
+    return cp.vl_all["CLU11"]["CF_Clu_SldMainSW"]
+
+  def _update_legacy_main_enabled(self, prev_main_button, main_button, prev_sld_button, sld_button):
+    main_pressed = prev_main_button == 0 and main_button != 0
+    if main_pressed:
+      self.main_enabled = not self.main_enabled
+
+    # 크루즈 메인이 켜진 상태에서 MODE 를 누르면 계기판은 CruiseSwMain 대신 SldMainSW 를 보내고,
+    # 순정 SCC 는 메인을 끄며 리미트로 넘어간다(코나EV 로그 확인). openpilot 메인이 켜진 채 남으면
+    # 계기판이 크루즈와 리미트를 함께 켜진 것으로 보고 리미트에서 빠져나오지 못하므로 메인을 같이 끈다.
+    sld_pressed = prev_sld_button == 0 and sld_button != 0
+    if self.mode_limiter_sync and sld_pressed and not main_pressed:
+      self.main_enabled = False
 
   def _update_canfd_main_enabled(self, cruise_button, main_button_released):
     if cruise_button in (Buttons.RES_ACCEL, Buttons.SET_DECEL) and self.CP.openpilotLongitudinalControl:
@@ -1016,6 +1037,8 @@ class CarState(CarStateBase):
     self.cruise_buttons.extend(self._get_legacy_cruise_buttons(cp))
     prev_main_buttons = self.main_buttons[-1]
     self.main_buttons.extend(self._get_legacy_main_buttons(cp))
+    prev_sld_main_buttons = self.sld_main_buttons[-1]
+    self.sld_main_buttons.extend(self._get_legacy_sld_main_buttons(cp))
     self.mdps12 = copy.copy(cp.vl["MDPS12"])
 
     ret.buttonEvents = [*create_button_events(self.cruise_buttons[-1], prev_cruise_buttons, BUTTONS_DICT),
@@ -1050,8 +1073,8 @@ class CarState(CarStateBase):
 
     self.update_speed_limit(ret, speed_limit_cam)
 
-    if prev_main_buttons == 0 and self.main_buttons[-1] != 0:
-      self.main_enabled = not self.main_enabled
+    self._update_legacy_main_enabled(prev_main_buttons, self.main_buttons[-1],
+                                     prev_sld_main_buttons, self.sld_main_buttons[-1])
 
     ret.vehicleGps = self.vehicle_gps.update(cp, ret.vEgoRaw, ret.gearShifter == GearShifter.reverse)
     return ret

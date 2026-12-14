@@ -147,3 +147,58 @@ def test_camera_scc_driver_can_enable_then_disable_with_oem_main_still_on(button
   for _ in range(20):
     state._update_canfd_main_enabled(Buttons.NONE, main_button_released=False)
     assert not state.main_enabled
+
+
+def make_legacy_main_carstate(*, main_enabled=False, mode_limiter_sync=True, cruise_button_alt=False):
+  carstate = make_carstate(cruise_button_alt=cruise_button_alt)
+  carstate.main_enabled = main_enabled
+  carstate.mode_limiter_sync = mode_limiter_sync
+  return carstate
+
+
+def test_legacy_sld_button_is_read_from_clu11_only_when_enabled():
+  cp = SimpleNamespace(vl_all={"CLU11": {"CF_Clu_SldMainSW": [0, 1]}})
+  assert make_legacy_main_carstate()._get_legacy_sld_main_buttons(cp) == [0, 1]
+  assert make_legacy_main_carstate(mode_limiter_sync=False)._get_legacy_sld_main_buttons(cp) == []
+  assert make_legacy_main_carstate(cruise_button_alt=True)._get_legacy_sld_main_buttons(cp) == []
+
+
+def test_legacy_mode_button_cycles_cruise_limiter_off_cruise():
+  # 순정 MODE 순환: 크루즈 -> 리미트 -> 일반(둘 다 꺼짐) -> 크루즈
+  # 코나EV 로그: 일반에서 MODE -> CruiseSwMain, 크루즈에서 MODE -> SldMainSW(리미트 켬)
+  carstate = make_legacy_main_carstate()
+
+  carstate._update_legacy_main_enabled(0, 1, 0, 0)  # 일반 -> 크루즈
+  assert carstate.main_enabled
+
+  carstate._update_legacy_main_enabled(0, 0, 0, 1)  # 크루즈 -> 리미트
+  assert not carstate.main_enabled
+
+  carstate._update_legacy_main_enabled(0, 0, 0, 1)  # 리미트 -> 일반(리미트 끔)
+  assert not carstate.main_enabled
+
+  carstate._update_legacy_main_enabled(0, 1, 0, 0)  # 일반 -> 크루즈
+  assert carstate.main_enabled
+
+
+def test_legacy_held_sld_button_acts_once():
+  carstate = make_legacy_main_carstate(main_enabled=True)
+  carstate._update_legacy_main_enabled(0, 0, 0, 1)
+  assert not carstate.main_enabled
+  carstate.main_enabled = True
+  carstate._update_legacy_main_enabled(0, 0, 1, 1)
+  assert carstate.main_enabled
+
+
+def test_legacy_main_press_wins_over_simultaneous_sld_press():
+  carstate = make_legacy_main_carstate(main_enabled=False)
+  carstate._update_legacy_main_enabled(0, 1, 0, 1)
+  assert carstate.main_enabled
+
+
+def test_legacy_sld_button_is_ignored_when_sync_is_off():
+  carstate = make_legacy_main_carstate(main_enabled=True, mode_limiter_sync=False)
+  carstate._update_legacy_main_enabled(0, 0, 0, 1)
+  assert carstate.main_enabled
+  carstate._update_legacy_main_enabled(0, 1, 0, 0)
+  assert not carstate.main_enabled
