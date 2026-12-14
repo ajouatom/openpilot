@@ -89,6 +89,8 @@ pub struct State {
     /// joongyu01 carstate `bvm_stock_nanos`: the car's own blind-spot view
     /// (stock 0x400), to which the controller's 0x400 yields.
     pub bvm_stock: super::bvm::StockView,
+    /// joongyu01 carstate `_update_motorway`: carState.naviMotorway.
+    pub motorway: super::motorway::Motorway,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -204,6 +206,7 @@ impl State {
             lane_hold_settings: [false; 2],
             lane_hold_refresh: 0,
             bvm_stock: super::bvm::StockView::default(),
+            motorway: super::motorway::Motorway::default(),
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
