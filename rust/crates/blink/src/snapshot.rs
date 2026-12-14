@@ -34,6 +34,7 @@ pub fn car(cs: car_state::Reader<'_>) -> (Car, TbtCar) {
                 cs.get_right_blinker_stalk_count(),
             ],
             drive: cs.get_gear_shifter() == Ok(car_state::GearShifter::Drive),
+            driving_gear: openpilot_messaging::driving_gear(cs.get_gear_shifter()),
             steer_fault_temporary: cs.get_steer_fault_temporary(),
             steer_fault_permanent: cs.get_steer_fault_permanent(),
             lane_line_info_mono_time: cs.get_lane_line_info_mono_time(),
