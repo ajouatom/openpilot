@@ -742,6 +742,14 @@ class CAR(Platforms):
     CarSpecs(mass=2258, wheelbase=2.95, steerRatio=14.14),
     flags=HyundaiFlags.RADAR_SCC,
   )
+  GENESIS_GV80_PE = HyundaiCanFDPlatformConfig(
+    # 2027MY KOR facelift (JX1 PE, ccIC, CAN FD, HDA2, 0x0CB angle steering).
+    # Camera/radar firmware distinguishes PE from GV80. The ADAS ECU
+    # (0x730) is queried separately as a logging-only ECU.
+    [HyundaiCarDocs("Genesis GV80 PE (with HDA II) 2027", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_p]))],
+    GENESIS_GV80.specs,
+    flags=HyundaiFlags.ANGLE_CONTROL,
+  )
   GENESIS_GV70_EV_1ST_GEN = HyundaiCanFDPlatformConfig(
     [HyundaiCarDocs("Genesis GV70 EV 2020-2023", "All", car_parts=CarParts.common([CarHarness.hyundai_m]))],
     CarSpecs(mass=2230, wheelbase=2.87, steerRatio=14.6),
