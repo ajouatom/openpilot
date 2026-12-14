@@ -1,5 +1,5 @@
 //! ui_state.Device brightness and wakefulness; emits ordered hardware effects.
-use crate::state::UiState;
+use crate::{screen_on, state::UiState};
 use num_traits::ToPrimitive;
 use serde::Serialize;
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -15,6 +15,8 @@ pub struct Input {
     pub left_down: bool,
     pub brightness_worker_busy: bool,
     pub exposure_percent: f64,
+    /// An onroad alert is on the screen (screen_on.rs).
+    pub alert_visible: bool,
 }
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -38,6 +40,11 @@ pub struct Device {
     pc: bool,
     default_brightness: i32,
     alpha: f64,
+    /// ScreenOn = 0 applies to the C4 only.
+    #[serde(skip)]
+    mici: bool,
+    #[serde(skip)]
+    screen_off_wake_until: f64,
 }
 impl Device {
     pub fn new(config: Config) -> Self {
@@ -63,6 +70,8 @@ impl Device {
             pc,
             default_brightness: brightness,
             alpha: dt / (2.0 + dt),
+            mici,
+            screen_off_wake_until: 0.0,
         }
     }
     pub fn timeout(&self, ignition: bool) -> i32 {
@@ -138,7 +147,16 @@ impl Device {
             effects.push(Effect::InteractiveTimeout);
         }
         self.previous_timed_out = timed_out;
-        let awake = state.ignition || !timed_out || self.pc;
+        if input.left_down {
+            self.screen_off_wake_until = input.now + screen_on::TOUCH_WAKE_S;
+        }
+        let screen_off = screen_on::off(
+            self.mici && state.slow.screen_off,
+            input.now,
+            self.screen_off_wake_until,
+            input.alert_visible,
+        );
+        let awake = (state.ignition || !timed_out || self.pc) && !screen_off;
         if awake != self.awake {
             self.awake = awake;
             effects.push(Effect::DisplayPower(awake));

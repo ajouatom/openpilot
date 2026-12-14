@@ -5,6 +5,13 @@ pub struct RealtimeParams {
     pub record_audio: bool,
     pub is_metric: bool,
     pub always_on_dm: bool,
+    /// DmPreviewAlways: the C4 driver preview shows without cruise too.
+    #[serde(default)]
+    pub dm_preview_always: bool,
+    /// Driver monitoring is off: by the setting, or for this drive (3x
+    /// CANCEL).
+    #[serde(default)]
+    pub dm_off: bool,
 }
 impl RealtimeParams {
     pub fn read(params: &impl Read) -> Result<Self, Error> {
@@ -12,6 +19,9 @@ impl RealtimeParams {
             record_audio: params.boolean("RecordAudio")?,
             is_metric: params.boolean("IsMetric")?,
             always_on_dm: params.boolean("AlwaysOnDM")?,
+            dm_preview_always: params.boolean("DmPreviewAlways")?,
+            dm_off: !params.boolean("DriverMonitoringEnabled")?
+                || params.boolean("DriverMonitoringSessionDisabled")?,
         })
     }
 }
@@ -65,6 +75,8 @@ pub struct SlowParams {
     pub show_date_time: i32,
     pub show_radar_info: i32,
     pub show_brightness_ratio: f64,
+    /// ScreenOn = 0 (screen_on.rs; the C4 gate is in device.rs).
+    pub screen_off: bool,
     pub show_model_view: i32,
     pub share_data: bool,
     pub show_camera_with_cluster: bool,
@@ -125,6 +137,7 @@ impl SlowParams {
         self.show_date_time = params.integer("ShowDateTime")?;
         self.show_radar_info = params.integer("ShowRadarInfo")?;
         self.show_brightness_ratio = f64::from(params.integer("ShowCustomBrightness")?) / 100.0;
+        self.screen_off = crate::screen_on::param_off(params.bytes("ScreenOn")?.as_deref());
         self.show_model_view = params.integer("ShowModelView")?;
         self.share_data = params.boolean("ShareData")?;
         self.show_camera_with_cluster = params.integer("ShowCameraWithCluster")? == 1;
