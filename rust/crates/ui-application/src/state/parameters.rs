@@ -88,6 +88,8 @@ pub struct SlowParams {
     pub gps_speed_calib: bool,
     pub gps_speed_ratio: f64,
     pub gps_speed_samples: f64,
+    /// ObdBleDongle: the C4 side column shows obdData (obd_side.rs).
+    pub obd_ble_dongle: bool,
     pub usbgpu_present: bool,
     pub usbgpu_compiled: bool,
     pub usbgpu_compile_pending: bool,
@@ -155,6 +157,7 @@ impl SlowParams {
         } else {
             (0.0, 0.0)
         };
+        self.obd_ble_dongle = params.boolean("ObdBleDongle")?;
         self.usbgpu_present = params.boolean("UsbGpuPresent")?;
         self.usbgpu_compiled = models.compiled;
         self.usbgpu_compile_pending = models.compile_pending;

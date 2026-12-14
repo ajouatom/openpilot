@@ -1,4 +1,5 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
+mod obd_side;
 mod panel;
 mod side;
 mod side_fit;
@@ -66,6 +67,10 @@ pub struct Hud {
     /// Leftmost x of the right badges (eGPU / Jetson, CAN, calibration) in
     /// the last paint; the usage bars stop short of it.
     badges_left: f64,
+    /// Monotonic s until the names of the side column's numbers show
+    /// (obd_side.rs).
+    side_labels_until: f64,
+    side_entry: obd_side::Entry,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -105,6 +110,8 @@ impl Hud {
             debug_speed: false,
             debug_traffic: false,
             badges_left: f64::INFINITY,
+            side_labels_until: 0.0,
+            side_entry: obd_side::Entry::default(),
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
