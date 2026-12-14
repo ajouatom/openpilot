@@ -1,4 +1,4 @@
-"""UI normal-scheduler contract; C3 shares little/core6/core7; C4 starts on core6 and moves to core7 unless an eGPU or Jetson uses it."""
+"""UI normal-scheduler contract; C3 shares little/core6/core7, C4 retains core6."""
 import ast
 import os
 import sys

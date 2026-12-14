@@ -43,21 +43,16 @@ def test_camera_irqs_follow_camerad_across_power_save():
 
 @pytest.mark.parametrize("big_ui", [False, True])
 @pytest.mark.parametrize("device_type", ['tici', 'tizi', 'mici'])
-@pytest.mark.parametrize("accelerator", [None, "usbgpu_present", "usbgpu_active", "jetlink_badge"])
-def test_ui_updates_onroad_policy_even_without_a_render(big_ui, device_type, accelerator):
-  calls, events, cores = [], [], []
+def test_ui_updates_onroad_policy_even_without_a_render(big_ui, device_type):
+  calls, events = [], []
   states = iter([True, False, True])
-  ui_state = SimpleNamespace(started=False, usbgpu_present=False, usbgpu_active=False, jetlink_badge=None)
-  if accelerator is not None:
-    setattr(ui_state, accelerator, ("jetSON 사용 중", "active") if accelerator == "jetlink_badge" else True)
+  ui_state = SimpleNamespace(started=False)
   ui_state.update = lambda: setattr(ui_state, "started", next(states))
   def scheduler(core, *, enabled, include_little, extra_onroad_cores):
     assert core == 6 and enabled
     assert include_little == (device_type in ('tici', 'tizi'))
     assert extra_onroad_cores == ((7,) if device_type in ('tici', 'tizi') else ())
-    sched = SimpleNamespace(core=core)
-    sched.update = lambda onroad, **kw: (calls.append(onroad), cores.append(sched.core))
-    return sched
+    return SimpleNamespace(update=lambda onroad, **kw: calls.append(onroad))
   main = load_function("openpilot/selfdrive/ui/ui.py", "main", {
     "TICI": True, "BIG_UI": big_ui, "DisplayScheduler": scheduler,
     "HARDWARE": SimpleNamespace(get_device_type=lambda: device_type),
@@ -71,9 +66,6 @@ def test_ui_updates_onroad_policy_even_without_a_render(big_ui, device_type, acc
   main()
   assert events == ["gc_disabled", (0,), "sched_other"]
   assert calls == [False, True, False, True]
-  # C4 runs the UI on the lightly loaded core7 unless an eGPU worker or Jetson HUD already uses it; C3 is unchanged
-  loop_core = 7 if device_type == 'mici' and accelerator is None else 6
-  assert cores == [6] + [loop_core] * 3
 
 
 def test_camera_isolated_from_card_and_planner_without_priority_changes():
