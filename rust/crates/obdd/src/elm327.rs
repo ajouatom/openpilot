@@ -16,6 +16,9 @@ pub enum Error {
     /// The dongle link failed: obdd releases it and reconnects with backoff.
     #[error("{0}")]
     Link(String),
+    /// The process was told to stop while waiting on the link: not a failure, the caller shuts down.
+    #[error("stopped")]
+    Stopped,
 }
 
 /// What obdd needs from a dongle link (BleLink on the device, a fake in tests).
