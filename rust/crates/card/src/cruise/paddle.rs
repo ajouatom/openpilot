@@ -141,7 +141,22 @@ mod tests {
 
     /// One press and release in a frame; returns the new set speed.
     fn press(c: &mut CruiseCarrot, button: Button, enabled: bool, speed: f64) -> f64 {
-        let message = car(&[(button, true), (button, false)], 20.);
+        press_with(c, button, enabled, speed, 0.)
+    }
+
+    /// `speed_limit`: the road limit the car reports this cycle (km/h).
+    fn press_with(
+        c: &mut CruiseCarrot,
+        button: Button,
+        enabled: bool,
+        speed: f64,
+        speed_limit: f32,
+    ) -> f64 {
+        let mut message = car(&[(button, true), (button, false)], 20.);
+        message
+            .get_root::<car_state::Builder<'_>>()
+            .unwrap()
+            .set_speed_limit(speed_limit);
         c.s._activate_cruise = 0;
         c.update_buttons(
             message
@@ -392,6 +407,76 @@ mod tests {
         let mut c = helper(0);
         c.s.last_engaged_kph = Number::int(64.);
         assert_eq!(press(&mut c, Button::AccelCruise, true, 80.), 81.);
+    }
+
+    /// A RES+ / SET- engage (not engaged). `limits`: AutoRoadSpeedOnEngage,
+    /// the kept road limit, whether the navigation app / KISA is live, the
+    /// limit the car reports this cycle, the cluster sign.
+    fn engage(
+        button: Button,
+        from: [f64; 3],
+        initialized: bool,
+        limits: (bool, f64, bool, f32, f64),
+    ) -> f64 {
+        let [speed, v_ego_kph, last_engaged] = from;
+        let (option, road_limit, live, car_limit, cluster) = limits;
+        let mut c = helper(0);
+        c.s._cruise_speed_initialized = initialized;
+        c.s.v_ego_kph_set = v_ego_kph;
+        c.s.last_engaged_kph = Number::int(last_engaged);
+        c.s.auto_road_speed_on_engage = option;
+        c.s.n_road_limit_speed = road_limit;
+        c.s.road_limit_live = live;
+        c.s.cluster_limit_kph = cluster;
+        press_with(&mut c, button, false, speed, car_limit)
+    }
+
+    /// AutoRoadSpeedOnEngage (ported earlier) through the buttons:
+    /// test_resume_engage_starts_at_the_road_limit, _ignores_a_stale_road_limit
+    /// and _falls_back_to_the_cluster_sign.
+    #[test]
+    fn a_first_resume_engage_starts_at_the_live_road_limit() {
+        // RES+ from 80 at a stop, nothing used yet this drive.
+        for (limits, initialized, expected) in [
+            ((true, 50., true, 0., 0.), false, 50.), // 5 -> the road limit
+            ((true, 50., true, 0., 0.), true, 80.),  // a higher set speed is kept
+            ((true, 0., true, 0., 0.), false, 5.),   // unknown limit: the current speed
+            ((false, 50., true, 0., 0.), false, 5.), // option off
+            ((true, 50., false, 0., 0.), false, 5.), // every source quiet: 50 is stale
+            ((true, 50., false, 0., 50.), false, 50.), // no live source: the cluster sign
+        ] {
+            assert_eq!(
+                engage(Button::AccelCruise, [80., 0., 0.], initialized, limits),
+                expected,
+                "{limits:?} {initialized}"
+            );
+        }
+    }
+
+    /// test_set_engage_starts_at_the_road_limit, _without_the_option_...,
+    /// _ignores_a_stale_road_limit and _prefers_live_limits_over_the_cluster_sign.
+    #[test]
+    fn a_set_engage_starts_at_the_live_road_limit_not_the_last_engaged_speed() {
+        // SET- from 64, with 64 last used while engaged.
+        for (limits, v_ego_kph, expected) in [
+            ((true, 60., true, 0., 0.), 0., 60.), // at a stop SET- used to give 5
+            ((true, 60., true, 0., 0.), 80., 60.), // not the current speed
+            ((true, 0., true, 0., 0.), 0., 5.),   // unknown limit: the current speed
+            ((true, 0., true, 0., 0.), 45., 45.),
+            ((false, 60., true, 0., 0.), 80., 80.), // option off (default)
+            ((false, 60., true, 0., 0.), 0., 5.),
+            ((true, 60., false, 60., 0.), 100., 60.), // the car reports a limit now
+            ((true, 60., false, 0., 0.), 100., 100.), // every source quiet: 60 is stale
+            ((true, 60., false, 0., 50.), 100., 50.), // no live source: the cluster sign
+            ((true, 60., false, 60., 50.), 100., 60.), // live limits stay first
+            ((true, 60., true, 0., 50.), 100., 60.),
+        ] {
+            assert_eq!(
+                engage(Button::DecelCruise, [64., v_ego_kph, 64.], true, limits),
+                expected,
+                "{limits:?} {v_ego_kph}"
+            );
+        }
     }
 
     #[test]

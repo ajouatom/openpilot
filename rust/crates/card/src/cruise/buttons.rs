@@ -500,7 +500,12 @@ impl CruiseCarrot {
                     if !self.openpilot_longitudinal {
                         levels = maximum;
                     }
-                    let personality = if remote.as_deref() == Some("gapAdjustCruise")
+                    // joongyu01 12-12: openpilot long cycles its own gap. The
+                    // camera changes its gap 64-90 ms after the button
+                    // release, so the release frame read the old one and the
+                    // press was lost. Stock ACC still follows the car's gap.
+                    let personality = if self.openpilot_longitudinal
+                        || remote.as_deref() == Some("gapAdjustCruise")
                         || cs.get_pcm_cruise_gap() == 0
                         || levels < maximum
                     {
@@ -744,6 +749,56 @@ mod tests {
         assert_eq!(c.s.cluster_limit_kph, 0.);
         c.update_cluster_limit(40., 10.); // a new sign replaces it at once
         assert_eq!(c.s.cluster_limit_kph, 40.);
+    }
+
+    /// joongyu01 test_gap_button_reduction_and_oem_gap.
+    #[test]
+    fn the_gap_button_cycles_openpilot_longs_own_gap() {
+        // (openpilot long, CruiseGapLevels, pcmCruiseGap, current, expected)
+        for (long, requested, pcm_gap, current, expected) in [
+            (true, 2, 4, 3, 1),  // reducing from TF4 enters TF2 on the next press
+            (true, 4, 3, 0, 3),  // the camera's gap is still old on the release frame
+            (true, 4, 4, 3, 2),  // at TF4 with the camera still at 4: one step down
+            (false, 2, 4, 0, 3), // stock ACC owns its gap cycle
+            (false, 2, 0, 0, 3),
+            (true, 4, 9, 0, 3), // invalid OEM values cannot create an invalid enum
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            for (key, value) in [
+                ("LongitudinalPersonalityMax", 4),
+                ("CruiseGapLevels", requested),
+                ("LongitudinalPersonality", current),
+            ] {
+                params.put(key, value.to_string().as_bytes()).unwrap();
+            }
+            let mut c = super::CruiseCarrot {
+                params,
+                openpilot_longitudinal: long,
+                ..super::super::pedals::tests::cruise()
+            };
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+            cs.set_pcm_cruise_gap(pcm_gap);
+            let mut events = cs.init_button_events(2);
+            for (index, pressed) in [(0, true), (1, false)] {
+                let mut event = events.reborrow().get(index);
+                event.set_type(Button::GapAdjustCruise);
+                event.set_pressed(pressed);
+            }
+            let cs = message
+                .get_root_as_reader::<super::car_state::Reader<'_>>()
+                .unwrap();
+            c.update_buttons(cs, true, Number::int(80.), 1.).unwrap();
+            assert_eq!(
+                c.take_param_writes(),
+                [(
+                    "LongitudinalPersonality".to_owned(),
+                    expected.to_string().into_bytes()
+                )],
+                "{long} {requested} {pcm_gap} {current}"
+            );
+        }
     }
 }
 

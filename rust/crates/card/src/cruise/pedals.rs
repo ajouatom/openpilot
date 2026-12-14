@@ -418,10 +418,12 @@ impl CruiseCarrot {
             }
         }
         let limit = self.s.n_road_limit_speed * self.s.auto_speed_upto_road_speed_limit;
-        if limit < 1. {
+        if self.s.n_road_limit_speed < 1. {
             return speed;
         }
-        if self.s.auto_road_speed_limit_offset > 0 {
+        // joongyu01: AutoSpeedUptoRoadSpeedLimit 0 keeps only the downward
+        // AutoRoadSpeedAdjust below.
+        if limit >= 1. && self.s.auto_road_speed_limit_offset > 0 {
             self.s._v_cruise_kph_at_brake = Number::int(
                 self.s.n_road_limit_speed + f64::from(self.s.auto_road_speed_limit_offset),
             );
@@ -432,7 +434,8 @@ impl CruiseCarrot {
             && self.s.d_rel < 60.
         {
             speed = Number::float((speed.value + 5.).min(limit));
-        } else if self.s.auto_road_speed_adjust < 0.
+        } else if limit >= 1.
+            && self.s.auto_road_speed_adjust < 0.
             && self.s.n_road_limit_speed != self.s.n_road_limit_speed_last
         {
             speed = if self.s.auto_road_speed_limit_offset < 0 {
@@ -531,5 +534,33 @@ pub(super) mod tests {
         c.s.apply_model_speed = 1.;
         c.s.n_road_limit_speed = 0.;
         assert_eq!(c.auto_speed_up(Number::float(40.)).value, 40.);
+    }
+
+    /// joongyu01 test_road_speed_adjust_lowers_cruise_without_auto_speed_up
+    /// and test_road_speed_follow_mode_stays_off_without_auto_speed_up.
+    #[test]
+    fn a_lower_road_limit_lowers_the_set_speed_without_auto_speed_up() {
+        for upto in [0., 1.] {
+            let mut c = cruise();
+            c.s.auto_speed_upto_road_speed_limit = upto;
+            c.s.auto_road_speed_adjust = 0.39;
+            c.s.auto_road_speed_limit_offset = -1;
+            c.s.auto_navi_speed_safety_factor = 1.;
+            c.s.n_road_limit_speed_last = 100.;
+            c.s.n_road_limit_speed = 60.;
+            // 60 * 0.39 + 110 * 0.61
+            let speed = c.auto_speed_up(Number::float(110.)).value;
+            assert!((speed - 90.5).abs() < 1e-9, "{upto}: {speed}");
+            assert_eq!(c.s.n_road_limit_speed_last, 60.);
+        }
+        // Following the limit up and down (AutoRoadSpeedAdjust < 0) stays
+        // off without AutoSpeedUptoRoadSpeedLimit.
+        let mut c = cruise();
+        c.s.auto_road_speed_adjust = -1.;
+        c.s.auto_road_speed_limit_offset = -1;
+        c.s.auto_navi_speed_safety_factor = 1.;
+        c.s.n_road_limit_speed_last = 60.;
+        c.s.n_road_limit_speed = 100.;
+        assert_eq!(c.auto_speed_up(Number::float(60.)).value, 60.);
     }
 }
