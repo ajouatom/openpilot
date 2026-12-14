@@ -46,6 +46,7 @@ pub mod local_time;
 pub mod monitor;
 pub mod navigation;
 pub mod parameters;
+pub mod park_assist;
 pub mod parser_inputs;
 pub mod pedal;
 mod runtime;

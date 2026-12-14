@@ -142,6 +142,7 @@ impl Controller {
     ) -> Result<ApplyOutput, Error> {
         let mut guarded_control = Builder::new_default();
         let mut cc = input.control;
+        let mut stand_aside = false;
         if !self.steering_template_ready
             && state.config.flags & f::CANFD != 0
             && state.config.flags & f::CAMERA_SCC != 0
@@ -152,13 +153,29 @@ impl Controller {
                 "lfa"
             };
             self.steering_template_ready = state.inputs.captured(key)?.is_some();
-            if !self.steering_template_ready && cc.get_lat_active() {
-                guarded_control.set_root(cc)?;
-                guarded_control
-                    .get_root::<car_control::Builder<'_>>()?
-                    .set_lat_active(false);
-                cc = guarded_control.get_root_as_reader::<car_control::Reader<'_>>()?;
-            }
+            stand_aside = !self.steering_template_ready;
+        }
+        // joongyu01 carcontroller `park_assist_active`: the stock parking
+        // assist is steering (Ioniq 5 PE), so latActive stands aside.
+        if !stand_aside
+            && cc.get_lat_active()
+            && super::park_assist::yields(&state.config.candidate)
+        {
+            let v_ego_raw = state
+                .out
+                .get_root_as_reader::<car_state::Reader<'_>>()?
+                .get_v_ego_raw();
+            stand_aside = super::park_assist::active(
+                state.inputs.captured("lfa")?.as_ref(),
+                f64::from(v_ego_raw),
+            );
+        }
+        if stand_aside && cc.get_lat_active() {
+            guarded_control.set_root(cc)?;
+            guarded_control
+                .get_root::<car_control::Builder<'_>>()?
+                .set_lat_active(false);
+            cc = guarded_control.get_root_as_reader::<car_control::Reader<'_>>()?;
         }
         if self.frame.is_multiple_of(50) {
             self.settings.refresh(&state.settings)?;
