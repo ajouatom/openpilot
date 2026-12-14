@@ -71,7 +71,7 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
 .chud-row{display:flex;align-items:center;gap:clamp(8px,1.6cqw,18px)}
 /* 코너 스트립 — 화면 모서리에 완전 밀착(인셋 0). 존과 같은 z-index지만 DOM에서
  * 먼저 오므로 겹칠 때 항상 다른 HUD 아래에 깔린다. 배경 그라디언트보다는 위. */
-.chud-corner{position:absolute;z-index:1;display:flex;pointer-events:none}
+.chud-corner{position:absolute;z-index:1;display:flex;align-items:flex-end;pointer-events:none}
 .chud-corner--bl{left:0;bottom:0}
 
 /* 기기 CPU 온도 — 완전 검은 바 + 흰 글자. 좁아져도 숨기지 않는다. */
@@ -81,6 +81,16 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
   padding:var(--chud-devtemp-pad-block) var(--chud-devtemp-pad-inline);
   color:var(--chud-white);background:#000;
   font-variant-numeric:tabular-nums;letter-spacing:.01em;white-space:nowrap}
+
+/* NOO 배지 — 온도바 바로 오른쪽. 운전 중 눈에 띄게 조금 크고, 커진 만큼은
+ * 속도판 존의 아래 패딩 안이라 겹치지 않는다. 기기 화면과 같은 색을 쓴다. */
+.chud-noo{
+  font-family:var(--chud-font);font-weight:var(--chud-weight);
+  font-size:calc(var(--chud-devtemp-font) * 1.35);line-height:1;border-top-right-radius:6px;
+  padding:var(--chud-devtemp-pad-block) var(--chud-devtemp-pad-inline);
+  color:rgba(255,255,255,.82);background:#000;letter-spacing:.04em;white-space:nowrap}
+.chud-noo[data-state="active"]{color:#000;background:#00c846}
+.chud-noo[data-state="no_map"]{color:#ffa500}
 
 /* accel/steer 게이지 */
 .chud-gauge-column{display:grid;grid-template-columns:minmax(0,1fr);gap:0}

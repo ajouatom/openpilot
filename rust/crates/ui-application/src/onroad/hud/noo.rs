@@ -1,11 +1,7 @@
-//! The NOO badge beside the driving model's badge (C3 and C4): whether a
-//! navigation model is driving and the route reaches it. `drivingd` touches
-//! the map demand while such a model is connected, `mapsd` writes the map it
-//! is given and why there is none. Display only.
+//! The NOO badge beside the driving model's badge (C3 and C4).
 use crate::{context::Context, onroad::model_renderer::math, paint::color, state::messages};
-use num_traits::ToPrimitive;
 use openpilot_jetlink::status;
-use openpilot_mapsd::{output, preview};
+use openpilot_mapsd::noo::{State, Tracker};
 use openpilot_ui_framework::{
     draw::{Draw, RoundedOutline},
     geometry::{Point, Rect},
@@ -14,35 +10,13 @@ use openpilot_ui_framework::{
 };
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum State {
-    /// The model is driving on the route map.
-    Active,
-    /// It drives without one: no route is set.
-    Waiting,
-    /// Guidance is running, but no map of it reaches the model.
-    NoMap,
-}
-
-/// A slow render or a short gap in the tiles must not blink the badge.
-const HOLD: f64 = 2.0;
 const PERIOD: f64 = 0.25;
 
 #[derive(Default)]
 pub(crate) struct NooHud {
     next: f64,
-    mapped: Option<f64>,
+    tracker: Tracker,
     pub state: Option<State>,
-}
-
-/// What is known while a navigation model drives.
-struct Inputs<'a> {
-    /// It is being given a route map.
-    map: bool,
-    /// mapsd's `reason`; `None` when it has stopped writing one.
-    reason: Option<&'a str>,
-    /// The navigation app is guiding to a destination.
-    guided: bool,
 }
 
 impl NooHud {
@@ -52,42 +26,14 @@ impl NooHud {
             return;
         }
         self.next = now + PERIOD;
-        // The demand says a navigation model is connected; the internal model
-        // can still be the one that drives.
-        let driving = preview::fresh(Path::new(output::DEMAND_PATH))
-            && (context.ui.borrow().slow.usbgpu_active
-                || status::read_fresh(Path::new(status::MODEL_STATUS), now)["active"] == true);
-        if !driving {
-            self.mapped = None;
-            self.state = None;
-            return;
-        }
-        let reason = status::read_json(Path::new(preview::STATUS_PATH));
+        let egpu = context.ui.borrow().slow.usbgpu_active;
         let sm = context.messages.borrow();
-        self.step(
-            &Inputs {
-                map: output::live(Path::new(output::PATH), (now * 1e9).to_u64().unwrap_or(0)),
-                reason: reason["reason"]
-                    .as_str()
-                    .filter(|_| preview::fresh(Path::new(preview::STATUS_PATH))),
-                guided: messages::carrot_man(&sm.state)
-                    .is_ok_and(|man| man.get_n_go_pos_dist() > 0),
-            },
+        let guided = messages::carrot_man(&sm.state).is_ok_and(|man| man.get_n_go_pos_dist() > 0);
+        self.state = self.tracker.read(
             now,
+            || egpu || status::model_active(Path::new(status::MODEL_STATUS), now),
+            guided,
         );
-    }
-
-    fn step(&mut self, inputs: &Inputs<'_>, now: f64) {
-        if inputs.map {
-            self.mapped = Some(now);
-        }
-        self.state = Some(if self.mapped.is_some_and(|at| now - at < HOLD) {
-            State::Active
-        } else if matches!(inputs.reason, Some("route" | "idle")) && !inputs.guided {
-            State::Waiting
-        } else {
-            State::NoMap
-        });
     }
 
     /// Left of the model's badge on C3. Under it on C4, or in the corner it
@@ -161,59 +107,5 @@ impl NooHud {
                 color: tint,
             },
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn step(noo: &mut NooHud, now: f64, map: bool, reason: Option<&str>, guided: bool) -> State {
-        noo.step(
-            &Inputs {
-                map,
-                reason,
-                guided,
-            },
-            now,
-        );
-        noo.state.unwrap()
-    }
-
-    #[test]
-    fn the_map_reaching_the_model_is_noo_and_a_gap_does_not_blink() {
-        let mut noo = NooHud::default();
-        assert_eq!(
-            step(&mut noo, 10.0, true, Some("ready"), true),
-            State::Active
-        );
-        assert_eq!(
-            step(&mut noo, 11.9, false, Some("slow"), true),
-            State::Active
-        );
-        assert_eq!(
-            step(&mut noo, 12.1, false, Some("slow"), true),
-            State::NoMap
-        );
-    }
-
-    #[test]
-    fn without_a_route_it_waits_but_guidance_without_a_map_is_a_fault() {
-        let mut noo = NooHud::default();
-        assert_eq!(
-            step(&mut noo, 1.0, false, Some("route"), false),
-            State::Waiting
-        );
-        // A navigation app that sends no road geometry: carrot guides, no map.
-        assert_eq!(
-            step(&mut noo, 2.0, false, Some("route"), true),
-            State::NoMap
-        );
-        assert_eq!(
-            step(&mut noo, 3.0, false, Some("tiles"), false),
-            State::NoMap
-        );
-        // mapsd stopped.
-        assert_eq!(step(&mut noo, 4.0, false, None, false), State::NoMap);
     }
 }

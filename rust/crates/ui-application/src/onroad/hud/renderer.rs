@@ -41,7 +41,7 @@ type OverlayKey = (
     bool,
     bool,
     i32,
-    Option<super::noo::State>,
+    Option<openpilot_mapsd::noo::State>,
 );
 pub struct Hud {
     jetson: crate::onroad::hud::jetson::JetsonHud,
