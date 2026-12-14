@@ -56,12 +56,25 @@ pub struct Output {
 pub type Sudo = Box<dyn FnMut(&[&str], f64, Option<&AtomicBool>) -> Result<Output, Error>>;
 
 fn sudo(args: &[&str], timeout: f64, stop: Option<&AtomicBool>) -> Result<Output, Error> {
-    let failed = |error: std::io::Error| Error::Link(format!("sudo {}: {error}", args.join(" ")));
     let mut command = Command::new("sudo");
-    command.arg("-n").args(args).stdin(Stdio::null());
+    command.arg("-n").args(args);
+    run(command, &format!("sudo {}", args.join(" ")), timeout, stop)
+}
+
+fn run(
+    mut command: Command,
+    name: &str,
+    timeout: f64,
+    stop: Option<&AtomicBool>,
+) -> Result<Output, Error> {
+    let failed = |error: std::io::Error| Error::Link(format!("{name}: {error}"));
+    // stdin is a pipe held open until the exit, never /dev/null: btmgmt (BlueZ 5.72) cannot poll /dev/null and
+    // then never runs its command, so `btmgmt info` sat until the timeout on every connect (C4, 12-14). The
+    // Python original let the child inherit the manager's terminal.
     // shortcut: the output is read after the exit, so a command that prints more than a pipe holds (64 KiB)
     // would time out; none of ours prints more than a few lines.
     let mut child = command
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -75,10 +88,7 @@ fn sudo(args: &[&str], timeout: f64, stop: Option<&AtomicBool>) -> Result<Output
             return Err(if stopped {
                 Error::Stopped
             } else {
-                Error::Link(format!(
-                    "sudo {} timed out after {timeout} seconds",
-                    args.join(" ")
-                ))
+                Error::Link(format!("{name} timed out after {timeout} seconds"))
             });
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -644,6 +654,24 @@ mod tests {
     fn set(object: &mut (String, HashMap<String, PropMap>), key: &str, value: Box<dyn RefArg>) {
         let props = object.1.get_mut(DEVICE).unwrap();
         props.insert(key.to_owned(), Variant(value));
+    }
+
+    #[test]
+    fn a_command_gets_a_pipe_for_stdin() {
+        // on /dev/null btmgmt never ran its command: `btmgmt info` timed out on every connect (C4, 12-14)
+        let mut command = Command::new("sh");
+        command.args(["-c", "test -p /dev/stdin && echo pipe"]);
+        let output = run(command, "sh", 5.0, None).unwrap();
+        assert_eq!((output.code, output.stdout.as_str()), (0, "pipe\n"));
+    }
+
+    #[test]
+    fn a_command_that_hangs_is_killed_and_named() {
+        let mut command = Command::new("sleep");
+        command.arg("5");
+        let failed = run(command, "sudo btmgmt --index 0 info", 0.05, None);
+        let named = "sudo btmgmt --index 0 info timed out after 0.05 seconds";
+        assert_eq!(failed.err(), Some(Error::Link(named.into())));
     }
 
     #[test]
