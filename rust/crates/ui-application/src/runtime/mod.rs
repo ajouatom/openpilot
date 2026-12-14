@@ -179,6 +179,7 @@ impl Runtime {
                             delivery_badge: ui.slow.delivery_badge.clone(),
                             recovery_badge: ui.slow.recovery_badge.clone(),
                             jetlink_badge: ui.slow.jetlink_badge.clone(),
+                            can_link: ui.slow.can_link,
                         }
                     }
                 };

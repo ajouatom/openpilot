@@ -4,7 +4,12 @@ mod side;
 mod speed_calib;
 mod wheel;
 use super::turn_intent::TurnIntent;
-use crate::{context::Context, onroad::hud::common, paint, state::messages};
+use crate::{
+    context::Context,
+    onroad::hud::{can_badge, common},
+    paint,
+    state::messages,
+};
 use openpilot_ui_framework::{
     animation::Filter,
     assets::Texture,
@@ -294,7 +299,14 @@ impl Widget for Hud {
             |draw| {
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
-                let bottom = common::badge(&self.context, &mut self.jetson, draw, self.state.rect)?;
+                let rect = self.state.rect;
+                let egpu = common::badge(&self.context, &mut self.jetson, draw, rect)?;
+                let can = can_badge::paint(&self.context, draw, rect, egpu)?;
+                // CAN is the lowest badge when it shows: alone at the top or
+                // under the eGPU badge.
+                let bottom = can.or(egpu).map_or(f64::from(rect.y), |badge| {
+                    f64::from(badge.y) + f64::from(badge.height)
+                });
                 self.speed_calib_badge(draw, bottom)
             },
         );
