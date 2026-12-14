@@ -306,6 +306,7 @@ mod tests {
         tunnel: bool,
         colours: [i32; 2],
         md: Option<Md>,
+        cgw: bool,
     }
     const CAR: Car = Car {
         enabled: true,
@@ -316,6 +317,7 @@ mod tests {
         tunnel: false,
         colours: [10, 10],
         md: None,
+        cgw: false,
     };
     fn with(md: Md) -> Car {
         Car {
@@ -354,7 +356,7 @@ mod tests {
                         frame: self.frame,
                         enabled: car.enabled,
                         model_mode: car.model_mode,
-                        cgw: false,
+                        cgw: car.cgw,
                         gear_drive: car.drive,
                         cancel_latch: car.cancel,
                         lever: false,
@@ -663,6 +665,27 @@ mod tests {
             };
             bench.run(5, car, 3, 0);
             assert_eq!(bench.pulse.end - bench.pulse.start, PULSE_FRAMES);
+        }
+    }
+
+    #[test]
+    fn the_drivers_crossing_pulse_is_counted_on_classic_cgw1() {
+        // carState reads the stock CGW1 there, never our lamp: the crossing
+        // pulse may count like a one-touch
+        for (mode, flashes) in [(0, 0), (2, 3), (3, 5), (4, 7)] {
+            let mut bench = Bench::default();
+            let car = Car {
+                model_mode: mode,
+                cgw: true,
+                ..CAR
+            };
+            bench.run(5, car, 3, 0);
+            let length = if flashes == 0 {
+                PULSE_FRAMES
+            } else {
+                flashes * MODEL_FLASH_FRAMES
+            };
+            assert_eq!(bench.pulse.end - bench.pulse.start, length);
         }
     }
 

@@ -93,7 +93,7 @@ fn burst_on(spas2_only: i32) -> Option<u32> {
 const SPAS2_BURST_OFF: u32 = 10;
 
 /// What `kick_pulse` reads from modelV2, copied out of the message.
-struct ModelLines {
+pub(super) struct ModelLines {
     frame_id: u32,
     lines: Vec<Option<f64>>,
     probs: Vec<f64>,
@@ -106,7 +106,7 @@ struct ModelLines {
 
 impl ModelLines {
     /// `None` when the message cannot be read: no transition this frame.
-    fn read(model: model_data_v2::Reader<'_>) -> Option<Self> {
+    pub(super) fn read(model: model_data_v2::Reader<'_>) -> Option<Self> {
         use log_capnp::{LaneChangeDirection, LaneChangeState};
         let first = |list: capnp::struct_list::Reader<'_, log_capnp::x_y_z_t_data::Owned>| {
             list.iter()
@@ -146,7 +146,7 @@ impl ModelLines {
         })
     }
 
-    fn view(&self) -> kick_pulse::ModelView<'_> {
+    pub(super) fn view(&self) -> kick_pulse::ModelView<'_> {
         kick_pulse::ModelView {
             lines: lane_crossing::Model {
                 frame_id: self.frame_id,

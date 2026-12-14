@@ -131,6 +131,13 @@ impl Hyundai {
                 input.control.get_hud_control()?.get_physical_blinker_hold();
         }
         let now = input.now_ns as f64 * 1e-9;
+        // card.py `remote_blinker_update`: this cycle's remote blinker press,
+        // for whichever Kick this car has.
+        let press = if self.kick.configured || self.cgw.configured {
+            self.remote.blinker(input.monotonic_ns as f64 * 1e-9)
+        } else {
+            0
+        };
         if self.kick.configured {
             // carrot card.py `kick_valid`.
             let fresh = |name: &str| {
@@ -190,7 +197,6 @@ impl Hyundai {
             // joongyu01/carrot-wip-dev: kick_pulse asks for the lamp; the
             // policy worker's direction above is not used, so one remote
             // blinker press lights through the pulse alone.
-            let press = self.remote.blinker(input.monotonic_ns as f64 * 1e-9);
             self.kick.pulse_request(
                 cs,
                 input.model.filter(|_| valid),
@@ -245,6 +251,15 @@ impl Hyundai {
                 }
                 None => self.cgw.direction = 0,
             }
+            // joongyu01/carrot-wip-dev `cgw_blinkers`: with CanfdBlinkerKick
+            // on, kick_pulse asks for the lamp instead of the policy worker.
+            self.cgw.pulse_request(
+                cs,
+                input.model.filter(|_| valid),
+                self.controller.frame,
+                press,
+                now,
+            );
         }
         let engaged = input.control.get_enabled();
         let isolation_mask = input
