@@ -78,6 +78,9 @@ pub struct State {
     pub bsm_channel: Option<Channel>,
     /// carrot 51058773 `SteeringRateSign`: 0x125 rate direction from the angle.
     pub steering_rate_sign: super::canfd_signals::SteeringRateSign,
+    /// joongyu01 carstate `bvm_stock_nanos`: the car's own blind-spot view
+    /// (stock 0x400), to which the controller's 0x400 yields.
+    pub bvm_stock: super::bvm::StockView,
     pub trailer_connected: bool,
     pub trailer_count: u32,
     /// joongyu01/carrot-wip-dev: naviRoundabout / naviTunnel (`lane_hold`),
@@ -86,11 +89,6 @@ pub struct State {
     pub lane_hold: super::lane_hold::LaneHold,
     pub lane_hold_settings: [bool; 2],
     pub lane_hold_refresh: u32,
-    /// joongyu01 carstate `bvm_stock_nanos`: the car's own blind-spot view
-    /// (stock 0x400), to which the controller's 0x400 yields.
-    pub bvm_stock: super::bvm::StockView,
-    /// joongyu01 carstate `_update_motorway`: carState.naviMotorway.
-    pub motorway: super::motorway::Motorway,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -200,13 +198,12 @@ impl State {
             lfa_icon: 0.,
             bsm_channel: None,
             steering_rate_sign: super::canfd_signals::SteeringRateSign::default(),
+            bvm_stock: super::bvm::StockView::default(),
             trailer_connected: false,
             trailer_count: 0,
             lane_hold: super::lane_hold::LaneHold::default(),
             lane_hold_settings: [false; 2],
             lane_hold_refresh: 0,
-            bvm_stock: super::bvm::StockView::default(),
-            motorway: super::motorway::Motorway::default(),
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
