@@ -50,6 +50,11 @@ pub(super) fn download(
     let directory = metadata::directory(service, segment)?;
     let names: &[&str] = match kind {
         "qcamera" => &["qcamera.ts", "qcamera.mp4"],
+        // full-res road / wide road, only recorded with RecordRoadCam >= 1 / 2
+        "fcamera" => &["fcamera.hevc"],
+        "ecamera" => &["ecamera.hevc"],
+        // full-res driver camera, only recorded with RecordFront
+        "dcamera" => &["dcamera.hevc"],
         "rlog" => &["rlog.zst", "rlog.bz2", "rlog"],
         "qlog" => &["qlog.zst", "qlog.bz2", "qlog"],
         _ => &[],
