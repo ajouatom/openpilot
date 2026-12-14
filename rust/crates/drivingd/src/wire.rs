@@ -68,6 +68,18 @@ pub fn desire_input(
             right_lane_line: car.get_right_lane_line().into(),
             left_blindspot: car.get_left_blindspot(),
             right_blindspot: car.get_right_blindspot(),
+            long_dist: [
+                car.get_left_long_dist().into(),
+                car.get_right_long_dist().into(),
+            ],
+            rear_long_dist: [
+                car.get_left_rear_long_dist().into(),
+                car.get_right_rear_long_dist().into(),
+            ],
+            blindspot_vision: [
+                car.get_left_blindspot_onnx(),
+                car.get_right_blindspot_onnx(),
+            ],
             blinker_lever: car.get_blinker_lever(),
             blinker_lamp: car.get_blinker_lamp(),
             stalk_counts: [

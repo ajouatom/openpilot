@@ -8,6 +8,7 @@ use crate::{
         lever_maneuver, DriverPress, LaneCrossing, LaneSettled, LeverChoice, LeverForcedTurn,
         LeverRequestWait, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
+    rear_release::rear_release_distance,
     side::SideState,
     types::{
         maximum, minimum, Config, IndicatorConfig, Input, InvalidModel, Maneuver, Navigation,
@@ -895,6 +896,11 @@ impl DesireHelper {
                 blindspot,
                 self.config.bsd < 0,
                 &input.objects[index],
+                rear_release_distance(
+                    input.car.long_dist[index],
+                    input.car.rear_long_dist[index],
+                    input.car.blindspot_vision[index],
+                ),
             );
             let line_allowed = if self.config.line_check >= 1 {
                 matches!(side.lane_line_info_mod, 0 | 5)
@@ -1082,7 +1088,9 @@ impl DesireHelper {
             let side_state =
                 |side: &SideState, blindspot: bool| crate::indicator::assistant::SideState {
                     available: side.lane_change_available && side.lane_change_available_geom,
-                    blindspot: blindspot || side.bsd_hold_counter != 0 || side.side_object_detected,
+                    blindspot: (blindspot && !side.bsd_rear_receding)
+                        || side.bsd_hold_counter != 0
+                        || side.side_object_detected,
                 };
             let state = crate::indicator::assistant::State {
                 valid: input.indicator.assistant_valid
@@ -1509,10 +1517,14 @@ impl DesireHelper {
                         // centre crossed the line: wait again instead of going on
                         // (00000cf5 segment 79: the right BSD lit 0.25 s into an
                         // ATC change and the driver had to steer it back).
+                        // joongyu01/carrot-wip-dev: not the car just
+                        // passed that is falling back behind
+                        // (`bsd_rear_receding`): its indicator let this
+                        // change start.
                         let target_bsd = if self.lane_change_direction == 1 {
-                            car.left_blindspot
+                            car.left_blindspot && !self.left.bsd_rear_receding
                         } else {
-                            car.right_blindspot
+                            car.right_blindspot && !self.right.bsd_rear_receding
                         };
                         // The driver pushing towards the change overrides it, as the
                         // driver's push overrides BSD at the start.

@@ -27,6 +27,15 @@ pub fn car(cs: car_state::Reader<'_>) -> (Car, TbtCar) {
             right_lane_line: cs.get_right_lane_line().into(),
             left_blindspot: cs.get_left_blindspot(),
             right_blindspot: cs.get_right_blindspot(),
+            long_dist: [
+                cs.get_left_long_dist().into(),
+                cs.get_right_long_dist().into(),
+            ],
+            rear_long_dist: [
+                cs.get_left_rear_long_dist().into(),
+                cs.get_right_rear_long_dist().into(),
+            ],
+            blindspot_vision: [cs.get_left_blindspot_onnx(), cs.get_right_blindspot_onnx()],
             blinker_lever: cs.get_blinker_lever(),
             blinker_lamp: cs.get_blinker_lamp(),
             stalk_counts: [

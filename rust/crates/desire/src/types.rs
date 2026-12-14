@@ -73,6 +73,12 @@ pub struct Car {
     pub right_lane_line: i32,
     pub left_blindspot: bool,
     pub right_blindspot: bool,
+    /// joongyu01/carrot-wip-dev, `[left, right]`: carState.left/rightLongDist
+    /// (front corner), left/rightRearLongDist (0 = nothing reported) and
+    /// left/rightBlindspotOnnx, for the blind-spot rear release.
+    pub long_dist: [f64; 2],
+    pub rear_long_dist: [f64; 2],
+    pub blindspot_vision: [bool; 2],
     pub blinker_lever: u8,
     pub blinker_lamp: u8,
     pub stalk_counts: [u8; 2],
@@ -111,6 +117,9 @@ impl Default for Car {
             right_lane_line: 0,
             left_blindspot: false,
             right_blindspot: false,
+            long_dist: [0.0; 2],
+            rear_long_dist: [0.0; 2],
+            blindspot_vision: [false; 2],
             blinker_lever: 0,
             blinker_lamp: 0,
             stalk_counts: [0, 0],
