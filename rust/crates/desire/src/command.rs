@@ -34,10 +34,23 @@ pub struct CommandReader {
     /// after a pass that reached the end of the file: a pass that returned an
     /// action may have left later messages unread.
     stamp: Option<(i64, i64, u64)>,
+    /// The actions this reader delivers.
+    actions: &'static [&'static str],
 }
 
 impl CommandReader {
     pub fn new(root: &Path, channel: &str, started: f64) -> Self {
+        Self::with_actions(root, channel, started, ACTIONS)
+    }
+
+    /// A reader for a channel whose actions are not the cruise and lane ones
+    /// (card's 'blinker' channel).
+    pub fn with_actions(
+        root: &Path,
+        channel: &str,
+        started: f64,
+        actions: &'static [&'static str],
+    ) -> Self {
         Self {
             path: root.join(format!("{channel}.json")),
             started,
@@ -46,6 +59,7 @@ impl CommandReader {
             last_check: 0.0,
             is_repeat: false,
             stamp: None,
+            actions,
         }
     }
 
@@ -140,7 +154,7 @@ impl CommandReader {
             return None;
         }
         let action = message.get("action")?.to_utf8()?;
-        if allowed && ACTIONS.contains(&action.as_str()) {
+        if allowed && self.actions.contains(&action.as_str()) {
             self.is_repeat = message.get("repeat").as_ref().is_some_and(truthy);
             Some(action)
         } else {

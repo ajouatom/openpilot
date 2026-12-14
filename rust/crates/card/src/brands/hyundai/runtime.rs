@@ -27,6 +27,8 @@ pub struct Hyundai {
     spas_logged: (String, f64),
     pub kick: super::kick::Kick,
     kick_logged: &'static str,
+    /// card.py `remote_blinker`: the Bluetooth remote's blinker presses.
+    remote: super::remote_press::RemotePress,
     /// `ClassicCgwBlinker` (classic CAN only, opt-in test switch).
     pub cgw: super::cgw_kick::CgwKick,
     cgw_logged: (&'static str, u8),
@@ -74,6 +76,7 @@ impl Hyundai {
             spas_logged: (String::new(), 0.),
             kick,
             kick_logged: "idle",
+            remote: super::remote_press::RemotePress::default(),
             cgw,
             cgw_logged: ("idle", 0),
         })
@@ -185,9 +188,15 @@ impl Hyundai {
                 None => self.kick.direction = 0,
             }
             // joongyu01/carrot-wip-dev: kick_pulse asks for the lamp; the
-            // policy worker's direction above is not used.
-            self.kick
-                .pulse_request(cs, input.model.filter(|_| valid), self.controller.frame);
+            // policy worker's direction above is not used, so one remote
+            // blinker press lights through the pulse alone.
+            let press = self.remote.blinker(input.monotonic_ns as f64 * 1e-9);
+            self.kick.pulse_request(
+                cs,
+                input.model.filter(|_| valid),
+                self.controller.frame,
+                press,
+            );
             // The SPAS lease path owns APRK when it is on; an idle state
             // still gives the ECU back after the Kick was switched off.
             if self.kick.test_status != self.kick_logged {
