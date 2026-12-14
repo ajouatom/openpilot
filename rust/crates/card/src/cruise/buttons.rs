@@ -60,6 +60,19 @@ fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
     })
 }
 impl CruiseCarrot {
+    /// joongyu01/carrot-wip-dev `_live_road_limit`: the road limit only
+    /// while a source is live (the car reports one this cycle, or the
+    /// navigation app / KISA does), else 0. A stale value once engaged SET-
+    /// at 30 from 100 km/h.
+    fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
+        let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
+        if live && self.s.n_road_limit_speed > 0. {
+            self.s.n_road_limit_speed
+        } else {
+            0.
+        }
+    }
+
     fn prepare_buttons(
         &mut self,
         cs: car_state::Reader<'_>,
@@ -397,6 +410,13 @@ impl CruiseCarrot {
                             self.s._cruise_speed_initialized = true;
                             self.add_log(&format!("{speed} Cruise resume from current speed"));
                         }
+                        // AutoRoadSpeedOnEngage: engaging with RES/+ below
+                        // the road speed limit starts at the limit;
+                        // afterwards it is not followed.
+                        let road_limit = self.live_road_limit(cs);
+                        if self.s.auto_road_speed_on_engage && !enabled && road_limit > 0. {
+                            speed = speed.max(Number::int(road_limit));
+                        }
                     } else {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
                         speed = if self.s._cruise_button_mode == 0 {
@@ -425,7 +445,19 @@ impl CruiseCarrot {
                         || (self.s.v_ego_kph_set > speed.value + 2.
                             && [2, 3].contains(&self.s._cruise_button_mode))
                     {
-                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
+                        // AutoRoadSpeedOnEngage: a SET- engage starts at the
+                        // road speed limit (at a stop the current speed gave
+                        // 5 km/h). Off: the current speed.
+                        let road_limit = if !enabled && self.s.auto_road_speed_on_engage {
+                            self.live_road_limit(cs)
+                        } else {
+                            0.
+                        };
+                        speed = Number::int(if road_limit > 0. {
+                            road_limit
+                        } else {
+                            self.s.v_ego_kph_set.max(self.s._cruise_speed_min)
+                        });
                     } else if [0, 1].contains(&self.s._cruise_button_mode) {
                         speed = button_speed;
                     } else if self.s.v_ego_kph_set < 1. {
@@ -624,6 +656,31 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{arg:?}: {e:?}"));
             assert_eq!(speed.value, expected, "{arg:?}");
         }
+    }
+
+    #[test]
+    fn the_road_limit_counts_only_while_a_source_is_live() {
+        // joongyu01/carrot-wip-dev `_live_road_limit` (AutoRoadSpeedOnEngage).
+        let mut c = super::super::pedals::tests::cruise();
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+        c.s.n_road_limit_speed = 80.;
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            0.,
+            "stale: the boot value or the last motorway limit"
+        );
+        c.s.road_limit_live = true;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 80.);
+        c.s.road_limit_live = false;
+        cs.set_speed_limit(50.);
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            80.,
+            "the car reports a limit this cycle"
+        );
+        c.s.n_road_limit_speed = 0.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 0.);
     }
 }
 
