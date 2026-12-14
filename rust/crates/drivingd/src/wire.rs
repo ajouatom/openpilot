@@ -202,3 +202,61 @@ pub fn apply_desire(
     meta.set_indicator_prepare_source(source);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capnp::message::Builder;
+
+    /// joongyu01/carrot-wip-dev modeld.py: `meta.laneChangeDouble`, read by
+    /// card's cluster_lane_change.rs.
+    #[test]
+    fn the_double_lane_change_reaches_model_v2() {
+        for double in [false, true] {
+            let mut helper = DesireHelper::default();
+            helper.lane_change_double = double;
+            let mut message = Builder::new_default();
+            apply_desire(message.init_root(), &helper).unwrap();
+            let model = message
+                .get_root_as_reader::<model_data_v2::Reader<'_>>()
+                .unwrap();
+            assert_eq!(model.get_meta().unwrap().get_lane_change_double(), double);
+        }
+    }
+
+    /// joongyu01/carrot-wip-dev desire_helper.py `_process_sides`: each
+    /// side's front-corner and rear-corner distance and its vision BSD.
+    #[test]
+    fn the_rear_release_inputs_come_from_car_state() {
+        let mut car = Builder::new_default();
+        let mut cs = car.init_root::<car_state::Builder<'_>>();
+        cs.set_left_long_dist(1.);
+        cs.set_right_long_dist(2.);
+        cs.set_left_rear_long_dist(3.);
+        cs.set_right_rear_long_dist(4.);
+        cs.set_right_blindspot_onnx(true);
+        let mut model = Builder::new_default();
+        let mut md = model.init_root::<model_data_v2::Builder<'_>>();
+        md.reborrow().init_lane_lines(4);
+        md.reborrow().init_road_edges(2);
+        md.reborrow().init_lane_line_probs(4);
+        md.init_meta().init_desire_state(8);
+        let mut navigation = Builder::new_default();
+        navigation.init_root::<carrot_man::Builder<'_>>();
+        let mut radar = Builder::new_default();
+        radar.init_root::<radar_state::Builder<'_>>();
+        let input = desire_input(
+            car.get_root_as_reader().unwrap(),
+            model.get_root_as_reader().unwrap(),
+            navigation.get_root_as_reader().unwrap(),
+            None,
+            radar.get_root_as_reader().unwrap(),
+            true,
+            Indicator::default(),
+        )
+        .unwrap();
+        assert_eq!(input.car.long_dist, [1., 2.]);
+        assert_eq!(input.car.rear_long_dist, [3., 4.]);
+        assert_eq!(input.car.blindspot_vision, [false, true]);
+    }
+}

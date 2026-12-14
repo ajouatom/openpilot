@@ -84,8 +84,9 @@ mod tests {
     use super::rear_release_distance;
     use crate::{
         helper::DesireHelper,
+        ported_tests::{step, three_lanes},
         side::SideState,
-        types::{Config, Input, Lead, State},
+        types::{Lead, State},
     };
 
     /// One model frame (20 Hz) with the BSD indicator lit; returns the hold.
@@ -216,23 +217,6 @@ mod tests {
         ] {
             assert_eq!(rear_release_distance(front, rear, vision), expected);
         }
-    }
-
-    /// Three lanes, the car in the middle one.
-    fn three_lanes() -> Input {
-        let mut input = Input::default();
-        let line = |y: f64| vec![y; 33];
-        input.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
-        input.model.lane_line_probs = [0.9; 4];
-        input.model.road_edges = [line(-8.75), line(8.75)];
-        input
-    }
-
-    fn step(helper: &mut DesireHelper, input: &Input) -> State {
-        helper
-            .update(input, Config::default, |_| None)
-            .expect("valid model");
-        helper.lane_change_state
     }
 
     #[test]

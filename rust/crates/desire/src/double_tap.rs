@@ -82,7 +82,8 @@ mod tests {
     use super::DoubleTap;
     use crate::{
         helper::DesireHelper,
-        types::{Config, Input, State},
+        ported_tests::{step, three_lanes},
+        types::State,
     };
 
     /// Three lanes at 90 km/h, the car in the middle one, the left lever.
@@ -107,20 +108,13 @@ mod tests {
             if press {
                 self.left_count = self.left_count.wrapping_add(1);
             }
-            let mut input = Input::default();
-            let line = |y: f64| vec![y; 33];
-            input.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
-            input.model.lane_line_probs = [0.9; 4];
-            input.model.road_edges = [line(-8.75), line(8.75)];
+            let mut input = three_lanes();
             input.car.v_ego = 90.0 / 3.6;
             input.car.left_blinker = left_blinker;
             input.car.blinker_lever = lever;
             input.car.stalk_counts = [self.left_count, 0];
             input.lane_change_prob = prob;
-            self.helper
-                .update(&input, Config::default, |_| None)
-                .expect("valid model");
-            self.helper.lane_change_state
+            step(&mut self.helper, &input)
         }
 
         /// The lamp stays on, no press.
