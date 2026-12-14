@@ -44,7 +44,6 @@ pub mod legacy_steering;
 pub mod limits;
 pub mod local_time;
 pub mod monitor;
-pub mod motorway;
 pub mod navigation;
 pub mod parameters;
 pub mod parser_inputs;
