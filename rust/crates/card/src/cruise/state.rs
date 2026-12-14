@@ -75,6 +75,12 @@ pub(super) struct CruiseState {
     /// speed limit.
     #[serde(skip)]
     pub auto_road_speed_on_engage: bool,
+    /// The last road-limit sign the cluster showed (km/h, 0 none) and the
+    /// metres it is still kept for after the sign went blank.
+    #[serde(skip)]
+    pub cluster_limit_kph: f64,
+    #[serde(skip)]
+    pub cluster_limit_hold_m: f64,
     pub carrot_cmd_index_last: i32,
     pub carrot_cmd_index: i32,
     pub carrot_cmd: String,
@@ -179,6 +185,8 @@ impl CruiseState {
             n_road_limit_speed_last: 30.,
             road_limit_live: false,
             auto_road_speed_on_engage: false,
+            cluster_limit_kph: 0.,
+            cluster_limit_hold_m: 0.,
             carrot_cmd_index_last: 0,
             carrot_cmd_index: 0,
             carrot_cmd: String::new(),
