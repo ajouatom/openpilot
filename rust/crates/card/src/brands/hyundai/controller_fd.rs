@@ -219,6 +219,7 @@ pub fn messages(
             front_radar_side: c.front_radar_side,
             side_leads: model.sides,
             extras: &extras,
+            lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
         };
         let source = ClusterMessages {
             lfahda: captures.get("lfahda_cluster"),

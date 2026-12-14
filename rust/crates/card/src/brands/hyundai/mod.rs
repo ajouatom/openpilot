@@ -15,6 +15,7 @@ pub mod cgw_kick;
 pub mod cluster_extras;
 pub mod cluster_fields;
 pub mod cluster_hud;
+pub mod cluster_lane_change;
 pub mod config;
 pub mod controller;
 mod controller_buttons;
