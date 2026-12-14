@@ -71,6 +71,7 @@ impl Hyundai {
             kick.stalk_address = super::spas::ALT_STALK;
         }
         kick.no_stock = state.config.kick_no_stock;
+        kick.gv80 = state.config.candidate == "GENESIS_GV80";
         let cgw = super::cgw_kick::CgwKick::new(
             state.config.classic_cgw && state.config.flags & f::CANFD == 0,
         );
