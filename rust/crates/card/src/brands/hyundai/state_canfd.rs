@@ -239,6 +239,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     super::fd_cruise::update(state, ret.reborrow(), now)?;
     super::fd_corner::update(state, ret.reborrow())?;
     super::lane_hold::update(state, ret.reborrow())?;
+    super::motorway::update(state, ret.reborrow())?;
     ret.set_cluster_speed_limit(float32(super::lane_hold::cluster_speed_limit(
         state, latest,
     )?)?);
