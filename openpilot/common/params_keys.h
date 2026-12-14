@@ -344,6 +344,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CanfdBlinkerKickMode", {PERSISTENT, INT, "1"}},
     {"CanfdBlinkerKickModelMode", {PERSISTENT, INT, "0"}},
     {"CanfdBlinkerSpas2Only", {PERSISTENT, INT, "0"}},
+    {"RoundaboutLaneChangeHold", {PERSISTENT, BOOL, "1"}},
+    {"TunnelLaneChangeHold", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickNoLever", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickNoStock", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickTest", {CLEAR_ON_MANAGER_START, INT, "0"}},

@@ -1392,9 +1392,13 @@ impl DesireHelper {
                             let clear = (side.lane_available || side.edge_available)
                                 && !side.side_object_detected
                                 && !bsd_active;
+                            // In a tunnel announced as no-lane-change, or just
+                            // after a roundabout sign, nothing starts without
+                            // the driver's own steering torque.
                             let line_release = ((atc_requested && driver_enabled)
                                 || (atc_only && auto_trigger))
-                                && clear;
+                                && clear
+                                && !car.lane_change_banned;
                             if atc_only && last_lane(side) {
                                 self.auto_lane_change_enable = true;
                             }
@@ -1424,6 +1428,7 @@ impl DesireHelper {
                                         torque && self.config.bsd != 1
                                     } else if self.config.need_torque > 0
                                         || (self.next_lane_change && !atc_auto)
+                                        || car.lane_change_banned
                                     {
                                         torque
                                     } else if driver_enabled || atc_auto {
@@ -2941,6 +2946,18 @@ mod remote_lane_tests {
             owned(false),
             0,
             "KickModelMode 1 or the Kick off: untouched"
+        );
+    }
+
+    #[test]
+    fn a_banned_lane_change_needs_the_drivers_torque() {
+        // joongyu01/carrot-wip-dev: carState.naviTunnel / naviRoundabout.
+        let mut banned = input(60., true);
+        banned.car.lane_change_banned = true;
+        assert!(!press(&banned).0, "nothing starts by itself there");
+        assert!(
+            press(&input(60., true)).0,
+            "the same request outside starts"
         );
     }
 

@@ -238,6 +238,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     let previous_main = super::fd_buttons::main(state, now)?;
     super::fd_cruise::update(state, ret.reborrow(), now)?;
     super::fd_corner::update(state, ret.reborrow())?;
+    super::lane_hold::update(state, ret.reborrow())?;
     let mut camera = false;
     if let Some(data) = state.inputs.captured("hda_info_4a3")? {
         let mut limit = get(&data, "SPEED_LIMIT")?;

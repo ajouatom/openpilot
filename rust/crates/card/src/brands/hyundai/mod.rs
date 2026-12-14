@@ -34,6 +34,7 @@ pub mod jerk;
 pub mod kick;
 pub mod kick_pulse;
 pub mod lane_crossing;
+pub mod lane_hold;
 pub mod lead;
 pub mod legacy_acc;
 mod legacy_buttons;
