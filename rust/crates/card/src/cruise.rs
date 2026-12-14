@@ -108,6 +108,7 @@ impl CruiseCarrot {
         self.s.apply_model_speed = self.float("ApplyModelSpeed")? * 0.01;
         self.s.auto_speed_upto_road_speed_limit = self.float("AutoSpeedUptoRoadSpeedLimit")? * 0.01;
         self.s.auto_road_speed_adjust = self.float("AutoRoadSpeedAdjust")? * 0.01;
+        self.s.auto_road_speed_on_engage = self.params.get_bool("AutoRoadSpeedOnEngage")?;
         let lane = f64::from(self.int("UseLaneLineSpeed")?) * unit;
         if self.s.use_lane_line_speed != lane {
             self.s.use_lane_line_speed_apply = lane;
@@ -280,6 +281,7 @@ impl CruiseCarrot {
             && cm.get_desired_speed() <= 250
         {
             self.s.n_road_limit_speed = f64::from(cm.get_n_road_limit_speed());
+            self.s.road_limit_live = cm.get_active_carrot() >= 2;
             self.s.desired_speed = f64::from(cm.get_desired_speed());
             self.s.carrot_cmd_index = cm.get_carrot_cmd_index();
             self.s.carrot_cmd = cm
@@ -294,6 +296,7 @@ impl CruiseCarrot {
                 .to_owned();
         } else {
             self.s.n_road_limit_speed = 0.;
+            self.s.road_limit_live = false;
             self.s.desired_speed = 250.;
             self.s.carrot_cmd.clear();
             self.s.carrot_arg.clear();
