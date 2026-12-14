@@ -1,5 +1,6 @@
 //! Final owner phases; runtime observation/geometry acquisition stays outside.
 use super::{CarrotPlanner, DrivingMode, Input, TrafficState, XState};
+use crate::noo_signal_stop::GreenStart;
 use crate::signal::{
     prepare::{self, Geometry},
     priority::Candidate,
@@ -108,7 +109,12 @@ impl CarrotPlanner {
     /// NOO's green (`noo_signal_stop.rs`) ends the hold left by the driver's own stop at a
     /// red. Only with the camera's stop detection off (TrafficLightDetectMode 0): its own start
     /// sign does this otherwise. A soft hold, a stop set by the driver or the signal guard stays.
-    pub(crate) fn start_on_noo_green(&mut self, clock: &mut impl FnMut() -> f64) -> bool {
+    /// `Announce` only gives the green light alert; the car stays until the driver starts it.
+    pub(crate) fn start_on_noo_green(
+        &mut self,
+        start: GreenStart,
+        clock: &mut impl FnMut() -> f64,
+    ) -> bool {
         if self.x_state != XState::E2eStopped
             || self.config.traffic_light_mode != 0
             || self.soft_hold_active != 0
@@ -118,10 +124,13 @@ impl CarrotPlanner {
         {
             return false;
         }
+        self.add_signal_event(EventName::TrafficSignGreen, clock);
+        if start == GreenStart::Announce {
+            return false;
+        }
         self.x_state = XState::E2eCruise;
         self.actual_stop_distance = 0.;
         self.stopping_count = 0;
-        self.add_signal_event(EventName::TrafficSignGreen, clock);
         true
     }
 

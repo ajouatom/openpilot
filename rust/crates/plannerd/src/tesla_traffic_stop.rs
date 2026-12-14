@@ -30,13 +30,10 @@ pub struct Car {
     pub light: u8,
     /// NOO can retain a colour or arrow across a missed detection.
     pub light_held: bool,
-    /// NOO only: red, green and left arrow probabilities of this frame.
-    pub light_probs: [f64; 3],
     /// NOO only: the guided turn at this light, -1 left, 1 right.
     pub turn: i8,
     /// NOO only: the driving model's plan ends at a driving speed.
     pub model_go: bool,
-    pub lead: bool,
     pub blinkers: [bool; 2],
     pub status: String,
 }
