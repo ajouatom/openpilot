@@ -326,6 +326,7 @@
               "zh": "信号灯",
               "params": [
                 "TrafficLightDetectMode",
+                "PaddleSignalPriority",
                 "SignalAssistMode",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
@@ -530,6 +531,7 @@
           "params": [
             "EnableRadarTracks",
             "RadarTrackFlip",
+            "RadarCutInLoadShed",
             "EnableCornerRadar"
           ]
         },
@@ -3837,6 +3839,24 @@
     },
     {
       "group": "레이더설정",
+      "name": "RadarCutInLoadShed",
+      "title": "[주의] 레이더 과부하 때 끼어들기 계산 줄이기",
+      "descr": "빗길·정체에서 「장치 프로세스 동작오류」 또는 「장치 프로세스 통신속도 오류」(radarState)로 수동운전 알람이 뜨는 차만 켜세요. 그 외에는 켜지 마세요.\n주의: 레이더 처리가 밀리는 동안 끼어드는 차 감지가 조금 늦을 수 있습니다.",
+      "egroup": "RADAR",
+      "etitle": "[Caution] Shed radar cut-in work under overload",
+      "edescr": "Turn on only if your car shows the \"Communication Issue Between Processes\" or \"Low Communication Rate Between Processes\" (radarState) take-over alarm in rain or traffic jams. Leave it off otherwise.\nCaution: while radar processing falls behind, cut-in detection may be slightly late.",
+      "cgroup": "雷达设置",
+      "ctitle": "[注意] 雷达过载时减少切入计算",
+      "cdescr": "仅在雨天·拥堵时因「进程通信错误」或「进程通信速率错误」(radarState)出现接管警报的车辆开启。其他情况请勿开启。\n注意: 雷达处理滞后期间，加塞车辆的检测可能稍有延迟。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "레이더설정",
       "name": "EnableCornerRadar",
       "title": "코너레이더 사용(0)",
       "descr": "1:코너레이더활성화,2:끼어드는 차량 검출",
@@ -4554,6 +4574,22 @@
       "min": 0,
       "max": 2,
       "default": 2,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
+      "name": "PaddleSignalPriority",
+      "title": "패들 정지: 신호 우선",
+      "descr": "패들시프트모드 2에서 − 패들로 정지할 때, 달리는 앞차가 있어도 빨간불이면 정지선에 섭니다.\n0: 끔(앞차 기준으로 섬)\n1: 켬(기본)",
+      "egroup": "SPEED",
+      "etitle": "Paddle Stop: Light First",
+      "edescr": "In PaddleShift Mode 2, when you stop with the − paddle, it stops at the stop line on a red light even with a moving car ahead.\n0: Off (stops by the lead car)\n1: On (default)",
+      "cgroup": "速度控制",
+      "ctitle": "拨片停车: 信号优先",
+      "cdescr": "换挡拨片模式 2 下用 − 拨片停车时，即使前方有行驶中的车辆，红灯时也会停在停止线。\n0: 关闭(按前车停车)\n1: 开启(默认)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
       "unit": 1
     },
     {

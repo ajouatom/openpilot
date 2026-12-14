@@ -374,6 +374,9 @@ impl CruiseCarrot {
                 .ok_or(Error::Numeric)?,
         );
         cs.set_carrot_cruise(i16::from(self.s.carrot_cruise_active));
+        // joongyu01 card.py: the planner keeps its paddle-stop latch
+        // (PaddleSignalPriority) only while card still owns the stop.
+        cs.set_paddle_stop_active(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.);
         Ok(())
     }
 }

@@ -114,6 +114,7 @@ impl CarrotPlanner {
                 self.config.change_cost_starting = parameters.float("AChangeCostStarting")?;
                 self.config.traffic_stop_adjust =
                     parameters.float("TrafficStopDistanceAdjust")? / 100.;
+                self.paddle.enabled = parameters.integer("PaddleSignalPriority")? > 0;
                 self.config.stop_go_assist = parameters.integer("StopGoLongAssist")?;
                 self.config.stop_go_stop_strength =
                     parameters.integer("StopGoStopStrength")?.clamp(0, 10);
