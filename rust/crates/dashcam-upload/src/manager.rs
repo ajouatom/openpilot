@@ -90,6 +90,17 @@ impl Manager {
         settings: Option<Settings>,
         include_all_files: bool,
     ) -> Result<Value, Error> {
+        self.start_target(root, segments, settings, include_all_files, false)
+    }
+    /// `drive` sends the job to the owner's Google Drive instead of the upload server.
+    pub fn start_target(
+        &mut self,
+        root: &Path,
+        segments: &[String],
+        settings: Option<Settings>,
+        include_all_files: bool,
+        drive: bool,
+    ) -> Result<Value, Error> {
         let segments = catalog::validate_selection(root, segments)?;
         self.expire(None)?;
         let mut jobs = lock(&self.jobs)?;
@@ -126,6 +137,7 @@ impl Manager {
                 &Request {
                     parent_pid: std::process::id(),
                     include_all_files,
+                    drive,
                     root: root.to_owned(),
                     id: id.clone(),
                     segments,

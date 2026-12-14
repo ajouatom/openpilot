@@ -44,6 +44,7 @@ impl Transfer {
 pub(super) struct Context {
     pub(super) settings: Settings,
     pub(super) webdav: Option<openpilot_web_upload::WebDav>,
+    pub(super) drive: Option<openpilot_web_upload::Drive>,
     pub(super) segments: Vec<String>,
     pub(super) include_all_files: bool,
     pub(super) canceled: Arc<AtomicBool>,
@@ -54,7 +55,9 @@ pub(super) struct Context {
 }
 impl Context {
     pub(super) fn target(&self) -> &'static str {
-        if self.webdav.is_some() {
+        if self.drive.is_some() {
+            "drive"
+        } else if self.webdav.is_some() {
             "webdav"
         } else {
             "web"

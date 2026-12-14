@@ -86,7 +86,17 @@ pub(super) fn upload_one(
             cancel: Some(&mut should_cancel),
             progress: Some(&mut progress),
         };
-        let result = if let Some(webdav) = &context.webdav {
+        let result = if let Some(drive) = &context.drive {
+            drive.upload_folder(
+                openpilot_web_upload::LocalFiles {
+                    folder: &directory,
+                    names: &filenames,
+                },
+                &catalog::route_name(segment),
+                segment,
+                &mut observer,
+            )
+        } else if let Some(webdav) = &context.webdav {
             let car = context
                 .settings
                 .metadata
@@ -125,7 +135,14 @@ pub(super) fn upload_one(
     if result.is_err() && context.canceled.load(Ordering::Acquire) {
         return Ok(());
     }
-    let mut item = json!({"segment":segment,"route":catalog::route_name(segment),"segmentIndex":catalog::segment_index(segment),"ok":result.as_ref().is_ok_and(|ok|*ok),"remotePath":format!("{}{segment}",context.remote),"files":files});
+    // a Drive segment sits in its route folder (a failed one keeps my Python's flat path)
+    let route = catalog::route_name(segment);
+    let remote_path = if context.drive.is_some() && result.is_ok() {
+        format!("{}{route}/{segment}", context.remote)
+    } else {
+        format!("{}{segment}", context.remote)
+    };
+    let mut item = json!({"segment":segment,"route":route,"segmentIndex":catalog::segment_index(segment),"ok":result.as_ref().is_ok_and(|ok|*ok),"remotePath":remote_path,"files":files});
     match result {
         Ok(_) => context.append(format!("{label} OK"))?,
         Err(error) => {
