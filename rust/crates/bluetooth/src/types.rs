@@ -21,6 +21,10 @@ pub enum Action {
     BlinkerRight,
     PaddleDecel,
     CarrotCruise,
+    /// joongyu01/carrot-wip-dev: toggle the cluster blind-spot view of that
+    /// side (card `remote_bvm`).
+    BvmLeft,
+    BvmRight,
 }
 
 impl Action {
@@ -29,6 +33,13 @@ impl Action {
             self,
             Self::AccelCruise | Self::DecelCruise | Self::AccelCruiseLong | Self::DecelCruiseLong
         )
+    }
+
+    /// A one-shot view toggle whose long press works in any gear (the view
+    /// while reversing is the point). Every other long press stays D-only
+    /// with no pedal.
+    pub(crate) const fn long_any_gear(self) -> bool {
+        matches!(self, Self::BvmLeft | Self::BvmRight)
     }
 }
 

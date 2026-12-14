@@ -4,12 +4,12 @@ use crate::{
     Seconds, Token,
 };
 
-const OFF: Option<Gestures> = Some(Gestures {
+pub(crate) const OFF: Option<Gestures> = Some(Gestures {
     double: false,
     long: false,
 });
 
-fn mapping(entries: &[(&str, Action)]) -> Mapping {
+pub(crate) fn mapping(entries: &[(&str, Action)]) -> Mapping {
     Mapping(
         entries
             .iter()
@@ -18,7 +18,7 @@ fn mapping(entries: &[(&str, Action)]) -> Mapping {
     )
 }
 
-fn feed(d: &mut Decoder, kind: u16, code: u16, value: i32, at: f64) -> Vec<String> {
+pub(crate) fn feed(d: &mut Decoder, kind: u16, code: u16, value: i32, at: f64) -> Vec<String> {
     d.feed(Event {
         kind,
         code,
@@ -39,7 +39,7 @@ fn frame(d: &mut Decoder, events: &[(u16, u16, i32)], at: f64) -> Vec<String> {
     result
 }
 
-fn flush(d: &mut Decoder, at: f64) -> Vec<String> {
+pub(crate) fn flush(d: &mut Decoder, at: f64) -> Vec<String> {
     d.flush(Seconds(at)).into_iter().map(|t| t.0).collect()
 }
 

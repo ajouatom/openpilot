@@ -72,7 +72,7 @@ impl Activity {
                 && remote.device.enabled
                 && event.gates.started
                 && event.gates.car_ok
-                && !(held.contains(token) && event.gates.hold_blocked)
+                && !(held.contains(token) && event.gates.hold_blocked && !action.long_any_gear())
                 && event.at.0 - last >= 0.18
             {
                 if !remote.decoder.repeated().contains(token) {

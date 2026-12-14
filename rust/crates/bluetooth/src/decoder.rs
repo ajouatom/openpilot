@@ -77,7 +77,7 @@ impl Decoder {
     pub fn active_longs(&self) -> BTreeSet<Token> {
         self.holds
             .values()
-            .filter(|hold| hold.last.is_some() && !hold.expired)
+            .filter(|hold| hold.last.is_some() && !hold.expired && !hold.cancelled)
             .map(|hold| hold.token.with_gesture(Gesture::Long))
             .collect()
     }
@@ -86,9 +86,23 @@ impl Decoder {
         &self.repeated
     }
 
+    /// Blocks the long gesture only (the daemon calls it while not in D, on
+    /// a pedal or with a car button held). Expiring the whole hold also
+    /// dropped short swipes and taps, whose hold starts at touch-down before
+    /// the direction is known: in P no swipe ever decoded (Tucson 11-16).
+    /// A long press mapped to a BVM toggle is never blocked.
     pub fn cancel_holds(&mut self) {
         for hold in self.holds.values_mut() {
-            hold.expired = true;
+            let long = hold.token.with_gesture(Gesture::Long);
+            let any_gear = self
+                .clicks
+                .mapping
+                .0
+                .get(&long)
+                .is_some_and(|action| action.long_any_gear());
+            if !any_gear {
+                hold.cancelled = true;
+            }
         }
     }
 
@@ -107,7 +121,11 @@ impl Decoder {
             if !(0.0..=10.0).contains(&age) {
                 hold.expired = true;
             }
-            if hold.expired || duration < 0.7 || !self.clicks.assigned(&hold.token, Gesture::Long) {
+            if hold.expired
+                || hold.cancelled
+                || duration < 0.7
+                || !self.clicks.assigned(&hold.token, Gesture::Long)
+            {
                 continue;
             }
             let token = hold.token.with_gesture(Gesture::Long);

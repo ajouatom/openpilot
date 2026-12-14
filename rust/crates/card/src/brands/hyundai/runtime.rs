@@ -3,6 +3,7 @@ use super::{
     config::CarConfig,
     controller::Controller,
     flags as f,
+    remote_press::{bvm_override, toggle_bvm, Press},
     state::{CanSetup, State},
     Error,
 };
@@ -27,8 +28,12 @@ pub struct Hyundai {
     spas_logged: (String, f64),
     pub kick: super::kick::Kick,
     kick_logged: &'static str,
-    /// card.py `remote_blinker`: the Bluetooth remote's blinker presses.
+    /// card.py `remote_blinker`: the Bluetooth remote's blinker and BVM
+    /// presses.
     remote: super::remote_press::RemotePress,
+    /// carcontroller `remote_bvm`: the view a remote press asked for (1 left,
+    /// 2 right) until it is pressed again.
+    remote_bvm: u8,
     /// `ClassicCgwBlinker` (classic CAN only, opt-in test switch).
     pub cgw: super::cgw_kick::CgwKick,
     cgw_logged: (&'static str, u8),
@@ -77,6 +82,7 @@ impl Hyundai {
             kick,
             kick_logged: "idle",
             remote: super::remote_press::RemotePress::default(),
+            remote_bvm: 0,
             cgw,
             cgw_logged: ("idle", 0),
         })
@@ -131,12 +137,22 @@ impl Hyundai {
                 input.control.get_hud_control()?.get_physical_blinker_hold();
         }
         let now = input.now_ns as f64 * 1e-9;
-        // card.py `remote_blinker_update`: this cycle's remote blinker press,
-        // for whichever Kick this car has.
-        let press = if self.kick.configured || self.cgw.configured {
-            self.remote.blinker(input.monotonic_ns as f64 * 1e-9)
+        // card.py `remote_blinker_update`: this cycle's press of the remote.
+        // A blinker press goes to whichever Kick this car has, a BVM press
+        // toggles the view where panda lets 0x400 out (its bus 0).
+        let bvm = self.state.config.flags & f::CANFD != 0 && self.state.config.bus.ecan % 4 == 0;
+        let press = if self.kick.configured || self.cgw.configured || bvm {
+            self.remote.read(input.monotonic_ns as f64 * 1e-9)
         } else {
-            0
+            None
+        };
+        let press = match press {
+            Some(Press::Blinker(side)) => side,
+            Some(Press::Bvm(view)) if bvm => {
+                self.remote_bvm = toggle_bvm(self.remote_bvm, view);
+                0
+            }
+            _ => 0,
         };
         if self.kick.configured {
             // carrot card.py `kick_valid`.
@@ -266,7 +282,14 @@ impl Hyundai {
             .model
             .and_then(|model| model.get_meta().ok())
             .map(|meta| meta.get_indicator_isolation_mask());
+        let frame = self.controller.frame;
         let mut output = self.controller.apply(&mut self.state, input)?;
+        bvm_override(
+            &mut output.can,
+            frame,
+            self.state.config.bus.ecan,
+            self.remote_bvm,
+        );
         if !spas_sends.is_empty() {
             spas_sends.append(&mut output.can);
             output.can = spas_sends;
