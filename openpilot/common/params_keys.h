@@ -9,6 +9,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AccessToken", {CLEAR_ON_MANAGER_START | DONT_LOG, STRING}},
     {"AdbEnabled", {PERSISTENT, BOOL}},
     {"AlwaysOnDM", {PERSISTENT, BOOL}},
+    {"DmPreviewAlways", {PERSISTENT, BOOL, "0"}},  // joongyu01: C4 DM eye preview without cruise; alerts unchanged
     {"ApiCache_Device", {PERSISTENT, STRING}},
     {"ApiCache_FirehoseStats", {PERSISTENT, JSON}},
     {"AssistNowToken", {PERSISTENT, STRING}},
@@ -195,6 +196,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
     {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
+    {"ScreenOn", {PERSISTENT, BOOL, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
@@ -272,6 +274,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoNaviSpeedBumpEndDistance", {PERSISTENT, INT, "200"}},
     {"AutoNaviSpeedDecelRate", {PERSISTENT, INT, "120"}},
     {"AutoNaviSpeedSafetyFactor", {PERSISTENT, INT, "105"}},
+    {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
+    {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},  // learned GPS speed / vEgo (carrot-man speed_calib.rs), 0 = not learned
+    {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},
+    {"GpsSpeedHist", {PERSISTENT, JSON}},  // cumulative {bin: count} of GPS/vEgo ratios (carrot-man speed_calib.rs)
     {"AutoNaviCountDownMode", {PERSISTENT, INT, "2"}},
     {"TurnSpeedControlMode", {PERSISTENT, INT, "1"}},
 

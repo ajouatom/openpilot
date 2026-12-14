@@ -4,6 +4,7 @@ pub(crate) mod background;
 pub mod calibration;
 pub mod defaults;
 pub(crate) mod fresh;
+pub mod gps_speed;
 pub(crate) mod http;
 mod http_read;
 mod http_time;

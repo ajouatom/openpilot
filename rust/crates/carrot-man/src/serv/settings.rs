@@ -34,6 +34,10 @@ pub struct Settings {
     pub vehicle_junction_assist: bool,
     pub camera_control_mode: i64,
     pub safety_factor: f64,
+    /// GpsSpeedCalib on: the learned true speed / vEgo (speed_calib.rs), so
+    /// camera and section targets mean true speed. 0 = targets unchanged.
+    #[serde(default)]
+    pub gps_speed_ratio: f64,
     pub deceleration: f64,
     pub countdown_mode: i64,
     pub turn_speed_mode: i64,
@@ -134,6 +138,12 @@ impl Settings {
             vehicle_junction_assist: params.get_bool("VehicleNaviJunctionAssist")?,
             camera_control_mode: integer("VehicleSpeedCameraControlMode")?.clamp(0, 3),
             safety_factor: value("AutoNaviSpeedSafetyFactor")? * 0.01,
+            gps_speed_ratio: if params.get_bool("GpsSpeedCalib")? {
+                let raw = params.get("GpsSpeedRatio")?.unwrap_or_default();
+                openpilot_calibrationd::parameters::parse_float(&raw).unwrap_or(0.)
+            } else {
+                0.
+            },
             deceleration: value("AutoNaviSpeedDecelRate")? * 0.01,
             countdown_mode: integer("AutoNaviCountDownMode")?,
             turn_speed_mode: integer("TurnSpeedControlMode")?,

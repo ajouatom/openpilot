@@ -118,7 +118,7 @@ impl JetsonHud {
         name: &str,
         delay: &str,
         delay_color: u32,
-    ) -> Result<(), Error> {
+    ) -> Result<f64, Error> {
         let delay = format!("Latency {delay}");
         let font = Font::SemiBold;
         let lines = [
@@ -188,7 +188,7 @@ impl JetsonHud {
             )?;
             y += f64::from(measured.y) + gap;
         }
-        Ok(())
+        Ok(f64::from(badge.y) + f64::from(badge.height))
     }
 }
 

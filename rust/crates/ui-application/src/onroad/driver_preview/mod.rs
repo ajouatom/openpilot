@@ -1,4 +1,5 @@
 pub mod policy;
+pub mod visibility;
 use super::camera::{CameraView, Config};
 use crate::{context::Context, paint::color, state::messages};
 use num_traits::ToPrimitive;
@@ -54,11 +55,17 @@ impl DriverPreview {
         let (visible, started_frame) = {
             let ui = self.context.ui.borrow();
             let sm = self.context.messages.borrow();
+            let realtime = ui.realtime.value;
             (
-                ui.started
-                    && (messages::selfdrive_state(&sm.state)?.get_enabled()
-                        || ui.realtime.value.always_on_dm)
-                    && !alert_visible,
+                visibility::visible(visibility::Input {
+                    started: ui.started,
+                    engaged: ui.started && messages::selfdrive_state(&sm.state)?.get_enabled(),
+                    alert_visible,
+                    compact: self.compact,
+                    always_on_dm: realtime.always_on_dm,
+                    dm_preview_always: realtime.dm_preview_always,
+                    dm_off: realtime.dm_off,
+                }),
                 ui.started_frame,
             )
         };
