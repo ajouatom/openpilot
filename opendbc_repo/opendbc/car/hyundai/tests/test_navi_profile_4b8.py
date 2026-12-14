@@ -9,7 +9,7 @@ from opendbc.car.hyundai import carstate, hyundaicanfd
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
 
-@pytest.fixture(params=[CAR.GENESIS_GV80, CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV4, CAR.KIA_PV5])
+@pytest.fixture(params=[CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV4, CAR.KIA_PV5])
 def navi(request, monkeypatch):
   params = Mock()
   params.get_int.return_value = 0
