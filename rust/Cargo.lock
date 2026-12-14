@@ -3342,6 +3342,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-obdd"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "openpilot-onnx-runtime"
 version = "0.1.0"
 dependencies = [
