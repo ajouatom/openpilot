@@ -273,6 +273,7 @@
                 "AutoNaviRearCameraHoldDistance",
                 "AutoNaviSpeedDecelRate",
                 "AutoNaviSpeedSafetyFactor",
+                "GpsSpeedCalib",
                 "AutoNaviCountDownMode"
               ]
             },
@@ -5021,6 +5022,23 @@
       "default": 105,
       "unit": 1,
       "display_unit": "percent"
+    },
+    {
+      "group": "감속제어",
+      "name": "GpsSpeedCalib",
+      "title": "GPS 실제 속도 보정",
+      "descr": "GPS로 바퀴 속도 오차를 학습해 실제 속도를 씁니다. 켜면 현재 속도 아래 실제 속도를 표시하고, 과속 카메라 감속도 실제 속도 기준으로 합니다.\n주의: 카메라 통과 속도가 약 6% 올라갑니다(계수 105%면 실제 105%).",
+      "egroup": "SPEED",
+      "etitle": "GPS true speed calibration",
+      "edescr": "Learns the wheel-speed error from GPS and uses the true speed. When on, the true speed is shown under the current speed, and speed-camera slowdown targets the true speed.\nCaution: camera pass speed rises by about 6% (factor 105% means a true 105%).",
+      "cgroup": "速度控制",
+      "ctitle": "GPS 实际车速校正",
+      "cdescr": "用 GPS 学习轮速误差并使用实际车速。开启后在当前车速下方显示实际车速，测速摄像头减速也以实际车速为准。\n注意: 通过摄像头的车速约提高 6%(系数 105% 即实际 105%)。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "화면",

@@ -1,6 +1,7 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
 mod panel;
 mod side;
+mod speed_calib;
 mod wheel;
 use super::turn_intent::TurnIntent;
 use crate::{context::Context, onroad::hud::common, paint, state::messages};
@@ -47,6 +48,8 @@ pub struct Hud {
     set_speed: f64,
     changed: f64,
     speed: f64,
+    /// carState.vEgo: GpsSpeedCalib scales vEgo, not the cluster speed.
+    v_ego: f64,
     cluster_seen: bool,
     engaged: bool,
     top_icons: bool,
@@ -84,6 +87,7 @@ impl Hud {
             set_speed: 255.0,
             changed: 0.0,
             speed: 0.0,
+            v_ego: 0.0,
             cluster_seen: false,
             engaged: false,
             top_icons: true,
@@ -215,6 +219,7 @@ impl Widget for Hud {
             self.cruise_set = false;
             self.set_speed = 255.0;
             self.speed = 0.0;
+            self.v_ego = 0.0;
             return Ok(());
         }
         let car = messages::car_state(&messages.state)?;
@@ -258,6 +263,7 @@ impl Widget for Hud {
             f64::from(car.get_v_ego())
         };
         self.speed = (speed * if metric { 3.6 } else { 3.6 * (1.0 / 1.609344) }).max(0.0);
+        self.v_ego = f64::from(car.get_v_ego());
         drop(messages);
         self.torque.update(common::torque(&self.context)?);
         Ok(())
@@ -288,7 +294,8 @@ impl Widget for Hud {
             |draw| {
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
-                common::badge(&self.context, &mut self.jetson, draw, self.state.rect)
+                let bottom = common::badge(&self.context, &mut self.jetson, draw, self.state.rect)?;
+                self.speed_calib_badge(draw, bottom)
             },
         );
         self.overlay = overlay;

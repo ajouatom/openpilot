@@ -15,6 +15,8 @@ pub enum Write {
     Image(String),
     Network(String),
     Exception(String),
+    /// GpsSpeedHist, GpsSpeedRatio and GpsSpeedRatioWeight (speed_calib.rs).
+    Calib(crate::speed_calib::Saved),
     Finish,
 }
 pub struct Writes {
@@ -35,6 +37,7 @@ impl Writes {
                     Write::Traffic(TrafficAction::Remove) => memory.remove("TrafficLight"),
                     Write::Debug(value) => memory.put("CarrotNaviDebug", value.as_bytes()), Write::Image(value) => memory.put("CarrotNaviImage", value.as_bytes()),
                     Write::Network(value) => memory.put("NetworkAddress", value.as_bytes()), Write::Exception(value)=>normal.put("CarrotException",value.as_bytes()), Write::Finish => break,
+                    Write::Calib(saved) => saved.params().iter().try_for_each(|(key, value)| normal.put(key, value.as_bytes())),
                 };
                 if let Err(error) = result { if !matches!(error, openpilot_params::Error::Io(ref e) if e.kind()==std::io::ErrorKind::NotFound) { eprintln!("carrot_man Params: {error}"); } }
             }

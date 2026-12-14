@@ -54,7 +54,12 @@ pub async fn handle(
                     .map_err(|_| Error::Source("Params lock poisoned".into()))?
                     .native_params()
                     .cloned();
-                ("calibration", super::calibration::status(params.as_ref())?)
+                let params = params.as_ref();
+                return Ok(Some(Value::object([
+                    ("ok", Value::Bool(true)),
+                    ("calibration", super::calibration::status(params)?),
+                    ("gps_speed", super::gps_speed::status(params)),
+                ])));
             }
             "/api/regulatory" => {
                 let path = &app.system.regulatory;

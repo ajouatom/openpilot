@@ -43,15 +43,25 @@ impl Hud {
             format!("{:.0}", self.speed)
         };
         let measured = text_layout::measure(draw, Font::Display, &speed, 80.0, 0.0);
+        let speed_y = (y + height * 0.48 - f64::from(measured.y) * 0.5).trunc() - 2.0;
+        let true_speed = {
+            let ui = self.context.ui.borrow();
+            let metric = ui.realtime.value.is_metric;
+            speed_calib::true_speed_text(self.v_ego, ui.slow.gps_speed_ratio, metric)
+        };
+        // GpsSpeedCalib: while the true speed shows under it, the big number
+        // is smaller and 16 px higher (so is the drive mode).
+        let (speed_size, lift) = if true_speed.is_empty() {
+            (80.0, 0.0)
+        } else {
+            (72.0, 16.0)
+        };
         style::text(
             draw,
             Text {
                 value: &speed,
-                position: [
-                    x + 18.0,
-                    (y + height * 0.48 - f64::from(measured.y) * 0.5).trunc() - 2.0,
-                ],
-                size: 80.0,
+                position: [x + 18.0, speed_y - lift],
+                size: speed_size,
                 font: Font::Display,
                 color: WHITE,
                 anchor: Anchor::LeftTop,
@@ -60,6 +70,29 @@ impl Hud {
                 y_offset: 0.0,
             },
         )?;
+        if !true_speed.is_empty() {
+            let big = text_layout::measure(draw, Font::Display, &speed, speed_size, 0.0);
+            let small = text_layout::measure(draw, Font::Display, &true_speed, 36.0, 0.0);
+            // Centred under the big number, 8 px above its unlifted place.
+            let centred = x + 18.0 + (f64::from(big.x) - f64::from(small.x)) * 0.5;
+            style::text(
+                draw,
+                Text {
+                    value: &true_speed,
+                    position: [
+                        (x + 4.0).max(centred.trunc()),
+                        (speed_y - 8.0 + f64::from(big.y) - 14.0).trunc(),
+                    ],
+                    size: 36.0,
+                    font: Font::Display,
+                    color: color(210, 210, 210, 235),
+                    anchor: Anchor::LeftTop,
+                    border: 1.0,
+                    shadow: 2.0,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), GREEN)
         } else {
@@ -72,7 +105,7 @@ impl Hud {
                 &mode,
                 [
                     x + 5.0,
-                    (y + height * 0.05 - f64::from(measured.y) * 0.5 - 15.0).trunc(),
+                    (y + height * 0.05 - f64::from(measured.y) * 0.5 - 15.0).trunc() - lift,
                 ],
                 25.0,
                 tint,

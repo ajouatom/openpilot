@@ -110,12 +110,13 @@ pub fn styled(
     )
 }
 
+/// Returns the y where the painted badge ends (`rect.y` when there is none).
 pub(crate) fn badge(
     context: &Context,
     jetson: &mut super::jetson::JetsonHud,
     draw: &mut dyn Draw,
     rect: Rect,
-) -> Result<(), Error> {
+) -> Result<f64, Error> {
     let ui = context.ui.borrow();
     let status = &ui.slow;
     let mici = context.device_type == "mici";
@@ -140,7 +141,7 @@ pub(crate) fn badge(
         || status.usbgpu_startup_failed
         || status.internal_model_badge.is_some())
     {
-        return Ok(());
+        return Ok(f64::from(rect.y));
     }
     let mut style = if status.usbgpu_startup_failed {
         "error"
@@ -254,5 +255,6 @@ pub(crate) fn badge(
             spacing: 0.0,
             color: tint,
         },
-    )
+    )?;
+    Ok(f64::from(badge.y) + f64::from(badge.height))
 }
