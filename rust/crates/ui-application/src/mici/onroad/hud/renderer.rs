@@ -1,4 +1,5 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
+mod obd_side;
 mod panel;
 mod side;
 mod speed_calib;
@@ -58,6 +59,10 @@ pub struct Hud {
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
+    /// Monotonic s until the names of the side column's numbers show
+    /// (obd_side.rs).
+    side_labels_until: f64,
+    side_entry: obd_side::Entry,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -97,6 +102,8 @@ impl Hud {
             critical: false,
             debug_speed: false,
             debug_traffic: false,
+            side_labels_until: 0.0,
+            side_entry: obd_side::Entry::default(),
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
