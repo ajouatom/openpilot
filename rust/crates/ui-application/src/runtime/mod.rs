@@ -216,6 +216,14 @@ impl Runtime {
                 effects.drain(root, frame, canvas, diagnostics, stack, hardware.as_mut())?;
                 context.sync_services();
                 network.process()?;
+                {
+                    let ui = context.ui.borrow();
+                    scheduler.c4_core(
+                        ui.slow.usbgpu_present
+                            || ui.slow.usbgpu_active
+                            || ui.slow.jetlink_badge.is_some(),
+                    );
+                }
                 scheduler.update(
                     scheduling::Request {
                         onroad: context.ui.borrow().started,
