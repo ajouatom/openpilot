@@ -113,6 +113,9 @@ pub struct DesireHelper {
     atc_lamp_side: u8,
     #[serde(skip)]
     atc_lamp_gap: f64,
+    /// 이번 주행의 내비 앱이 지금 차로를 알려 준 적이 있나 (TMAP 은 예, 네이버는 아니오)
+    #[serde(skip)]
+    nav_tells_lane: bool,
     /// md: the recognizer's stop line in this turn phase — last distance seen
     /// and seconds since.
     #[serde(skip)]
@@ -250,6 +253,7 @@ impl Default for DesireHelper {
             turn_near_open: false,
             atc_lamp_side: 0,
             atc_lamp_gap: 0.0,
+            nav_tells_lane: false,
             turn_stop_seen: None,
             turn_stop_lost: 0.0,
             indicator_supported: false,
@@ -774,6 +778,7 @@ impl DesireHelper {
         remote: Option<&str>,
     ) -> (u8, bool) {
         let kind = navigation.atc_type.as_str();
+        self.nav_tells_lane |= navigation.lane_known();
         let tesla = self.tesla.enabled;
         let app = self.tesla.app_direction;
         let mut blinker = 0;
@@ -836,9 +841,9 @@ impl DesireHelper {
             } else if matches!(kind, "atc left" | "atc right")
                 && navigation.x_dist_to_turn > LAST_LANE_WAIT_M
                 && if kind == "atc left" {
-                    !far_lane_seen(navigation, &self.left, 1)
+                    !far_lane_seen(navigation, &self.left, 1, self.nav_tells_lane)
                 } else {
-                    !far_lane_seen(navigation, &self.right, 2)
+                    !far_lane_seen(navigation, &self.right, 2, self.nav_tells_lane)
                 }
             {
                 // No lane on that side yet (the last lane, or no lane-wide room
@@ -2027,16 +2032,24 @@ fn no_lane_yet(side: &SideState) -> bool {
 }
 
 /// A lane to change into on `direction` (1 left, 2 right) farther than
-/// LAST_LANE_WAIT_M from the turn. 2.5 m to the road edge alone is not one:
-/// the edge beside a yellow line, a parking row or the curb wavers around 2.5 m
-/// and the request blinked toward it (00000d1d segment 25: lane 1 of a one-way
-/// road; segment 4: one lane between parked cars). TMAP must show a route lane
-/// on that side, or on the right an outer line must be seen; on the left that
-/// line may be the oncoming lane's, and the change cannot start by itself
-/// without TMAP anyway. All 4 changes that began this far out had TMAP's lane.
-fn far_lane_seen(navigation: &Navigation, side: &SideState, direction: u8) -> bool {
+/// LAST_LANE_WAIT_M from the turn. With an app that tells the car's lane
+/// (`nav_tells_lane`, TMAP) 2.5 m to the road edge alone is not one: the edge
+/// beside a yellow line, a parking row or the curb wavers around 2.5 m and the
+/// request blinked toward it (00000d1d segment 25: lane 1 of a one-way road).
+/// TMAP must show a route lane on that side, or on the right an outer line must
+/// be seen; on the left that line may be the oncoming lane's.
+/// Naver never tells the car's lane (13 drives): there the room beside the car
+/// is all there is and the request blinks as before. Nearly every far change of
+/// those drives, to the left as well, began as that room opened.
+fn far_lane_seen(
+    navigation: &Navigation,
+    side: &SideState,
+    direction: u8,
+    nav_tells_lane: bool,
+) -> bool {
     !no_lane_yet(side)
-        && (navigation.route_lane_beside(direction)
+        && (!nav_tells_lane
+            || navigation.route_lane_beside(direction)
             || (direction == 2 && side.lane_exist_count.counter >= FAR_LANE_LINE_FRAMES))
 }
 
@@ -2227,6 +2240,7 @@ mod atc_last_lane_tests {
         for (kind, direction) in [("atc left", 1), ("atc right", 2)] {
             let ask = |line: i64, route: &[i64]| {
                 let mut helper = DesireHelper::new(false, None);
+                helper.nav_tells_lane = true;
                 for side in [&mut helper.left, &mut helper.right] {
                     side.lane_exist_count.counter = line;
                     side.edge_available = true;
@@ -2249,6 +2263,40 @@ mod atc_last_lane_tests {
             let beside = if direction == 1 { 1 } else { 3 };
             assert_eq!(ask(-185, &[beside]), direction, "{kind}: TMAP's lane");
             assert_eq!(ask(-185, &[4 - beside]), 0, "{kind}: TMAP's other side");
+        }
+    }
+
+    #[test]
+    fn an_app_that_never_tells_the_lane_asks_into_the_room_beside_the_car() {
+        for (kind, direction) in [("atc left", 1), ("atc right", 2)] {
+            let mut helper = DesireHelper::new(false, None);
+            for side in [&mut helper.left, &mut helper.right] {
+                side.lane_exist_count.counter = -185;
+                side.edge_available = true;
+                side.lane_change_available_geom = true;
+            }
+            // Naver: the lane count and the route lanes, never the car's lane
+            let mut navigation = Navigation {
+                atc_type: kind.into(),
+                x_dist_to_turn: 150.,
+                lane_distance: 150.,
+                lane_count: 3,
+                current_lane: -1,
+                lanes_on_route: vec![1, 2],
+                ..Navigation::default()
+            };
+            assert_eq!(
+                helper.atc_blinker(&navigation, 0, None).0,
+                direction,
+                "{kind}: Naver"
+            );
+            navigation.current_lane = 1;
+            navigation.lane_distance = 900.; // TMAP, about another point
+            assert_eq!(
+                helper.atc_blinker(&navigation, 0, None).0,
+                0,
+                "{kind}: TMAP"
+            );
         }
     }
 
