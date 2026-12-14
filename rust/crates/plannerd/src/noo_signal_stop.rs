@@ -10,8 +10,8 @@
 //!   least [`REARM_DISTANCE_M`] (so an unprotected left on a straight green is one press);
 //! - the brake is not a release (with the brake the car stops anyway);
 //! - a red too close to stop at [`ENTRY_MAX_DECEL`] is not started (dilemma zone);
-//! - a light lost while moving releases after [`LIGHT_LOST_NS`]; standing at the line the
-//!   stop is held until a green or the gas.
+//! - a light lost while moving releases after [`LIGHT_LOST_NS`]; standing or rolling out at
+//!   the line ([`AT_LINE_M`], [`AT_LINE_SPEED`]) the stop is held until a green or the gas.
 use crate::tesla_traffic_stop::{Car, Decision, STOP_BUFFER};
 
 pub const MAX_AGE_NS: u64 = 500_000_000;
@@ -26,6 +26,11 @@ pub const LIGHT_LOST_NS: u64 = 2_000_000_000;
 pub const AUX_LOST_NS: u64 = 1_000_000_000;
 pub const REARM_CLEAR_NS: u64 = 3_000_000_000;
 pub const REARM_DISTANCE_M: f64 = 30.;
+/// First at the line: this close and this slow, a missing light is no reason to go. The red
+/// dropped out for 2.9-16 s in 3 of 16 recorded stops. A car standing in between puts the line
+/// more than 8 m ahead, so a stop behind another car still follows that car.
+pub const AT_LINE_M: f64 = 6.;
+pub const AT_LINE_SPEED: f64 = 2.;
 /// Past the line by this much: the stop is over.
 pub const PASSED_M: f64 = -3.;
 
@@ -190,7 +195,7 @@ impl NooSignalStop {
         }
 
         if self.active {
-            let hold_zone = speed < 0.3 && self.distance <= STOP_BUFFER + 1.;
+            let at_line = speed_valid && speed < AT_LINE_SPEED && self.distance <= AT_LINE_M;
             let warn = |reason: &str| Decision {
                 warn: true,
                 reason: reason.into(),
@@ -204,11 +209,11 @@ impl NooSignalStop {
                 self.release(0.);
                 return warn("passed_stop_line");
             }
-            if !hold_zone && now.saturating_sub(self.last_sample) > AUX_LOST_NS {
+            if !at_line && now.saturating_sub(self.last_sample) > AUX_LOST_NS {
                 self.active = false;
                 return warn("aux_lost");
             }
-            if !hold_zone && now.saturating_sub(self.last_light) > LIGHT_LOST_NS {
+            if !at_line && now.saturating_sub(self.last_light) > LIGHT_LOST_NS {
                 self.active = false;
                 return warn("signal_lost");
             }
@@ -486,6 +491,18 @@ mod tests {
         assert!(drive.run(6, RED, false).hold);
         let d = drive.run(200, 0, false);
         assert!(d.active && d.hold, "{d:?}");
+        // Stopped a little short of it, then rolling up to it: kept too, until a green.
+        let mut drive = Drive::new(0., 5.5);
+        assert!(drive.run(6, RED, false).active);
+        assert!(drive.run(200, 0, false).active);
+        drive.speed = 0.5;
+        assert!(drive.run(100, 0, false).active);
+        drive.speed = 0.;
+        assert!(!drive.run(12, GREEN, false).active);
+        // Behind another car the line is farther: released, that car decides.
+        let mut drive = Drive::new(0., 12.);
+        assert!(drive.run(6, RED, false).active);
+        assert_eq!(drive.run(41, 0, false).reason, "signal_lost");
     }
 
     #[test]

@@ -21,7 +21,8 @@
 //! (Korean right turns are the driver's).  The stop line needs [`STOP_CONFIRM`] consistent
 //! sightings before it is used, is dead-reckoned with the car speed between sightings and
 //! kept until [`LOST_AFTER_M`] of driving without one, so it survives the line passing under
-//! the bonnet and a long stop.  plannerd's NOO stop (`noo_signal_stop.rs`, NooSignalStop)
+//! the bonnet and a long stop.  Within [`NEAR_LINE_M`] a farther line cannot replace it before
+//! the car has passed it.  plannerd's NOO stop (`noo_signal_stop.rs`, NooSignalStop)
 //! reads this.
 use crate::{noo, Error};
 use openpilot_cereal::log_capnp::event;
@@ -42,6 +43,11 @@ pub const STOP_RANGE_M: [f64; 2] = [1., 80.];
 /// A sighting this far from the track (or 25 %) starts a replacement candidate.
 pub const STOP_TOLERANCE_M: f64 = 5.;
 pub const STOP_GAIN: f64 = 0.3;
+/// A tracked line this close is kept until the car passes it. It leaves the camera's view about
+/// 9 m ahead and the model then reports the line across the junction (12-14 drive, 00000d1e
+/// segment 1, red light: 8.6 m -> 26 m, the braking was released before the line). Braking hard
+/// pitches the car and the line reads up to twice as far (00000d1d segment 11), hence 20 m.
+pub const NEAR_LINE_M: f64 = 20.;
 /// Consistent sightings, none more than [`LIGHT_HOLD_S`] apart, before a new line is used.
 pub const STOP_CONFIRM: u32 = 3;
 /// Turn guidance this close is read (left, right).
@@ -268,6 +274,9 @@ impl Filter {
                 self.candidate = None;
                 self.seen_at = now;
                 self.since_seen_m = 0.;
+                return;
+            }
+            if (0. ..=NEAR_LINE_M).contains(&d) && seen > d {
                 return;
             }
         }
@@ -606,6 +615,41 @@ mod tests {
                 out.stop_m
             );
         }
+    }
+
+    #[test]
+    fn a_near_line_is_kept_until_the_car_has_passed_it() {
+        let mut f = Filter::default();
+        let (mut out, mut t) = confirm(&mut f, RED, 16., 4., 0.);
+        // The near line goes under the bonnet, the one across the junction is seen instead.
+        for _ in 0..60 {
+            let before = out.stop_m.unwrap();
+            t += 0.05;
+            out = f.update(&aux(RED, false, Some(35.)), 4., t);
+            assert!((out.stop_m.unwrap() - (before - 0.2)).abs() < 1e-6);
+        }
+        // Standing in front of it on a long red: still the near line.
+        let before = out.stop_m.unwrap();
+        assert!((0. ..5.).contains(&before), "{before}");
+        for _ in 0..1200 {
+            t += 0.05;
+            out = f.update(&aux(RED, false, Some(32.)), 0., t);
+        }
+        assert!((out.stop_m.unwrap() - before).abs() < 1e-6);
+        // Driven over it: the next line is taken after its three sightings.
+        for _ in 0..30 {
+            t += 0.05;
+            out = f.update(&aux(GREEN, false, Some(32.)), 4., t);
+        }
+        assert!((out.stop_m.unwrap() - 32.).abs() < 1., "{:?}", out.stop_m);
+    }
+
+    #[test]
+    fn a_nearer_line_still_replaces_a_near_one() {
+        let mut f = Filter::default();
+        let (_, t) = confirm(&mut f, RED, 18., 0., 0.);
+        let (out, _) = confirm(&mut f, RED, 9., 0., t + 0.05);
+        assert!((out.stop_m.unwrap() - 9.).abs() < 1e-3, "{:?}", out.stop_m);
     }
 
     #[test]
