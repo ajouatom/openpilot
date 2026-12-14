@@ -202,6 +202,9 @@ pub struct Kick {
     settings_at: f64,
     kick_setting: bool,
     onroad: bool,
+    /// `CanfdBlinkerKickMode`: 0 only after an acknowledgement, 1 panda
+    /// piggyback, 2 direct 25 Hz, 3 direct 100 Hz. Direct sending is
+    /// panda's (`CANFD_SPAS_DIRECT`, set at fingerprint).
     kick_mode: i32,
     /// `CanfdBlinkerKickTest`: 1 left / 2 right, one parked 3 s run.
     test_setting: i32,
@@ -1021,6 +1024,11 @@ impl Kick {
                 if frame.is_multiple_of(100) {
                     out.extend(uds(spas::PRESENT, &self.aprk_buses));
                 }
+                if !self.aprk_acked && self.kick_mode == 2 && !frame.is_multiple_of(4) {
+                    // Direct 25 Hz next to the ECU's own stream: a quarter of
+                    // the frames, a quarter of the collision chances.
+                    return Ok(out);
+                }
                 if let Some(on) = burst_on(self.spas2_only) {
                     // Burst gap: the ESC never sees 0.5 s of our SPAS2 in a
                     // row. Negative while a restarted session waits it out.
@@ -1760,6 +1768,42 @@ mod tests {
         kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
         let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
         assert_eq!(sent(&out), (1, 1, 0));
+    }
+
+    #[test]
+    fn kick_mode_picks_the_send_pattern_without_an_ack() {
+        // 2: a quarter of the frames, 3: every frame (panda decides direct
+        // or piggyback from the safety flag). 1 as before.
+        for (mode, frames) in [(1, 99), (2, 25), (3, 99)] {
+            let (mut kick, mut writer) = ready(1);
+            kick.kick_mode = mode;
+            let message = drive_cs();
+            let cs = message
+                .get_root_as_reader::<car_state::Reader<'_>>()
+                .unwrap();
+            let count: usize = (1..=100)
+                .map(|frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1)
+                .sum();
+            assert_eq!(count, frames, "mode {mode}");
+            assert!(kick.aprk == Aprk::Active && !kick.aprk_acked);
+        }
+        // An ECU that answered and went quiet is never thinned.
+        let (mut kick, mut writer) = ready(0);
+        kick.kick_mode = 2;
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.ack_at = kick.can_at;
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        kick.can_at += 0.2;
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        assert!(kick.aprk_acked);
+        let count: usize = (13..33)
+            .map(|frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1)
+            .sum();
+        assert_eq!(count, 20);
     }
 
     #[test]
