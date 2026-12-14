@@ -282,6 +282,13 @@ def _get_ev_mode_state(cp: CANParser) -> tuple[bool, bool]:
   active = valid and int(cp.vl[EV_MODE_STATUS_MSG][EV_MODE_STATUS_SIGNAL]) in EV_MODE_ACTIVE_VALUES
   return active, valid
 
+# accFaulted (TCS13/TCS.ACCEnable != 0) is otherwise a raw single-frame signal that goes
+# straight to EventName.accFaulted -> IMMEDIATE_DISABLE. On openpilot-long (modded) cars the
+# stock ACC module stays alive on the bus, so a 1-2 frame blip of ACCEnable disengages cruise
+# with no real fault. Require the fault to persist this many carState frames (100Hz -> ~70ms)
+# before reporting it. A genuine persistent ACC fault still disengages within ~70ms.
+ACC_FAULT_DEBOUNCE_FRAMES = 7
+
 
 def is_canfd_navi_camera_active(values) -> bool:
   return bool(int(values.get("CAMERA_STATUS", 0)) & CANFD_NAVI_CAMERA_ACTIVE_BIT)
@@ -493,6 +500,8 @@ class CarState(CarStateBase):
     self.pedal_interceptor_cruise_blocked = True
     self.manual_main_off_latched = False
     self.gear_shifter = GearShifter.drive # Gear_init for Nexo ?? unknown 21.02.23.LSW
+
+    self.acc_fault_frames = 0  # debounce counter for accFaulted (see ACC_FAULT_DEBOUNCE_FRAMES)
 
     self.totalDistance = 0.0
     self.speedLimitDistance = 0
@@ -928,7 +937,17 @@ class CarState(CarStateBase):
       ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
       ret.espDisabled = cp.vl["TCS11"]["TCS_PAS"] == 1
       ret.espActive = cp.vl["TCS11"]["ABS_ACT"] == 1
-      ret.accFaulted = cp.vl["TCS13"]["ACCEnable"] != 0  # 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
+      # 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
+      if self.CP.carFingerprint == CAR.KIA_EV_SK3 and self.CP.openpilotLongitudinalControl and \
+         not self.CP.flags & HyundaiFlags.CAMERA_SCC:
+        # KIA_EV_SK3: ACCEnable blips non-zero for 1-2 frames on openpilot-long, debounce it
+        if cp.vl["TCS13"]["ACCEnable"] != 0:
+          self.acc_fault_frames = min(self.acc_fault_frames + 1, ACC_FAULT_DEBOUNCE_FRAMES)
+        else:
+          self.acc_fault_frames = 0
+        ret.accFaulted = self.acc_fault_frames >= ACC_FAULT_DEBOUNCE_FRAMES
+      else:
+        ret.accFaulted = cp.vl["TCS13"]["ACCEnable"] != 0
       ret.brakeLights = bool(cp.vl["TCS13"]["BrakeLight"] or ret.brakePressed)
 
     if self.pedal_interceptor_state is not None:
