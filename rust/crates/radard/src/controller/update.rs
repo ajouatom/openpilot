@@ -1,4 +1,4 @@
-use super::{constants::*, range::central_vision, scc, Controller, Input, Output};
+use super::{constants::*, forced_scc, range::central_vision, scc, Controller, Input, Output};
 use crate::{
     association,
     lead::{self, Entry},
@@ -136,13 +136,21 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         } else if self.reject_farther(matched.as_ref(), vision, &path, time) {
             matched = None;
         }
+        let mut forced_scc_body = false;
         if matched.is_none() && self.enable_radar_tracks == 3 {
             matched = source::unconditional_scc(&points);
             if matched.as_ref().is_some_and(|m| {
                 self.reject_forced_scc(&m.point, &points, &path, vision, model, time)
             }) {
                 matched = None;
-            } else if matched.is_none() {
+            } else if let Some(scc) = &matched {
+                // joongyu01 `_forced_scc_front_body`: the front track of the
+                // same body, when there is one, is what gets published.
+                if let Some(body) = forced_scc::front_body(scc, &points, &path, vision) {
+                    matched = Some(body);
+                    forced_scc_body = true;
+                }
+            } else {
                 self.forced_scc_rejected_s = None;
                 self._forced_scc_previous = None;
             }
@@ -184,6 +192,11 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             &path,
             time,
         );
+        if forced_scc_body {
+            // Still an SCC fallback frame: like the SCC object, it never
+            // delays the next frame's switch to vision.
+            self._vision_transition_radar = None;
+        }
         let mut lead_one = if let Some(matched) = &matched {
             Some(self.radar_lead(
                 &matched.point,

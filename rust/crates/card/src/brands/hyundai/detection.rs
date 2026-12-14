@@ -116,7 +116,9 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
                 flags |= f::ALT_STEERING;
             }
         }
-        if !contains(fp, bus.ecan, 0x1cf) {
+        // joongyu01 CANFD_1CF_BUTTONS_CAR: the wheel buttons are on 0x1CF; a
+        // missing 0x1CF at boot is a fault, not the ALT_BUTTONS variant.
+        if !contains(fp, bus.ecan, 0x1cf) && candidate != "HYUNDAI_IONIQ_5_PE" {
             flags |= f::ALT_BUTTONS;
         }
         if contains(fp, bus.ecan, 0x40) {
@@ -208,7 +210,7 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
 
 #[cfg(test)]
 mod tests {
-    use super::{detect, f, DetectionInput, Fingerprints};
+    use super::{detect, f, safety, DetectionInput, Fingerprints};
 
     fn run(flags: u32, camera_scc: i32, hda2: i32) -> u32 {
         let fingerprints: &Fingerprints = &[];
@@ -234,5 +236,33 @@ mod tests {
         assert_ne!(run(f::CANFD, 1, 1) & f::CAMERA_SCC, 0);
         // not CAN-FD: unchanged
         assert_ne!(run(f::CAMERA_SCC, 0, 1) & f::CAMERA_SCC, 0);
+    }
+
+    #[test]
+    fn ioniq_5_pe_keeps_0x1cf_buttons_when_the_fingerprint_missed_them() {
+        // joongyu01 CANFD_1CF_BUTTONS_CAR, the HDA2 and the non-HDA2 branch
+        let none: &Fingerprints = &[];
+        let seen: &Fingerprints = &[(0, vec![(0x1cf, 8)])];
+        let alt = |candidate, fingerprints, hda2| {
+            let found = detect(DetectionInput {
+                candidate,
+                fingerprints,
+                flags: f::CANFD,
+                has_radar_dbc: false,
+                camera_scc: 1,
+                hda2,
+                radar_tracks: 0,
+                alpha_long: false,
+            });
+            [
+                found.flags & f::ALT_BUTTONS != 0,
+                found.safety_param & safety::ALT_BUTTONS != 0,
+            ]
+        };
+        for hda2 in [0, 1] {
+            assert_eq!(alt("HYUNDAI_IONIQ_5_PE", none, hda2), [false, false]);
+            assert_eq!(alt("KIA_EV9", none, hda2), [true, true]);
+            assert_eq!(alt("KIA_EV9", seen, hda2), [false, false]);
+        }
     }
 }

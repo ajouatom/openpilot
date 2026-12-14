@@ -47,6 +47,7 @@ pub mod monitor;
 pub mod motorway;
 pub mod navigation;
 pub mod parameters;
+pub mod park_assist;
 pub mod parser_inputs;
 pub mod pedal;
 pub mod remote_press;

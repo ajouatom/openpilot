@@ -317,6 +317,11 @@ impl Hyundai {
             output.can.extend(frames);
             self.log_cgw();
         }
+        // joongyu01 `stock_bvm_active`: while the car shows its own
+        // blind-spot view, our 0x400 steps aside.
+        self.state
+            .bvm_stock
+            .yield_ours(&mut output.can, self.state.config.bus.ecan);
         Ok(output)
     }
     /// One line per status or side change, so a drive or parked test can be
