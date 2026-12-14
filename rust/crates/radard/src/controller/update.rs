@@ -2,6 +2,7 @@ use super::{constants::*, range::central_vision, scc, Controller, Input, Output}
 use crate::{
     association,
     lead::{self, Entry},
+    load_shed,
     math::maximum,
     path::Path,
     point::{Identity, Point, TrackId},
@@ -275,12 +276,17 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             );
         }
         let scoped = scope::points(&motion, &path);
+        // joongyu01 RadarCutInLoadShed: while radard is falling behind, the
+        // detector gets only the points it could use.
+        let shed = self
+            .cutin_load_shed
+            .then(|| load_shed::shed_cutin_points(&motion, lead_one.as_ref(), v_ego, &matches));
         let estimates = self
             .trajectory_cutin
             .update(trajectory_cutin::Frame {
                 time_s: time,
                 v_ego,
-                points: &motion,
+                points: shed.as_deref().unwrap_or(&motion),
                 path: &path,
                 model,
                 yaw_rate: yaw,
@@ -289,10 +295,25 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 matches: Some(&matches),
             })?
             .to_vec();
-        let estimate_ids = estimates
+        let mut estimate_ids: HashSet<_> = estimates
             .iter()
             .map(|estimate| estimate.point.identity())
             .collect();
+        if let Some(kept) = &shed {
+            // Display and lane-change inputs stay as they were: display_leads
+            // shows an occluded point only with an estimate, and the full
+            // detector gives every in-scope point one. A shed point keeps
+            // the visibility it had.
+            let kept: HashSet<_> = kept.iter().map(Point::identity).collect();
+            estimate_ids.extend(
+                motion
+                    .iter()
+                    .filter(|point| {
+                        !kept.contains(&point.identity()) && load_shed::in_cutin_scope(point, &path)
+                    })
+                    .map(Point::identity),
+            );
+        }
         let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, estimate_ids)?;
         let active = self.lead_two_tracker.active_identity.clone();
         let mut candidates = Vec::new();
