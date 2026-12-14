@@ -197,6 +197,10 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
     // never pause it.
     let params = openpilot_params::Params::for_runtime().ok();
     let mut session_pause = openpilot_dmonitoringmodeld::session_pause::SessionPause::default();
+    // 658496bd8: process replay infers the marker from dm2Disabled, which
+    // stationary pauses also set, so replay keeps running inference.
+    let replay = std::env::var_os("REPLAY").is_some();
+    let mut paused = false;
     while !stop.load(Ordering::Relaxed) {
         let loop_started = Instant::now();
         let cpu_started = thread_cpu();
@@ -216,12 +220,22 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
         }
         // Keep receiving frames (20 Hz cadence, no spin) but skip inference
         // and driverStateV2.
-        if session_pause.update(camera_received, |key| {
-            params
-                .as_ref()
-                .is_some_and(|params| params.get_bool(key).unwrap_or(false))
-        }) {
+        if !replay
+            && session_pause.update(camera_received, |key| {
+                params
+                    .as_ref()
+                    .is_some_and(|params| params.get_bool(key).unwrap_or(false))
+            })
+        {
+            paused = true;
             continue;
+        }
+        if paused {
+            // A new timing window, so a long pause does not read as one
+            // slow second.
+            diagnostics =
+                openpilot_logging::runtime::RuntimeDiagnostics::new("dmonitoringmodeld", 1.0);
+            paused = false;
         }
         let start = Instant::now();
         if let Some(phase) = &mut phase {
