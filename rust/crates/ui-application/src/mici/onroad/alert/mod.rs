@@ -1,3 +1,4 @@
+mod case;
 mod icons;
 mod paint;
 use crate::{

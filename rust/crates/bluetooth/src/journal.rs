@@ -97,7 +97,10 @@ impl CommandWriter {
 
     pub fn send(&mut self, intent: Intent) -> Result<(), Error> {
         let channel = match intent.action {
-            Action::BlinkerLeft | Action::BlinkerRight => Channel::Blinker,
+            // card reads the BVM toggles from the 'blinker' journal too.
+            Action::BlinkerLeft | Action::BlinkerRight | Action::BvmLeft | Action::BvmRight => {
+                Channel::Blinker
+            }
             Action::LaneLeft | Action::LaneRight => Channel::Lane,
             Action::None
             | Action::AccelCruise

@@ -80,7 +80,11 @@ impl CarrotPlanner {
             self.stopping_count = 0;
             self.signal_stop_owned = false;
         }
-        self.comfort_brake = 2.4 * self.driving_mode.comfort_brake_factor();
+        // joongyu01 4ba04e786: own braking assumption = the lead's (2.5 in
+        // `stopped_equivalence`), so following at the same speed adds no v^2
+        // term; 2.4 left 7.5 m extra at 108 km/h. Only the red-light branch
+        // of `transition` still caps it at 2.4 * 0.9.
+        self.comfort_brake = 2.5 * self.driving_mode.comfort_brake_factor();
         [self.safe_factor, self.follow_factor] = self.driving_mode.factors();
         // joongyu01 PaddleSignalPriority: card publishes vCruise 0 while a
         // paddle stop is active; latch it across the hand-off to a light.
@@ -269,3 +273,7 @@ impl CarrotPlanner {
         matches!(self.x_state, XState::E2eStop | XState::E2eStopped)
     }
 }
+
+#[cfg(test)]
+#[path = "comfort_brake_tests.rs"]
+mod comfort_brake_tests;

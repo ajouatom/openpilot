@@ -134,7 +134,7 @@ impl DriverMonitoring {
         }
         Ok(())
     }
-    fn get_distracted_types(&mut self) {
+    pub(crate) fn get_distracted_types(&mut self) {
         const STEERING_YAW_CAP: f64 = 3927.0 / 10000.0;
         let (mut pitch_error, mut yaw_error) = if self.pose.calibrated {
             (
@@ -178,5 +178,12 @@ impl DriverMonitoring {
         self.distracted_types.phone =
             self.phone_prob > if self.experimental_phone { 0.98 } else { 0.5 };
         self.distracted_types.sleep = self.sleep_prob > 0.75;
+        // DM2 work-PDA trial levels; eye closure and sleep are never relaxed.
+        if self.pda_test_mode >= 1 {
+            self.distracted_types.phone = false;
+        }
+        if self.pda_test_mode >= 2 {
+            self.distracted_types.pose = false;
+        }
     }
 }

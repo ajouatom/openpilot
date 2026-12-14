@@ -1,4 +1,5 @@
 use crate::{
+    double_tap::DoubleTap,
     indicator::{
         boundary::BoundaryIndicator,
         lane::{manual_boundary, MANUAL_INDICATOR_MIN_SPEED},
@@ -8,6 +9,7 @@ use crate::{
         lever_maneuver, DriverPress, LaneCrossing, LaneSettled, LeverChoice, LeverForcedTurn,
         LeverRequestWait, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
+    rear_release::rear_release_distance,
     side::SideState,
     types::{
         maximum, minimum, Config, IndicatorConfig, Input, InvalidModel, Maneuver, Navigation,
@@ -61,6 +63,14 @@ pub struct DesireHelper {
     stalk_counts: Option<[u8; 2]>,
     #[serde(skip)]
     queued_lane_change: u8,
+    /// joongyu01/carrot-wip-dev: a double one-touch asks for a second lane
+    /// change after this one.
+    #[serde(skip)]
+    double_tap: DoubleTap,
+    /// modelV2.meta.laneChangeDouble: from the double press until the second
+    /// change starts.
+    #[serde(skip)]
+    pub lane_change_double: bool,
     #[serde(skip)]
     finishing_timer: f64,
     /// Seconds the driver has been steering against an ATC fork change.
@@ -213,6 +223,8 @@ impl Default for DesireHelper {
             fork_against: 0.0,
             stalk_counts: None,
             queued_lane_change: 0,
+            double_tap: DoubleTap::default(),
+            lane_change_double: false,
             finishing_timer: 0.0,
             queued_wait: 0.0,
             lever_wait: LeverRequestWait::default(),
@@ -895,6 +907,11 @@ impl DesireHelper {
                 blindspot,
                 self.config.bsd < 0,
                 &input.objects[index],
+                rear_release_distance(
+                    input.car.long_dist[index],
+                    input.car.rear_long_dist[index],
+                    input.car.blindspot_vision[index],
+                ),
             );
             let line_allowed = if self.config.line_check >= 1 {
                 matches!(side.lane_line_info_mod, 0 | 5)
@@ -1019,6 +1036,7 @@ impl DesireHelper {
             self.boundary_indicator.filter_lamp(physical_stalk_press)
         };
         let lever = car.blinker_lever;
+        self.double_tap.press(stalk_press, lever, self.frame);
         let forced_turn = self.lever_forced_turn.update(lever, car.blinker_lamp);
         if self.lever_wait.update(
             self.config.lever_wait,
@@ -1082,7 +1100,9 @@ impl DesireHelper {
             let side_state =
                 |side: &SideState, blindspot: bool| crate::indicator::assistant::SideState {
                     available: side.lane_change_available && side.lane_change_available_geom,
-                    blindspot: blindspot || side.bsd_hold_counter != 0 || side.side_object_detected,
+                    blindspot: (blindspot && !side.bsd_rear_receding)
+                        || side.bsd_hold_counter != 0
+                        || side.side_object_detected,
                 };
             let state = crate::indicator::assistant::State {
                 valid: input.indicator.assistant_valid
@@ -1509,10 +1529,14 @@ impl DesireHelper {
                         // centre crossed the line: wait again instead of going on
                         // (00000cf5 segment 79: the right BSD lit 0.25 s into an
                         // ATC change and the driver had to steer it back).
+                        // joongyu01/carrot-wip-dev: not the car just
+                        // passed that is falling back behind
+                        // (`bsd_rear_receding`): its indicator let this
+                        // change start.
                         let target_bsd = if self.lane_change_direction == 1 {
-                            car.left_blindspot
+                            car.left_blindspot && !self.left.bsd_rear_receding
                         } else {
-                            car.right_blindspot
+                            car.right_blindspot && !self.right.bsd_rear_receding
                         };
                         // The driver pushing towards the change overrides it, as the
                         // driver's push overrides BSD at the start.
@@ -1621,6 +1645,13 @@ impl DesireHelper {
         {
             self.queued_lane_change = 0;
         }
+        self.lane_change_double = self.double_tap.settle(
+            self.lane_change_state,
+            previous_state,
+            blinker,
+            self.frame,
+            &mut self.queued_lane_change,
+        );
         let hold = self.lever_wait.update_hold(self.lane_change_state, blinker);
         self.blinker_hold_direction = if self.queued_lane_change != 0 {
             self.queued_lane_change

@@ -150,4 +150,172 @@ mod tests {
         assert!((a_change_cost_factor_scaled(10.0, &closing, 200.0, 5) - 0.25).abs() < 1e-9);
         assert!((a_change_cost_factor_scaled(10.0, &closing, 200.0, 10) - 0.10).abs() < 1e-9);
     }
+
+    // Scenarios of joongyu01 `controls/tests/test_lead_close_brake.py`.
+    const KPH: f64 = 1.0 / 3.6;
+
+    fn near(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn request_when_closing_inside_follow_distance() {
+        let v = 40.0 * KPH;
+        let closing = lead(8.0, v - 0.5, 0.0, true);
+        assert_eq!(tf_extra_request(v, &closing, 10.0), TF_EXTRA);
+    }
+
+    #[test]
+    fn no_request() {
+        let v = 40.0 * KPH;
+        for ahead in [
+            // outside the follow distance
+            lead(10.5, v - 0.5, 0.0, true),
+            // not closing fast enough
+            lead(8.0, v - 0.2, 0.0, true),
+            // lead pulling away: acceleration is left alone
+            lead(8.0, v - 0.5, 0.5, true),
+            Lead {
+                status: false,
+                ..lead(8.0, v - 0.5, 0.0, true)
+            },
+        ] {
+            assert_eq!(tf_extra_request(v, &ahead, 10.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn linear_speed_fade() {
+        // gentle closing (0.5 m/s, wide gap): full up to 45 km/h, linear to
+        // none at 65 km/h
+        for (kph, scale) in [
+            (30.0, 1.0),
+            (45.0, 1.0),
+            (55.0, 0.5),
+            (65.0, 0.0),
+            (100.0, 0.0),
+        ] {
+            let v = kph * KPH;
+            let closing = lead(8.0, v - 0.5, 0.0, true);
+            near(tf_extra_request(v, &closing, 30.0), TF_EXTRA * scale);
+            let braking = lead(8.0, 10.0, -1.0, true);
+            near(a_change_cost_factor(v, &braking, 200.), 1.0 - scale * 0.75);
+        }
+    }
+
+    #[test]
+    fn ramps_and_obstacle_weight_follow_extra() {
+        let dt = 0.05;
+        near(ramp_extra(0.0, 0.3, dt), 0.03); // rises 0.6 s/s
+        near(ramp_extra(0.3, 0.0, dt), 0.295); // falls 0.1 s/s
+        near(ramp_extra(0.29, 0.3, dt), 0.3);
+        assert_eq!(obstacle_cost_factor(0.0), 1.0);
+        assert_eq!(obstacle_cost_factor(TF_EXTRA), OBSTACLE_COST_MAX);
+        near(
+            obstacle_cost_factor(TF_EXTRA / 2.0),
+            1.0 + (OBSTACLE_COST_MAX - 1.0) / 2.0,
+        );
+    }
+
+    #[test]
+    fn a_change_cost_only_while_lead_brakes() {
+        let v = 30.0 * KPH;
+        let easing = lead(8.0, 10.0, -0.4, true);
+        assert_eq!(a_change_cost_factor(v, &easing, 200.), 1.0);
+        let braking = lead(8.0, 10.0, -1.0, true);
+        let gone = Lead {
+            status: false,
+            ..braking
+        };
+        assert_eq!(a_change_cost_factor(v, &gone, 200.), 1.0);
+        near(
+            a_change_cost_factor(v, &braking, 200.) * 200.,
+            BRAKING_A_CHANGE_COST,
+        );
+    }
+
+    #[test]
+    fn strength_scales_extra_time_and_change_cost() {
+        let v = 40.0 * KPH;
+        let braking = lead(8.0, v - 0.5, -1.0, true);
+        let short_gap = lead(10.0, 85.0 * KPH - 1.5, -1.0, true);
+        for (strength, tf_extra, change_factor) in [
+            (0, 0.0, 1.0),
+            (1, 0.06, 0.85),
+            (5, 0.3, 0.25),
+            (10, 0.6, 0.1),
+        ] {
+            near(
+                tf_extra_request_scaled(v, &braking, 10.0, strength),
+                tf_extra,
+            );
+            near(
+                tf_extra_request_scaled(85.0 * KPH, &short_gap, 30.0, strength),
+                tf_extra,
+            );
+            near(
+                a_change_cost_factor_scaled(v, &braking, 200., strength),
+                change_factor,
+            );
+        }
+    }
+
+    #[test]
+    fn highway_short_gap_recorded() {
+        // 11-08 21:25:28.5 (route 00000089 seg14): 0.5 s gap setting, lead
+        // braking, no extra before the short-gap branch
+        let v = 79.7 * KPH;
+        let braking = lead(14.3, v - 1.53, -0.5, true);
+        assert_eq!(tf_extra_request(v, &braking, 28.4), TF_EXTRA);
+    }
+
+    #[test]
+    fn highway_short_gap_boundaries() {
+        let v = 85.0 * KPH;
+        for (d_rel, v_rel, expected) in [
+            (0.9 * v - 0.1, -1.5, TF_EXTRA),
+            // TIME_GAP
+            (0.9 * v + 0.1, -1.5, 0.0),
+            (18.0, -1.1, TF_EXTRA),
+            // HIGHWAY_CLOSING_SPEED
+            (18.0, -0.9, 0.0),
+        ] {
+            let ahead = lead(d_rel, v + v_rel, -0.4, true);
+            assert_eq!(tf_extra_request(v, &ahead, 40.0), expected);
+        }
+    }
+
+    #[test]
+    fn short_gap_ignores_fade_band() {
+        let v = 55.0 * KPH;
+        near(speed_fade(v), 0.5);
+        let closing = lead(10.0, v - 1.5, 0.0, true);
+        assert_eq!(tf_extra_request(v, &closing, 30.0), TF_EXTRA);
+    }
+
+    #[test]
+    fn highway_cut_in_recorded_unchanged() {
+        // 11-08 22:21:59 (route 0000008b seg7): faster car cut in at 8.2 m,
+        // then one vision-only lead frame
+        let v = 97.4 * KPH;
+        let cut_in = lead(8.2, v + 0.29, -0.02, true);
+        assert_eq!(tf_extra_request(v, &cut_in, 40.2), 0.0);
+        let vision = lead(23.6, v - 1.38, 0.01, false);
+        assert_eq!(tf_extra_request(v, &vision, 57.7), 0.0);
+    }
+
+    #[test]
+    fn strongest_setting_ramps_to_double_extra_and_weight() {
+        // The pure part of joongyu01
+        // test_zero_stop_strength_clears_existing_mpc_extra: 21 MPC updates
+        // at strength 10 behind a braking lead 4 m ahead.
+        let closing = lead(4.0, 7.0, -1.0, true);
+        let mut extra = 0.0;
+        for _ in 0..21 {
+            let request = tf_extra_request_scaled(10.0, &closing, 15.0, 10);
+            extra = ramp_extra(extra, request, 0.05);
+        }
+        near(extra, 0.6);
+        near(obstacle_cost_factor(extra), 7.0);
+    }
 }

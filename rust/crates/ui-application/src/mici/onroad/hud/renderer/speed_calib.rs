@@ -39,12 +39,16 @@ impl Hud {
     /// The calibrating badge: the look and size of the eGPU / Jetson badge,
     /// right column, under that badge (`bottom`: where it ended, the HUD's
     /// top when there was none).
-    pub(super) fn speed_calib_badge(&self, draw: &mut dyn Draw, bottom: f64) -> Result<(), Error> {
+    pub(super) fn speed_calib_badge(
+        &self,
+        draw: &mut dyn Draw,
+        bottom: f64,
+    ) -> Result<Option<Rect>, Error> {
         let text = {
             let ui = self.context.ui.borrow();
             let slow = &ui.slow;
             if !ui.started {
-                return Ok(());
+                return Ok(None);
             }
             calibrating_text(
                 slow.gps_speed_calib,
@@ -53,7 +57,7 @@ impl Hud {
             )
         };
         if text.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let rect = self.state.rect;
         let (font_size, pad_x, pad_y) = (22.0, 10.0, 5.0);
@@ -95,7 +99,8 @@ impl Hud {
                 spacing: 0.0,
                 color: yellow,
             },
-        )
+        )?;
+        Ok(Some(badge))
     }
 }
 

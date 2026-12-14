@@ -1,6 +1,11 @@
 pub mod command;
+pub mod double_tap;
 pub mod helper;
 pub mod indicator;
 pub mod lever;
+pub mod rear_release;
 pub mod side;
 pub mod types;
+
+#[cfg(test)]
+mod ported_tests;

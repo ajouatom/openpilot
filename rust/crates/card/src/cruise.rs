@@ -3,6 +3,7 @@ mod assistant_speed;
 mod buttons;
 mod integer;
 mod number;
+mod paddle;
 mod pedals;
 mod state;
 pub mod toyota_pcm;
@@ -173,6 +174,11 @@ impl CruiseCarrot {
             control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
+        // joongyu01 `_paddle_highway`: paddle stop requests are for city
+        // lights. card does not subscribe to its own carState, so the stock
+        // HDA road class comes from the state being built.
+        self.s.paddle_highway =
+            paddle::motorway(sm, now, cs.get_can_valid() && cs.get_navi_motorway())?;
         self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
         self.s._cancel_timer = (self.s._cancel_timer - 1).max(0);
@@ -265,6 +271,7 @@ impl CruiseCarrot {
         }
         self.s.cruise_state_available_last = cruise.get_available();
         self.s.enabled_last = cc.get_enabled();
+        self.remember_engaged_speed(cc.get_enabled());
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);

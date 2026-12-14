@@ -424,6 +424,7 @@ typedef struct {
   uint32_t stock_us;
 } HyundaiSpasPiggyback;
 static HyundaiSpasPiggyback hyundai_spas_pb[2];  // 0x165, 0x16A
+static bool hyundai_spas_direct = false;  // CanfdBlinkerKickMode 2/3: host frames go straight out (collision-prone)
 #define HYUNDAI_SPAS_PB_STOCK_US 100000U  // stock stream counts as present this long after its last frame
 #define HYUNDAI_SPAS_PB_HOLD_US 50000U    // a held frame older than this is dropped, not sent
 
@@ -775,12 +776,29 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
 
   // CanfdBlinkerKick SPAS1/SPAS2: zero apart from checksum/counter and BLINKER_CONTROL (byte 16 bits 5..7: 0 off,
   // 3 left, 4 right), the zero-filled frame that lit the lamp on the Ioniq 5 PE. Nothing else may be non-zero.
+  // Exception (joongyu01/carrot-wip-dev, GV80 echo): the car's own SPAS2 carries constant fields the BCM may validate,
+  // so those exact values are allowed through. 11-20 (GV80 auto-parking logs): byte 3 is 0x26 while its parking
+  // system is armed, and the parking ECU's own lamp frames carry byte 18 = 0x40 with BLINKER_CONTROL 3/4.
   if (hyundai_canfd_kick && ((addr == 0x165) || (addr == 0x16A))) {
     for (uint8_t i = 3U; i < GET_LEN(to_send); i++) {
       uint8_t b = GET_BYTE(to_send, i);
       uint8_t blink = b >> 5;
       bool blinker = (addr == 0x16A) && (i == 16U) && ((b & 0x1FU) == 0U) && ((blink == 0U) || (blink == 3U) || (blink == 4U));
-      if ((b != 0U) && !blinker) {
+      bool stock_field = false;
+      if (addr == 0x16A) {
+        if ((i == 3U) || (i == 4U)) {
+          stock_field = (b == 0x01U) || ((i == 3U) && (b == 0x26U));   // both cars: 01 01; GV80 b3 26 when armed
+        } else if ((i >= 10U) && (i <= 13U)) {
+          stock_field = (b == 0x80U);   // GV80: 80 80 80 80
+        } else if ((i == 14U) || (i == 15U)) {
+          stock_field = (b == 0x03U);   // Ioniq 5 b14, both cars b15
+        } else if (i == 18U) {
+          stock_field = (b == 0x40U);   // GV80: with BLINKER_CONTROL 3/4 in the parking ECU's lamp frames
+        } else if (i == 20U) {
+          stock_field = (b == 0x10U);   // GV80 b20
+        }
+      }
+      if ((b != 0U) && !blinker && !stock_field) {
         tx = false;
       }
     }
@@ -852,7 +870,7 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   canfd_record_tx_time(GET_BUS(to_send), addr, accepted);
 
   // Held only once accepted: the rx_tx hook sends a held frame without passing the tx hook or the allowlist again.
-  if (accepted && hyundai_canfd_kick && ((addr == 0x165) || (addr == 0x16A)) && (GET_BUS(to_send) == 0)) {
+  if (accepted && hyundai_canfd_kick && !hyundai_spas_direct && ((addr == 0x165) || (addr == 0x16A)) && (GET_BUS(to_send) == 0)) {
     HyundaiSpasPiggyback *pb = &hyundai_spas_pb[(addr == 0x165) ? 0 : 1];
     uint32_t now = microsecond_timer_get();
     if (get_ts_elapsed(now, pb->stock_us) < HYUNDAI_SPAS_PB_STOCK_US) {
@@ -1015,6 +1033,10 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_spas_init(GET_FLAG(param, 4096), (hyundai_canfd_hda2 && !hyundai_camera_scc) ? 1 : 0);
   // Kick buses are the camera-SCC harness's; the CANFD_SPAS_BLINKERS lease owns the same ids when it is on
   hyundai_canfd_kick = GET_FLAG(param, HYUNDAI_PARAM_CANFD_BLINKER_KICK) && hyundai_camera_scc && !hyundai_spas_enabled;
+  // joongyu01/carrot-wip-dev HyundaiSafetyFlags.CANFD_SPAS_DIRECT (CanfdBlinkerKickMode 2/3): Kick SPAS frames are
+  // queued as they come instead of being held for the next stock frame. Only read with the Kick; on the classic
+  // hyundai models the same bit is CLASSIC_CGW_BLINKER (safety_hyundai.h), which this model never reads.
+  hyundai_spas_direct = GET_FLAG(param, 1024U);
 
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);

@@ -79,6 +79,11 @@ pub mod safety {
     pub const CANFD_BLINKER_KICK: u16 = 32768;
     /// `ClassicCgwBlinker` on a classic-CAN car (hyundai / hyundaiLegacy
     /// models only): panda admits our CGW1 (0x541) right behind the stock
-    /// one. A bit no other Hyundai model or consumer reads.
+    /// one. On a CAN-FD car the same bit is `CANFD_SPAS_DIRECT`.
     pub const CLASSIC_CGW_BLINKER: u16 = 1024;
+    /// joongyu01/carrot-wip-dev `CANFD_SPAS_DIRECT` on a CAN-FD Kick car
+    /// (`CanfdBlinkerKickMode` 2/3): panda queues our SPAS frames as they
+    /// come instead of holding each for the next stock frame. Only the
+    /// hyundaiCanfd model reads it, and only next to `CANFD_BLINKER_KICK`.
+    pub const CANFD_SPAS_DIRECT: u16 = 1024;
 }

@@ -106,17 +106,21 @@ impl Controller {
         if cs.get_standstill() {
             self.standstill_frame = Some(self.frame);
         }
+        // joongyu01 update_stop_go_assist: 0.0 (off) unless StopGoLongAssist >= 2
+        // with both strengths above 0.
+        let depart_jerk = super::stopping::depart_jerk_upper(
+            self.settings.stop_go_assist,
+            self.settings.stop_go_stop_strength,
+            self.settings.stop_go_start_strength,
+        );
         if state.config.flags & f::CANFD != 0
-            && self.settings.stop_go_assist >= 2
-            && self.settings.stop_go_start_strength > 0
+            && depart_jerk > 0.
             && command.accel > 0.
             && f64::from(cs.get_v_ego()) < 3.
             && self
                 .standstill_frame
                 .is_some_and(|frame| f64::from(self.frame.saturating_sub(frame)) * 0.01 < 3.)
         {
-            let depart_jerk =
-                1.0 + 0.4 * f64::from(self.settings.stop_go_start_strength.clamp(1, 10));
             self.jerk.jerk_u = self.jerk.jerk_u.max(depart_jerk);
         }
         self.jerk.check_cruise(CruiseInput {
@@ -142,6 +146,7 @@ impl Controller {
     ) -> Result<ApplyOutput, Error> {
         let mut guarded_control = Builder::new_default();
         let mut cc = input.control;
+        let mut stand_aside = false;
         if !self.steering_template_ready
             && state.config.flags & f::CANFD != 0
             && state.config.flags & f::CAMERA_SCC != 0
@@ -152,13 +157,29 @@ impl Controller {
                 "lfa"
             };
             self.steering_template_ready = state.inputs.captured(key)?.is_some();
-            if !self.steering_template_ready && cc.get_lat_active() {
-                guarded_control.set_root(cc)?;
-                guarded_control
-                    .get_root::<car_control::Builder<'_>>()?
-                    .set_lat_active(false);
-                cc = guarded_control.get_root_as_reader::<car_control::Reader<'_>>()?;
-            }
+            stand_aside = !self.steering_template_ready;
+        }
+        // joongyu01 carcontroller `park_assist_active`: the stock parking
+        // assist is steering (Ioniq 5 PE), so latActive stands aside.
+        if !stand_aside
+            && cc.get_lat_active()
+            && super::park_assist::yields(&state.config.candidate)
+        {
+            let v_ego_raw = state
+                .out
+                .get_root_as_reader::<car_state::Reader<'_>>()?
+                .get_v_ego_raw();
+            stand_aside = super::park_assist::active(
+                state.inputs.captured("lfa")?.as_ref(),
+                f64::from(v_ego_raw),
+            );
+        }
+        if stand_aside && cc.get_lat_active() {
+            guarded_control.set_root(cc)?;
+            guarded_control
+                .get_root::<car_control::Builder<'_>>()?
+                .set_lat_active(false);
+            cc = guarded_control.get_root_as_reader::<car_control::Reader<'_>>()?;
         }
         if self.frame.is_multiple_of(50) {
             self.settings.refresh(&state.settings)?;

@@ -26,6 +26,8 @@ test("experimental DM requires acknowledgement before a settings write", async (
   await context.setParam("CarrotVisionEnabled", 1);
   assert.equal(prompts, 2);
   assert.equal(writes.length, 3);
+  await context.setParam("DriverMonitoringMode", 3);  // work-PDA trial levels ask too
+  assert.equal(prompts, 3);
 });
 
 test("Carrot Vision accepts typed booleans from Params and raw legacy values", () => {

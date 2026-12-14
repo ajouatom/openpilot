@@ -1,4 +1,7 @@
-use crate::types::{maximum, minimum, Lead};
+use crate::{
+    rear_release::RearRelease,
+    types::{maximum, minimum, Lead},
+};
 use serde::Serialize;
 use std::collections::VecDeque;
 
@@ -58,6 +61,12 @@ pub struct SideState {
     pub bsd_receding_frames: u64,
     pub bsd_receding_start_d_rel: f64,
     pub bsd_receding_last_d_rel: f64,
+    /// joongyu01/carrot-wip-dev: the car the indicator shows is falling back
+    /// behind us (`rear_release`), so the blind-spot hold lets go.
+    #[serde(skip)]
+    pub bsd_rear_receding: bool,
+    #[serde(skip)]
+    rear_release: RearRelease,
     pub lane_change_available_geom: bool,
     pub lane_change_available: bool,
     pub lane_change_available_last: bool,
@@ -97,6 +106,8 @@ impl SideState {
             bsd_receding_frames: 0,
             bsd_receding_start_d_rel: 0.0,
             bsd_receding_last_d_rel: 0.0,
+            bsd_rear_receding: false,
+            rear_release: RearRelease::default(),
             lane_change_available_geom: false,
             lane_change_available: false,
             lane_change_available_last: false,
@@ -185,6 +196,9 @@ impl SideState {
         blindspot: bool,
         ignore_bsd: bool,
         objects: &[Lead],
+        // carState.left/rightRearLongDist through `rear_release_distance`
+        // (0 = nothing reported)
+        rear_dist: f64,
     ) {
         let primary_unsafe = Self::unsafe_lead(v_ego, primary);
         let object_unsafe = primary_unsafe
@@ -200,7 +214,12 @@ impl SideState {
         // Python int(-0.3 / 0.05) is -5 because the quotient rounds above -6.
         self.side_object_detected = self.object_detected_count > -5;
         self.bsd_detected_now = blindspot;
-        if blindspot && !ignore_bsd {
+        self.bsd_rear_receding = self.rear_release.update(rear_dist);
+        if self.bsd_rear_receding && !ignore_bsd {
+            // The indicator is showing the car we just passed: no hold while
+            // it keeps falling back.
+            self.bsd_hold_counter = 0;
+        } else if blindspot && !ignore_bsd {
             self.bsd_hold_counter = 40;
             self.reset_receding();
         } else if !ignore_bsd {

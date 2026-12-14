@@ -9,6 +9,8 @@ mod events;
 mod fast_tests;
 mod files;
 mod gates;
+#[cfg(test)]
+mod hold_tests;
 mod holds;
 mod input;
 #[expect(

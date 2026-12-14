@@ -165,6 +165,10 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
     rm rust/bin || fail 'Could not replace the packaged runtime link'
   fi
   unpack assets . || fail 'Could not unpack runtime files'
+  # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
+  # firmware and overwrites the newer one tracked in Git. The old firmware
+  # blocks the blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
+  git checkout -q -- panda/board/obj || true
   echo "$assets_id" > "$assets_stamp"
   # The unpacked models equal their LFS pointers through the clean filter;
   # refreshing the index is enough for Git to see the checkout as unchanged.

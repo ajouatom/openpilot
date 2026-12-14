@@ -85,18 +85,23 @@ impl CarSpecificEvents {
                 .into_iter()
                 .filter_map(|(gate, event)| gate.then_some(event)),
         );
+        let mut cancel = None;
         for button in &cs.button_events {
             if button.kind == ButtonType::Cancel
                 && (options.allow_button_cancel || !self.cp.pcm_cruise)
             {
                 events.push(EventName::ButtonCancel);
-                if cs.gear_shifter == GearShifter::Park && !self.do_shutdown {
-                    self.do_shutdown = true;
-                    params
-                        .put_bool("DoShutdown", true)
-                        .map_err(Error::Parameter)?;
-                }
+                cancel = Some(button.pressed);
             }
+        }
+        // joongyu01 12-13: in P the cancel button shuts the device down only
+        // after a 1 s hold (a brush used to shut it down).
+        let park = cs.gear_shifter == GearShifter::Park;
+        if self.park_cancel.update(cancel, park) && !self.do_shutdown {
+            self.do_shutdown = true;
+            params
+                .put_bool("DoShutdown", true)
+                .map_err(Error::Parameter)?;
         }
         self.steering_unpressed = if cs.steering_pressed {
             0

@@ -110,6 +110,9 @@ pub struct Snapshot {
     pub timeout: bool,
     pub filter: f64,
 }
+/// joongyu01 (owner 12-13, was 2 s): the dashcam-mode sound follows card's
+/// MAIN hold (`card/src/toggle.rs` `LONG_PRESS_SECONDS`).
+const MAIN_LONG_PRESS_S: f64 = 1.;
 pub struct Policy {
     pub playback: Playback,
     pub adjust: f64,
@@ -164,7 +167,9 @@ impl Policy {
                 self.triggered = false;
             }
         }
-        if self.pressed_at.is_some_and(|at| input.now - at >= 2.)
+        if self
+            .pressed_at
+            .is_some_and(|at| input.now - at >= MAIN_LONG_PRESS_S)
             && !self.triggered
             && !input.enabled
         {
@@ -200,5 +205,31 @@ impl Policy {
             self.timeout = false;
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_held_for_one_second_plays_the_toggle_sound() {
+        let sound = Sound {
+            alert: 6,
+            samples: vec![0.; 4],
+            loops: Some(1),
+        };
+        let mut policy = Policy::new(vec![sound], false);
+        let mut step = |now: f64, main_buttons: Vec<bool>| {
+            policy.step(&Input {
+                now,
+                main_buttons,
+                ..Input::default()
+            });
+            policy.playback.alert
+        };
+        assert_eq!(step(1.0, vec![true]), 0);
+        assert_eq!(step(1.9, Vec::new()), 0);
+        assert_eq!(step(2.0, Vec::new()), 6);
     }
 }

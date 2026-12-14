@@ -120,13 +120,22 @@ fn vehicle(views: &Views<'_>) -> Result<VehicleContext, Error> {
 }
 fn suspended(views: &Views<'_>, now: f64) -> Result<bool, Error> {
     let status = service(views.0, "carrotNavi");
+    // joongyu01: carState.naviMotorway (the fresh stock HDA road class)
+    // decides when carrotNavi cannot say.
+    let car = views.car().ok();
+    let stock = RoadPolicy {
+        car_state: service(views.0, "carState"),
+        can_valid: car.is_some_and(|car| car.get_can_valid()),
+        hda_motorway: car.is_some_and(|car| car.get_navi_motorway()),
+        ..RoadPolicy::default()
+    };
     if !status.fresh(now, 2.) {
-        return Ok(false);
+        return Ok(stock.suspended(now));
     }
     let event = views.0.topic("carrotNavi")?.event()?;
     let navi = match event.which()? {
         event::CarrotNavi(value) => value?,
-        _ => return Ok(false),
+        _ => return Ok(stock.suspended(now)),
     };
     let lane = navi.get_lane_current()?;
     let lane_meta = lane.get_meta()?;
@@ -142,6 +151,7 @@ fn suspended(views: &Views<'_>, now: f64) -> Result<bool, Error> {
         road_category_valid: lane.get_road_category_valid(),
         road_category: u8::try_from(lane.get_road_category()).unwrap_or(u8::MAX),
         received_mono_ns: lane_meta.get_received_mono_time_nanos(),
+        ..stock
     }
     .suspended(now))
 }

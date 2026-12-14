@@ -66,6 +66,9 @@ pub struct ModelStatus {
     pub recovery_badge: Option<Badge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jetlink_badge: Option<Badge>,
+    /// The Jetson's USB CAN adapter is connected to this comma (can_badge.rs).
+    #[serde(default)]
+    pub can_link: bool,
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SlowParams {
@@ -85,6 +88,8 @@ pub struct SlowParams {
     pub gps_speed_calib: bool,
     pub gps_speed_ratio: f64,
     pub gps_speed_samples: f64,
+    /// ObdBleDongle: the C4 side column shows obdData (obd_side.rs).
+    pub obd_ble_dongle: bool,
     pub usbgpu_present: bool,
     pub usbgpu_compiled: bool,
     pub usbgpu_compile_pending: bool,
@@ -97,6 +102,8 @@ pub struct SlowParams {
     pub recovery_badge: Option<Badge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jetlink_badge: Option<Badge>,
+    /// The Jetson's USB CAN adapter is connected to this comma (can_badge.rs).
+    pub can_link: bool,
     /// A non-default internal model running (white) or chosen but not loaded
     /// (red); none for CD210.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,12 +157,14 @@ impl SlowParams {
         } else {
             (0.0, 0.0)
         };
+        self.obd_ble_dongle = params.boolean("ObdBleDongle")?;
         self.usbgpu_present = params.boolean("UsbGpuPresent")?;
         self.usbgpu_compiled = models.compiled;
         self.usbgpu_compile_pending = models.compile_pending;
         self.delivery_badge = models.delivery_badge;
         self.recovery_badge = models.recovery_badge;
         self.jetlink_badge = models.jetlink_badge;
+        self.can_link = models.can_link;
         self.usbgpu_loading = params.boolean("UsbGpuLoading")?;
         self.usbgpu_active = params.boolean("UsbGpuActive")?;
         self.usbgpu_startup_failed = params.boolean("UsbGpuStartupFailed")?;

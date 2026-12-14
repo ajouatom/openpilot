@@ -2,6 +2,7 @@
 mod commands;
 mod http;
 mod mutate;
+mod obd;
 mod state;
 mod status;
 
@@ -23,12 +24,15 @@ pub struct Service {
     timestamp: Option<f64>,
     /// The Carrot-B1 monitor (only the device service runs one).
     b1: Option<Arc<crate::b1::Shared>>,
+    /// Where ObdBleAddress, the OBD2 dongle pick, is kept (only the device service has one).
+    params: Option<openpilot_params::Params>,
 }
 
 impl Service {
-    pub fn original() -> Arc<Self> {
+    pub fn original(params: Option<openpilot_params::Params>) -> Arc<Self> {
         Arc::new(Self {
             b1: Some(crate::b1::start()),
+            params,
             ..Self::fields(
                 "/data/carrot/bluetooth.json".into(),
                 "/dev/shm/carrot-bluetooth".into(),
@@ -65,6 +69,7 @@ impl Service {
             command,
             timestamp,
             b1: None,
+            params: None,
         }
     }
 

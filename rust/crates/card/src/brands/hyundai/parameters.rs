@@ -140,6 +140,13 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
         // panda admits the Kick ids only with this flag; read at fingerprint
         // time, so switching it on applies from the next onroad start.
         detection.safety_param |= flags::safety::CANFD_BLINKER_KICK;
+        // joongyu01/carrot-wip-dev interface.py: CanfdBlinkerKickMode 2/3
+        // has panda queue our SPAS frames as they come instead of holding
+        // them for the stock frame. Read at fingerprint time too. A panda
+        // firmware built without direct sending ignores the bit.
+        if matches!(setting_int(input.settings, "CanfdBlinkerKickMode")?, 2 | 3) {
+            detection.safety_param |= flags::safety::CANFD_SPAS_DIRECT;
+        }
     }
     cp.set_brand("hyundai");
     cp.set_flags(detection.flags);
@@ -278,11 +285,24 @@ mod kick_no_lever_tests {
     }
 
     fn run(fp: &[(u8, Vec<(u32, usize)>)], kick: bool, no_lever: bool) -> (u16, u32) {
+        run_mode(fp, kick, no_lever, 1)
+    }
+
+    /// `mode`: `CanfdBlinkerKickMode`.
+    fn run_mode(
+        fp: &[(u8, Vec<(u32, usize)>)],
+        kick: bool,
+        no_lever: bool,
+        mode: i32,
+    ) -> (u16, u32) {
         let temp = tempfile::tempdir().unwrap();
         let settings = Params::open(temp.path(), "d").unwrap();
         settings.put("HyundaiCameraSCC", b"1").unwrap();
         settings.put_bool("CanfdBlinkerKick", kick).unwrap();
         settings.put_bool("CanfdBlinkerKickNoLever", no_lever).unwrap();
+        settings
+            .put("CanfdBlinkerKickMode", mode.to_string().as_bytes())
+            .unwrap();
         let message = parameters(ParamsInput {
             candidate: "HYUNDAI_TUCSON_4TH_GEN",
             fingerprints: fp,
@@ -325,6 +345,24 @@ mod kick_no_lever_tests {
         let (param, ext) = run(&tucson(Some(24)), true, true);
         assert_eq!(param & KICK, 0);
         assert_eq!(ext & NO_LEVER, 0);
+    }
+
+    #[test]
+    fn kick_mode_2_and_3_ask_panda_for_direct_sending() {
+        // joongyu01/carrot-wip-dev interface.py: CANFD_SPAS_DIRECT.
+        const DIRECT: u16 = flags::safety::CANFD_SPAS_DIRECT;
+        let fp = tucson(Some(8));
+        for (mode, direct) in [(0, false), (1, false), (2, true), (3, true), (4, false)] {
+            let (param, _) = run_mode(&fp, true, false, mode);
+            assert_ne!(param & KICK, 0, "mode {mode}");
+            assert_eq!(param & DIRECT != 0, direct, "mode {mode}");
+        }
+        // Never without the Kick flag: panda reads the bit only next to it.
+        let (param, _) = run_mode(&fp, false, false, 2);
+        assert_eq!(param & (KICK | DIRECT), 0);
+        let (direct, _) = run_mode(&fp, true, false, 3);
+        let (piggyback, _) = run_mode(&fp, true, false, 1);
+        assert_eq!(direct & !DIRECT, piggyback, "nothing else changes");
     }
 }
 

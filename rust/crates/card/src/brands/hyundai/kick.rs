@@ -19,6 +19,7 @@ use super::{
     bus::CanBus,
     canfd_maintenance,
     spas::{self, Session, SPAS},
+    spas2_echo,
     wire::CanWriter,
     Error,
 };
@@ -93,7 +94,7 @@ fn burst_on(spas2_only: i32) -> Option<u32> {
 const SPAS2_BURST_OFF: u32 = 10;
 
 /// What `kick_pulse` reads from modelV2, copied out of the message.
-struct ModelLines {
+pub(super) struct ModelLines {
     frame_id: u32,
     lines: Vec<Option<f64>>,
     probs: Vec<f64>,
@@ -106,7 +107,7 @@ struct ModelLines {
 
 impl ModelLines {
     /// `None` when the message cannot be read: no transition this frame.
-    fn read(model: model_data_v2::Reader<'_>) -> Option<Self> {
+    pub(super) fn read(model: model_data_v2::Reader<'_>) -> Option<Self> {
         use log_capnp::{LaneChangeDirection, LaneChangeState};
         let first = |list: capnp::struct_list::Reader<'_, log_capnp::x_y_z_t_data::Owned>| {
             list.iter()
@@ -146,7 +147,7 @@ impl ModelLines {
         })
     }
 
-    fn view(&self) -> kick_pulse::ModelView<'_> {
+    pub(super) fn view(&self) -> kick_pulse::ModelView<'_> {
         kick_pulse::ModelView {
             lines: lane_crossing::Model {
                 frame_id: self.frame_id,
@@ -202,6 +203,9 @@ pub struct Kick {
     settings_at: f64,
     kick_setting: bool,
     onroad: bool,
+    /// `CanfdBlinkerKickMode`: 0 only after an acknowledgement, 1 panda
+    /// piggyback, 2 direct 25 Hz, 3 direct 100 Hz. Direct sending is
+    /// panda's (`CANFD_SPAS_DIRECT`, set at fingerprint).
     kick_mode: i32,
     /// `CanfdBlinkerKickTest`: 1 left / 2 right, one parked 3 s run.
     test_setting: i32,
@@ -267,6 +271,11 @@ pub struct Kick {
     /// The last frame a SPAS2 of the stock-present path went out; a burst
     /// session starts `SPAS2_BURST_OFF` after it.
     spas2_sent: Option<u32>,
+    /// GENESIS_GV80: our SPAS2 carries the car's own constant fields
+    /// (joongyu01/carrot-wip-dev `spas2_template`).
+    pub gv80: bool,
+    /// The car's latest valid SPAS2; all zero before the first.
+    spas2_stock: [u8; 32],
 }
 
 impl Kick {
@@ -337,6 +346,8 @@ impl Kick {
             aprk_spas2_only: 0,
             aprk_refused: false,
             spas2_sent: None,
+            gv80: false,
+            spas2_stock: [0; 32],
         }
     }
 
@@ -361,11 +372,15 @@ impl Kick {
     /// joongyu01/carrot-wip-dev `kick_pulse` as this cycle's request: the
     /// policy worker's direction is not used. A Kick that may not run (not
     /// in D, the other side's lamp on, the setting off) cuts its pulse.
+    /// `remote`: a Bluetooth remote blinker press on this cycle (3 left,
+    /// 4 right), the driver's own request like a lever tap: one stock
+    /// one-touch in any gear.
     pub fn pulse_request(
         &mut self,
         cs: car_state::Reader<'_>,
         model: Option<model_data_v2::Reader<'_>>,
         frame: u32,
+        remote: u8,
     ) {
         if self.testing() {
             return;
@@ -395,7 +410,10 @@ impl Kick {
             torque: f64::from(cs.get_steering_torque()),
             torque_min: lane_crossing::TORQUE_MIN,
             model: lines.as_ref().map(ModelLines::view),
-            remote: 0,
+            // Not with the setting off, unlike my branch: panda admits SPAS
+            // only on the Kick flag, and without the Kick's lease another
+            // adapter may light the same press.
+            remote: if self.enabled() { remote } else { 0 },
         });
         let opposite = if self.pulse.side == 3 {
             cs.get_right_blinker()
@@ -403,11 +421,12 @@ impl Kick {
             cs.get_left_blinker()
         };
         let kick = self.enabled() && gear_drive && active && !opposite;
-        if !kick {
+        let remote = self.pulse.remote_pulse && active;
+        if !(kick || remote) {
             self.pulse.end = self.pulse.end.min(frame);
             self.pulse.model_pulse = false;
         }
-        self.direction = if kick { self.pulse.side } else { 0 };
+        self.direction = if kick || remote { self.pulse.side } else { 0 };
     }
 
     /// The handshake ate the start of the pulse: run its full length again.
@@ -453,6 +472,9 @@ impl Kick {
             for frame in &packet.frames {
                 if frame.bus == ecan && SPAS.iter().any(|(a, _)| *a == frame.address) {
                     self.stock_at = self.stock_at.max(received);
+                    if self.gv80 {
+                        spas2_echo::remember(&mut self.spas2_stock, frame);
+                    }
                 } else if frame.address == spas::RESPONSE
                     && (frame.bus == ecan || frame.bus == self.bus.acan)
                     && frame.data.len() >= 3
@@ -837,11 +859,12 @@ impl Kick {
             .get_gear_shifter()
             .unwrap_or(car_state::GearShifter::Unknown)
             == car_state::GearShifter::Drive;
+        // A remote press blinks in any gear and next to the other lamp.
+        let remote = self.pulse.remote_pulse && !self.testing();
         let want = self.enabled()
             && self.output_ready
             && matches!(direction, 3 | 4)
-            && (drive || self.testing())
-            && !opposite;
+            && (remote || ((drive || self.testing()) && !opposite));
         let uds = |data: [u8; 8], buses: &[u8]| {
             buses
                 .iter()
@@ -1012,6 +1035,11 @@ impl Kick {
                 if frame.is_multiple_of(100) {
                     out.extend(uds(spas::PRESENT, &self.aprk_buses));
                 }
+                if !self.aprk_acked && self.kick_mode == 2 && !frame.is_multiple_of(4) {
+                    // Direct 25 Hz next to the ECU's own stream: a quarter of
+                    // the frames, a quarter of the collision chances.
+                    return Ok(out);
+                }
                 if let Some(on) = burst_on(self.spas2_only) {
                     // Burst gap: the ESC never sees 0.5 s of our SPAS2 in a
                     // row. Negative while a restarted session waits it out.
@@ -1022,10 +1050,13 @@ impl Kick {
                 }
                 // Every frame (100 Hz), twice APRK's 50 Hz.
                 let spas1 = self.spas2_only == 0 && !self.aprk_refused;
+                // The GV80 gets its own SPAS2 back with the request in it.
+                let stock = self.gv80.then_some(&self.spas2_stock);
                 out.extend(
                     canfd_maintenance::spas(writer, self.bus, [side == 3, side == 4])?
                         .into_iter()
-                        .filter(|f| spas1 || f.address == 0x16a),
+                        .filter(|f| spas1 || f.address == 0x16a)
+                        .map(|f| spas2_echo::echo(f, stock)),
                 );
                 self.spas2_sent = Some(frame);
             }
@@ -1077,9 +1108,10 @@ impl Kick {
         isolation_mask: Option<u8>,
         now: f64,
     ) -> Vec<Frame> {
-        if !self.configured || self.testing() {
+        if !self.configured || self.testing() || self.pulse.remote_pulse {
             // The parked test needs no lamp isolation: nothing can change
-            // lanes at a standstill in P.
+            // lanes at a standstill in P. A remote press is the driver's own
+            // request: as on my branch its lamp reads back like a lever tap.
             return frames;
         }
         let directions: Vec<u8> = frames
@@ -1753,6 +1785,79 @@ mod tests {
     }
 
     #[test]
+    fn a_gv80_sends_its_own_spas2_with_the_request() {
+        // hyundaicanfd.create_spas_messages `spas2_template`
+        // (tests/test_spas_echo.py).
+        let checked =
+            |data: &[u8]| u16::from_le_bytes([data[0], data[1]]) == spas::checksum(0x16a, data);
+        let drive = drive_cs();
+        let cs = drive.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let (mut kick, mut writer) = ready(1);
+        kick.gv80 = true;
+        let stock = spas2_echo::gv80_stock(9);
+        let packet = Packet {
+            mono_time: 1_050_000_000,
+            frames: vec![stock.clone()],
+        };
+        let mut message = capnp::message::Builder::new_default();
+        kick.observe(
+            &[packet],
+            message.init_root::<car_state::Builder<'_>>(),
+            1.05,
+        );
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        let data = &out.iter().find(|f| f.address == 0x16a).unwrap().data;
+        assert_eq!(data[3..16], stock.data[3..16]);
+        assert_eq!((data[16] >> 5, data[18]), (3, 0x40));
+        assert!(checked(data), "checksum redone");
+        // Every other car: the zero-filled frame, as before.
+        let (mut kick, mut writer) = ready(1);
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        let data = &out.iter().find(|f| f.address == 0x16a).unwrap().data;
+        assert!(data[3..16].iter().all(|b| *b == 0));
+        assert!(data[16] == 3 << 5 && data[17..].iter().all(|b| *b == 0));
+        assert!(checked(data), "the writer's checksum is the SPAS one");
+    }
+
+    #[test]
+    fn kick_mode_picks_the_send_pattern_without_an_ack() {
+        // 2: a quarter of the frames, 3: every frame (panda decides direct
+        // or piggyback from the safety flag). 1 as before.
+        for (mode, frames) in [(1, 99), (2, 25), (3, 99)] {
+            let (mut kick, mut writer) = ready(1);
+            kick.kick_mode = mode;
+            let message = drive_cs();
+            let cs = message
+                .get_root_as_reader::<car_state::Reader<'_>>()
+                .unwrap();
+            let count: usize = (1..=100)
+                .map(|frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1)
+                .sum();
+            assert_eq!(count, frames, "mode {mode}");
+            assert!(kick.aprk == Aprk::Active && !kick.aprk_acked);
+        }
+        // An ECU that answered and went quiet is never thinned.
+        let (mut kick, mut writer) = ready(0);
+        kick.kick_mode = 2;
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.ack_at = kick.can_at;
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        kick.can_at += 0.2;
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        assert!(kick.aprk_acked);
+        let count: usize = (13..33)
+            .map(|frame| sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap()).1)
+            .sum();
+        assert_eq!(count, 20);
+    }
+
+    #[test]
     fn a_spas2_only_change_mid_session_starts_over() {
         let (mut kick, mut writer) = ready(1);
         let message = drive_cs();
@@ -1804,12 +1909,12 @@ mod tests {
         let starting = starting
             .get_root_as_reader::<model_data_v2::Reader<'_>>()
             .unwrap();
-        kick.pulse_request(cs, Some(off), 1);
+        kick.pulse_request(cs, Some(off), 1, 0);
         assert_eq!(
             kick.direction, 0,
             "no pulse: the policy direction is dropped"
         );
-        kick.pulse_request(cs, Some(starting), 2);
+        kick.pulse_request(cs, Some(starting), 2, 0);
         assert_eq!(
             kick.direction, 3,
             "a model lane change start with its mask bit"
@@ -1820,13 +1925,87 @@ mod tests {
             .unwrap()
             .set_right_blinker(true);
         let lamp = lamp.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
-        kick.pulse_request(lamp, Some(starting), 3);
+        kick.pulse_request(lamp, Some(starting), 3, 0);
         assert_eq!((kick.direction, kick.pulse.end), (0, 3));
         // KickModelMode 1: no kick on a model lane change.
         let (mut kick, _) = ready(0);
         kick.model_mode = 1;
-        kick.pulse_request(cs, Some(off), 1);
-        kick.pulse_request(cs, Some(starting), 2);
+        kick.pulse_request(cs, Some(off), 1, 0);
+        kick.pulse_request(cs, Some(starting), 2, 0);
         assert_eq!(kick.direction, 0);
+    }
+
+    /// carState in P with the right lamp on.
+    fn parked_cs() -> capnp::message::Builder<capnp::message::HeapAllocator> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        cs.set_gear_shifter(car_state::GearShifter::Park);
+        cs.set_right_blinker(true);
+        message
+    }
+
+    #[test]
+    fn a_remote_press_is_one_stock_one_touch_in_any_gear() {
+        // carcontroller.kick_pulse / aprk_blinkers `remote`: no D, no dark
+        // lamp, nothing against the other side's lamp.
+        let (mut kick, mut writer) = ready(1);
+        kick.direction = 4; // a policy request for the same press
+        let message = parked_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let length = kick_pulse::REMOTE_FLASHES * kick_pulse::MODEL_FLASH_FRAMES;
+        let mut lit = 0;
+        for frame in 1..length + 50 {
+            kick.pulse_request(cs, None, frame, if frame == 1 { 3 } else { 0 });
+            let out = kick.aprk_blinkers(&mut writer, cs, frame).unwrap();
+            assert!(out
+                .iter()
+                .all(|f| f.address == 0x16a && f.data[16] >> 5 == 3));
+            // The driver's own press: no wait for modeld's isolation mask.
+            lit += kick.isolate(out, None, 10.).len() as u32;
+            assert_eq!(kick.direction, if frame <= length { 3 } else { 0 });
+        }
+        // The start frame of the session sends nothing.
+        assert_eq!(lit, length - 1);
+        assert!(!kick.pulse.remote_pulse);
+    }
+
+    #[test]
+    fn a_remote_press_needs_the_kick_setting() {
+        // Unlike my branch: panda admits SPAS only on the Kick flag.
+        let (mut kick, mut writer) = ready(1);
+        kick.kick_setting = false;
+        let message = parked_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.pulse_request(cs, None, 1, 3);
+        assert_eq!((kick.direction, kick.pulse.end), (0, 0));
+        assert!(kick.aprk_blinkers(&mut writer, cs, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_kick_in_park_stays_dark_next_to_a_remote_press() {
+        // Only the remote pulse opens the gear gate: a kick pulse that was
+        // running when the car left D is cut, as before.
+        use log_capnp::{LaneChangeDirection as Direction, LaneChangeState as State};
+        let (mut kick, _) = ready(0);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let starting = model(State::LaneChangeStarting, Direction::Left, 1);
+        let starting = starting
+            .get_root_as_reader::<model_data_v2::Reader<'_>>()
+            .unwrap();
+        kick.pulse_request(cs, Some(starting), 1, 0);
+        assert_eq!(kick.direction, 3);
+        let parked = parked_cs();
+        let parked = parked
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.pulse_request(parked, Some(starting), 2, 0);
+        assert_eq!((kick.direction, kick.pulse.end), (0, 2));
     }
 }

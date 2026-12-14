@@ -6,6 +6,19 @@ pub const ENTRY_SPEED: f64 = 0.7;
 pub const MOVING_SPEED: f64 = 0.10;
 pub const APPROACH_ACCEL: f64 = -0.5;
 pub const STOP_LOWER_BAND: f64 = 0.20;
+/// StopGoLongAssist departure: no-lead departures already send 2.8-3.3.
+pub const DEPART_JERK_UPPER: f64 = 3.0;
+
+/// joongyu01 `CarController.update_stop_go_assist`: the JerkUpperLimit floor
+/// right after standstill, 0.0 when off. As in the planner, the departure
+/// boost needs the stop guard (stop strength above 0).
+pub fn depart_jerk_upper(mode: i32, stop_strength: i32, start_strength: i32) -> f64 {
+    if mode >= 2 && stop_strength > 0 && start_strength > 0 {
+        DEPART_JERK_UPPER + 0.4 * f64::from(start_strength - 5)
+    } else {
+        0.0
+    }
+}
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopPhase {
@@ -226,5 +239,83 @@ mod tests {
         assert_eq!(cmd.stop_req, 1);
         assert_eq!(cmd.raw, 0.0);
         assert_eq!(cmd.value, 0.0);
+    }
+
+    // Scenarios of joongyu01 `hyundai/tests/test_stopping.py`.
+    #[test]
+    fn roll_after_unconfirmed_hold_brakes_until_scc_holds() {
+        // route 0000007c: stopped by time (no SCC hold), then rolled back
+        // 1.55 m on zero aReq
+        let mut c = CanfdStopping {
+            unheld_brake: true,
+            ..CanfdStopping::default()
+        };
+        for _ in 0..20 {
+            step(&mut c, 0.02, false, 0.0);
+        }
+        assert_eq!(c.phase, StopPhase::Held);
+        let mut value = 0.0;
+        for _ in 0..40 {
+            let cmd = step(&mut c, 0.08, false, value);
+            value = cmd.value;
+            assert_eq!((cmd.stop_req, cmd.raw), (1, APPROACH_ACCEL));
+        }
+        assert_eq!(value, APPROACH_ACCEL);
+        // stopped again, still no SCC hold: keep braking
+        for _ in 0..50 {
+            let cmd = step(&mut c, 0.0, false, value);
+            assert_eq!(
+                (cmd.stop_req, cmd.raw, cmd.value),
+                (1, APPROACH_ACCEL, APPROACH_ACCEL)
+            );
+        }
+        let cmd = step(&mut c, 0.0, true, value);
+        assert_eq!((cmd.stop_req, cmd.raw, cmd.value), (1, 0.0, 0.0));
+    }
+
+    #[test]
+    fn unheld_roll_brake_ends_with_the_stop_request() {
+        let mut c = CanfdStopping {
+            unheld_brake: true,
+            ..CanfdStopping::default()
+        };
+        for _ in 0..20 {
+            step(&mut c, 0.02, false, 0.0);
+        }
+        assert_eq!(step(&mut c, 0.08, false, 0.0).raw, APPROACH_ACCEL);
+        let released = c.update(StopInput {
+            active: true,
+            requested: false,
+            speed: 0.3,
+            held: false,
+            accel: -0.5,
+            previous_value: -0.5,
+            jerk_u: 1.0,
+            jerk_l: 3.0,
+        });
+        assert!(released.is_none());
+        let mut cmd = step(&mut c, 0.02, false, 0.0);
+        for _ in 0..19 {
+            cmd = step(&mut c, 0.02, false, 0.0);
+        }
+        assert_eq!((cmd.raw, cmd.value), (0.0, 0.0));
+    }
+
+    #[test]
+    fn stop_go_strength_sets_departure_jerk() {
+        for (mode, stop, start, expected) in [
+            (0, 5, 5, 0.0),
+            (1, 5, 5, 0.0),
+            (2, 5, 1, 1.4),
+            (2, 5, 5, 3.0),
+            (2, 5, 10, 5.0),
+            (3, 5, 10, 5.0),
+            (2, 0, 10, 0.0),
+            (3, 0, 10, 0.0),
+            (2, 5, 0, 0.0),
+        ] {
+            let jerk = depart_jerk_upper(mode, stop, start);
+            assert!((jerk - expected).abs() < 1e-9, "{mode} {stop} {start}");
+        }
     }
 }
