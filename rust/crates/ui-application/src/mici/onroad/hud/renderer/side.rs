@@ -150,11 +150,6 @@ impl Hud {
         Ok(())
     }
     pub(super) fn traffic_info(&self) -> Result<Option<TrafficInfo>, crate::Error> {
-        if crate::signal_status::Status::from_messages(&self.context.messages.borrow().state)?
-            .paused
-        {
-            return Ok(Some(("paused".into(), "0".into(), None)));
-        }
         if self.debug_traffic {
             let stamps: [f64; 5] = std::array::from_fn(|_| (self.context.now_monotonic)());
             let now = (self.context.now_monotonic)();
@@ -229,10 +224,6 @@ impl Hud {
             return Ok(false);
         };
         let [x, y] = position;
-        if lamp == "paused" {
-            crate::signal_status::draw_pause(draw, x + 24., y, 24.)?;
-            return Ok(true);
-        }
         let center = Point {
             x: math::float(x + 24.0),
             y: math::float(y),
