@@ -1,26 +1,32 @@
 use super::{bad, Failure, Service, Value};
 use crate::json_fields::set;
 
+/// bluetooth/model.py ACTIONS: what a remote button can be mapped to.
+/// bvmLeft / bvmRight are from joongyu01/carrot-wip-dev; its hazard and
+/// hazardFast (the CanfdHazardTest trial) are not actions of this daemon.
+const ACTIONS: [&str; 19] = [
+    "none",
+    "accelCruise",
+    "decelCruise",
+    "gapAdjustCruise",
+    "lfaButton",
+    "cancel",
+    "accelCruiseLong",
+    "decelCruiseLong",
+    "gapAdjustCruiseLong",
+    "lfaButtonLong",
+    "cancelLong",
+    "laneLeft",
+    "laneRight",
+    "blinkerLeft",
+    "blinkerRight",
+    "paddleDecel",
+    "carrotCruise",
+    "bvmLeft",
+    "bvmRight",
+];
+
 pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
-    let actions = [
-        "none",
-        "accelCruise",
-        "decelCruise",
-        "gapAdjustCruise",
-        "lfaButton",
-        "cancel",
-        "accelCruiseLong",
-        "decelCruiseLong",
-        "gapAdjustCruiseLong",
-        "lfaButtonLong",
-        "cancelLong",
-        "laneLeft",
-        "laneRight",
-        "blinkerLeft",
-        "blinkerRight",
-        "paddleDecel",
-        "carrotCruise",
-    ];
     let defaults = [
         ("up", "accelCruise"),
         ("down", "decelCruise"),
@@ -36,7 +42,7 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         ("config", super::value(&service.settings())?),
         (
             "actions",
-            Value::Array(actions.into_iter().map(Value::text).collect()),
+            Value::Array(ACTIONS.into_iter().map(Value::text).collect()),
         ),
         (
             "defaults",
@@ -84,4 +90,30 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ACTIONS;
+
+    /// bluetooth/tests/test_input.py test_bvm_is_a_remote_action_on_the_blinker_journal
+    /// (validate_config): an action the page is offered must be one the
+    /// mapping save accepts.
+    #[test]
+    fn every_listed_action_can_be_saved_in_a_mapping() {
+        for action in ACTIONS {
+            let config = format!(
+                r#"{{"devices": {{"AA:BB:CC:DD:EE:FF": {{"name": "r", "profile": "generic",
+                    "enabled": true, "mapping": {{"key:115": "{action}"}}}}}}}}"#
+            );
+            assert!(
+                openpilot_bluetooth::Config::parse(&config).is_ok(),
+                "{action}"
+            );
+        }
+        assert!(ACTIONS.contains(&"bvmLeft") && ACTIONS.contains(&"bvmRight"));
+        let unknown = r#"{"devices": {"AA:BB:CC:DD:EE:FF": {"profile": "generic",
+            "mapping": {"key:115": "hazard"}}}}"#;
+        assert!(openpilot_bluetooth::Config::parse(unknown).is_err());
+    }
 }
