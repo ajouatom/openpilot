@@ -292,8 +292,10 @@ generator.
   Dispatcher coverage checks that the third fresh physical CANCEL press writes
   the session marker, retries until observed and publishes a valid neutral
   disabled state. Manager coverage clears that marker at ignition-on or manager
-  start and keeps dm2d alive while
-  stopping ordinary onroad model execution. Disabled Driver View coverage keeps
+  start, keeps dm2d alive, and stops the model process only for a saved
+  DriverMonitoringEnabled OFF; under the session marker the process keeps
+  running and test_dm_session_pause covers its in-process inference pause and
+  the Driver View exception. Disabled Driver View coverage keeps
   face preview while driver-state consumers gate alerts, lockout, forceDecel and
   the onroad driver-monitor indicator from the published disabled state.
 - Stock/DM2 policy, daemon-adapter and Bluetooth tests cover
