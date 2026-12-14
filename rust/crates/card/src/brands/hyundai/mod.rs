@@ -48,6 +48,7 @@ pub mod navigation;
 pub mod parameters;
 pub mod parser_inputs;
 pub mod pedal;
+pub mod remote_press;
 mod runtime;
 pub mod settings_float;
 pub mod side_radar;

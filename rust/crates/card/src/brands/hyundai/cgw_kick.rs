@@ -25,6 +25,14 @@
 //! car and 0x5B6 did not follow it (11-14), so 0x5B6 is tried next
 //! (joongyu 64abaefe3, never run on a car). Parked test only: 3/4 CGW1 plus
 //! 0x5B6, 5/6 0x5B6 alone (to tell which of the two lit a lamp).
+//!
+//! With `CanfdBlinkerKick` on as well, the request is my branch's
+//! `cgw_blinkers` (658496bd8) instead of the policy worker: `kick_pulse`
+//! (the driver's lane crossing, a model lane change start, a Bluetooth remote
+//! press) asks for the lamp. `ClassicCgwBlinker` stays the switch that lets
+//! panda admit CGW1; the lease, the journal and the isolation stay as they are.
+use super::kick::ModelLines;
+use super::kick_pulse::{self, KickPulse};
 use super::Error;
 use crate::blink::{
     owner::Owner,
@@ -33,12 +41,15 @@ use crate::blink::{
 };
 use openpilot_can::{Frame, Packet};
 use openpilot_cereal::car_capnp::car_state;
+use openpilot_cereal::log_capnp::model_data_v2;
 use openpilot_messaging::state::State as Subscribers;
 use openpilot_params::Params;
 use serde_json::json;
 use std::collections::VecDeque;
 
 pub const CGW1: u32 = 0x541;
+/// The classic steeringPressed threshold (`STEER_THRESHOLD`; CAN-FD is 250).
+const TORQUE_MIN: f64 = 150.;
 /// Lamp status the K5 DL3 2021 shows during a real flash (parked test only).
 pub const LAMP: u32 = 0x5B6;
 /// Stock 0x5B6 is 5 Hz; panda wants it within 500 ms.
@@ -169,6 +180,13 @@ pub struct CgwKick {
     /// The direction this cycle's request asks for (1 left, 2 right, 0).
     pub direction: u8,
     pub status: &'static str,
+    /// joongyu01/carrot-wip-dev: with `CanfdBlinkerKick` on, the lamp request
+    /// comes from `kick_pulse`, not from the policy worker.
+    pub pulse: KickPulse,
+    /// `CanfdBlinkerKick`.
+    kick_setting: bool,
+    /// `CanfdBlinkerKickModelMode`: 0 hold, 1 off, 2/3/4 = 3/5/7 flashes.
+    model_mode: i32,
 }
 
 impl CgwKick {
@@ -216,6 +234,9 @@ impl CgwKick {
             lamp_sent: 0,
             direction: 0,
             status: "idle",
+            pulse: KickPulse::default(),
+            kick_setting: false,
+            model_mode: 0,
         }
     }
 
@@ -229,10 +250,69 @@ impl CgwKick {
         self.setting = settings.get_bool("ClassicCgwBlinker").unwrap_or(false);
         self.onroad = settings.get_bool("IsOnroad").unwrap_or(false);
         self.test_setting = super::parameters::setting_int(settings, TEST_KEY).unwrap_or(0);
+        self.kick_setting = settings.get_bool("CanfdBlinkerKick").unwrap_or(false);
+        self.model_mode =
+            super::parameters::setting_int(settings, "CanfdBlinkerKickModelMode").unwrap_or(0);
     }
 
     fn enabled(&self) -> bool {
         self.configured && self.setting && self.onroad
+    }
+
+    /// joongyu01/carrot-wip-dev `cgw_blinkers` as this cycle's request while
+    /// `CanfdBlinkerKick` is on: `kick_pulse` replaces the policy worker's
+    /// direction. In D only, except a remote press (`remote`: 3 left,
+    /// 4 right); the hazard switch or the driver's own lever in the stock
+    /// frame ends the pulse. With the setting off the worker's request stays.
+    pub fn pulse_request(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        model: Option<model_data_v2::Reader<'_>>,
+        frame: u32,
+        remote: u8,
+        now: f64,
+    ) {
+        if !(self.enabled() && self.kick_setting) || self.test_side != 0 {
+            return;
+        }
+        let gear_drive = cs
+            .get_gear_shifter()
+            .unwrap_or(car_state::GearShifter::Unknown)
+            == car_state::GearShifter::Drive;
+        let lines = model.and_then(ModelLines::read);
+        let active = self.pulse.update(&kick_pulse::Input {
+            frame,
+            enabled: true,
+            model_mode: self.model_mode,
+            // carState reads the stock CGW1, never our lamp: the counted
+            // flashes also apply to the driver's own crossing.
+            cgw: true,
+            gear_drive,
+            cancel_latch: cs.get_cruise_cancel_state(),
+            lever: cs.get_blinker_lever() != 0,
+            trailer: cs.get_trailer_connected(),
+            lamp: cs.get_left_blinker() || cs.get_right_blinker(),
+            // Classic carState has no lane colour or navi events: always
+            // clear, so no yellow-line or tunnel guard here.
+            tunnel: cs.get_navi_tunnel() || cs.get_navi_roundabout(),
+            lane_colors: [
+                i32::from(cs.get_left_lane_line()),
+                i32::from(cs.get_right_lane_line()),
+            ],
+            torque: f64::from(cs.get_steering_torque()),
+            torque_min: TORQUE_MIN,
+            model: lines.as_ref().map(ModelLines::view),
+            remote,
+        });
+        let theirs = self.driver_active(now);
+        if active && theirs {
+            self.pulse.end = 0; // hazard or the driver's own lever: theirs
+        }
+        if active && self.pulse.start == frame {
+            self.pulse_side = 0; // a new pulse flashes from its own start
+        }
+        let run = active && !theirs && self.output_ready && (gear_drive || self.pulse.remote_pulse);
+        self.direction = if run { self.pulse.side - 2 } else { 0 };
     }
 
     /// The newest stock CGW1 on bus 0 (our own frames come back as 128+).
@@ -702,5 +782,234 @@ mod tests {
             "inside panda's 30 s trial"
         );
         assert!(*times.last().unwrap() > 31., "continues after the rearm");
+    }
+
+    // joongyu01/carrot-wip-dev `cgw_blinkers` (tests/test_aprk_blinkers.py,
+    // the cgw_step scenarios). panda's 5 s trial rules of my branch are not
+    // ported: this panda allows 30 s, which `tick` already mirrors.
+
+    use openpilot_cereal::log_capnp::{self, LaneChangeDirection, LaneChangeState};
+
+    /// Both switches on, the lease held, a fresh idle stock frame every cycle.
+    struct Bench {
+        k: CgwKick,
+        frame: u32,
+        gear: car_state::GearShifter,
+        stock: Option<[u8; 8]>,
+    }
+
+    fn model(
+        state: LaneChangeState,
+        direction: LaneChangeDirection,
+        mask: u8,
+    ) -> capnp::message::Builder<capnp::message::HeapAllocator> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut meta = message
+            .init_root::<log_capnp::model_data_v2::Builder<'_>>()
+            .init_meta();
+        meta.set_lane_change_state(state);
+        meta.set_lane_change_direction(direction);
+        meta.set_indicator_isolation_mask(mask);
+        message
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let mut k = CgwKick::new(true);
+            k.setting = true;
+            k.onroad = true;
+            k.kick_setting = true;
+            k.output_ready = true;
+            Self {
+                k,
+                frame: 1000,
+                gear: car_state::GearShifter::Drive,
+                stock: Some(IDLE),
+            }
+        }
+
+        /// A pulse that is already running, as the driver's crossing starts it.
+        fn crossing(&mut self, side: u8, frames: u32) {
+            self.k.pulse.side = side;
+            self.k.pulse.start = self.frame;
+            self.k.pulse.end = self.frame + frames;
+        }
+
+        /// The CGW1 frames of `frames` cycles as (frame, data).
+        fn run(
+            &mut self,
+            frames: u32,
+            model: Option<&capnp::message::Builder<capnp::message::HeapAllocator>>,
+            mut remote: u8,
+        ) -> Vec<(u32, Vec<u8>)> {
+            let mut message = capnp::message::Builder::new_default();
+            message
+                .init_root::<car_state::Builder<'_>>()
+                .set_gear_shifter(self.gear);
+            let cs = message
+                .get_root_as_reader::<car_state::Reader<'_>>()
+                .unwrap();
+            let model = model.map(|m| {
+                m.get_root_as_reader::<log_capnp::model_data_v2::Reader<'_>>()
+                    .unwrap()
+            });
+            let mut out = Vec::new();
+            for _ in 0..frames {
+                let now = f64::from(self.frame) * 0.01;
+                if let Some(stock) = self.stock {
+                    self.k.stock = Some(stock);
+                    self.k.stock_at = now;
+                }
+                self.k
+                    .pulse_request(cs, model, self.frame, std::mem::take(&mut remote), now);
+                // What `frames` does with the direction once modeld isolated it.
+                if matches!(self.k.direction, 1 | 2) {
+                    let stock = self.k.stock_ready(now).unwrap();
+                    if let Some(f) = self.k.emit(&stock, self.k.direction, now) {
+                        out.push((self.frame, f.data));
+                    }
+                } else {
+                    self.k.pulse_side = 0;
+                }
+                self.frame += 1;
+            }
+            out
+        }
+    }
+
+    /// Rising edges of a lamp bit.
+    fn flashes(sent: &[(u32, Vec<u8>)], byte: usize, bit: u8) -> usize {
+        let lamp: Vec<bool> = sent.iter().map(|(_, d)| d[byte] & bit != 0).collect();
+        lamp.iter()
+            .zip(std::iter::once(&false).chain(&lamp))
+            .filter(|(now, was)| **now && !**was)
+            .count()
+    }
+
+    #[test]
+    fn the_pulse_forges_cgw1_like_the_parked_test() {
+        let mut bench = Bench::new();
+        assert!(bench.run(50, None, 0).is_empty(), "nobody crossing");
+        let start = bench.frame;
+        bench.crossing(3, kick_pulse::PULSE_FRAMES);
+        let sent = bench.run(kick_pulse::PULSE_FRAMES + 20, None, 0);
+        // 60 ms for the 1 s pulse
+        let frames: Vec<u32> = sent.iter().map(|(f, _)| *f).collect();
+        let expected: Vec<u32> = (start..start + kick_pulse::PULSE_FRAMES)
+            .step_by(6)
+            .collect();
+        assert_eq!(frames, expected);
+        for (frame, data) in &sent {
+            assert_eq!((data[5] >> 1) & 3, 2, "left lever");
+            assert_eq!(data[7] >> 6, 0, "right lamp untouched");
+            // 0.35 s on / 0.35 s off from the kick
+            assert_eq!(data[2] & 0x08 != 0, (frame - start) / 35 % 2 == 0);
+            for i in [0, 1, 3, 4, 6] {
+                assert_eq!(data[i], IDLE[i]);
+            }
+        }
+        let mut bench = Bench::new();
+        bench.crossing(4, 30);
+        let sent = bench.run(30, None, 0);
+        assert!(!sent.is_empty());
+        assert!(sent
+            .iter()
+            .all(|(_, d)| (d[5] >> 1) & 3 == 1 && d[2] & 0x18 == IDLE[2] & 0x18));
+    }
+
+    #[test]
+    fn the_pulse_yields_to_the_driver_and_needs_d() {
+        // not in D: the pulse is cut
+        let mut bench = Bench::new();
+        bench.gear = car_state::GearShifter::Park;
+        bench.crossing(3, 100);
+        assert!(bench.run(30, None, 0).is_empty());
+        // hazard: the pulse is over
+        let mut bench = Bench::new();
+        bench.crossing(3, 100);
+        assert!(!bench.run(10, None, 0).is_empty());
+        let mut hazard = IDLE;
+        hazard[4] |= 0x02;
+        bench.stock = Some(hazard);
+        assert!(bench.run(10, None, 0).is_empty());
+        assert_eq!(bench.k.pulse.end, 0);
+        // the driver's own lever
+        let mut bench = Bench::new();
+        bench.crossing(4, 100);
+        bench.run(10, None, 0);
+        let mut lever = IDLE;
+        lever[5] |= 0x04;
+        bench.stock = Some(lever);
+        assert!(bench.run(10, None, 0).is_empty());
+        // no fresh stock frame to copy, or the lease lost: nothing sent
+        let mut bench = Bench::new();
+        bench.crossing(3, 100);
+        bench.run(10, None, 0);
+        bench.k.output_ready = false;
+        assert!(bench.run(10, None, 0).is_empty());
+    }
+
+    #[test]
+    fn counted_flashes_and_the_hold_follow_the_model_lane_change() {
+        let off = model(LaneChangeState::Off, LaneChangeDirection::None, 0);
+        let right = model(
+            LaneChangeState::LaneChangeStarting,
+            LaneChangeDirection::Right,
+            2,
+        );
+        let finishing = model(
+            LaneChangeState::LaneChangeFinishing,
+            LaneChangeDirection::Right,
+            2,
+        );
+        // mode 2: three flashes that outlast the change
+        let mut bench = Bench::new();
+        bench.k.model_mode = 2;
+        bench.run(20, Some(&off), 0);
+        let mut sent = bench.run(60, Some(&right), 0);
+        sent.extend(bench.run(40, Some(&finishing), 0));
+        sent.extend(bench.run(200, Some(&off), 0));
+        assert_eq!(flashes(&sent, 7, 0x40), 3);
+        // mode 0: held through 4 s of Starting, over with the change
+        let mut bench = Bench::new();
+        assert!(bench.run(20, Some(&off), 0).is_empty());
+        let sent = bench.run(400, Some(&right), 0);
+        assert_eq!(sent.len(), 400 / 6 + 1);
+        assert!(sent.iter().all(|(_, d)| (d[5] >> 1) & 3 == 1));
+        assert!(flashes(&sent, 7, 0x40) >= 5);
+        assert!(bench.run(50, Some(&off), 0).is_empty(), "cancelled or done");
+        // no mask bit for that side: no kick
+        let unowned = model(
+            LaneChangeState::LaneChangeStarting,
+            LaneChangeDirection::Right,
+            1,
+        );
+        let mut bench = Bench::new();
+        bench.run(20, Some(&off), 0);
+        assert!(bench.run(50, Some(&unowned), 0).is_empty());
+    }
+
+    #[test]
+    fn a_remote_press_blinks_on_cgw1_in_park() {
+        let mut bench = Bench::new();
+        bench.gear = car_state::GearShifter::Park;
+        let length = kick_pulse::REMOTE_FLASHES * kick_pulse::MODEL_FLASH_FRAMES;
+        let sent = bench.run(length + 20, None, 4);
+        assert_eq!(sent.len() as u32, length / 6);
+        assert!(sent.iter().all(|(_, d)| (d[5] >> 1) & 3 == 1));
+        assert_eq!(flashes(&sent, 7, 0x40), 3);
+        assert!(bench.run(50, None, 0).is_empty());
+    }
+
+    #[test]
+    fn without_canfd_blinker_kick_the_policy_request_stays() {
+        let mut bench = Bench::new();
+        bench.k.kick_setting = false;
+        bench.k.direction = 2; // the policy worker's request
+        bench.crossing(3, 100);
+        let sent = bench.run(12, None, 3);
+        assert_eq!(bench.k.direction, 2);
+        assert!(sent.iter().all(|(_, d)| (d[5] >> 1) & 3 == 1));
+        assert!(!bench.k.pulse.remote_pulse, "the press is not taken");
     }
 }

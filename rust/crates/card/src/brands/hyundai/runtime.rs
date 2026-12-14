@@ -3,6 +3,7 @@ use super::{
     config::CarConfig,
     controller::Controller,
     flags as f,
+    remote_press::{bvm_override, toggle_bvm, Press},
     state::{CanSetup, State},
     Error,
 };
@@ -27,6 +28,12 @@ pub struct Hyundai {
     spas_logged: (String, f64),
     pub kick: super::kick::Kick,
     kick_logged: &'static str,
+    /// card.py `remote_blinker`: the Bluetooth remote's blinker and BVM
+    /// presses.
+    remote: super::remote_press::RemotePress,
+    /// carcontroller `remote_bvm`: the view a remote press asked for (1 left,
+    /// 2 right) until it is pressed again.
+    remote_bvm: u8,
     /// `ClassicCgwBlinker` (classic CAN only, opt-in test switch).
     pub cgw: super::cgw_kick::CgwKick,
     cgw_logged: (&'static str, u8),
@@ -74,6 +81,8 @@ impl Hyundai {
             spas_logged: (String::new(), 0.),
             kick,
             kick_logged: "idle",
+            remote: super::remote_press::RemotePress::default(),
+            remote_bvm: 0,
             cgw,
             cgw_logged: ("idle", 0),
         })
@@ -128,6 +137,23 @@ impl Hyundai {
                 input.control.get_hud_control()?.get_physical_blinker_hold();
         }
         let now = input.now_ns as f64 * 1e-9;
+        // card.py `remote_blinker_update`: this cycle's press of the remote.
+        // A blinker press goes to whichever Kick this car has, a BVM press
+        // toggles the view where panda lets 0x400 out (its bus 0).
+        let bvm = self.state.config.flags & f::CANFD != 0 && self.state.config.bus.ecan % 4 == 0;
+        let press = if self.kick.configured || self.cgw.configured || bvm {
+            self.remote.read(input.monotonic_ns as f64 * 1e-9)
+        } else {
+            None
+        };
+        let press = match press {
+            Some(Press::Blinker(side)) => side,
+            Some(Press::Bvm(view)) if bvm => {
+                self.remote_bvm = toggle_bvm(self.remote_bvm, view);
+                0
+            }
+            _ => 0,
+        };
         if self.kick.configured {
             // carrot card.py `kick_valid`.
             let fresh = |name: &str| {
@@ -185,9 +211,14 @@ impl Hyundai {
                 None => self.kick.direction = 0,
             }
             // joongyu01/carrot-wip-dev: kick_pulse asks for the lamp; the
-            // policy worker's direction above is not used.
-            self.kick
-                .pulse_request(cs, input.model.filter(|_| valid), self.controller.frame);
+            // policy worker's direction above is not used, so one remote
+            // blinker press lights through the pulse alone.
+            self.kick.pulse_request(
+                cs,
+                input.model.filter(|_| valid),
+                self.controller.frame,
+                press,
+            );
             // The SPAS lease path owns APRK when it is on; an idle state
             // still gives the ECU back after the Kick was switched off.
             if self.kick.test_status != self.kick_logged {
@@ -236,13 +267,29 @@ impl Hyundai {
                 }
                 None => self.cgw.direction = 0,
             }
+            // joongyu01/carrot-wip-dev `cgw_blinkers`: with CanfdBlinkerKick
+            // on, kick_pulse asks for the lamp instead of the policy worker.
+            self.cgw.pulse_request(
+                cs,
+                input.model.filter(|_| valid),
+                self.controller.frame,
+                press,
+                now,
+            );
         }
         let engaged = input.control.get_enabled();
         let isolation_mask = input
             .model
             .and_then(|model| model.get_meta().ok())
             .map(|meta| meta.get_indicator_isolation_mask());
+        let frame = self.controller.frame;
         let mut output = self.controller.apply(&mut self.state, input)?;
+        bvm_override(
+            &mut output.can,
+            frame,
+            self.state.config.bus.ecan,
+            self.remote_bvm,
+        );
         if !spas_sends.is_empty() {
             spas_sends.append(&mut output.can);
             output.can = spas_sends;
