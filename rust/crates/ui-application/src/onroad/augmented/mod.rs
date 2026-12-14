@@ -289,6 +289,14 @@ impl Widget for Road {
         _: &mut dyn Draw,
     ) -> Result<(), Error> {
         if !self.context.big {
+            // With the OBD dongle connected the first tap names the side
+            // numbers for 5 s and stays on this screen; a tap while they
+            // show, or without the dongle, goes home as before.
+            if let Hud::Compact(hud) = &mut self.hud {
+                if hud.tap_shows_side_labels()? {
+                    return Ok(());
+                }
+            }
             self.state.release(frame.now);
         }
         Ok(())
@@ -484,6 +492,11 @@ impl Widget for Road {
             if big {
                 self.border(draw, rect)?;
             } else {
+                // The OBD side column: outside the scissor, under the traffic
+                // light and the confidence ball.
+                if let Hud::Compact(hud) = &mut self.hud {
+                    hud.draw_obd_side(rect, draw)?;
+                }
                 if let Some(traffic) = &mut self.traffic {
                     Self::render_child(traffic, rect, frame, draw)?;
                     if !traffic.visible() {

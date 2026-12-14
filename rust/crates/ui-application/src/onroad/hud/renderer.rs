@@ -274,7 +274,8 @@ impl Hud {
         self.plot.paint(draw, rect)?;
         self.date(draw)?;
         self.tpms(draw)?;
-        common::badge(&self.context, &mut self.jetson, draw, rect)?;
+        let egpu = common::badge(&self.context, &mut self.jetson, draw, rect)?;
+        super::can_badge::paint(&self.context, draw, rect, egpu)?;
         Ok(())
     }
 }

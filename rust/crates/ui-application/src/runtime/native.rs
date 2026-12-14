@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     context::{Actions, PrimeStatus, Translations},
     device::{Config as DeviceConfig, Device},
+    onroad::hud::can_badge,
     params::store::Store,
     services,
     state::{ModelStatus, UiState},
@@ -54,6 +55,10 @@ impl Runtime {
                     ))
                     .map(Into::into),
                     jetlink_badge: badges::badge(&saved, &link, &model, now).map(Into::into),
+                    can_link: can_badge::connected(
+                        &badges::read_json(Path::new(can_badge::PATH)),
+                        now,
+                    ),
                 })
                 .map_err(|error| crate::Error::Io(std::io::Error::other(error)))
         });

@@ -1,4 +1,4 @@
-use super::{icons::Layout, Alerts};
+use super::{case::mici_case, icons::Layout, Alerts};
 use crate::{onroad::alert::Alert, paint::color};
 use num_traits::ToPrimitive;
 use openpilot_ui_framework::{
@@ -60,10 +60,7 @@ impl Alerts {
         alert: &Alert,
         layout: &Layout,
     ) -> Result<(), Error> {
-        let title = alert
-            .text1
-            .to_lowercase()
-            .replace("calibrating: ", "calibrating:\n");
+        let title = mici_case(&alert.text1).replace("calibrating: ", "calibrating:\n");
         let length = title.chars().count();
         let second = length <= 16;
         let mut size = if length <= 12 {
@@ -97,7 +94,7 @@ impl Alerts {
             ..layout.rect
         });
         self.title.render(frame, draw)?;
-        let subtitle = alert.text2.to_lowercase();
+        let subtitle = mici_case(&alert.text2);
         if (second || alert.size != 1) && !subtitle.is_empty() {
             let y = f64::from(self.title.state.rect.y)
                 + self

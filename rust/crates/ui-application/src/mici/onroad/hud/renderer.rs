@@ -1,10 +1,18 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
+mod obd_side;
 mod panel;
 mod side;
+mod side_fit;
 mod speed_calib;
+mod usage_bars;
 mod wheel;
 use super::turn_intent::TurnIntent;
-use crate::{context::Context, onroad::hud::common, paint, state::messages};
+use crate::{
+    context::Context,
+    onroad::hud::{can_badge, common},
+    paint,
+    state::messages,
+};
 use openpilot_ui_framework::{
     animation::Filter,
     assets::Texture,
@@ -56,6 +64,13 @@ pub struct Hud {
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
+    /// Leftmost x of the right badges (eGPU / Jetson, CAN, calibration) in
+    /// the last paint; the usage bars stop short of it.
+    badges_left: f64,
+    /// Monotonic s until the names of the side column's numbers show
+    /// (obd_side.rs).
+    side_labels_until: f64,
+    side_entry: obd_side::Entry,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -94,6 +109,9 @@ impl Hud {
             critical: false,
             debug_speed: false,
             debug_traffic: false,
+            badges_left: f64::INFINITY,
+            side_labels_until: 0.0,
+            side_entry: obd_side::Entry::default(),
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
@@ -294,8 +312,21 @@ impl Widget for Hud {
             |draw| {
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
-                let bottom = common::badge(&self.context, &mut self.jetson, draw, self.state.rect)?;
-                self.speed_calib_badge(draw, bottom)
+                let rect = self.state.rect;
+                let egpu = common::badge(&self.context, &mut self.jetson, draw, rect)?;
+                let can = can_badge::paint(&self.context, draw, rect, egpu)?;
+                // CAN is the lowest badge when it shows: alone at the top or
+                // under the eGPU badge.
+                let bottom = can.or(egpu).map_or(f64::from(rect.y), |badge| {
+                    f64::from(badge.y) + f64::from(badge.height)
+                });
+                let calib = self.speed_calib_badge(draw, bottom)?;
+                self.badges_left = [egpu, can, calib]
+                    .into_iter()
+                    .flatten()
+                    .map(|badge| f64::from(badge.x))
+                    .fold(f64::INFINITY, f64::min);
+                Ok(())
             },
         );
         self.overlay = overlay;
