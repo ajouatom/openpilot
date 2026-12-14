@@ -105,6 +105,7 @@ pub enum Predicate {
     WebRtc,
     C3xLite,
     ClusterHud,
+    ObdBle,
     All(&'static [Predicate]),
     Any(&'static [Predicate]),
 }
@@ -174,6 +175,9 @@ impl Predicate {
             WebRtc => params.get_bool("CarrotVisionEnabled")?,
             C3xLite => started && params.get_bool("HardwareC3xLite")?,
             ClusterHud => caught(params.get_int("ClusterHud").map(|value| value == 1))?,
+            // Onroad only: offroad (or param off) stops obdd, which releases the BLE
+            // dongle for the phone app.
+            ObdBle => started && params.get_bool("ObdBleDongle")?,
             All(predicates) => {
                 for predicate in predicates {
                     if !predicate.evaluate(state, params, paths)? {
