@@ -1,10 +1,12 @@
 //! joongyu01/carrot-wip-dev (hyundaicanfd.py `create_ccnc_messages`): what the
-//! CCNC cluster shows while a lane change is held off.
+//! CCNC cluster shows while a lane change is held off or queued.
 //! - `carState.naviRoundabout` (lane_hold.rs: Kick and automatic lane changes
 //!   are held off after a roundabout sign): the flashing-red background,
 //!   engaged or not. A traffic-light background still wins.
 //! - `carState.naviTunnel`: a lane change asked for in a banned tunnel waits
 //!   for driver torque, so the cluster says why, for at least 2 s.
+//! - `modelV2.meta.laneChangeDouble`: a double one-touch queued a second lane
+//!   change. Shown until that change starts.
 use super::{
     wire::{get, Values},
     Error,
@@ -16,6 +18,9 @@ const HOLD_BACKGROUND: f64 = 6.;
 /// Not a DBC value: only clusters seen to draw it (`ccnc_display::non_dbc_car`).
 const TUNNEL_REFUSAL_TEXT: (&str, f64) = ("ALERTS_4", 215.);
 const TUNNEL_REFUSAL_FRAMES: u32 = 200;
+/// 0x1ea AUTOLANECHANGE_MSG 3 "Analyzing driving lane" (DBC value): the
+/// cluster has no text for a queued change, the user picked this one (11-09).
+const DOUBLE_CHANGE_TEXT: f64 = 3.;
 
 /// What one 0x161 frame reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,6 +61,13 @@ impl HoldDisplay {
             data.insert(field.into(), value);
         }
         Ok(())
+    }
+}
+
+/// 0x1ea: the queued second change of a double one-touch.
+pub fn adrv1ea(data: &mut Values, lane_change_double: bool) {
+    if lane_change_double {
+        data.insert("AUTOLANECHANGE_MSG".into(), DOUBLE_CHANGE_TEXT);
     }
 }
 
@@ -148,5 +160,15 @@ mod tests {
         let mut data = values(&[("BACKGROUND", 1.), ("ALERTS_4", 83.)]);
         HoldDisplay::default().adrv161(&mut data, &ask).unwrap();
         assert_eq!(data["ALERTS_4"], 83.);
+    }
+
+    // test_ccnc_cluster.py test_double_lane_change_shows_analyzing_lane_on_the_cluster
+    #[test]
+    fn a_queued_double_lane_change_shows_analyzing_driving_lane() {
+        for (double, expected) in [(false, 0.), (true, 3.)] {
+            let mut data = values(&[("AUTOLANECHANGE_MSG", 0.)]);
+            adrv1ea(&mut data, double);
+            assert_eq!(data["AUTOLANECHANGE_MSG"], expected);
+        }
     }
 }

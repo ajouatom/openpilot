@@ -61,6 +61,8 @@ pub struct ClusterInput<'a> {
     pub extras: &'a super::cluster_extras::ExtrasInput,
     /// carState.naviRoundabout, naviTunnel (lane_hold.rs).
     pub lane_hold: [bool; 2],
+    /// modelV2.meta.laneChangeDouble.
+    pub lane_change_double: bool,
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -226,6 +228,7 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
+            super::cluster_lane_change::adrv1ea(&mut data, i.lane_change_double);
             result.push(writer.frame("ADRV_0x1ea", i.bus.ecan, &data, counter)?);
         }
         if let Some(original) = source.ccnc162 {

@@ -220,6 +220,7 @@ pub fn messages(
             side_leads: model.sides,
             extras: &extras,
             lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
+            lane_change_double: model.lane_change_double,
         };
         let source = ClusterMessages {
             lfahda: captures.get("lfahda_cluster"),
