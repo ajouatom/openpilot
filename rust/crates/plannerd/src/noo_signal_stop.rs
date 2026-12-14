@@ -16,8 +16,6 @@
 //! A stop the driver made with the brake is held by the planner (`E2eStopped`), not by this;
 //! [`NooSignalStop::green_start`] tells when the light at hand ends it: a red seen while
 //! standing here with the control on, then a green, and the driving model plans to go as well.
-//! Only a guided left turn with its arrow starts by itself: going straight, the model reads a
-//! red with a left arrow as green in a quarter of the cases, so that green is only announced.
 use crate::tesla_traffic_stop::{Car, Decision, STOP_BUFFER};
 
 pub const MAX_AGE_NS: u64 = 500_000_000;
@@ -69,14 +67,6 @@ fn idle(reason: &str) -> Decision {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GreenStart {
-    /// The car starts by itself.
-    Go,
-    /// Only the green light alert.
-    Announce,
-}
-
 #[derive(Debug, Default)]
 pub struct NooSignalStop {
     active: bool,
@@ -110,28 +100,22 @@ impl NooSignalStop {
             && self.last_red.saturating_sub(self.red_since) >= RED_CONFIRM_NS
     }
 
-    /// What the green at a stop the driver made at this red allows. A guided left turn's green
-    /// already needs the arrow (`noo_aux.rs`). Straight on, a red with a left arrow can look
-    /// the same as a green (12-15: 5 of 21 stops), so it is announced and the driver starts.
-    /// A right turn, or a blinker the route does not explain, is the driver's. One
-    /// announcement for each red.
-    pub fn green_start(&mut self, cs: &Car) -> Option<GreenStart> {
-        if !self.stood_at_red
-            || !self.green_confirmed()
-            || !cs.model_go
-            || cs.gas_pressed
-            || cs.brake_pressed
-        {
-            return None;
-        }
-        match cs.turn {
-            -1 if !cs.blinkers[1] => Some(GreenStart::Go),
-            0 if cs.blinkers == [false; 2] => {
-                self.stood_at_red = false;
-                Some(GreenStart::Announce)
+    /// The car may leave a stop the driver made at this red. A guided left turn's green
+    /// already needs the arrow (`noo_aux.rs`); a right turn, or a blinker the route does not
+    /// explain, is the driver's.
+    /// Known limit, accepted by the user (12-15): straight on, a red with a left arrow can be
+    /// read as green (5 of 21 recorded stops). A full-resolution light model is to replace it.
+    pub fn green_start(&self, cs: &Car) -> bool {
+        self.stood_at_red
+            && self.green_confirmed()
+            && cs.model_go
+            && !cs.gas_pressed
+            && !cs.brake_pressed
+            && match cs.turn {
+                -1 => !cs.blinkers[1],
+                0 => cs.blinkers == [false; 2],
+                _ => false,
             }
-            _ => None,
-        }
     }
 
     fn release(&mut self, extra_m: f64) {
@@ -566,10 +550,9 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_stop_at_a_red_starts_on_the_arrow_and_announces_a_straight_green() {
+    fn a_driver_stop_at_a_red_starts_on_the_green() {
         // Standing at the line with the control on: red, then green, and the model plans to go.
-        use GreenStart::{Announce, Go};
-        let go = |drive: &mut Drive, light: u8, edit: fn(&mut Car)| {
+        let go = |drive: &Drive, light: u8, edit: fn(&mut Car)| {
             let mut car = drive.car(light, false);
             car.model_go = true;
             edit(&mut car);
@@ -577,32 +560,25 @@ mod tests {
         };
         let mut drive = Drive::new(0., 5.);
         drive.run(6, RED, false);
-        assert_eq!(go(&mut drive, RED, |_| {}), None);
+        assert!(!go(&drive, RED, |_| {}));
         drive.run(5, GREEN, false);
-        assert_eq!(
-            go(&mut drive, GREEN, |_| {}),
-            None,
-            "before the green is confirmed"
-        );
+        assert!(!go(&drive, GREEN, |_| {}), "before the green is confirmed");
         drive.run(7, GREEN, false);
-        assert_eq!(go(&mut drive, GREEN, |c| c.model_go = false), None);
-        assert_eq!(go(&mut drive, GREEN, |c| c.brake_pressed = true), None);
-        assert_eq!(go(&mut drive, GREEN, |c| c.blinkers = [true, false]), None);
-        assert_eq!(go(&mut drive, GREEN, |c| c.turn = 1), None);
-        let left = |c: &mut Car| {
+        assert!(go(&drive, GREEN, |_| {}));
+        assert!(!go(&drive, GREEN, |c| c.model_go = false));
+        assert!(!go(&drive, GREEN, |c| c.brake_pressed = true));
+        assert!(!go(&drive, GREEN, |c| c.blinkers = [true, false]));
+        assert!(go(&drive, GREEN, |c| {
             c.turn = -1;
             c.blinkers = [true, false];
-        };
-        assert_eq!(go(&mut drive, GREEN, left), Some(Go));
-        assert_eq!(go(&mut drive, GREEN, |_| {}), Some(Announce));
-        assert_eq!(go(&mut drive, GREEN, |_| {}), None, "once for each red");
+        }));
+        assert!(!go(&drive, GREEN, |c| c.turn = 1));
         // Once it moves the red here is over.
-        drive.run(6, RED, false);
         drive.speed = 1.;
         drive.run(1, GREEN, false);
         drive.speed = 0.;
         drive.run(12, GREEN, false);
-        assert_eq!(go(&mut drive, GREEN, |_| {}), None);
+        assert!(!go(&drive, GREEN, |_| {}));
     }
 
     #[test]
@@ -611,14 +587,14 @@ mod tests {
         drive.run(20, GREEN, false);
         let mut car = drive.car(GREEN, false);
         car.model_go = true;
-        assert_eq!(drive.stop.green_start(&car), None);
+        assert!(!drive.stop.green_start(&car));
         // The red was seen, but a soft hold or a disengagement came before the green.
         drive.run(6, RED, false);
         drive.now += FRAME;
         let off = drive.car(RED, false);
         drive.stop.update(&off, drive.now, true, false);
         drive.run(12, GREEN, false);
-        assert_eq!(drive.stop.green_start(&car), None);
+        assert!(!drive.stop.green_start(&car));
     }
 
     #[test]

@@ -93,10 +93,8 @@ impl LongitudinalPlanner {
                 input.enabled,
                 !reset && input.long_active_checks,
             );
-            if let Some(start) = self.noo_stop.green_start(&car) {
-                if carrot.start_on_noo_green(start, mono_clock) {
-                    decision.reason = "green_start".into();
-                }
+            if self.noo_stop.green_start(&car) && carrot.start_on_noo_green(mono_clock) {
+                decision.reason = "green_start".into();
             }
             self.tesla_blended = self.mpc.mode == PlannerMode::Blended && decision.active;
             if decision.active {
