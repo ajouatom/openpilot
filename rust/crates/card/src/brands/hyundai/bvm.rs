@@ -52,6 +52,15 @@ impl StockView {
             && self.can_nanos >= self.stock_nanos
             && self.can_nanos - self.stock_nanos < STOCK_HOLD_NANOS
     }
+
+    /// The last step before the frames go out: while the stock view is on,
+    /// none of our 0x400 leaves, whichever asked for it (CanfdBvmView,
+    /// CanfdBvmReverse or the Bluetooth remote's view).
+    pub fn yield_ours(&self, can: &mut Vec<Frame>, ecan: u8) {
+        if self.active() {
+            can.retain(|frame| !(frame.address == BVM_ADDR && frame.bus == ecan));
+        }
+    }
 }
 
 /// Normalize `CanfdBvmView` setting: 1..=4 views, 11..=16 raw byte4 = 1..=6, anything else off.
@@ -251,6 +260,27 @@ mod tests {
     }
 
     #[test]
+    fn yielding_drops_only_our_0x400_on_ecan() {
+        let frame = |address, bus| Frame {
+            address,
+            data: view(3),
+            bus,
+        };
+        let sends = || vec![frame(0x400, 0), frame(0x400, 1), frame(0x12a, 0)];
+        let kept = |stock: StockView| {
+            let mut can = sends();
+            stock.yield_ours(&mut can, 0);
+            can.iter().map(|f| (f.address, f.bus)).collect::<Vec<_>>()
+        };
+        let on = StockView {
+            can_nanos: 10 * S,
+            stock_nanos: 10 * S,
+        };
+        assert_eq!(kept(on), [(0x400, 1), (0x12a, 0)]);
+        assert_eq!(kept(StockView::default()).len(), 3);
+    }
+
+    #[test]
     fn reverse_left_steps_aside_for_the_right_blinker_view() {
         // 12-09 route 17 seg13, CanfdBvmReverse 1 in R: stock 0x400 byte 4 was 0 at 5 Hz, then 4 from 812.344 s
         // and 6 from 814.211 s while the right blinker ran, back to 0 after 815.781 s. We used to send 3 throughout.
@@ -273,11 +303,9 @@ mod tests {
                 seen.push(t);
             }
             stock.observe(&batch(u64::from(frame) * 10_000_000, value.map(view), 0), 0);
-            if !stock.active() {
-                if let Some(pkt) = view_frame(frame, 0, 0, 10, 1, true) {
-                    ours.push((t, pkt.data[4]));
-                }
-            }
+            let mut can: Vec<Frame> = view_frame(frame, 0, 0, 10, 1, true).into_iter().collect();
+            stock.yield_ours(&mut can, 0);
+            ours.extend(can.iter().map(|pkt| (t, pkt.data[4])));
         }
         assert!(ours.iter().all(|&(_, value)| value == 3));
         // from the first stock right-view frame we can see until 1 s after its last one: none of ours next to it
