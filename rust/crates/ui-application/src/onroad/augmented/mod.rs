@@ -173,7 +173,7 @@ impl Road {
             model,
             hud,
             alerts,
-            driver: onroad::driver_preview::DriverPreview::new(context.clone(), canvas, name)?,
+            driver: onroad::driver_preview::DriverPreview::new(context.clone()),
             vision: (!big).then(|| compact::vision_renderer::VisionRenderer::new(context.clone())),
             confidence: (!big).then(|| {
                 compact::confidence_ball::ConfidenceBall::new(context.clone(), 20.0, false)
