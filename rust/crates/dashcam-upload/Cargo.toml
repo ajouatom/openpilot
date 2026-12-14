@@ -25,4 +25,5 @@ base64 = "0.22"
 rustix = { version = "1", features = ["time","process"] }
 
 [dev-dependencies]
+openpilot-web-upload = { path = "../web-upload", features = ["test-support"] }
 tempfile = "3"

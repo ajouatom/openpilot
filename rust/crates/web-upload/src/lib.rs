@@ -6,6 +6,7 @@
 mod api;
 mod compatibility;
 mod connection;
+mod drive;
 mod folder;
 mod http;
 mod multipart;
@@ -18,6 +19,9 @@ pub use api::{
     create_session, create_session_with_purpose, health, post_bytes_socket, post_json_total,
     send_complete,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use drive::fixture as drive_fixture;
+pub use drive::{drive_config_path, Drive, DriveError, DRIVE_ROOT_FOLDER};
 pub use folder::{FolderUpload, Observer, Progress, CHUNK_SIZE};
 pub use multipart::TmuxUpload;
 pub use openpilot_logging::{Fields, Value};
@@ -33,6 +37,8 @@ pub use webdav::{LocalFiles, RouteSegment, WebDav, WebDavError};
 pub enum Error {
     #[error(transparent)]
     WebDav(#[from] WebDavError),
+    #[error(transparent)]
+    Drive(#[from] DriveError),
     #[error("web upload URL must start with http:// or https://")]
     InvalidBaseUrl,
     #[error("web upload URL is not configured")]

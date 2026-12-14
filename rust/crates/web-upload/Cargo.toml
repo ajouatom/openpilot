@@ -9,6 +9,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# the fake Google Drive server, for this crate's and dashcam-upload's tests
+test-support = []
+
 [dependencies]
 openpilot-logging = { path = "../logging" }
 openpilot-runtime-core = { path = "../runtime-core" }

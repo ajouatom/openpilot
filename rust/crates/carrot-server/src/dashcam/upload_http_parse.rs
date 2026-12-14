@@ -43,6 +43,29 @@ pub(super) fn segments(body: &Value) -> Result<Vec<String>, Failure> {
     }
     Ok(segments)
 }
+/// My Python's `request_upload_target`: true sends the job to the owner's Google Drive.
+pub(super) fn drive_target(
+    body: &Value,
+    configured: impl FnOnce() -> bool,
+) -> Result<bool, Failure> {
+    let target = body.get("target");
+    if !body.has("target") || target.text_eq("web") {
+        return Ok(false);
+    }
+    if !target.text_eq("drive") {
+        return Err(Failure::http(400, "target must be web or drive"));
+    }
+    if !configured() {
+        return Err(Failure::http(409, "Google Drive is not configured"));
+    }
+    Ok(true)
+}
+/// The segments and the destination of an upload job.
+pub(super) fn start(body: &Value) -> Result<(Vec<String>, bool), Failure> {
+    let segments = segments(body)?;
+    let drive = drive_target(body, openpilot_web_upload::Drive::configured)?;
+    Ok((segments, drive))
+}
 pub(super) fn cancel_id(body: &Value) -> Result<String, Failure> {
     object(body)?;
     let id = body.get("id");
@@ -84,5 +107,23 @@ mod tests {
         }
         assert!(!include_all_files(&Value::parse("{}").unwrap()).unwrap());
         assert!(include_all_files(&Value::parse("{\"includeAllFiles\":true}").unwrap()).unwrap());
+    }
+    #[test]
+    fn upload_target_request() {
+        for (body, configured, expected) in [
+            ("{}", false, Ok(false)),
+            ("{\"target\":\"web\"}", false, Ok(false)),
+            ("{\"target\":\"drive\"}", true, Ok(true)),
+            ("{\"target\":\"drive\"}", false, Err(409)),
+            ("{\"target\":\"ftp\"}", true, Err(400)),
+            ("{\"target\":null}", true, Err(400)),
+        ] {
+            let target = drive_target(&Value::parse(body).unwrap(), || configured);
+            let target = target.map_err(|error| match error {
+                Failure::Http { status, .. } => status,
+                _ => 0,
+            });
+            assert_eq!(target, expected, "{body}");
+        }
     }
 }
