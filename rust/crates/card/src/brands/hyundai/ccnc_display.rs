@@ -3,6 +3,8 @@
 //! the stock HDA2 display does. Both keys default to 0, which turns off only
 //! the items gated on them. Evidence and per-value cluster tests are in
 //! carrot's comments; the values below are copied unchanged.
+//! joongyu01/carrot-wip-dev has neither key: controller_hud.rs feeds `display`
+//! and `traffic_background` true, so every item here is always on.
 use super::{wire::Values, Error};
 
 /// 0x161 LANELINE_*: draws nothing on the IONIQ 5 PE cluster (not a DBC value).

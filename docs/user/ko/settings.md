@@ -306,7 +306,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
 | 현대·기아 | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC 연결 방식, LDWS 차량과 카메라 구간 햅틱 |
-| CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 차량, 계기판 직접 송신, 차로변경 깜빡이 자동, CAN FD 디버그·HDP 기능과 CCNC 계기판 표시 옵션, 계기판 사각지대 카메라 표시 |
+| CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 차량, 계기판 직접 송신, 차로변경 깜빡이 자동, CAN FD 디버그·HDP 기능과 CCNC 계기판 표시 옵션, 계기판 사각지대 카메라 표시 |
 | 레이더 | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC·전방 레이더(지원되는 Bosch passive 수신 포함), 전방 트랙 좌우 보정, 코너 레이더와 당근레이더 처리·컷인 감도 |
 | 운전자 모니터링 | `DriverMonitoringEnabled`(검색 전용), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | 운전자 모니터링과 일부 차량 경고음 처리 |
 | 차량 보조 | `MaxAngleFrames`, `SpeedFromPCM` | 최대 조향각 관련 프레임과 순정 SCC 속도 제어 방식 |
@@ -498,6 +498,9 @@ CCNC 계기판(`CcncClusterDisplay`에 적은 차량):
 - HDP 차간: HDP가 켜져 있으면 실제 차간 단계를 표시합니다(이전에는 항상 4). 1~3단계는 HDP 간격 스타일로 그리고, 차간을 바꾸면 순정 「차간거리 N」 팝업을 2초 띄웁니다.
 - 측면 물체: 순정 프레임이 거리 0으로 보낸 측면 박스를 회색 차로 그립니다.
 - 정차 중 아이콘: 조향이 켜진 인게이지 상태면 조향이 쉬는 정차 중에도 조향·차로변경 아이콘을 유지합니다.
+- 순정형 표시: 모델과 카메라가 모두 못 보는 차선은 그리지 않고, 카메라가 점선으로 본 차선은 점선으로 그립니다(아이오닉5 PE·그랜저 GN7·EV4). 조향 상태에 따라 차로 색을 바꾸고, 앞차 링을 오픈파일럿 목표 차간 거리에 두며(크루즈가 아닐 때는 흰 링), 크루즈를 켜거나 끌 때 순정 팝업을 2초 띄우고, 오픈파일럿 경고 일부를 순정 문구로 띄웁니다. 크루즈 또는 조향 중에는 HDP 아이콘을 켭니다(아이오닉5 PE·그랜저 GN7·EV4).
+- 신호등 배경: 오픈파일럿이 빨간불을 감지하는 동안 빨간 배경, 초록불로 바뀐 뒤 2초만 초록 배경입니다.
+- 차로변경 보류: 회전교차로 표지 뒤 차로변경을 보류하는 동안 배경이 빨갛게 점멸합니다. 차로변경 금지 터널에서 조향 중 깜빡이를 켜면 터널 작동 불가 문구를 띄웁니다(아이오닉5 PE·그랜저 GN7·EV4).
 
 현대·기아 CAN-FD 카메라 SCC + 오픈파일럿 롱컨:
 

@@ -6,10 +6,10 @@ use openpilot_cereal::car_capnp::{car_control, car_state};
 
 pub fn input(
     input: (car_control::Reader<'_>, &State, &Model),
-    context: (&Settings, &Command, u32, i32, (bool, bool)),
+    context: (&Settings, &Command, u32, i32),
 ) -> Result<HudInput, Error> {
     let (cc, state, model) = input;
-    let (settings, command, frame, lane_check, (cluster_display, traffic_background)) = context;
+    let (settings, command, frame, lane_check) = context;
     let candidate = state.config.candidate.as_str();
     let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
     let hud = cc.get_hud_control()?;
@@ -51,8 +51,11 @@ pub fn input(
         desire: model.desire,
         standstill: cs.get_standstill(),
         ccnc: super::ccnc_display::CcncInput {
-            display: cluster_display,
-            traffic_background,
+            // joongyu01/carrot-wip-dev has no key for these items and no
+            // IONIQ 9 / EV9 lane exception: always on, every CCNC car.
+            // CcncClusterDisplay only adds the cluster_extras items now.
+            display: true,
+            traffic_background: true,
             traffic_state: hud.get_traffic_state(),
             desired_distance: f64::from(hud.get_desired_distance()),
             alert_type: hud
@@ -64,7 +67,7 @@ pub fn input(
             lat_hud: hud.get_lat_hud_state(),
             lane_probs: model.lane_probs,
             non_dbc_car: super::ccnc_display::non_dbc_car(candidate),
-            lane_wip_car: super::ccnc_display::lane_wip_car(candidate),
+            lane_wip_car: false,
         },
     })
 }

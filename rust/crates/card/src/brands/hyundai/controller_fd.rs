@@ -36,7 +36,7 @@ pub fn messages(
             .extras
             .observe(c.frame, set_kph, cc.get_enabled(), button);
         cluster_extras::ExtrasInput {
-            display: c.ccnc_keys.0,
+            display: c.ccnc_extras,
             probe: cluster_extras::Probe::from_debug(c.settings.debug),
             nav: model.nav,
             v_ego_kph: f64::from(cs.get_v_ego_cluster()) * 3.6,
@@ -161,10 +161,8 @@ pub fn messages(
         c.jerk(input, command)?;
         if c.frame.is_multiple_of(100) {
             c.lane_check = super::parameters::setting_int(&state.settings, "LaneLineCheck")?;
-            c.ccnc_keys = (
-                super::parameters::setting_int(&state.settings, "CcncClusterDisplay")? > 0,
-                super::parameters::setting_int(&state.settings, "CcncTrafficBackground")? > 0,
-            );
+            c.ccnc_extras =
+                super::parameters::setting_int(&state.settings, "CcncClusterDisplay")? > 0;
             c.front_radar_side = u8::try_from(
                 super::parameters::setting_int(&state.settings, "CcncFrontRadarSide")?.clamp(0, 2),
             )
@@ -197,7 +195,7 @@ pub fn messages(
             flags: config.flags,
             hud: controller_hud::input(
                 (cc, state, model),
-                (&c.settings, command, c.frame, c.lane_check, c.ccnc_keys),
+                (&c.settings, command, c.frame, c.lane_check),
             )?,
             main_mode: state.main_mode,
             acc_mode: state.acc_mode,
@@ -221,6 +219,8 @@ pub fn messages(
             front_radar_side: c.front_radar_side,
             side_leads: model.sides,
             extras: &extras,
+            lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
+            lane_change_double: model.lane_change_double,
         };
         let source = ClusterMessages {
             lfahda: captures.get("lfahda_cluster"),

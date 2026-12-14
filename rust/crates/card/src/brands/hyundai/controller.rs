@@ -32,8 +32,8 @@ pub struct Controller {
     pub blink_hold: super::blink_hold::BlinkHold,
     /// carrot `create_ccnc_messages` state (PR580: camera sync, CCNC display).
     pub cluster: super::canfd_cluster::ClusterState,
-    /// CcncClusterDisplay / CcncTrafficBackground, read every second.
-    pub ccnc_keys: (bool, bool),
+    /// CcncClusterDisplay (the cluster_extras items), read every second.
+    pub ccnc_extras: bool,
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
@@ -69,7 +69,7 @@ impl Controller {
             lateral: LeadLateralFilter::default(),
             blink_hold: super::blink_hold::BlinkHold::default(),
             cluster: super::canfd_cluster::ClusterState::default(),
-            ccnc_keys: (false, false),
+            ccnc_extras: false,
             front_radar_side: 0,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {
                 Some(CanfdStopping::default())

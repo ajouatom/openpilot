@@ -15,6 +15,8 @@ pub struct Model {
     /// laneLineProbs[1], [2] (CcncClusterDisplay).
     pub lane_probs: Option<[f64; 2]>,
     pub blinker_hold: u8,
+    /// modelV2.meta.laneChangeDouble (cluster_lane_change).
+    pub lane_change_double: bool,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
     pub sides: [Option<SideLead>; 2],
     /// carrotMan speed limit (cluster sign, SLA arrow).
@@ -46,6 +48,7 @@ impl Model {
             ret.desire = meta.get_desire()?.into();
             ret.blinker_hold = u8::try_from(u16::from(meta.get_lane_change_blinker_hold()?))
                 .map_err(|_| Error::Numeric)?;
+            ret.lane_change_double = meta.get_lane_change_double();
             let lanes = model.get_lane_lines()?;
             if lanes.len() >= 3 {
                 let left = lanes.get(1).get_y()?;

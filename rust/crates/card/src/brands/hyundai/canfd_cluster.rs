@@ -29,6 +29,7 @@ pub struct ClusterState {
     pub display: super::ccnc_display::CcncDisplay,
     pub side_radar: super::side_radar::SideRadar,
     pub extras: super::cluster_extras::Extras,
+    pub lane_hold: super::cluster_lane_change::HoldDisplay,
 }
 
 pub struct ClusterInput<'a> {
@@ -58,6 +59,10 @@ pub struct ClusterInput<'a> {
     pub side_leads: [Option<super::side_radar::SideLead>; 2],
     /// CcncClusterDisplay extras and the CanfdDebug probe.
     pub extras: &'a super::cluster_extras::ExtrasInput,
+    /// carState.naviRoundabout, naviTunnel (lane_hold.rs).
+    pub lane_hold: [bool; 2],
+    /// modelV2.meta.laneChangeDouble.
+    pub lane_change_double: bool,
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -181,6 +186,18 @@ pub fn messages(
             let mut data = original.clone();
             let counter = remove_counter(&mut data)?;
             cluster_hud::hud(&mut data, &i.hud, &mut state.display)?;
+            state.lane_hold.adrv161(
+                &mut data,
+                &super::cluster_lane_change::HoldInput {
+                    frame,
+                    roundabout: i.lane_hold[0],
+                    tunnel: i.lane_hold[1],
+                    lat_active: i.hud.active,
+                    blinker: i.hud.blinker,
+                    desire: i.hud.desire,
+                    non_dbc_car: i.hud.ccnc.non_dbc_car,
+                },
+            )?;
             super::cluster_extras::adrv161(&mut data, i.extras)?;
             result.push(writer.frame("ADRV_0x161", i.bus.ecan, &data, counter)?);
         }
@@ -211,6 +228,7 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
+            super::cluster_lane_change::adrv1ea(&mut data, i.lane_change_double);
             result.push(writer.frame("ADRV_0x1ea", i.bus.ecan, &data, counter)?);
         }
         if let Some(original) = source.ccnc162 {
