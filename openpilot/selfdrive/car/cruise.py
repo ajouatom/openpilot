@@ -160,7 +160,14 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.selfdrived.events import Events
 #EventName = log.OnroadEvent.EventName
 
+CLUSTER_SIGN_HOLD_M = 150.  # the cluster blanks its limit sign at pull-outs/junctions (12-14 R37: 40 m before RES+)
+
+
 class VCruiseCarrot:
+  # Class defaults keep VCruiseCarrot.__new__ test helpers working; update_v_cruise sets them per instance.
+  _cluster_limit_kph = 0
+  _cluster_limit_hold_m = 0.
+
   def __init__(self, CP):
     self.CP = CP
     self.bluetooth_commands = CommandReader('cruise')
@@ -345,6 +352,7 @@ class VCruiseCarrot:
     self.update_params(is_metric)
     params_end, params_cpu_end = time.monotonic_ns(), time.thread_time_ns()
     self.frame += 1
+    self._update_cluster_limit(CS)
     if CS.gearShifter != GearShifter.drive:
       self.autoCruiseControl_cancel_timer = 20 * 100  # 20 sec
     else:
@@ -641,7 +649,21 @@ class VCruiseCarrot:
     # The road limit only while a source is live: the car reports one this cycle, or the navigation app / KISA does.
     # A stale value (boot 30, or the last highway limit after leaving it) once engaged SET- at 30 from 100 km/h.
     live = getattr(CS, 'speedLimit', 0) > 0 or self._road_limit_live
-    return self.nRoadLimitSpeed if live and self.nRoadLimitSpeed > 0 else 0
+    if live and self.nRoadLimitSpeed > 0:
+      return self.nRoadLimitSpeed
+    # Fallback: the sign the cluster shows. On LinkClass 0/5 roads the car reports no road limit, only cameras
+    # (12-14 R37: nine engages at a stop gave 5-12 while the cluster had shown 50 until 40 m earlier).
+    return self._cluster_limit_kph
+
+  def _update_cluster_limit(self, CS):
+    # Distance-only hold: the sign blanks at pull-outs while the road is the same; a stop must not expire it.
+    sign = getattr(CS, 'clusterSpeedLimit', 0.)
+    if sign > 0:
+      self._cluster_limit_kph, self._cluster_limit_hold_m = int(round(sign)), CLUSTER_SIGN_HOLD_M
+    elif self._cluster_limit_hold_m > 0:
+      self._cluster_limit_hold_m -= max(CS.vEgo, 0.) * 0.01  # update_v_cruise runs at 100 Hz (DT_CTRL)
+      if self._cluster_limit_hold_m <= 0:
+        self._cluster_limit_kph = 0
 
   def _update_cruise_buttons(self, CS, CC, v_cruise_kph):
     command_start, command_cpu_start = time.monotonic_ns(), time.thread_time_ns()

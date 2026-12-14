@@ -2524,6 +2524,15 @@ class CarState(CarStateBase):
     return (timestamp > 0 and 0 <= age <= CANFD_NAVI_STATUS_TIMEOUT_NS and
             not parser.bus_timeout and len(parser.dat.get(address, b"")) == size)
 
+  def _cluster_speed_limit(self, cp, cp_cam):
+    # The road-limit sign the cluster shows (CCNC 0x162 SPEEDLIMIT, 0 = blank). 0x4A3 carries no road limit on
+    # LinkClass 0/5 roads, where this sign is the only one (12-14 rlogs). The cached dict keeps its last values when
+    # 0x162 stops, so require a fresh frame.
+    if self.ccnc_0x162 is None or not self._pv5_navi_message_fresh(cp, cp_cam, "CCNC_0x162", 0x162, 32):
+      return 0.
+    raw = self.ccnc_0x162.get("SPEEDLIMIT", 0)
+    return float(raw if self.is_metric else raw * CV.MPH_TO_KPH) if 0 < raw < 255 else 0.
+
   def _update_pv5_camera_warning(self, cp, cp_alt):
     # A-CAN 0x380 bit 6 pulses for about five seconds; neither its falling
     # edge nor byte value 0x04 proves passage. Finish an associated distance
@@ -3735,6 +3744,7 @@ class CarState(CarStateBase):
 
     if self.canfd_wrapped_navi:
       speed_limit_cam = self._update_pv5_camera_warning(cp, cp_alt)
+    ret.clusterSpeedLimit = self._cluster_speed_limit(cp, cp_cam)
 
     ret.gearStep = cp.vl["GEAR"]["GEAR_STEP"] if self.GEAR else 0
     if 1 <= ret.gearStep <= 8 and ret.gearShifter == GearShifter.unknown:

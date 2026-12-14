@@ -323,6 +323,7 @@ struct CarState {
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
   paddlePause @142 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
+  clusterSpeedLimit @143 :Float32; # joongyu01: road-limit sign the cluster shows (CAN-FD CCNC 0x162 SPEEDLIMIT), kph; 0 blank, stale or unknown. Read only by AutoRoadSpeedOnEngage, never folded into speedLimit
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

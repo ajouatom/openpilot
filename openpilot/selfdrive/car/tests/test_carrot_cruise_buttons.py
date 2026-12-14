@@ -958,3 +958,47 @@ def test_resume_engage_ignores_a_stale_road_limit(live, expected):
   helper.v_ego_kph_set = 0
   helper.autoRoadSpeedOnEngage, helper.nRoadLimitSpeed, helper._road_limit_live = True, 50, live
   assert helper._update_cruise_buttons(CS, CC, 80) == expected
+
+
+@pytest.mark.parametrize("cluster, expected", [(50, 50), (0, 5)])
+def test_resume_engage_falls_back_to_the_cluster_sign(cluster, expected):
+  # 12-14 R37: no live navi/car limit at a stop, the cluster sign had shown 50 -> first RES+ starts at 50
+  helper, CS, CC = make_cruise_helper(81, 0, carrot_cruise_active=False, cruise_enabled=False, cruise_speed_initialized=False)
+  helper.v_ego_kph_set = 0
+  helper.autoRoadSpeedOnEngage, helper.nRoadLimitSpeed, helper._road_limit_live = True, 50, False
+  helper._cluster_limit_kph = cluster
+  assert helper._update_cruise_buttons(CS, CC, 80) == expected
+
+
+@pytest.mark.parametrize("live, car_limit, expected", [
+  (False, 0, 50),   # no live source: the cluster sign
+  (False, 60, 60),  # the car reports a limit this cycle: it stays first
+  (True, 0, 60),    # navigation app / KISA live: it stays first
+])
+def test_set_engage_prefers_live_limits_over_the_cluster_sign(live, car_limit, expected):
+  helper, CS, CC = make_cruise_helper(81, 0, carrot_cruise_active=False, cruise_enabled=False)
+  helper._prepare_buttons = lambda CS, v_cruise_kph, remote=None: (v_cruise_kph, ButtonType.decelCruise, False)
+  helper.v_ego_kph_set, helper.nRoadLimitSpeed, helper._road_limit_live = 100, 60, live
+  helper.autoRoadSpeedOnEngage, helper._cluster_limit_kph = True, 50
+  CS.speedLimit = car_limit
+  assert helper._update_cruise_buttons(CS, CC, 64) == expected
+
+
+def test_cluster_sign_is_held_150_m_after_it_blanks_and_not_by_time():
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  helper._update_cluster_limit(car.CarState(clusterSpeedLimit=50., vEgo=10.))
+  assert helper._cluster_limit_kph == 50
+
+  blank_moving, blank_stopped = car.CarState(clusterSpeedLimit=0., vEgo=10.), car.CarState(clusterSpeedLimit=0., vEgo=0.)
+  for _ in range(1000):  # 1000 cycles stopped: a stop never expires the sign
+    helper._update_cluster_limit(blank_stopped)
+  assert helper._cluster_limit_kph == 50
+  for _ in range(1490):  # 149 m at 10 m/s, 100 Hz
+    helper._update_cluster_limit(blank_moving)
+  assert helper._cluster_limit_kph == 50
+  for _ in range(20):    # past 150 m
+    helper._update_cluster_limit(blank_moving)
+  assert helper._cluster_limit_kph == 0
+
+  helper._update_cluster_limit(car.CarState(clusterSpeedLimit=40., vEgo=10.))  # a new sign replaces it at once
+  assert helper._cluster_limit_kph == 40
