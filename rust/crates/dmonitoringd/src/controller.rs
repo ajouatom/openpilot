@@ -5,7 +5,11 @@ use openpilot_cereal::{
 };
 use openpilot_desire::command::CommandReader;
 use openpilot_messaging::state::State;
-use openpilot_monitoring::{context::*, DriverMonitoring2};
+use openpilot_monitoring::{
+    config::{experimental_mode, pda_test_level},
+    context::*,
+    DriverMonitoring2,
+};
 use openpilot_params::Params;
 
 pub const TOPICS: &[&str] = &[
@@ -24,6 +28,12 @@ pub struct Controller {
     demo: bool,
     rhd_saved: bool,
     enabled: bool,
+    /// `DriverMonitoringEnabled` and the session marker as last read: the
+    /// re-enable gesture never turns on a DM that is off in the settings.
+    setting_enabled: bool,
+    session_disabled: bool,
+    /// Read the settings on the next frame, not at the two-second cadence.
+    settings_due: bool,
     frame: u32,
     traffic: TrafficContext,
     inputs: InteractionEdges,
@@ -168,15 +178,19 @@ impl Controller {
         let mut monitoring = DriverMonitoring2::new(
             params.get_bool("IsRhdDetected")?,
             params.get_bool("AlwaysOnDM")?,
-            setting(params, "DriverMonitoringMode")? == 1,
+            experimental_mode(setting(params, "DriverMonitoringMode")?),
         );
         monitoring.monitor.too_distracted = params.get_bool("DriverTooDistracted")?;
+        let setting_enabled = params.get_bool("DriverMonitoringEnabled")?;
+        let session_disabled = params.get_bool("DriverMonitoringSessionDisabled")?;
         Ok(Self {
             monitoring,
             demo: params.get_bool("IsDriverViewEnabled")?,
             rhd_saved: params.get_bool("IsRhdDetected")?,
-            enabled: params.get_bool("DriverMonitoringEnabled")?
-                && !params.get_bool("DriverMonitoringSessionDisabled")?,
+            enabled: setting_enabled && !session_disabled,
+            setting_enabled,
+            session_disabled,
+            settings_due: false,
             frame: 0,
             traffic: TrafficContext::default(),
             inputs: InteractionEdges::default(),
@@ -221,19 +235,23 @@ impl Controller {
     pub fn refresh(&mut self, params: &Params) -> Result<(), Error> {
         let now = monotonic();
         if now >= self.next_mode_check {
-            self.monitoring
-                .set_experimental(setting(params, "DriverMonitoringMode")? == 1);
+            // DriverMonitoringMode 2/3 are experimental plus the work-PDA trial
+            // reliefs (joongyu01/carrot-wip-dev 10d2dd2be).
+            let mode = setting(params, "DriverMonitoringMode")?;
+            self.monitoring.set_experimental(experimental_mode(mode));
+            self.monitoring.monitor.pda_test_mode = pda_test_level(mode);
             self.next_mode_check = now + 0.5;
         }
-        if self.frame.is_multiple_of(40) {
+        if std::mem::take(&mut self.settings_due) || self.frame.is_multiple_of(40) {
             apply_test_disable(params)?;
-            let enabled = params.get_bool("DriverMonitoringEnabled")?
-                && !params.get_bool("DriverMonitoringSessionDisabled")?;
+            self.setting_enabled = params.get_bool("DriverMonitoringEnabled")?;
+            self.session_disabled = params.get_bool("DriverMonitoringSessionDisabled")?;
+            let enabled = self.setting_enabled && !self.session_disabled;
             if enabled && !self.enabled {
                 self.monitoring = DriverMonitoring2::new(
                     params.get_bool("IsRhdDetected")?,
                     params.get_bool("AlwaysOnDM")?,
-                    setting(params, "DriverMonitoringMode")? == 1,
+                    experimental_mode(setting(params, "DriverMonitoringMode")?),
                 );
                 self.monitoring.monitor.too_distracted = params.get_bool("DriverTooDistracted")?;
                 self.strict = true;
@@ -302,9 +320,21 @@ impl Controller {
         } else {
             raw
         };
-        if self.enabled && self.cancel.update(time, &physical) {
-            self.enabled = false;
-            params.put_bool("DriverMonitoringSessionDisabled", true)?;
+        // joongyu01/carrot-wip-dev 5d73066f7 (owner 12-13): the same three
+        // presses bring a session-disabled DM back for this drive. A DM turned
+        // off in the settings (DriverMonitoringEnabled) is not touched. Both
+        // writes are synchronous here, so the source's retry-until-observed
+        // state is not needed.
+        if self.cancel.update(time, &physical) {
+            if self.enabled {
+                self.enabled = false;
+                params.put_bool("DriverMonitoringSessionDisabled", true)?;
+                self.session_disabled = true;
+            } else if self.setting_enabled && self.session_disabled {
+                params.put_bool("DriverMonitoringSessionDisabled", false)?;
+                // refresh() monitors again on the next frame, with fresh state.
+                self.settings_due = true;
+            }
         }
         let buttons: Vec<_> = physical
             .into_iter()

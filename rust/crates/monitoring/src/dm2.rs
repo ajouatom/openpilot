@@ -220,6 +220,12 @@ impl DriverMonitoring2 {
         } else {
             0.075
         };
+        // Work-PDA trial levels drop the phone term: a PDA scores as a phone.
+        let phone_prob = if self.monitor.pda_test_mode >= 1 {
+            0.
+        } else {
+            driver.phone_prob
+        };
         self.forward_score = [
             driver.face_prob,
             driver.left_eye_prob,
@@ -227,7 +233,7 @@ impl DriverMonitoring2 {
             1. - driver.left_blink_prob,
             1. - driver.right_blink_prob,
             1. - driver.sleep_prob,
-            1. - driver.phone_prob,
+            1. - phone_prob,
             1. - driver.sunglasses_prob,
             1. - (pose.pitch - pitch).abs() / 1.5,
             1. - (pose.yaw - yaw).abs() / 1.5,
