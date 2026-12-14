@@ -155,10 +155,11 @@ impl Predicate {
             Offroad => !started,
             Updated => params.get_bool("SoftwareMenu")?,
             DriverMonitoring => started || params.get_bool("IsDriverViewEnabled")?,
+            // joongyu01/carrot-wip-dev 2c1a2dace: the three-CANCEL session
+            // marker only pauses inference inside dmonitoringmodeld
+            // (`session_pause`); the process stays up for the whole drive.
             DriverMonitoringModel => {
-                (started
-                    && params.get_bool("DriverMonitoringEnabled")?
-                    && !params.get_bool("DriverMonitoringSessionDisabled")?)
+                (started && params.get_bool("DriverMonitoringEnabled")?)
                     || params.get_bool("IsDriverViewEnabled")?
             }
             // signal_color_shadow.requested(): the production flag is

@@ -192,6 +192,11 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
     .then(openpilot_jetlink::phase::Gate::device);
     let mut diagnostics =
         openpilot_logging::runtime::RuntimeDiagnostics::new("dmonitoringmodeld", 1.0);
+    // joongyu01/carrot-wip-dev 2c1a2dace: a session-disabled DM pauses here
+    // instead of the manager stopping this process. Unreadable settings
+    // never pause it.
+    let params = openpilot_params::Params::for_runtime().ok();
+    let mut session_pause = openpilot_dmonitoringmodeld::session_pause::SessionPause::default();
     while !stop.load(Ordering::Relaxed) {
         let loop_started = Instant::now();
         let cpu_started = thread_cpu();
@@ -208,6 +213,15 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
         let metadata = *frame.metadata();
         if let Some(message) = subscriber.receive(Duration::ZERO)? {
             calibration.update(&message)?;
+        }
+        // Keep receiving frames (20 Hz cadence, no spin) but skip inference
+        // and driverStateV2.
+        if session_pause.update(camera_received, |key| {
+            params
+                .as_ref()
+                .is_some_and(|params| params.get_bool(key).unwrap_or(false))
+        }) {
+            continue;
         }
         let start = Instant::now();
         if let Some(phase) = &mut phase {

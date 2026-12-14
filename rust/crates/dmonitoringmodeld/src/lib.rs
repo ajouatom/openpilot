@@ -1,5 +1,6 @@
 pub mod driver;
 pub mod runtime;
+pub mod session_pause;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

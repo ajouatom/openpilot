@@ -2802,6 +2802,7 @@ dependencies = [
  "openpilot-model-runtime",
  "openpilot-modeld",
  "openpilot-msgq",
+ "openpilot-params",
  "rustix",
  "signal-hook",
  "thiserror 2.0.21",
