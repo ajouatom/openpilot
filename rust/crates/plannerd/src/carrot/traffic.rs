@@ -10,6 +10,16 @@ use openpilot_control_policy::math::{interp, maximum, minimum};
 /// braked (route 00000cb1, three times). A real green still releases, 1 s later.
 pub(super) const GREEN_RELEASE_FRAMES: u64 = 20;
 
+/// A model path that ends to the side is a turn, where the model slows down
+/// without a red light. carrot allowed 5 m at any distance, but a curved road
+/// reaches 10-13 m at 100 m, which hides a red light at the end of the curve
+/// until 65 m (measured on route 00000d1d seg 13, 64 km/h). Curves measured up to 0.15 of
+/// the distance and most junction turns above it. The wider limit needs a real
+/// planned stop, because a turn often ends at a lower speed as well.
+fn straight_enough(model_x: f64, model_y: f64, model_v: f64) -> bool {
+    model_y.abs() < 5. || (model_v < 3. && model_y.abs() < 0.15 * model_x)
+}
+
 impl CarrotPlanner {
     pub(super) fn check_stopping(
         &mut self,
@@ -52,7 +62,7 @@ impl CarrotPlanner {
             model_x < distance - 3.
                 && model_x < interp(first_v * 3.6, &[60., 80.], &[120., 150.])?
                 && (model_v < 3. || model_v < first_v * 0.7)
-                && y.abs() < 5.
+                && straight_enough(model_x, y, model_v)
                 && !(cruise != 0. && self.x_state == XState::E2eCruise && input.car.a_ego < -1.)
         } else {
             false

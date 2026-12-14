@@ -77,6 +77,8 @@ pub struct Controller<P: CutOutPredictor = Predictor> {
     pub _forced_scc_previous: Option<(f64, Point)>,
     pub stopping_lane_corner_tracker: crate::stationary_lane::StoppingLaneCornerTracker,
     pub in_lane_corner_tracker: crate::in_lane::InLaneCornerTracker,
+    #[serde(skip)]
+    pub planned_stop_tracker: crate::planned_stop::PlannedStopTracker,
     pub enable_radar_tracks: i32,
     pub front_radar_measurement_delay_s: f64,
     pub corner_radar_measurement_delay_s: f64,
@@ -132,6 +134,7 @@ impl<P: CutOutPredictor> Controller<P> {
             _forced_scc_previous: None,
             stopping_lane_corner_tracker: Default::default(),
             in_lane_corner_tracker: Default::default(),
+            planned_stop_tracker: Default::default(),
             primary_matcher: Matcher::default(),
             scc_primary_fallback_matcher: Matcher::default(),
             enable_radar_tracks: options.enable_radar_tracks,
@@ -180,6 +183,7 @@ impl<P: CutOutPredictor> Controller<P> {
         self.forced_scc_rejected_s = None;
         self._forced_scc_previous = None;
         self.primary_matcher.reset();
+        self.planned_stop_tracker.reset();
         self.scc_primary_fallback_matcher.reset();
         self.lead_two_tracker.reset();
         self.stationary_shadow_tracker.reset();
