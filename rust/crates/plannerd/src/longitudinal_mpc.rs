@@ -160,6 +160,8 @@ impl LongitudinalMpc {
         self.response_state = LeadResponseState::default();
         self.gap_states = std::array::from_fn(|_| LeadGapState::default());
         self.gap_margins = [[0.; 2]; 13];
+        // joongyu01 long_mpc.reset: the close-brake extra restarts with the solver.
+        self.close_extra = 0.;
         self.times = [0.; 4];
         self.initial = [0.; 3];
         self.set_weights(Weights::default())

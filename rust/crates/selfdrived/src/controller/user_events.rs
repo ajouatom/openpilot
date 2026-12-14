@@ -50,7 +50,7 @@ impl Controller {
         if self.config.passive {
             return Ok(());
         }
-        self.cutin_events(state)?;
+        self.cutin_events(cs, state, effects)?;
         self.radar_warning_event(cs, state, effects)?;
         let resume = cs
             .get_button_events()?
@@ -125,14 +125,22 @@ impl Controller {
         Ok(())
     }
 
-    fn cutin_events(&mut self, state: &State) -> Result<(), Error> {
-        let enabled = self.enabled && state.topic("radarState")?.valid;
+    fn cutin_events(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        state: &State,
+        effects: &mut impl Effects,
+    ) -> Result<(), Error> {
+        let enabled = self.enabled
+            && state.topic("radarState")?.valid
+            && f64::from(cs.get_v_ego()) >= cutin::MIN_V_EGO;
         let radar = (Views { state }).radar()?;
         let candidate = |lead: log_capnp::radar_state::lead_data::Reader<'_>| Candidate {
             track_id: lead.get_radar_track_id(),
             d_rel: f64::from(lead.get_d_rel()),
             y_rel: f64::from(lead.get_y_rel()),
             v_rel: f64::from(lead.get_v_rel()),
+            v_lat: f64::from(lead.get_v_lat()),
         };
         let candidates = if enabled {
             radar.get_leads_cut_in()?.iter().map(candidate).collect()
@@ -145,9 +153,14 @@ impl Controller {
         } else {
             None
         };
+        let now = if self.mode.replay {
+            self.car_state_time_s
+        } else {
+            effects.monotonic()
+        };
         if self
             .cutin_tracker
-            .update(&cutin::promoted(&candidates, promoted), enabled)
+            .update(&cutin::promoted(&candidates, promoted), enabled, Some(now))
         {
             self.events.add(E::RadarCutin, false);
         }

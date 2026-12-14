@@ -106,17 +106,21 @@ impl Controller {
         if cs.get_standstill() {
             self.standstill_frame = Some(self.frame);
         }
+        // joongyu01 update_stop_go_assist: 0.0 (off) unless StopGoLongAssist >= 2
+        // with both strengths above 0.
+        let depart_jerk = super::stopping::depart_jerk_upper(
+            self.settings.stop_go_assist,
+            self.settings.stop_go_stop_strength,
+            self.settings.stop_go_start_strength,
+        );
         if state.config.flags & f::CANFD != 0
-            && self.settings.stop_go_assist >= 2
-            && self.settings.stop_go_start_strength > 0
+            && depart_jerk > 0.
             && command.accel > 0.
             && f64::from(cs.get_v_ego()) < 3.
             && self
                 .standstill_frame
                 .is_some_and(|frame| f64::from(self.frame.saturating_sub(frame)) * 0.01 < 3.)
         {
-            let depart_jerk =
-                1.0 + 0.4 * f64::from(self.settings.stop_go_start_strength.clamp(1, 10));
             self.jerk.jerk_u = self.jerk.jerk_u.max(depart_jerk);
         }
         self.jerk.check_cruise(CruiseInput {
