@@ -749,6 +749,162 @@ mod uturn_arrive_tests {
         assert!((off.auto_turn((4, 300.), Some(&ramp(900., 70.)), true).speed - 100.).abs() < 1e-6);
     }
 
+    /// test_freeway_fork_uses_map_ramp_curves_when_stock_has_none
+    #[test]
+    fn a_fork_without_stock_curves_follows_the_map_ramp_curves() {
+        use crate::serv::map_status::curve_speed_for_radius;
+        let car = CarState {
+            v_ego: 95. / 3.6,
+            vehicle_navi_curve_road_allowed: true,
+            vehicle_navi_curve_route_state: 3,
+            ..CarState::default()
+        };
+        let loop_speed =
+            crate::serv::speed::current_speed(120., (curve_speed_for_radius(60.), 3.), 1.);
+        // a gentle ramp (300 m radius 400 m past the fork) keeps the approach;
+        // a 60 m loop 120 m past the fork slows the fork to meet it
+        for (curve, radius, expected) in [(700., 300., 95.), (420., 60., loop_speed)] {
+            let mut s = serv();
+            s.nav.road_limit = 100.;
+            s.vehicle_tbt.active = true;
+            s.speed.atc_road = (true, true);
+            s.map_ramp.update(100., 26., false, Some((30., 1.)), || {
+                Some(serde_json::json!({"mono": 100., "curves": [[curve, radius]]}))
+            });
+            let speed = s.auto_turn((4, 300.), Some(&car), true).speed;
+            assert!((speed - expected).abs() < 1e-9, "{radius}: {speed}");
+        }
+        assert!(loop_speed > 40. && loop_speed < 95.);
+    }
+
+    /// test_ic_link_fork_accelerating_from_tollgate_uses_upcoming_curve
+    /// (000003b9 s2): the approach follows the car out of a tollgate, and the
+    /// IC link's own (path 8) curve past the fork sets the fork speed.
+    #[test]
+    fn an_ic_link_fork_follows_the_link_curve_past_it() {
+        let mut s = serv();
+        s.nav.road_limit = 40.;
+        s.settings.auto_turn_end = 5.;
+        s.settings.curve_lower_limit = 30.;
+        s.settings.vehicle_curve_control = true;
+        s.vehicle_tbt.active = true;
+        s.speed.atc_road = (false, true);
+        let link = |kph: f64, distance: f64, speed: f64| CarState {
+            v_ego: kph / 3.6,
+            vehicle_navi_curve_road_allowed: true,
+            vehicle_navi_curve_route_state: 0,
+            vehicle_navi_curve_distance: distance,
+            vehicle_navi_curve_speed: speed,
+            vehicle_navi_curve_curvature: -0.01,
+            ..CarState::default()
+        };
+        // out of the tollgate at 43 km/h, a gentle curve before the fork:
+        // accelerating to 65 km/h raises the approach (0.8 x 65 = 52)
+        s.auto_turn((3, 292.), Some(&link(43., 157., 95.)), true);
+        let out = s.auto_turn((3, 200.), Some(&link(65., 157., 95.)), true);
+        assert!((out.speed - 52.).abs() < 1e-9, "{}", out.speed);
+        // the link's 50 km/h curve 200 m past the fork: no braking to 50
+        let far = s.auto_turn((3, 184.), Some(&link(68., 381., 50.)), true);
+        assert_eq!(far.kind, "fork left prepare");
+        assert!(
+            (far.speed - 68.).abs() < 1e-9 && far.desired >= 68.,
+            "{far:?}"
+        );
+        let near = s.auto_turn((3, 20.), Some(&link(68., 220., 50.)), true);
+        assert_eq!(near.kind, "fork left");
+        assert!(
+            (near.speed - 68.).abs() < 1e-9 && near.desired >= 68.,
+            "{near:?}"
+        );
+        // a sharp 40 km/h curve only 60 m past the fork still slows the fork
+        s.speed.atc_approach = Default::default();
+        s.ramp_fork = None;
+        let tight = s.auto_turn((3, 184.), Some(&link(68., 244., 40.)), true);
+        let expected = crate::serv::speed::current_speed(60., (40., 3.), 1.);
+        assert!((tight.speed - expected).abs() < 1e-9 && tight.speed > 40. && tight.speed < 60.);
+    }
+
+    /// test_stock_active_route_uses_path8_curve_for_highway_fork_and_carplay_0x42_slight_right
+    /// (3c7 s12): on a stock route (routeState 1) its own path-8 curve 165 m
+    /// past a highway fork sets the fork speed; off the route it does not.
+    #[test]
+    fn a_stock_route_curve_past_a_highway_fork_sets_the_fork_speed() {
+        for (route_active, expected) in [
+            (true, crate::serv::speed::current_speed(165., (47., 3.), 1.)),
+            (false, 100.),
+        ] {
+            let mut s = serv();
+            s.nav.road_limit = 100.;
+            s.settings.auto_turn_speed = 30.;
+            s.settings.curve_lower_limit = 30.;
+            s.settings.vehicle_curve_control = true;
+            s.vehicle_tbt.active = true;
+            s.speed.atc_road = (true, true);
+            let car = CarState {
+                v_ego: 100. / 3.6,
+                vehicle_navi_curve_road_allowed: true,
+                vehicle_navi_curve_route_active: route_active,
+                vehicle_navi_curve_route_state: if route_active { 1 } else { 0 },
+                vehicle_navi_curve_distance: 462.,
+                vehicle_navi_curve_speed: 47.,
+                vehicle_navi_curve_curvature: -0.01,
+                ..CarState::default()
+            };
+            let speed = s.auto_turn((4, 297.), Some(&car), true).speed;
+            assert!((speed - expected).abs() < 1e-9, "{route_active}: {speed}");
+        }
+    }
+
+    /// test_armed_ramp_speed_anticipates_only_the_confirmed_exit_taper: only a
+    /// confirmed exit taper reaches the ramp speed 2 s earlier.
+    #[test]
+    fn only_a_confirmed_exit_taper_slows_earlier() {
+        for (turn, side, lane, taper, advance) in [
+            (4, 2, 4, 130., true),
+            (3, 1, 1, 130., true),
+            (4, 1, 4, 130., false),
+            (4, 2, 2, 130., false),
+            (4, 2, 4, 10., false),
+        ] {
+            let mut s = serv();
+            s.settings.auto_turn_end = 5.;
+            s.settings.deceleration = 1.5;
+            s.vehicle_tbt.active = true;
+            s.speed.atc_road = (true, true);
+            let car = CarState {
+                v_ego: 96. / 3.6,
+                can_valid: true,
+                vehicle_navi_controlled_access_road: true,
+                vehicle_navi_curve_road_allowed: true,
+                vehicle_navi_junction_type: 1,
+                vehicle_navi_junction_side: side,
+                vehicle_navi_junction_distance: taper,
+                vehicle_navi_junction_lane: if side == 2 { 5 } else { 1 },
+                vehicle_navi_current_lane: lane,
+                vehicle_navi_lane_count: 4,
+                vehicle_navi_curve_is_ramp: true,
+                vehicle_navi_curve_route_state: 0,
+                vehicle_navi_curve_speed: 47.,
+                vehicle_navi_curve_distance: 415.,
+                vehicle_navi_curve_curvature: 0.007,
+                ..CarState::default()
+            };
+            let r = s.auto_turn((turn, 285.), Some(&car), true);
+            let baseline = crate::serv::speed::current_speed(285. - r.distance, (r.speed, 2.), 1.5);
+            if advance {
+                assert!(
+                    r.speed <= r.desired && r.desired < baseline,
+                    "{turn} {side}: {r:?}"
+                );
+            } else {
+                assert!(
+                    (r.desired - baseline).abs() < 1e-9,
+                    "{turn} {side} {lane} {taper}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_turn_phase_follows_where_the_car_turns() {
         let mut s = serv();

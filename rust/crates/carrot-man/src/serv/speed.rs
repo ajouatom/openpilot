@@ -469,7 +469,15 @@ mod vehicle_curve_tests {
         s.settings.vehicle_ramp_curve_control = false;
         assert_eq!(s.vehicle_curve_speed(&car), 250.);
         s.settings.vehicle_ramp_curve_control = true;
-        // a far preview above the speed + 20 is not shown
+        // a far preview more than 20 km/h above both the speed (72) and the
+        // set speed is not shown
+        car.vehicle_navi_curve_distance = 300.;
+        let far = super::current_speed(300., (55., 3.), 2.);
+        assert!(far > 92. && far < 250., "{far}");
+        assert_eq!(s.vehicle_curve_display(Some(&car)), (0., false));
+        car.cruise_speed_cluster = 120. / 3.6;
+        assert_eq!(s.vehicle_curve_display(Some(&car)), (far, true));
+        car.cruise_speed_cluster = 0.;
         car.vehicle_navi_curve_distance = 1200.;
         assert_eq!(s.vehicle_curve_display(Some(&car)), (0., false));
         car.vehicle_navi_curve_distance = 120.;
