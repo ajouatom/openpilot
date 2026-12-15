@@ -709,6 +709,43 @@ mod ev4_tests {
         assert!(cycle(&mut navigation, &held, 100., false).section_active);
     }
 
+    // joongyu01 `_update_pv5_navi_section`: the merge guard on the PV5 0x380 section edge, here
+    // with the ramp-to-freeway change in the same frame as the edge.
+    #[test]
+    fn pv5_section_joined_after_a_merge_without_a_start_camera_is_not_averaged() {
+        for merged in [true, false] {
+            let mut navigation = Navigation::with(true, false, 3., 1, false);
+            navigation.section_avg_control = true;
+            let link = if merged { 2.0 } else { 1.0 };
+            // (receipt, odometer, link class, HDA limit, MapSource, 0x380 section alert)
+            let frames = [
+                (S, 0.0, link, 0.0, 0.0, 0.0),
+                (2 * S, 100.0, link, 0.0, 0.0, 0.0),
+                (3 * S, 200.0, 1.0, 100.0, 2.0, 1.0),
+            ];
+            let mut output = Output::default();
+            for (at, distance, link, limit, source, alert) in frames {
+                let hda = values(&[
+                    ("LinkClass", link),
+                    ("SPEED_LIMIT", limit),
+                    ("MapSource", source),
+                ]);
+                let status = values(&[("SECTION_ALERT", alert), ("SPEED_LIMIT", 100.0)]);
+                let mut step = input(None, 0, at);
+                step.hda = Some(&hda);
+                step.hda_size = 16;
+                step.status = Some(&status);
+                step.status_timestamp = at;
+                step.status_size = 24;
+                navigation.total_distance = distance;
+                output = cycle(&mut navigation, &step, limit, false);
+            }
+            assert!(navigation.speed_zone_active, "merged {merged}");
+            assert_eq!(navigation.section_merge_ignored, merged);
+            assert_eq!(output.section_active, !merged);
+        }
+    }
+
     #[test]
     fn range_average_510_or_511_is_not_a_section() {
         for (range, expected) in [(80.0, true), (255.0, true), (510.0, false), (511.0, false)] {
