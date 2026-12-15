@@ -1,5 +1,7 @@
 use super::numeric::*;
 use crate::{json::Value, Error};
+use num_bigint::BigInt;
+use num_traits::Zero;
 
 pub(super) fn guidance(snapshot: &Value, name: &str) -> Result<Value, Error> {
     let record = record(snapshot, name);
@@ -79,10 +81,20 @@ pub(super) fn lane(record: &Value, value: &Value) -> Result<Value, Error> {
             integer(lane.get("road_category"), 0, Some(-32768), Some(32767))?,
         ),
         (
+            "roadCategoryValid",
+            Value::Bool(road_category_valid(lane.get("road_category"))),
+        ),
+        (
             "voiceCode",
             integer(lane.get("voice_code"), 0, Some(-32768), Some(32767))?,
         ),
     ]))
+}
+/// carrot_navi_cereal.py: only a JSON int 0..=12 (not a bool, float or text) is a stated road
+/// class. A missing one projects to roadCategory 0, which must not read as a motorway.
+fn road_category_valid(value: &Value) -> bool {
+    let stated = BigInt::zero()..=BigInt::from(12);
+    matches!(value, Value::Integer(category) if stated.contains(category))
 }
 pub(super) fn polyline(snapshot: &Value) -> Result<Value, Error> {
     let record = record(snapshot, "route");
@@ -133,4 +145,36 @@ pub(super) fn route(snapshot: &Value, polyline: Value) -> Result<Value, Error> {
         ),
         ("polyline", polyline),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // test_signal_road_policy.py test_source_category_presence_and_native_schema
+    #[test]
+    fn only_a_stated_integer_road_class_is_valid() {
+        let record = Value::object([("present", Value::Bool(true))]);
+        for (category, valid) in [
+            (Value::integer(0), true),
+            (Value::integer(1), true),
+            (Value::integer(8), true),
+            (Value::integer(12), true),
+            (Value::Null, false),
+            (Value::text("0"), false),
+            (Value::Bool(true), false),
+            (Value::integer(-1), false),
+            (Value::integer(13), false),
+            (Value::Float(f64::NAN), false),
+            (Value::Float(1.), false),
+        ] {
+            let value = Value::object([("road_category", category.clone())]);
+            let out = lane(&record, &value).unwrap();
+            let stated = out.get("roadCategoryValid");
+            assert_eq!(stated, &Value::Bool(valid), "{category:?}");
+        }
+        let missing = lane(&record, &Value::Null).unwrap();
+        assert_eq!(missing.get("roadCategory"), &Value::integer(0));
+        assert_eq!(missing.get("roadCategoryValid"), &Value::Bool(false));
+    }
 }

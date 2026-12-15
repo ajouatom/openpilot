@@ -109,3 +109,22 @@ fn state_wire_contains_full_empty_projection_and_valid_event() {
     assert_eq!(body.get_lane_ahead().unwrap().len(), 0);
     assert_eq!(body.get_route().unwrap().get_polyline().unwrap().len(), 0);
 }
+
+#[test]
+fn state_wire_carries_a_stated_road_category() {
+    let snapshot = Value::parse(
+        r#"{"items": {"lane_current": {"present": true, "value": {"road_category": 1}}}}"#,
+    )
+    .unwrap();
+    let bytes = wire::state(&snapshot).unwrap();
+    let message =
+        capnp::serialize::read_message(&mut bytes.as_slice(), capnp::message::ReaderOptions::new())
+            .unwrap();
+    let event = message.get_root::<event::Reader<'_>>().unwrap();
+    let event::Which::CarrotNavi(body) = event.which().unwrap() else {
+        panic!("wrong event union");
+    };
+    let lane = body.unwrap().get_lane_current().unwrap();
+    assert_eq!(lane.get_road_category(), 1);
+    assert!(lane.get_road_category_valid());
+}
