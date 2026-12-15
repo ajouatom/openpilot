@@ -420,7 +420,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AtcLaneChangeTime", {PERSISTENT, INT, "8"}},
     {"AtcTurnPointShift", {PERSISTENT, INT, "0"}},
     {"AtcGapSeek", {PERSISTENT, INT, "0"}},
-    {"AtcMerge", {PERSISTENT, INT, "0"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},
     {"MaxAngleFrames", {PERSISTENT, INT, "89"}},

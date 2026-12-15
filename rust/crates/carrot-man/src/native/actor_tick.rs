@@ -9,7 +9,7 @@ use crate::{
     geos::Geos,
     owner::Owner,
     route::{RouteInput, RouteRef},
-    serv::{merge::Place, TickInput},
+    serv::TickInput,
     Error,
 };
 use openpilot_messaging::runtime::{PubMaster, SubMaster};
@@ -171,8 +171,7 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     }
     if refresh {
         owner.serv.settings = crate::serv::settings::Settings::read(params)?;
-        let need_links = owner.serv.settings.atc_lane_count || owner.serv.settings.atc_merge;
-        if need_links {
+        if owner.serv.settings.atc_lane_count {
             load_node_links(owner, mono);
         }
         owner.serv.nav.atc_lanes = if owner.serv.settings.atc_lane_count {
@@ -180,12 +179,6 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         } else {
             None
         };
-    }
-    if !owner.route.active || !owner.serv.settings.atc_merge || owner.serv.off_route {
-        owner.serv.merge = Default::default();
-        owner.serv.nav.merge_ahead = None;
-    } else if refresh {
-        owner.serv.nav.merge_ahead = merge_ahead(owner);
     }
     let decision = owner.serv.tick(TickInput {
         now: mono,
@@ -274,80 +267,4 @@ fn node_lanes(owner: &mut Owner) -> Option<(u8, u8)> {
         0
     };
     Some((here, before))
-}
-
-/// A main-line link: expressway or urban expressway rank at a main-line
-/// limit. Ramps carry the same rank at a lower limit or a single lane.
-fn main_line(link: &crate::nodelink::Link) -> bool {
-    link.rank >= MAIN_LINE_RANK && link.speed >= MAIN_LINE_KPH && link.lanes >= 2
-}
-/// An expressway ramp: main-line rank, but a ramp's limit or a single lane.
-/// A road of a lower rank running on into an expressway is no merge (NAS
-/// drives 2026-11/12: 13 on-ramp merges had ramp links (1-2 lanes, 10 or 9,
-/// 40-60 km/h) before main-line links (2-4 lanes, 80-110 km/h); the 6 other
-/// rank changes were ordinary roads (rank 3-7) becoming an expressway).
-fn ramp(link: &crate::nodelink::Link) -> bool {
-    link.rank >= MAIN_LINE_RANK && (link.speed < MAIN_LINE_KPH || link.lanes == 1)
-}
-const MAIN_LINE_RANK: u8 = 9;
-const MAIN_LINE_KPH: u8 = 80;
-/// Look this far (m) along the route for the main line, in these steps.
-const MERGE_LOOK_M: f64 = 400.;
-const MERGE_STEP_M: f64 = 25.;
-/// Which side the ramp joins from: the route this far before the merge point
-/// against the main line there.
-const MERGE_SIDE_BACK_M: f64 = 40.;
-
-/// What the node-link shows at (latitude, longitude), within 20 m.
-fn place<R: std::io::Read + std::io::Seek>(
-    links: &mut crate::nodelink::NodeLinks<R>,
-    (latitude, longitude): (f64, f64),
-    bearing: f64,
-) -> Option<Place> {
-    let here = links.matched(latitude, longitude, bearing, 20., 45.)?;
-    Some(if main_line(&here) {
-        Place::MainLine
-    } else if ramp(&here) {
-        Place::Ramp {
-            beside_main_line: links
-                .nearest(latitude, longitude, bearing, 20., 45., main_line)
-                .is_some(),
-        }
-    } else {
-        Place::Road
-    })
-}
-
-/// The next point along the route where it leaves a ramp for the main line,
-/// while the car is on a ramp it came along (merge.rs).
-fn merge_ahead(owner: &mut Owner) -> Option<crate::serv::merge::MergeAhead> {
-    let links = owner.nodelink.as_mut()?;
-    let gps = &owner.serv.gps;
-    if gps.latitude.abs() < 1. || gps.longitude.abs() < 1. {
-        return None;
-    }
-    let place = place(links, (gps.latitude, gps.longitude), gps.bearing);
-    let came_along_ramp = owner.serv.merge.on_ramp.update(place);
-    if !came_along_ramp || !matches!(place, Some(Place::Ramp { .. })) {
-        return None;
-    }
-    let position = (gps.longitude, gps.latitude);
-    let mut distance = MERGE_STEP_M;
-    while distance <= MERGE_LOOK_M {
-        let ((lon, lat), bearing) = owner.route.ahead(position, distance)?;
-        if links
-            .matched(lat, lon, bearing, 15., 30.)
-            .is_some_and(|link| main_line(&link))
-        {
-            let back = (distance - MERGE_SIDE_BACK_M).max(1.);
-            let ((lon, lat), _) = owner.route.ahead(position, back)?;
-            let near = links.nearest(lat, lon, bearing, 60., 30., main_line)?;
-            return Some(crate::serv::merge::MergeAhead {
-                distance,
-                left: near.right_of_link,
-            });
-        }
-        distance += MERGE_STEP_M;
-    }
-    None
 }

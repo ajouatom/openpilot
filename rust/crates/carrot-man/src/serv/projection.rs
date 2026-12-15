@@ -279,7 +279,6 @@ impl CarrotServ {
             ..NavigationState::default()
         };
         self.speed.rear_events.clear();
-        self.merge = Default::default();
         self.gap = Default::default();
         self.has_control = false;
         self.road_limit_valid = false;

@@ -319,21 +319,7 @@ impl CarrotServ {
         if !matches!(atc_mode, 1 | 2) {
             atc.kind = "none".into();
         }
-        let ahead = self.nav.merge_ahead.take();
         let car_current = car.is_some_and(|c| c.can_valid && !c.can_timeout);
-        let merge = if self.settings.atc_merge
-            && matches!(self.settings.auto_turn_control, 1 | 2)
-            && car_current
-            && !self.off_route
-        {
-            self.merge.update(ahead, input.distance_traveled)
-        } else {
-            self.merge = Default::default();
-            None
-        };
-        if let Some(kind) = merge.filter(|_| super::merge::yields_to_merge(&atc.kind)) {
-            atc.kind = kind.into();
-        }
         let gap = self.gap.update(&super::gap::GapInput {
             enabled: self.settings.atc_gap_seek && car_current && !self.off_route,
             now: input.now,

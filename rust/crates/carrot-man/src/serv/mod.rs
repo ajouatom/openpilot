@@ -6,7 +6,6 @@ mod gap;
 mod gas;
 mod gps;
 pub mod map_status;
-pub mod merge;
 mod projection;
 pub mod settings;
 mod speed;
@@ -56,9 +55,6 @@ pub struct CarrotServ {
     /// AtcGapSeek state (gap.rs).
     #[serde(skip)]
     pub gap: gap::GapSeek,
-    /// On-ramp merge state (merge.rs).
-    #[serde(skip)]
-    pub merge: merge::Merge,
     /// Stock-navigation TBT (VehicleNaviRouteDrive, vehicle_tbt.rs).
     #[serde(skip)]
     pub vehicle_tbt: vehicle_tbt::VehicleTbt,
@@ -81,7 +77,6 @@ impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
             gap: gap::GapSeek::default(),
-            merge: merge::Merge::default(),
             vehicle_tbt: Default::default(),
             map_ramp: Default::default(),
             turn_angle: Default::default(),
