@@ -167,7 +167,11 @@ impl Navigation {
                 if input.segment_timestamp > 0
                     && (0..=super::curve::HDA_TIMEOUT_NS).contains(&curve_age)
                 {
-                    self.curve.apply_segment(&segment, input.segment_timestamp);
+                    self.curve.apply_segment(
+                        &segment,
+                        input.segment_timestamp,
+                        self.total_distance,
+                    );
                 }
                 let previous = (self.route_state, self.route_path);
                 self.route_state = segment.route;
@@ -218,7 +222,8 @@ impl Navigation {
             });
             if input.segment_timestamp > self.curve.segment_timestamp && !padding {
                 let segment = Segment::decode(data)?;
-                self.curve.apply_segment(&segment, input.segment_timestamp);
+                self.curve
+                    .apply_segment(&segment, input.segment_timestamp, self.total_distance);
             }
         }
         self.curve.expire_route(input.last_update);
