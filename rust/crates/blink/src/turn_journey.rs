@@ -2,6 +2,19 @@
 //! evidence. Port of carrot's `tools/jetlink/blink_turn_journey.py`.
 use super::{turn_location::Target, Side};
 
+/// A live carrotMan message can still describe a cleared route. Never use
+/// its default distance (zero) as proof of a turn at the current location.
+pub(crate) fn navigation_distance(navigation: Option<(Side, f64)>, atc_type: &str) -> Option<f64> {
+    let (side, distance) = navigation?;
+    let phase = atc_type.strip_suffix(" prepare").unwrap_or(atc_type);
+    let matches = phase == side.turn()
+        || matches!(
+            (side, phase),
+            (Side::Left, "atc left") | (Side::Right, "atc right")
+        );
+    (matches && distance.is_finite() && distance >= 0.).then_some(distance)
+}
+
 #[derive(Debug, Default)]
 pub struct Travel {
     previous: Option<(f64, f64)>,
@@ -164,6 +177,13 @@ impl TurnJourney {
         {
             self.reset("inputs");
             return None;
+        }
+        // A wheel-distance epoch can outlive a route. Forget its queued cue
+        // both before and after cancellation, without releasing the driver's
+        // separate suppression of the original turn or ending a lit turn.
+        if i.distance.is_none() {
+            self.pending = None;
+            self.cancelled_anchor = None;
         }
         let fresh = previous.is_some_and(|p| p != i.cue)
             && (0. ..0.35).contains(&(i.now - i.cue))
@@ -360,6 +380,54 @@ mod cancellation_tests {
             assert_eq!(j.remaining(Some((4, 36.))), Some((next, 24.)));
             assert!(j.pending.is_none());
         }
+    }
+
+    #[test]
+    fn a_lost_route_cannot_restore_a_queued_turn_in_the_same_travel_epoch() {
+        for (nav, phase) in [
+            (None, "turn right"),
+            (Some((Side::Right, 0.)), "none"),
+            (Some((Side::Right, -1.)), "turn right"),
+            (Some((Side::Left, 50.)), "turn right"),
+            (Some((Side::Right, f64::NAN)), "turn right"),
+        ] {
+            for cancel_first in [false, true] {
+                let mut j = queued(Side::Right);
+                if cancel_first {
+                    j.cancel_current();
+                }
+                let mut lost = observation(2., 10., Side::Right, 50., 1.2);
+                lost.atc_type = phase;
+                lost.distance = navigation_distance(nav, phase);
+                assert_eq!(j.update(lost), (!cancel_first).then_some(Side::Left));
+                assert!(j.pending.is_none() && j.cancelled_anchor.is_none());
+                if !cancel_first {
+                    j.cancel_current();
+                }
+                assert_eq!(j.update(observation(4.6, 36., Side::Right, 24., 1.2)), None);
+                assert_eq!(
+                    j.update(observation(4.7, 37., Side::Right, 23., 4.7)),
+                    Some(Side::Right)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_prepare_and_turn_phases_preserve_the_next_cue() {
+        let mut j = queued(Side::Right);
+        j.cancel_current();
+        for phase in ["turn right prepare", "atc right", "turn right"] {
+            let mut next = observation(2., 10., Side::Right, 50., 1.2);
+            next.atc_type = phase;
+            next.distance = navigation_distance(Some((Side::Right, 50.)), phase);
+            assert_eq!(j.update(next), None);
+            assert!(j.pending.is_some());
+        }
+        assert_eq!(
+            j.update(observation(4.6, 36., Side::Right, 24., 1.2)),
+            Some(Side::Right)
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use super::{
     snapshot,
     tbt::{right_front_clear, Nav, TbtBlinker, TbtInput},
     turn_cancel::{self, TurnCancel},
-    turn_journey::Travel,
+    turn_journey::{navigation_distance, Travel},
     voice::VoiceLaneSignal,
     Side,
 };
@@ -409,6 +409,12 @@ impl Worker {
         let (mut auto, mut lane) = (None, None);
         let previous_turn = self.automatic.direction;
         let active_before = self.automatic.journey.remaining(travelled);
+        let nav_code = carrot
+            .filter(|_| carrot_topic.is_some_and(|t| fresh_topic(t, now, 0.35)))
+            .map(|cm| cm.get_x_turn_info());
+        let navigation = nav_code
+            .and_then(turn_cancel::turn_side)
+            .zip(carrot.map(|cm| f64::from(cm.get_x_dist_to_turn())));
         if let (true, Some(meta), Some(cm), Some(ss)) = (auto_fresh, model_meta, carrot, selfdrive)
         {
             let atc_type = cm.get_atc_type()?.to_str()?.to_owned();
@@ -427,7 +433,7 @@ impl Worker {
                 speed: f64::from(cs.get_v_ego()),
                 angle: f64::from(cs.get_steering_angle_deg()),
                 heading,
-                distance: Some(f64::from(cm.get_x_dist_to_turn())),
+                distance: navigation_distance(navigation, &atc_type),
                 position: None,
                 target: None,
                 travel: travelled,
@@ -457,12 +463,6 @@ impl Worker {
                 torque: 0.,
             });
         }
-        let nav_code = carrot
-            .filter(|_| carrot_topic.is_some_and(|t| fresh_topic(t, now, 0.35)))
-            .map(|cm| cm.get_x_turn_info());
-        let navigation = nav_code
-            .and_then(turn_cancel::turn_side)
-            .zip(carrot.map(|cm| f64::from(cm.get_x_dist_to_turn())));
         let model_atc_lane = model_meta.is_some_and(|meta| meta.get_atc_lane_change());
         let held_turn = self
             .policy
