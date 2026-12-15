@@ -224,6 +224,12 @@ impl Intent {
     }
 }
 
+/// After the metadata read `op` is written, unless the renewal before the
+/// read (`renewed`, 0 for none) already wrote that same hold.
+pub fn write_after_read(renewed: u8, op: u8) -> bool {
+    renewed == 0 || op != renewed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +291,38 @@ mod tests {
             let renewal = intent.renewal(report, session, proven_at, Some(source), 10.);
             assert_eq!(renewal, None, "{report:?} {session:?} {proven_at}");
         }
+    }
+
+    /// The same test after the read: the renewed hold is not written again,
+    /// but a release (0) or an override (3) the read brought is, and the
+    /// override drops the request.
+    #[test]
+    fn after_a_renewal_the_read_writes_only_a_change() {
+        use openpilot_blink::policy::Hold;
+        let mut intent = Intent::new(0.);
+        intent.inflight = Some((7, "held".into(), 9.8));
+        let hold = Hold {
+            id: "held".into(),
+            direction: Side::Right,
+            source: String::new(),
+            time: 9.8,
+            device: None,
+        };
+        let source = |hold: Option<Hold>| Record {
+            stamp: 10.22,
+            ok: true,
+            hold,
+            b1_hold: true,
+            ..Record::default()
+        };
+        let (held, released) = (source(Some(hold)), source(None));
+        let op = intent.choose(Some(&held), "waiting", 7, 10.22).0;
+        assert!(op == 5 && !write_after_read(5, op));
+        let op = intent.choose(Some(&released), "waiting", 7, 10.22).0;
+        assert!(op == 0 && write_after_read(5, op));
+        let op = intent.choose(Some(&held), "driver_override", 0, 10.22).0;
+        assert!(op == 3 && write_after_read(5, op) && intent.inflight.is_none());
+        assert!(write_after_read(0, 0)); // no renewal: the read's op is always written
     }
 
     #[test]

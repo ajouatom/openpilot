@@ -4,7 +4,7 @@ mod firmware;
 mod intent;
 mod worker;
 
-use intent::{command, BoardReport, Intent, Report, STATES};
+use intent::{command, write_after_read, BoardReport, Intent, Report, STATES};
 use openpilot_blink::{owner::Owner, source::Feedback, source::Record};
 use openpilot_bluetooth::{
     bluez::{gatt::B1_SERVICE, Action, Bluez},
@@ -608,8 +608,7 @@ impl Monitor {
         {
             self.last_signal_at = now;
         }
-        // The renewal before the read already wrote this hold.
-        if renewed == 0 || op != renewed {
+        if write_after_read(renewed, op) {
             self.write_command(key, report.nonce, report.stamp, op, ttl)
                 .await?;
         }
@@ -925,4 +924,27 @@ pub fn start() -> Arc<Shared> {
         eprintln!("B1 monitor startup: {error}");
     }
     shared
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// test_owned_hold_renews_before_slow_metadata_read's offroad,
+    /// CanfdBlinkerControl and CanfdBlinkerKick: no output lease, so nothing
+    /// is renewed or started.
+    #[test]
+    fn output_is_allowed_onroad_unless_spas_or_the_kick_owns_it() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::for_runtime_at(root.path()).unwrap();
+        assert!(!external_output_allowed(None));
+        assert!(!external_output_allowed(Some(&params))); // offroad
+        params.put_bool("IsOnroad", true).unwrap();
+        assert!(external_output_allowed(Some(&params)));
+        for owner in ["CanfdBlinkerControl", "CanfdBlinkerKick"] {
+            params.put_bool(owner, true).unwrap();
+            assert!(!external_output_allowed(Some(&params)), "{owner}");
+            params.put_bool(owner, false).unwrap();
+        }
+    }
 }
