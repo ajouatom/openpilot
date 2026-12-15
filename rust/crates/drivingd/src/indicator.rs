@@ -104,14 +104,10 @@ fn lane_permissions(journal: &Value, now: f64) -> (bool, u8) {
     (tbt, bluetooth)
 }
 
-fn periodic_journal() -> (Option<(f64, i64)>, bool) {
+fn periodic_journal() -> Option<(f64, i64)> {
     let journal = read("boundary-indicator.json");
-    let solo = journal.get("source").and_then(Value::as_str) == Some("spas_solo");
-    let record = || {
-        let mask = journal.get("mask").or_else(|| journal.get("direction"))?;
-        Some((journal.get("time")?.as_f64()?, mask.as_i64()?))
-    };
-    (record(), solo)
+    let mask = journal.get("mask").or_else(|| journal.get("direction"))?;
+    Some((journal.get("time")?.as_f64()?, mask.as_i64()?))
 }
 
 fn flag(params: &Params, key: &str) -> Result<bool, Error> {
@@ -264,10 +260,10 @@ pub fn inputs(
     // The helper increments its frame before reading these.
     let frame = helper.frame.wrapping_add(1);
     let periodic = helper.indicator_supported && (frame == 1 || frame.is_multiple_of(20));
-    let (journal, journal_solo) = if helper.indicator_supported {
+    let journal = if helper.indicator_supported {
         periodic_journal()
     } else {
-        (None, false)
+        None
     };
     let (tbt_lane_request, bluetooth_lane) = if helper.kick_supported {
         lane_permissions(&read("boundary-indicator.json"), now)
@@ -287,7 +283,6 @@ pub fn inputs(
         // Every frame: the comma's own lamp (SPAS solo) lights ~40 ms after
         // the card records it, well inside one 20-frame config period.
         journal,
-        journal_solo,
         config: if periodic {
             // A Kick car is never passive, so `external` equals "any".
             Some(config(
@@ -302,6 +297,9 @@ pub fn inputs(
             None
         },
         assistant_valid: valid && fresh(state, "radarState", now, 0.35)?,
+        atc_valid: valid
+            && fresh(state, "carrotMan", now, 0.35)?
+            && fresh(state, "radarState", now, 0.35)?,
         turn_hold_allowed,
         turn_pose,
         boot: boot as f64 / 1e9,

@@ -1,18 +1,15 @@
 //! Offline replay of the desire helper on a recorded drive.
 //!
 //! Reads decompressed rlogs (`zstd -d`), keeps the latest carState,
-//! carControl, carrotMan, carrotNavi and radarState, and on every modelV2
+//! carControl, carrotMan and radarState, and on every modelV2
 //! builds the desire input exactly as drivingd does (`wire::desire_input`) and
 //! steps `DesireHelper`. Prints one JSON line per model frame with the
 //! recorded and the replayed lane-change state, so a desire change can be
 //! checked against the drive before it reaches a car.
 //!
 //! usage: cargo run --release -p openpilot-driving-modeld --example desire_replay -- CONFIG_JSON RLOG... > out.jsonl
-//! CONFIG_JSON is the desire `Config` (need_torque, bsd, atc_without_bsd,
-//! line_check, delay_tenths, latched_turn, lever_wait).
-//! REPLAY_MERGE=START:END:L|R[,...] (log mono seconds) asks "merge left/right"
-//! in those windows where the recorded kind asks nothing (carrot-man merge.rs),
-//! to check an on-ramp merge against a recorded one.
+//! CONFIG_JSON is the desire `Config` (need_torque, bsd, line_check,
+//! delay_tenths, latched_turn, lever_wait).
 //! REPLAY_FORK_CANCEL=1 drops the recorded " canceled" from atcType and
 //! applies carrot-man's current fork cancel (`serv/fork_cancel.rs`) instead.
 //! REPLAY_DUMP=PATH also writes each frame's desire input as one JSON line
@@ -24,7 +21,7 @@ use openpilot_desire::{
     helper::DesireHelper,
     types::{Config, Indicator, State},
 };
-use openpilot_driving_modeld::{bus::NavLane, wire};
+use openpilot_driving_modeld::wire;
 use std::{env, fs, io::Write};
 
 #[allow(dead_code)]
@@ -48,27 +45,6 @@ fn state_code(state: State) -> u8 {
     }
 }
 
-fn nav_lane(message: &Owned) -> Option<NavLane> {
-    let event = message.get_root::<event::Reader>().ok()?;
-    let event::CarrotNavi(value) = event.which().ok()? else {
-        return None;
-    };
-    let lane = value.ok()?.get_lane_current().ok()?;
-    if !lane.get_meta().ok()?.get_present() || !lane.get_visible() {
-        return None;
-    }
-    let available = lane.get_available().ok()?;
-    Some(NavLane {
-        count: lane.get_count().into(),
-        current: lane.get_current_lane().into(),
-        on_route: (0..available.len())
-            .filter(|&i| available.get(i) != 0)
-            .map(|i| i64::from(i) + 1)
-            .collect(),
-        distance: f64::from(lane.get_distance_m()),
-    })
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
@@ -77,25 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config: Config = serde_json::from_str(&fs::read_to_string(&args[1])?)?;
     let mut helper = DesireHelper::new(true, None);
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    let (mut car, mut control, mut man, mut navi, mut radar) = (
-        None::<Owned>,
-        None::<Owned>,
-        None::<Owned>,
-        None::<Owned>,
-        None::<Owned>,
-    );
+    let (mut car, mut control, mut man, mut radar) =
+        (None::<Owned>, None::<Owned>, None::<Owned>, None::<Owned>);
     let mut own_until = [0u64; 2];
     let refork = env::var("REPLAY_FORK_CANCEL").is_ok_and(|v| v == "1");
-    let merges: Vec<(f64, f64, bool)> = env::var("REPLAY_MERGE")
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|w| {
-            let mut it = w.split(':');
-            let start = it.next()?.parse::<f64>().ok()?;
-            let end = it.next()?.parse::<f64>().ok()?;
-            Some((start, end, it.next()? == "L"))
-        })
-        .collect();
     let mut dump = match env::var("REPLAY_DUMP") {
         Ok(path) => Some(std::io::BufWriter::new(fs::File::create(path)?)),
         Err(_) => None,
@@ -122,7 +83,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event::CarState(_) => car = own(),
                 event::CarControl(_) => control = own(),
                 event::CarrotMan(_) => man = own(),
-                event::CarrotNavi(_) => navi = own(),
                 event::RadarState(_) => radar = own(),
                 event::ModelV2(model) => {
                     let (Some(c), Some(cc), Some(m), Some(r)) = (&car, &control, &man, &radar)
@@ -150,12 +110,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         recorded.get_lane_change_direction().map_or(9, |d| d as u8),
                     );
                     let ctl = ctl?;
-                    let lane = navi.as_ref().and_then(nav_lane);
                     let mut input = match wire::desire_input(
                         cs?,
                         model,
                         nav?,
-                        lane.as_ref(),
                         rs?,
                         ctl.get_lat_active(),
                         Indicator::default(),
@@ -208,15 +166,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             kind
                         };
-                    }
-                    let t = now as f64 * 1e-9;
-                    if let Some(&(_, _, left)) = merges.iter().find(|(a, b, _)| *a <= t && t <= *b)
-                    {
-                        let kind = input.navigation.atc_type.as_str();
-                        if matches!(kind, "none" | "straight" | "") || kind.ends_with(" prepare") {
-                            input.navigation.atc_type =
-                                if left { "merge left" } else { "merge right" }.into();
-                        }
                     }
                     let cfg = config.clone();
                     if helper

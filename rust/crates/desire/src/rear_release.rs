@@ -277,14 +277,15 @@ mod tests {
     }
 
     #[test]
-    fn a_car_closing_again_before_the_line_makes_the_change_wait_again() {
+    fn a_car_closing_again_does_not_send_a_started_change_back() {
         // falls back until frame 12, then closes 1.6 m/s: the window rate
-        // drops under 1 m/s on the 2nd closing frame
+        // drops under 1 m/s on the 2nd closing frame and the hold re-arms,
+        // but joongyu01/carrot-wip-dev ends a started change only on the
+        // model's probability, the driver's torque or a cancel
         let rear = |i: u32| 9.0 + 0.08 * f64::from(if i <= 12 { i } else { 24 - i });
         let states = right_request(rear, 20);
-        assert_eq!(states[13], State::Starting, "{states:?}");
         assert!(
-            states[14..].iter().all(|s| *s == State::PreLaneChange),
+            states[10..].iter().all(|s| *s == State::Starting),
             "{states:?}"
         );
     }

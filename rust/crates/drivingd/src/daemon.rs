@@ -1,5 +1,5 @@
 use crate::{process, Options};
-use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
+use openpilot_cereal::{car_capnp::car_params, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
@@ -180,7 +180,9 @@ pub fn run(
                 None
             },
         )
-        .with_kick(support.kick)
+        // joongyu01/carrot-wip-dev modeld.py passes no kick_supported: its Kick
+        // has its own path, so the lamp is read like any car's.
+        .with_kick(false)
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)
         .with_assistant(&fingerprint, native_voice),
     );
@@ -209,10 +211,6 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
-    // Reuse an empty instruction after carrotMan stops publishing.
-    let mut empty = capnp::message::Builder::new_default();
-    empty.init_root::<carrot_man::Builder>();
-    let idle_navigation = empty.get_root_as_reader::<carrot_man::Reader>()?;
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -264,7 +262,7 @@ pub fn run(
         }
         let (lateral, longitudinal) = state.action_times();
         let model_controls = openpilot_driving_modeld::usb_model::Controls {
-            desire: i32::from(publication.desire.model_desire()),
+            desire: i32::from(publication.desire.desire),
             is_rhd: sources.monitoring.get_is_r_h_d(),
             lateral_time: lateral,
             longitudinal_time: longitudinal,
@@ -308,7 +306,7 @@ pub fn run(
             ),
         };
         let mut desire = [0.0; 8];
-        let desire_index = usize::from(u16::from(publication.desire.model_desire()));
+        let desire_index = usize::from(u16::from(publication.desire.desire));
         if let Some(value) = desire.get_mut(desire_index) {
             *value = 1.0;
         }
@@ -493,11 +491,6 @@ pub fn run(
             };
             let now = process::timestamp()?;
             let desire_now = now as f64 * 1e-9;
-            let navigation = if subscribers.state.topic("carrotMan")?.fresh(desire_now, 1.) {
-                sources.navigation
-            } else {
-                idle_navigation
-            };
             let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
@@ -523,16 +516,11 @@ pub fn run(
                 },
                 Sources {
                     car: sources.car,
-                    navigation,
-                    lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
-                    // 12-09 drive (00000d14): the aux head's stop line jumped 8-24 m and
-                    // held left turns past TMAP's point, and its lines held right turns
-                    // to the end; turn timing is the recognizer's line and TMAP again.
-                    stop_line: bus::stop_line(&subscribers.state, rpy, v_ego, desire_now),
+                    // modeld.py passes the last carrotMan however old;
+                    // atc_valid still asks for it within 0.35 s.
+                    navigation: sources.navigation,
                     radar: sources.radar,
                     noo_line_block,
-                    // Off since the 12-09 drive (see stop_line above); logged in nooAux.
-                    noo_turn_lines: None,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(
