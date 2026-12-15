@@ -13,6 +13,37 @@ impl Navigation {
         output.active = false;
         output.section_active = false;
         output.speed = 0.;
+        // joongyu01 order: the merge state first, so a PV5 section edge sees this frame's merge.
+        let (link_class, _, hda_fresh) =
+            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        let hda_value = |key: &str| {
+            input
+                .hda
+                .filter(|_| hda_fresh)
+                .and_then(|data| data.get(key))
+                .copied()
+                .unwrap_or(0.)
+                .trunc()
+        };
+        let hda_limit = hda_value("SPEED_LIMIT");
+        let hda_speed = if hda_limit > 0. && hda_limit < 255. {
+            hda_limit * if input.metric { 1. } else { 1.609344 }
+        } else {
+            0.
+        };
+        self.merge.update(
+            (link_class, hda_fresh),
+            (
+                camera || hda_value("MapSource") == 2.,
+                if output.speed_limit > 0. {
+                    output.speed_limit
+                } else {
+                    hda_speed
+                },
+            ),
+            input.last_update,
+            self.total_distance,
+        );
         if self.wrapped {
             self.pv5_section(input)?;
         }
@@ -46,7 +77,8 @@ impl Navigation {
         } else {
             0.
         };
-        let section = range > 0. && range < 511.;
+        // 1..255 km/h: rejects 510 (EV4 0x363 boot invalid) and 511 (0x1FF).
+        let section = range > 0. && range <= 255.;
         self.update_route(input)?;
         let curve_reset = self
             .route_reset_timestamp
@@ -60,7 +92,12 @@ impl Navigation {
                 false,
             );
         }
-        if !self.wrapped && !self.ev4 && input.proshort_4b7_size == 8 {
+        // joongyu01 `_is_alt_legacy_navi_arch`: the 8-byte 0x4B7/0x4B0 belong to head units that
+        // never send a 0x4B9 segment (GV80 family); a 0x4B9 car never reads them.
+        // shortcut: 0x4DE/0x4B5 are not registered, so their sighting is not required yet; add it
+        // with the GV80 0x4B5/0x4DE port.
+        let alt_legacy = !self.wrapped && !self.ev4 && self.segment_timestamp == 0;
+        if alt_legacy && input.proshort_4b7_size == 8 {
             if let Some(proshort) = input.proshort_4b7 {
                 self.curve.consume_proshort(
                     proshort,
@@ -80,7 +117,7 @@ impl Navigation {
                 false,
             );
         }
-        if !self.wrapped && !self.ev4 && input.ramp_4b0_size == 8 {
+        if alt_legacy && input.ramp_4b0_size == 8 {
             if let Some(ramp) = input.ramp_4b0 {
                 self.curve.consume_ramp(
                     ramp,
@@ -91,17 +128,51 @@ impl Navigation {
                 );
             }
         }
-        if let Some(stub) = input.stub {
+        if input.stub.is_some() {
             self.curve
-                .consume_stub(stub, input.stub_timestamp, curve_reset, self.total_distance);
+                .consume_stub_batch(input.stub_batch, curve_reset, self.total_distance);
         }
+        let tbt_pending = self.tbt.update(
+            input.tbt,
+            (link_class, self.ev4, self.total_distance, input.v_ego),
+            &mut output.tbt,
+            &mut output.available,
+        );
+        // Only the explicit TBT arms ramps (ADASIS turns are published after this).
+        let ramp = super::curve::RampInput {
+            turn_info: output.tbt.turn_info,
+            turn_distance: output.tbt.distance,
+            anchor: self.tbt.anchor_key.map(|key| (key, self.tbt.anchor_odom)),
+            pending: tbt_pending,
+            yaw_rate: input.yaw_rate,
+            ev4: self.ev4,
+        };
         output.curve = self.curve.update_outputs(
             self.total_distance,
             input.hda,
             input.hda_timestamp,
             input.last_update,
             input.blinkers,
+            &ramp,
         );
+        output.exit_points = self
+            .curve
+            .exit_points
+            .iter()
+            .map(|p| (p.source, p.side, p.position - self.total_distance, p.length))
+            .collect();
+        if let Some(road) = self.road_horizon.sync(self.total_distance) {
+            self.road_class = road;
+        }
+        let segment_age = i128::from(input.last_update) - i128::from(self.segment_timestamp);
+        output.controlled_access_road = hda_fresh
+            && (link_class == 1
+                || (recent
+                    && self.segment_timestamp > 0
+                    && (0..=super::curve::HDA_TIMEOUT_NS).contains(&segment_age)
+                    && matches!(self.route_state, 0 | 1)
+                    && input.segment.is_some()
+                    && matches!(self.road_class, 1 | 2)));
         let controlled_access = self.controlled_access(input);
         if controlled_access {
             self.clear_school();
@@ -124,15 +195,31 @@ impl Navigation {
                 self.handle_profile(data, timestamp, output, camera, controlled_access)?;
             }
         }
+        let mut range_active = false;
         if position_seen {
             if !section || self.mode == 0 || (output.speed_limit > 0. && output.speed_limit <= 30.)
             {
                 self.clear_speed_zone();
             } else if output.speed_limit > 30. && output.speed_limit < 255. {
+                range_active = true;
                 self.speed_zone_active = true;
                 self.speed_zone_speed = output.speed_limit;
             }
         }
+        // A section starting right after a merge without a start camera is not averaged.
+        if range_active && !self.prev_range_active {
+            self.section_merge_ignored = self.merge.recent_merge_without_start_camera(
+                output.speed_limit,
+                input.last_update,
+                self.total_distance,
+            );
+            if !self.section_merge_ignored {
+                self.merge.pending = false;
+            }
+        } else if !range_active && self.prev_range_active {
+            self.section_merge_ignored = false;
+        }
+        self.prev_range_active = range_active;
         let minimum = self.total_distance - 30.;
         self.events.retain(|event| {
             event.target >= minimum
@@ -218,12 +305,30 @@ impl Navigation {
             }
             return Ok(false);
         }
-        if self.mode != 0 && self.speed_zone_active {
+        // joongyu01 (D4): VehicleNaviSectionAvgControl 0 holds the section cap through the
+        // zone; at 1 a merge-ignored section is not controlled. Either way an ignored section
+        // decelerates only for a real upcoming camera at the warning speed.
+        let section_ignored = !self.section_avg_control || self.section_merge_ignored;
+        let section_held = self.speed_zone_active && !self.section_avg_control;
+        let section_suppressed = self.mode != 0 && self.speed_zone_active && section_ignored;
+        if self.mode != 0 && ((self.speed_zone_active && !section_ignored) || section_held) {
             output.active = true;
             output.section_active = true;
             output.speed = self.speed_zone_speed;
         }
-        let target = if self.wrapped {
+        let target = if section_suppressed {
+            // No 1 m virtual distance from a warning held through the section, and no side-road
+            // camera at another speed.
+            self.events
+                .iter()
+                .find(|event| {
+                    event.kind == EventType::Camera
+                        && event.target > self.total_distance
+                        && event.speed == camera_speed
+                })
+                .filter(|_| camera)
+                .cloned()
+        } else if self.wrapped {
             if camera {
                 self.camera_event.clone()
             } else {
@@ -262,7 +367,11 @@ impl Navigation {
         controlled_access: bool,
     ) -> Result<(), Error> {
         let profile = Profile::decode(data)?;
-        if profile.profile_type == 16 && !self.wrapped && timestamp > self.route_reset_timestamp {
+        if profile.profile_type == 16
+            && !self.wrapped
+            && timestamp > self.route_reset_timestamp
+            && self.on_active_path(profile)
+        {
             self.camera_policy.add_preview(
                 profile.value,
                 f64::from(profile.offset),

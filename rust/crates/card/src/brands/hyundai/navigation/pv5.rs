@@ -98,6 +98,18 @@ impl Navigation {
             self.clear_speed_zone();
         }
         if rising {
+            // joongyu01 `_update_pv5_navi_section`: a section joined right after a merge without
+            // a start camera is not averaged.
+            if !self.speed_zone_active {
+                self.section_merge_ignored = self.merge.recent_merge_without_start_camera(
+                    speed,
+                    input.last_update,
+                    self.total_distance,
+                );
+                if !self.section_merge_ignored {
+                    self.merge.pending = false;
+                }
+            }
             self.speed_zone_active = true;
             self.speed_zone_speed = speed;
         }

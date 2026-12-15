@@ -20,7 +20,6 @@ pub struct Config {
     pub decel_rate: f64,
     pub section_control: bool,
     pub safety_factor: f64,
-    pub long_press: i64,
 }
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct Policy {
@@ -29,10 +28,10 @@ pub struct Policy {
     pub gas_count: u32,
     pub gas_consumed: bool,
     pub input_consumed: bool,
-    pub decel_count: u32,
-    pub decel_hold: bool,
-    pub decel_long_fired: bool,
     pub time: f64,
+    /// Last plausible vCluRatio (vEgo > 3 m/s, 0.5..1.2) for the section target.
+    #[serde(default)]
+    pub clu_ratio: f64,
 }
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub struct Context {
@@ -67,7 +66,6 @@ impl Config {
             decel_rate: f64::from(setting_int(params, "AutoNaviSpeedDecelRate")?) * 0.01,
             section_control: params.get_bool("VehicleNaviSectionAvgControl")?,
             safety_factor: f64::from(setting_int(params, "AutoNaviSpeedSafetyFactor")?) * 0.01,
-            long_press: i64::from(setting_int(params, "CruiseButtonLongDelay")?),
         })
     }
 }
@@ -80,14 +78,6 @@ impl Policy {
         let tap = 0 < self.gas_count && self.gas_count < 40;
         self.gas_count = 0;
         tap
-    }
-    pub fn decel_long_press(&mut self, button: u8, config: &Config) -> bool {
-        if button != 2 {
-            self.decel_count = 0;
-            return false;
-        }
-        self.decel_count = self.decel_count.saturating_add(1);
-        i64::from(self.decel_count) == config.long_press + 1
     }
     pub fn consume(&mut self, c: Context) {
         self.input_consumed = true;
@@ -173,76 +163,67 @@ impl Policy {
             .map_or(0., |i| nav.events[*i].target - nav.total_distance);
         self.consume(c);
     }
-    pub fn section(
-        &mut self,
-        nav: &Navigation,
-        output: &mut Output,
-        c: Context,
-        long_press: bool,
-        config: &Config,
-    ) {
+    /// joongyu01 `_apply_section_average` (VehicleNaviSectionAvgControl 1): the time banked
+    /// below limit x safety factor is spent automatically up to the set speed; start,
+    /// intermediate and end cameras keep their spot deceleration.
+    pub fn section(&mut self, nav: &Navigation, output: &mut Output, c: Context, config: &Config) {
         self.time += 0.01;
-        let active = !nav.wrapped
-            && config.section_control
-            && nav.mode != 0
-            && output.section_active
-            && output.speed > 0.;
+        if c.v_ego > 3. && c.cluster_ratio > 0.5 && c.cluster_ratio < 1.2 {
+            self.clu_ratio = c.cluster_ratio;
+        }
+        let ratio = if self.clu_ratio > 0.5 {
+            self.clu_ratio
+        } else if c.cluster_ratio > 0.5 {
+            c.cluster_ratio
+        } else {
+            1.
+        };
+        let active =
+            config.section_control && nav.mode != 0 && output.section_active && output.speed > 0.;
         let speed = if active {
             output.speed.round_ties_even()
         } else {
             0.
         };
+        let safety = config.safety_factor.max(0.5);
+        let target = if active { speed * safety * ratio } else { 0. };
         self.section
-            .update(active, speed, self.time, nav.total_distance);
+            .update(active, target, self.time, nav.total_distance, speed);
         if !active {
             return;
         }
-        if !self.section.unlocked
-            && !self.input_consumed
-            && (c.accel_rising || c.gas_tap)
-            && c.engaged
-            && c.v_ego > 5.
-            && c.cruise_kph > speed * config.safety_factor
-        {
-            self.section.unlock();
-            self.consume(c);
-        } else if self.section.unlocked && long_press {
-            self.section.lock();
+        let allowance = self
+            .section
+            .allowance_kph(self.time, nav.total_distance, None);
+        if allowance > 0. {
+            let mut desired = allowance / ratio;
+            if 0. < c.cruise_kph && c.cruise_kph < 250. {
+                desired = desired.min(c.cruise_kph);
+            }
+            let navi_speed = desired / safety;
+            if navi_speed > speed {
+                output.speed = navi_speed;
+            }
         }
-        if !self.section.unlocked {
-            return;
+        let other_camera = output.speed_limit > 0.
+            && (output.speed_limit - speed).abs() >= 1.
+            && output.speed_limit_distance > 0.;
+        if !other_camera {
+            output.speed_limit_distance = nav
+                .events
+                .iter()
+                .filter(|e| {
+                    e.kind == EventType::Camera && e.speed == speed && e.target > nav.total_distance
+                })
+                .map(|e| e.target - nav.total_distance)
+                .reduce(f64::min)
+                .unwrap_or(0.);
         }
-        let ratio = if c.cluster_ratio > 0.5 {
-            c.cluster_ratio
-        } else {
-            1.
-        };
-        let speed_allowed = self.section.allowance_kph(self.time, nav.total_distance)
-            / super::section_average::DISTANCE_SCALE
-            / ratio
-            / config.safety_factor.max(0.5);
-        if speed_allowed > speed {
-            output.speed = speed_allowed;
-        }
-        output.speed_limit_distance = nav
-            .events
-            .iter()
-            .filter(|e| {
-                e.kind == EventType::Camera && e.speed == speed && e.target > nav.total_distance
-            })
-            .map(|e| e.target - nav.total_distance)
-            .reduce(f64::min)
-            .unwrap_or(0.);
     }
-    pub fn filter_buttons(
-        &mut self,
-        events: Vec<(bool, Type)>,
-        long_press: bool,
-    ) -> Vec<(bool, Type)> {
+    /// A + press spent on a camera skip or bump cancel must not also raise the set speed.
+    /// Cruise - always passes through (the flexible section no longer intercepts it).
+    pub fn filter_buttons(&mut self, events: Vec<(bool, Type)>) -> Vec<(bool, Type)> {
         let mut kept = Vec::new();
-        if long_press && self.decel_hold {
-            self.decel_long_fired = true;
-        }
         for (pressed, kind) in events {
             if self.accel_swallow && kind == Type::AccelCruise {
                 if !pressed {
@@ -250,24 +231,206 @@ impl Policy {
                 }
                 continue;
             }
-            if kind != Type::DecelCruise {
-                kept.push((pressed, kind));
-            } else if pressed {
-                if self.section.unlocked {
-                    self.decel_hold = true;
-                    self.decel_long_fired = false;
-                } else {
-                    kept.push((pressed, kind));
-                }
-            } else if self.decel_hold {
-                if !self.decel_long_fired {
-                    kept.extend([(true, Type::DecelCruise), (pressed, kind)]);
-                }
-                self.decel_hold = false;
-            } else {
-                kept.push((pressed, kind));
-            }
+            kept.push((pressed, kind));
         }
         kept
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, Context, Policy, Type};
+    use crate::brands::hyundai::navigation::{Event, EventType, Navigation, Output};
+
+    fn config() -> Config {
+        Config {
+            mobile_decel: false,
+            skip_box: false,
+            skip_mobile: false,
+            skip_unknown: false,
+            cancel_bump: false,
+            bump_decel: false,
+            bump_speed: 35.,
+            bump_time: 1.,
+            bump_end: 2.,
+            decel_rate: 1.2,
+            section_control: true,
+            safety_factor: 1.10,
+        }
+    }
+
+    fn context(cruise_kph: f64) -> Context {
+        Context {
+            accel_rising: false,
+            gas_tap: false,
+            engaged: true,
+            cruise_kph,
+            v_ego: 16.,
+            cluster_ratio: 0.968,
+        }
+    }
+
+    fn section_output() -> Output {
+        Output {
+            section_active: true,
+            speed: 80.,
+            speed_limit: 80.,
+            speed_limit_distance: 1.,
+            ..Output::default()
+        }
+    }
+
+    fn camera(id: u64, target: f64) -> Event {
+        Event {
+            id,
+            kind: EventType::Camera,
+            speed: 80.,
+            subtype: 0,
+            target,
+            cancelled: false,
+        }
+    }
+
+    // joongyu01 test_section_always_auto_unlocks_and_spends_banked_time_up_to_cruise.
+    #[test]
+    fn section_unlocks_itself_and_spends_the_bank_up_to_the_set_speed() {
+        let mut policy = Policy::default();
+        let mut nav = Navigation::with(false, false, 3., 1, false);
+        nav.total_distance = 1000.;
+        nav.events = vec![camera(0, 900.), camera(1, 2500.)];
+        let mut output = section_output();
+        policy.section(&nav, &mut output, context(105.), &config());
+        assert!(policy.section.unlocked);
+        assert!(!policy.accel_swallow && !policy.gas_consumed);
+        assert_eq!(output.speed, 80.);
+        // Only the end camera ahead, no virtual 1 m hold.
+        assert!((output.speed_limit_distance - 1500.).abs() < 1e-9);
+        policy.time += 60.;
+        let mut output = section_output();
+        policy.section(&nav, &mut output, context(105.), &config());
+        assert!((output.speed * 1.10 - 105.).abs() < 1e-6);
+        assert!((output.speed_limit_distance - 1500.).abs() < 1e-9);
+    }
+
+    // joongyu01 test_section_never_exceeds_cruise_set_speed_or_intercepts_cruise_buttons.
+    #[test]
+    fn section_never_exceeds_the_set_speed() {
+        let mut policy = Policy::default();
+        let nav = Navigation::with(false, false, 3., 1, false);
+        policy.section(&nav, &mut section_output(), context(95.), &config());
+        policy.time += 120.;
+        let mut output = section_output();
+        policy.section(&nav, &mut output, context(95.), &config());
+        assert!((output.speed * 1.10 - 95.).abs() < 1e-6);
+        // A lower set speed lowers the cap at once, never below the limit.
+        let mut output = section_output();
+        policy.section(&nav, &mut output, context(85.), &config());
+        assert_eq!(output.speed, 80.);
+    }
+
+    // joongyu01 test_section_allowance_targets_safety_factored_cluster_average.
+    #[test]
+    fn section_target_is_the_safety_factored_cluster_average() {
+        let mut policy = Policy::default();
+        let mut nav = Navigation::with(false, false, 3., 1, false);
+        policy.section(&nav, &mut section_output(), context(130.), &config());
+        // Steady driving right at 88 cluster km/h (88 x 0.968 in vEgo) banks nothing.
+        let v_ego = 80. * 1.10 * 0.968 / 3.6;
+        policy.time += 60. - 0.01;
+        nav.total_distance += v_ego * 60.;
+        let mut output = section_output();
+        let steady = Context {
+            v_ego,
+            ..context(130.)
+        };
+        policy.section(&nav, &mut output, steady, &config());
+        assert_eq!(output.speed, 80.);
+    }
+
+    /// One 0.1 s step at `v_cluster` km/h on the cluster: the published section speed and the
+    /// allowance (vEgo km/h) it came from.
+    fn drive(policy: &mut Policy, nav: &mut Navigation, v_cluster: f64) -> (f64, f64) {
+        let v_ego = v_cluster * 0.968 / 3.6;
+        let mut output = Output {
+            speed_limit: 0.,
+            speed_limit_distance: 0.,
+            ..section_output()
+        };
+        let c = Context {
+            v_ego,
+            ..context(120.)
+        };
+        policy.time += 0.1 - 0.01;
+        policy.section(nav, &mut output, c, &config());
+        let allowance = policy
+            .section
+            .allowance_kph(policy.time, nav.total_distance, None);
+        nav.total_distance += v_ego * 0.1;
+        (output.speed, allowance)
+    }
+
+    // joongyu01 test_section_cluster_average_stays_at_or_below_safety_factored_limit_end_to_end.
+    #[test]
+    fn section_cluster_average_never_exceeds_the_safety_factored_limit() {
+        let mut policy = Policy::default();
+        let mut nav = Navigation::with(false, false, 3., 1, false);
+        let mut cluster = 0.;
+        // Two minutes of congestion at half the 88 km/h target.
+        for _ in 0..1200 {
+            drive(&mut policy, &mut nav, 44.);
+            cluster += 44. / 3.6 * 0.1;
+        }
+        assert!(policy.section.unlocked);
+        let (mut steps, mut peak) = (0_u32, 0_f64);
+        loop {
+            let allowance = policy
+                .section
+                .allowance_kph(policy.time, nav.total_distance, None);
+            if allowance == 0. {
+                break;
+            }
+            let v_cluster = (allowance / 0.968).min(120.);
+            let (speed, used) = drive(&mut policy, &mut nav, v_cluster);
+            cluster += v_cluster / 3.6 * 0.1;
+            // The vEgo allowance goes back to the cluster, capped by the set speed, over the factor.
+            if used > 0. {
+                let expected = ((used / 0.968).min(120.) / 1.10).max(80.);
+                assert!((speed - expected).abs() < 1e-9, "{speed} {expected}");
+            }
+            peak = peak.max(speed * 1.10);
+            let elapsed = policy.time - policy.section.start_time;
+            assert!(cluster / elapsed * 3.6 <= 88. + 0.15);
+            steps += 1;
+            assert!(steps < 12_000);
+        }
+        assert!((peak - 120.).abs() < 1e-6);
+        assert!(f64::from(steps) * 0.1 > 100.);
+        let elapsed = policy.time - policy.section.start_time;
+        assert!(cluster / elapsed * 3.6 <= 88. + 0.15);
+    }
+
+    // joongyu01 test_section_minus_buttons_always_pass_through_to_cruise.
+    #[test]
+    fn cruise_minus_always_passes_and_a_spent_plus_is_swallowed() {
+        let mut policy = Policy::default();
+        let nav = Navigation::with(false, false, 3., 1, false);
+        policy.section(&nav, &mut section_output(), context(105.), &config());
+        assert!(policy.section.unlocked);
+        for pressed in [true, false] {
+            let minus = vec![(pressed, Type::DecelCruise)];
+            assert_eq!(policy.filter_buttons(minus.clone()), minus);
+        }
+        policy.accel_swallow = true;
+        assert!(policy
+            .filter_buttons(vec![(true, Type::AccelCruise)])
+            .is_empty());
+        assert!(policy
+            .filter_buttons(vec![(false, Type::AccelCruise)])
+            .is_empty());
+        assert!(!policy.accel_swallow);
+        assert_eq!(
+            policy.filter_buttons(vec![(true, Type::AccelCruise)]),
+            [(true, Type::AccelCruise)]
+        );
     }
 }

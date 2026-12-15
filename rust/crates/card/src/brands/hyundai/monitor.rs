@@ -334,6 +334,7 @@ mod tests {
             cam,
             alt: None,
             pedal: None,
+            navi_tbt: None,
             captures: BTreeMap::new(),
             values_cache: Default::default(),
         }
