@@ -330,15 +330,15 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 수동 차선변경 감지에서 순간적인 차로 폭 오류는 마지막 유효 관측부터 0.15초 이내에 정상 관측이 돌아올 때 기존 추적을 이어갑니다. 송신 단계는 감지 단계가 확정한 차선 판단을 사용합니다. [자세한 동작](lane-change.md)
 
-설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `CanfdBlinkerControl`, `CanfdBlinkerTest`, `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LaneChangeLeverWait`가 있습니다.
+설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LaneChangeLeverWait`가 있습니다.
 
-**Panda/SPAS 깜박이 출력** (`CanfdBlinkerKick`)은 공통 판단이 만든 깜박이 요청을 Panda로 송신합니다. 차종명 제한 없이 ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 구성에서 지원합니다. 수동 차로변경·수동 회전·모델 관찰·내비 회전·음성 차로변경의 시작과 유지, 종료는 기존 공통 설정을 따릅니다. 실제 레버 조작과 오래된 입력은 출력을 중단하며, 종료된 요청은 새 요청 없이 재개하지 않습니다.
+**Turnlight 자동** (`CanfdBlinkerKick`)은 깜빡이 없이 핸들로 차선(노란 차선 제외)을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단). `CanfdBlinkerKickModelMode`가 1이 아니면 리모컨·앱·음성·내비 차로변경이 시작될 때도 켭니다. 깜빡이가 이미 켜져 있을 때, 터널·회전교차로 차로변경 보류 중, 크루즈 취소 래치 중, 레버 조작 중, 트레일러 연결 중에는 켜지 않습니다. 이 램프는 운전자 깜빡이처럼 읽히므로(joongyu01/carrot-wip-dev와 같음) 짧게 켭니다. ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 차량에서 동작합니다.
 
 Panda/SPAS는 카니발 로그에서 확인한 ECAN 0x417(8바이트) 레버 입력도 지원합니다. 시작할 때 확인된 레버 규격 하나를 선택하고, 0x3C1과 0x417이 모두 있으면 0x3C1을 우선합니다. 선택된 신호의 체크섬·최신 수신·중립 상태를 확인하며, 램프 상태인 0x413을 레버 입력으로 대신 쓰지 않습니다. 적용 후 재시작이 필요하며 실제 점등은 차량에서 확인해야 합니다.
 
-`CanfdBlinkerKickMode`는 ECU 응답 후 송신하는 0과 응답이 없을 때 순정 프레임 뒤에 송신하는 1을 선택합니다. 2와 3은 응답이 없을 때 순정 프레임을 기다리지 않고 25 Hz·100 Hz로 직접 송신합니다. 직접 송신이 들어간 Panda 펌웨어가 필요하고(없으면 1처럼 나가며 2는 25 Hz로 줄어듭니다) CAN 오류가 날 수 있으며, 직접 송신은 다음 OnRoad 시작부터 적용됩니다. 켜기는 다음 OnRoad 시작부터 적용되며 갱신된 Panda 펌웨어가 필요합니다. 끄기는 즉시 적용됩니다. Kick을 켜면 USB2CAN·BT2CAN 출력이 중단되고 잔여 명령 만료와 독점 소유권을 확인합니다. 다음 OnRoad 시작 때 `CanfdBlinkerControl`이 꺼집니다.
+`CanfdBlinkerKickMode`는 ECU 응답 후 송신하는 0과 응답이 없을 때 순정 프레임 뒤에 송신하는 1을 선택합니다. 2와 3은 응답이 없을 때 순정 프레임을 기다리지 않고 25 Hz·100 Hz로 직접 송신합니다. 직접 송신이 들어간 Panda 펌웨어가 필요하고(없으면 1처럼 나가며 2는 25 Hz로 줄어듭니다) CAN 오류가 날 수 있으며, 직접 송신은 다음 OnRoad 시작부터 적용됩니다. 켜기는 다음 OnRoad 시작부터 적용되며 갱신된 Panda 펌웨어가 필요합니다. 끄기는 즉시 적용됩니다. Kick을 켜면 USB2CAN·BT2CAN 출력이 중단됩니다. 다음 OnRoad 시작 때 `CanfdBlinkerControl`이 꺼집니다.
 
-1번에서 ECU 무응답을 확인한 뒤 순정 SPAS 수신과 출력 소유권이 계속 정상이라면, 확인 시점부터 60초 동안 다음 요청의 0.4초 응답 대기를 반복하지 않습니다. 수신 중단·새 ECU 응답·출력 소유권 상실·설정 변경·시간 만료 시 다시 확인합니다. 0번은 항상 ECU 응답이 필요하며 순정 프레임 동기화와 운전자 취소 조건은 유지합니다.
+요청마다 주차 ECU에 묻고 0.4초 응답을 기다립니다. 답이 없으면 1번은 순정 프레임 뒤에 붙여 보내며, 앞선 무응답을 기억해 묻기를 건너뛰지 않습니다. 정지 요청을 거부(7F 28)하는 ECU도 0.4초를 다 기다린 뒤 SPAS2만 순정 프레임 뒤에 보냅니다. 0번은 항상 ECU 응답이 필요합니다.
 
 기존 출력 설정값과 공통 자동 점등 설정값은 유지합니다. `AutoBlinkerControl=0`이면 자동 점등이 꺼져 있으므로 필요한 공통 기능을 선택하세요. D단에서 명시적인 블루투스 깜박이 버튼은 단발 요청으로 처리합니다. 이전 `CanfdBlinkerKickModelMode`의 독립적인 유지·3/5/7회 설정은 제거했습니다. SPAS 요청 종료 후 실제 램프의 잔여 점멸은 차량에 따라 달라집니다.
 
@@ -348,7 +348,7 @@ Panda/SPAS의 BT 단발 요청은 정상 입력에서 실제 램프의 켜짐·�
 
 수동 차로변경·수동 회전의 정상 완료가 빨라도 Panda/SPAS 출력은 첫 송신 요청부터 최소 2초 유지합니다. 송신 준비 중에는 관찰 시작부터 최대 2초 동안 정상 완료를 늦춥니다. 실제 레버 조작, 크루즈 취소, 기능 끄기, 반대 방향 램프, 입력·차선 오류는 즉시 종료 조건입니다. 실제 점멸 횟수는 차량에서 확인해야 합니다.
 
-자동 램프 피드백은 조향 요청과 격리합니다. 독점 소유권 중 검증된 실제 레버의 새 조작은 보호시간 중에도 일반 차로변경 조건에 전달되며 Kick 출력을 중단합니다.
+레버 신호가 있는 차의 Kick 램프는 격리하지 않습니다. 운전자 깜빡이처럼 읽히므로 약 1초만 켭니다. 레버 없는 차·순정 SPAS 없는 차 시험 기능은 자체 점등 기록과 램프 격리를 유지합니다.
 
 **레버 신호 없는 차 허용(시험)** (`CanfdBlinkerKickNoLever`)은 `CanfdBlinkerKick`과 함께 켜는 시험 기능이며 기본 꺼짐입니다. ECAN에 순정 SPAS `0x165`(24바이트)·`0x16A`(32바이트)는 있지만 레버 `0x3C1`이 없는 카메라 SCC CAN-FD 차량(예: 투싼 HDA1)에서만 다음 OnRoad 시작부터 Kick을 켭니다. 레버 `0x3C1`이 있는 차량은 기존 조건 그대로입니다. 레버를 확인할 수 없으므로 자체 점등 기록과 램프 격리를 확인한 뒤에만 송신하고, 비상등이나 반대쪽 램프가 켜지면 즉시 멈춥니다. 같은 방향의 레버 조작은 구분하지 못합니다. Panda 펌웨어는 바뀌지 않습니다. P단에서 블루투스 깜박이 버튼으로 점등을 먼저 확인한 뒤 주행 시험을 하세요.
 
