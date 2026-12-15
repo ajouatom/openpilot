@@ -161,24 +161,34 @@ fn stationary_pause(
         && lead.get_v_lead().is_finite()
         && lead.get_v_lead().abs() < 0.1)
 }
-/// Tester-only switch. It is not a setting: nothing in Carrot Web, the device
-/// UI, backups or profiles can create this file, only a shell. While it
-/// exists every drive starts with the same session disable that pressing
-/// CANCEL three times gives. Without it the normal policy applies unchanged.
-const TEST_DISABLE: &str = "/data/disable_dm_for_testing";
-
-fn apply_test_disable(params: &Params) -> Result<(), Error> {
-    if std::path::Path::new(TEST_DISABLE).exists()
-        && !params.get_bool("DriverMonitoringSessionDisabled")?
-    {
-        params.put_bool("DriverMonitoringSessionDisabled", true)?;
-    }
-    Ok(())
-}
+/// joongyu01 bluetooth/model.py `ACTIONS`: every remote action answers the DM,
+/// the blinker, hazard and BVM ones included.
+const ATTENTION_ACTIONS: &[&str] = &[
+    "none",
+    "accelCruise",
+    "decelCruise",
+    "gapAdjustCruise",
+    "lfaButton",
+    "cancel",
+    "accelCruiseLong",
+    "decelCruiseLong",
+    "gapAdjustCruiseLong",
+    "lfaButtonLong",
+    "cancelLong",
+    "laneLeft",
+    "laneRight",
+    "blinkerLeft",
+    "blinkerRight",
+    "paddleDecel",
+    "carrotCruise",
+    "hazard",
+    "hazardFast",
+    "bvmLeft",
+    "bvmRight",
+];
 
 impl Controller {
     pub fn new(params: &Params) -> Result<Self, Error> {
-        apply_test_disable(params)?;
         let now = monotonic();
         let mut monitoring = DriverMonitoring2::new(
             params.get_bool("IsRhdDetected")?,
@@ -213,10 +223,11 @@ impl Controller {
             response_pending: false,
             strict: true,
             clear: false,
-            bluetooth: CommandReader::new(
+            bluetooth: CommandReader::with_actions(
                 std::path::Path::new("/dev/shm/carrot-bluetooth"),
                 "attention",
                 now,
+                ATTENTION_ACTIONS,
             ),
         })
     }
@@ -231,6 +242,13 @@ impl Controller {
             && cp.get_ext_flags() & ((1 << 12) | (1 << 13) | (1 << 14)) != 0;
         self.allow_speed_buttons =
             cp.get_openpilot_longitudinal_control() || setting(params, "SpeedFromPCM")? == 0;
+        self.configure_cancel_filter(cp)
+    }
+    /// joongyu01 dm2d.py: the startup CarParams only chooses the cancel echo
+    /// filter. Side coverage and speed-button credit wait for the first
+    /// carParams message.
+    pub fn configure_cancel_filter(&mut self, cp: car_params::Reader<'_>) -> Result<(), Error> {
+        let hyundai = cp.get_brand()?.to_str().ok() == Some("hyundai");
         let filter = !hyundai || !cp.get_openpilot_longitudinal_control();
         if filter != self.filter_automatic {
             self.automatic = AutomaticCancelFilter::default();
@@ -249,7 +267,6 @@ impl Controller {
             self.next_mode_check = now + 0.5;
         }
         if std::mem::take(&mut self.settings_due) || self.frame.is_multiple_of(40) {
-            apply_test_disable(params)?;
             self.setting_enabled = params.get_bool("DriverMonitoringEnabled")?;
             self.session_disabled = params.get_bool("DriverMonitoringSessionDisabled")?;
             let enabled = self.setting_enabled && !self.session_disabled;
@@ -467,6 +484,10 @@ impl Controller {
                         ),
                     );
                 }
+            } else {
+                // joongyu01 dm2d.py updates the touch evidence on every monitored frame:
+                // invalid carState forgets the last release, so no edge follows it.
+                self.touch.update(now, false, false, 0, false, false);
             }
             if camera_ok && state.topic("driverStateV2")?.updated && (valid || self.demo) {
                 self.monitoring
@@ -654,6 +675,28 @@ fn replay_fresh(state: &State, names: &[&str], now: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// joongyu01 dm2d.py reads the 'attention' journal with every remote action.
+    #[test]
+    fn remote_blinker_hazard_and_bvm_presses_answer_the_monitor() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("attention.json"),
+            r#"{"events": [
+                {"id": "a", "time": 10.1, "action": "blinkerLeft"},
+                {"id": "b", "time": 10.1, "action": "hazard"},
+                {"id": "c", "time": 10.1, "action": "bvmRight"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut reader =
+            CommandReader::with_actions(dir.path(), "attention", 10.0, ATTENTION_ACTIONS);
+        let read: Vec<_> = [10.2, 10.23, 10.26]
+            .into_iter()
+            .filter_map(|now| reader.read(true, now))
+            .collect();
+        assert_eq!(read, ["blinkerLeft", "hazard", "bvmRight"]);
+    }
 
     #[test]
     fn both_lane_probabilities_must_support_a_straight_road() {

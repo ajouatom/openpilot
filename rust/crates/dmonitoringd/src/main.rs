@@ -96,9 +96,8 @@ fn run(frames: Option<u64>) -> Result<(), Error> {
             std::io::Cursor::new(bytes),
             capnp::message::ReaderOptions::new(),
         )?;
-        controller.configure_car_params(
+        controller.configure_cancel_filter(
             message.get_root::<openpilot_cereal::car_capnp::car_params::Reader>()?,
-            &params,
         )?;
     }
     let mut car_queue = openpilot_msgq::Subscriber::for_runtime(
