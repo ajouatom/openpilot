@@ -257,8 +257,9 @@ fn run() -> Result<(), EntryError> {
                 "USB input-current helper requires root",
             ));
         }
-        let cut = jetlink_power::cut_input(
+        let cut = jetlink_power::cut_input_with_supply(
             Path::new(jetlink_power::POWER_ROLE),
+            Some(Path::new(jetlink_power::SUPPLY_VOLTAGE_MV)),
             Path::new(jetlink_power::VOTER),
         )?;
         std::process::exit(if cut == jetlink_power::Cut::Applied {
@@ -378,12 +379,13 @@ fn run() -> Result<(), EntryError> {
     while !stop.load(Ordering::Acquire) {
         // Carrot: no setting gates the link; a USB host attaching starts it.
         if agnos {
-            input_power.step(
+            input_power.step_with_supply(
                 clock.elapsed().as_secs_f64(),
                 fs::read_to_string(jetlink_power::POWER_ROLE)
                     .ok()
                     .as_deref()
                     .map(str::trim),
+                jetlink_power::read_voltage_mv(Path::new(jetlink_power::SUPPLY_VOLTAGE_MV)),
                 cut_input,
             );
         }
