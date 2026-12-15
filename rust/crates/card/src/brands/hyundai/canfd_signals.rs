@@ -76,3 +76,46 @@ impl SteeringRateSign {
         Ok(values.get("STEERING_RATE").copied().unwrap_or(0.) * self.sign)
     }
 }
+
+/// carrot `ev4_lane_position`: the KIA_EV4 camera's lane estimate as (lane
+/// counted from the left, lane count); `(0, 0)` when unknown or stale.
+pub fn ev4_lane_position(inputs: &Inputs, now: u64) -> Result<(u8, u8), Error> {
+    let Some(&(channel, name)) = inputs.captures.get("adrv_0x1ea") else {
+        return Ok((0, 0));
+    };
+    let Some(values) = fresh_values(inputs, channel, name, 32, now, 150_000_000)? else {
+        return Ok((0, 0));
+    };
+    Ok(ev4_lane(values.get("SET_ME_FF").copied().unwrap_or(0.)))
+}
+
+/// The shared DBC calls ADRV_0x1ea byte 15 SET_ME_FF; on EV4 its nibbles vary
+/// independently.
+fn ev4_lane(packed: f64) -> (u8, u8) {
+    let packed = packed as u8;
+    let (lane, count) = (packed >> 4, packed & 0xF);
+    if (1..=count).contains(&lane) && count < 15 {
+        (lane, count)
+    } else {
+        (0, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Port of test_canfd_basic_signals.py::test_ev4_camera_lane_position.
+    #[test]
+    fn ev4_camera_lane_position() {
+        for (packed, expected) in [
+            (0x12, (1, 2)),
+            (0x23, (2, 3)),
+            (0x55, (5, 5)),
+            (0xff, (0, 0)),
+            (0xf4, (0, 0)),
+            (0x32, (0, 0)),
+            (0x0, (0, 0)),
+        ] {
+            assert_eq!(super::ev4_lane(f64::from(packed)), expected, "{packed:#x}");
+        }
+    }
+}

@@ -48,6 +48,12 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         .pt
         .last_update
         .max(state.inputs.cam.last_update);
+    // carrot carstate.py: only the EV4 camera reports its lane (0 = unknown).
+    if state.navigation.ev4 {
+        let (lane, count) = super::canfd_signals::ev4_lane_position(&state.inputs, latest)?;
+        ret.set_vehicle_navi_current_lane(lane);
+        ret.set_vehicle_navi_lane_count(count);
+    }
     let lamp_412 = super::canfd_signals::fresh_values(
         &state.inputs,
         Channel::Pt,
