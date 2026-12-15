@@ -1122,6 +1122,21 @@ mod tests {
         assert_eq!(reference_speed(1.0 / 5000.0), 250.0);
     }
 
+    // joongyu01 carstate.py `_read_vehicle_navi_curve_params`: min(3.0, max(0.5, raw * 0.01)),
+    // 0 or missing reads as 100 (pin capped it at 2.0).
+    #[test]
+    fn curve_speed_factor_stays_between_half_and_triple() {
+        for (raw, expected) in [("0", 1.0), ("40", 0.5), ("250", 2.5), ("350", 3.0)] {
+            let temp = tempfile::tempdir().unwrap();
+            let settings = Params::open(temp.path(), "d").unwrap();
+            settings
+                .put("VehicleNaviCurveSpeedFactor", raw.as_bytes())
+                .unwrap();
+            let factor = CurveConfig::read(&settings).unwrap().speed_factor;
+            assert!((factor - expected).abs() < 1e-9, "{raw}: {factor}");
+        }
+    }
+
     fn curve(offset: f64, span: f64, curvature: f64) -> DecodedCurve {
         DecodedCurve {
             offset,

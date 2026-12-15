@@ -649,6 +649,24 @@ mod ev4_tests {
         assert_eq!(passed.speed_limit_distance, 0.);
     }
 
+    // joongyu01 carstate.py `section_suppressed`: only a camera at the warning speed counts, so a
+    // side-road camera at another speed neither decelerates nor hides the matching one behind it.
+    #[test]
+    fn section_off_skips_a_camera_ahead_at_another_speed() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 110.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 5000.;
+        navigation.add_event(EventType::Camera, 80., 1, 100);
+        let side = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(side.section_active);
+        assert_eq!(side.speed_limit, 110.);
+        assert_eq!(side.speed_limit_distance, 0.);
+        navigation.add_event(EventType::Camera, 110., 1, 300);
+        let matched = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert_eq!(matched.speed_limit, 110.);
+        assert!((matched.speed_limit_distance - 299.7).abs() < 1e-9);
+    }
+
     // joongyu01 test_section_control_toggle_mid_section_keeps_section_hold.
     #[test]
     fn section_average_toggle_mid_section_keeps_the_cap() {
