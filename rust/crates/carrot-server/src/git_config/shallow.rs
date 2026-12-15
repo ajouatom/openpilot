@@ -11,6 +11,10 @@
 //! (GBs) came along: every pull timed out. A commit not here yet is fetched at
 //! --depth=1, and the pull moves the branch onto it
 //! (rust/tools/device_stage_update.sh).
+//!
+//! carrot-recovery compiles this file into its own git_config (`#[path]`) so
+//! the 6999 fetches the same; it relies only on what both have:
+//! commands::run, Deadline, Failure and Repository.
 use super::{
     commands::{self, Deadline},
     Failure, Repository,
