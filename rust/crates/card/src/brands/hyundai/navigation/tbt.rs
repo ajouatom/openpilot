@@ -3,7 +3,7 @@
 //! (1..8, 9 straight, 10 roundabout) and a dead-reckoned distance in metres.
 use crate::brands::hyundai::wire::Values;
 use openpilot_can::{checksum::Kind, dbc::Dbc, parser::Parser};
-use std::path::Path;
+use std::{cell::RefCell, path::Path};
 
 pub const MESSAGE: &str = "CANFD_NAVI_TBT_2A3";
 const ADDRESS: u32 = 0x2A3;
@@ -45,6 +45,7 @@ pub fn receiver(path: &Path, bus: u8, now: u64) -> Option<Parser> {
 }
 
 /// The last accepted 0x2A3 of the receiver: (signals, raw bytes, receipt ns, parser now ns).
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub values: Values,
     pub raw: Vec<u8>,
@@ -53,19 +54,32 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn read(parser: &Parser) -> Option<Self> {
-        let message = parser.dbc.messages.get(&ADDRESS)?;
+    /// Signals and bytes are copied out of the parser once per received frame (`cache`, like
+    /// `Inputs::values`); only `now` follows the parser every cycle.
+    pub fn read(parser: &Parser, cache: &RefCell<Option<Self>>) -> Option<Self> {
         let state = parser.states.get(&ADDRESS)?;
-        Some(Self {
-            values: message
-                .signals
-                .iter()
-                .zip(&state.values)
-                .map(|(signal, value)| (std::sync::Arc::from(signal.name.as_str()), *value))
-                .collect(),
-            raw: parser.raw.get(&ADDRESS).cloned().unwrap_or_default(),
-            timestamp: state.timestamps.back().copied().unwrap_or(0),
+        let timestamp = state.timestamps.back().copied().unwrap_or(0);
+        let mut cache = cache.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|frame| frame.timestamp != timestamp)
+        {
+            let message = parser.dbc.messages.get(&ADDRESS)?;
+            *cache = Some(Self {
+                values: message
+                    .signals
+                    .iter()
+                    .zip(&state.values)
+                    .map(|(signal, value)| (std::sync::Arc::from(signal.name.as_str()), *value))
+                    .collect(),
+                raw: parser.raw.get(&ADDRESS).cloned().unwrap_or_default(),
+                timestamp,
+                now: 0,
+            });
+        }
+        cache.as_ref().map(|frame| Self {
             now: parser.last_update,
+            ..frame.clone()
         })
     }
 }
@@ -260,9 +274,16 @@ pub struct Tbt {
     carplay_key: Option<(i64, i64)>,
     carplay_timestamp: u64,
     carplay_confirm_after: u64,
+    /// The receiver's last frame, read again only when a new one arrives.
+    frame_cache: RefCell<Option<Frame>>,
 }
 
 impl Tbt {
+    /// The optional receiver's last 0x2A3 (`Frame::read`).
+    pub fn frame(&self, parser: &Parser) -> Option<Frame> {
+        Frame::read(parser, &self.frame_cache)
+    }
+
     fn reset(&mut self) {
         self.anchor_key = None;
         self.carplay_key = None;

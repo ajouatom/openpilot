@@ -126,7 +126,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             .inputs
             .navi_tbt
             .as_ref()
-            .and_then(super::navigation::tbt::Frame::read),
+            .and_then(|parser| state.navigation.tbt.frame(parser)),
         segment_batch: super::navigation::burst::accepted(pt, segment_name, "BYTE_1", None),
         turn_aligned: super::navigation::burst::aligned(pt, segment_name, "BYTE_1")
             && super::navigation::burst::aligned(pt, stub_name, "STUB_OFFSET"),

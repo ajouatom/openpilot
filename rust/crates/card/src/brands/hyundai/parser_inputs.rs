@@ -180,6 +180,7 @@ impl Inputs {
         }
         if let Some(tbt) = &mut self.navi_tbt {
             tbt.update(packets)?;
+            self.diagnostics.retain_warnings(tbt);
         }
         Ok(())
     }
@@ -522,11 +523,53 @@ mod tests {
                 }])
                 .unwrap();
         }
-        let tbt = super::super::navigation::tbt::Frame::read(inputs.navi_tbt.as_ref().unwrap())
-            .expect("frame");
-        assert_eq!(tbt.values["TBT_DISTANCE_TURN_POINT"], 350.);
-        assert_eq!(tbt.values["TBT_DISPLAY_TYPE"], 70.);
-        assert_eq!(tbt.raw.len(), 24);
-        assert_eq!((tbt.timestamp, tbt.now), (1_000_000_000, 1_200_000_000));
+        let tbt = super::super::navigation::tbt::Tbt::default();
+        let read = |inputs: &Inputs| tbt.frame(inputs.navi_tbt.as_ref().unwrap()).expect("frame");
+        let last = read(&inputs);
+        assert_eq!(last.values["TBT_DISTANCE_TURN_POINT"], 350.);
+        assert_eq!(last.values["TBT_DISPLAY_TYPE"], 70.);
+        assert_eq!(last.raw.len(), 24);
+        assert_eq!((last.timestamp, last.now), (1_000_000_000, 1_200_000_000));
+        // The checksum failure goes to the card warnings instead of piling up in the receiver.
+        assert!(inputs.navi_tbt.as_ref().unwrap().diagnostics.is_empty());
+        assert!(inputs
+            .diagnostics
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("0x2a3")));
+        // Without a new frame the copied signals are reused; only the parser clock moves.
+        inputs
+            .update(&[Packet {
+                mono_time: 1_300_000_000,
+                frames: vec![],
+            }])
+            .unwrap();
+        let last = read(&inputs);
+        assert_eq!((last.timestamp, last.now), (1_000_000_000, 1_300_000_000));
+        assert_eq!(last.values["TBT_DISTANCE_TURN_POINT"], 350.);
+        // The next frame replaces them.
+        let data = packer
+            .pack(
+                super::super::navigation::tbt::MESSAGE,
+                &[("TBT_DISPLAY_TYPE", 70.), ("TBT_DISTANCE_TURN_POINT", 340.)],
+                None,
+            )
+            .unwrap();
+        let frame = openpilot_can::Frame {
+            address: 0x2A3,
+            bus: 0,
+            data,
+        };
+        inputs
+            .update(&[Packet {
+                mono_time: 1_400_000_000,
+                frames: vec![frame],
+            }])
+            .unwrap();
+        let last = read(&inputs);
+        assert_eq!(
+            (last.timestamp, last.values["TBT_DISTANCE_TURN_POINT"]),
+            (1_400_000_000, 340.)
+        );
     }
 }
