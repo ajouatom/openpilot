@@ -4,7 +4,8 @@
 //! took 1.1 s a frame on a phone GPU (most replies timed out) and the GPU
 //! broke its top-300 selection (scores of 1.62); the obstacle model now
 //! returns every candidate and the comma picks them.
-//! On md it is the road camera's only model, whatever `OnnxComputeMode` says.
+//! Enabled when `OnnxCarrotRecognizer` is 1 (off by default, where the road
+//! camera runs the comma `lane.onnx` model according to `OnnxComputeMode`).
 //! A refused frame waits 1 s and nothing runs instead. Obstacles and vehicles
 //! are reported only, nothing acts on them.
 use super::remote::Remote;

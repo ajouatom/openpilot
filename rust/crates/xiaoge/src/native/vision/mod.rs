@@ -46,11 +46,6 @@ fn config(path: &Path) -> Result<Config, Error> {
     }
 }
 
-/// md recognizer test: the wide-camera BSD model (v_asm) does not run at all,
-/// whatever `OnnxBsdEnabled` says; vision BSD stays unpublished (invalid), so
-/// carState keeps the car's own BSD. `true` brings it back.
-const VISION_BSD: bool = false;
-
 pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Error> {
     platform::background_affinity()?;
     openpilot_opencv_runtime::initialize(2)?;
@@ -84,19 +79,13 @@ pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Erro
         .name("xiaoge-resources".into())
         .spawn(move || diagnostics::resources(resources))?;
     let publisher = publisher::Publisher::start()?;
-    let (ready, wait) = mpsc::sync_channel(2);
+    let workers: Vec<(&str, CameraWorker)> = vec![
+        ("wide", wide::run),
+        ("road", road::run),
+        ("light", light::run),
+    ];
+    let (ready, wait) = mpsc::sync_channel(workers.len());
     let mut starters = Vec::new();
-    let workers: Vec<(&str, CameraWorker)> = if VISION_BSD {
-        vec![
-            ("wide", wide::run),
-            ("road", road::run),
-            ("light", light::run),
-        ]
-    } else {
-        shared.state()?.models[0].error =
-            "vision BSD (v_asm) removed for the recognizer test on md".to_owned();
-        vec![("road", road::run), ("light", light::run)]
-    };
     let count = workers.len();
     for (name, worker) in workers {
         let (start, started) = mpsc::sync_channel(1);
