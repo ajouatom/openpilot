@@ -213,13 +213,10 @@ impl Hyundai {
             }
             // joongyu01/carrot-wip-dev: kick_pulse asks for the lamp; the
             // policy worker's direction above is not used, so one remote
-            // blinker press lights through the pulse alone.
-            self.kick.pulse_request(
-                cs,
-                input.model.filter(|_| valid),
-                self.controller.frame,
-                press,
-            );
+            // blinker press lights through the pulse alone. It reads
+            // CS.modelV2 (valid and alive) without carrot's kick_valid gate.
+            self.kick
+                .pulse_request(cs, input.model, self.controller.frame, press);
             // The SPAS lease path owns APRK when it is on; an idle state
             // still gives the ECU back after the Kick was switched off.
             if self.kick.test_status != self.kick_logged {

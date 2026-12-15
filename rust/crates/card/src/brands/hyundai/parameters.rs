@@ -119,22 +119,15 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     {
         detection.ext_flags |= flags::ext::CANFD_INDICATOR_HOLD;
     }
-    if kick && input.settings.get_bool("CanfdBlinkerControl")? {
-        // The Kick and the SPAS lease are exclusive; the Kick wins.
-        input.settings.put_bool("CanfdBlinkerControl", false)?;
-    }
-    // carrot interface.py: opt-in SPAS indicators need both exact ECAN SPAS
-    // messages and are exclusive with the HDA2 blinker path.
+    // joongyu01/carrot-wip-dev interface.py: carrot-wip b32b2dc47 retired the
+    // host SPAS path, so CANFD_SPAS_BLINKERS is never set. CanfdBlinkerControl
+    // only blocks external USB/BLE output, and CanfdBlinkerKick clears it on
+    // every CAN-FD car, whether the Kick can run there or not.
     if detection.flags & flags::CANFD != 0
+        && kick_setting
         && input.settings.get_bool("CanfdBlinkerControl")?
-        && {
-            let size = |address| super::bus::size(input.fingerprints, detection.bus.ecan, address);
-            super::spas::compatible_with(size) || super::spas::absent_with(size)
-        }
-        && detection.flags & flags::ENABLE_BLINKERS == 0
     {
-        detection.flags |= flags::CANFD_SPAS_BLINKERS;
-        detection.safety_param |= flags::safety::CANFD_SPAS_BLINKERS;
+        input.settings.put_bool("CanfdBlinkerControl", false)?;
     }
     if kick {
         // panda admits the Kick ids only with this flag; read at fingerprint
@@ -432,6 +425,18 @@ mod kick_no_stock_tests {
             assert_eq!(param & KICK, 0, "{kick} {no_stock}");
             assert_eq!(ext & NO_STOCK, 0, "{kick} {no_stock}");
         }
+    }
+
+    #[test]
+    fn canfd_blinker_control_never_enables_the_retired_spas_path() {
+        // joongyu01/carrot-wip-dev interface.py (carrot-wip b32b2dc47).
+        let (param, _, setting) = run(&niro(false), false, false);
+        assert_eq!(param & LEASE, 0, "no host SPAS lease");
+        assert!(setting, "left as set while CanfdBlinkerKick is off");
+        // CanfdBlinkerKick clears it on a car the Kick cannot run on, too.
+        let (param, _, setting) = run(&niro(true), true, false);
+        assert_eq!(param & (KICK | LEASE), 0);
+        assert!(!setting);
     }
 
     #[test]

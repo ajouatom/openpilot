@@ -58,8 +58,6 @@ const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
 const APRK_REPLY_FRAMES: u32 = 40;
 /// The stock SPAS stream must stay off ECAN this long before we send.
 const APRK_QUIET: f64 = 0.1;
-/// carrot bf11c1388: how long an unanswered probe is remembered.
-const APRK_NO_REPLY_CACHE: f64 = 60.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aprk {
@@ -218,15 +216,13 @@ pub struct Kick {
     can_at: f64,
     stock_at: f64,
     ack_at: f64,
-    /// The parking ECU refused communication control (`7F 28`): it keeps its
-    /// own SPAS stream (EV6 HDA2 11-30/12-01: `7F 28 22`, conditionsNotCorrect).
-    nack_at: f64,
     // carcontroller `aprk_blinkers`.
     pub aprk: Aprk,
     aprk_frame: u32,
     aprk_at: f64,
     /// carrot bf11c1388: when the last probe went unanswered with a healthy
-    /// stock stream (0 = none); skips the 400 ms probe of the next request.
+    /// stock stream (0 = none). My branch clears it on the next call, so it
+    /// never skips the 400 ms probe.
     aprk_no_reply_at: f64,
     aprk_acked: bool,
     aprk_buses: Vec<u8>,
@@ -324,7 +320,6 @@ impl Kick {
             aprk_no_reply_at: 0.,
             stock_at: 0.,
             ack_at: 0.,
-            nack_at: 0.,
             aprk: Aprk::Idle,
             aprk_frame: 0,
             aprk_at: 0.,
@@ -482,13 +477,6 @@ impl Kick {
                     && frame.data[2] == 0x03
                 {
                     self.ack_at = self.ack_at.max(received);
-                } else if frame.address == spas::RESPONSE
-                    && (frame.bus == ecan || frame.bus == self.bus.acan)
-                    && frame.data.len() >= 3
-                    && frame.data[1] == 0x7f
-                    && frame.data[2] == 0x28
-                {
-                    self.nack_at = self.nack_at.max(received);
                 }
             }
         }
@@ -644,7 +632,11 @@ impl Kick {
         lateral_active: bool,
     ) -> Result<u8, Error> {
         let enabled = self.enabled();
-        if !enabled {
+        // My branch never configures KickOutput: no policy worker runs behind
+        // the lever Kick (kick_pulse asks for the lamp), so none of its
+        // journal writes do either, such as the TBT low-speed right-lamp mask.
+        // The pin-only no-lever / no-stock Kicks keep theirs.
+        if !enabled || !self.no_lever {
             self.worker = None;
             self.record = None;
         } else if initialized && self.worker.is_none() {
@@ -861,8 +853,12 @@ impl Kick {
             == car_state::GearShifter::Drive;
         // A remote press blinks in any gear and next to the other lamp.
         let remote = self.pulse.remote_pulse && !self.testing();
+        // joongyu01/carrot-wip-dev never configures KickOutput (its
+        // CANFD_BLINKER_KICK is 0): `kick = blinker_control and drive and
+        // pulse and not opposite` waits for no lease, stock contract or lever
+        // freshness. The pin-only no-lever / no-stock Kicks keep that gate.
         let want = self.enabled()
-            && self.output_ready
+            && (self.output_ready || !self.no_lever)
             && matches!(direction, 3 | 4)
             && (remote || ((drive || self.testing()) && !opposite));
         let uds = |data: [u8; 8], buses: &[u8]| {
@@ -911,19 +907,11 @@ impl Kick {
         }
         let side = if want { direction } else { 0 };
         let now = self.can_at;
-        // Repeated unanswered probes add 400 ms to every lamp. Remember only a
-        // recent failed probe while the verified stock stream and the output
-        // owner stay healthy; mode 0, a late reply or lost continuity needs a
-        // new probe (carrot bf11c1388).
-        if self.kick_mode == 0
-            || !self.enabled()
-            || !self.output_ready
-            || !(0. ..APRK_QUIET).contains(&(now - self.stock_at))
-            || self.ack_at > self.aprk_no_reply_at
-            || !(0. ..APRK_NO_REPLY_CACHE).contains(&(now - self.aprk_no_reply_at))
-        {
-            self.aprk_no_reply_at = 0.;
-        }
+        // carrot bf11c1388 keeps an unanswered probe for 60 s while KickOutput
+        // is ready. My branch never configures KickOutput: kick_output_ready
+        // stays False, so this clears it on every call and every kick asks
+        // 10 03 again.
+        self.aprk_no_reply_at = 0.;
         let give_back = |kick: &mut Self, mut out: Vec<Frame>| {
             out.extend(uds(spas::DEFAULT, &kick.aprk_buses));
             kick.aprk = if want { Aprk::Failed } else { Aprk::Idle };
@@ -1003,17 +991,15 @@ impl Kick {
                     self.aprk_at = now;
                     self.aprk_acked = true;
                     self.restart_pulse(frame);
-                } else if (self.nack_at >= self.aprk_at && self.nack_at > 0.)
-                    || frame.wrapping_sub(self.aprk_frame) >= APRK_REPLY_FRAMES
-                {
+                } else if frame.wrapping_sub(self.aprk_frame) >= APRK_REPLY_FRAMES {
                     if self.kick_mode == 0 {
                         // Mode 0 lights only behind a silenced ECU.
                         return Ok(give_back(self, out));
                     }
-                    // The ECU took the session but refused to go quiet, or
-                    // stayed on the bus (EV6 HDA2: 7F 28 22, stock SPAS kept
-                    // coming; every request ended here with no lamp). Hand
-                    // the session back now and send behind the stock frames,
+                    // The ECU took the session but its stock SPAS kept coming
+                    // for 0.4 s (EV6 HDA2: 7F 28 22 to 28 83 01; my branch
+                    // waits the window out rather than acting on the 7F).
+                    // Hand the session back and send behind the stock frames,
                     // as when it never answers.
                     out.extend(uds(spas::DEFAULT, &self.aprk_buses));
                     self.aprk_buses.clear();
@@ -1108,10 +1094,14 @@ impl Kick {
         isolation_mask: Option<u8>,
         now: f64,
     ) -> Vec<Frame> {
-        if !self.configured || self.testing() || self.pulse.remote_pulse {
+        if !self.configured || self.testing() || self.pulse.remote_pulse || !self.no_lever {
             // The parked test needs no lamp isolation: nothing can change
             // lanes at a standstill in P. A remote press is the driver's own
             // request: as on my branch its lamp reads back like a lever tap.
+            // So does every kick of the lever Kick: my branch never configures
+            // KickOutput, so its frames go out at once and kick_pulse keeps an
+            // unowned pulse short instead. The pin-only no-lever / no-stock
+            // Kicks keep the journal and the wait for modeld's mask.
             return frames;
         }
         let directions: Vec<u8> = frames
@@ -1269,6 +1259,10 @@ mod tests {
     fn isolate_drops_spas_until_the_mask_acknowledges() {
         let mut kick = Kick::new(true, bus());
         let frame = spas::frame(0x16a, 1, Some(spas::Direction::Left), 0);
+        // My branch's lever Kick: no journal, no wait for the mask.
+        assert_eq!(kick.isolate(vec![frame.clone()], Some(0), 10.).len(), 1);
+        // The pin-only no-lever Kick still isolates.
+        kick.no_lever = true;
         let other = Frame {
             address: 0x50,
             data: vec![0; 8],
@@ -1422,6 +1416,24 @@ mod tests {
         assert_eq!(kick.isolate(vec![frame], None, 10.1).len(), 1);
     }
 
+    #[test]
+    fn the_lever_kick_runs_no_policy_worker() {
+        // My branch never configures KickOutput: no worker, so none of its
+        // journal writes (the TBT low-speed right mask) behind the lamp.
+        let (mut kick, _t, settings) = tester();
+        let subs = Subscribers::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let lane = LaneState::UNKNOWN;
+        let direction = kick
+            .request(cs, 10., true, &subs, &settings, lane, false)
+            .unwrap();
+        assert!(kick.worker.is_none() && kick.record.is_none());
+        assert_eq!(direction, 0);
+    }
+
     fn waiting_after_a_refused_quiet(mode: i32) -> (Kick, CanWriter) {
         let writer = CanWriter::new(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1443,7 +1455,6 @@ mod tests {
         // EV6 HDA2 12-01: 50 03 to the session, 7F 28 22 to the quiet
         // request, the stock SPAS stream never stops.
         kick.ack_at = 1.01;
-        kick.nack_at = 1.02;
         kick.stock_at = 1.05;
         kick.can_at = 1.05;
         (kick, writer)
@@ -1461,7 +1472,10 @@ mod tests {
         let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
         let message = drive_cs();
         let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
-        let out = kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        // The 0.4 s window runs out; a 7F 28 does not cut it short.
+        let out = kick
+            .aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES)
+            .unwrap();
         assert_eq!(kick.aprk, Aprk::Active);
         assert!(!kick.aprk_acked);
         assert!(kick.aprk_buses.is_empty(), "no tester present keeps it in session");
@@ -1471,7 +1485,9 @@ mod tests {
             .map(|f| f.bus)
             .collect();
         assert_eq!(back, vec![0, 1], "the session is handed back on both buses");
-        let out = kick.aprk_blinkers(&mut writer, cs, 4).unwrap();
+        let out = kick
+            .aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES + 1)
+            .unwrap();
         let spas2: Vec<&Frame> = out.iter().filter(|f| f.address == 0x16a).collect();
         assert_eq!(spas2.len(), 1, "SPAS goes out behind the stock frames");
         assert_eq!(spas2[0].data[16] >> 5, 3, "left");
@@ -1483,10 +1499,11 @@ mod tests {
         let (mut kick, mut writer) = waiting_after_a_refused_quiet(0);
         let message = drive_cs();
         let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
-        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
+        kick.aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES)
+            .unwrap();
         assert_eq!(kick.aprk, Aprk::Failed);
         assert!(kick
-            .aprk_blinkers(&mut writer, cs, 4)
+            .aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES + 1)
             .unwrap()
             .iter()
             .all(|f| f.address != 0x16a && f.address != 0x165));
@@ -1495,11 +1512,67 @@ mod tests {
     #[test]
     fn an_answered_quiet_still_waits_for_the_stream_to_stop() {
         let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
-        kick.nack_at = 0.;
         let message = drive_cs();
         let cs = message.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
-        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
-        assert_eq!(kick.aprk, Aprk::WaitQuiet, "no refusal, still inside the 0.4 s");
+        kick.aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES - 1)
+            .unwrap();
+        assert_eq!(kick.aprk, Aprk::WaitQuiet, "still inside the 0.4 s");
+    }
+
+    #[test]
+    fn a_7f_28_refusal_waits_out_the_whole_quiet_window() {
+        // test_aprk_blinkers: my branch reads no 7F reply, so the quiet window
+        // after 28 83 01 always runs its full 0.4 s, and a 7F is no answer to
+        // 10 03 either (test_carstate_sees_stock_frames_and_replies_...).
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
+        let refusal = Packet {
+            mono_time: 1_060_000_000,
+            frames: vec![Frame {
+                address: spas::RESPONSE,
+                data: vec![0x03, 0x7f, 0x28, 0x22, 0, 0, 0, 0],
+                bus: 0,
+            }],
+        };
+        let mut message = capnp::message::Builder::new_default();
+        kick.observe(
+            &[refusal],
+            message.init_root::<car_state::Builder<'_>>(),
+            1.06,
+        );
+        assert_eq!(kick.ack_at, 1.01, "a refusal is not an answer");
+        let drive = drive_cs();
+        let cs = drive.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        for frame in 1..APRK_REPLY_FRAMES {
+            kick.aprk_blinkers(&mut writer, cs, frame).unwrap();
+            assert_eq!(kick.aprk, Aprk::WaitQuiet, "frame {frame}");
+        }
+        kick.aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES)
+            .unwrap();
+        assert!(kick.aprk == Aprk::Active && kick.aprk_refused);
+    }
+
+    #[test]
+    fn every_kick_asks_the_parking_ecu_again() {
+        // carrot bf11c1388 would skip the probe of the next kick for 60 s
+        // after an unanswered one; my branch asks every time.
+        let (mut kick, mut writer) = ready(0);
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.aprk_blinkers(&mut writer, cs, 1 + APRK_REPLY_FRAMES)
+            .unwrap();
+        assert!(kick.aprk == Aprk::Active && !kick.aprk_acked, "piggyback");
+        kick.direction = 0;
+        kick.aprk_blinkers(&mut writer, cs, 2 + APRK_REPLY_FRAMES)
+            .unwrap();
+        assert_eq!(kick.aprk, Aprk::Idle);
+        kick.direction = 3;
+        let out = kick
+            .aprk_blinkers(&mut writer, cs, 3 + APRK_REPLY_FRAMES)
+            .unwrap();
+        assert_eq!((kick.aprk, sent(&out).2), (Aprk::Ask, 2), "10 03 again");
     }
 
     fn no_stock_kick() -> (Kick, CanWriter) {
@@ -1649,7 +1722,6 @@ mod tests {
         kick.aprk = Aprk::Idle;
         kick.aprk_buses.clear();
         kick.ack_at = 0.;
-        kick.nack_at = 0.;
         kick.spas2_only = spas2_only;
         (kick, writer)
     }
@@ -1763,8 +1835,11 @@ mod tests {
         let cs = message
             .get_root_as_reader::<car_state::Reader<'_>>()
             .unwrap();
-        kick.aprk_blinkers(&mut writer, cs, 3).unwrap();
-        let out = kick.aprk_blinkers(&mut writer, cs, 4).unwrap();
+        kick.aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES)
+            .unwrap();
+        let out = kick
+            .aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES + 1)
+            .unwrap();
         assert_eq!(sent(&out), (0, 1, 0));
     }
 
@@ -1782,6 +1857,32 @@ mod tests {
         kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
         let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
         assert_eq!(sent(&out), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_pulse_waits_for_no_lease_or_stock_contract() {
+        // joongyu01 aprk_blinkers: kick_output_ready stays False there. With
+        // the stock contract as a gate, the stock stream stopping after
+        // 28 83 01 handed an answering ECU's session back before it lit.
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let (mut kick, mut writer) = ready(0);
+        kick.output_ready = false;
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.ack_at = kick.can_at;
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        kick.can_at += 0.2;
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
+        assert_eq!((kick.aprk, sent(&out)), (Aprk::Active, (1, 1, 0)));
+        // The pin-only no-lever Kick still needs its output owner.
+        let (mut kick, mut writer) = ready(0);
+        kick.output_ready = false;
+        kick.no_lever = true;
+        let out = kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        assert_eq!((kick.aprk, sent(&out)), (Aprk::Idle, (0, 0, 0)));
     }
 
     #[test]
