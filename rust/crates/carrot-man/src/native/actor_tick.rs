@@ -166,6 +166,8 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
             road_limit: owner.serv.nav.road_limit,
             deceleration: owner.serv.settings.deceleration,
             v_ego: inputs.car.as_ref().map_or(0., |c| c.v_ego),
+            factor: owner.serv.settings.map_turn_factor,
+            lower_limit: owner.serv.settings.curve_lower_limit,
         },
         geos,
     )?;
