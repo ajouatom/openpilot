@@ -16,6 +16,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-navd = { path = "../navd", default-features = false }
+openpilot-mapsd = { path = "../mapsd" }
 openpilot-params = { path = "../params" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging" }

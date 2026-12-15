@@ -34,9 +34,14 @@ pub struct Nav {
 }
 
 /// carrot `right_lane_change_distance`: metres from the stored setting, with
-/// the former ON value (1) restored as 250 m.
-pub fn right_lane_change_distance(setting: i32, highway: bool) -> i32 {
-    let distance = if setting == 1 { 250 } else { setting };
+/// the former ON value (1) restored as 250 m; the stock-navi key
+/// (VehicleNaviAtcRightLaneChange) never had that ON value.
+pub fn right_lane_change_distance(setting: i32, highway: bool, stock_navi: bool) -> i32 {
+    let distance = if setting == 1 && !stock_navi {
+        250
+    } else {
+        setting
+    };
     if !(0..=RIGHT_LANE_CHANGE_MAX_M).contains(&distance) {
         return 0;
     }

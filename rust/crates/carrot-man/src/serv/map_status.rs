@@ -2,10 +2,10 @@
 //! (vehicle_navi_route.py): the junction angle of a stock-navi city turn and
 //! the ramp curves along the synthesized route (exits where stock navigation
 //! sends no ramp profile, e.g. CarPlay guidance). Absent files change nothing.
+use openpilot_mapsd::vehicle_navi_route::{ramp_status_path, turn_side, turn_status_path};
 use serde_json::Value;
+use std::path::Path;
 
-pub const TURN_STATUS_PATH: &str = "/dev/shm/carrot_navi_turn.json";
-pub const RAMP_STATUS_PATH: &str = "/dev/shm/carrot_navi_ramp.json";
 const READ_INTERVAL_S: f64 = 0.2;
 const STATUS_MAX_AGE_S: f64 = 2.;
 const TURN_MAX_DIST_ERR_M: f64 = 60.;
@@ -33,37 +33,22 @@ const CURVE_LOOKUP_VALS: [f64; 13] = [
 ];
 
 /// A non-empty JSON object from `path` (read_turn_status / read_ramp_status).
-fn read_status(path: &str) -> Option<Value> {
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+fn read_status(path: &Path) -> Option<Value> {
+    let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     value
         .as_object()
         .is_some_and(|o| !o.is_empty())
         .then_some(value)
 }
 
+/// mapsd's files (`CARROT_NAVI_TURN_STATUS` / `CARROT_NAVI_RAMP_STATUS`
+/// override the paths for both sides, as vehicle_navi_route.py).
 pub fn read_turn_status() -> Option<Value> {
-    read_status(TURN_STATUS_PATH)
+    read_status(&turn_status_path())
 }
 
 pub fn read_ramp_status() -> Option<Value> {
-    read_status(RAMP_STATUS_PATH)
-}
-
-/// +1/-1 for a city turn to the right/left, 0 otherwise.
-pub fn turn_side(kind: &str, modifier: &str) -> i64 {
-    if !kind.trim().eq_ignore_ascii_case("turn") {
-        return 0;
-    }
-    let modifier = modifier.trim().to_lowercase();
-    if modifier.contains("uturn") {
-        0
-    } else if modifier.contains("right") {
-        1
-    } else if modifier.contains("left") {
-        -1
-    } else {
-        0
-    }
+    read_status(&ramp_status_path())
 }
 
 pub fn curve_speed_for_radius(radius: f64) -> f64 {
@@ -191,8 +176,44 @@ impl MapRamp {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_speed_for_radius, turn_side, MapRamp, TurnAngle};
+    use super::{curve_speed_for_radius, read_status, turn_side, MapRamp, TurnAngle};
+    use openpilot_mapsd::vehicle_navi_route::{write_status, RampStatus, TurnStatus};
     use serde_json::json;
+
+    /// What mapsd writes (write_status) carrot_serv reads: the turn angle and
+    /// the ramp curves pass, a null angle and `{}` (no status) do not.
+    #[test]
+    fn mapsd_status_files_reach_carrot_man() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn_path = dir.path().join("turn.json");
+        let ramp_path = dir.path().join("ramp.json");
+        let turn = |angle| TurnStatus {
+            kind: "turn".into(),
+            modifier: "right".into(),
+            distance: 120.,
+            angle,
+            mono: 100.,
+        };
+        write_status(Some(&turn(Some(85.))), &turn_path);
+        let read = || read_status(&turn_path);
+        let (mut angle, mut unmeasured) = (TurnAngle::default(), TurnAngle::default());
+        assert_eq!(angle.update(100.5, 2, 110., read), Some(85.));
+        write_status(Some(&turn(None)), &turn_path);
+        assert_eq!(unmeasured.update(100.5, 2, 110., read), None);
+        write_status(None::<&TurnStatus>, &turn_path);
+        assert_eq!(read_status(&turn_path), None);
+        let ramp_status = RampStatus {
+            mono: 100.,
+            curves: vec![[300., 60.]],
+        };
+        write_status(Some(&ramp_status), &ramp_path);
+        let mut ramp = MapRamp::default();
+        let read_ramp = || read_status(&ramp_path);
+        ramp.update(100.5, 0., false, Some((30., 1.)), read_ramp);
+        assert_eq!(ramp.curves.len(), 1);
+        assert!((ramp.curves[0].0 - 300.).abs() < 1e-9);
+        assert!((ramp.curves[0].1 - curve_speed_for_radius(60.)).abs() < 1e-9);
+    }
 
     /// test_map_ramp_curves_slow_for_the_loop_without_stock_curve_data
     #[test]
