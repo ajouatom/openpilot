@@ -41,11 +41,11 @@ pub fn saved(bytes: &[u8], previous: &[u8], current: &Car) -> Result<(f64, i32),
     if !event.get_valid() || value.get_status()? == live_delay_data::Status::Invalid {
         return Err(Error::Contract("Lag estimate is invalid"));
     }
-    // Learnt from controlsState.desiredCurvature, after controlsd's laneless
-    // smoothing: the filter's delay is missing, start over.
-    if !value.get_from_controls_target() {
+    // pin learnt from controlsState.desiredCurvatureTarget, before controlsd's
+    // laneless smoothing; carrot measures after it, so start over.
+    if value.get_from_controls_target() {
         return Err(Error::Contract(
-            "Lag estimate predates desiredCurvatureTarget",
+            "Lag estimate learnt from desiredCurvatureTarget",
         ));
     }
     let estimate = f64::from(value.get_lateral_delay_estimate());
@@ -96,11 +96,9 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
             };
             Input::Controls {
                 saturated,
-                // Before controlsd's own smoothing, so the delay runs from what the
-                // model asked for to the car's response (carrot smooths again
-                // after the model; measured after it, the delay came out short
-                // and EV6 never accepted an estimate).
-                curvature: f64::from(value.get_desired_curvature_target()),
+                // After controlsd's own smoothing, as carrot's lagd reads it;
+                // controlsd and torqued use the delay as measured from here.
+                curvature: f64::from(value.get_desired_curvature()),
             }
         }
         event::LiveCalibration(value) => {
@@ -151,7 +149,6 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
     target.set_lateral_delay_estimate_std(float(packet.std)?);
     target.set_valid_blocks(packet.valid_blocks);
     target.set_cal_perc(packet.percent);
-    target.set_from_controls_target(true);
     target.set_status(match packet.status {
         Status::Unestimated => live_delay_data::Status::Unestimated,
         Status::Estimated => live_delay_data::Status::Estimated,
@@ -189,6 +186,45 @@ mod tests {
             };
             assert_eq!(valid, sensors_ok);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn learns_after_controlsd_smoothing_and_drops_a_target_cache() -> Result<(), Error> {
+        let mut message = capnp::message::Builder::new_default();
+        let root = message.init_root::<event::Builder>();
+        let mut controls = root.init_controls_state();
+        controls.set_desired_curvature(0.01);
+        controls.set_desired_curvature_target(0.03);
+        controls
+            .init_lateral_control_state()
+            .init_torque_state()
+            .set_saturated(false);
+        let (_, sample) = input(message.get_root_as_reader::<event::Reader>()?)?;
+        let Input::Controls { curvature, .. } = sample else {
+            panic!("expected controls");
+        };
+        assert_eq!(curvature, f64::from(0.01_f32));
+
+        let mut message = capnp::message::Builder::new_default();
+        message
+            .init_root::<car_params::Builder>()
+            .set_car_fingerprint("test car");
+        let previous = capnp::serialize::write_message_to_words(&message);
+        let current = car(&previous)?;
+        let cache = |from_target| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut delay = root.init_live_delay();
+            delay.set_lateral_delay_estimate(0.25);
+            delay.set_valid_blocks(5);
+            delay.set_status(super::live_delay_data::Status::Estimated);
+            delay.set_from_controls_target(from_target);
+            capnp::serialize::write_message_to_words(&message)
+        };
+        assert_eq!(saved(&cache(false), &previous, &current)?, (0.25, 5));
+        assert!(saved(&cache(true), &previous, &current).is_err());
         Ok(())
     }
 

@@ -200,6 +200,23 @@ pub fn migrate_map_car_heading(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// AtcLaneCount and AtcTurnPointShift are 0 by default (2026-12-15), as carrot
+/// behaves without either key. A device that stored pin's old default 1 is
+/// switched to 0 once; a later choice of 1 stays.
+pub fn migrate_atc_lane_defaults(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "AtcLaneDefaultsMigrated";
+    if params.get(MARKER)?.is_none() {
+        // The values first, so an interruption leaves the migration retryable.
+        for key in ["AtcLaneCount", "AtcTurnPointShift"] {
+            if params.get(key)?.as_deref() == Some(b"1") {
+                params.put(key, b"0")?;
+            }
+        }
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
 pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error> {
     params.put_bool("IsOnroad", started)?;
     params.put_bool("IsOffroad", !started)
@@ -416,5 +433,22 @@ mod tests {
         let new = Store::with(&[]);
         migrate_map_car_heading(&new).unwrap();
         assert_eq!(new.value("MapCarHeading"), None);
+    }
+
+    #[test]
+    fn atc_lane_defaults_return_to_zero_once_and_a_later_one_stays() {
+        let old = Store::with(&[("AtcLaneCount", b"1"), ("AtcTurnPointShift", b"1")]);
+        migrate_atc_lane_defaults(&old).unwrap();
+        assert_eq!(old.value("AtcLaneCount").as_deref(), Some(&b"0"[..]));
+        assert_eq!(old.value("AtcTurnPointShift").as_deref(), Some(&b"0"[..]));
+        // the driver picks 1 again: the next start keeps that
+        old.put("AtcLaneCount", b"1").unwrap();
+        migrate_atc_lane_defaults(&old).unwrap();
+        assert_eq!(old.value("AtcLaneCount").as_deref(), Some(&b"1"[..]));
+        // a new device takes the defaults from set_defaults
+        let new = Store::with(&[]);
+        migrate_atc_lane_defaults(&new).unwrap();
+        assert_eq!(new.value("AtcLaneCount"), None);
+        assert_eq!(new.value("AtcTurnPointShift"), None);
     }
 }

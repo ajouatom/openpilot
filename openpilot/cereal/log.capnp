@@ -870,7 +870,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   desiredCurvature @61 :Float32;  # lag adjusted curvatures used by lateral controllers
   # The curvature controlsd aimed at before its own smoothing (laneless: the
   # model's action plus corrections, before the 0.1 s filter). lagd measures
-  # the lateral delay from this, so the delay includes that filter.
+  # from desiredCurvature, after that filter, as carrot does.
   desiredCurvatureTarget @68 :Float32;
   forceDecel @51 :Bool;
 
@@ -2440,8 +2440,8 @@ struct LiveDelayData {
   points @4 :List(Float32);
   calPerc @6 :Int8;
   # true: lateralDelay is measured from controlsState.desiredCurvatureTarget
-  # (model output to vehicle response, controlsd smoothing included). A cached
-  # estimate without it was measured after that smoothing and is discarded.
+  # (model output to vehicle response, controlsd smoothing included). lagd now
+  # measures from desiredCurvature as carrot does and discards such a cache.
   fromControlsTarget @7 :Bool;
 
   enum Status {

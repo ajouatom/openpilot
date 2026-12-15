@@ -17,10 +17,8 @@ use openpilot_control_policy::{
 };
 
 /// The laneless smoothing of the model's curvature in controlsd (carrot c4-v1).
-/// lagd measures the lateral delay from the curvature before this filter
-/// (`desiredCurvatureTarget`), so `liveDelay` includes it; places that need
-/// the actuator alone subtract it. Same value as
-/// `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
+/// lagd measures the lateral delay from `desiredCurvature`, after this filter,
+/// as carrot does. Same value as `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
 pub const LANELESS_SMOOTH_S: f64 = drive::LANELESS_CURVATURE_SMOOTH_TAU;
 
 /// The model's left/right turn and lane change probabilities (desire indices 1..=4).
@@ -94,9 +92,9 @@ fn lane_signals(input: &Inputs, lateral: bool, reboot: bool) -> (bool, bool, &st
     (model.lane_left, model.lane_right, id)
 }
 
-// liveDelay includes laneless smoothing. The lane path has its own time
-// constant. The nominal actuator delay already excludes that filter.
-fn lane_timing(smooth: f64, setting: f64, live: f64, nominal: f64, meb: bool) -> (f64, f64) {
+// liveDelay is measured after the laneless smoothing, as in carrot, and is
+// used as is. The lane path adds its own time constant.
+fn lane_timing(smooth: f64, setting: f64, live: f64, nominal: f64) -> (f64, f64) {
     let tau = if smooth.is_finite() && smooth > 0. {
         smooth * 0.01
     } else {
@@ -110,10 +108,8 @@ fn lane_timing(smooth: f64, setting: f64, live: f64, nominal: f64, meb: bool) ->
         } else {
             0.
         }
-    } else if meb {
-        live
     } else {
-        maximum(live - LANELESS_SMOOTH_S, 0.)
+        live
     };
     (delay, tau)
 }
@@ -323,7 +319,6 @@ impl Controls {
                 params.float("SteerActuatorDelay")?,
                 input.delay,
                 self.config.steer_delay,
-                meb,
             );
             let aim = drive::lag_adjusted(
                 cs.speed,
@@ -618,11 +613,11 @@ mod tests {
     fn lane_timing_uses_actuator_units_and_ignores_bad_overrides() {
         let live = 0.25;
         let nominal = 0.16;
-        assert_eq!(lane_timing(15., 30., live, nominal, false), (0.3, 0.15));
-        assert_eq!(lane_timing(0., 0., live, nominal, true), (0.25, 0.));
-        let normal = lane_timing(0., f64::NAN, live, nominal, false);
-        assert_eq!(normal, (0.15, 0.));
-        let missing = lane_timing(f64::INFINITY, -2., f64::NAN, nominal, false);
+        assert_eq!(lane_timing(15., 30., live, nominal), (0.3, 0.15));
+        assert_eq!(lane_timing(0., 0., live, nominal), (0.25, 0.));
+        let normal = lane_timing(0., f64::NAN, live, nominal);
+        assert_eq!(normal, (0.25, 0.));
+        let missing = lane_timing(f64::INFINITY, -2., f64::NAN, nominal);
         assert_eq!(missing, (nominal, 0.));
     }
 
