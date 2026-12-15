@@ -51,7 +51,10 @@ fn dbc_listed(text: (&str, f64)) -> bool {
 pub fn non_dbc_car(candidate: &str) -> bool {
     matches!(
         candidate,
-        "HYUNDAI_IONIQ_5_PE" | "HYUNDAI_AZERA_7TH_GEN" | "KIA_EV4"
+        "HYUNDAI_IONIQ_5_PE"
+            | "HYUNDAI_AZERA_7TH_GEN"
+            | "KIA_EV4"
+            | "HYUNDAI_TUCSON_4TH_GEN"
     )
 }
 
@@ -99,6 +102,7 @@ fn lane_highlight(lat_hud: u8) -> Option<f64> {
 #[derive(Clone, Debug, Default)]
 pub struct CcncInput {
     pub display: bool,
+    pub hdp_icon: bool,
     pub traffic_background: bool,
     pub traffic_state: i16,
     pub desired_distance: f64,

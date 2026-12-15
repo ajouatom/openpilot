@@ -31,3 +31,6 @@ device-inputs/*.tar.zst.* -filter -diff -merge -text
 
 # Pinned PEAK source hashes must be identical on Windows and Linux.
 tools/jetlink/peak_usb/* text eol=lf
+
+# Keep the small auxiliary lane model in the checkout for offline startup.
+/openpilot/selfdrive/carrot/xiaoge/assets/lane_strip_v4.onnx -filter -diff -merge -text

@@ -18,12 +18,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod stock_web;
+
 const MAX_RESPONSE: u64 = 1024 * 1024;
 const MAX_REQUEST: usize = 16 * 1024;
 const MAX_LATITUDE: f64 = 85.05112878;
 /// mapsd's preview and its reason (`navigation/preview.py`).
 pub const PREVIEW_PATH: &str = "/dev/shm/carrot_nav_map.png";
 pub const STATUS_PATH: &str = "/dev/shm/carrot_nav_status.json";
+const STOCK_WEB_PATH: &str = "/dev/shm/carrot_stock_nav_web";
 /// Touched while a page shows the map, so mapsd renders it.
 pub const WEB_DEMAND_PATH: &str = "/dev/shm/carrot_nav_web";
 const PREVIEW_MAX_AGE: f64 = 2.;
@@ -158,6 +161,40 @@ fn preview_reason() -> String {
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| value["reason"].as_str().map(str::to_owned))
         .unwrap_or_else(|| "waiting".into())
+}
+
+fn stock_preview(app: &Application) -> Option<(String, Vec<u8>)> {
+    let params = params(app);
+    if params
+        .as_ref()
+        .is_some_and(|p| matches!(p.get_bool("VehicleNaviRouteDrive"), Ok(false)))
+        || !read_text(params.as_ref(), "NavDestination").is_empty()
+        || !read_text(memory().as_ref(), "NavDestinationTemporary").is_empty()
+    {
+        return None;
+    }
+    stock_web::read(
+        Path::new(STOCK_WEB_PATH),
+        Duration::from_secs_f64(PREVIEW_MAX_AGE),
+    )
+}
+
+fn preview_response(reason: &str, bytes: Vec<u8>, head: bool) -> Response<Body> {
+    let status = if bytes.is_empty() {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut result = response(status, bytes, "image/png", head);
+    let headers = result.headers_mut();
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    if let Ok(reason) = header::HeaderValue::from_str(reason) {
+        headers.insert("X-Nav-Map-Status", reason);
+    }
+    result
 }
 
 /// Mapbox Geocoding v6 forward search; up to five places.
@@ -298,6 +335,9 @@ async fn read_body(request: Request<RequestBody>) -> Option<Vec<u8>> {
 
 fn preview(app: &Application, head: bool) -> Response<Body> {
     let _ = std::fs::write(WEB_DEMAND_PATH, b"");
+    if let Some((reason, png)) = stock_preview(app) {
+        return preview_response(&reason, png, head);
+    }
     let bytes = if fresh(PREVIEW_PATH) {
         std::fs::read(PREVIEW_PATH).ok()
     } else {
@@ -305,28 +345,9 @@ fn preview(app: &Application, head: bool) -> Response<Body> {
     };
     let Some(bytes) = bytes else {
         let onroad = read_text(params(app).as_ref(), "IsOnroad") == "1";
-        let mut result = response(StatusCode::NO_CONTENT, Vec::new(), "image/png", head);
-        let headers = result.headers_mut();
-        headers.insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
-        headers.insert(
-            "X-Nav-Map-Status",
-            header::HeaderValue::from_static(if onroad { "waiting" } else { "offroad" }),
-        );
-        return result;
+        return preview_response(if onroad { "waiting" } else { "offroad" }, Vec::new(), head);
     };
-    let mut result = response(StatusCode::OK, bytes, "image/png", head);
-    let headers = result.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store"),
-    );
-    if let Ok(reason) = header::HeaderValue::from_str(&preview_reason()) {
-        headers.insert("X-Nav-Map-Status", reason);
-    }
-    result
+    preview_response(&preview_reason(), bytes, head)
 }
 
 pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Response<Body> {
@@ -409,7 +430,10 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
                     StatusCode::OK,
                     &json!({
                         "destination": current(&app),
-                        "map_ready": fresh(PREVIEW_PATH) && preview_reason() == "ready",
+                        "map_ready": stock_preview(&app).map_or_else(
+                            || fresh(PREVIEW_PATH) && preview_reason() == "ready",
+                            |(reason, png)| reason == "ready" && !png.is_empty(),
+                        ),
                         "key_configured": key,
                     }),
                     head,

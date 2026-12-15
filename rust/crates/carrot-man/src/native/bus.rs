@@ -9,7 +9,10 @@ use openpilot_cereal::{
     log_capnp::{event, nav_instruction, LaneChangeDirection, LaneChangeState},
 };
 use openpilot_messaging::state::State;
-use openpilot_navd::geometry::Coordinate;
+use openpilot_navd::{
+    geometry::Coordinate,
+    stock_turn::{Candidate, Turn},
+};
 
 #[path = "bus_v2.rs"]
 mod navi;
@@ -108,6 +111,53 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
         return Ok(None);
     }
     Ok(Some(topic!(state, "navInstruction", NavInstruction)))
+}
+
+pub fn stock_junction(state: &State, now: f64) -> Option<crate::serv::stock_turn::Junction> {
+    let fresh = |name: &str, age| {
+        state.topic(name).ok().filter(|topic| {
+            topic.seen && topic.valid && (0. ..=age).contains(&(now - topic.receive_time))
+        })
+    };
+    let event::CarState(Ok(car)) = fresh("carState", 0.25)?.event().ok()?.which().ok()? else {
+        return None;
+    };
+    let event::CarControl(Ok(control)) = fresh("carControl", 0.25)?.event().ok()?.which().ok()?
+    else {
+        return None;
+    };
+    if !control.get_long_active() || car.get_gas_pressed() || car.get_brake_pressed() {
+        return None;
+    }
+    let candidate = Candidate::read(car, (now * 1e9) as u64)?;
+    if !candidate.driver_allows(
+        [car.get_left_blinker(), car.get_right_blinker()],
+        [control.get_left_blinker(), control.get_right_blinker()],
+    ) {
+        return None;
+    }
+    let event = fresh("mapRenderState", 0.8)?.event().ok()?;
+    let observed = event.get_log_mono_time();
+    let now_ns = (now * 1e9) as u64;
+    if observed < candidate.turn.stamp || now_ns.checked_sub(observed)? > 800_000_000 {
+        return None;
+    }
+    let event::MapRenderState(Ok(map)) = event.which().ok()? else {
+        return None;
+    };
+    let matched = map.get_stock_junction();
+    let turn = Turn {
+        epoch: matched.get_route_start_mono_time(),
+        stamp: matched.get_turn_mono_time(),
+        side: matched.get_side(),
+        city: matched.get_city_turn(),
+    };
+    let distance = candidate.remaining(
+        turn,
+        f64::from(matched.get_distance()),
+        f64::from(matched.get_stock_distance()),
+    )?;
+    Some(crate::serv::stock_turn::Junction { turn, distance })
 }
 
 pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {

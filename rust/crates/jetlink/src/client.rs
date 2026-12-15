@@ -49,6 +49,13 @@ type HelloCheck = Box<dyn Fn(&Value) -> Result<(), Error> + Send>;
 /// INFER_REQ flag: a uint8 256x256 route map follows the packed floats
 /// (the modified Jetlink app; the server keeps it until the next one).
 pub const NAV_MAP_FLAG: u32 = 1 << 3;
+const WANT_HIDDEN_FLAG: u32 = 1 << 2;
+
+enum T6w5Engine {
+    Ready(Value),
+    Unavailable(&'static str),
+}
+
 pub struct Client<T: Transport> {
     transport: T,
     sequence: u32,
@@ -113,7 +120,9 @@ impl<T: Transport> Client<T> {
     /// though nothing on the comma reads a stateful graph's hidden state.
     fn omitted_hidden(&self) -> Option<[usize; 2]> {
         let contract = self.session_contract();
-        (contract.version == wire::Version::V3 && contract.spec.stateful())
+        (contract.version == wire::Version::V3
+            && contract.spec.stateful()
+            && contract.spec.sha256 != crate::jetson_pick::T6W5_SHA)
             .then(|| contract.spec.range("hidden_state").ok())
             .flatten()
     }
@@ -200,6 +209,9 @@ impl<T: Transport> Client<T> {
             }
             value["preparation"] = json!({"stage":stage});
             if let Some(peer) = peer {
+                value["orin_t6w5_error"] = Value::Null;
+                value["orin_t6w5_cached"] =
+                    json!(self.transport.gadget() && crate::jetson_pick::t6w5_cached_on_peer(peer));
                 let mut identity = serde_json::Map::new();
                 for key in ["protocol", "carrot_host", "backend", "device"] {
                     if let Some(item) = peer.get(key) {
@@ -630,6 +642,65 @@ impl<T: Transport> Client<T> {
         }
         self.connect_legacy()
     }
+    /// Ask the Orin cache to load the prepared engine, without an upload or
+    /// a host-selected contract. The caller can keep the previous choice if
+    /// the host rejects the engine or serves an incompatible sidecar.
+    fn prepare_t6w5(
+        &mut self,
+        pick: &crate::app_pick::AppPick,
+        timeout: Duration,
+    ) -> Result<T6w5Engine, Error> {
+        let deadline = Deadline::after(timeout)?;
+        let request = json!({"sha256":pick.spec.sha256,"nbytes":pick.spec.nbytes,
+            "frame_skip":pick.spec.frame_skip});
+        let seq = match self.send(3, &serde_json::to_vec(&request)?, deadline) {
+            Err(Error::Deadline) => return Ok(T6w5Engine::Unavailable("orin_engine_timeout")),
+            result => result?,
+        };
+        loop {
+            let message = match self.receive_setup(deadline) {
+                Err(Error::Deadline) => return Ok(T6w5Engine::Unavailable("orin_engine_timeout")),
+                result => result?,
+            };
+            if message.header.kind == 14 {
+                return Ok(T6w5Engine::Unavailable("orin_engine_error"));
+            }
+            if message.header.kind != 4
+                || (message.header.sequence != 0 && message.header.sequence != seq)
+            {
+                continue;
+            }
+            let Ok(mut state) = serde_json::from_slice::<Value>(&message.payload) else {
+                return Ok(T6w5Engine::Unavailable("orin_engine_error"));
+            };
+            if state["sha256"] == pick.spec.sha256 {
+                match state["state"].as_str() {
+                    Some("ready") => {
+                        let spec = crate::model_spec::ModelSpec::parse(&serde_json::to_vec(
+                            &state["spec"],
+                        )?)
+                        .ok();
+                        if !spec.is_some_and(|spec| {
+                            crate::jetson_pick::same_contract(&spec, &pick.spec)
+                        }) {
+                            return Ok(T6w5Engine::Unavailable("orin_engine_rejected"));
+                        }
+                        state["spec"] = serde_json::to_value(&pick.spec)?;
+                        return Ok(T6w5Engine::Ready(state));
+                    }
+                    Some("loading" | "building") => {}
+                    _ => return Ok(T6w5Engine::Unavailable("orin_engine_unavailable")),
+                }
+            } else if message.header.sequence == seq {
+                let reason = if state["state"] == "ready" {
+                    "orin_engine_rejected"
+                } else {
+                    "orin_engine_error"
+                };
+                return Ok(T6w5Engine::Unavailable(reason));
+            }
+        }
+    }
     fn connect_app(&mut self) -> Result<Identity, Error> {
         if self.dead {
             return Err(Error::Closed);
@@ -680,6 +751,7 @@ impl<T: Transport> Client<T> {
         // The App answers with the newer of its pick and ours; when that is
         // ours, ask for it whatever the App has loaded (hot swap), else
         // follow the App's own choice.
+        let mut t6w5_ready = None;
         let orin = if path == "usb"
             && hello["carrot_host"] == "jetson"
             && hello["backend"] == "trt"
@@ -689,7 +761,32 @@ impl<T: Transport> Client<T> {
                 .app
                 .as_ref()
                 .ok_or(Error::Contract("missing Orin selection"))?;
-            crate::jetson_pick::resolve(&app.cache)?
+            let fallback = crate::jetson_pick::resolve(&app.cache)?;
+            let parked = (app.parked)() || crate::park::in_park();
+            let candidate = crate::jetson_pick::t6w5_pick(&app.cache, &hello, parked)?;
+            if let Some(candidate) = candidate {
+                match self.prepare_t6w5(&candidate, Duration::from_secs(60))? {
+                    T6w5Engine::Ready(state) => {
+                        let app = self.app.as_ref().ok_or(Error::Closed)?;
+                        if parked && !(app.parked)() && !crate::park::in_park() {
+                            return Err(Error::Contract("park until the Orin model is ready"));
+                        }
+                        t6w5_ready = Some(state);
+                        hello["loaded"] = json!(crate::jetson_pick::T6W5_SHA);
+                        Some(candidate)
+                    }
+                    T6w5Engine::Unavailable(reason) => {
+                        if let Ok(mut status) = self.status.lock() {
+                            status["orin_t6w5_error"] = json!(reason);
+                        }
+                        // ENGINE_REQ may have changed the host's loaded model.
+                        hello["loaded"] = Value::Null;
+                        fallback
+                    }
+                }
+            } else {
+                fallback
+            }
         } else {
             None
         };
@@ -747,6 +844,11 @@ impl<T: Transport> Client<T> {
         if !valid_sha(&selected) {
             return Err(Error::Contract("App loaded model identity"));
         }
+        if selected == crate::jetson_pick::T6W5_SHA && t6w5_ready.is_none() {
+            return Err(Error::Contract(
+                "N16 KR T6w5 requires a verified Orin USB engine",
+            ));
+        }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
             self.require_setup()?;
@@ -767,14 +869,17 @@ impl<T: Transport> Client<T> {
         } else {
             0
         };
-        let deadline = Deadline::after(Duration::from_secs(60))?;
-        let seq = self.send(
-            3,
-            &serde_json::to_vec(&json!({"sha256":selected,"nbytes":bytes,"frame_skip":4}))?,
-            deadline,
-        )?;
-        let mut state: Value =
-            serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?;
+        let mut state: Value = if let Some(state) = t6w5_ready {
+            state
+        } else {
+            let deadline = Deadline::after(Duration::from_secs(60))?;
+            let seq = self.send(
+                3,
+                &serde_json::to_vec(&json!({"sha256":selected,"nbytes":bytes,"frame_skip":4}))?,
+                deadline,
+            )?;
+            serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?
+        };
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
                 if orin.is_some() && pick.spec.sha256 == crate::jetson_pick::KR_V8_SHA {
@@ -838,17 +943,7 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("App engine identity/extent changed"));
         }
         if let Some(model) = &orin {
-            // Sidecars may encode full Python slices with a third null step.
-            if session.spec.input_shapes != model.spec.input_shapes
-                || session.spec.output_shapes != model.spec.output_shapes
-                || session.spec.checkpoint != model.spec.checkpoint
-                || session.spec.output_slices.len() != model.spec.output_slices.len()
-                || model
-                    .spec
-                    .output_slices
-                    .keys()
-                    .any(|k| session.spec.range(k).ok() != model.spec.range(k).ok())
-            {
+            if !crate::jetson_pick::same_contract(&session.spec, &model.spec) {
                 return Err(Error::Contract("Orin N16 graph contract mismatch"));
             }
         }
@@ -1050,12 +1145,12 @@ impl<T: Transport> Client<T> {
         } else {
             None
         };
-        // A stateful graph's hidden_state never feeds back from the comma: ask
-        // the server to leave it out (64 KB a frame) and zero-fill it below.
+        // Compact stateful graphs omit hidden_state and zero-fill it below.
+        // T6w5 uses its full output contract, including in protocol 3.
         let omitted = self.omitted_hidden();
         let flags = u32::from(reset)
             | if self.transport.version() == wire::Version::V3 && omitted.is_none() {
-                4
+                WANT_HIDDEN_FLAG
             } else {
                 0
             }
@@ -1736,6 +1831,145 @@ mod tests {
         assert_eq!(&payload[image - 4..image], &2.0_f32.to_le_bytes());
         assert_eq!(&payload[navigation..navigation + 4], &3.0_f32.to_le_bytes());
     }
+    #[test]
+    fn orin_t6w5_requires_the_prepared_contract_and_keeps_v8_as_fallback() {
+        use crate::jetson_pick::{self, KR_V8_SHA, T6W5_SHA};
+
+        for (version, failure) in [
+            (wire::Version::V2, None),
+            (wire::Version::V3, None),
+            (wire::Version::V2, Some("orin_engine_rejected")),
+            (wire::Version::V2, Some("orin_engine_error")),
+        ] {
+            let cache = tempfile::tempdir().unwrap();
+            jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
+            let incumbent = jetson_pick::resolve(cache.path()).unwrap().unwrap().spec;
+            jetson_pick::save_t6w5(
+                cache.path(),
+                &json!({
+                    "state":"ready", "transport":"usb", "orin_t6w5_cached":true,
+                }),
+            )
+            .unwrap();
+            let candidate = jetson_pick::t6w5_spec().unwrap();
+            let mut ready_spec = candidate.clone();
+            if failure == Some("orin_engine_rejected") {
+                ready_spec.output_slices.remove("noo_aux");
+            }
+            let hello = json!({"protocol":version as u16, "backend":"trt", "device":"NVIDIA Orin",
+                "carrot_host":"jetson", "loaded":KR_V8_SHA, "stateful_v2":true,
+                "carrot_nav_u8_v1":true, "cached_models":[KR_V8_SHA,T6W5_SHA],
+                "carrot_n16_driving_output_v1":{"count":2066,"full_count":18580}});
+            let engine_reply = if failure == Some("orin_engine_error") {
+                json_reply(14, 0, json!({"error":"load failed"}))
+            } else {
+                json_reply(
+                    4,
+                    0,
+                    json!({"state":"ready", "sha256":T6W5_SHA, "spec":ready_spec}),
+                )
+            };
+            let mut replies = VecDeque::from([
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"building", "sha256":T6W5_SHA})),
+                engine_reply,
+            ]);
+            let (spec, start_seq) = if failure.is_none() {
+                (&candidate, 3)
+            } else {
+                replies.push_back(json_reply(
+                    4,
+                    3,
+                    json!({"state":"ready", "sha256":KR_V8_SHA,
+                    "spec":incumbent}),
+                ));
+                (&incumbent, 4)
+            };
+            let mut output = vec![0.; spec.output_count().unwrap()];
+            *output.last_mut().unwrap() = 0.125;
+            for frame in 0..10 {
+                replies.push_back(reply(start_seq + frame, frame, 0, &output));
+            }
+            if failure.is_none() {
+                replies.push_back(reply(start_seq + 10, 10, 0, &output));
+                replies.push_back(reply(start_seq + 11, 11, 0, &output[..2066]));
+            }
+            let wire = AppWire {
+                version,
+                replies,
+                sent: vec![],
+                closed: false,
+            };
+            let mut client = Client::app(wire, cache.path().to_owned());
+            client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+            client.status.lock().unwrap()["orin_t6w5_error"] = json!("orin_engine_timeout");
+            let identity = client.connect().unwrap();
+            assert_eq!(identity["artifact_sha256"], spec.sha256);
+            assert_eq!(
+                client.status.lock().unwrap()["orin_t6w5_error"],
+                json!(failure)
+            );
+            if failure.is_none() {
+                let hello_frame = &client.transport.sent[0];
+                let size = wire::word(hello_frame, 16) as usize;
+                let hello: Value = serde_json::from_slice(
+                    &hello_frame[wire::HEADER_SIZE..wire::HEADER_SIZE + size],
+                )
+                .unwrap();
+                assert!(hello["client"]["carrot_n16_driving_output_v1"].is_null());
+                let flags = wire::word(&client.transport.sent[2], wire::HEADER_SIZE + 4);
+                assert_eq!(flags & (1 << 5), 0);
+                assert_eq!(flags & WANT_HIDDEN_FLAG != 0, version == wire::Version::V3);
+                let warped = vec![0; contract::WARPED_BYTES];
+                let packed = vec![0.; client.session_contract().packed_count()];
+                let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+                assert_eq!(
+                    client.infer(10, &warped, &packed, deadline, false).unwrap(),
+                    output
+                );
+                assert!(client.infer(11, &warped, &packed, deadline, false).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn an_orin_engine_timeout_is_retryable_and_not_a_contract_rejection() {
+        use crate::jetson_pick::{self, T6W5_SHA};
+        let cache = tempfile::tempdir().unwrap();
+        jetson_pick::save_t6w5(
+            cache.path(),
+            &json!({
+                "state":"ready", "transport":"usb", "orin_t6w5_cached":true,
+            }),
+        )
+        .unwrap();
+        let hello = json!({"protocol":2, "backend":"trt", "device":"NVIDIA Orin",
+            "carrot_host":"jetson", "stateful_v2":true,"carrot_nav_u8_v1":true,"cached_models":[T6W5_SHA]});
+        let pick = jetson_pick::t6w5_pick(cache.path(), &hello, true)
+            .unwrap()
+            .unwrap();
+        let wire = AppWire {
+            version: wire::Version::V2,
+            replies: VecDeque::new(),
+            sent: vec![],
+            closed: false,
+        };
+        let mut client = Client::app(wire, cache.path().to_owned());
+        assert!(matches!(
+            client.prepare_t6w5(&pick, Duration::ZERO).unwrap(),
+            T6w5Engine::Unavailable("orin_engine_timeout")
+        ));
+    }
+
+    #[test]
+    fn an_app_cannot_request_t6w5_as_its_own_model() {
+        let cache = tempfile::tempdir().unwrap();
+        let spec = serde_json::to_value(crate::jetson_pick::t6w5_spec().unwrap()).unwrap();
+        let mut client = Client::app(app_wire(&spec, 3), cache.path().to_owned());
+        assert!(client.connect().is_err());
+        assert_eq!(client.transport.sent.len(), 1);
+    }
+
     #[test]
     fn comma_pick_that_wins_is_requested_downloaded_and_uploaded() {
         let cache = tempfile::tempdir().unwrap();

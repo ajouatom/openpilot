@@ -20,8 +20,9 @@ impl ModelRenderer {
         }
         let maximum = clip(f64::from(zero[zero.len() - 1].0[0]), 10., 100.);
         let end = index(zero, maximum);
-        let left = input.car.get_left_lane_line();
-        let right = input.car.get_right_lane_line();
+        let remote = input.lane_markings((self.context.now_monotonic)());
+        let left = remote[0].map_or(input.car.get_left_lane_line(), |m| m.camera_code());
+        let right = remote[1].map_or(input.car.get_right_lane_line(), |m| m.camera_code());
         let double_left = left.rem_euclid(10) == 4;
         for i in 0..4 {
             if self.common.probability(i)?.partial_cmp(&0.3) != Some(std::cmp::Ordering::Greater) {
@@ -59,7 +60,9 @@ impl ModelRenderer {
             if segments.is_empty() {
                 continue;
             }
-            let tint = if (i == 1 && left >= 20) || (i == 2 && right >= 20) {
+            let tint = if code.is_some_and(|code| code >= 30) {
+                color(50, 150, 255, 235)
+            } else if (i == 1 && left >= 20) || (i == 2 && right >= 20) {
                 color(218, 202, 37, 220)
             } else {
                 color(255, 255, 255, 220)

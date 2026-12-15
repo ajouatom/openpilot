@@ -1,7 +1,7 @@
 use crate::{
-    http::{decode_request, Application, Body},
-    http_response::{error_response, text},
-    http_routes::dispatch,
+    dashcam::download_dispatch,
+    http::{decode_request, Application, RequestBody, ResponseBody},
+    http_response::{boxed_body, error_response, text},
     Error,
 };
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
@@ -11,7 +11,7 @@ pub(crate) async fn route(
     mut request: Request<Incoming>,
     app: Arc<Application>,
     sound: crate::web_sound_http::Sessions,
-) -> Result<Response<Body>, Infallible> {
+) -> Result<Response<ResponseBody>, Infallible> {
     let context = crate::request_body::DecodeContext::default();
     request.extensions_mut().insert(context.clone());
     let head = request.method() == hyper::Method::HEAD;
@@ -37,7 +37,7 @@ pub(crate) async fn route(
                         .transpose()
                     {
                         Ok(_) => dispatch(request, app, sound).await?,
-                        Err(error) => error_response(error.to_string(), head),
+                        Err(error) => error_response(error.to_string(), head).map(boxed_body),
                     }
                 } else {
                     let expectation = String::from_utf8_lossy(expectation.as_bytes());
@@ -46,6 +46,7 @@ pub(crate) async fn route(
                         &format!("Unknown Expect: {expectation}"),
                         head,
                     )
+                    .map(boxed_body)
                 }
             } else {
                 dispatch(request, app, sound).await?
@@ -55,6 +56,7 @@ pub(crate) async fn route(
             let error = Error::Request(failure);
             crate::http_response::parser_response(&error, head)
                 .unwrap_or_else(|| error_response(error.to_string(), head))
+                .map(boxed_body)
         }
     };
     if context.requires_close() {
@@ -63,4 +65,17 @@ pub(crate) async fn route(
             .insert(hyper::ext::CloseAfterResponse);
     }
     Ok(response)
+}
+
+async fn dispatch(
+    request: Request<RequestBody>,
+    app: Arc<Application>,
+    sound: crate::web_sound_http::Sessions,
+) -> Result<Response<ResponseBody>, Infallible> {
+    if let Some(response) = download_dispatch(&request, &app.dashcam_metadata).await {
+        return Ok(response);
+    }
+    crate::http_routes::dispatch(request, app, sound)
+        .await
+        .map(|response| response.map(boxed_body))
 }

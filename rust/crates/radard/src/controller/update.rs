@@ -16,7 +16,7 @@ use std::collections::HashSet;
 fn pick_side(leads: &[Lead]) -> Option<Lead> {
     leads
         .iter()
-        .filter(|lead| lead.d_rel > 5. && lead.d_path.abs() < 3.5)
+        .filter(|lead| lead.d_rel > 5. && lead.d_path.abs() < 3.5 && lead.v_lead >= -1.0)
         .min_by(|a, b| a.d_rel.total_cmp(&b.d_rel))
         .copied()
 }

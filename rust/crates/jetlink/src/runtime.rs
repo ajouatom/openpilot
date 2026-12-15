@@ -90,6 +90,7 @@ pub struct FrameInput {
     pub action: [f32; 2],
     /// N16 `navigation` (zeros without a route); ignored by other graphs.
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
+    pub navigation_mode: i64,
 }
 /// How long modeld waits for the peer's answer to one frame: carrot's local
 /// client timeout (link.py `timeout=.15`). A frame slower than 50 ms is late,
@@ -373,6 +374,7 @@ impl Runtime {
             traffic,
             action,
             navigation,
+            navigation_mode,
         } = input;
         self.started = Instant::now();
         self.last_stages = None;
@@ -434,6 +436,13 @@ impl Runtime {
         // cleared the phone's history every few frames whenever its answers
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
+        let navigation = if navigation_mode == 2
+            && model.client.session.spec.sha256 == crate::jetson_pick::T6W5_SHA
+        {
+            [0.; crate::model_spec::NAVIGATION_FLOATS]
+        } else {
+            navigation
+        };
         let prepared = warp().and_then(|warped| {
             let packed = model.adapter.prepare_session(
                 &warped,

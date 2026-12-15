@@ -13,13 +13,12 @@ impl Hud {
         draw: &mut dyn Draw,
         wheel: Texture,
         position: [f64; 2],
-    ) -> Result<(), Error> {
+    ) -> Result<(bool, f64, f64, f64), Error> {
         let [x, y] = position;
         let time_x = x + f64::from(wheel.width) / 2.0 + 15.0;
         let mut right = time_x;
         let ui = self.context.ui.borrow();
         let date_mode = ui.slow.show_date_time;
-        let debug = ui.slow.show_debug_ui;
         drop(ui);
         let now = (self.context.now_wall)();
         let weekdays = ["월", "화", "수", "목", "금", "토", "일"];
@@ -89,8 +88,24 @@ impl Hud {
             _ => {}
         }
         self.jetson.clock_edge = (right, bottom);
-        if self.traffic(draw, [(right + 12.0).trunc(), y.trunc()])? || debug == 0 {
-            return Ok(());
+        let traffic_right = self.traffic(draw, [(right + 12.0).trunc(), y.trunc()])?;
+        if let Some(edge) = traffic_right {
+            self.jetson.clock_edge.0 = self.jetson.clock_edge.0.max(edge);
+        }
+        Ok((traffic_right.is_some(), right, y, f64::from(wheel.height)))
+    }
+    /// Returns the bottom of the diagnostics attached to the Jetson badge.
+    pub(super) fn draw_debug_info(
+        &self,
+        draw: &mut dyn Draw,
+        traffic_drawn: bool,
+        clock_right: f64,
+        wheel_y: f64,
+        wheel_height: f64,
+    ) -> Result<Option<f64>, Error> {
+        let debug = self.context.ui.borrow().slow.show_debug_ui;
+        if traffic_drawn || debug == 0 {
+            return Ok(None);
         }
         let messages = self.context.messages.borrow();
         let temps = messages::device_state(&messages.state)?
@@ -113,9 +128,36 @@ impl Hud {
             .map_err(crate::Error::from)?
             .to_str()
             .map_err(crate::Error::from)?;
-        let font = ((f64::from(wheel.height) * 1.1).trunc() * 0.33)
-            .trunc()
-            .max(18.0);
+        if let Some(badge) = self.jetson.last_badge {
+            // Top-right is occupied by the Jetson badge (which already shows COMMA temp/CPU).
+            // Place SR and road name compactly below the badge so nothing overlaps.
+            let font = 16.0;
+            let gap = 3.0;
+            let mut line_y = f64::from(badge.y) + f64::from(badge.height) + 4.0;
+            let line_x = f64::from(badge.x) + 4.0;
+            for text in [&ratio as &str, road] {
+                if !text.is_empty() {
+                    let size = text_layout::measure(draw, Font::Display, text, font, 0.0);
+                    style::text(
+                        draw,
+                        Text {
+                            value: text,
+                            position: [line_x, line_y],
+                            size: font,
+                            font: Font::Display,
+                            color: color(255, 255, 255, 210),
+                            anchor: Anchor::LeftTop,
+                            border: 1.0,
+                            shadow: 8.0,
+                            y_offset: 0.0,
+                        },
+                    )?;
+                    line_y += f64::from(size.y) + gap;
+                }
+            }
+            return Ok(Some(line_y - gap));
+        }
+        let font = ((wheel_height * 1.1).trunc() * 0.33).trunc().max(18.0);
         let sizes = [&cpu, &ratio, road]
             .map(|text| text_layout::measure(draw, Font::Medium, text, font, 0.0));
         let gap = (font * 0.15).trunc().max(4.0);
@@ -127,14 +169,14 @@ impl Hud {
             } else {
                 gap + f64::from(sizes[2].y)
             };
-        let mut line_y = y - total / 2.0;
+        let mut line_y = wheel_y - total / 2.0;
         for (text, size) in [&cpu, &ratio, road].into_iter().zip(sizes) {
             if !text.is_empty() {
                 style::text(
                     draw,
                     Text {
                         value: text,
-                        position: [right + 25.0, line_y],
+                        position: [clock_right + 25.0, line_y],
                         size: font,
                         font: Font::Display,
                         color: color(255, 255, 255, 210),
@@ -147,7 +189,7 @@ impl Hud {
                 line_y += f64::from(size.y) + gap;
             }
         }
-        Ok(())
+        Ok(None)
     }
     pub(super) fn traffic_info(&self) -> Result<Option<TrafficInfo>, crate::Error> {
         if crate::signal_status::Status::from_messages(&self.context.messages.borrow().state)?
@@ -224,14 +266,14 @@ impl Hud {
         }
         Ok(Some((lamp.into(), remain.to_string(), None)))
     }
-    fn traffic(&self, draw: &mut dyn Draw, position: [f64; 2]) -> Result<bool, Error> {
+    fn traffic(&self, draw: &mut dyn Draw, position: [f64; 2]) -> Result<Option<f64>, Error> {
         let Some((lamp, remain, _)) = &self.traffic else {
-            return Ok(false);
+            return Ok(None);
         };
         let [x, y] = position;
         if lamp == "paused" {
             crate::signal_status::draw_pause(draw, x + 24., y, 24.)?;
-            return Ok(true);
+            return Ok(Some(x + 48.0));
         }
         let center = Point {
             x: math::float(x + 24.0),
@@ -275,7 +317,7 @@ impl Hud {
                     },
                 )?;
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         }
         let size = text_layout::measure(draw, Font::SemiBold, remain, 28.0, 0.0);
         style::text(
@@ -292,6 +334,6 @@ impl Hud {
                 y_offset: 0.0,
             },
         )?;
-        Ok(true)
+        Ok(Some(x + 24.0 + 24.0 + 5.0 + f64::from(size.x)))
     }
 }

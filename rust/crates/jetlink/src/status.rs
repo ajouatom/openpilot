@@ -171,6 +171,7 @@ pub fn model_name(sha256: &str) -> String {
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
         crate::contract::SHA256 => "Native Cinque v3".into(),
+        crate::jetson_pick::T6W5_SHA => crate::jetson_pick::T6W5_NAME.into(),
         _ => format!("App model {}", sha256.chars().take(12).collect::<String>()),
     }
 }

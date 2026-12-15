@@ -12,12 +12,14 @@ pub struct Road {
     pub detail: String,
     pub tunnel: bool,
     pub bridge: bool,
+    pub oneway: i8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value<'a> {
     Text(&'a [u8]),
     Bool(bool),
+    Integer(i64),
     Other,
 }
 
@@ -101,8 +103,8 @@ fn integers(data: &[u8], out: &mut Vec<u32>) -> Result<(), Error> {
     Ok(())
 }
 
-fn unzigzag(value: u32) -> i64 {
-    i64::from(value >> 1) ^ -i64::from(value & 1)
+fn unzigzag(value: u64) -> i64 {
+    ((value >> 1) as i64) ^ -((value & 1) as i64)
 }
 
 fn decode_value(data: &[u8]) -> Result<Value<'_>, Error> {
@@ -110,6 +112,8 @@ fn decode_value(data: &[u8]) -> Result<Value<'_>, Error> {
         match field? {
             (1, Field::Bytes(text)) => return Ok(Value::Text(text)),
             (7, Field::Varint(v)) => return Ok(Value::Bool(v != 0)),
+            (4 | 5, Field::Varint(v)) => return Ok(Value::Integer(v as i64)),
+            (6, Field::Varint(v)) => return Ok(Value::Integer(unzigzag(v))),
             _ => {}
         }
     }
@@ -147,10 +151,10 @@ fn decode_lines(commands: &[u32]) -> Result<Vec<Vec<[f64; 2]>>, Error> {
         line.reserve(count);
         for _ in 0..count {
             x = x
-                .checked_add(unzigzag(commands[offset]))
+                .checked_add(unzigzag(u64::from(commands[offset])))
                 .ok_or(Error::Format("MVT x coordinate overflow"))?;
             y = y
-                .checked_add(unzigzag(commands[offset + 1]))
+                .checked_add(unzigzag(u64::from(commands[offset + 1])))
                 .ok_or(Error::Format("MVT y coordinate overflow"))?;
             offset += 2;
             line.push([x as f64, y as f64]);
@@ -254,6 +258,13 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
                 let bridge = text("is_bridge") == Some(&Value::Bool(true));
                 (kind, detail, tunnel, bridge)
             };
+            let oneway = match text("oneway").or_else(|| text("is_oneway")) {
+                Some(Value::Bool(true) | Value::Integer(1)) => 1,
+                Some(Value::Integer(-1)) => -1,
+                Some(Value::Text(b"true" | b"yes" | b"1")) => 1,
+                Some(Value::Text(b"-1")) => -1,
+                _ => 0,
+            };
             for points in decode_lines(&geometry)? {
                 roads.push(Road {
                     points,
@@ -262,6 +273,7 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
                     detail: detail.to_string(),
                     tunnel,
                     bridge,
+                    oneway,
                 });
             }
         }
@@ -295,7 +307,7 @@ mod tests {
         let mut invalid = Vec::new();
         varint(u64::from(u32::MAX) + 1, &mut invalid);
         assert!(integers(&invalid, &mut Vec::new()).is_err());
-        assert_eq!(unzigzag(u32::MAX), i64::from(i32::MIN));
+        assert_eq!(unzigzag(u64::from(u32::MAX)), i64::from(i32::MIN));
         assert!(decode_lines(&[9, 4, 6]).is_err());
         assert!(decode_lines(&[9, 4, 6, 9, 4, 6, 10, 8, 0]).is_err());
         assert!(decode_lines(&[9, 4, 6, 18, 8, 0]).is_err());

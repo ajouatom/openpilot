@@ -36,15 +36,15 @@ impl NooHud {
         );
     }
 
-    /// Left of the model's badge on C3. Under it on C4, or in the corner it
-    /// left when a long jetSON name moved it below the clock; clear of the
-    /// right blind-spot warning at the screen's edge.
+    /// Left of the model badge on C3. On C4, use the top-right corner or
+    /// sit below the model badge and any Jetson diagnostics.
     pub fn paint(
         &self,
         draw: &mut dyn Draw,
         rect: Rect,
         model: Option<Rect>,
         big: bool,
+        jetson_bottom: Option<f64>,
     ) -> Result<(), Error> {
         let Some(state) = self.state else {
             return Ok(());
@@ -62,14 +62,15 @@ impl NooHud {
         );
         let edge = f64::from(rect.x) + f64::from(rect.width);
         let corner = f64::from(rect.y) + if big { 24.0 } else { 12.0 };
-        let (right, top) = match (big, model) {
-            (true, Some(model)) => (f64::from(model.x) - gap, f64::from(model.y)),
-            (true, None) => (edge - 246.0, corner),
-            (false, Some(model)) if f64::from(model.y) < corner + height + gap => (
+        let (right, top) = match (big, model, jetson_bottom) {
+            (_, _, Some(bottom)) => (edge - if big { 246.0 } else { 52.0 }, bottom + gap),
+            (true, Some(model), _) => (f64::from(model.x) - gap, f64::from(model.y)),
+            (true, None, _) => (edge - 246.0, corner),
+            (false, Some(model), _) if f64::from(model.y) < corner + height + gap => (
                 edge - 52.0,
                 f64::from(model.y) + f64::from(model.height) + gap,
             ),
-            (false, _) => (edge - 52.0, corner),
+            (false, _, _) => (edge - 52.0, corner),
         };
         let badge = Rect {
             x: math::float(right - width),

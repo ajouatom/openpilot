@@ -1,0 +1,23 @@
+[package]
+name = "openpilot-ccnc-mapd"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ccnc_map = { path = "../ccnc-map" }
+ccnc_vision_msg = { path = "../ccnc-vision-msg" }
+libc = "0.2"
+openpilot-messaging = { path = "../messaging" }
+openpilot-msgq = { path = "../msgq" }
+rustix = { version = "1", features = ["thread", "time"] }
+signal-hook = "0.3"
+
+[build-dependencies]
+sha2 = "=0.10.9"
+
+[dev-dependencies]
+capnp = "=0.27.2"
+openpilot-cereal = { path = "../cereal" }

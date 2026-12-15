@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
+from . import offline_t6w5
 from .offline_compiler import OfflineQcomCompiler
 from .offline_pipeline import OfflinePipelineSpec, build_pipeline, export_pipeline
 from .publish import BundleEntry, tensor_specs
@@ -43,6 +44,11 @@ def publish(root: Path, specs: Sequence[OfflinePipelineSpec], compiler: OfflineQ
             raise ExportError("unsupported offline pipeline kind or camera")
         if len(spec.sha256) != 64 or any(char not in "0123456789abcdef" for char in spec.sha256):
             raise ExportError("offline pipeline source SHA-256 required")
+    resolved_name = root.resolve().name
+    if offline_t6w5.CATALOG in {root.name, resolved_name} or any(spec.sha256 == offline_t6w5.SHA256 for spec in specs):
+        if (root.name != offline_t6w5.CATALOG or resolved_name != offline_t6w5.CATALOG or root.is_symlink()
+                or any(spec.kind != "driving" or spec.sha256 != offline_t6w5.SHA256 for spec in specs)):
+            raise ExportError(f"T6w5 requires an isolated {offline_t6w5.CATALOG} catalog with only the pinned ONNX")
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".build-", dir=root) as temporary:
         stage = Path(temporary)

@@ -54,6 +54,7 @@
         const response = await fetch("/api/navigation/map.png", {cache:"no-store"});
         if (response.status !== 200 && response.status !== 204) throw new Error("waiting");
         const reasons = {
+          route_recalculating: tr("경로 계산 중", "Recalculating route"),
           ready: tr("Nav 모델 지도 · 실시간 경로", "Nav model map · Live route"),
           tiles: tr("지도 데이터를 받지 못했습니다. Mapbox 키와 네트워크를 확인하세요.", "Map data unavailable. Check your Mapbox key and network."),
           route: tr("아래에서 목적지를 검색·선택하거나 외부 네비의 안내를 시작하세요. 키 등록만으로는 경로 지도가 표시되지 않습니다.", "Search for and select a destination below, or start external navigation guidance. Saving keys alone does not display a route map."),

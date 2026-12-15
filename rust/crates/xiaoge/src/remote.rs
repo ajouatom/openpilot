@@ -103,12 +103,17 @@ impl Remote {
         self.stream.as_mut().ok_or_else(|| "no socket".into())
     }
 
-    fn exchange(&mut self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, String> {
+    fn exchange(
+        &mut self,
+        request: &[u8],
+        timeout: Duration,
+        slack: Duration,
+    ) -> Result<Vec<u8>, String> {
         let stream = self.connect()?;
         let io = (|| -> std::io::Result<Vec<u8>> {
             stream.set_write_timeout(Some(timeout))?;
             // jetlinkd answers within `timeout`; the margin covers its own work.
-            stream.set_read_timeout(Some(timeout + Duration::from_millis(250)))?;
+            stream.set_read_timeout(Some(timeout + slack))?;
             stream.write_all(request)?;
             let mut size = [0; 4];
             stream.read_exact(&mut size)?;
@@ -127,6 +132,22 @@ impl Remote {
         })
     }
 
+    /// Whether jetlinkd has negotiated a live auxiliary inference peer.
+    pub fn available(&mut self) -> bool {
+        const PROBE: Duration = Duration::from_millis(20);
+        let Ok(reply) = self.exchange(
+            &encode(&json!({"op":"available"}), &[]),
+            PROBE,
+            Duration::ZERO,
+        ) else {
+            return false;
+        };
+        reply
+            .get(4..)
+            .and_then(|json| serde_json::from_slice::<Value>(json).ok())
+            .is_some_and(|head| head["live"] == true)
+    }
+
     /// Runs `model` on the App, or says why not.
     pub fn run(
         &mut self,
@@ -137,13 +158,25 @@ impl Remote {
         self.run_with_timeout(model, input, names, TIMEOUT)
     }
 
-    /// `run` for a model that may take longer than a frame on the App.
+    /// Run a model with a request timeout and the standard socket margin.
     pub fn run_with_timeout(
         &mut self,
         model: &Path,
         input: TensorView<'_>,
         names: &[String],
         timeout: Duration,
+    ) -> Result<Vec<Tensor>, String> {
+        self.run_timed(model, input, names, timeout, Duration::from_millis(250))
+    }
+
+    /// A bounded remote exchange. The caller owns any fallback policy.
+    pub fn run_timed(
+        &mut self,
+        model: &Path,
+        input: TensorView<'_>,
+        names: &[String],
+        timeout: Duration,
+        slack: Duration,
     ) -> Result<Vec<Tensor>, String> {
         let result = (|| {
             let mut blob = Vec::with_capacity(input.values().len() * 4);
@@ -156,7 +189,7 @@ impl Remote {
                 "shape": input.shape(),
                 "timeout_ms": timeout.as_millis() as u64,
             });
-            let reply = self.exchange(&encode(&head, &blob), timeout)?;
+            let reply = self.exchange(&encode(&head, &blob), timeout, slack)?;
             let length = reply
                 .get(..4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)

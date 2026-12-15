@@ -26,6 +26,11 @@ impl Adapter {
             .keys()
             .map(|name| Ok((name.clone(), spec.range(name)?)))
             .collect::<Result<_, Error>>()?;
+        // T6w5's auxiliary values stay on the wire until their control
+        // semantics have been verified against the local NOO filter.
+        if spec.sha256 == crate::jetson_pick::T6W5_SHA {
+            slices.remove("noo_aux");
+        }
         // Original get_action consumes action[0,0:2]; retain all raw values on the wire.
         if let Some(section) = slices.get_mut("action") {
             section[1] = section[0] + 2;
@@ -157,6 +162,26 @@ impl Adapter {
 #[cfg(test)]
 mod n16_tests {
     use super::*;
+
+    #[test]
+    fn t6w5_keeps_full_output_size_without_consuming_the_auxiliary_head() {
+        let spec = crate::jetson_pick::t6w5_spec().unwrap();
+        let mut adapter = Adapter::for_spec(&spec).unwrap();
+        let mut output = vec![0.01; spec.output_count().unwrap()];
+        let [start, end] = spec.range("noo_aux").unwrap();
+        output[start..end].fill(1.);
+        let deadline = Deadline::after(std::time::Duration::from_secs(1)).unwrap();
+        assert!(adapter.parse(&output[..start], deadline).is_err());
+        assert_eq!(adapter.parse(&output, deadline).unwrap().noo_aux, None);
+
+        let mut other = spec;
+        other.sha256 = "a".repeat(64);
+        let mut adapter = Adapter::for_spec(&other).unwrap();
+        assert_eq!(
+            adapter.parse(&output, deadline).unwrap().noo_aux,
+            Some([1.; 17])
+        );
+    }
 
     #[test]
     fn rejected_frames_leave_the_next_desire_pulse_intact() {

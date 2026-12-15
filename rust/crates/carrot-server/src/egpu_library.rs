@@ -3,6 +3,8 @@
 use crate::http::{Body, RequestBody};
 use http_body_util::BodyExt;
 use hyper::{Method, Request, Response, StatusCode};
+use openpilot_jetlink::{jetson_pick, status as jetlink_status};
+use openpilot_params::Params;
 use openpilot_usbgpu::library::Library;
 use std::path::Path;
 
@@ -70,7 +72,7 @@ fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
 
 /// The comma's own driving model (`InternalDrivingModel` = index here).
 /// drivingd reads it when it starts, so a change applies from the next drive.
-/// Keep in the order of drivingd's `internal_model::MODELS`.
+/// Keep in the order of drivingd's `internal_model::MODELS`. Index 5 is retired.
 const INTERNAL_KEY: &str = "InternalDrivingModel";
 const INTERNAL_MODELS: [(&str, &str, &str); 5] = [
     ("cd210", "CD210", "driving-models"),
@@ -80,13 +82,8 @@ const INTERNAL_MODELS: [(&str, &str, &str); 5] = [
     ("dtr6", "DTR6", "driving-models-dtr6"),
 ];
 
-fn internal_status(repository: &Path) -> serde_json::Value {
-    let params = openpilot_params::Params::for_runtime().ok();
-    let read = |key| {
-        params
-            .as_ref()
-            .and_then(|params| params.get(key).ok().flatten())
-    };
+fn internal_status(repository: &Path, params: Option<&Params>) -> serde_json::Value {
+    let read = |key| params.and_then(|params| params.get(key).ok().flatten());
     let value = read(INTERNAL_KEY).unwrap_or_default();
     let index = std::str::from_utf8(value.trim_ascii())
         .ok()
@@ -97,6 +94,9 @@ fn internal_status(repository: &Path) -> serde_json::Value {
     // error}. Missing until the first drive after the comma starts.
     let last = read("InternalDrivingModelStatus")
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(|last| {
+            last["selected"] != jetson_pick::T6W5_ID && last["running"] != jetson_pick::T6W5_ID
+        })
         .unwrap_or(serde_json::Value::Null);
     let models: Vec<_> = INTERNAL_MODELS
         .iter()
@@ -118,13 +118,34 @@ fn internal_status(repository: &Path) -> serde_json::Value {
 }
 
 fn select_internal(key: &str) -> Result<(), String> {
+    if key == jetson_pick::T6W5_ID {
+        return Err("t6w5_jetson_only".into());
+    }
     let index = INTERNAL_MODELS
         .iter()
         .position(|(id, _, _)| *id == key)
         .ok_or("unknown internal model")?;
-    openpilot_params::Params::for_runtime()
+    Params::for_runtime()
         .and_then(|params| params.put(INTERNAL_KEY, index.to_string().as_bytes()))
         .map_err(|error| error.to_string())
+}
+
+fn fresh_jetlink_status() -> serde_json::Value {
+    jetlink_status::read_fresh(Path::new(jetlink_status::LINK_STATUS), monotonic())
+}
+
+fn add_model_choices(value: &mut serde_json::Value, repository: &Path, cache: &Path) {
+    let params = Params::for_runtime().ok();
+    value["internal_model"] = internal_status(repository, params.as_ref());
+    value["orin_model"] = serde_json::json!(jetson_pick::read(cache).ok());
+    let blocked_reason = jetson_pick::t6w5_blocked_reason(&fresh_jetlink_status());
+    value["orin_models"] = serde_json::json!([
+        {"id": "default", "available": true},
+        {"id": "n16", "name": "N16 Nav", "sha256": jetson_pick::N16_SHA, "available": true, "noo": true},
+        {"id": "n16-kr-v8", "name": "N16 KR v8", "sha256": jetson_pick::KR_V8_SHA, "available": true, "noo": true},
+        {"id": jetson_pick::T6W5_ID, "name": jetson_pick::T6W5_NAME, "sha256": jetson_pick::T6W5_SHA,
+         "available": blocked_reason.is_none(), "blocked_reason": blocked_reason},
+    ]);
 }
 
 /// `model_library.status()` for the status payload, with the App pick.
@@ -132,10 +153,8 @@ pub fn status(repository: &Path) -> serde_json::Value {
     let mut value = Library::for_runtime(repository)
         .status(monotonic())
         .unwrap_or_else(|error| serde_json::json!({"error": error.to_string()}));
-    value["internal_model"] = internal_status(repository);
-    value["orin_model"] =
-        serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
     let cache = jetlink_cache();
+    add_model_choices(&mut value, repository, &cache);
     if let Some(pick) = openpilot_jetlink::app_pick::read(&cache) {
         let failed = openpilot_jetlink::app_pick::current(&cache).is_none();
         value["app_pick"] =
@@ -179,20 +198,28 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         let library = Library::for_runtime(&repository);
         let key = body["model"].as_str().unwrap_or_default();
         if body["action"] == "orin" {
-            openpilot_jetlink::jetson_pick::save(&jetlink_cache(), key)
-                .map_err(|e| e.to_string())?;
+            let cache = jetlink_cache();
+            if key == jetson_pick::T6W5_ID {
+                jetson_pick::save_t6w5(&cache, &fresh_jetlink_status()).map_err(
+                    |error| match error {
+                        openpilot_jetlink::Error::Contract(reason) => reason.into(),
+                        _ => error.to_string(),
+                    },
+                )?;
+            } else {
+                jetson_pick::save(&cache, key).map_err(|e| e.to_string())?;
+            }
             return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
         }
         if body["action"] == "internal" {
             select_internal(key)?;
             let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
-            status["internal_model"] = internal_status(&repository);
-            status["orin_model"] =
-                serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
+            add_model_choices(&mut status, &repository, &jetlink_cache());
             return Ok(serde_json::json!({"ok": true, "library": status}));
         }
         let available = library.available().map_err(|e| e.to_string())?;
-        if body["action"] != "select" || !available.contains_key(key) {
+        if body["action"] != "select" || key == jetson_pick::T6W5_ID || !available.contains_key(key)
+        {
             return Err("unknown model action".into());
         }
         library.select(key).map_err(|e| e.to_string())?;
@@ -201,9 +228,7 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
             eprintln!("model library: App pick not saved: {error}");
         }
         let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
-        status["internal_model"] = internal_status(&repository);
-        status["orin_model"] =
-            serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
+        add_model_choices(&mut status, &repository, &jetlink_cache());
         if app_pick.is_ok() {
             status["app_pick"] = serde_json::json!({"model": key});
         }
@@ -239,4 +264,37 @@ pub fn start_maintenance(repository: &Path, params: Option<openpilot_params::Par
             library.reconcile_retired(&offroad);
             std::thread::sleep(std::time::Duration::from_secs(30));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_internal_t6w5_selection_reports_cd210() {
+        let repository = tempfile::tempdir().unwrap();
+        let params = Params::open(repository.path(), "params").unwrap();
+        params.put(INTERNAL_KEY, b"5").unwrap();
+        params
+            .put(
+                "InternalDrivingModelStatus",
+                br#"{"selected":"n16-kr-t6w5","running":"n16-kr-t6w5"}"#,
+            )
+            .unwrap();
+
+        let status = internal_status(repository.path(), Some(&params));
+        assert_eq!(status["selected"], "cd210");
+        assert!(status["last"].is_null());
+        let models = status["models"].as_array().unwrap();
+        let ids: Vec<_> = models.iter().map(|model| model["id"].as_str()).collect();
+        assert_eq!(ids, ["cd210", "cheddar", "popv2", "nd", "dtr6"].map(Some));
+    }
+
+    #[test]
+    fn internal_action_rejects_t6w5() {
+        assert_eq!(
+            select_internal(jetson_pick::T6W5_ID).unwrap_err(),
+            "t6w5_jetson_only"
+        );
+    }
 }

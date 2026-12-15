@@ -64,6 +64,8 @@ pub struct Topic {
     #[serde(skip)]
     message: message::Reader<OwnedSegments>,
     #[serde(skip)]
+    raw: Vec<u8>,
+    #[serde(skip)]
     ignore_alive: bool,
     #[serde(skip)]
     ignore_frequency: bool,
@@ -86,6 +88,10 @@ impl Topic {
 
     pub fn event(&self) -> Result<event::Reader<'_>, Error> {
         Ok(self.message.get_root()?)
+    }
+
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw
     }
 
     pub fn data(&self) -> Result<dynamic_value::Reader<'_>, Error> {
@@ -123,7 +129,7 @@ pub struct State {
     frame: i64,
     pub update_frequency: f64,
     topics: Vec<Topic>,
-    pending: Vec<message::Reader<OwnedSegments>>,
+    pending: Vec<(message::Reader<OwnedSegments>, Vec<u8>)>,
     indices: HashMap<&'static str, usize>,
     simulation: bool,
     ignore_alive: Vec<String>,
@@ -201,6 +207,7 @@ impl State {
                 )?,
                 polled: is_polled,
                 message: default_message(service.name)?,
+                raw: Vec::new(),
                 ignore_alive: options.ignore_alive.iter().any(|name| name == service.name),
                 ignore_frequency: options
                     .ignore_frequency
@@ -299,7 +306,15 @@ impl State {
         // vector capacity between frames, including after a short packet.
         for bytes in messages {
             let reader = read_message(bytes).inspect_err(|_| self.pending.clear())?;
-            self.pending.push(reader);
+            let keep_raw = matches!(
+                reader
+                    .get_root::<event::Reader<'_>>()
+                    .ok()
+                    .and_then(|event| event.which().ok()),
+                Some(event::CcncMap(_) | event::CcncVision(_) | event::LiveTracks(_))
+            );
+            let raw = if keep_raw { bytes.to_vec() } else { Vec::new() };
+            self.pending.push((reader, raw));
         }
         let messages = self.pending.drain(..);
         let now = clock();
@@ -307,7 +322,7 @@ impl State {
         for topic in &mut self.topics {
             topic.updated = false;
         }
-        for message in messages {
+        for (message, raw) in messages {
             let event: event::Reader<'_> = message.get_root()?;
             let dynamic_value::Reader::Struct(dynamic) = event.into() else {
                 return Err(Error::Configuration("Event schema must be a struct"));
@@ -329,6 +344,7 @@ impl State {
             topic.log_mono_time = event.get_log_mono_time();
             topic.valid = event.get_valid();
             topic.message = message;
+            topic.raw = raw;
         }
         for topic in &mut self.topics {
             if topic.service.frequency > 1e-5 {
@@ -477,6 +493,37 @@ mod tests {
         root.set_log_mono_time(stamp);
         let _ = root.init_car_state();
         serialize::write_message_to_words(&message)
+    }
+
+    #[test]
+    fn update_slices_keeps_the_original_bytes_for_hud_topics() -> Result<(), Error> {
+        let mut state = State::new(
+            &["ccncMap", "ccncVision", "liveTracks", "nooAux", "carState"],
+            Options::default(),
+        )?;
+        let mut message = message::Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_valid(true);
+        let _ = root.init_live_tracks();
+        let tracks = serialize::write_message_to_words(&message);
+        let mut map = message::Builder::new_default();
+        map.init_root::<event::Builder>().init_ccnc_map();
+        let map = serialize::write_message_to_words(&map);
+        let mut vision = message::Builder::new_default();
+        vision.init_root::<event::Builder>().init_ccnc_vision();
+        let vision = serialize::write_message_to_words(&vision);
+        let mut noo = message::Builder::new_default();
+        noo.init_root::<event::Builder>().init_noo_aux();
+        let noo = serialize::write_message_to_words(&noo);
+        let car = car(10);
+        let packets = [&map[..], &vision[..], &tracks[..], &noo[..], &car[..]];
+        state.update_slices(packets.into_iter(), || 1.)?;
+        assert_eq!(state.topic("ccncMap")?.raw_bytes(), map);
+        assert_eq!(state.topic("ccncVision")?.raw_bytes(), vision);
+        assert_eq!(state.topic("liveTracks")?.raw_bytes(), tracks);
+        assert!(state.topic("nooAux")?.raw_bytes().is_empty());
+        assert!(state.topic("carState")?.raw_bytes().is_empty());
+        Ok(())
     }
 
     #[test]

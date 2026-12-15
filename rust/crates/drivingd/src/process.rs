@@ -145,7 +145,8 @@ pub fn model<'a>(
     } else {
         8
     };
-    // SAFETY: the daemon's --trusted-catalog contract requires immutable trusted executable artifacts.
+    // SAFETY: the daemon's --trusted-catalog contract requires immutable
+    // trusted executable artifacts.
     let runtime = unsafe { DrivingRuntime::load(bundle, priority) }?;
     logger.emit(
         log_site!(),

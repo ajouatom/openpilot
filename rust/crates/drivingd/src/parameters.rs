@@ -84,5 +84,8 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
         lever_wait: params
             .get("LaneChangeLeverWait")?
             .is_some_and(|value| value == b"1"),
+        ccnc_auto_lc_block: params
+            .get_bool(openpilot_params::CCNC_AUTO_LANE_CHANGE_BLOCK_KEY)
+            .unwrap_or(false),
     })
 }

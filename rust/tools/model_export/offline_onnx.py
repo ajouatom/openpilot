@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from tinygrad import Context, Tensor, dtypes
-from tinygrad.nn.onnx import OnnxRunner, _to_python_const, required_input_python_consts
+from tinygrad.nn.onnx import OnnxRunner, OpSetId, _to_python_const, required_input_python_consts
 
 from .offline_model import InitializedBuffer, OfflineModel
 from .offline_devices import host_build
@@ -32,10 +33,13 @@ class OfflineOnnx:
 
 
 @host_build
-def load_runner(path: Path, expected_sha256: str, *, float16: int = 1) -> OfflineOnnx:
+def load_runner(path: Path, expected_sha256: str, *, float16: int = 1,
+                additional_operators: Mapping[str, OpSetId] | None = None) -> OfflineOnnx:
     if float16 not in (0, 1):
         raise ExportError("float16 must be 0 or 1")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha256:
+    with path.open("rb") as source:
+        actual_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_sha256 != expected_sha256:
         raise ExportError("ONNX model identity differs from the pinned object")
     with Context(DEV="CPU:LLVM", IMAGE=1, FLOAT16=float16, OPENPILOT_HACKS=1):
         runner = OnnxRunner(path)
@@ -43,8 +47,8 @@ def load_runner(path: Path, expected_sha256: str, *, float16: int = 1) -> Offlin
             raise ExportError("offline ONNX training graph is unsupported")
         original_values = dict(runner.graph_values)
         for node in runner.graph_nodes:
-            if node.op not in STATIC_OPERATORS:
-                raise ExportError(f"unsupported offline ONNX operator: {node.op}")
+            if node.op not in STATIC_OPERATORS and (additional_operators or {}).get(node.op) != node.opset_id:
+                raise ExportError(f"unsupported offline ONNX operator: {node.opset_id.domain.value}::{node.op} (opset {node.opset_id.version})")
             for index in required_input_python_consts.get(node.op, ()):
                 if index >= len(node.inputs) or not node.inputs[index]:
                     continue

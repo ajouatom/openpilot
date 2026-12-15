@@ -1,5 +1,5 @@
 /* Carrot Vision WebRTC runtime.
- * Owns only the road-camera WebRTC connection, RTC health, hold-frame, and RTC stats.
+ * Owns the selected camera's WebRTC connection, RTC health, hold-frame, and RTC stats.
  */
 var CARROT_VISION_PHASE = window.CarrotVisionPhase;
 var CARROT_VISION_STATE = window.CarrotVisionState;
@@ -797,6 +797,9 @@ function rtcReportCameraRenderable(renderable) {
     if (!RTC_PC || _rtcConnecting || RTC_PENDING_PC || !rtcConnectionLooksLive(RTC_PC) || !rtcHasLiveTrack()) {
       return;
     }
+    if (typeof getRtcVideoElement()?.requestVideoFrameCallback !== "function") {
+      window.CarrotVisionCamera?.notePresented(RTC_PC.__carrotCamera);
+    }
     RTC_FREEZE_STATE.everDecodedFrame = true;
     rtcDisarmFirstFrameTimeout(RTC_PC);
     setCarrotVisionPhase(CARROT_VISION_PHASE.READY, {
@@ -818,6 +821,9 @@ function rtcReportCameraRenderable(renderable) {
 
 function rtcReportCameraPresentedFrame() {
   if (!shouldRunCarrotVisionRealtime() || !RTC_PC || !rtcConnectionLooksLive(RTC_PC)) return;
+  if (rtcPeerTransactionIsCurrent(RTC_PC) && rtcVideoHasRenderableFrame()) {
+    window.CarrotVisionCamera?.notePresented(RTC_PC.__carrotCamera);
+  }
   RTC_FREEZE_STATE.lastPresentedFrameMs = Date.now();
   RTC_FREEZE_STATE.consecutiveRecoveries = 0;
   RTC_FREEZE_STATE.everDecodedFrame = true;
@@ -925,6 +931,7 @@ function rtcCanResumeWithoutReconnect() {
     shouldRunCarrotVisionRealtime() &&
     !rtcOwnershipBlocked() &&
     RTC_PC &&
+    RTC_PC.__carrotCamera === (window.CarrotVisionCamera?.selected() || "road") &&
     !RTC_PENDING_PC &&
     !_rtcConnecting &&
     rtcConnectionLooksLive(RTC_PC) &&
@@ -1300,10 +1307,12 @@ let RTC_CONNECTING_TRANSACTION = null;
 async function rtcConnectOnce(options = {}) {
   const force = Boolean(options.force);
   const takeover = options.takeover === true;
+  const camera = window.CarrotVisionCamera?.selected() || "road";
   if (!shouldRunCarrotVisionRealtime()) return;
   if (rtcOwnershipBlocked() && !takeover) return;
   if ((_rtcConnecting || RTC_PENDING_PC) && !force) return;
-  if (!force && RTC_PC && (RTC_PC.connectionState === "connected" || RTC_PC.connectionState === "connecting") && rtcHasLiveTrack()) return;
+  if (!force && RTC_PC?.__carrotCamera === camera
+    && (RTC_PC.connectionState === "connected" || RTC_PC.connectionState === "connecting") && rtcHasLiveTrack()) return;
 
   if (takeover) rtcSetOwnershipBlocked(false, "", "vision takeover requested");
 
@@ -1365,6 +1374,7 @@ async function rtcConnectOnce(options = {}) {
     });
     rtcPcLabel(pc);
     pc.__carrotTrackSeen = false;
+    pc.__carrotCamera = camera;
     pc.__carrotCreatedAtMs = Date.now();
     pc.__carrotAttemptId = attemptId;
     pc.__carrotRtcGeneration = transaction.generation;
@@ -1428,7 +1438,7 @@ async function rtcConnectOnce(options = {}) {
       rtcArmFirstFrameTimeout(RTC_INITIAL_FRAME_TIMEOUT_MS, pc);
       RTC_FAIL_COUNT = 0;
       rtcResetFreezeWatchdog();
-      rtcClearVideoHold();
+      if (window.CarrotVisionCamera?.presented() === camera) rtcClearVideoHold();
       startRtcPerfPolling(true);
       collectRtcPerfStats().catch(() => {});
       requestCarrotVisionRender();
@@ -1521,7 +1531,7 @@ async function rtcConnectOnce(options = {}) {
 
     const body = {
       sdp: pc.localDescription.sdp,
-      cameras: ["road"],
+      cameras: [camera],
       bridge_services_in: [],
       bridge_services_out: [],
       client_id: RTC_CLIENT_ID,

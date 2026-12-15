@@ -2611,6 +2611,14 @@ struct MapRenderState {
   locationMonoTime @0 :UInt64;
   renderTime @1 :Float32;
   frameId @2: UInt32;
+  stockJunction :group {
+    routeStartMonoTime @3 :UInt64;
+    turnMonoTime @4 :UInt64;
+    side @5 :UInt8;
+    cityTurn @6 :Bool;
+    distance @7 :Float32; # metres along the matched map path
+    stockDistance @8 :Float32; # OEM distance in the same sample
+  }
 }
 
 struct EncodeData {
@@ -2853,5 +2861,12 @@ struct Event {
     accelerometer2DEPRECATED @101 :SensorEventData;
     temperatureSensor2DEPRECATED @123 :SensorEventData;
     driverMonitoringStateDEPRECATED @71 :DriverMonitoringStateDEPRECATED;
+
+    # Optional offboard lane markings. Existing event ordinals stay in place.
+    customReservedRawData2 @155 :Data;
+
+    # CCNC display streams. @110 and @111 are the upstream NOO streams.
+    ccncMap @156 :Custom.CcncMap;
+    ccncVision @157 :Custom.CcncVision;
   }
 }

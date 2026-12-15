@@ -14,6 +14,7 @@ pub struct Model {
     pub lane_pair: Option<[f64; 2]>,
     /// laneLineProbs[1], [2] (CcncClusterDisplay).
     pub lane_probs: Option<[f64; 2]>,
+    pub lane_markings: [Option<openpilot_carrot_state::lane_marking::Marking>; 2],
     pub blinker_hold: u8,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
     pub sides: [Option<SideLead>; 2],
@@ -78,8 +79,17 @@ impl Model {
                     v_rel: f64::from(lead.get_v_rel()),
                 });
             }
+            let front_track = ret
+                .leads
+                .first()
+                .filter(|lead| lead.status && lead.radar && lead.radar_track_id >= 0)
+                .map(|lead| lead.radar_track_id);
             let side = |lead: openpilot_cereal::log_capnp::radar_state::lead_data::Reader<'_>| {
-                lead.get_status().then(|| SideLead {
+                // Like the CCNC map's distinct FF/LF/RF slots, do not render
+                // the same measured front track in a second slot.
+                let duplicates_front =
+                    lead.get_radar() && front_track == Some(i64::from(lead.get_radar_track_id()));
+                (lead.get_status() && !duplicates_front).then(|| SideLead {
                     d_rel: f64::from(lead.get_d_rel()),
                     d_path: f64::from(lead.get_d_path()),
                     v_lead: f64::from(lead.get_v_lead()),

@@ -315,6 +315,7 @@
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
                 "ApplyModelSpeed",
+                "VehicleNaviRouteDrive",
                 "VehicleNaviCurveControl",
                 "VehicleNaviCurveMppControl",
                 "VehicleNaviRampCurveControl",
@@ -442,6 +443,29 @@
       ]
     },
     {
+      "id": "CCNC",
+      "ko": "CCNC 설정",
+      "en": "CCNC",
+      "zh": "CCNC 设置",
+      "groups": [
+        {
+          "id": "CCNC_ALL",
+          "ko": "CCNC 계기판·차선·주변차량",
+          "en": "CCNC Cluster, Lanes & Vehicles",
+          "zh": "CCNC 仪表·车道·周边车辆",
+          "params": [
+            "CcncClusterDisplay",
+            "CcncHdpIcon",
+            "CcncTrafficBackground",
+            "CcncLaneMarkingDisplay",
+            "CcncAutoLaneChangeBlock",
+            "CcncFrontRadarSide",
+            "CcncHda1MapDisplay"
+          ]
+        }
+      ]
+    },
+    {
       "id": "VEHICLE",
       "ko": "차량·하드웨어",
       "en": "Vehicle & Hardware",
@@ -518,10 +542,7 @@
             "CanfdBvmView",
             "CanfdBvmAltTime",
             "CanfdBvmReverse",
-            "HDPuse",
-            "CcncClusterDisplay",
-            "CcncTrafficBackground",
-            "CcncFrontRadarSide"
+            "HDPuse"
           ]
         },
         {
@@ -544,6 +565,7 @@
             "DriverMonitoringEnabled",
             "DriverMonitoringMode",
             "CarrotVisionEnabled",
+            "CarrotVisionCamera",
             "MuteDoor",
             "MuteSeatbelt"
           ]
@@ -1544,6 +1566,24 @@
       "display_unit": "percent"
     },
     {
+      "group": "순정 내비 (vNAVI)",
+      "name": "VehicleNaviRouteDrive",
+      "title": "vNAVI 경로주행",
+      "descr": "순정 내비 안내 중 확인된 좌우 회전 또는 진출 방향과 거리를 지도 도로와 대조해 주변 경로를 표시하고 내비 모델 지도에 전달합니다. 기본 꺼짐. 외부 내비나 당근웹 목적지가 우선하며, 방향과 도로 분기가 불명확하면 경로를 만들지 않습니다.",
+      "egroup": "Stock Navi (vNAVI)",
+      "etitle": "vNAVI Route Driving",
+      "edescr": "Use a confirmed stock-navigation turn or exit direction and distance to draw a local route on the map and supply the navigation model map. Off by default. External navigation and Carrot Web destinations take priority. Ambiguous junctions produce no route.",
+      "cgroup": "原车导航",
+      "ctitle": "vNAVI 路线行驶",
+      "cdescr": "根据原车导航确认的转弯或出口方向和距离匹配地图道路，生成局部路线并提供给导航模型。默认关闭。外部导航和网页目的地优先，分岔不明确时不生成路线。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
       "group": "감속제어",
       "name": "VehicleNaviCurveControl",
       "title": "차량 내비 커브 감속 제어",
@@ -2504,19 +2544,105 @@
     },
     {
       "group": "시작",
-      "name": "CcncFrontRadarSide",
-      "title": "CCNC 계기판 옆 차로 차량(전방레이더)",
-      "descr": "0: 끔(기본), 1: 켬, 2: 표시 시험(왼쪽 15 m·오른쪽 30 m에 고정 차량).\n코너레이더가 없는 HDA1 차량에서도 순정 HDA2처럼 계기판에 옆 차로 차량을 그립니다. 전방레이더 트랙에서 radard가 고른 왼쪽·오른쪽 차로의 가장 가까운 차량(leadLeft·leadRight)을 CCNC 0x162의 LF·RF 칸에 회색 차로 넣습니다.\n- 적용: 「CCNC 계기판 순정형 표시」와 같은 차량(카메라 SCC에 오픈파일럿 롱컨, 카메라의 0x162를 받는 차량)이며 레이더 트랙(EnableRadarTracks)이 켜져 있어야 합니다. 순정(코너레이더)이 이미 채운 칸은 바꾸지 않습니다.\n- 표시 범위: 앞쪽 4~60 m, 경로에서 옆으로 1.8~5 m. 내 차가 18 km/h 이상일 때 7 km/h 미만인 물체(주차 차량·구조물)는 그리지 않습니다. 0.15초 이상 보이면 그리고, 사라져도 0.5초 유지합니다.\n- 전방레이더는 바로 옆·뒤를 보지 못하므로 옆에 나란히 있거나 뒤에 있는 차(LR·RR)는 그리지 않습니다.\n- 2는 계기판이 이 칸을 그리는지 확인하는 시험용입니다. 약 1초 안에 반영됩니다.",
+      "name": "CcncHdpIcon",
+      "title": "CCNC 계기판 HDP 파란 핸들 아이콘",
+      "descr": "0: 끔, 1: 켬(기본). 「CCNC 계기판 순정형 표시」가 켜져 있을 때 크루즈 또는 조향 작동 중 계기판에 표시되는 하늘색/파란색 HDP 핸들(양손) 아이콘(CCNC_0x162 bit 188)을 켜거나 끕니다. 지원 차종: 아이오닉5 PE, 그랜저 GN7, EV4, 투싼 4세대(ccNC). 흰색 점선 등 다른 CCNC 표시는 그대로 유지하면서 HDP 아이콘만 끌 수 있습니다. 약 1초 안에 반영됩니다.",
       "egroup": "START",
-      "etitle": "CCNC cluster side-lane cars (front radar)",
-      "edescr": "0: Off (default), 1: On, 2: Display test (fixed cars at 15 m left and 30 m right).\nDraws adjacent-lane cars on the cluster like stock HDA2, also on HDA1 cars without corner radar. The nearest car in the left and right lane that radard picks from the front radar tracks (leadLeft / leadRight) goes into the LF / RF slots of CCNC 0x162 as a grey car.\n- Applies to the same cars as CCNC cluster stock-style display (camera SCC with openpilot longitudinal control, camera 0x162 received) with radar tracks (EnableRadarTracks) on. A slot the stock sender (corner radar) already fills is left alone.\n- Range: 4 to 60 m ahead, 1.8 to 5 m to the side of the path. While we drive at 18 km/h or more, objects slower than 7 km/h (parked cars, roadside objects) are not drawn. A car is drawn after 0.15 s and held 0.5 s after it drops out.\n- The front radar does not see beside or behind the car, so cars alongside or behind (LR / RR) are not drawn.\n- 2 is a test to check that the cluster draws these slots. Applies within about 1 s.",
+      "etitle": "CCNC cluster HDP blue wheel icon",
+      "edescr": "0: Off, 1: On (default). Turns the cyan/blue HDP hands-on steering wheel icon (CCNC_0x162 bit 188) on or off while cruise or steering is active under CCNC cluster stock-style display. Supported clusters: IONIQ 5 PE, Azera/Grandeur GN7, EV4, Tucson 4th Gen (ccNC). Disabling this keeps dashed white lanes and other CCNC cluster features active. Applies within about 1 s.",
       "cgroup": "启动设置",
-      "ctitle": "CCNC 仪表相邻车道车辆(前雷达)",
-      "cdescr": "0: 关闭(默认), 1: 开启, 2: 显示测试(左 15 m、右 30 m 固定车辆)。\n在没有角雷达的 HDA1 车型上, 也像原厂 HDA2 一样在仪表上显示相邻车道车辆。radard 从前雷达轨迹中选出的左右车道最近车辆(leadLeft / leadRight)作为灰色车辆写入 CCNC 0x162 的 LF / RF 栏位。\n- 适用: 与「CCNC 仪表原厂式显示」相同的车型(摄像头 SCC 且使用 openpilot 纵向控制, 收到摄像头 0x162), 且需开启雷达轨迹(EnableRadarTracks)。原厂(角雷达)已填写的栏位不会改变。\n- 显示范围: 前方 4~60 m, 距行驶路径横向 1.8~5 m。本车 18 km/h 以上时, 不显示低于 7 km/h 的物体(停放车辆、路边设施)。持续 0.15 秒以上才显示, 消失后保持 0.5 秒。\n- 前雷达看不到正侧方和后方, 因此不显示并排或后方车辆(LR / RR)。\n- 2 用于确认仪表是否显示这些栏位。约1秒内生效。",
+      "ctitle": "CCNC 仪表 HDP 蓝色方向盘图标",
+      "cdescr": "0: 关闭, 1: 开启(默认)。开启「CCNC 仪表原厂式显示」时，控制巡航或转向工作期间仪表盘上显示的蓝色 HDP 方向盘(双手)图标(CCNC_0x162 bit 188)。支持车型: IONIQ 5 PE、Grandeur GN7、EV4、途胜 4代(ccNC)。关闭后仅隐藏该图标，虚线车道等其余 CCNC 显示保持不变。约1秒内生效。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "실험 메뉴",
+      "name": "CcncLaneMarkingDisplay",
+      "title": "차선 색상·점선/실선",
+      "descr": "Jetlink가 분류한 일반 차선 경계의 흰색·노란색과 점선·실선을 표시합니다. 차선정보 옵션이 있는 주행 화면에서는 이 옵션도 켭니다. 순정 계기판 표시는 차종에 따라 다릅니다.",
+      "egroup": "Experiments",
+      "etitle": "Lane color and line style",
+      "edescr": "Shows Jetlink classifications of ordinary white and yellow lane markings and dashed or solid lines. Enable Show Lane Info on comma screens with that option. Stock cluster support varies by vehicle.",
+      "cgroup": "实验菜单",
+      "ctitle": "车道线颜色与虚实线",
+      "cdescr": "显示 Jetlink 对普通白色和黄色车道线、虚线和实线的分类。如 comma 驾驶画面提供车道信息选项，则需开启。原厂仪表支持因车型而异。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "실험 메뉴",
+      "name": "CcncBlueLaneDisplay",
+      "title": "버스전용차로 파란 선 (비활성화됨)",
+      "descr": "오인식 방지를 위해 버스전용차로 파란 선 인식 기능은 현재 비활성화되어 있습니다. 일반 흰색·노란선 인식 및 안전 기능은 그대로 유지됩니다.",
+      "egroup": "Experiments",
+      "etitle": "Blue bus-lane markings (disabled)",
+      "edescr": "Blue bus-lane recognition is currently disabled to avoid false positives. Standard white/yellow lane recognition and safety features remain active.",
+      "cgroup": "实验菜单",
+      "ctitle": "公交专用道蓝色标线（已禁用）",
+      "cdescr": "为避免误识别，公交专用道蓝色标线识别当前已禁用。普通白线/黄线识别与安全功能保持启用。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "실험 메뉴",
+      "name": "CcncAutoLaneChangeBlock",
+      "title": "주황(노란선·사각지대) 차선변경 차단",
+      "descr": "HUD·클러스터가 주황색(노란선 또는 사각지대)으로 표시되는 방향에서는 자동 차선변경과 수동 깜빡이 시에도 자동 조향 차선변경을 차단합니다. 흰색 실선 차선변경, 운전자 직접 핸들 조작, 교차로 회전은 유지됩니다.",
+      "egroup": "CCNC",
+      "etitle": "Block lane change on orange/yellow zone",
+      "edescr": "Prevents automatic lane-change steering (both ATC/NOO and driver blinker) toward boundaries shown in orange (yellow line or blindspot). White solid lane changes, physical driver steering override, and intersection turns remain allowed.",
+      "cgroup": "CCNC 设置",
+      "ctitle": "橙色禁区（黄线/盲区）阻止自动变道",
+      "cdescr": "当目标侧在 HUD/仪表盘显示为橙色（黄线或盲区）时，即使开启转向灯也阻止自动转向变道。白色实线变道、驾驶员手动转向接管与路口转弯保持允许。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "CCNC 설정",
+      "name": "CcncHda1MapDisplay",
+      "title": "주변 차량 5슬롯 표시 (HDA1)",
+      "descr": "0: 끔(기본), 1: 켬. 전방·좌전·우전·좌후·우후(FF/LF/RF/LR/RR) 슬롯을 레이더·차선 모델·사각지대(BSD) 정보로 표시합니다. 주변 차량은 회색 또는 흰색 승용차 아이콘으로 표시됩니다.",
+      "egroup": "CCNC",
+      "etitle": "Five-slot Surrounding Vehicles (HDA1)",
+      "edescr": "0: Off (default), 1: On. Front, front-left, front-right, rear-left and rear-right slots use radar, lane-model and blind-spot data. Surrounding vehicles appear as gray or white passenger-car icons.",
+      "cgroup": "CCNC 设置",
+      "ctitle": "周边车辆5槽位与车型图标（HDA1+Jetlink）",
+      "cdescr": "0: 关闭(默认), 1: 开启。在 CCNC 仪表的 FF/LF/RF/LR/RR 全部 5 个槽位显示周边车辆，支持侧方到后方及盲区(BSD)连续追踪、护栏/墙体虚影过滤与对向来车屏蔽。连接 Jetlink（Jetson 或 Jetlink App）时，由远端运行 YOLOX 区分轿车、卡车/公交、摩托车、自行车和行人图标（零 comma AI 负载，不影响驾驶延迟）；未连接时自动以雷达+BSD 5槽位模式运行。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "실험 메뉴",
+      "name": "CcncFrontRadarSide",
+      "title": "옆 차량 표시 (전방레이더)",
+      "descr": "토글은 전방레이더 옆 차량 표시를 켜고 끕니다.\n코너레이더가 없는 HDA1 차량에서도 순정 HDA2처럼 계기판에 옆 차로 차량을 그립니다. 전방레이더 트랙에서 radard가 고른 왼쪽·오른쪽 차로의 가장 가까운 차량(leadLeft·leadRight)을 CCNC 0x162의 LF·RF 칸에 회색 차로 넣습니다.\n- 적용: 「CCNC 계기판 순정형 표시」와 같은 차량(카메라 SCC에 오픈파일럿 롱컨, 카메라의 0x162를 받는 차량)이며 레이더 트랙(EnableRadarTracks)이 켜져 있어야 합니다. 순정(코너레이더)이 이미 채운 칸은 바꾸지 않습니다.\n- 표시 범위: 앞쪽 4~60 m, 경로에서 옆으로 1.8~5 m. 내 차가 18 km/h 이상일 때 7 km/h 미만인 물체(주차 차량·구조물)는 그리지 않습니다. 0.15초 이상 보이면 그리고, 사라져도 0.5초 유지합니다.\n- 전방레이더는 바로 옆·뒤를 보지 못하므로 옆에 나란히 있거나 뒤에 있는 차(LR·RR)는 그리지 않습니다.\n- 약 1초 안에 반영됩니다.",
+      "egroup": "Experiments",
+      "etitle": "Adjacent vehicles (front radar)",
+      "edescr": "Toggles adjacent-vehicle display from front radar.\nDraws adjacent-lane cars on the cluster like stock HDA2, also on HDA1 cars without corner radar. The nearest car in the left and right lane that radard picks from the front radar tracks (leadLeft / leadRight) goes into the LF / RF slots of CCNC 0x162 as a grey car.\n- Applies to the same cars as CCNC cluster stock-style display (camera SCC with openpilot longitudinal control, camera 0x162 received) with radar tracks (EnableRadarTracks) on. A slot the stock sender (corner radar) already fills is left alone.\n- Range: 4 to 60 m ahead, 1.8 to 5 m to the side of the path. While we drive at 18 km/h or more, objects slower than 7 km/h (parked cars, roadside objects) are not drawn. A car is drawn after 0.15 s and held 0.5 s after it drops out.\n- The front radar does not see beside or behind the car, so cars alongside or behind (LR / RR) are not drawn.\n- Applies within about 1 s.",
+      "cgroup": "实验菜单",
+      "ctitle": "相邻车道车辆（前雷达）",
+      "cdescr": "开关控制前雷达相邻车辆显示。\n在没有角雷达的 HDA1 车型上, 也像原厂 HDA2 一样在仪表上显示相邻车道车辆。radard 从前雷达轨迹中选出的左右车道最近车辆(leadLeft / leadRight)作为灰色车辆写入 CCNC 0x162 的 LF / RF 栏位。\n- 适用: 与「CCNC 仪表原厂式显示」相同的车型(摄像头 SCC 且使用 openpilot 纵向控制, 收到摄像头 0x162), 且需开启雷达轨迹(EnableRadarTracks)。原厂(角雷达)已填写的栏位不会改变。\n- 显示范围: 前方 4~60 m, 距行驶路径横向 1.8~5 m。本车 18 km/h 以上时, 不显示低于 7 km/h 的物体(停放车辆、路边设施)。持续 0.15 秒以上才显示, 消失后保持 0.5 秒。\n- 前雷达看不到正侧方和后方, 因此不显示并排或后方车辆(LR / RR)。\n- 约1秒内生效。",
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",
@@ -2668,6 +2794,28 @@
         ]
       },
       "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CarrotVisionCamera",
+      "title": "당근비전 기본 카메라",
+      "descr": "영상 화면에서 이 기기의 기본값을 따를 때 사용할 카메라입니다.",
+      "egroup": "START",
+      "etitle": "Default Carrot Vision camera",
+      "edescr": "Camera used when the viewer follows this device's default.",
+      "cgroup": "启动设置",
+      "ctitle": "Carrot Vision 默认摄像头",
+      "cdescr": "观看页面跟随设备默认设置时使用的摄像头。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": ["로드캠", "와이드캠", "실내캠"],
+        "en": ["Road camera", "Wide camera", "Driver camera"],
+        "zh": ["道路摄像头", "广角摄像头", "车内摄像头"]
+      }
     },
     {
       "group": "시작",

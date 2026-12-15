@@ -72,6 +72,8 @@ A fresh install starts with **Area 1 full screen** in both orientations: Area 1 
 
 **Default** restores both orientations to **Area 1 full screen** with Area 1 Carrot Vision and Area 2 Carrot Navi.
 
+To show a Mapbox route beside Carrot Vision, choose **Mapbox Map** under **Web Settings → Layout → Area 2 starts with**, then select **Split**. Landscape and portrait settings are saved separately. **Find a destination** below the map opens the existing navigation page. The map appears when the driving screen has a valid route.
+
 Unavailable content reports waiting, recovering, unavailable, or unsupported. Changing the web layout does not change vehicle-control behavior.
 
 ### Starting and stopping a screen recording
@@ -263,10 +265,12 @@ Jetson cleanup waits for an offroad connection and preserves an ONNX used by any
 model. Only the selected model is loaded into GPU memory.
 
 A USB-connected Jetson Orin has its own **Jetson Orin USB · reconnect after parking** choice in the same
-window: Existing connection, N16 Nav, or N16 KR v8 (trial). Choose while parked and plug the USB cable in
+window: Existing connection, N16 Nav, N16 KR v8 (trial), or N16 KR T6w5. Choose while parked and plug the USB cable in
 again to apply it. While driving, if the Jetson holds a different model, the comma does not connect and drives
 on the internal model. N16 KR v8 needs its engine already prepared in the Jetson cache and the v8 host runtime;
-the comma does not download or send it. "Sent to Jetlink host" shows the choice; the connection card below
+the comma does not download or send it. N16 KR T6w5 is a Jetson USB model and becomes selectable once its engine
+passes verification on the Jetson. A saved internal T6w5 selection falls back to CD210 on the next drive.
+"Sent to Jetlink host" shows the choice; the connection card below
 shows the model the Jetson actually loaded (checked by hash). Before the reconnect the choice reads
 "waiting for reconnect". On the comma four driving screen, three lines beside the clock show the connected
 model (green), the frame latency (green up to 50 ms, red above) and the comma CPU temperature and usage.

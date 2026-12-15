@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 pub const SIZE: usize = 256;
 pub const ZOOM: u8 = 15;
 const METERS_PER_PIXEL: f64 = 1.0;
+const DISPLAY_METERS_PER_PIXEL: f64 = 2.7;
 const FORWARD_OFFSET: f64 = 64.0;
 const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_49;
 const ROAD_INTENSITY: u8 = 255;
@@ -72,7 +73,7 @@ fn road_style(road: &Road) -> Option<usize> {
     Some(2)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Position {
     pub latitude: f64,
     pub longitude: f64,
@@ -89,6 +90,8 @@ struct Segment {
     level: i8,
     /// Round caps at (start, end): only at a polyline's ends.
     caps: [bool; 2],
+    oneway: i8,
+    mainline: bool,
 }
 
 pub fn mercator(longitude: f64, latitude: f64) -> [f64; 2] {
@@ -96,7 +99,12 @@ pub fn mercator(longitude: f64, latitude: f64) -> [f64; 2] {
     [(longitude + 180.) / 360., y]
 }
 
-fn projector(origin: [f64; 2], position: &Position) -> impl Fn([f64; 2]) -> [f64; 2] {
+fn projector(
+    origin: [f64; 2],
+    position: &Position,
+    meters_per_pixel: f64,
+    forward_offset: f64,
+) -> impl Fn([f64; 2]) -> [f64; 2] {
     let scale = EARTH_CIRCUMFERENCE * position.latitude.to_radians().cos();
     let angle = position.bearing.to_radians();
     let (sin, cos) = (angle.sin(), angle.cos());
@@ -106,8 +114,8 @@ fn projector(origin: [f64; 2], position: &Position) -> impl Fn([f64; 2]) -> [f64
         let right = east * cos - north * sin;
         let forward = east * sin + north * cos;
         [
-            SIZE as f64 / 2. + right / METERS_PER_PIXEL,
-            SIZE as f64 / 2. - (forward - FORWARD_OFFSET) / METERS_PER_PIXEL,
+            SIZE as f64 / 2. + right / meters_per_pixel,
+            SIZE as f64 / 2. - (forward - forward_offset * meters_per_pixel) / meters_per_pixel,
         ]
     }
 }
@@ -228,7 +236,11 @@ pub struct RenderResult {
 
 impl RenderResult {
     pub fn valid(&self) -> bool {
-        self.complete && self.route_present && self.road_distance <= MAX_ROAD_DISTANCE
+        self.complete && self.valid_display()
+    }
+
+    pub fn valid_display(&self) -> bool {
+        self.route_present && self.road_distance <= MAX_ROAD_DISTANCE
     }
 }
 
@@ -290,6 +302,8 @@ impl MapRenderer {
                                 style: style as u8,
                                 level,
                                 caps: [i == 0, i == n - 1],
+                                oneway: road.oneway,
+                                mainline: matches!(road.detail.as_str(), "motorway" | "trunk"),
                             });
                         }
                     }
@@ -309,6 +323,19 @@ impl MapRenderer {
 
     /// Tiles covering the view for every heading, and whether all exist on the map.
     pub fn view_tiles(longitude: f64, latitude: f64) -> (Vec<(u64, u64)>, bool) {
+        Self::tiles_at_scale(longitude, latitude, METERS_PER_PIXEL)
+    }
+
+    fn tiles_at_scale(
+        longitude: f64,
+        latitude: f64,
+        meters_per_pixel: f64,
+    ) -> (Vec<(u64, u64)>, bool) {
+        let radius = (SIZE as f64 / 2f64.sqrt() + FORWARD_OFFSET) * meters_per_pixel + 16.;
+        Self::tiles_in_radius(longitude, latitude, radius)
+    }
+
+    fn tiles_in_radius(longitude: f64, latitude: f64, radius: f64) -> (Vec<(u64, u64)>, bool) {
         // Outside the Web Mercator domain the polar scale approaches zero.
         // Do not construct an unbounded tile range around such a fix.
         if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
@@ -318,8 +345,7 @@ impl MapRenderer {
         if !(0.0..=1.0).contains(&origin[1]) {
             return (Vec::new(), false);
         }
-        let radius = (SIZE as f64 * METERS_PER_PIXEL / 2f64.sqrt() + FORWARD_OFFSET + 16.)
-            / (EARTH_CIRCUMFERENCE * latitude.to_radians().cos());
+        let radius = radius / (EARTH_CIRCUMFERENCE * latitude.to_radians().cos());
         let count = 1i64 << ZOOM;
         let low = origin.map(|p| ((p - radius) * count as f64).floor() as i64);
         let high = origin.map(|p| ((p + radius) * count as f64).floor() as i64);
@@ -336,14 +362,241 @@ impl MapRenderer {
         (tiles, complete)
     }
 
+    pub fn stock_route(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        exit: crate::stock_route::Exit,
+    ) -> Result<Option<Vec<[f64; 2]>>, Error> {
+        Ok(self
+            .match_stock_route(source, position, exit)?
+            .map(|path| path.points))
+    }
+
+    pub fn match_stock_route(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        exit: crate::stock_route::Exit,
+    ) -> Result<Option<crate::stock_route::DisplayPath>, Error> {
+        Ok(self
+            .stock_edges(
+                source,
+                position,
+                Self::view_tiles(position.longitude, position.latitude),
+                false,
+            )?
+            .and_then(|roads| crate::stock_route::synthesize(position, exit, roads.into_iter())))
+    }
+
+    pub fn stock_display_path(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        exit: Option<crate::stock_route::Exit>,
+    ) -> Result<Option<crate::stock_route::DisplayPath>, Error> {
+        Ok(self
+            .stock_edges(
+                source,
+                position,
+                Self::tiles_at_scale(
+                    position.longitude,
+                    position.latitude,
+                    DISPLAY_METERS_PER_PIXEL,
+                ),
+                true,
+            )?
+            .and_then(|roads| {
+                crate::stock_route::synthesize_display(position, exit, roads.into_iter())
+            }))
+    }
+
+    pub fn stock_guidance_path(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        mut request: crate::stock_route::DisplayRequest,
+    ) -> Result<Option<crate::stock_route::DisplayPath>, Error> {
+        if request.horizon > 1_000. && !self.on_highway_mainline(source, position) {
+            request.horizon = 1_000.;
+        }
+        let (mut tiles, complete) =
+            Self::tiles_in_radius(position.longitude, position.latitude, request.radius());
+        let critical = Self::tiles_in_radius(
+            position.longitude,
+            position.latitude,
+            request.connection_radius(),
+        )
+        .0;
+        let scale = f64::from(1u32 << ZOOM);
+        let origin = mercator(position.longitude, position.latitude).map(|p| p * scale);
+        tiles.sort_by(|&(x, y), &(u, v)| {
+            let distance = |x: u64, y: u64| {
+                let dx = (x as f64 + 0.5 - origin[0] + scale / 2.).rem_euclid(scale) - scale / 2.;
+                dx.hypot(y as f64 + 0.5 - origin[1])
+            };
+            distance(x, y).total_cmp(&distance(u, v))
+        });
+        Ok(self
+            .read_stock_edges(source, position, (tiles, complete), true, &critical)?
+            .and_then(|(roads, covered, all_covered)| {
+                let request = crate::stock_route::DisplayRequest {
+                    connectable: request.connectable && covered,
+                    ..request
+                };
+                crate::stock_route::synthesize_guidance(
+                    position,
+                    request,
+                    all_covered,
+                    roads.into_iter(),
+                )
+            }))
+    }
+
+    fn on_highway_mainline(&mut self, source: &mut dyn TileSource, position: Position) -> bool {
+        let (mut tile, _) = Self::tiles_in_radius(position.longitude, position.latitude, 0.);
+        let Some((x, y)) = tile.pop() else {
+            return false;
+        };
+        let Ok(Some(segments)) = self.roads(source, x, y) else {
+            return false;
+        };
+        let origin = mercator(position.longitude, position.latitude);
+        let project = projector(origin, &position, 1., 0.);
+        let center = [SIZE as f64 / 2.; 2];
+        segments
+            .iter()
+            .filter_map(|edge| {
+                let (a, b) = (project(edge.start), project(edge.end));
+                let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+                let bearing_error = dx.atan2(-dy).to_degrees().abs();
+                let error = match edge.oneway {
+                    1 => bearing_error,
+                    -1 => 180. - bearing_error,
+                    _ => bearing_error.min(180. - bearing_error),
+                };
+                let meters = nearest_distance(center, std::iter::once((a, b)));
+                (meters <= 10. && error <= 40.).then_some((meters + error * 0.25, edge.mainline))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .is_some_and(|(_, mainline)| mainline)
+    }
+
+    fn stock_edges(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        tiles: (Vec<(u64, u64)>, bool),
+        partial: bool,
+    ) -> Result<Option<Vec<crate::stock_route::RoadEdge>>, Error> {
+        Ok(self
+            .read_stock_edges(source, position, tiles, partial, &[])?
+            .map(|(roads, _, _)| roads))
+    }
+
+    fn read_stock_edges(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        (tiles, complete): (Vec<(u64, u64)>, bool),
+        partial: bool,
+        critical: &[(u64, u64)],
+    ) -> Result<Option<(Vec<crate::stock_route::RoadEdge>, bool, bool)>, Error> {
+        if !complete {
+            return Ok(None);
+        }
+        let scale = (1u64 << ZOOM) as f64;
+        let [lon, lat] = mercator(position.longitude, position.latitude);
+        let ego_tile = (((lon * scale) as u64) % (1 << ZOOM), (lat * scale) as u64);
+        let mut roads = Vec::new();
+        let mut covered = true;
+        let mut all_covered = true;
+        for (x, y) in tiles {
+            let segments = match self.roads(source, x, y) {
+                Ok(Some(segments)) => segments,
+                Ok(None) if partial && (x, y) != ego_tile => continue,
+                Err(_) if partial && (x, y) != ego_tile => {
+                    covered &= !critical.contains(&(x, y));
+                    all_covered = false;
+                    continue;
+                }
+                Ok(None) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            roads.extend(segments.iter().filter(|s| s.style <= 3).map(|s| {
+                crate::stock_route::RoadEdge {
+                    start: s.start,
+                    end: s.end,
+                    level: s.level,
+                    caps: s.caps,
+                    oneway: s.oneway,
+                }
+            }));
+        }
+        Ok(Some((roads, covered, all_covered)))
+    }
+
     pub fn render(
         &mut self,
         source: &mut dyn TileSource,
         position: Position,
         route: Option<&[[f64; 2]]>,
     ) -> Result<RenderResult, Error> {
+        self.render_at_scale(
+            source,
+            position,
+            route,
+            METERS_PER_PIXEL,
+            FORWARD_OFFSET,
+            false,
+        )
+    }
+
+    pub fn render_display(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        route: &[[f64; 2]],
+    ) -> Result<RenderResult, Error> {
+        self.render_at_scale(
+            source,
+            position,
+            Some(route),
+            DISPLAY_METERS_PER_PIXEL,
+            FORWARD_OFFSET,
+            true,
+        )
+    }
+
+    pub fn render_guidance(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        route: &[[f64; 2]],
+        view_meters: f64,
+    ) -> Result<RenderResult, Error> {
+        self.render_at_scale(
+            source,
+            position,
+            Some(route),
+            view_meters / SIZE as f64,
+            SIZE as f64 * (crate::display::EGO_FRACTION - 0.5),
+            true,
+        )
+    }
+
+    fn render_at_scale(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        route: Option<&[[f64; 2]]>,
+        meters_per_pixel: f64,
+        forward_offset: f64,
+        partial: bool,
+    ) -> Result<RenderResult, Error> {
         let mut image = vec![0u8; SIZE * SIZE];
-        let (wanted, mut complete) = Self::view_tiles(position.longitude, position.latitude);
+        let (wanted, mut complete) =
+            Self::tiles_at_scale(position.longitude, position.latitude, meters_per_pixel);
         if wanted.is_empty() || !position.bearing.is_finite() {
             return Ok(RenderResult {
                 image,
@@ -353,9 +606,9 @@ impl MapRenderer {
             });
         }
         let origin = mercator(position.longitude, position.latitude);
-        let project = projector(origin, &position);
+        let project = projector(origin, &position, meters_per_pixel, forward_offset);
         let scale = position.latitude.to_radians().cos() * EARTH_CIRCUMFERENCE;
-        let style_zoom = (scale / (256. * METERS_PER_PIXEL)).log2() - 1.;
+        let style_zoom = (scale / (256. * meters_per_pixel)).log2() - 1.;
         let widths = STYLES.map(|(inner, casing)| {
             [
                 interpolate_width(style_zoom, inner),
@@ -364,9 +617,11 @@ impl MapRenderer {
         });
         let mut projected: Vec<([f64; 2], [f64; 2], f64, i8, [bool; 2])> = Vec::new();
         for (x, y) in wanted {
-            match self.roads(source, x, y)? {
-                None => complete = false,
-                Some(segments) => {
+            match self.roads(source, x, y) {
+                Ok(None) => complete = false,
+                Err(_) if partial => complete = false,
+                Err(error) => return Err(error),
+                Ok(Some(segments)) => {
                     for s in segments {
                         let [inner, casing] = widths[s.style as usize];
                         let width = inner + if s.level < 0 { 0. } else { 2. * casing };
@@ -376,9 +631,9 @@ impl MapRenderer {
             }
         }
         let center = SIZE as f64 / 2.;
-        let ego = [center, center + FORWARD_OFFSET / METERS_PER_PIXEL];
+        let ego = [center, center + forward_offset];
         let lines = projected.iter().map(|p| (p.0, p.1));
-        let road_distance = nearest_distance(ego, lines) * METERS_PER_PIXEL;
+        let road_distance = nearest_distance(ego, lines) * meters_per_pixel;
         let min_level = projected.iter().map(|p| p.3).min().unwrap_or(0);
         for level in [-1i8, 0, 1] {
             let chosen = projected.iter().filter(|p| p.3 == level);
@@ -507,8 +762,28 @@ mod tests {
             bearing: 90.,
         };
         let origin = mercator(127.0, 37.5);
-        let project = projector(origin, &position);
+        let project = projector(origin, &position, METERS_PER_PIXEL, FORWARD_OFFSET);
         let p = project(origin);
         assert!((p[0] - 128.).abs() < 1e-9 && (p[1] - 192.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn display_only_paths_do_not_change_model_map_bytes() {
+        let mut model = MapRenderer::default();
+        let mut web = MapRenderer::default();
+        let position = Position {
+            latitude: 37.5,
+            longitude: 127.0,
+            bearing: 17.,
+        };
+        let turn = [[127.0, 37.499], [127.001, 37.501], [127.0015, 37.501]];
+        let straight = [[127.0, 37.499], [127.0, 37.503]];
+        let before = model.render(&mut Empty, position, Some(&turn)).unwrap();
+        for route in [&straight[..], &turn[..]] {
+            let display = web.render_display(&mut Empty, position, route).unwrap();
+            assert_ne!(display.image, before.image);
+            let unchanged = model.render(&mut Empty, position, Some(&turn)).unwrap();
+            assert_eq!(unchanged.image, before.image);
+        }
     }
 }

@@ -113,6 +113,12 @@ impl NavLimit {
         let event::Which::CarrotMan(Ok(cm)) = topic.event().ok()?.which().ok()? else {
             return None;
         };
+        // Avoid injecting CarrotMan's default/stale road speed limit (e.g. 50 km/h
+        // inside an apartment complex or parking lot) when neither CarrotLink nor
+        // vehicle navigation is active.
+        if cm.get_active_carrot() <= 0 && !cm.get_vehicle_navi_active() {
+            return None;
+        }
         Some(Self {
             road: f64::from(cm.get_n_road_limit_speed()),
             camera: f64::from(cm.get_x_spd_limit()),

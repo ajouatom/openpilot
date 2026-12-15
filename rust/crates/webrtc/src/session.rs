@@ -36,7 +36,6 @@ struct Lifecycle {
 pub(crate) struct Session {
     pub identifier: String,
     pub client_key: ClientKey,
-    pub road: bool,
     pub created: Instant,
     pub peers: Vec<Peer>,
     graph: Option<Graph>,
@@ -116,7 +115,6 @@ impl Session {
         Ok(Self {
             identifier: uuid::Uuid::new_v4().to_string(),
             client_key: request.key(remote),
-            road: request.cameras.contains(&Camera::Road),
             created: Instant::now(),
             peers: Vec::new(),
             graph: None,

@@ -18,12 +18,14 @@ openpilot-managed-entry = { path = "../managed-entry" }
 aes = "=0.8.4"
 cmac = "=0.7.2"
 capnp = "=0.27.2"
+ccnc_map = { path = "../ccnc-map" }
 chrono = "=0.4.45"
 num-traits = "0.2"
 num-bigint = "=0.4.8"
 openpilot-can = { path = "../can" }
 openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-blink = { path = "../blink" }
+openpilot-carrot-state = { path = "../carrot-state" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-control-policy = { path = "../control-policy", default-features = false }
 openpilot-desire = { path = "../desire", default-features = false }
@@ -39,6 +41,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
 
 [dev-dependencies]
+openpilot-mapsd = { path = "../mapsd" }
 zstd = "0.13"
 tempfile = "3"
 

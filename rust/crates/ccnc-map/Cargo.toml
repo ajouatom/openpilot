@@ -1,0 +1,10 @@
+[package]
+name = "ccnc_map"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+capnp = "=0.27.2"
+openpilot-cereal = { path = "../cereal" }
+det_rules = { path = "../ccnc-det-rules" }

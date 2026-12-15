@@ -69,6 +69,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	vehicleNaviJunctionSide @51 : UInt8;
 	vehicleNaviJunctionDistance @52 : Int32;
 	externalRouteActive @53 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
+	stockJunctionTargetSpeed @54 : Float32; # unrounded cruise cap, km/h; 0 for other sources
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {
@@ -314,6 +315,72 @@ struct NooStop @0xa5cd762cd951a455 {
 	light @8 :UInt8;
 	stopLineDistance @9 :Float32;
 	vEgo @10 :Float32;
+}
+
+# CCNC cluster display tracks. Layout is shared with the Rust wire encoder.
+struct CcncMap @0xdb749e23fb25839c {
+  radarLogMonoTime @0 :UInt64;
+  generation @1 :UInt32;
+  status @2 :UInt8;
+  egoLaneCoord @3 :Float32;
+  valid @4 :Bool;
+  slots @5 :List(Slot);
+  laneWidth @6 :Float32;
+
+  struct Slot {
+    vid @0 :UInt32;
+    distance @1 :Float32;
+    lateral @2 :Float32;
+    detect @3 :UInt8;
+    laneCoordRel @4 :Float32;
+    vRel @5 :Float32;
+    kind @6 :UInt8;
+    kindConfirmed @7 :Bool;
+    present @8 :Bool;
+    vision @9 :UInt8;
+    kindWanted @10 :Bool;
+  }
+}
+
+# CCNC side-camera detections and later classification replies.
+struct CcncVision @0xabe8f5f35518004f {
+  frameId @0 :UInt32;
+  view @1 :UInt8;
+  status @2 :UInt16;
+  timestampSof @3 :UInt64;
+  processingMs @4 :Float32;
+  rpyCalibRoll @5 :Float32;
+  rpyCalibPitch @6 :Float32;
+  rpyCalibYaw @7 :Float32;
+  wideFromDeviceRoll @8 :Float32;
+  wideFromDevicePitch @9 :Float32;
+  wideFromDeviceYaw @10 :Float32;
+  height @11 :Float32;
+  nightCorrected @12 :Bool;
+  frameMonoTime @13 :UInt64;
+  boxes @14 :List(Box);
+  kinds @15 :List(Kind);
+
+  struct Box {
+    x1 @0 :Float32;
+    y1 @1 :Float32;
+    x2 @2 :Float32;
+    y2 @3 :Float32;
+    confidence @4 :Float32;
+    classId @5 :UInt8;
+    cut @6 :Bool;
+  }
+
+  struct Kind {
+    frameMonoTime @0 :UInt64;
+    view @1 :UInt8;
+    kind @2 :UInt8;
+    x1 @3 :Float32;
+    y1 @4 :Float32;
+    x2 @5 :Float32;
+    y2 @6 :Float32;
+    prob @7 :Float32;
+  }
 }
 
 struct CustomReserved6 @0xf98d843bfd7004a3 {

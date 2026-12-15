@@ -4,7 +4,7 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, noo, noo_aux, parameters,
+    indicator, internal_model, jetlink, noo, noo_aux, parameters,
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
@@ -64,19 +64,19 @@ pub fn run(
     // non-CD210 model is a catalog next to CD210's. Any failure to load it
     // keeps driving on CD210, and the screen badge and Carrot Web show it
     // through InternalDrivingModelStatus.
-    let wanted = openpilot_driving_modeld::internal_model::selected(
-        parameters::integer(&params, "InternalDrivingModel").unwrap_or(0),
-    );
+    let wanted =
+        internal_model::selected(parameters::integer(&params, "InternalDrivingModel").unwrap_or(0));
     let mut selection_error = None;
-    let alternative =
-        if wanted.directory == openpilot_driving_modeld::internal_model::CD210.directory {
-            None
-        } else {
-            let path = options.catalog.with_file_name(wanted.directory);
-            Catalog::load(&path)
-                .map_err(|error| selection_error = Some(format!("model files: {error}")))
-                .ok()
-        };
+    let alternative = (|| -> Result<_, Error> {
+        if wanted == &internal_model::CD210 {
+            return Ok(None);
+        }
+        let path = options.catalog.with_file_name(wanted.directory);
+        Ok(Some(Catalog::load(&path)?))
+    })()
+    .map_err(|error| selection_error = Some(format!("model files: {error}")))
+    .ok()
+    .flatten();
     let mut runtime = match alternative
         .as_ref()
         .map(|alternative| process::model(alternative, &layout, logger))
@@ -384,6 +384,7 @@ pub fn run(
                 traffic,
                 action: [lateral as f32, longitudinal as f32],
                 navigation,
+                navigation_mode: navigation_input.mode(),
             },
             || {
                 runtime
@@ -543,6 +544,8 @@ pub fn run(
                         support.kick_no_lever,
                         desire_now,
                     )?,
+                    alc_block: bus::ccnc_alc_block(&subscribers.state, now)
+                        .unwrap_or([openpilot_desire::types::RemoteLaneBlock::None; 2]),
                 },
                 || config.clone().unwrap_or_default(),
                 |allowed| commands.read(allowed, process::monotonic()),

@@ -1,4 +1,4 @@
-use super::pedals::CancelTimer;
+use super::{camera_hold::SpeedInputs, pedals::CancelTimer};
 use super::{CruiseCarrot, Number};
 use crate::core::Error;
 use openpilot_cereal::car_capnp::car_state::{self, button_event::Type as Button};
@@ -59,7 +59,45 @@ fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
         speed.value - 10. + (-remainder).rem_euclid(10.)
     })
 }
+fn is_speed_button(button: Button) -> bool {
+    matches!(
+        button,
+        Button::AccelCruise | Button::DecelCruise | Button::SetCruise | Button::ResumeCruise
+    )
+}
+
+pub(super) enum SpeedCommand {
+    Up,
+    Down,
+    Set(f64),
+}
+
 impl CruiseCarrot {
+    pub(super) fn speed_button_pending(&self, cs: car_state::Reader<'_>) -> Result<bool, Error> {
+        Ok(
+            (self.s.button_cnt > 0 && is_speed_button(Button::try_from(self.s.button_prev)?))
+                || cs
+                    .get_button_events()?
+                    .iter()
+                    .any(|event| event.get_type().is_ok_and(is_speed_button)),
+        )
+    }
+
+    pub(super) fn pending_speed_command(&self) -> Option<SpeedCommand> {
+        if self.s.carrot_cmd_index_last == self.s.carrot_cmd_index || self.s.carrot_cmd != "SPEED" {
+            return None;
+        }
+        match self.s.carrot_arg.as_str() {
+            "UP" => Some(SpeedCommand::Up),
+            "DOWN" => Some(SpeedCommand::Down),
+            // Ignore malformed inputs instead of failing the card update.
+            arg => super::integer::command_speed(arg)
+                .ok()
+                .flatten()
+                .map(SpeedCommand::Set),
+        }
+    }
+
     fn prepare_buttons(
         &mut self,
         cs: car_state::Reader<'_>,
@@ -198,7 +236,10 @@ impl CruiseCarrot {
         mut speed: Number,
         mut button: Button,
         mut long: bool,
-    ) -> Result<(Number, Button, bool), Error> {
+        speed_inputs: SpeedInputs,
+    ) -> (Number, Button, bool, bool) {
+        let speed_command = self.pending_speed_command();
+        let mut speed_adjusted = false;
         if self.s.carrot_cmd_index_last != self.s.carrot_cmd_index {
             self.s.carrot_cmd_index_last = self.s.carrot_cmd_index;
             self.prints.push(format!(
@@ -232,29 +273,29 @@ impl CruiseCarrot {
                     self.s._cruise_speed_initialized = false;
                     self.add_log("Cruise stop (carrot command)");
                 }
-                ("SPEED", "UP") => {
-                    speed = self.auto_speed_up(speed);
-                    self.add_log("Cruise speed up (carrot command)");
-                }
-                ("SPEED", "DOWN") => {
-                    if speed.value > 20. {
+                ("SPEED", _) => match speed_command {
+                    Some(SpeedCommand::Up) => {
+                        speed = self.auto_speed_up(speed, speed_inputs, true).0;
+                        speed_adjusted =
+                            !self.s.camera_speed_hold.active() || speed_inputs.nav.is_some();
+                        self.add_log("Cruise speed up (carrot command)");
+                    }
+                    Some(SpeedCommand::Down) if speed.value > 20. => {
                         speed = speed.sub_int(10.);
+                        speed_adjusted = true;
                         self.add_log("Cruise speed downup (carrot command)");
                     }
-                }
-                ("SPEED", arg) => {
-                    // carrot's `int(self.carrot_arg)` raised on a non-numeric
-                    // argument and took card (and vehicle control) down; a
-                    // malformed remote command is ignored instead.
-                    if let Some(value) = super::integer::command_speed(arg).ok().flatten() {
+                    Some(SpeedCommand::Set(value)) => {
                         speed = Number::int(value);
+                        speed_adjusted = true;
                         self.add_log(&format!("Cruise speed set to {speed} (carrot command)"));
                     }
-                }
+                    _ => (),
+                },
                 _ => (),
             }
         }
-        Ok((speed, button, long))
+        (speed, button, long, speed_adjusted)
     }
     pub(super) fn update_buttons(
         &mut self,
@@ -262,7 +303,9 @@ impl CruiseCarrot {
         enabled: bool,
         speed: Number,
         now: f64,
-    ) -> Result<Number, Error> {
+        speed_inputs: SpeedInputs,
+        before_camera: Option<Number>,
+    ) -> Result<(Number, bool), Error> {
         let allowed = cs.get_can_valid()
             && cs.get_cruise_state()?.get_available()
             && cs.get_gear_shifter()? == car_state::GearShifter::Drive
@@ -331,20 +374,14 @@ impl CruiseCarrot {
             .contains(&r)
         }) && !enabled
             && !(remote.as_deref() == Some("decelCruise") && self.s._soft_hold_active > 0);
-        let (mut speed, button, long) = self.carrot_command(speed, button, long)?;
+        let (mut speed, button, long, speed_command) =
+            self.carrot_command(speed, button, long, speed_inputs);
         if let Some(target) = voice.as_ref().and_then(|v| v.target) {
             speed = Number::float(target);
             self.s._pause_auto_speed_up = true;
             self.s._v_cruise_kph_at_brake = Number::int(0.);
         }
-        if [
-            Button::AccelCruise,
-            Button::DecelCruise,
-            Button::SetCruise,
-            Button::ResumeCruise,
-        ]
-        .contains(&button)
-        {
+        if is_speed_button(button) {
             self.s._paddle_decel_active = false;
             self.s._paddle_resume_kph = 0.;
             if self.s.auto_cruise_control_cancel_timer > 0 {
@@ -573,8 +610,20 @@ impl CruiseCarrot {
                 false,
             );
         }
-        let updated = self.update_cruise_state(cs, enabled, speed)?;
-        if ![Button::SetCruise, Button::ResumeCruise].contains(&button) {
+        let explicit = is_speed_button(button) || voice.is_some() || speed_command;
+        let before_camera = before_camera.filter(|_| !explicit);
+        let (pedal_speed, gas_adjusted) =
+            self.update_cruise_state(cs, enabled, speed, before_camera)?;
+        if cs.get_can_valid() && (explicit || gas_adjusted) {
+            self.s.camera_speed_hold.driver_adjusted();
+        }
+        let (updated, road_increase) = if speed_command && self.s.camera_speed_hold.active() {
+            (pedal_speed, false)
+        } else {
+            self.auto_speed_up(pedal_speed, speed_inputs, false)
+        };
+        let use_updated_speed = ![Button::SetCruise, Button::ResumeCruise].contains(&button);
+        if use_updated_speed {
             speed = updated;
         }
         if remote
@@ -604,13 +653,13 @@ impl CruiseCarrot {
                 self.s._lat_enabled = true;
             }
         }
-        Ok(speed)
+        Ok((speed, use_updated_speed && road_increase))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Button, Number};
+    use super::{Button, Number, SpeedInputs};
 
     #[test]
     fn a_malformed_speed_command_is_ignored_instead_of_failing_the_frame() {
@@ -619,9 +668,12 @@ mod tests {
             c.s.carrot_cmd = "SPEED".into();
             c.s.carrot_arg = arg.into();
             c.s.carrot_cmd_index += 1;
-            let (speed, _, _) = c
-                .carrot_command(Number::int(80.), Button::Unknown, false)
-                .unwrap_or_else(|e| panic!("{arg:?}: {e:?}"));
+            let (speed, _, _, _) = c.carrot_command(
+                Number::int(80.),
+                Button::Unknown,
+                false,
+                SpeedInputs::default(),
+            );
             assert_eq!(speed.value, expected, "{arg:?}");
         }
     }

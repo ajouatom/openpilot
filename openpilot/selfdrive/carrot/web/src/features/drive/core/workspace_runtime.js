@@ -238,7 +238,12 @@ export function createDriveWorkspaceRuntime(options = {}) {
   }
 
   function mountReplayVisionPresentation() {
-    const content = target.DriveContentVision;
+    const content = target.DriveContentVision || registry.create("vision", {
+      slot: DRIVE_WORKSPACE_SLOT.PRIMARY,
+      source: "replay",
+      fallbackId: "vision",
+      selectedIds: [],
+    });
     if (!content) return false;
     shell.presentContent(content, root, {
       reason: "recorded replay presentation",

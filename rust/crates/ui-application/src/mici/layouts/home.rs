@@ -309,11 +309,7 @@ impl Widget for Home {
             self.version_label.render(frame, draw)?;
             self.branch
                 .set_max_width(draw, Some(f64::from(rect.width) - 16.0));
-            self.branch.text = if release {
-                String::from("release").into()
-            } else {
-                version.branch.clone().into()
-            };
+            self.branch.text = "TUNA_Rust".to_owned().into();
             self.branch.set_position(x, y + 67.0);
             self.branch.render(frame, draw)?;
             self.date.text = if release {

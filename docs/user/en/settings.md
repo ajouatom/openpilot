@@ -64,6 +64,19 @@ Carrot Web provides:
 
 A full reset or a backup from another vehicle can change many values at once. Save the current settings as both a profile and a file first.
 
+### Experiments
+
+Open **Settings → Experiments → CCNC Lanes & Vehicles** to switch each display independently.
+
+| Toggle | Display |
+| --- | --- |
+| Lane color and line style | White and yellow ordinary markings, shown as dashed or solid. |
+| Blue bus-lane markings | Shows candidate blue road paint on the comma driving screen. |
+| Block auto lane change on yellow/blue | Blocks automatic (ATC/NOO) lane changes toward boundaries classified as yellow or blue. Does not affect steering, longitudinal control, or driver-initiated blinker lane changes. |
+| Adjacent vehicles (front radar) | Shows vehicles ahead left and ahead right on supported clusters. Requires front radar tracks. |
+
+The two lane switches start off. Any enabled lane switch uses the connected Jetlink peer for classification. Blue markings show observed paint. A solid yellow marking at the left edge of the ego lane is never drawn, because the colour classifier can mislabel white paint. Opposing traffic and bus-lane access cannot be determined from this display. Stock display support varies by vehicle.
+
 ### Per-setting detailed guides
 
 Select the body of a setting, outside its value control, to open its detail screen. The information box below the existing setting box always shows **Description**, **Popular**, and **History** tabs, with **Description** selected by default. A tab remains available and shows an empty state when it has no data.
@@ -246,6 +259,7 @@ Force-sensor trends do not establish loss of hand contact or driver consent to h
 | [Speed bumps](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | Completion time, crossing speed, and early-release distance |
 | [Curves and turns](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | Curve slowing from curvature and distance, prompt recovery after confirmed easing, and route-turn speed |
 | [Stock navigation curves and junctions](#vehicle-navi-curve) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | Curve slowing from the CAN FD stock navigation curvature, exit-ramp curves, and an acceleration cap before forks and merges (trial, off by default) |
+| vNAVI Route Driving | `VehicleNaviRouteDrive` | Match a stock-navigation turn or exit to nearby roads for the map and navigation model. External routes and Carrot Web destinations take priority. Off by default. |
 | [Traffic lights](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust` | Stop/go detection, stop-position adjustment, and automatic stopped-vehicle alignment |
 
 `AutoNaviSpeedCtrlMode` is `0` off, `1` fixed speed cameras, `2` cameras plus speed bumps, or `3` those events plus mobile-camera events.

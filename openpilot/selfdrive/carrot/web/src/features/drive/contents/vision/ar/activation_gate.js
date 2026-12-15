@@ -53,7 +53,9 @@ export function createVisionArActivationGate(options = {}) {
 
   function sync() {
     if (destroyed) return false;
-    if (!enabled() || documentRoot?.hidden === true) {
+    const replay = target?.CarrotVisionReplay?.isActive?.() === true;
+    const roadProjection = target?.CarrotVisionCamera?.canProjectRoad(replay) !== false;
+    if (!enabled() || !roadProjection || documentRoot?.hidden === true) {
       lastError = "";
       disposeRuntime();
       return false;
@@ -87,6 +89,8 @@ export function createVisionArActivationGate(options = {}) {
 
   target?.addEventListener?.("carrot:websettingschange", onWebSettingsChange);
   target?.addEventListener?.("carrot:webcapabilitieschange", sync);
+  target?.addEventListener?.("carrot:visioncamerachange", sync);
+  target?.addEventListener?.("drive:workspacecontentchange", sync);
   documentRoot?.addEventListener?.("visibilitychange", onVisibilityChange);
 
   function activateVision() {
@@ -123,6 +127,8 @@ export function createVisionArActivationGate(options = {}) {
     visionActive = false;
     target?.removeEventListener?.("carrot:websettingschange", onWebSettingsChange);
     target?.removeEventListener?.("carrot:webcapabilitieschange", sync);
+    target?.removeEventListener?.("carrot:visioncamerachange", sync);
+    target?.removeEventListener?.("drive:workspacecontentchange", sync);
     documentRoot?.removeEventListener?.("visibilitychange", onVisibilityChange);
     disposeRuntime();
     return true;

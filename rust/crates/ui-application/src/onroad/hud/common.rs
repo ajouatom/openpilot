@@ -122,6 +122,7 @@ pub(crate) fn badge(
     let mici = context.device_type == "mici";
     let jetlink = if mici {
         jetson.refresh(context);
+        jetson.last_badge = None;
         jetson
             .badge
             .as_ref()
@@ -193,9 +194,9 @@ pub(crate) fn badge(
     }
     if mici && !status.usbgpu_active && status.recovery_badge.is_none() {
         if let Some((value, tint)) = &jetson.timing {
-            return jetson
-                .paint_connected(draw, rect, context.big, text, value, *tint)
-                .map(Some);
+            let badge = jetson.paint_connected(draw, rect, context.big, text, value, *tint)?;
+            jetson.last_badge = Some(badge);
+            return Ok(Some(badge));
         }
     }
     let big = context.big;

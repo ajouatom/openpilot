@@ -124,6 +124,46 @@ impl QcomBundle {
             .iter()
             .map(|entry| entry.name.as_str())
     }
+
+    /// Require each named state to be a zero-initialized buffer shared by its
+    /// input and output. Device allocation and reset both clear unweighted buffers.
+    pub fn validate_zeroed_states(&self, states: &[(&str, usize)]) -> Result<(), Error> {
+        for &(name, bytes) in states {
+            let view_for = |bindings: &[crate::graph::Binding]| {
+                bindings
+                    .iter()
+                    .find(|binding| binding.name == name)
+                    .map(|binding| &self.graph.views[binding.view])
+            };
+            let (Some(input), Some(output)) =
+                (view_for(&self.graph.inputs), view_for(&self.graph.outputs))
+            else {
+                return Err(Error::Contract("missing QCOM resident state binding"));
+            };
+            let allocation = &self.graph.allocations[input.allocation];
+            let shared = self
+                .graph
+                .inputs
+                .iter()
+                .chain(&self.graph.outputs)
+                .any(|binding| {
+                    binding.name != name
+                        && self.graph.views[binding.view].allocation == input.allocation
+                });
+            if input.allocation != output.allocation
+                || input.offset != 0
+                || output.offset != 0
+                || input.bytes != bytes
+                || output.bytes != bytes
+                || allocation.bytes != bytes
+                || allocation.weight_offset.is_some()
+                || shared
+            {
+                return Err(Error::Contract("invalid QCOM resident state storage"));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl super::graph::ArgumentSpec {

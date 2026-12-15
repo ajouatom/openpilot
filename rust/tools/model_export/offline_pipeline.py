@@ -9,6 +9,7 @@ from typing import Literal, assert_never
 
 import numpy as np
 from tinygrad import Context, Tensor, dtypes
+from tinygrad.dtype import DType
 from tinygrad.engine.realize import capturing
 from tinygrad.uop.ops import Ops, UOp
 
@@ -24,6 +25,7 @@ from .offline_model import InitializedBuffer, OfflineModel
 from .offline_devices import host_build
 from .offline_onnx import OfflineOnnx, load_runner
 from .offline_schedule import export_pipeline as export_pipeline
+from . import offline_t6w5
 from .original import Metadata
 from .schema import Bindings, ExportError
 
@@ -166,7 +168,6 @@ def driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, nv12: NV12F
     return OfflinePipeline(spec, OfflineModel(bindings, tuple(initialized)), Metadata.from_original(raw), (prepare, policy_stage))
 
 
-RECURRENT_STATES = ("state_img_q", "state_desire_q", "state_feat_q")
 # desire pulse (8), traffic convention (2), action times (2): the first twelve
 # values of CD210's packed inputs, so drivingd's PolicyInputs layout is shared.
 RECURRENT_PACKED = 12
@@ -176,10 +177,10 @@ RECURRENT_SPEED = "v_ego"
 
 
 def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, nv12: NV12Frame,
-                               raw: dict) -> OfflinePipeline:
-    """Cheddar: image, desire and feature history live inside the ONNX graph.
+                               raw: dict, *, navigation: bool = False) -> OfflinePipeline:
+    """Image, desire and feature history live inside the recurrent ONNX graph.
 
-    The three state tensors stay resident on the GPU between frames. The policy
+    The state tensors stay resident on the GPU between frames. The policy
     stage first computes the prediction and every next state from the old
     state, then copies the next states over it, so no kernel reads a state
     buffer that another kernel of the same frame has already overwritten.
@@ -192,8 +193,10 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
     speed = RECURRENT_SPEED in shapes
     if speed and tuple(shapes[RECURRENT_SPEED]) != (1, 1):
         raise ExportError("unsupported recurrent speed input")
-    packed_len = RECURRENT_PACKED + int(speed)
-    names = {"state_img_q": dtypes.uint8, "state_desire_q": dtypes.float32, "state_feat_q": dtypes.float32}
+    packed_len = offline_t6w5.PACKED_FLOATS if navigation else RECURRENT_PACKED + int(speed)
+    names: dict[str, DType] = {"state_img_q": dtypes.uint8, "state_desire_q": dtypes.float32, "state_feat_q": dtypes.float32}
+    if navigation:
+        names = {name: value.dtype for name, value in offline_t6w5.STATES.items()}
     initialized = list(loaded.initialized)
     states = {}
     for name, dtype in names.items():
@@ -204,6 +207,9 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
                 for name, shape in (("tfm", (3, 3)), ("big_tfm", (3, 3)), ("packed_npy_inputs", (packed_len,)))}
     frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
     big_frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
+    # The caller supplies the original graph's float32 map, independently of
+    # the USB transport's byte-map encoding.
+    map_inputs = {"nav_map": Tensor.empty(*shapes["nav_map"], dtype=dtypes.float32, device="QCOM")} if navigation else {}
     frame_skip = ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ
     warp = make_warp(nv12, *MEDMODEL_INPUT_SIZE, frame_skip)
     prepare, (warped,) = capture_stage("prepare", lambda: (warp(host["tfm"], host["big_tfm"], frame, big_frame),))
@@ -213,18 +219,25 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
         image = warped.to("QCOM")
         Tensor.realize(packed, image)
         extra = {RECURRENT_SPEED: packed[12:13].reshape(1, 1)} if speed else {}
+        if navigation:
+            extra = {**map_inputs, "navigation": packed[12:offline_t6w5.PACKED_FLOATS].reshape(*shapes["navigation"])}
         outputs = loaded.runner({"new_img": image, "desire": packed[0:8], "traffic_convention": packed[8:10].reshape(1, 2),
                                  "action_t": packed[10:12].reshape(1, 2), **extra, **states})
+        if navigation:
+            for name, value in offline_t6w5.OUTPUTS.items():
+                output = outputs.get(name)
+                if not isinstance(output, Tensor) or output.shape != value.shape or output.dtype != value.dtype:
+                    raise ExportError(f"T6w5 lowered output disagrees with ONNX signature: {name}")
         realize_prediction_heads(loaded.runner)
         model = outputs["outputs"].cast(dtypes.float32).contiguous()
-        following = [outputs[f"next_{name}"].contiguous() for name in RECURRENT_STATES]
+        following = [outputs[f"next_{name}"].contiguous() for name in states]
         Tensor.realize(model, *following)
-        Tensor.realize(*(states[name].assign(value) for name, value in zip(RECURRENT_STATES, following, strict=True)))
-        return (model, *(states[name] for name in RECURRENT_STATES))
+        Tensor.realize(*(state.assign(value) for state, value in zip(states.values(), following, strict=True)))
+        return (model, *states.values())
 
     policy_stage, (output, *_) = capture_stage("policy", policy)
     bindings = Bindings({"tfm": host["tfm"], "big_tfm": host["big_tfm"], "frame": frame, "big_frame": big_frame,
-                         "packed_npy_inputs": host["packed_npy_inputs"], **states},
+                         "packed_npy_inputs": host["packed_npy_inputs"], **map_inputs, **states},
                         {"model": output, "warped": warped, **states})
     # Only the flat prediction is a model output for drivingd; next states are
     # the resident state buffers above.
@@ -236,8 +249,10 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
 def build_pipeline(spec: OfflinePipelineSpec) -> OfflinePipeline:
     if spec.camera not in {(1928, 1208), (1344, 760)}:
         raise ExportError("unsupported offline pipeline camera")
-    loaded = load_runner(spec.model, spec.sha256)
     nv12 = NV12Frame(*spec.camera, *get_nv12_info(*spec.camera))
+    if spec.sha256 == offline_t6w5.SHA256:
+        return offline_t6w5.build_t6w5(spec, nv12)
+    loaded = load_runner(spec.model, spec.sha256)
     match spec.kind:
         case "driver":
             return driver_pipeline(loaded, spec, nv12)

@@ -19,8 +19,7 @@ pub const CD210: Model = Model {
     name: "CD210",
     directory: "driving-models",
 };
-
-/// Param value -> model. Values not listed select CD210.
+/// Param value -> model. Index 5 is retired and falls back to CD210.
 pub const MODELS: [Model; 5] = [
     CD210,
     // carrot-wip 1a307a02e, ONNX 350a47ea…: recurrent state inside the graph.
@@ -103,6 +102,7 @@ mod tests {
         assert_eq!(selected(2).id, "popv2");
         assert_eq!(selected(3).id, "nd");
         assert_eq!(selected(4).id, "dtr6");
+        assert_eq!(selected(5).id, "cd210");
         assert_eq!(selected(7).id, "cd210");
         assert_eq!(selected(-1).id, "cd210");
         assert_eq!(MODELS[0].directory, "driving-models");

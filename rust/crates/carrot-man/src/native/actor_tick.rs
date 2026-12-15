@@ -194,17 +194,25 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     } else if refresh {
         owner.serv.nav.merge_ahead = merge_ahead(owner);
     }
-    let decision = owner.serv.tick(TickInput {
-        now: mono,
-        car: inputs.car.clone(),
-        selfdrive_alive: inputs.selfdrive_alive,
-        distance_traveled: inputs.distance_traveled,
-        vision_speed: vturn,
-        route_speed: preview.speed,
-        gps: inputs.gps.clone(),
-        nav_instruction: inputs.instruction.take(),
-        lane_change_wait: inputs.lane_change_wait,
-    });
+    let junction = if onroad && inputs.selfdrive_active && owner.serv.settings.vehicle_route_drive {
+        bus::stock_junction(&sub.state, mono)
+    } else {
+        None
+    };
+    let decision = owner.serv.tick_with_stock_junction(
+        TickInput {
+            now: mono,
+            car: inputs.car.clone(),
+            selfdrive_alive: inputs.selfdrive_alive,
+            distance_traveled: inputs.distance_traveled,
+            vision_speed: vturn,
+            route_speed: preview.speed,
+            gps: inputs.gps.clone(),
+            nav_instruction: inputs.instruction.take(),
+            lane_change_wait: inputs.lane_change_wait,
+        },
+        junction,
+    );
     let remote = owner
         .peers
         .selected()

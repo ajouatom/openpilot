@@ -32,10 +32,12 @@ pub struct Controller {
     pub blink_hold: super::blink_hold::BlinkHold,
     /// carrot `create_ccnc_messages` state (PR580: camera sync, CCNC display).
     pub cluster: super::canfd_cluster::ClusterState,
-    /// CcncClusterDisplay / CcncTrafficBackground, read every second.
-    pub ccnc_keys: (bool, bool),
+    /// CcncClusterDisplay / CcncTrafficBackground / CcncHdpIcon, read every second.
+    pub ccnc_keys: (bool, bool, bool),
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
+    /// CcncHda1MapDisplay (local 5-slot surrounding map), read every second.
+    pub hda1_map_display: bool,
     pub stopping: Option<CanfdStopping>,
     /// Frame of the last standstill; None until one is seen (no departure boost right after start-up).
     pub standstill_frame: Option<u32>,
@@ -69,8 +71,9 @@ impl Controller {
             lateral: LeadLateralFilter::default(),
             blink_hold: super::blink_hold::BlinkHold::default(),
             cluster: super::canfd_cluster::ClusterState::default(),
-            ccnc_keys: (false, false),
+            ccnc_keys: (false, false, true),
             front_radar_side: 0,
+            hda1_map_display: false,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {
                 Some(CanfdStopping::default())
             } else {
@@ -169,6 +172,21 @@ impl Controller {
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());
         let mut model = Model::read(input.model, input.radar)?;
+        if self.frame.is_multiple_of(5)
+            && state.config.flags & (f::CANFD | f::CAMERA_SCC) == (f::CANFD | f::CAMERA_SCC)
+        {
+            model.lane_markings = input
+                .subscribers
+                .and_then(|state| {
+                    state
+                        .topic(openpilot_carrot_state::lane_marking::SERVICE)
+                        .ok()
+                })
+                .and_then(|topic| topic.event().ok())
+                .map_or([None; 2], |event| {
+                    openpilot_carrot_state::lane_marking::read(event, input.now_ns)
+                });
+        }
         model.nav = input.subscribers.and_then(|subscribers| {
             super::cluster_extras::NavLimit::read(
                 subscribers,
@@ -233,6 +251,7 @@ impl Controller {
                 self,
                 (cc, state),
                 (&command, &model, &captures),
+                &input,
             )?);
         } else {
             can.extend(super::controller_legacy::messages(

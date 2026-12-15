@@ -845,6 +845,11 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   opacity: 1;
 }
 
+.carrot-stage.is-road-projection-blocked:not(.is-replay) .carrot-stage__canvas,
+.carrot-stage.is-road-projection-blocked:not(.is-replay) .carrot-ar__canvas {
+  visibility: hidden;
+}
+
 .carrot-stage.is-video-held .carrot-stage__videoHold {
   opacity: 1;
 }
@@ -1010,6 +1015,18 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   touch-action: manipulation;
 }
 
+
+.carrot-stage.is-replay .carrot-stage__controlBtn--camera,
+.carrot-stage__controlBtn--camera[hidden] {
+  display: none;
+}
+
+.carrot-stage__controls .carrot-stage__controlBtn--camera {
+  width: auto;
+  align-self: flex-end;
+  color-scheme: dark;
+  font-family: inherit;
+}
 
 .carrot-stage__controlBtn {
   position: relative;

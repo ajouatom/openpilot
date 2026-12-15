@@ -62,7 +62,7 @@ pub fn configure(
         ));
     }
     let hevc = settings.codec == Codec::FullHevc;
-    let livestream = info.publish == "livestreamRoadEncodeData";
+    let livestream = info.web_h264;
     let format = |kind, dimensions: (i32, i32), pixel, color| -> Result<v4l2_format, Error> {
         let mut value = v4l2_format {
             type_: kind,

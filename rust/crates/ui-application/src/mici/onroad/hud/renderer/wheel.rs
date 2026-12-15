@@ -10,7 +10,7 @@ impl Hud {
         &mut self,
         frame: &Frame<'_>,
         draw: &mut dyn Draw,
-    ) -> Result<(), Error> {
+    ) -> Result<(bool, f64, f64, f64), Error> {
         let wheel = if self.critical {
             self.wheel_critical
         } else {

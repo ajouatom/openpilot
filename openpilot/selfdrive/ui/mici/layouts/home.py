@@ -208,9 +208,8 @@ class MiciHomeLayout(Widget):
       line_y = text_pos.y + self._openpilot_label.font_size + 12
 
       # 2踰덉㎏ 以? 釉뚮옖移섎챸
-      branch_name = "release" if release_branch else self._version_text[1]
       self._branch_label.set_max_width(self.rect.width - HOME_PADDING * 2)
-      self._branch_label.set_text(branch_name)
+      self._branch_label.set_text("TUNA_Rust")
       self._branch_label.set_position(line_x, line_y)
       self._branch_label.render()
       line_y += self._branch_label.font_size + 6

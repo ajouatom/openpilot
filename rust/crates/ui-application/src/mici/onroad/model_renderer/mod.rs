@@ -90,7 +90,8 @@ impl ModelRenderer {
         self.common.transform_dirty = true;
     }
     fn render_model(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
-        self.clock.tick((self.context.now_monotonic)());
+        let now = (self.context.now_monotonic)();
+        self.clock.tick(now);
         let context = self.context.clone();
         let messages = context.messages.borrow();
         let input = Input::new(&messages.state)?;
@@ -104,8 +105,24 @@ impl ModelRenderer {
         let radar = input.valid("radarState")?;
         let leads = self.common.longitudinal && radar;
         let radar_frame = input.messages.topic("radarState")?.receive_frame;
+        let mut marking_codes = if input.valid("carState")? && input.alive("carState")? {
+            [
+                -1,
+                input.car.get_left_lane_line(),
+                input.car.get_right_lane_line(),
+                -1,
+            ]
+        } else {
+            [-1; 4]
+        };
+        for (side, marking) in input.lane_markings(now).into_iter().enumerate() {
+            if let Some(marking) = marking {
+                marking_codes[side + 1] = marking.camera_code();
+            }
+        }
         if input.messages.topic("modelV2")?.receive_frame != self.common.model_frame
             || radar_frame != self.radar_frame
+            || marking_codes != self.marking_codes
             || self.common.transform_dirty
         {
             self.radar_frame = radar_frame;
@@ -116,6 +133,7 @@ impl ModelRenderer {
             if self.common.path.raw.is_empty() {
                 return Ok(());
             }
+            self.marking_codes = marking_codes;
             self.update_model(&input)?;
             if leads {
                 self.update_lead(&input)?;

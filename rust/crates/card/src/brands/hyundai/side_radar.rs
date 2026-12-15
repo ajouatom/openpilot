@@ -40,6 +40,9 @@ pub const MAX_LATERAL: f64 = 5.;
 /// clutter unless we are slow ourselves (a queue beside us in traffic).
 pub const STATIONARY_SPEED: f64 = 2.;
 pub const SLOW_EGO_SPEED: f64 = 5.;
+/// Oncoming vehicles (negative absolute speed, matching ccnc-hda1 tracker)
+/// are never shown as same-direction adjacent cars.
+pub const ONCOMING_DROP_SPEED: f64 = -0.9;
 /// Counted in 0x162 frames (20 Hz): 0.15 s to show, 0.5 s held after a drop.
 const SHOW_FRAMES: u32 = 3;
 const HOLD_FRAMES: u32 = 10;
@@ -54,7 +57,8 @@ pub fn usable(lead: &SideLead, v_ego: f64) -> Option<(f64, f64)> {
     let values_ok = [lead.d_rel, lead.d_path, lead.v_lead]
         .iter()
         .all(|value| value.is_finite());
-    let moving = lead.v_lead.abs() >= STATIONARY_SPEED || v_ego < SLOW_EGO_SPEED;
+    let moving = lead.v_lead >= STATIONARY_SPEED
+        || (v_ego < SLOW_EGO_SPEED && lead.v_lead >= ONCOMING_DROP_SPEED);
     (values_ok
         && (MIN_DISTANCE..=MAX_DISTANCE).contains(&lead.d_rel)
         && (MIN_LATERAL..=MAX_LATERAL).contains(&lateral)
@@ -173,6 +177,9 @@ mod tests {
         // Parked car while we drive; a stopped queue while we crawl.
         assert!(usable(&lead(20., 3., 0.).unwrap(), 15.).is_none());
         assert!(usable(&lead(20., 3., 0.).unwrap(), 1.).is_some());
+        // Oncoming vehicles are rejected at all ego speeds.
+        assert!(usable(&lead(25., 3.2, -15.).unwrap(), 15.).is_none());
+        assert!(usable(&lead(25., 3.2, -3.).unwrap(), 1.).is_none());
         assert!(usable(&lead(f64::NAN, 3., 10.).unwrap(), 15.).is_none());
     }
 

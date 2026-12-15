@@ -313,6 +313,27 @@ struct CarState {
   vehicleNaviJunctionDistance @130 :Float32; # meters to upcoming junction/taper (0 while inside active taper)
   vehicleNaviJunctionLane @131 :UInt8; # 1-indexed lane number from 0x094/0x4B7 ptype=16 v1>>1 (0 unknown)
   vehicleNaviFrwInfo @132 :UInt8; # fresh 0x364/0x4A3 Frwinfo (0 none, 1..4 fork within ~500 m)
+  vehicleNaviMapTurnSide @133 :UInt8; # selected-route 0x4BF city turn for map matching only (0 none, 1 left, 2 right)
+  vehicleNaviMapTurnDistance @134 :Float32; # metres remaining for vehicleNaviMapTurnSide
+  vehicleNaviDisplayRoute :group {
+    status @135 :UInt8; # 0 unsupported, 1 idle, 2 active, 3 recalculating
+    startMonoTime @136 :UInt64; # first bus 0 0x4B9 route=1 in this route lifetime
+    turnSide @137 :UInt8; # turn received after startMonoTime, 0 none, 1 left, 2 right
+    turnDistance @138 :Float32; # metres remaining
+    cityTurn @139 :Bool;
+    turnMonoTime @140 :UInt64; # first observation of this turn candidate
+
+    # Display producer only. The fields above also feed the existing junction matcher.
+    displayStatus @141 :UInt8; # 0 unsupported, 1 idle, 2 active, 3 recalculating, 4 position unavailable
+    displayStartMonoTime @142 :UInt64; # display selection epoch
+    displayTurnSide @143 :UInt8; # 0 unknown, 1 left, 2 right
+    displayTurnDistance @144 :Float32; # metres remaining; zero if no candidate
+    displayCityTurn @145 :Bool;
+    displayTurnMonoTime @146 :UInt64; # first observation; retained on refresh
+    displayTurnLastMonoTime @147 :UInt64; # last observation of the same turn
+    turnConnectable @148 :Bool; # eligible for display map matching
+    displayContinuityLost @149 :Bool; # same path resumed after an unpassed turn expired with selection freshness
+  }
 
   struct TeslaTrafficControl {
     available @0 :Bool;

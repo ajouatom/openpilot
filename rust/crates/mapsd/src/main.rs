@@ -17,11 +17,19 @@ use openpilot_mapsd::{
     remote::{Archive, Mapbox},
     renderer::{MapRenderer, Position},
     route::{car_pose, RouteSelection, RouteTracker, MAX_ROUTE_POINTS},
+    stock_display::{ControlPath, Motion, TurnCandidate},
+    stock_route::Exit,
     tiles::{HybridTiles, Remote},
     Error,
 };
-use openpilot_messaging::{runtime::SubMaster, state::Options};
-use openpilot_navd::position::{CarPark, CarrotFix, GpsFix, ParkedPosition, Sample};
+use openpilot_messaging::{
+    runtime::{PubMaster, SubMaster},
+    state::{Options, Topic},
+};
+use openpilot_navd::{
+    position::{CarPark, CarrotFix, GpsFix, NavigationPosition, ParkedPosition, Sample},
+    stock_turn::{Candidate, Turn, MIN_SPEED},
+};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -30,6 +38,8 @@ use std::{
     },
     time::Duration,
 };
+mod web_stock;
+use web_stock::{Guidance, Target, WebStock};
 
 fn monotonic() -> f64 {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
@@ -246,6 +256,248 @@ fn sample(sub: &SubMaster, now: f64) -> Sample {
     sample
 }
 
+fn fresh_instruction(topic: Option<&Topic>, now: f64) -> Option<&Topic> {
+    topic.filter(|t| t.seen && t.valid && (0. ..2.).contains(&(now - t.receive_time)))
+}
+
+fn external_guidance(instruction: Option<&Topic>) -> bool {
+    let Some(event::NavInstructionCarrot(Ok(nav))) =
+        instruction.and_then(|t| t.event().ok()?.which().ok())
+    else {
+        return false;
+    };
+    // Carrot can publish a valid instruction carrying only the speed limit.
+    nav.get_maneuver_type()
+        .is_ok_and(|kind| kind != "" && kind != "invalid")
+        || nav.get_maneuver_distance() > 0.
+        || nav.get_distance_remaining() > 0.
+        || nav.get_all_maneuvers().is_ok_and(|list| !list.is_empty())
+}
+
+fn route_claim_without_geometry(
+    id: u64,
+    valid: bool,
+    coordinates_read: bool,
+    coordinates: &[[f64; 2]],
+) -> bool {
+    id != 0
+        && (!valid
+            || !coordinates_read
+            || (!coordinates.is_empty() && !openpilot_mapsd::route::usable_route(coordinates)))
+}
+
+fn stock_available_for_web(
+    web_wanted: bool,
+    tracker: Option<&RouteTracker>,
+    instruction: Option<&Topic>,
+) -> bool {
+    web_wanted && tracker.is_none() && !external_guidance(instruction)
+}
+
+fn stock_external_source(sub: &SubMaster, now: f64) -> bool {
+    let event = |name| {
+        sub.state
+            .topic(name)
+            .ok()
+            .filter(|t| t.seen && t.valid && (0. ..1.).contains(&(now - t.receive_time)))?
+            .event()
+            .ok()?
+            .which()
+            .ok()
+    };
+    matches!(event("carrotMan"), Some(event::CarrotMan(Ok(nav)))
+        if nav.get_external_route_active() || nav.get_n_go_pos_dist() > 0 || nav.get_n_go_pos_time() > 0)
+        || matches!(event("carrotNavi"), Some(event::CarrotNavi(Ok(nav))) if nav.get_connected())
+}
+
+fn stock_car(sub: &SubMaster, now: f64) -> Option<car_state::Reader<'_>> {
+    let fresh = |topic: &str| {
+        sub.state
+            .topic(topic)
+            .ok()
+            .filter(|t| t.seen && t.valid && (0. ..1.).contains(&(now - t.receive_time)))
+    };
+    let event::CarrotMan(Ok(nav)) = fresh("carrotMan")?.event().ok()?.which().ok()? else {
+        return None;
+    };
+    if nav.get_external_route_active() || nav.get_n_go_pos_dist() > 0 || nav.get_n_go_pos_time() > 0
+    {
+        return None;
+    }
+    if fresh("carrotNavi").is_some_and(|t| {
+        matches!(t.event().ok().and_then(|e| e.which().ok()), Some(event::CarrotNavi(Ok(n))) if n.get_connected())
+    }) {
+        return None;
+    }
+    let event::CarState(Ok(car)) = fresh("carState")?.event().ok()?.which().ok()? else {
+        return None;
+    };
+    if !car.get_can_valid() || car.get_gear_shifter() != Ok(car_state::GearShifter::Drive) {
+        return None;
+    }
+    Some(car)
+}
+
+fn stock_candidate(sub: &SubMaster, now: f64) -> Option<Candidate> {
+    let car = stock_car(sub, now)?;
+    if car.get_gas_pressed() || car.get_brake_pressed() {
+        return None;
+    }
+    let candidate = Candidate::read(car, (now * 1e9) as u64)?;
+    let atc = sub.state.topic("carControl").ok().and_then(|topic| {
+        if !topic.seen || !topic.valid || !(0. ..0.25).contains(&(now - topic.receive_time)) {
+            return None;
+        }
+        let event::CarControl(Ok(control)) = topic.event().ok()?.which().ok()? else {
+            return None;
+        };
+        Some([control.get_left_blinker(), control.get_right_blinker()])
+    });
+    candidate
+        .driver_allows(
+            [car.get_left_blinker(), car.get_right_blinker()],
+            atc.unwrap_or_default(),
+        )
+        .then_some(candidate)
+}
+
+fn exit_for(candidate: Candidate) -> Option<Exit> {
+    if candidate.turn.city {
+        Exit::city_turn(candidate.turn.side, candidate.distance)
+    } else {
+        Exit::selected(true, 1, 1, candidate.turn.side, candidate.distance)
+    }
+}
+
+fn send_match(publisher: &mut PubMaster, at: f64, matched: Option<(Candidate, f64)>) {
+    let mut message = capnp::message::Builder::new_default();
+    let mut event = message.init_root::<event::Builder>();
+    event.set_log_mono_time((at * 1e9) as u64);
+    event.set_valid(matched.is_some());
+    let mut state = event.init_map_render_state().init_stock_junction();
+    if let Some((candidate, distance)) = matched {
+        state.set_route_start_mono_time(candidate.turn.epoch);
+        state.set_turn_mono_time(candidate.turn.stamp);
+        state.set_side(candidate.turn.side);
+        state.set_city_turn(candidate.turn.city);
+        state.set_distance(distance as f32);
+        state.set_stock_distance(candidate.distance as f32);
+    }
+    if let Err(error) = publisher.send(
+        "mapRenderState",
+        &capnp::serialize::write_message_to_words(&message),
+    ) {
+        eprintln!("mapsd: publish junction match: {error}");
+    }
+}
+
+fn stock_display_target(
+    sub: &SubMaster,
+    now: f64,
+    fix: Option<&NavigationPosition>,
+    scale: &mut display::ViewScale,
+) -> Target {
+    let car = sub
+        .state
+        .topic("carState")
+        .ok()
+        .filter(|topic| topic.seen && (0. ..1.).contains(&(now - topic.receive_time)))
+        .and_then(|topic| match topic.event().ok()?.which().ok()? {
+            event::CarState(Ok(car)) => Some((car, topic.valid)),
+            _ => None,
+        });
+    let Some((car, valid)) = car else {
+        return Target::Status {
+            epoch: 0,
+            reason: "position",
+        };
+    };
+    display_target_from_car(car, valid, now, fix, scale)
+}
+
+fn display_target_from_car(
+    car: car_state::Reader<'_>,
+    valid: bool,
+    now: f64,
+    fix: Option<&NavigationPosition>,
+    scale: &mut display::ViewScale,
+) -> Target {
+    if matches!(
+        car.get_gear_shifter(),
+        Ok(car_state::GearShifter::Park | car_state::GearShifter::Reverse)
+    ) {
+        return Target::Off;
+    }
+    let nav = car.get_vehicle_navi_display_route();
+    let epoch = nav.get_display_start_mono_time();
+    let reason = match nav.get_display_status() {
+        1 => Some("route"),
+        2 if valid && epoch != 0 => None,
+        2 | 4 => Some("position"),
+        3 => Some("route_recalculating"),
+        _ => return Target::Off,
+    };
+    if let Some(reason) = reason {
+        return Target::Status { epoch, reason };
+    }
+    let speed = f64::from(car.get_v_ego());
+    let stamp = nav.get_display_turn_mono_time();
+    let last_seen = nav.get_display_turn_last_mono_time();
+    let side = nav.get_display_turn_side();
+    let distance = f64::from(nav.get_display_turn_distance());
+    let city = nav.get_display_city_turn();
+    let turn = Exit::display(side, distance, city)
+        .filter(|_| stamp >= epoch && last_seen >= stamp && last_seen <= (now * 1e9) as u64)
+        .map(|exit| Guidance {
+            candidate: TurnCandidate { exit, stamp },
+            notice: display::TurnNotice {
+                side,
+                distance,
+                city,
+                confirmed: false,
+            },
+            last_seen,
+            connectable: nav.get_turn_connectable(),
+        });
+    let Some(fix) = fix.filter(|f| f.bearing.is_finite() && speed.is_finite()) else {
+        return Target::Status {
+            epoch,
+            reason: "position",
+        };
+    };
+    let view = scale.update(now, speed, turn.map(|turn| turn.notice));
+    let continuity_lost = nav.get_display_continuity_lost();
+    let motion = Motion {
+        pose: Position {
+            longitude: fix.longitude,
+            latitude: fix.latitude,
+            bearing: fix.bearing,
+        },
+        speed: fix.speed,
+    };
+    if car.get_standstill() || speed < MIN_SPEED || fix.speed < MIN_SPEED {
+        return Target::Hold {
+            epoch,
+            motion,
+            turn,
+            view,
+            continuity_lost,
+        };
+    }
+    Target::Active {
+        epoch,
+        motion,
+        turn,
+        view,
+        continuity_lost,
+        horizon: if scale.highway() && !city {
+            2_000.
+        } else {
+            1_000.
+        },
+    }
+}
+
 /// mapsd.py's demand, checked once a second: an eGPU, a Jetlink/driving nav
 /// graph (DEMAND_PATH), the cluster HUD's nav-model view, or a web page.
 fn demand(params: &openpilot_params::Params) -> bool {
@@ -263,7 +515,7 @@ fn demand(params: &openpilot_params::Params) -> bool {
 /// The map panel's downloads on their own thread (it inherits the little
 /// cores and nice 15). The loop only says where the car is and which style
 /// the panel wants; None stops the downloads.
-type PanelTarget = Option<(display::Style, (f64, f64))>;
+type PanelTarget = Option<(display::Style, f64, f64, f64)>;
 
 struct PanelTiles {
     /// (Mapbox token, target)
@@ -286,8 +538,8 @@ impl PanelTiles {
                     if token != fetcher.token() {
                         fetcher = display::Fetcher::new(token, display::store_root());
                     }
-                    let fetched = target.is_some_and(|(style, (longitude, latitude))| {
-                        fetcher.step(style, longitude, latitude, monotonic())
+                    let fetched = target.is_some_and(|(style, longitude, latitude, view)| {
+                        fetcher.step(style, longitude, latitude, view, monotonic())
                     });
                     // Back to back while tiles are missing, else 5 checks a second.
                     if !fetched {
@@ -342,13 +594,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "navRoute",
             "navInstructionCarrot",
             "carState",
+            "carControl",
+            "carrotNavi",
         ],
         Options::default(),
     )?;
+    let mut publisher = PubMaster::for_runtime(&["mapRenderState"])?;
     let mut renderer = MapRenderer::default();
     let mut config = TileConfig::read(&params);
     let clock: Box<dyn FnMut() -> f64 + Send> = Box::new(monotonic);
     let mut tiles = HybridTiles::new(&store_root(), config.connect(), clock)?;
+    let mut web_stock = WebStock::default();
+    let mut view_scale = display::ViewScale::default();
+    let mut invalid_external_route = false;
     let mut coordinates = Vec::new();
     let mut route_id = 0u64;
     let mut selection = RouteSelection::default();
@@ -359,11 +617,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let panel = PanelTiles::start(Arc::clone(&stop))?;
     panel.set_token(&config);
     let mut panel_style: Option<display::Style> = None;
-    let (mut route_generation, mut panel_route) = (0u64, None::<u64>);
+    let (mut route_generation, mut panel_route) = (0u64, None);
     let (mut next_render, mut next_config, mut was_ready) = (0f64, 0f64, false);
     let (mut demand_checked, mut wanted, mut retry_at, mut next_preview) =
         (0f64, false, 0f64, 0f64);
     let (mut car_heading, mut route_align) = (true, false);
+    let mut web_wanted = false;
+    let mut stock_enabled = false;
+    let memory_params = openpilot_params::Params::for_runtime_at(Path::new("/dev/shm/params")).ok();
+    let mut was_stock = false;
+    let (mut match_at, mut retry_match_at) = (0., 0.);
+    let mut control_path: Option<ControlPath> = None;
+    let mut rejected_turn: Option<Turn> = None;
     let out = Path::new(output::PATH);
     let preview_dir = Path::new(preview::PREVIEW_PATH)
         .parent()
@@ -381,8 +646,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tiles = HybridTiles::new(&store_root(), config.connect(), clock)?;
                 // Decoded roads and cached gaps belong to the previous source.
                 renderer = MapRenderer::default();
+                web_stock.set_source(|| config.connect());
                 retry_at = 0.;
                 next_render = 0.;
+                control_path = None;
+                match_at = 0.;
+                retry_match_at = 0.;
             }
         }
         if let Ok(topic) = sub.state.topic("navRoute") {
@@ -391,8 +660,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     topic.event().ok().and_then(|e| e.which().ok())
                 {
                     coordinates.clear();
+                    let points = r.get_coordinates();
+                    let coordinates_read = points.is_ok();
                     if topic.valid {
-                        if let Ok(points) = r.get_coordinates() {
+                        if let Ok(points) = points {
                             // Keep one extra point to distinguish oversize from exactly full.
                             let points = points.iter().take(MAX_ROUTE_POINTS + 1);
                             coordinates.extend(points.map(|p| {
@@ -400,9 +671,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }));
                         }
                     }
-                    if let Some((id, selected)) =
-                        selection.update(r.get_carrot_route_id(), &coordinates)
-                    {
+                    let id = r.get_carrot_route_id();
+                    if id != 0 || (topic.valid && coordinates_read) {
+                        invalid_external_route = route_claim_without_geometry(
+                            id,
+                            topic.valid,
+                            coordinates_read,
+                            &coordinates,
+                        );
+                    }
+                    if let Some((id, selected)) = selection.update(id, &coordinates) {
                         route_id = id;
                         route_generation += 1;
                         tracker = RouteTracker::new(selected);
@@ -412,13 +690,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let fix = position.update(&sample(&sub, now), 0.5);
-        let instruction = sub
-            .state
-            .topic("navInstructionCarrot")
-            .ok()
-            .is_some_and(|t| t.seen && t.valid && (0. ..2.).contains(&(now - t.receive_time)));
+        let nav_instruction = fresh_instruction(sub.state.topic("navInstructionCarrot").ok(), now);
+        let instruction = nav_instruction.is_some();
         if now >= demand_checked {
             wanted = demand(&params);
+            web_wanted = preview::fresh(Path::new(preview::WEB_DEMAND_PATH));
+            stock_enabled = params.get_bool("VehicleNaviRouteDrive").unwrap_or(false);
             let mode = text(&params, "MapCarHeading");
             car_heading = mode != "0";
             route_align = mode == "2";
@@ -428,19 +705,153 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The onroad map panel: its route when that changed; its tiles come
         // from PanelTiles' own thread, so a slow download never delays the
         // model's map.
-        if panel_style.is_some() {
-            if panel_route != Some(route_generation) {
-                let route = tracker.as_ref().map_or(&[][..], RouteTracker::route);
-                match display::write_route(Path::new(display::ROUTE_PATH), route) {
-                    Ok(()) => panel_route = Some(route_generation),
+        let stock_available =
+            (wanted || panel_style.is_some() || web_wanted) && tracker.is_none() && !instruction;
+        let stock_allowed = stock_enabled
+            && tracker.is_none()
+            && text(&params, "NavDestination").is_empty()
+            && memory_params
+                .as_ref()
+                .is_some_and(|p| text(p, "NavDestinationTemporary").is_empty());
+        // A speed-limit-only instruction neither owns the stock junction
+        // match nor becomes a new model-navigation source.
+        let display_allowed = stock_allowed
+            && !invalid_external_route
+            && stock_available_for_web(true, tracker.as_ref(), nav_instruction)
+            && !stock_external_source(&sub, now);
+        let display_target = if display_allowed {
+            stock_display_target(&sub, now, fix.as_ref(), &mut view_scale)
+        } else {
+            view_scale = display::ViewScale::default();
+            if invalid_external_route && tracker.is_none() {
+                Target::Status {
+                    epoch: 0,
+                    reason: "route_match",
+                }
+            } else {
+                Target::Off
+            }
+        };
+        web_stock.update(
+            display_target,
+            panel_style.is_some(),
+            web_wanted,
+            now,
+            || config.connect(),
+            &stop,
+        );
+        // The panel file has one writer. Its fallback is the selected external
+        // route or an empty line when that source does not have usable geometry.
+        if let Some(style) = panel_style {
+            let frame = web_stock.panel_frame(now);
+            let view = frame
+                .as_ref()
+                .map_or(display::DEFAULT_VIEW_METERS, |frame| frame.view_meters);
+            let key = frame
+                .as_ref()
+                .map_or((false, route_generation, false), |frame| {
+                    (true, frame.revision, !frame.points.is_empty())
+                });
+            if panel_route.is_none_or(|(old, at)| old != key || (key.0 && now - at >= 0.8)) {
+                let path = Path::new(display::ROUTE_PATH);
+                let result = match frame {
+                    Some(frame) => display::write_frame(path, &frame),
+                    None => display::write_route(
+                        path,
+                        tracker.as_ref().map_or(&[], RouteTracker::route),
+                    ),
+                };
+                match result {
+                    Ok(()) => panel_route = Some((key, now)),
                     Err(error) => eprintln!("mapsd: write panel route: {error}"),
                 }
             }
+            panel.aim(fix.as_ref().map(|f| (style, f.longitude, f.latitude, view)));
         } else {
             panel_route = None;
+            panel.aim(None);
         }
-        panel.aim(panel_style.zip(fix.as_ref().map(|f| (f.longitude, f.latitude))));
-        let ready = wanted && tracker.is_some() && fix.is_some() && instruction;
+        let motion = fix
+            .as_ref()
+            .filter(|f| f.bearing.is_finite() && f.speed >= MIN_SPEED)
+            .map(|f| Motion {
+                pose: Position {
+                    longitude: f.longitude,
+                    latitude: f.latitude,
+                    bearing: f.bearing,
+                },
+                speed: f.speed,
+            });
+        let current = if stock_allowed && !external_guidance(nav_instruction) {
+            motion.zip(stock_candidate(&sub, now))
+        } else {
+            None
+        };
+        let mut had_match = control_path.is_some();
+        if let Some((motion, candidate)) = current {
+            if control_path
+                .as_ref()
+                .is_some_and(|path| path.turn == candidate.turn && path.distance(motion).is_none())
+            {
+                rejected_turn = Some(candidate.turn);
+                control_path = None;
+            }
+            if rejected_turn != Some(candidate.turn) && now >= match_at && now >= retry_match_at {
+                match_at = now + 0.5;
+                let exit = exit_for(candidate).expect("validated stock candidate");
+                control_path = match renderer.match_stock_route(&mut tiles, motion.pose, exit) {
+                    Ok(path) => path.and_then(|path| ControlPath::new(path, motion, candidate)),
+                    Err(_) => {
+                        retry_match_at = monotonic() + 30.;
+                        None
+                    }
+                };
+                if monotonic() - now >= 0.5 {
+                    control_path = None;
+                }
+                let matched = control_path
+                    .as_ref()
+                    .and_then(|path| path.distance(motion))
+                    .map(|distance| (candidate, distance));
+                // Stamp the observation, not the end of a blocking tile fetch.
+                send_match(&mut publisher, now, matched);
+                had_match = false;
+            }
+            if control_path
+                .as_ref()
+                .is_some_and(|path| path.turn != candidate.turn)
+            {
+                control_path = None;
+            }
+        } else {
+            control_path = None;
+        }
+        if had_match && control_path.is_none() {
+            send_match(&mut publisher, now, None);
+        }
+        let stock = control_path
+            .as_ref()
+            .zip(current)
+            .filter(|(path, (motion, candidate))| {
+                if !stock_available || !(wanted || panel_style.is_some()) {
+                    return false;
+                }
+                // Retain the model's tighter pre-existing match window where it
+                // was narrower than the new 30 m junction validation.
+                let window = if candidate.turn.city {
+                    (candidate.distance * 0.10).clamp(10., 22.)
+                } else {
+                    (candidate.distance * 0.20).clamp(15., 30.)
+                };
+                path.distance(*motion)
+                    .is_some_and(|distance| (distance - candidate.distance).abs() <= window)
+            });
+        let stock_active = stock.is_some();
+        let ready = (wanted && tracker.is_some() && fix.is_some() && instruction) || stock_active;
+        if stock_active != was_stock {
+            next_render = 0.;
+            was_stock = stock_active;
+        }
         if now < next_render && (ready || !was_ready) {
             was_ready = ready;
             continue;
@@ -448,7 +859,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         was_ready = ready;
         let started = monotonic();
         let mut map = Map {
-            route_id,
+            route_id: if stock_active { 0 } else { route_id },
             rendered_ns: (started * 1e9) as u64,
             valid: false,
             image: Vec::new(),
@@ -464,7 +875,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             "tiles"
         };
-        if ready && now >= retry_at {
+        if let Some((path, (motion, _))) = stock {
+            reason = "route";
+            if now >= retry_at {
+                match renderer.render(&mut tiles, motion.pose, Some(path.points())) {
+                    Ok(result) if result.valid() => {
+                        map.valid = true;
+                        map.image = result.image;
+                        reason = "ready";
+                    }
+                    Ok(_) => reason = "tiles",
+                    Err(_) => {
+                        reason = "tiles";
+                        retry_at = monotonic() + 30.;
+                    }
+                }
+            }
+        } else if ready && now >= retry_at {
             let fix = fix.expect("ready");
             let advance = fix.speed * (now - fix.time).max(0.);
             let tracker = tracker.as_mut().expect("ready");
@@ -519,7 +946,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             reason = "slow";
         }
         // At most 10 Hz, ~10% of one core (carrot render_interval).
-        let interval = (elapsed * 10.).max(0.1);
+        let interval = (elapsed * 10.).max(if stock_active { 0.5 } else { 0.1 });
         next_render = finished
             + if map.valid {
                 interval
@@ -527,9 +954,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 interval.max(1.)
             };
         if wanted {
-            status.count(reason, config.label(), finished, logger.as_mut());
+            let logged_reason = if stock_active && map.valid {
+                "stock_ready"
+            } else {
+                reason
+            };
+            status.count(logged_reason, config.label(), finished, logger.as_mut());
         }
-        if wanted || ready {
+        if wanted || (ready && !stock_active) {
             if let Err(error) = output::write(out, &map) {
                 eprintln!("mapsd: write map: {error}");
             }
@@ -550,6 +982,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openpilot_cereal::log_capnp::nav_instruction;
+    use openpilot_messaging::state::State;
+
+    fn instruction_state(valid: bool, fill: impl FnOnce(nav_instruction::Builder<'_>)) -> State {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(valid);
+        fill(event.init_nav_instruction_carrot());
+        let mut state = State::new(&["navInstructionCarrot"], Options::default()).unwrap();
+        state
+            .update(1., &[capnp::serialize::write_message_to_words(&message)])
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn speed_limit_only_blocks_model_stock_but_allows_web_stock() {
+        let state = instruction_state(true, |mut nav| {
+            nav.set_maneuver_type("invalid");
+            nav.set_speed_limit(13.89);
+        });
+        let instruction = fresh_instruction(state.topic("navInstructionCarrot").ok(), 1.5);
+        let model_instruction = instruction.is_some();
+        assert!(model_instruction);
+        assert!(!external_guidance(instruction));
+        assert!(stock_available_for_web(true, None, instruction));
+        assert!(!stock_available_for_web(false, None, instruction));
+
+        let tracker = RouteTracker::new(vec![[127., 37.], [127.01, 37.]]);
+        assert!(tracker.is_some());
+        assert!(!stock_available_for_web(
+            true,
+            tracker.as_ref(),
+            instruction
+        ));
+    }
+
+    #[test]
+    fn fresh_guidance_blocks_web_stock() {
+        for fill in [
+            (|mut nav: nav_instruction::Builder<'_>| {
+                nav.set_maneuver_type("turn");
+            }) as fn(nav_instruction::Builder<'_>),
+            |mut nav| nav.set_maneuver_distance(10.),
+            |mut nav| nav.set_distance_remaining(100.),
+            |nav| nav.init_all_maneuvers(1).get(0).set_type("turn"),
+        ] {
+            let state = instruction_state(true, fill);
+            let instruction = fresh_instruction(state.topic("navInstructionCarrot").ok(), 1.5);
+            assert!(external_guidance(instruction));
+            assert!(!stock_available_for_web(true, None, instruction));
+        }
+    }
+
+    #[test]
+    fn stale_or_invalid_instruction_does_not_count_as_guidance() {
+        for (valid, now) in [(true, 3.), (false, 1.5)] {
+            let state = instruction_state(valid, |mut nav| nav.set_maneuver_type("turn"));
+            let instruction = fresh_instruction(state.topic("navInstructionCarrot").ok(), now);
+            assert!(instruction.is_none());
+            assert!(!external_guidance(instruction));
+        }
+    }
 
     #[test]
     fn rotating_a_token_of_the_same_length_replaces_the_map_source() {
@@ -558,5 +1053,59 @@ mod tests {
         assert!(old != new);
         assert_eq!(old.label(), "mapbox");
         assert_eq!(new.label(), "mapbox");
+    }
+    #[test]
+    fn display_accepts_equal_epoch_and_candidate_stamps_and_shows_invalid_can_status() {
+        let mut message = capnp::message::Builder::new_default();
+        let mut car = message.init_root::<car_state::Builder>();
+        car.set_gear_shifter(car_state::GearShifter::Drive);
+        car.set_v_ego(18.);
+        let mut nav = car.reborrow().init_vehicle_navi_display_route();
+        nav.set_display_start_mono_time(1_000_000_000);
+        nav.set_display_turn_mono_time(1_000_000_000);
+        nav.set_display_turn_last_mono_time(1_000_000_000);
+        nav.set_display_status(2);
+        nav.set_display_turn_side(2);
+        nav.set_display_turn_distance(1_800.);
+        nav.set_display_continuity_lost(true);
+        let fix = NavigationPosition {
+            latitude: 37.,
+            longitude: 127.,
+            bearing: 0.,
+            speed: 18.,
+            time: 2.,
+            fix_time: 2.,
+        };
+        let mut scale = display::ViewScale::default();
+        assert!(
+            matches!(display_target_from_car(car.reborrow_as_reader(), true, 2., Some(&fix), &mut scale),
+                Target::Active { continuity_lost: true, turn: Some(turn), .. }
+                    if turn.notice.distance == 1_800. && !turn.connectable
+            )
+        );
+        car.reborrow()
+            .get_vehicle_navi_display_route()
+            .set_display_status(4);
+        assert!(matches!(
+            display_target_from_car(car.into_reader(), false, 2., None, &mut scale),
+            Target::Status {
+                reason: "position",
+                ..
+            }
+        ));
+    }
+    #[test]
+    fn a_valid_empty_external_route_releases_an_invalid_claim() {
+        assert!(route_claim_without_geometry(1, false, true, &[]));
+        assert!(route_claim_without_geometry(1, true, false, &[]));
+        assert!(route_claim_without_geometry(1, true, true, &[[127., 37.]]));
+        assert!(!route_claim_without_geometry(1, true, true, &[]));
+        assert!(!route_claim_without_geometry(0, true, true, &[]));
+        assert!(!route_claim_without_geometry(
+            1,
+            true,
+            true,
+            &[[127., 37.], [127., 37.001]]
+        ));
     }
 }

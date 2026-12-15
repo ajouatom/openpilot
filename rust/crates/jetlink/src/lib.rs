@@ -25,6 +25,7 @@ pub mod selection;
 pub mod session_contract;
 pub mod shared_input;
 pub mod status;
+pub mod t6w5_native;
 pub mod tcp;
 pub mod transition;
 pub mod wifi;

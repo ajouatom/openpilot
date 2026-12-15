@@ -19,16 +19,6 @@ impl ModelRenderer {
             100.,
         );
         let end = index(&self.common.lanes[0].raw, maximum);
-        self.marking_codes = if input.valid("carState")? && input.alive("carState")? {
-            [
-                -1,
-                input.car.get_left_lane_line(),
-                input.car.get_right_lane_line(),
-                -1,
-            ]
-        } else {
-            [-1; 4]
-        };
         for i in 0..4 {
             let factor = if i == 0 { 0.12_f32 } else { 0.16 };
             let probability = self.common.probability(i)?;

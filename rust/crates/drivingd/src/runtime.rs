@@ -3,11 +3,16 @@ use crate::usb_model::{Controls, UsbModel};
 use crate::Error;
 use openpilot_model_runtime::{
     catalog::{Bundle, Kind},
-    qcom::QcomModel,
+    qcom::{QcomBundle, QcomModel},
     CpuModel,
 };
-use openpilot_modeld::{inputs::PolicyInputs, parse::RawOutputs, prediction::DrivingPrediction};
+use openpilot_modeld::{
+    inputs::PolicyInputs, navigation::NAVIGATION_LEN, parse::RawOutputs,
+    prediction::DrivingPrediction,
+};
 use openpilot_msgq::VisionMetadata;
+
+mod t6w5;
 
 enum Backend {
     Cpu(CpuModel),
@@ -69,6 +74,7 @@ pub struct DrivingRuntime<'a> {
     /// Image, desire and feature history kept inside the graph (Cheddar):
     /// every call runs the policy, and features are not fed back from here.
     recurrent: bool,
+    t6w5: Option<t6w5::Navigation>,
     usb: Option<UsbModel>,
     internal_dirty: bool,
 }
@@ -90,6 +96,33 @@ impl<'a> DrivingRuntime<'a> {
     /// # Safety
     /// The bundle must contain trusted immutable native kernels satisfying the CPU/QCOM load contracts.
     pub unsafe fn load(bundle: &'a Bundle, priority: u8) -> Result<Self, Error> {
+        if t6w5::has_navigation_contract(bundle) {
+            return Err(Error::Contract("T6w5 is reserved for Jetson USB"));
+        }
+        // SAFETY: the caller guarantees trusted immutable executable kernels.
+        unsafe { Self::load_internal(bundle, priority, None) }
+    }
+
+    /// Load the pinned T6w5 native bundle for offline validation using its approved graph digest.
+    ///
+    /// # Safety
+    /// The caller must authorize T6w5 selection and supply the approved graph
+    /// digest for this bundle's trusted QCOM kernels.
+    pub unsafe fn load_t6w5(
+        bundle: &'a Bundle,
+        priority: u8,
+        graph_sha256: &str,
+    ) -> Result<Self, Error> {
+        t6w5::validate(bundle)?;
+        // SAFETY: the approved graph digest binds the trusted executable kernels.
+        unsafe { Self::load_internal(bundle, priority, Some(graph_sha256)) }
+    }
+
+    unsafe fn load_internal(
+        bundle: &'a Bundle,
+        priority: u8,
+        t6w5_graph_sha256: Option<&str>,
+    ) -> Result<Self, Error> {
         if bundle.descriptor.kind != Kind::Driving {
             return Err(Error::Contract("driving daemon requires a driving bundle"));
         }
@@ -116,7 +149,7 @@ impl<'a> DrivingRuntime<'a> {
         if packed % 4 != 0
             || packed < 12 * 4
             || packed > inputs.packed().len() * 4
-            || (is_recurrent(bundle) && packed > 13 * 4)
+            || (t6w5_graph_sha256.is_none() && is_recurrent(bundle) && packed > 13 * 4)
         {
             return Err(Error::Contract("invalid packed policy inputs"));
         }
@@ -130,11 +163,21 @@ impl<'a> DrivingRuntime<'a> {
         if output % 4 != 0 || hidden[1] > output / 4 {
             return Err(Error::Contract("invalid float32 model output"));
         }
-        let backend = match bundle.backend.as_str() {
+        let backend = match (bundle.backend.as_str(), t6w5_graph_sha256) {
+            ("qcom-cl", Some(graph_sha256)) => {
+                let native = QcomBundle::load_verified(&bundle.directory, graph_sha256)?;
+                t6w5::validate_qcom_graph(&native)?;
+                // SAFETY: the caller guarantees the QCOM kernel memory contract.
+                Backend::Qcom(unsafe { QcomModel::from_bundle(native, priority) }?)
+            }
             // SAFETY: the caller guarantees trusted immutable executable kernels.
-            "cpu-clang" | "cpu-llvm" => Backend::Cpu(unsafe { CpuModel::load(&bundle.directory) }?),
+            ("cpu-clang" | "cpu-llvm", None) => {
+                Backend::Cpu(unsafe { CpuModel::load(&bundle.directory) }?)
+            }
             // SAFETY: the caller guarantees the QCOM kernel memory contract.
-            "qcom-cl" => Backend::Qcom(unsafe { QcomModel::load(&bundle.directory, priority) }?),
+            ("qcom-cl", None) => {
+                Backend::Qcom(unsafe { QcomModel::load(&bundle.directory, priority) }?)
+            }
             _ => return Err(Error::Contract("unsupported driving backend")),
         };
         Ok(Self {
@@ -146,6 +189,7 @@ impl<'a> DrivingRuntime<'a> {
             output_values: vec![0.0; output / 4],
             hidden,
             recurrent: is_recurrent(bundle),
+            t6w5: t6w5_graph_sha256.map(|_| t6w5::Navigation::new()),
             usb: None,
             internal_dirty: false,
         })
@@ -153,7 +197,11 @@ impl<'a> DrivingRuntime<'a> {
 
     /// The running model's id, as InternalDrivingModelStatus reports it.
     pub fn model_id(&self) -> &'static str {
-        crate::internal_model::identify(self.bundle).id
+        if self.t6w5.is_some() {
+            t6w5::ID
+        } else {
+            crate::internal_model::identify(self.bundle).id
+        }
     }
 
     pub fn reset_internal(&mut self) -> Result<(), Error> {
@@ -165,6 +213,9 @@ impl<'a> DrivingRuntime<'a> {
         self.input_bytes.fill(0);
         self.output_bytes.fill(0);
         self.output_values.fill(0.);
+        if let Some(navigation) = &mut self.t6w5 {
+            navigation.map_needs_upload = true;
+        }
         self.internal_dirty = false;
         Ok(())
     }
@@ -209,6 +260,27 @@ impl<'a> DrivingRuntime<'a> {
         Ok(())
     }
 
+    /// Whether native inference takes T6w5 navigation inputs.
+    pub fn internal_navigation_model(&self) -> bool {
+        self.t6w5.is_some()
+    }
+
+    /// Stage the current frame's navigation and any changed mapsd image.
+    /// `None` reuses the last image. Pass an all-zero image when the map expires.
+    pub fn set_t6w5_navigation(
+        &mut self,
+        navigation: &[f32; NAVIGATION_LEN],
+        mode: i64,
+        changed_map: Option<&[u8]>,
+    ) -> Result<(), Error> {
+        self.t6w5
+            .as_mut()
+            .ok_or(Error::Contract(
+                "T6w5 navigation requires its native runtime",
+            ))?
+            .update(navigation, mode, changed_map)
+    }
+
     pub fn infer(
         &mut self,
         main: &Image,
@@ -228,20 +300,27 @@ impl<'a> DrivingRuntime<'a> {
             }
             self.backend.write(name, &bytes)?;
         }
-        let recurrent = self.inputs.recurrent();
-        let packed = if self.recurrent {
-            &recurrent[..]
+        if let Some(navigation) = &mut self.t6w5 {
+            navigation.pack(&self.inputs, &mut self.input_bytes);
+            if navigation.map_needs_upload {
+                self.backend.write("nav_map", &navigation.map_bytes)?;
+                navigation.map_needs_upload = false;
+            }
         } else {
-            self.inputs.packed()
-        };
-        for (target, value) in self.input_bytes.chunks_exact_mut(4).zip(packed) {
-            target.copy_from_slice(&value.to_ne_bytes());
+            let recurrent = self.inputs.recurrent();
+            let packed = if self.recurrent {
+                &recurrent[..]
+            } else {
+                self.inputs.packed()
+            };
+            for (target, value) in self.input_bytes.chunks_exact_mut(4).zip(packed) {
+                target.copy_from_slice(&value.to_ne_bytes());
+            }
         }
         self.backend.write("packed_npy_inputs", &self.input_bytes)?;
         self.internal_dirty = true;
         self.backend.execute("prepare")?;
-        // Cheddar advances its whole history inside the graph, so a catch-up
-        // call is a complete current-frame policy (carrot's CheddarModelState).
+        // Recurrent models advance their history through a full policy call.
         if prepare_only && !self.recurrent {
             return Ok(None);
         }
@@ -262,7 +341,12 @@ impl<'a> DrivingRuntime<'a> {
             &self.output_values,
             &self.bundle.descriptor.metadata.output_slices,
         )?;
-        Ok(Some(DrivingPrediction::parse(&outputs)?))
+        let prediction = if self.t6w5.is_some() {
+            t6w5::parse_prediction(&outputs)?
+        } else {
+            DrivingPrediction::parse(&outputs)?
+        };
+        Ok(Some(prediction))
     }
 
     pub fn warp_for_jetlink(

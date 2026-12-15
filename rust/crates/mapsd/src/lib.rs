@@ -10,6 +10,8 @@ pub mod preview;
 pub mod remote;
 pub mod renderer;
 pub mod route;
+pub mod stock_display;
+pub mod stock_route;
 pub mod tiles;
 pub mod vector_tile;
 

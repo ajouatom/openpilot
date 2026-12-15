@@ -6,10 +6,11 @@ use openpilot_cereal::car_capnp::{car_control, car_state};
 
 pub fn input(
     input: (car_control::Reader<'_>, &State, &Model),
-    context: (&Settings, &Command, u32, i32, (bool, bool)),
+    context: (&Settings, &Command, u32, i32, (bool, bool, bool)),
 ) -> Result<HudInput, Error> {
     let (cc, state, model) = input;
-    let (settings, command, frame, lane_check, (cluster_display, traffic_background)) = context;
+    let (settings, command, frame, lane_check, (cluster_display, traffic_background, hdp_icon)) =
+        context;
     let candidate = state.config.candidate.as_str();
     let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
     let hud = cc.get_hud_control()?;
@@ -52,6 +53,7 @@ pub fn input(
         standstill: cs.get_standstill(),
         ccnc: super::ccnc_display::CcncInput {
             display: cluster_display,
+            hdp_icon,
             traffic_background,
             traffic_state: hud.get_traffic_state(),
             desired_distance: f64::from(hud.get_desired_distance()),

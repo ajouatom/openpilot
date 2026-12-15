@@ -739,7 +739,13 @@
             </section>
           </div>
         </aside>
-        <div class="carrot-stage__controls" role="group" aria-label="Sound, HUD and display controls">
+        <div class="carrot-stage__controls" role="group" aria-label="Camera, sound, HUD and display controls">
+          <select id="carrotVisionCamera" class="carrot-stage__controlBtn carrot-stage__controlBtn--camera" aria-label="Live camera" hidden>
+            <option id="carrotVisionCameraDefault" value="">Device default</option>
+            <option id="carrotVisionCameraRoad" value="road">Road camera</option>
+            <option id="carrotVisionCameraWide" value="wideRoad">Wide camera</option>
+            <option id="carrotVisionCameraDriver" value="driver">Driver camera</option>
+          </select>
           <label id="carrotReplayHudControl" class="carrot-stage__controlBtn carrot-stage__controlBtn--hud carrot-replay-controls__hudToggle" for="carrotReplayHudToggle" hidden>
             <input id="carrotReplayHudToggle" type="checkbox">
             <span id="carrotReplayHudToggleLabel">HUD</span>

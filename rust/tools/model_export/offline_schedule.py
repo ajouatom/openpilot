@@ -24,6 +24,7 @@ from .offline_compiler import OfflineQcomCompiler
 from .offline_constants import prepare_constants
 from .offline_devices import host_build
 from .offline_model import InitializedBuffer as InitializedBuffer, OfflineModel
+from .offline_t6w5 import SHA256 as T6W5_SHA256
 from .qcom import BufferArgument, CopyCall, ImageArgument, Kernel, KernelCall, Manifest
 from .schema import Binding, Entrypoint, ExportError, entrypoint_version
 
@@ -217,7 +218,7 @@ def export_model(model: OfflineModel, compiler: OfflineQcomCompiler, destination
 @host_build
 def export_pipeline(pipeline: OfflinePipeline, compiler: OfflineQcomCompiler, destination: Path) -> OfflineCompilation:
     linear = UOp(Ops.LINEAR, src=tuple(call for stage in pipeline.stages for call in stage.linear.src))
-    prepared = prepare_constants(pipeline.model, linear)
+    prepared = prepare_constants(pipeline.model, linear, native_floating=pipeline.spec.sha256 == T6W5_SHA256)
     retained = set(prepared.linear.src)
     ends = []
     end = 0

@@ -1,7 +1,7 @@
 use super::{
     bus::CanBus,
     camera_sync::{CameraSync, SyncInput},
-    cluster_fields,
+    ccnc_map_cluster, cluster_fields,
     cluster_hud::{self, HudInput},
     flags as f,
     lead::Lead,
@@ -28,6 +28,8 @@ pub struct ClusterState {
     pub sync: CameraSync,
     pub display: super::ccnc_display::CcncDisplay,
     pub side_radar: super::side_radar::SideRadar,
+    local_map: Option<Box<ccnc_map_cluster::MapLink>>,
+    left_oncoming: ccnc_map_cluster::LeftOncomingGuard,
     pub extras: super::cluster_extras::Extras,
 }
 
@@ -42,6 +44,7 @@ pub struct ClusterInput<'a> {
     pub interlock: bool,
     pub button_name: &'a str,
     pub lane_changing: u8,
+    pub lane_markings: [Option<openpilot_carrot_state::lane_marking::Marking>; 2],
     pub corner_radar: i32,
     pub debug: i32,
     pub leads: &'a [Lead],
@@ -56,8 +59,56 @@ pub struct ClusterInput<'a> {
     /// CcncFrontRadarSide and the radar side leads it draws.
     pub front_radar_side: super::side_radar::Mode,
     pub side_leads: [Option<super::side_radar::SideLead>; 2],
+    /// Local display inputs, sampled on the CCNC_0x162 send tick.
+    pub ccnc_map: Option<ccnc_map_cluster::Input<'a>>,
     /// CcncClusterDisplay extras and the CanfdDebug probe.
     pub extras: &'a super::cluster_extras::ExtrasInput,
+}
+
+fn apply_lane_markings(data: &mut Values, input: &ClusterInput<'_>) {
+    use openpilot_carrot_state::lane_marking::Paint;
+    let hud = &input.hud;
+    if hud.trailer || matches!(hud.desire, 3 | 4) {
+        return;
+    }
+    for (side, field) in ["LANELINE_LEFT", "LANELINE_RIGHT"].into_iter().enumerate() {
+        let Some(marking) = input.lane_markings[side] else {
+            continue;
+        };
+        if marking.paint == Paint::Yellow {
+            let lca_icon = if side == 0 {
+                "LCA_LEFT_ICON"
+            } else {
+                "LCA_RIGHT_ICON"
+            };
+            if data.get(lca_icon) == Some(&2.) {
+                data.insert(lca_icon.into(), 4.);
+            }
+        }
+        let Some(base) = data.get(field).copied() else {
+            continue;
+        };
+        // Leave warnings, blind spots and missing boundaries to the stock overlay.
+        if !(hud.lane_visible[side] && !hud.lane_depart[side] && !hud.blindspot[side])
+            || ![2., 6., 8., 10.].contains(&base)
+        {
+            continue;
+        }
+        let value = match marking.paint {
+            Paint::Yellow => 4., // Qualified4's yellow-line presentation uses OEM orange.
+            Paint::White if hud.ccnc.non_dbc_car => {
+                match (marking.dashed, base == 6. || base == 10.) {
+                    (true, false) => 8.,
+                    (true, true) => 10.,
+                    (false, false) => 2.,
+                    (false, true) => 6.,
+                }
+            }
+            // A verified blue code is unavailable for the stock cluster.
+            Paint::White | Paint::Blue => continue,
+        };
+        data.insert(field.into(), value);
+    }
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -182,6 +233,7 @@ pub fn messages(
             let counter = remove_counter(&mut data)?;
             cluster_hud::hud(&mut data, &i.hud, &mut state.display)?;
             super::cluster_extras::adrv161(&mut data, i.extras)?;
+            apply_lane_markings(&mut data, i);
             result.push(writer.frame("ADRV_0x161", i.bus.ecan, &data, counter)?);
         }
         if let Some(original) = source.adrv200 {
@@ -222,10 +274,32 @@ pub fn messages(
                 data.insert("FF_DETECT".into(), front + 2.);
             }
             cluster_fields::front_lead(&mut data, (i.leads, i.path, i.hud.enabled, i.hud_lateral))?;
-            state
-                .side_radar
-                .apply(&mut data, i.front_radar_side, i.side_leads, i.speed)?;
+            let left_yellow = i.lane_markings[0].is_some_and(|marking| {
+                marking.paint == openpilot_carrot_state::lane_marking::Paint::Yellow
+            });
+            let local_ready = if let Some(input) = i.ccnc_map {
+                state
+                    .local_map
+                    .get_or_insert_with(Default::default)
+                    .draw(&mut data, input)
+            } else {
+                state.local_map = None;
+                false
+            };
+            if local_ready {
+                state.side_radar = Default::default();
+            } else {
+                state
+                    .side_radar
+                    .apply(&mut data, i.front_radar_side, i.side_leads, i.speed)?;
+            }
             super::cluster_extras::ccnc162(&mut data, i.extras)?;
+            // A yellow left boundary can mean an opposing lane: hide left
+            // objects that move against us, keep same-direction neighbours.
+            state
+                .left_oncoming
+                .apply(&mut data, i.hud.frame, i.speed, left_yellow);
+            ccnc_map_cluster::finalize_slots(&mut data);
             if (i.lane_warnings[0] && !i.hud.blinker[0])
                 || (i.lane_warnings[1] && !i.hud.blinker[1])
             {
@@ -238,7 +312,11 @@ pub fn messages(
             let mut message = writer.frame("CCNC_0x162", i.bus.ecan, &data, counter)?;
             // CcncClusterDisplay: HDP icon while cruise or steering is engaged;
             // bit 188 has no DBC name, so checked clusters only.
-            if i.hud.ccnc.display && i.hud.ccnc.non_dbc_car && (i.hud.enabled || i.hud.active) {
+            if i.hud.ccnc.display
+                && i.hud.ccnc.hdp_icon
+                && i.hud.ccnc.non_dbc_car
+                && (i.hud.enabled || i.hud.active)
+            {
                 super::ccnc_display::set_raw_bits(
                     &mut message,
                     &[super::ccnc_display::HDP_ICON_BIT],

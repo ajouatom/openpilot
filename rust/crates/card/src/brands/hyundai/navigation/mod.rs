@@ -1,10 +1,17 @@
 pub mod curve;
+pub mod display_route;
+pub(super) mod display_turn;
+
+/// Tucson NX4 HEV PE sends its ramp PROSHORT (same layout as 0x4B0) on 0x4DC.
+/// Decoded from 159 road logs; same-branch exit/through comparison is still open.
+pub const TUCSON_RAMP_CANDIDATE: &str = "HYUNDAI_TUCSON_4TH_GEN";
 mod events;
 mod limits;
 pub mod policy;
 mod profile;
 mod pv5;
 pub mod section_average;
+pub mod selected_turn;
 pub mod speedcam;
 use super::{parameters::setting_int, wire::Values, Error};
 use openpilot_params::Params;
@@ -77,6 +84,9 @@ pub struct Navigation {
     /// KIA_EV4 (carrot 693efb885/e48fff204): wrapped 0x364/0x099/0x093;
     /// position stays on 0x4B4.
     pub ev4: bool,
+    /// Tucson NX4: the head unit follows each valid 0x4B9 with all-FF padding,
+    /// like EV4; the padding is no route evidence.
+    pub tucson: bool,
     pub total_distance: f64,
     pub speed_limit_distance: f64,
     pub distance_time: f64,
@@ -126,6 +136,7 @@ impl Navigation {
             camera_policy: speedcam::SpeedcamPolicy::default(),
             wrapped,
             ev4,
+            tucson: false,
             total_distance: 0.,
             speed_limit_distance: 0.,
             distance_time,
@@ -314,6 +325,25 @@ mod ev4_tests {
                 .update_route(&input(Some(&padding), 200, 0))
                 .expect("padding");
             assert_eq!(navigation.segment_timestamp, expected, "ev4 {ev4}");
+        }
+    }
+
+    #[test]
+    fn tucson_padding_keeps_the_curve_route_alive() {
+        // Valid 0x4B9 (route 1, path 8) then the FF padding the Tucson sends.
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
+        let padding = segment([0xff; 8]);
+        for (tucson, state, active) in [(true, 1, true), (false, 3, false)] {
+            let mut navigation = Navigation::with(false, false, 3., 1, false);
+            navigation.tucson = tucson;
+            let mut first = input(Some(&route), 100, 100);
+            first.last_update = 100;
+            navigation.update_route(&first).expect("route");
+            let mut next = input(Some(&padding), 200, 100);
+            next.last_update = 200;
+            navigation.update_route(&next).expect("padding");
+            assert_eq!(navigation.curve.route_state, state, "tucson {tucson}");
+            assert_eq!(navigation.curve.route_active, active, "tucson {tucson}");
         }
     }
 

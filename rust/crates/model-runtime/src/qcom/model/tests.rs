@@ -193,3 +193,69 @@ fn model_preserves_aliases_copies_and_state_between_runs() {
     );
     assert_eq!(submissions.get(), 0);
 }
+
+#[test]
+fn zeroed_resident_states_feed_back_and_reset_as_a_group() -> Result<(), Error> {
+    let states = [
+        "image",
+        "desire",
+        "feature",
+        "map_feature",
+        "navigation_feature",
+    ];
+    let expected = states.map(|name| (name, 4));
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut calls = Vec::new();
+    for (i, name) in states.into_iter().enumerate() {
+        let start = 3 * i;
+        inputs.push(serde_json::json!({"name": name, "view": start}));
+        inputs.push(serde_json::json!({"name": format!("next_{name}"), "view": start + 1}));
+        outputs.push(serde_json::json!({"name": name, "view": start}));
+        outputs.push(serde_json::json!({"name": format!("observed_{name}"), "view": start + 2}));
+        calls.push(serde_json::json!({"op": "copy", "source": start, "destination": start + 2}));
+        calls.push(serde_json::json!({"op": "copy", "source": start + 1, "destination": start}));
+    }
+    let graph = serde_json::json!({
+        "version": 1, "backend": "qcom-cl", "arch": "a630", "weights_sha256": "0".repeat(64),
+        "allocations": vec![serde_json::json!({"bytes": 4}); states.len() * 3],
+        "views": (0..states.len() * 3).map(|id| serde_json::json!({"allocation": id, "offset": 0, "bytes": 4})).collect::<Vec<_>>(),
+        "inputs": inputs, "outputs": outputs, "kernels": [], "calls": calls,
+    });
+    let mut bundle = QcomBundle {
+        graph: QcomGraph::parse(&serde_json::to_vec(&graph)?)?,
+        programs: vec![],
+        weights: vec![],
+    };
+    bundle.validate_zeroed_states(&expected)?;
+    bundle.graph.outputs[0].view = 1;
+    assert!(bundle.validate_zeroed_states(&expected).is_err());
+    bundle.graph.outputs[0].view = 0;
+    bundle.graph.inputs[1].view = 0;
+    assert!(bundle.validate_zeroed_states(&expected).is_err());
+    bundle.graph.inputs[1].view = 1;
+    bundle.graph.allocations[0].weight_offset = Some(0);
+    assert!(bundle.validate_zeroed_states(&expected).is_err());
+    bundle.graph.allocations[0].weight_offset = None;
+
+    let mut model = Model::new(bundle, HostDriver(Rc::default(), Rc::default()))?;
+    for (i, name) in states.into_iter().enumerate() {
+        model.write_input(&format!("next_{name}"), &[i as u8 + 1; 4])?;
+    }
+    model.run()?;
+    for name in states {
+        assert_eq!(model.read_output(&format!("observed_{name}"))?, &[0; 4]);
+    }
+    model.run()?;
+    for (i, name) in states.into_iter().enumerate() {
+        assert_eq!(
+            model.read_output(&format!("observed_{name}"))?,
+            &[i as u8 + 1; 4]
+        );
+    }
+    model.reset_mutable()?;
+    for name in states {
+        assert_eq!(model.read_output(name)?, &[0; 4]);
+    }
+    Ok(())
+}

@@ -1,5 +1,6 @@
 use super::{
     speed::{countdown, current_speed},
+    stock_turn::Junction,
     turn::turn_mapping,
     CarrotServ, TickInput,
 };
@@ -27,6 +28,14 @@ pub struct Decision {
 
 impl CarrotServ {
     pub fn tick(&mut self, input: TickInput) -> Decision {
+        self.tick_with_stock_junction(input, None)
+    }
+
+    pub fn tick_with_stock_junction(
+        &mut self,
+        input: TickInput,
+        junction: Option<Junction>,
+    ) -> Decision {
         let car = input.car.as_ref().filter(|_| input.selfdrive_alive);
         let (v_ego, delta) = if let Some(car) = car {
             let delta = if input.distance_traveled.is_finite() && input.distance_traveled >= 0. {
@@ -302,6 +311,16 @@ impl CarrotServ {
         } else {
             f64::INFINITY
         };
+        let junction = junction.filter(|_| {
+            !route_connected
+                && !input.nav_instruction.as_ref().is_some_and(|instruction| {
+                    instruction.distance_remaining > 0. || instruction.maneuver_distance > 0.
+                })
+        });
+        let stock_cap = self
+            .stock_turn
+            .update(&self.settings, car.zip(junction), input.now)
+            .unwrap_or((f64::INFINITY, "none"));
         let mut candidates = [
             (atc.desired, "atc"),
             (next_atc.desired, "atc2"),
@@ -322,6 +341,7 @@ impl CarrotServ {
             (gap, "gap"),
             (vision_cap, "vturn"),
             (route_cap, "route"),
+            stock_cap,
         ];
         if let Some(car) = car {
             if self.corner_exit(car.steering_angle_deg) {
@@ -418,6 +438,8 @@ impl CarrotServ {
             )
         {
             owner.map_or("none", |s| s.source.name())
+        } else if matches!(source.as_str(), "stock_turn" | "stock_ramp") {
+            "stock_mapbox"
         } else if source == "vturn" {
             "vision"
         } else {
@@ -470,7 +492,11 @@ fn cluster_kph(car: &super::types::CarState) -> f64 {
 /// 37 km/h at the turn point, 22 km/h at the exit, 11 s of braking).
 fn release_curve_limits(candidates: &mut [(f64, &str)], ego_kph: f64) {
     for (value, name) in candidates.iter_mut() {
-        if matches!(*name, "vturn" | "route" | "atc" | "atc2") && ego_kph.is_finite() {
+        if matches!(
+            *name,
+            "vturn" | "route" | "atc" | "atc2" | "stock_turn" | "stock_ramp"
+        ) && ego_kph.is_finite()
+        {
             *value = value.max(ego_kph);
         }
     }

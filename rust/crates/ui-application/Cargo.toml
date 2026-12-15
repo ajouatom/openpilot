@@ -46,6 +46,7 @@ openpilot-ui-framework = { path = "../ui-framework" }
 openpilot-startup-ui = { path = "../startup-ui" }
 openpilot-mapsd = { path = "../mapsd" }
 openpilot-params = { path = "../params" }
+openpilot-carrot-state = { path = "../carrot-state" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-hardware-control = { path = "../hardware-control" }

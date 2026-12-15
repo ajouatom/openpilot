@@ -253,11 +253,9 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
     cluster_fields::lane_lines(data, (i.steering_angle, i.active, 0));
     for (side, index) in [("LEFT", 0), ("RIGHT", 1)] {
         let color = if i.change_available[index] { 6. } else { 2. };
-        let warn = if i.lane_check >= 1 {
-            !matches!(i.lane_lines[index].rem_euclid(10), 0 | 5)
-        } else {
-            i.lane_lines[index].div_euclid(10) == 2
-        };
+        // Keep white solid lines white/green; only yellow boundaries (20..29)
+        // or blindspot warnings turn orange (4.).
+        let warn = i.lane_lines[index].div_euclid(10) == 2;
         let color = if warn || i.blindspot[index] {
             4.
         } else {
@@ -303,13 +301,18 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
             std::sync::Arc::<str>::from(format!("LCA_{side}_ARROW")),
             if i.blinker[index] { 2. } else { 0. },
         );
+        let lca_available = !i.trailer
+            && !i.blindspot[index]
+            && !warn
+            && !i.lane_depart[index]
+            && i.change_available[index];
         data.insert(
             std::sync::Arc::<str>::from(format!("LCA_{side}_ICON")),
             if lat_icon {
-                if i.trailer || i.blindspot[index] {
-                    1.
+                if lca_available {
+                    2. // GREEN: lane change available on this side
                 } else {
-                    2.
+                    4. // WHITE: lane change unavailable on this side
                 }
             } else {
                 0.

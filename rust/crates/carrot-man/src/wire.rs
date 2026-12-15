@@ -80,6 +80,9 @@ pub fn carrot(
     );
     carrot.set_atc_type(decision.atc_type.as_str());
     carrot.set_v_turn_speed(integer(decision.vturn_speed)?);
+    if matches!(decision.source.as_str(), "stock_turn" | "stock_ramp") {
+        carrot.set_stock_junction_target_speed(float(decision.desired_speed)?);
+    }
     carrot.set_sz_pos_road_name(format!("{} {}", state.nav.road_name, decision.debug_text).trim());
     carrot.set_sz_t_b_t_main_text(state.nav.main_text.as_str());
     carrot.set_desired_speed(integer(decision.desired_speed)?);

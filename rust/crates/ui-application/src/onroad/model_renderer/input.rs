@@ -39,6 +39,26 @@ impl<'a> Input<'a> {
             output: reader!(messages, "carOutput", CarOutput),
         })
     }
+    pub(crate) fn lane_markings(
+        &self,
+        now: f64,
+    ) -> [Option<openpilot_carrot_state::lane_marking::Marking>; 2] {
+        use num_traits::ToPrimitive;
+        use openpilot_carrot_state::lane_marking;
+        (now * 1e9)
+            .to_u64()
+            .and_then(|now_ns| {
+                let event = self
+                    .messages
+                    .topic(lane_marking::SERVICE)
+                    .ok()?
+                    .event()
+                    .ok()?;
+                Some(lane_marking::read(event, now_ns))
+            })
+            .unwrap_or([None; 2])
+    }
+
     pub fn valid(&self, name: &str) -> Result<bool, Error> {
         Ok(self.messages.topic(name)?.valid)
     }

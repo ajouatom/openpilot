@@ -10,10 +10,14 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
-use std::sync::{Arc, Mutex};
+use http_body_util::{combinators::UnsyncBoxBody, Full};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 pub type Body = Full<Bytes>;
+pub(crate) type ResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
 pub struct Application {
     pub config: Config,

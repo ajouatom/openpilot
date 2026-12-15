@@ -4,7 +4,11 @@ use super::{
     flags as f,
     limits::TorqueLimits,
     monitor::Monitor,
-    navigation::Navigation,
+    navigation::{
+        display_route::{Route as DisplayRoute, Tracker as DisplayRouteTracker},
+        display_turn::DisplayTurns,
+        Navigation,
+    },
     parameters::setting_int,
     parser_inputs::{Channel, Inputs},
     Error,
@@ -41,6 +45,9 @@ pub struct State {
     pub inputs: Inputs,
     pub monitor: Monitor,
     pub navigation: Navigation,
+    selected_turn: super::navigation::selected_turn::SelectedTurn,
+    display_route: DisplayRouteTracker,
+    display_turns: DisplayTurns,
     pub vehicle_gps: super::vehicle_gps::VehicleGps,
     pub navigation_policy: super::navigation::policy::Policy,
     pub navigation_config: super::navigation::policy::Config,
@@ -107,6 +114,7 @@ impl State {
             config.candidate == "KIA_EV4",
             &settings,
         )?;
+        navigation.tucson = config.candidate == super::navigation::TUCSON_RAMP_CANDIDATE;
         let main_enabled = setting_int(&settings, "AutoEngage")? == 2;
         let (gear_message, gear_signal) = if config.flags & f::CANFD != 0 {
             (config.gear_message(), "GEAR")
@@ -157,6 +165,9 @@ impl State {
             navigation_config,
             navigation,
             vehicle_gps: super::vehicle_gps::VehicleGps::default(),
+            selected_turn: Default::default(),
+            display_route: DisplayRouteTracker::default(),
+            display_turns: DisplayTurns::default(),
             navigation_policy: super::navigation::policy::Policy::default(),
             navigation_long_press: false,
             soft_hold: 0,
@@ -226,6 +237,30 @@ impl State {
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);
         ret.set_can_timeout(timeout);
+        if self.navigation.tucson {
+            let ego = ret.reborrow_as_reader();
+            let speed = f64::from(ego.get_v_ego());
+            let driving = ego.get_gear_shifter() == Ok(GearShifter::Drive);
+            if let Some((side, distance)) = self.selected_turn.update(
+                packets,
+                self.inputs.pt.bus,
+                now,
+                speed,
+                driving && valid && !timeout,
+            ) {
+                ret.set_vehicle_navi_map_turn_side(side);
+                ret.set_vehicle_navi_map_turn_distance(distance as f32);
+            }
+            self.display_route.update(packets, now, valid && !timeout);
+            self.display_turns.update(
+                packets,
+                self.inputs.pt.bus,
+                now,
+                speed,
+                driving && valid && !timeout,
+            );
+            self.write_display_route(&mut ret);
+        }
         if super::vehicle_gps::supported(&self.inputs.pt.dbc) {
             let stamp = self
                 .inputs
@@ -273,5 +308,47 @@ impl State {
         ret.set_button_enable(enabled);
         self.commit(ret.into_reader())?;
         Ok(message)
+    }
+
+    fn write_display_route(&self, car: &mut car_state::Builder<'_>) {
+        let route = self.display_route.route();
+        let (status, start) = match route {
+            DisplayRoute::Idle => (1, 0),
+            DisplayRoute::Active(start) => (2, start),
+            DisplayRoute::Recalculating(_) => (3, 0),
+        };
+        let source = car.reborrow_as_reader();
+        let city = source.get_vehicle_navi_map_turn_side();
+        let city_distance = source.get_vehicle_navi_map_turn_distance();
+        let junction = source.get_vehicle_navi_junction_side();
+        let city_stamp = self.selected_turn.candidate_stamp();
+        let junction_stamp = self.navigation.curve.display_junction_stamp;
+        let turn = if city != 0 && route.includes(city_stamp) {
+            Some((city, city_distance, true, city_stamp))
+        } else if source.get_vehicle_navi_junction_type() == 1
+            && junction != 0
+            && route.includes(junction_stamp)
+        {
+            Some((
+                junction,
+                source.get_vehicle_navi_junction_distance(),
+                false,
+                junction_stamp,
+            ))
+        } else {
+            None
+        };
+        let mut display = car.reborrow().init_vehicle_navi_display_route();
+        display.set_status(status);
+        display.set_start_mono_time(start);
+        if let Some((side, distance, city, stamp)) = turn {
+            display.set_turn_side(side);
+            display.set_turn_distance(distance);
+            display.set_city_turn(city);
+            display.set_turn_mono_time(stamp);
+        }
+        self.display_turns
+            .preview(route, city, city_distance)
+            .write(display);
     }
 }

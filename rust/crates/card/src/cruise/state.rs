@@ -1,4 +1,4 @@
-use super::number::Number;
+use super::{camera_hold::CameraSpeedHold, number::Number};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -40,6 +40,8 @@ pub(super) struct CruiseState {
     pub _cruise_ready: bool,
     pub _cruise_cancel_state: bool,
     pub _pause_auto_speed_up: bool,
+    #[serde(skip)]
+    pub camera_speed_hold: CameraSpeedHold,
     pub _activate_cruise: i16,
     pub _cruise_available: bool,
     pub _hold_interlock_active: bool,
@@ -150,6 +152,7 @@ impl CruiseState {
             _cruise_ready: false,
             _cruise_cancel_state: false,
             _pause_auto_speed_up: false,
+            camera_speed_hold: CameraSpeedHold::default(),
             _activate_cruise: 0,
             _cruise_available: false,
             _hold_interlock_active: false,

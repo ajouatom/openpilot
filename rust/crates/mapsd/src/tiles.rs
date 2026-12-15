@@ -9,13 +9,21 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime},
 };
+
+static NEXT_WRITER: AtomicU64 = AtomicU64::new(0);
 
 /// Refresh a version-less tile after this long.
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 /// Bytes kept on disk across versions; oldest files go first.
 pub const STORE_LIMIT: u64 = 1 << 30;
+/// The optional web preview gets a quarter of the model cache's disk budget.
+const WEB_STORE_LIMIT: u64 = 256 << 20;
+const WEB_TRIM_WRITES: u32 = 64;
+const WEB_TRIM_HEADROOM: u64 = 16 << 20;
+const WEB_TEMP_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 /// No remote attempt for this long after a failure (offline, server down).
 pub const OFFLINE_BACKOFF: f64 = 30.;
 
@@ -48,12 +56,21 @@ fn sanitize(version: &str) -> String {
 
 pub struct HybridTiles<R: Remote> {
     root: PathBuf,
+    read_only_fallback: Option<PathBuf>,
     remote: Option<R>,
     /// The remote version, refreshed hourly.
     version: Option<(String, f64)>,
     offline_until: f64,
     clock: Box<dyn FnMut() -> f64 + Send>,
     written: u64,
+    writer: u64,
+    web_cache: Option<WebCache>,
+}
+
+struct WebCache {
+    remaining: u64,
+    writes: u32,
+    fetch_budget: Option<u8>,
 }
 
 impl<R: Remote> HybridTiles<R> {
@@ -63,14 +80,40 @@ impl<R: Remote> HybridTiles<R> {
         clock: Box<dyn FnMut() -> f64 + Send>,
     ) -> Result<Self, Error> {
         fs::create_dir_all(root)?;
+        let writer = NEXT_WRITER.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             root: root.to_owned(),
+            read_only_fallback: None,
             remote,
             version: None,
             offline_until: 0.,
             clock,
             written: 0,
+            writer,
+            web_cache: None,
         })
+    }
+
+    pub fn new_web(
+        model_root: &Path,
+        remote: Option<R>,
+        clock: Box<dyn FnMut() -> f64 + Send>,
+    ) -> Result<Self, Error> {
+        let root = model_root.with_file_name("stock-web-tiles");
+        let mut tiles = Self::new(&root, remote, clock)?;
+        tiles.read_only_fallback = Some(model_root.to_owned());
+        tiles.web_cache = Some(WebCache {
+            remaining: trim_web_cache(&root, WEB_STORE_LIMIT)?,
+            writes: 0,
+            fetch_budget: None,
+        });
+        Ok(tiles)
+    }
+
+    pub fn begin_display_frame(&mut self) {
+        if let Some(cache) = &mut self.web_cache {
+            cache.fetch_budget = Some(1);
+        }
     }
 
     fn path(&self, version: &str, z: u8, x: u64, y: u64) -> PathBuf {
@@ -80,10 +123,10 @@ impl<R: Remote> HybridTiles<R> {
     }
 
     /// The newest stored copy: (version dir, bytes or None for "no tile", age).
-    fn stored(&self, z: u8, x: u64, y: u64) -> Option<(String, Option<Vec<u8>>, Duration)> {
+    fn stored(root: &Path, z: u8, x: u64, y: u64) -> Option<(String, Option<Vec<u8>>, Duration)> {
         let filename = format!("{z}_{x}_{y}.gz");
         let mut candidates = Vec::new();
-        for entry in fs::read_dir(&self.root).ok()?.flatten() {
+        for entry in fs::read_dir(root).ok()?.flatten() {
             let path = entry.path().join(&filename);
             if let Ok(modified) = path.metadata().and_then(|m| m.modified()) {
                 candidates.push((modified, path));
@@ -115,9 +158,6 @@ impl<R: Remote> HybridTiles<R> {
         tile: Option<&[u8]>,
     ) -> Result<(), Error> {
         let path = self.path(version, z, x, y);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let bytes = match tile {
             None => Vec::new(), // a known gap: do not ask again
             Some(data) => {
@@ -126,9 +166,28 @@ impl<R: Remote> HybridTiles<R> {
                 encoder.finish()?
             }
         };
-        let temporary = path.with_extension("tmp");
-        fs::write(&temporary, &bytes)?;
-        fs::rename(&temporary, &path)?;
+        if let Some(cache) = &mut self.web_cache {
+            let charge = web_charge(bytes.len() as u64);
+            if charge > WEB_STORE_LIMIT {
+                return Ok(());
+            }
+            if cache.writes >= WEB_TRIM_WRITES || charge > cache.remaining {
+                let target = if charge > cache.remaining {
+                    WEB_STORE_LIMIT.saturating_sub(charge.max(WEB_TRIM_HEADROOM))
+                } else {
+                    WEB_STORE_LIMIT
+                };
+                cache.remaining = trim_web_cache(&self.root, target)?;
+                cache.writes = 0;
+            }
+            if charge > cache.remaining {
+                return Ok(());
+            }
+            cache.remaining -= charge;
+            cache.writes += 1;
+            return self.replace_tile(&path, &bytes);
+        }
+        self.replace_tile(&path, &bytes)?;
         self.written += bytes.len() as u64;
         if self.written > 16 << 20 {
             self.written = 0;
@@ -137,11 +196,24 @@ impl<R: Remote> HybridTiles<R> {
         Ok(())
     }
 
+    fn replace_tile(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temporary = path.with_extension(format!("{}.{}.tmp", std::process::id(), self.writer));
+        fs::write(&temporary, bytes)?;
+        fs::rename(&temporary, path)?;
+        Ok(())
+    }
+
     /// Oldest files first until the store fits STORE_LIMIT.
     pub fn trim(&self) -> Result<(), Error> {
         let mut files = Vec::new();
         for dir in fs::read_dir(&self.root)?.flatten() {
             for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                if file.path().extension().is_some_and(|ext| ext == "tmp") {
+                    continue;
+                }
                 if let Ok(meta) = file.metadata() {
                     let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                     files.push((modified, meta.len(), file.path()));
@@ -185,10 +257,72 @@ impl<R: Remote> HybridTiles<R> {
     }
 }
 
+fn web_charge(bytes: u64) -> u64 {
+    const BLOCK: u64 = 4096;
+    // Negative entries are zero-byte .gz files. Count them too so their
+    // directory entries and inodes cannot grow without eviction.
+    bytes.max(1).div_ceil(BLOCK) * BLOCK
+}
+
+/// Remove expired partial writes and evict the oldest tiles across versions.
+/// Return the budget still available under WEB_STORE_LIMIT.
+fn trim_web_cache(root: &Path, target: u64) -> std::io::Result<u64> {
+    let now = SystemTime::now();
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let mut total = 0u64;
+    for dir in fs::read_dir(root)? {
+        let dir = dir?;
+        if !dir.file_type()?.is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(dir.path())? {
+            let file = file?;
+            if !file.file_type()?.is_file() {
+                continue;
+            }
+            let path = file.path();
+            let meta = file.metadata()?;
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            match path.extension().and_then(|ext| ext.to_str()) {
+                Some("tmp") => {
+                    if now.duration_since(modified).unwrap_or_default() >= WEB_TEMP_MAX_AGE
+                        && fs::remove_file(&path).is_ok()
+                    {
+                        continue;
+                    }
+                    total += web_charge(meta.len());
+                }
+                Some("gz") => {
+                    let charge = web_charge(meta.len());
+                    total += charge;
+                    files.push((modified, path, charge));
+                }
+                _ => {}
+            }
+        }
+        dirs.push(dir.path());
+    }
+    files.sort_unstable();
+    for (_, path, charge) in files {
+        if total <= target {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total -= charge;
+        }
+    }
+    for dir in dirs {
+        let _ = fs::remove_dir(dir);
+    }
+    Ok(WEB_STORE_LIMIT.saturating_sub(total))
+}
+
 impl<R: Remote> TileSource for HybridTiles<R> {
     fn tile(&mut self, z: u8, x: u64, y: u64) -> Result<Option<Vec<u8>>, Error> {
         let now = (self.clock)();
-        let local = self.stored(z, x, y);
+        let local = Self::stored(&self.root, z, x, y)
+            .or_else(|| Self::stored(self.read_only_fallback.as_deref()?, z, x, y));
         let online = self.remote.is_some() && now >= self.offline_until;
         let remote_version = if online {
             self.remote_version(now)
@@ -206,6 +340,18 @@ impl<R: Remote> TileSource for HybridTiles<R> {
             return Ok(local.and_then(|l| l.1));
         }
         if let (Some(version), Some(remote)) = (remote_version, self.remote.as_mut()) {
+            if let Some(budget) = self
+                .web_cache
+                .as_mut()
+                .and_then(|cache| cache.fetch_budget.as_mut())
+            {
+                if *budget == 0 {
+                    return local
+                        .map(|(_, tile, _)| tile)
+                        .ok_or_else(|| Error::Remote("display tile fetch deferred".into()));
+                }
+                *budget -= 1;
+            }
             match remote.fetch(z, x, y) {
                 Ok(tile) => {
                     self.store(&version, z, x, y, tile.as_deref())?;
@@ -229,7 +375,10 @@ impl<R: Remote> TileSource for HybridTiles<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::{
+        fs::{File, FileTimes},
+        sync::{Arc, Mutex},
+    };
 
     struct Fake {
         version: Arc<Mutex<Option<String>>>,
@@ -316,6 +465,68 @@ mod tests {
         assert_eq!(tiles.tile(15, 6, 6).unwrap().unwrap(), b"v3");
         assert!(tiles.path("v3", 15, 6, 6).is_file());
         assert!(!tiles.path("v2", 15, 6, 6).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_tiles_can_read_the_model_store_but_only_write_and_trim_their_own() {
+        let root = std::env::temp_dir().join(format!("mapsd-web-tiles-{}", std::process::id()));
+        let model_root = root.join("model");
+        let web_root = root.join("stock-web-tiles");
+        let mut model = HybridTiles::<Fake>::new(&model_root, None, Box::new(|| 0.)).unwrap();
+        model.store("v1", 15, 1, 2, Some(b"model")).unwrap();
+        fs::create_dir_all(model_root.join("empty")).unwrap();
+        fs::create_dir_all(web_root.join("empty")).unwrap();
+        let mut web = HybridTiles::<Fake>::new_web(&model_root, None, Box::new(|| 0.)).unwrap();
+        assert_eq!(web.tile(15, 1, 2).unwrap().unwrap(), b"model");
+        web.store("v1", 15, 1, 2, Some(b"web")).unwrap();
+        assert_eq!(web.tile(15, 1, 2).unwrap().unwrap(), b"web");
+        assert_eq!(model.tile(15, 1, 2).unwrap().unwrap(), b"model");
+        assert!(model_root.join("empty").is_dir());
+        assert!(!web_root.join("empty").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_cache_trims_on_start_and_budget_and_maintains_empty_tiles() {
+        let root = std::env::temp_dir().join(format!("mapsd-web-budget-{}", std::process::id()));
+        let model_root = root.join("model");
+        let version = root.join("stock-web-tiles/v1");
+        fs::create_dir_all(&version).unwrap();
+        let age = SystemTime::now() - WEB_TEMP_MAX_AGE - Duration::from_secs(60);
+        let old = |path: &Path, time| {
+            let file = File::create(path).unwrap();
+            file.set_times(FileTimes::new().set_modified(time)).unwrap();
+            file
+        };
+        let stale = version.join("15_0_0.1.0.tmp");
+        old(&stale, age);
+        let gap = version.join("15_1_0.gz");
+        old(&gap, age);
+        let recent = version.join("15_2_0.gz");
+        // A sparse tile takes up the entire accounting budget.
+        File::create(&recent)
+            .unwrap()
+            .set_len(WEB_STORE_LIMIT)
+            .unwrap();
+        let mut web = HybridTiles::<Fake>::new_web(&model_root, None, Box::new(|| 0.)).unwrap();
+        assert!(!stale.exists());
+        assert!(!gap.exists(), "empty tiles count toward the budget");
+        assert!(recent.exists(), "startup evicts the oldest tile first");
+
+        web.store("v1", 15, 3, 0, None).unwrap();
+        assert!(!recent.exists(), "budget enforced before the next write");
+        assert_eq!(web.tile(15, 3, 0).unwrap(), None);
+
+        old(&stale, age);
+        let fresh = version.join("15_0_0.2.0.tmp");
+        File::create(&fresh).unwrap();
+        for x in 4..4 + u64::from(WEB_TRIM_WRITES) {
+            web.store("v1", 15, x, 0, None).unwrap();
+        }
+        assert!(!stale.exists(), "maintenance also runs for empty writes");
+        assert!(fresh.exists(), "fresh partial writes get a grace period");
+        assert!(!model_root.exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

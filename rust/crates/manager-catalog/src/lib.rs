@@ -102,6 +102,7 @@ pub enum Predicate {
     DriverMonitoringModel,
     SignalObserver,
     ShareData,
+    CcncLaneDisplay,
     WebRtc,
     C3xLite,
     ClusterHud,
@@ -169,6 +170,18 @@ impl Predicate {
                     && params
                         .get_int("SignalAssistMode")
                         .is_ok_and(|mode| mode == 1 || mode == 2)
+            }
+            CcncLaneDisplay => {
+                let mut enabled = false;
+                if started && !not_car {
+                    for key in openpilot_params::CCNC_LANE_OBSERVER_KEYS {
+                        if params.get_bool(key)? {
+                            enabled = true;
+                            break;
+                        }
+                    }
+                }
+                enabled
             }
             ShareData => started && params.get_bool("ShareData")?,
             WebRtc => params.get_bool("CarrotVisionEnabled")?,

@@ -7,6 +7,7 @@ pub mod merge;
 mod projection;
 pub mod settings;
 mod speed;
+pub mod stock_turn;
 mod tick;
 mod turn;
 pub mod types;
@@ -56,6 +57,8 @@ pub struct CarrotServ {
     /// On-ramp merge state (merge.rs).
     #[serde(skip)]
     pub merge: merge::Merge,
+    #[serde(skip)]
+    stock_turn: stock_turn::Profile,
 }
 
 /// How long the turn floor outlives ATC's last "turn left/right": the
@@ -69,6 +72,7 @@ impl CarrotServ {
             corner_peak: 0.,
             gap: gap::GapSeek::default(),
             merge: merge::Merge::default(),
+            stock_turn: stock_turn::Profile::default(),
             nav: NavigationState::default(),
             speed: SpeedState::default(),
             gps: GpsState {

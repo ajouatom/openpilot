@@ -1,0 +1,26 @@
+[package]
+name = "openpilot-ccnc-visiond"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ccnc_vision_msg = { path = "../ccnc-vision-msg" }
+libc = "0.2"
+openpilot-messaging = { path = "../messaging" }
+openpilot-msgq = { path = "../msgq" }
+openpilot-opencv-runtime = { path = "../opencv-runtime", default-features = false }
+openpilot-xiaoge = { path = "../xiaoge" }
+rustix = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+signal-hook = "0.3"
+
+# camerad shares frames as ION buffers on the device.
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+openpilot-msgq = { path = "../msgq", features = ["visionipc-ion"] }

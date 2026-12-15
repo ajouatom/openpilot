@@ -49,7 +49,9 @@ impl ModelRenderer {
             let code = self.marking_codes[i];
             let probability = self.common.probability(i)?;
             if code >= 0 && probability > 0.3 {
-                let tint = if code >= 20 {
+                let tint = if code >= 30 {
+                    color(50, 150, 255, 235)
+                } else if code >= 20 {
                     color(218, 202, 37, 220)
                 } else {
                     color(255, 255, 255, 220)

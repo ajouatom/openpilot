@@ -1,6 +1,7 @@
 //! Source-equivalent VCruiseCarrot state tail from selfdrive/car/cruise.py.
 mod assistant_speed;
 mod buttons;
+mod camera_hold;
 mod integer;
 mod number;
 mod pedals;
@@ -10,6 +11,7 @@ use crate::{
     brands::hyundai::{parameters::setting_int, settings_float},
     core::{Error, StateTail},
 };
+use camera_hold::{CameraInput, NavSample, SpeedInputs, MOTION_MAX_AGE, NAV_MAX_AGE};
 use num_traits::ToPrimitive;
 use number::Number;
 use openpilot_cereal::{
@@ -17,9 +19,14 @@ use openpilot_cereal::{
     log_capnp::event,
 };
 use openpilot_desire::command::CommandReader;
-use openpilot_messaging::state::State;
+use openpilot_messaging::state::{State, Topic};
 use openpilot_params::Params;
 use std::path::Path;
+
+fn fresh_motion(topic: &Topic, now: f64) -> Option<f64> {
+    (topic.seen && topic.valid && (0. ..MOTION_MAX_AGE).contains(&(now - topic.receive_time)))
+        .then_some(topic.receive_time)
+}
 
 pub struct CruiseCarrot {
     s: state::CruiseState,
@@ -159,15 +166,15 @@ impl CruiseCarrot {
             self.s.auto_cruise_control_cancel_timer =
                 (self.s.auto_cruise_control_cancel_timer - 1).max(0);
         }
-        let event::Which::CarControl(cc) = sm.topic("carControl")?.event()?.which()? else {
+        let control = sm.topic("carControl")?;
+        let event::Which::CarControl(cc) = control.event()?.which()? else {
             return Err(Error::Event("carControl"));
         };
         let cc = cc?;
-        let control = sm.topic("carControl")?;
-        self.assistant_speed_valid =
-            control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
+        let control_valid = control.alive && fresh_motion(control, now).is_some();
+        self.assistant_speed_valid = control_valid;
         self.long_active = cc.get_long_active();
-        self.update_inputs(sm, now)?;
+        let (camera, mut speed_inputs) = self.update_inputs(sm, now)?;
         self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
         self.s._cancel_timer = (self.s._cancel_timer - 1).max(0);
@@ -193,7 +200,52 @@ impl CruiseCarrot {
             self.s._cruise_ready = false;
         }
         let previous_lat_enabled = self.s._lat_enabled;
-        let mut speed = self.update_buttons(cs, cc.get_enabled(), self.s.v_cruise_kph, now)?;
+        let mut cruise_speed = self.s.v_cruise_kph;
+        let can_valid = cs.get_can_valid();
+        let camera_session_ended = !self.camera_hold_supported()
+            || (control_valid && !cc.get_enabled())
+            || (can_valid
+                && (!self.s._cruise_available
+                    || cs.get_gear_shifter()? != car_state::GearShifter::Drive))
+            || self.s._cruise_cancel_state
+            || self.s._hold_interlock_active
+            || self.s._activate_cruise < 0
+            || cs.get_brake_pressed();
+        if camera_session_ended {
+            self.s.camera_speed_hold = Default::default();
+        } else if control_valid && can_valid && self.long_active {
+            let manual = self.speed_button_pending(cs)? || self.pending_speed_command().is_some();
+            cruise_speed = self.s.camera_speed_hold.update(
+                camera,
+                cruise_speed,
+                speed_inputs.road_sample().map(|(road, _)| road),
+                manual,
+            );
+        } else {
+            // Freeze tracking through transport gaps and overrides such as
+            // gas, where controls remain enabled with longitudinal inactive.
+            speed_inputs = SpeedInputs::default();
+        }
+        let before_camera = (cruise_speed.value < prior_speed).then_some(self.s.v_cruise_kph);
+        let (mut speed, road_increase) = self.update_buttons(
+            cs,
+            cc.get_enabled(),
+            cruise_speed,
+            now,
+            speed_inputs,
+            before_camera,
+        )?;
+        if self.s._activate_cruise < 0
+            || self.s._cruise_cancel_state
+            || (can_valid
+                && cs.get_button_events()?.iter().any(|event| {
+                    event
+                        .get_type()
+                        .is_ok_and(|button| button == car_state::button_event::Type::Cancel)
+                }))
+        {
+            self.s.camera_speed_hold = Default::default();
+        }
         if self.assistant_speed.active() {
             // A speed request must not enable lateral control.
             self.s._lat_enabled = previous_lat_enabled;
@@ -235,8 +287,7 @@ impl CruiseCarrot {
                 speed = Number::float(self.s.stock_adopt_kph);
             }
             if !self.pcm_cruise {
-                self.s.v_cruise_kph =
-                    speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
+                self.s.v_cruise_kph = self.limit_set_speed(speed);
                 self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
             } else if self.s.speed_from_pcm == 1
                 || (self.s.speed_from_pcm == 3 && self.brand == "toyota")
@@ -248,39 +299,71 @@ impl CruiseCarrot {
                 if let Some([value, _]) = pcm_speed {
                     speed = Number::float(value);
                 }
-                self.s.v_cruise_kph = speed.clip(30., self.s._cruise_speed_max);
+                self.s.v_cruise_kph = self.limit_set_speed(speed);
                 self.s.v_cruise_cluster_kph = pcm_speed
                     .map_or(self.s.v_cruise_kph, |[_, cluster]| {
                         Number::float(cluster).clip(30., self.s._cruise_speed_max)
                     });
             }
         } else {
-            self.s.v_cruise_kph = speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
+            self.s.v_cruise_kph = self.limit_set_speed(speed);
             self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
         }
         self.s.cruise_state_available_last = cruise.get_available();
         self.s.enabled_last = cc.get_enabled();
+        if road_increase && self.s.v_cruise_kph.value > prior_speed {
+            self.s
+                .camera_speed_hold
+                .road_speed_applied(self.s.v_cruise_kph.value);
+        }
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);
         Ok(())
     }
-    fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(), Error> {
+    fn camera_hold_supported(&self) -> bool {
+        self.fingerprint == "HYUNDAI_TUCSON_4TH_GEN"
+            && self.openpilot_longitudinal
+            && !(self.pcm_cruise && self.s.speed_from_pcm == 1)
+    }
+
+    fn limit_set_speed(&self, speed: Number) -> Number {
+        let minimum = if self.pcm_cruise && self.s._cruise_available {
+            30.
+        } else {
+            self.s._cruise_speed_min
+        };
+        speed.clip(minimum, self.s._cruise_speed_max)
+    }
+
+    fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(CameraInput, SpeedInputs), Error> {
         let topic = sm.topic("carrotMan")?;
         let age = now - topic.receive_time;
         let event::Which::CarrotMan(cm) = topic.event()?.which()? else {
             return Err(Error::Event("carrotMan"));
         };
         let cm = cm?;
+        let mut camera = CameraInput::Unavailable;
+        let mut speeds = SpeedInputs::default();
         if topic.seen
             && topic.alive
             && topic.valid
-            && (0.0..=1.).contains(&age)
+            && (0. ..=NAV_MAX_AGE).contains(&age)
             && cm.get_desired_speed() > 0
             && cm.get_desired_speed() <= 250
         {
             self.s.n_road_limit_speed = f64::from(cm.get_n_road_limit_speed());
             self.s.desired_speed = f64::from(cm.get_desired_speed());
+            if self.camera_hold_supported() {
+                camera = CameraInput::from_message(cm);
+                let road = cm.get_n_road_limit_speed();
+                if (road == 0 || (30..=200).contains(&road))
+                    && !matches!(camera, CameraInput::Unavailable)
+                {
+                    speeds.nav = NavSample::from_message(cm, topic.receive_time);
+                    speeds.road_limit = speeds.nav.map_or(0, |_| road);
+                }
+            }
             self.s.carrot_cmd_index = cm.get_carrot_cmd_index();
             self.s.carrot_cmd = cm
                 .get_carrot_cmd()?
@@ -309,8 +392,9 @@ impl CruiseCarrot {
             self.s.traffic_state = lp.get_traffic_state();
             self.s.a_target = f64::from(lp.get_a_target());
         }
-        if sm.topic("radarState")?.alive {
-            let event::Which::RadarState(r) = sm.topic("radarState")?.event()?.which()? else {
+        let radar = sm.topic("radarState")?;
+        if radar.alive {
+            let event::Which::RadarState(r) = radar.event()?.which()? else {
                 return Err(Error::Event("radarState"));
             };
             let l = r?.get_lead_one()?;
@@ -329,16 +413,25 @@ impl CruiseCarrot {
             } else {
                 0.
             };
+            if !l.get_status()
+                || (self.s.d_rel.is_finite()
+                    && self.s.d_rel > 0.
+                    && (0. ..=250.).contains(&self.s.v_lead_kph))
+            {
+                speeds.radar = fresh_motion(radar, now);
+            }
         }
-        if sm.topic("drivingModelData")?.alive {
-            let event::Which::DrivingModelData(m) =
-                sm.topic("drivingModelData")?.event()?.which()?
-            else {
+        let model = sm.topic("drivingModelData")?;
+        if model.alive {
+            let event::Which::DrivingModelData(m) = model.event()?.which()? else {
                 return Err(Error::Event("drivingModelData"));
             };
             self.s.model_v_kph = f64::from(m?.get_action()?.get_desired_velocity()) * 3.6;
+            if (0. ..=250.).contains(&self.s.model_v_kph) && self.s.model_v_kph > 0. {
+                speeds.model = fresh_motion(model, now);
+            }
         }
-        Ok(())
+        Ok((camera, speeds))
     }
     pub fn project(&self, mut cs: car_state::Builder<'_>) -> Result<(), Error> {
         cs.set_log_carrot(self.s.log.as_str());

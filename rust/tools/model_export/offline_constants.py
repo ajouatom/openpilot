@@ -22,15 +22,26 @@ class PreparedSchedule:
     onetime_calls: int
 
 
-def prepare_constants(model: OfflineModel, linear: UOp) -> PreparedSchedule:
-    kept, onetime = prune_linear(linear, {tensor.uop.buf_uop for tensor in model.bindings.inputs.values()})
+def has_floating_arithmetic(call: UOp) -> bool:
+    return any(value.op in GroupOp.ALU - {Ops.WHERE} and value.dtype.scalar() in dtypes.floats for value in call.src[0].toposort())
+
+
+def prepare_constants(model: OfflineModel, linear: UOp, *, native_floating: bool = False) -> PreparedSchedule:
+    inputs = {tensor.uop.buf_uop for tensor in model.bindings.inputs.values()}
+    kept, onetime = prune_linear(linear, set(inputs))
+    if native_floating:
+        # Keep device-independent layout transforms eligible for host evaluation.
+        # Run floating arithmetic and its consumers in their original QCOM order.
+        native_buffers = {argument for call in onetime.src if has_floating_arithmetic(call)
+                          for argument in call.src[1:] if argument.op is Ops.BUFFER}
+        kept, onetime = prune_linear(linear, inputs | native_buffers)
     initialized = {item.buffer: item.data for item in model.initialized}
     host: dict[UOp, UOp] = {}
     known = set(initialized)
     for call in onetime.src:
         if call.op is not Ops.CALL or call.src[0].op not in {Ops.SINK, Ops.COPY}:
             raise ExportError("unsupported offline constant operation")
-        if any(value.op in GroupOp.ALU - {Ops.WHERE} and value.dtype.scalar() in dtypes.floats for value in call.src[0].toposort()):
+        if has_floating_arithmetic(call):
             raise ExportError("offline constant transform includes unaudited floating arithmetic")
         arguments = call.src[1:]
         for argument in arguments:

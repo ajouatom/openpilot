@@ -44,6 +44,12 @@ impl Decoded {
     pub fn read(views: &Views<'_>) -> Result<Self, Error> {
         let navigation = views.navigation()?;
         let topic = views.0.topic("carrotMan")?;
+        let junction_speed = f64::from(navigation.get_stock_junction_target_speed());
+        let speed = if (0.0..=145.0).contains(&junction_speed) && junction_speed > 0. {
+            junction_speed
+        } else {
+            f64::from(navigation.get_desired_speed())
+        };
         Ok(Self {
             car: car_state_decode::state(views.car()?),
             model: model_decode::model(views.model()?)?,
@@ -54,7 +60,7 @@ impl Decoded {
                     traffic_state: navigation.get_traffic_state(),
                     active_carrot: navigation.get_active_carrot(),
                     x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
-                    desired_speed: f64::from(navigation.get_desired_speed()),
+                    desired_speed: speed,
                     vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
                     vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
                 })

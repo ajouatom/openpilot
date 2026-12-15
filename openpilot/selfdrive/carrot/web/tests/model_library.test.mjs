@@ -222,3 +222,59 @@ test('USB selection updates immediately while the host still serves the old mode
   });
   assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
 });
+
+test('T6w5 is selectable only via Orin USB after its engine is ready', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const id = 'n16-kr-t6w5';
+  const name = 'N16 KR T6w5';
+  const sha256 = '2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a';
+  const library = { ...data, orin_model: 'n16-kr-v8',
+    orin_models: [
+      { id: 'n16-kr-v8', name: 'N16 KR v8', available: true },
+      { id, name, sha256, available: false, blocked_reason: 'orin_engine_unavailable' },
+    ],
+    internal_model: { selected: 'cd210', models: [
+      { id: 'cd210', name: 'CD210', available: true },
+      { id: 'dtr6', name: 'DTR6', available: true },
+    ] },
+  };
+  const calls = [];
+  globalThis.postJson = async (_url, body) => {
+    calls.push(body);
+    if (body.action === 'orin') library.orin_model = body.model;
+    return { library };
+  };
+  const internal = () => editor.querySelector('select');
+  const orin = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  renderLibrary(library);
+  assert.deepEqual(internal().children.map(option => option.value), ['cd210', 'dtr6']);
+  assert.equal(orin().children[1].disabled, true);
+  assert.match(orin().children[1].textContent, /Prepared engine unavailable/);
+  for (const select of [internal(), orin()]) {
+    select.value = id;
+    await select.events.change();
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(orin().value, 'n16-kr-v8');
+  assert.equal(internal().value, 'cd210');
+
+  library.orin_models[1] = { id, name, sha256, available: true };
+  renderLibrary(library);
+  assert.equal(orin().children[1].disabled, false);
+  orin().value = id;
+  await orin().events.change();
+  assert.deepEqual(calls, [{ action: 'orin', model: id }]);
+  assert.equal(orin().value, id);
+  assert.equal(internal().value, 'cd210');
+  assert.ok(editor.children.some(e => e.textContent.includes(`${name} · waiting for reconnect`)));
+  assert.ok(editor.children.some(e => e.textContent.includes('only through Jetson USB')));
+  assert.ok(editor.children.some(e => e.textContent.includes('NOO mode 2')));
+
+  orin().value = 'n16-kr-v8';
+  await orin().events.change();
+  assert.deepEqual(calls[1], { action: 'orin', model: 'n16-kr-v8' });
+  assert.equal(internal().value, 'cd210');
+  assert.equal(orin().value, 'n16-kr-v8');
+});

@@ -26,7 +26,7 @@ fn in_bounds(lon: f64, lat: f64) -> bool {
     (-180.0..=180.0).contains(&lon) && (-MAX_LATITUDE..=MAX_LATITUDE).contains(&lat)
 }
 
-fn usable_route(route: &[[f64; 2]]) -> bool {
+pub fn usable_route(route: &[[f64; 2]]) -> bool {
     (2..=MAX_ROUTE_POINTS).contains(&route.len())
         && route.iter().all(|p| in_bounds(p[0], p[1]))
         && route

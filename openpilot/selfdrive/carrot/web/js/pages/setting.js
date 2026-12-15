@@ -1157,7 +1157,8 @@ function syncSettingControlState(row, value) {
   }
 
   const toggle = row.querySelector(".c-switch__input");
-  if (toggle) toggle.checked = Number(value) === 1;
+  // A toggle over a legacy numeric mode is on for any active mode (for example a radar test).
+  if (toggle) toggle.checked = Number(value) > 0;
 
   const slider = row.querySelector(".setting-slider__input");
   if (slider) slider.value = text;

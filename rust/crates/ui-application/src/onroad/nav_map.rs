@@ -9,7 +9,9 @@
 //! GPU, and reads a parameter, the demand file and the route file at most
 //! once a second.
 use crate::{context::Context, paint::color, params::Read, state::messages};
-use openpilot_mapsd::display::{self, Style, TILE_PIXELS, ZOOM};
+use openpilot_mapsd::display::{
+    self, RouteFrame, Style, DEFAULT_VIEW_METERS, EGO_FRACTION, TILE_PIXELS, ZOOM,
+};
 use openpilot_startup_ui::renderer::DecodedImage;
 use openpilot_ui_framework::{
     draw::{Draw, ImageDraw, PixelBuffer, TextDraw, TextureResource},
@@ -28,19 +30,16 @@ use std::{
 
 const PARAM_EVERY: f64 = 2.0;
 const FILE_EVERY: f64 = 1.0;
+const ROUTE_EVERY: f64 = 0.25;
 /// A missing tile file is looked for again after this long.
 const RECHECK: f64 = 1.0;
 const STATS_PER_FRAME: usize = 4;
 const UPLOADS_PER_FRAME: usize = 1;
 const MAX_TEXTURES: usize = 30;
-/// Metres the panel spans from top to bottom.
-const VIEW_METERS: f64 = 300.;
-/// The car sits this far down the panel, so more of the road ahead shows.
-const EGO_Y: f64 = 0.72;
 /// Older positions are extrapolated along the heading for at most this long.
 const EXTRAPOLATE: f64 = 1.0;
 
-type Key = (u64, u64);
+type Key = (u8, u64, u64);
 
 enum Tile {
     Missing { recheck: f64 },
@@ -99,7 +98,8 @@ impl Pose {
 /// scaled, then turned so the heading points up.
 fn place(ego: Point, ego_world: [f64; 2], world: [f64; 2], scale: f64, bearing: f64) -> Point {
     let (sin, cos) = bearing.to_radians().sin_cos();
-    let dx = (world[0] - ego_world[0]) * scale;
+    let wrap = display::world_scale();
+    let dx = ((world[0] - ego_world[0] + wrap / 2.).rem_euclid(wrap) - wrap / 2.) * scale;
     let dy = (world[1] - ego_world[1]) * scale;
     Point {
         x: ego.x + float(dx * cos + dy * sin),
@@ -133,9 +133,11 @@ pub struct NavMap {
     route_stamp: Option<SystemTime>,
     /// The route in tile pixels.
     route: Vec<[f64; 2]>,
+    frame: Option<RouteFrame>,
     tiles: HashMap<Key, Tile>,
     decoder: Option<Decoder>,
     raw: Option<(Pose, f64)>,
+    displayed_view: Option<f64>,
 }
 
 impl NavMap {
@@ -149,9 +151,11 @@ impl NavMap {
             next_route: 0.,
             route_stamp: None,
             route: Vec::new(),
+            frame: None,
             tiles: HashMap::new(),
             decoder: None,
             raw: None,
+            displayed_view: None,
         }
     }
 
@@ -166,10 +170,10 @@ impl NavMap {
                 // thread stops with the panel.
                 self.tiles.clear();
                 self.route_stamp = None;
-                if style.is_none() {
-                    self.decoder = None;
-                    self.route.clear();
-                }
+                self.decoder = None;
+                self.route.clear();
+                self.frame = None;
+                self.displayed_view = None;
             }
             self.has_token = context
                 .params
@@ -188,15 +192,22 @@ impl NavMap {
             }
         }
         if now >= self.next_route {
-            self.next_route = now + FILE_EVERY;
+            self.next_route = now + ROUTE_EVERY;
             let path = Path::new(display::ROUTE_PATH);
             let stamp = modified(path);
             if stamp != self.route_stamp {
                 self.route_stamp = stamp;
-                self.route = display::read_route(path)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|[lon, lat]| display::world_pixel(lon, lat))
+                self.frame = display::read_frame(path);
+                let external;
+                let route = if let Some(frame) = &self.frame {
+                    &frame.points
+                } else {
+                    external = display::read_route(path).unwrap_or_default();
+                    &external
+                };
+                self.route = route
+                    .iter()
+                    .map(|&[lon, lat]| display::world_pixel(lon, lat))
                     .collect();
             }
         }
@@ -230,7 +241,13 @@ impl NavMap {
         self.raw.map(|(pose, at)| pose.ahead(now - at))
     }
 
-    fn load(&mut self, needed: &[Key], now: f64, draw: &mut dyn Draw) -> Result<(), Error> {
+    fn load(
+        &mut self,
+        needed: &[Key],
+        fallback: &[Key],
+        now: f64,
+        draw: &mut dyn Draw,
+    ) -> Result<(), Error> {
         let Some(style) = self.style else {
             return Ok(());
         };
@@ -261,7 +278,7 @@ impl NavMap {
             self.tiles.insert(key, tile);
         }
         let mut stats = 0;
-        for &key in needed {
+        for &key in needed.iter().chain(fallback) {
             let due = match self.tiles.get(&key) {
                 None => true,
                 Some(Tile::Missing { recheck }) => now >= *recheck,
@@ -271,7 +288,7 @@ impl NavMap {
                 continue;
             }
             stats += 1;
-            let sent = display::stored_tile(&self.root, style, ZOOM, key.0, key.1)
+            let sent = display::stored_tile(&self.root, style, key.0, key.1, key.2)
                 .is_some_and(|path| decoder.requests.send((key, path)).is_ok());
             let tile = if sent {
                 Tile::Decoding
@@ -283,7 +300,8 @@ impl NavMap {
             self.tiles.insert(key, tile);
         }
         if self.tiles.len() > MAX_TEXTURES {
-            self.tiles.retain(|key, _| needed.contains(key));
+            self.tiles
+                .retain(|key, _| needed.contains(key) || fallback.contains(key));
         }
         Ok(())
     }
@@ -326,28 +344,48 @@ impl NavMap {
         draw.scissor(Some(rect))?;
         draw.rounded(rect, 0.0, color(18, 22, 30, 235))?;
         let pose = self.pose(context, now);
+        let frame = self.frame.as_ref().filter(|frame| now < frame.valid_until);
+        let view = frame.map_or(DEFAULT_VIEW_METERS, |frame| frame.view_meters);
+        let draw_route = self.frame.is_none() || frame.is_some();
+        let notice = frame.and_then(|frame| frame.turn);
+        let route_status = frame.and_then(|frame| match frame.status.as_str() {
+            "route_position" => Some("Route departure suspected"),
+            "route_recalculating" => Some("Recalculating route"),
+            "position" => Some("Waiting for position"),
+            _ => None,
+        });
         let mut drawn = 0;
         if let Some(pose) = pose {
             let ego = Point {
                 x: rect.x + rect.width / 2.,
-                y: rect.y + float(f64::from(rect.height) * EGO_Y),
+                y: rect.y + float(f64::from(rect.height) * EGO_FRACTION),
             };
             let ego_world = display::world_pixel(pose.longitude, pose.latitude);
-            let scale =
-                f64::from(rect.height) / (VIEW_METERS / display::meters_per_pixel(pose.latitude));
-            // Every tile that can show in the panel, at any heading.
-            let reach = f64::from(rect.width / 2.).hypot(f64::from(rect.height) * EGO_Y) / scale;
-            let needed = display::tiles_near(ego_world, reach);
-            self.load(&needed, now, draw)?;
-            let size = float(TILE_PIXELS * scale);
-            for key in &needed {
+            let needed = display::view_tiles(pose.longitude, pose.latitude, view);
+            let previous = self
+                .displayed_view
+                .filter(|old| display::view_zoom(*old) != display::view_zoom(view));
+            let fallback = previous.map_or_else(Vec::new, |old| {
+                display::view_tiles(pose.longitude, pose.latitude, old)
+            });
+            self.load(&needed, &fallback, now, draw)?;
+            let ready = |key: &Key| matches!(self.tiles.get(key), Some(Tile::Ready(_)));
+            let (view, keys) = match previous {
+                Some(old) if !needed.iter().all(ready) && fallback.iter().any(ready) => {
+                    // Keep the cached viewport until the new zoom can fill it.
+                    (old, &fallback)
+                }
+                _ => (view, &needed),
+            };
+            self.displayed_view = Some(view);
+            let scale = f64::from(rect.height) / (view / display::meters_per_pixel(pose.latitude));
+            for key in keys {
                 let Some(Tile::Ready(texture)) = self.tiles.get(key) else {
                     continue;
                 };
-                // Corners keep their unwrapped x near the car at the antimeridian.
-                let wrap = f64::from(1u32 << ZOOM) * TILE_PIXELS;
-                let mut corner = [key.0 as f64 * TILE_PIXELS, key.1 as f64 * TILE_PIXELS];
-                corner[0] += ((ego_world[0] - corner[0]) / wrap).round() * wrap;
+                let tile = TILE_PIXELS * f64::from(1u32 << (ZOOM - key.0));
+                let size = float(tile * scale);
+                let corner = [key.1 as f64 * tile, key.2 as f64 * tile];
                 let at = place(ego, ego_world, corner, scale, pose.bearing);
                 let (width, height) = texture.dimensions();
                 draw.image(ImageDraw {
@@ -370,17 +408,18 @@ impl NavMap {
                 })?;
                 drawn += 1;
             }
-            let far = f64::from(rect.width.max(rect.height)) * 1.5;
-            let near = |p: Point| f64::from(p.x - ego.x).hypot(f64::from(p.y - ego.y)) < far;
-            let mut previous: Option<Point> = None;
-            for world in &self.route {
-                let point = place(ego, ego_world, *world, scale, pose.bearing);
-                if let Some(start) = previous {
-                    if near(start) || near(point) {
-                        draw.line(start, point, 12., color(40, 140, 255, 235))?;
+            if draw_route {
+                for pair in self.route.windows(2) {
+                    let start = place(ego, ego_world, pair[0], scale, pose.bearing);
+                    let end = place(ego, ego_world, pair[1], scale, pose.bearing);
+                    if start.x.max(end.x) >= rect.x
+                        && start.x.min(end.x) <= rect.x + rect.width
+                        && start.y.max(end.y) >= rect.y
+                        && start.y.min(end.y) <= rect.y + rect.height
+                    {
+                        draw.line(start, end, 12., color(40, 140, 255, 235))?;
                     }
                 }
-                previous = Some(point);
             }
             draw.line(
                 ego,
@@ -398,6 +437,8 @@ impl NavMap {
             Some("Mapbox token needed (Carrot Web)")
         } else if pose.is_none() {
             Some("Waiting for position")
+        } else if route_status.is_some() {
+            route_status
         } else if drawn == 0 {
             Some("Loading map")
         } else {
@@ -410,6 +451,18 @@ impl NavMap {
                 Point {
                     x: rect.x + 24.,
                     y: rect.y + 24.,
+                },
+                34.,
+            )?;
+        }
+        if let Some(notice) = notice {
+            let text = notice.label();
+            Self::label(
+                draw,
+                &text,
+                Point {
+                    x: rect.x + 24.,
+                    y: rect.y + rect.height * 0.82,
                 },
                 34.,
             )?;

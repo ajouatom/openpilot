@@ -14,33 +14,48 @@ const EN = {
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
   orin_trial: "trial", orin_pending: "waiting for reconnect",
-
+  orin_saved: "Saved. Jetson USB applies the model when it reconnects while parked.",
+  orin_contract_unverified: "Jetson model contract unverified",
+  orin_engine_unavailable: "Prepared engine unavailable on Jetson USB",
+  orin_engine_rejected: "Jetson engine failed verification",
+  orin_engine_timeout: "Jetson engine preparation timed out",
+  orin_engine_error: "Jetson reported an engine preparation error",
+  t6w5_jetson_only: "N16 KR T6w5 is available only through Jetson USB.",
+  orin_t6w5_noo: "In NOO mode 2, Jetlink sends zeroed navigation commands to T6w5. Its auxiliary outputs are excluded from driving control.",
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
-  ["default", null],
-  ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
-  ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
+  { id: "default" },
+  { id: "n16", name: "N16 Nav", sha256: "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a", noo: true },
+  { id: "n16-kr-v8", name: "N16 KR v8", sha256: "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e", noo: true },
 ];
 const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
+
+function orinModels(library) { return library?.orin_models || ORIN_CHOICES; }
+function unavailableReason(model) {
+  return t(Object.hasOwn(EN, model.blocked_reason) ? model.blocked_reason : "internal_unavailable");
+}
 
 async function action(kind, model, host = null) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
     renderLibrary(response.library, true, host);
-    if (typeof showAppToast === "function") showAppToast(t(kind === "internal" ? "internal_saved" : "saved"));
+    const savedMessage = { internal: "internal_saved", orin: "orin_saved", select: "saved" };
+    if (typeof showAppToast === "function") showAppToast(t(savedMessage[kind]));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
   } catch (error) {
-    if (typeof showAppToast === "function") showAppToast(error?.message || String(error), { tone: "error" });
+    const message = error?.message || String(error);
+    const code = error?.payload?.error || message;
+    if (typeof showAppToast === "function") showAppToast(Object.hasOwn(EN, code) ? t(code) : message, { tone: "error" });
     return false;
   }
 }
 export function hostModelName(library, host) {
   const sha = String(host?.sha256 || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(sha)) return "";
-  return ORIN_CHOICES.find(([, , hash]) => hash === sha)?.[1]
+  return orinModels(library).find(model => model.sha256 === sha)?.name
     || library?.models?.find(model => model.jetson_sha256 === sha)?.name
     || (sha === CINQUE_V2 ? "Cinque v2" : sha.slice(0, 12));
 }
@@ -49,8 +64,9 @@ function hostModel(library, host) {
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
   const known = library.models.find(model => model.jetson_sha256 === sha);
-  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
-  return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
+  const noo = orinModels(library).find(model => model.sha256 === sha)?.noo
+    ?? (known ? Boolean(known.noo) : undefined);
+  return typeof noo === "boolean" ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
 }
 function progressText(preparation) {
   if (!preparation?.stage) return "";
@@ -75,7 +91,13 @@ function internalLastLine(internal) {
   const last = internal?.last;
   if (!last?.running) return "";
   const running = `${t("internal_running")}: ${internalModelName(internal, last.running)}`;
-  if (last.error) return `${running} · ${internalModelName(internal, last.selected)} ${t("internal_failed")} (${last.error})`;
+  if (last.error) {
+    const model = internal.models.find(model => model.id === last.selected);
+    const reason = model?.blocked_reason ? unavailableReason(model) : last.error;
+    return `${running} · ${internalModelName(internal, last.selected)} ${t("internal_failed")} (${reason})`;
+  }
+  const selected = internal.models.find(model => model.id === internal.selected);
+  if (selected?.blocked_reason) return `${running} · ${selected.name} (${unavailableReason(selected)})`;
   if (last.selected !== internal.selected) return `${running} · ${internalModelName(internal, internal.selected)} ${t("internal_pending")}`;
   return running;
 }
@@ -122,7 +144,8 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
+    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model,
+    library.orin_models, internal,
     host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
@@ -133,14 +156,18 @@ export function renderLibrary(library, force = false, host = null) {
     internalSelect.setAttribute("aria-label", t("internal"));
     for (const model of internal.models) {
       // A bundle that is not on the device cannot run; keep it visible but not selectable.
-      const option = text("option", model.available === false ? `${model.name} (${t("internal_unavailable")})` : model.name);
-      if (model.available === false && model.id !== internal.selected) option.disabled = true;
+      const option = text("option", model.available === false ? `${model.name} (${unavailableReason(model)})` : model.name);
+      if (model.available === false && (model.blocked_reason || model.id !== internal.selected)) option.disabled = true;
       option.value = model.id;
       internalSelect.append(option);
     }
     internalSelect.value = internal.selected;
     internalLabel.append(internalSelect);
     internalSelect.addEventListener("change", async () => {
+      if (!internal.models.some(model => model.id === internalSelect.value && model.available !== false)) {
+        internalSelect.value = internal.selected;
+        return;
+      }
       internalSelect.disabled = true;
       editor.dataset.busy = "1";
       const saved = await action("internal", internalSelect.value);
@@ -176,17 +203,27 @@ export function renderLibrary(library, force = false, host = null) {
     select.disabled = false;
   });
   editor.append(label);
-  const orinChoice = ORIN_CHOICES.find(([id]) => id === library.orin_model);
-  if (orinChoice) {
+  const choices = orinModels(library);
+  const orinChoice = choices.find(model => model.id === library.orin_model);
+  if (library.orin_model || library.orin_models) {
     const orinLabel = text("label", t("orin_label"));
     const orin = document.createElement("select");
-    for (const [id, name] of ORIN_CHOICES) {
-      const option = text("option", id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name);
+    orin.setAttribute("aria-label", t("orin_label"));
+    for (const model of choices) {
+      const { id, name, available } = model;
+      const label = id === "default" ? t("orin_default") : name;
+      const suffix = available === false ? unavailableReason(model) : id === "n16-kr-v8" ? t("orin_trial") : "";
+      const option = text("option", suffix ? `${label} (${suffix})` : label);
       option.value = id;
+      option.disabled = available === false;
       orin.append(option);
     }
-    orin.value = orinChoice[0];
+    orin.value = orinChoice?.id || "";
     orin.addEventListener("change", async () => {
+      if (!choices.some(model => model.id === orin.value && model.available !== false)) {
+        orin.value = orinChoice?.id || "";
+        return;
+      }
       orin.disabled = true;
       editor.dataset.busy = "1";
       const saved = await action("orin", orin.value, host);
@@ -196,16 +233,18 @@ export function renderLibrary(library, force = false, host = null) {
     });
     orinLabel.append(orin);
     editor.append(orinLabel);
-    const [, name, sha] = orinChoice;
-    if (sha) {
-      const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === sha;
-      const pending = connected ? "" : ` · ${t("orin_pending")}`;
-      editor.append(text("p", `${t("app_pick")}: ${name}${pending}`));
+    if (orinChoice?.sha256) {
+      const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === orinChoice.sha256;
+      const pending = orinChoice.available === false ? unavailableReason(orinChoice) : connected ? "" : t("orin_pending");
+      editor.append(text("p", [`${t("app_pick")}: ${orinChoice.name}`, pending].filter(Boolean).join(" · ")));
     }
+  }
+  if (orinChoice?.id === "n16-kr-t6w5") {
+    editor.append(text("p", `${t("t6w5_jetson_only")} ${t("orin_t6w5_noo")}`));
   }
   if (hostText) editor.append(text("p", hostText));
   const picked = library.models.find(m => m.id === library.app_pick?.model);
-  if (picked && !orinChoice?.[2]) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
+  if (picked && !orinChoice?.sha256) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
   editor.append(text("p", t("shared")));
   if (library.reboot_required) editor.append(text("p", t("saved")));
 }

@@ -361,6 +361,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccnc_map"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "det_rules",
+ "openpilot-cereal",
+]
+
+[[package]]
+name = "ccnc_vision_msg"
+version = "0.1.0"
+
+[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -911,6 +924,10 @@ checksum = "ffdd80ce8ce993de27e9f063a444a4d53ce8e8db4c1f00cc03af5ad5a9867a1e"
 dependencies = [
  "cipher",
 ]
+
+[[package]]
+name = "det_rules"
+version = "0.1.0"
 
 [[package]]
 name = "digest"
@@ -2336,6 +2353,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "capnp",
+ "ccnc_map",
  "chrono",
  "cmac",
  "libc",
@@ -2343,11 +2361,13 @@ dependencies = [
  "num-traits",
  "openpilot-blink",
  "openpilot-can",
+ "openpilot-carrot-state",
  "openpilot-cereal",
  "openpilot-control-policy",
  "openpilot-desire",
  "openpilot-logging",
  "openpilot-managed-entry",
+ "openpilot-mapsd",
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
@@ -2535,7 +2555,60 @@ dependencies = [
  "capnp",
  "num-traits",
  "openpilot-cereal",
+ "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openpilot-ccnc-lane-type"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "libc",
+ "openpilot-carrot-state",
+ "openpilot-cereal",
+ "openpilot-messaging",
+ "openpilot-msgq",
+ "openpilot-opencv-runtime",
+ "openpilot-params",
+ "openpilot-xiaoge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+]
+
+[[package]]
+name = "openpilot-ccnc-mapd"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "ccnc_map",
+ "ccnc_vision_msg",
+ "libc",
+ "openpilot-cereal",
+ "openpilot-messaging",
+ "openpilot-msgq",
+ "rustix",
+ "sha2",
+ "signal-hook",
+]
+
+[[package]]
+name = "openpilot-ccnc-visiond"
+version = "0.1.0"
+dependencies = [
+ "ccnc_vision_msg",
+ "libc",
+ "openpilot-messaging",
+ "openpilot-msgq",
+ "openpilot-opencv-runtime",
+ "openpilot-xiaoge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
 ]
 
 [[package]]
@@ -4007,6 +4080,7 @@ dependencies = [
  "libc",
  "num-traits",
  "openpilot-agnos",
+ "openpilot-carrot-state",
  "openpilot-cereal",
  "openpilot-hardware-control",
  "openpilot-hardware-info",

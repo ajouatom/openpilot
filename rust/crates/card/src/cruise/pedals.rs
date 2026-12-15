@@ -1,4 +1,7 @@
-use super::{CruiseCarrot, Number};
+use super::{
+    camera_hold::{Increase, SpeedInputs},
+    CruiseCarrot, Number,
+};
 use crate::core::Error;
 use openpilot_cereal::car_capnp::car_state;
 
@@ -147,9 +150,11 @@ impl CruiseCarrot {
         cs: car_state::Reader<'_>,
         enabled: bool,
         mut speed: Number,
-    ) -> Result<Number, Error> {
+        before_camera: Option<Number>,
+    ) -> Result<(Number, bool), Error> {
         let ego = Number::int(self.s.v_ego_kph_set);
         let v = f64::from(cs.get_v_ego());
+        let mut gas_adjusted = false;
         if !enabled {
             self.s._paddle_resume_kph = 0.;
         }
@@ -180,7 +185,14 @@ impl CruiseCarrot {
                     speed = ego;
                 }
             } else {
-                speed = self.desired(speed)?;
+                // A cap on this frame must not create a new pedal request.
+                let reference = before_camera.unwrap_or(speed);
+                let target = self.desired(reference)?;
+                gas_adjusted =
+                    self.limit_set_speed(target).value != self.limit_set_speed(reference).value;
+                if gas_adjusted || before_camera.is_none() {
+                    speed = target;
+                }
             }
         } else if self.s._gas_pressed_count == -1 {
             if 0. < self.s.d_rel && self.s.d_rel < v * 0.8 {
@@ -381,8 +393,13 @@ impl CruiseCarrot {
                     false,
                 );
             }
-            if ego.value > speed.value && self.s.auto_gas_sync_speed != 0 {
-                speed = ego;
+            let reference = before_camera.unwrap_or(speed);
+            if ego.value > reference.value && self.s.auto_gas_sync_speed != 0 {
+                gas_adjusted =
+                    self.limit_set_speed(ego).value > self.limit_set_speed(reference).value;
+                if gas_adjusted || before_camera.is_none() {
+                    speed = ego;
+                }
             }
         }
         if self.s._gas_pressed_count == 1 || v < 0.1 {
@@ -399,10 +416,16 @@ impl CruiseCarrot {
         } else if self.s._brake_pressed_count > 0 {
             self.s._pause_auto_speed_up = true;
         }
-        Ok(self.auto_speed_up(speed))
+        Ok((speed, gas_adjusted))
     }
-    pub(super) fn auto_speed_up(&mut self, mut speed: Number) -> Number {
-        if !self.s._pause_auto_speed_up && self.s.apply_model_speed != 0. {
+    pub(super) fn auto_speed_up(
+        &mut self,
+        mut speed: Number,
+        inputs: SpeedInputs,
+        command: bool,
+    ) -> (Number, bool) {
+        let camera_active = self.s.camera_speed_hold.active();
+        let model_target = (self.s.apply_model_speed != 0.).then(|| {
             let model = self.s.model_v_kph * self.s.apply_model_speed.abs();
             // carrot capped with `nRoadLimitSpeed * 1.1` unconditionally; with no
             // road limit (0) a negative ApplyModelSpeed set the cruise speed to 0,
@@ -415,38 +438,83 @@ impl CruiseCarrot {
                 0.
             };
             if self.s.apply_model_speed < 0. {
-                speed = Number::float(model.min(apply));
-            } else if speed.value < apply {
-                speed = Number::float(apply);
+                model.min(apply)
+            } else {
+                apply
+            }
+        });
+        let limit = self.s.n_road_limit_speed * self.s.auto_speed_upto_road_speed_limit;
+        let lead_ceiling = self.s.v_lead_kph + 5.;
+        let lead_outside_range = self.s.d_rel == 0. || self.s.d_rel >= 65.;
+        let increases = if command && camera_active {
+            Increase::explicit(inputs)
+        } else {
+            self.s.camera_speed_hold.auto_increases(
+                inputs,
+                speed.value,
+                model_target.filter(|_| self.s.apply_model_speed < 0. || inputs.road_limit != 0),
+                if lead_outside_range { 0. } else { lead_ceiling },
+                lead_outside_range || lead_ceiling <= speed.value - 2.,
+                lead_ceiling > speed.value
+                    && limit > speed.value
+                    && (0. ..60.).contains(&self.s.d_rel),
+            )
+        };
+        if !self.s._pause_auto_speed_up
+            && (!camera_active || inputs.model.is_some())
+            && (!command || increases.model)
+        {
+            if let Some(target) = model_target {
+                if self.s.apply_model_speed < 0. {
+                    let target = Number::float(target);
+                    speed = if increases.model {
+                        target
+                    } else {
+                        speed.min(target)
+                    };
+                } else if increases.model && speed.value < target {
+                    speed = Number::float(target);
+                }
             }
         }
-        let limit = self.s.n_road_limit_speed * self.s.auto_speed_upto_road_speed_limit;
         if limit < 1. {
-            return speed;
+            return (speed, false);
         }
         if self.s.auto_road_speed_limit_offset > 0 {
             self.s._v_cruise_kph_at_brake = Number::int(
                 self.s.n_road_limit_speed + f64::from(self.s.auto_road_speed_limit_offset),
             );
         }
-        if !self.s._pause_auto_speed_up
-            && self.s.v_lead_kph + 5. > speed.value
+        let mut road_increase = false;
+        if increases.lead
+            && !self.s._pause_auto_speed_up
+            && lead_ceiling > speed.value
             && speed.value < limit
             && self.s.d_rel < 60.
         {
             speed = Number::float((speed.value + 5.).min(limit));
         } else if self.s.auto_road_speed_adjust < 0.
-            && self.s.n_road_limit_speed != self.s.n_road_limit_speed_last
+            && (!command || increases.road)
+            && (increases.confirmed_road_increase
+                || self.s.n_road_limit_speed != self.s.n_road_limit_speed_last)
         {
-            speed = if self.s.auto_road_speed_limit_offset < 0 {
+            let target = if self.s.auto_road_speed_limit_offset < 0 {
                 Number::float(self.s.n_road_limit_speed * self.s.auto_navi_speed_safety_factor)
             } else {
                 Number::int(
                     self.s.n_road_limit_speed + f64::from(self.s.auto_road_speed_limit_offset),
                 )
             };
+            road_increase = increases.confirmed_road_increase
+                && self.limit_set_speed(target).value > self.limit_set_speed(speed).value;
+            speed = if increases.road {
+                target
+            } else {
+                speed.min(target)
+            };
         } else if self.s.n_road_limit_speed < self.s.n_road_limit_speed_last
             && self.s.auto_road_speed_adjust > 0.
+            && (!command || increases.road)
         {
             let limit = self.s.n_road_limit_speed * self.s.auto_road_speed_adjust
                 + speed.value * (1. - self.s.auto_road_speed_adjust);
@@ -455,7 +523,7 @@ impl CruiseCarrot {
         }
         self.s.road_limit_kph = limit;
         self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
-        speed
+        (speed, road_increase)
     }
     pub(super) fn desired(&self, mut speed: Number) -> Result<Number, Error> {
         if self.s._cruise_button_mode == 3 {
@@ -499,6 +567,7 @@ pub(super) mod tests {
     use super::super::{
         assistant_speed::AssistantSpeed, number::Number, state::CruiseState, CruiseCarrot,
     };
+    use super::SpeedInputs;
     use openpilot_desire::command::CommandReader;
 
     pub(in crate::cruise) fn cruise() -> CruiseCarrot {
@@ -521,18 +590,72 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn camera_hold_blocks_automatic_increases_without_blocking_reductions() {
+        let mut c = cruise();
+        c.s.n_road_limit_speed = 120.;
+        c.s.apply_model_speed = 1.05;
+        c.s.model_v_kph = 120.894;
+        c.s.camera_speed_hold = super::super::camera_hold::CameraSpeedHold::Tracking {
+            limit: 100.,
+            adjusted: false,
+            road: None,
+        };
+        let inputs = SpeedInputs {
+            model: Some(1.),
+            ..Default::default()
+        };
+        assert_eq!(
+            c.auto_speed_up(Number::float(105.), inputs, false).0.value,
+            105.
+        );
+
+        c.s.apply_model_speed = -1.;
+        c.s.model_v_kph = 95.;
+        c.s.auto_speed_upto_road_speed_limit = 1.;
+        c.s.v_lead_kph = 110.;
+        c.s.d_rel = 35.;
+        assert_eq!(
+            c.auto_speed_up(Number::float(105.), inputs, false).0.value,
+            95.
+        );
+
+        c.s.auto_road_speed_adjust = -1.;
+        c.s.n_road_limit_speed = 90.;
+        assert_eq!(
+            c.auto_speed_up(Number::float(105.), inputs, false).0.value,
+            90.
+        );
+
+        c.s.camera_speed_hold = Default::default();
+        c.s.n_road_limit_speed = 120.;
+        c.s.auto_road_speed_adjust = 0.;
+        c.s.apply_model_speed = 1.05;
+        c.s.model_v_kph = 120.894;
+        assert!(
+            (c.auto_speed_up(Number::float(105.), inputs, false).0.value - 126.9387).abs() < 1e-6
+        );
+    }
+
+    #[test]
     fn a_negative_model_speed_without_a_road_limit_follows_the_model() {
         let mut c = cruise();
         c.s.apply_model_speed = -1.;
         c.s.model_v_kph = 72.;
         c.s.n_road_limit_speed = 0.;
         // carrot computed min(model, 0) here: the set speed collapsed to 0.
-        assert_eq!(c.auto_speed_up(Number::float(100.)).value, 72.);
+        let inputs = SpeedInputs::default();
+        assert_eq!(
+            c.auto_speed_up(Number::float(100.), inputs, false).0.value,
+            72.
+        );
         c.s.n_road_limit_speed = 50.;
-        assert!((c.auto_speed_up(Number::float(100.)).value - 55.).abs() < 1e-9);
+        assert!((c.auto_speed_up(Number::float(100.), inputs, false).0.value - 55.).abs() < 1e-9);
         // A positive ratio still never raises the speed without a road limit.
         c.s.apply_model_speed = 1.;
         c.s.n_road_limit_speed = 0.;
-        assert_eq!(c.auto_speed_up(Number::float(40.)).value, 40.);
+        assert_eq!(
+            c.auto_speed_up(Number::float(40.), inputs, false).0.value,
+            40.
+        );
     }
 }

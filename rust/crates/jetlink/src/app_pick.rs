@@ -53,6 +53,8 @@ pub fn read(cache: &Path) -> Option<AppPick> {
         .ok()?;
     let pick: AppPick = serde_json::from_slice(&bytes).ok()?;
     (pick.spec.validate().is_ok()
+        && pick.model != crate::jetson_pick::T6W5_ID
+        && pick.spec.sha256 != crate::jetson_pick::T6W5_SHA
         && pick.at.is_finite()
         && pick.at > 0.
         && pick.url.starts_with("https://")
@@ -76,6 +78,12 @@ pub fn failed(cache: &Path, pick: &AppPick) {
 }
 
 pub fn write(cache: &Path, pick: &AppPick) -> Result<(), Error> {
+    if pick.model == crate::jetson_pick::T6W5_ID || pick.spec.sha256 == crate::jetson_pick::T6W5_SHA
+    {
+        return Err(Error::Contract(
+            "N16 KR T6w5 requires a verified Orin USB engine",
+        ));
+    }
     pick.spec.validate()?;
     std::fs::create_dir_all(cache)?;
     let mut staging = tempfile::NamedTempFile::new_in(cache)?;
