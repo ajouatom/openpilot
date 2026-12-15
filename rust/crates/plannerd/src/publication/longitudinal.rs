@@ -12,7 +12,6 @@ use num_traits::ToPrimitive;
 use openpilot_cereal::log_capnp::{
     event,
     longitudinal_plan::{FastLeadReason, LongitudinalPlanSource, PlanningTrigger},
-    onroad_event::EventName,
 };
 
 #[derive(Clone, Copy)]
@@ -109,13 +108,7 @@ pub fn longitudinal(
         u32::try_from(carrot.events.len()).map_err(|_| Error::Contract("planning event count"))?,
     );
     for (index, name) in carrot.events.iter().enumerate() {
-        if !matches!(
-            name,
-            EventName::AudioRefuse
-                | EventName::TrafficStopping
-                | EventName::TrafficSignGreen
-                | EventName::TrafficSignChanged
-        ) {
+        if !CarrotPlanner::publishable_event(*name) {
             return Err(Error::Contract("unrecognized Carrot planner event"));
         }
         let mut event = events

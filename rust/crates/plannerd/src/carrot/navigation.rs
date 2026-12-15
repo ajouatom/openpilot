@@ -46,8 +46,7 @@ impl CarrotPlanner {
         }
         self.active_carrot = navigation.active_carrot;
         self.distance_to_turn = navigation.x_dist_to_turn;
-        let active =
-            self.active_carrot > 1 && 0. < self.distance_to_turn && self.distance_to_turn < 100.;
+        let active = atc_active(navigation);
         self.atc_type.clone_from(&navigation.atc_type);
         (minimum(cruise, navigation.desired_speed), active)
     }
@@ -75,5 +74,39 @@ impl CarrotPlanner {
             self.eco_target_speed = 0.;
         }
         apply
+    }
+}
+
+/// carrot-wip 1cf494712: Carrot guidance, or a turn from stock or Mapbox
+/// guidance (`xTurnInfo` above 0), within 100 m of the turn. Its third term,
+/// `vehicleNaviAtcActive`, has no carrotMan field here (stock guidance is not
+/// published by carrot-man yet).
+fn atc_active(navigation: &Navigation) -> bool {
+    (navigation.active_carrot > 1 || navigation.x_turn_info > 0)
+        && 0. < navigation.x_dist_to_turn
+        && navigation.x_dist_to_turn < 100.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{atc_active, Navigation};
+
+    #[test]
+    fn carrot_stock_and_mapbox_turns_count_within_100_m() {
+        let at = |active_carrot, x_turn_info, x_dist_to_turn| {
+            atc_active(&Navigation {
+                active_carrot,
+                x_turn_info,
+                x_dist_to_turn,
+                ..Navigation::default()
+            })
+        };
+        assert!(at(2, -1, 50.));
+        assert!(at(0, 1, 50.));
+        assert!(at(1, 7, 99.));
+        assert!(!at(1, -1, 50.));
+        assert!(!at(0, 0, 50.));
+        assert!(!at(2, 1, 100.));
+        assert!(!at(0, 1, 0.));
     }
 }
