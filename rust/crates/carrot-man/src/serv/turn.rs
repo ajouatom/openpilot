@@ -30,7 +30,7 @@ pub fn turn_mapping(kind: i64, instruction: bool) -> (&'static str, &'static str
         _ => ("invalid", "", -1),
     }
 }
-fn interpolate(x: f64, bp: &[f64], values: &[f64]) -> f64 {
+pub(super) fn interpolate(x: f64, bp: &[f64], values: &[f64]) -> f64 {
     if x <= bp[0] {
         return values[0];
     }
@@ -126,19 +126,82 @@ impl CarrotServ {
         let road_speed = self.nav.road_limit;
         let (highway, controlled_access) = self.speed.atc_road;
         let controlled_access = controlled_access || highway;
-        let mut turn_speed = self.settings.auto_turn_speed;
+        let stock = self.vehicle_tbt.active;
+        // VehicleNaviAtcSeparateSettings: stock guidance has its own ATC values.
+        // AutoTurnControlHighwaySpeed is no registered key in carrot: always 0.
+        let use_stock = stock && self.settings.vehicle_navi_atc_separate;
+        let (mut turn_speed, turn_end, map_change, highway_speed) = if use_stock {
+            (
+                self.settings.vehicle_navi_atc_turn_speed,
+                self.settings.vehicle_navi_atc_turn_end,
+                i64::from(self.settings.vehicle_navi_atc_map_change),
+                self.settings.vehicle_navi_atc_highway_speed,
+            )
+        } else {
+            (
+                self.settings.auto_turn_speed,
+                self.settings.auto_turn_end,
+                self.settings.auto_turn_map_change,
+                0.,
+            )
+        };
         let mut fork_speed = road_speed;
+        let display_type = self.vehicle_tbt.display_type;
+        let ramp_fork = if controlled_access && matches!(turn_info, 1..=4) && check {
+            let (approach, _) = self
+                .speed
+                .atc_approach
+                .update(turn_info, distance, v_ego_kph, road_speed, true);
+            self.ramp_fork_speed(cs, turn_info, distance, approach, highway)
+        } else {
+            None
+        };
         // carrot_serv update_auto_turn: on a controlled-access road a turn or a
         // fork keeps most of its approach speed; a ramp's 40 km/h sign no
         // longer sets the fork target (68-79 -> 40-50 km/h at nearly straight
-        // forks: 00000380, 0000039c, 000003a2).
-        if controlled_access && matches!(turn_info, 1..=4) {
+        // forks: 00000380, 0000039c, 000003a2). The ramp's own curve, when
+        // known, sets it instead.
+        if let Some(speed) = ramp_fork {
+            turn_speed = speed;
+            fork_speed = speed;
+        } else if highway && highway_speed > 0. {
+            turn_speed = highway_speed;
+            fork_speed = highway_speed;
+        } else if controlled_access && matches!(turn_info, 1..=4) {
             let (approach, main_limit) = self
                 .speed
                 .atc_approach
                 .update(turn_info, distance, v_ego_kph, road_speed, check);
-            turn_speed = road_speed.max(super::atc::adaptive_speed(approach, main_limit));
+            let adaptive = super::atc::adaptive_speed(approach, main_limit);
+            // A stock off-ramp exit is never raised back to the main line's limit.
+            turn_speed = if stock && super::vehicle_tbt::off_ramp(display_type, turn_info) {
+                adaptive
+            } else {
+                road_speed.max(adaptive)
+            };
             fork_speed = turn_speed;
+        } else if matches!(turn_info, 1 | 2) && stock {
+            let configured = turn_speed;
+            if super::atc::SLIGHT_TURN_DISPLAY_TYPES.contains(&display_type) {
+                turn_speed = turn_speed.max(road_speed.min(super::atc::SLIGHT_TURN_MIN_KPH));
+            }
+            if check {
+                let (approach, _) = self
+                    .speed
+                    .atc_approach
+                    .update(turn_info, distance, v_ego_kph, road_speed, true);
+                let angle = self.turn_angle.update(
+                    self.speed.tick_now,
+                    turn_info,
+                    distance,
+                    super::map_status::read_turn_status,
+                );
+                if angle.is_some() {
+                    turn_speed = turn_speed.max(super::atc::city_turn_speed(
+                        angle, configured, road_speed, approach,
+                    ));
+                }
+            }
         }
         let fork_start = interpolate(self.nav.road_limit, &[30., 50., 100.], &[160., 200., 350.]);
         let turn_start = interpolate(
@@ -185,7 +248,6 @@ impl CarrotServ {
         // whatever the lanes to cross: three changes at 100 km/h in 350 m.
         let fork_lane_start =
             lane_changes_start(self.nav.road_limit.max(30.) / 3.6 * FORK_FINISH_S);
-        let turn_end = self.settings.auto_turn_end;
         // UseHiPass: no forced slowdown at a tollgate.
         let tollgate_speed = if self.settings.use_hipass {
             0.
@@ -252,7 +314,7 @@ impl CarrotServ {
                 .into();
             }
         }
-        if self.settings.auto_turn_map_change > 0 && check {
+        if map_change > 0 && check {
             match self.speed.atc_activate_count {
                 2 => {
                     self.command.command_index += 100;
@@ -296,8 +358,22 @@ impl CarrotServ {
                 .update(cs, turn_info, distance, highway);
         // A cancelled fork and a fork left that stays on the main line do not slow.
         let desired = if speed > 0. && distance > 0. && !paused && !keep_mainline {
+            let mut approach = distance - end;
+            // The TBT point lies past where the exit lane opens: on a confirmed
+            // approach to the taper, allow for the speed controller's response.
+            if check
+                && ramp_fork.is_some()
+                && super::atc::confirmed_exit_taper(
+                    cs,
+                    self.vehicle_curve_enabled(cs),
+                    turn_info,
+                    distance,
+                )
+            {
+                approach -= (v_ego_kph / 3.6).max(0.) * super::atc::RAMP_TAPER_LEAD_S;
+            }
             250_f64.min(super::speed::current_speed(
-                distance - end,
+                approach,
                 (speed, 2.),
                 self.settings.deceleration,
             ))
@@ -540,6 +616,137 @@ mod uturn_arrive_tests {
             let near = s.auto_turn((turn, 60.), Some(&car), true);
             assert_eq!(near.desired < 250., slows, "{turn} {side} near");
         }
+    }
+
+    /// test_stock_atc_highway_speed_follows_road_class_and_settings
+    #[test]
+    fn the_stock_highway_speed_needs_separate_settings_and_a_highway() {
+        for (separate, highway, stock_speed, expected) in [
+            (true, true, 70., 70.),
+            (true, true, 0., 57.6),
+            (true, false, 70., 15.),
+            (false, true, 70., 57.6),
+            (false, false, 70., 30.),
+        ] {
+            let mut s = serv();
+            s.nav.road_limit = 30.;
+            s.settings.auto_turn_speed = 30.;
+            s.settings.vehicle_navi_atc_separate = separate;
+            s.settings.vehicle_navi_atc_turn_speed = 15.;
+            s.settings.vehicle_navi_atc_highway_speed = stock_speed;
+            s.vehicle_tbt.active = true;
+            s.vehicle_tbt.display_type = 0x43;
+            s.speed.atc_road = (highway, highway);
+            let car = CarState {
+                v_ego: 72. / 3.6,
+                ..CarState::default()
+            };
+            let speed = s.auto_turn((2, 20.), Some(&car), true).speed;
+            assert!(
+                (speed - expected).abs() < 1e-6,
+                "{separate} {highway}: {speed}"
+            );
+        }
+    }
+
+    /// test_city_turns_keep_configured_speed_and_slight_turns_are_eased
+    #[test]
+    fn stock_slight_turns_ease_to_40_and_off_ramps_stay_below_the_main_limit() {
+        let mut s = serv();
+        s.settings.auto_turn_speed = 25.;
+        s.nav.road_limit = 60.;
+        let at = |kph: f64| CarState {
+            v_ego: kph / 3.6,
+            ..CarState::default()
+        };
+        assert_eq!(s.auto_turn((2, 100.), Some(&at(50.)), true).speed, 25.);
+        s.vehicle_tbt.active = true;
+        s.vehicle_tbt.display_type = 0x47;
+        assert_eq!(s.auto_turn((1, 100.), Some(&at(50.)), true).speed, 40.);
+        for exit in [0x51, 0x2C, 0x42] {
+            s.vehicle_tbt.display_type = exit;
+            assert_eq!(s.auto_turn((2, 100.), Some(&at(55.)), true).speed, 40.);
+        }
+        s.vehicle_tbt.display_type = 0x47;
+        s.nav.road_limit = 30.;
+        assert_eq!(
+            s.auto_turn((1, 100.), Some(&at(50.)), true).speed,
+            30.,
+            "never above the limit"
+        );
+        // test_stock_off_ramp_exit_uses_adaptive_speed_below_mainline_limit
+        for (display_type, expected) in [
+            (0x11, 84.),
+            (0xA4, 84.),
+            (0x51, 84.),
+            (0x93, 84.),
+            (0x95, 84.),
+            (0x2C, 84.),
+            (0x42, 100.),
+        ] {
+            let mut s = serv();
+            s.vehicle_tbt.active = true;
+            s.vehicle_tbt.display_type = display_type;
+            s.speed.atc_road = (true, true);
+            s.nav.road_limit = 100.;
+            s.auto_turn((4, 600.), Some(&at(105.)), true);
+            let speed = s.auto_turn((4, 300.), Some(&at(105.)), true).speed;
+            assert!(
+                (speed - expected).abs() < 1e-6,
+                "{display_type:#x}: {speed}"
+            );
+            s.nav.road_limit = 40.;
+            let near = s.auto_turn((4, 150.), Some(&at(80.)), true).speed;
+            assert!((near - 84.).abs() < 1e-6, "{display_type:#x}: {near}");
+        }
+    }
+
+    /// test_freeway_fork_speed_follows_ramp_curve,
+    /// test_freeway_fork_uses_armed_ramp_curves_before_the_tbt_point
+    #[test]
+    fn a_freeway_fork_follows_its_ramp_curve() {
+        let ramp = |distance: f64, speed: f64| CarState {
+            v_ego: 95. / 3.6,
+            vehicle_navi_curve_road_allowed: true,
+            vehicle_navi_curve_route_state: 0,
+            vehicle_navi_curve_is_ramp: true,
+            vehicle_navi_curve_distance: distance,
+            vehicle_navi_curve_speed: speed,
+            vehicle_navi_curve_curvature: -0.01,
+            ..CarState::default()
+        };
+        let fresh = || {
+            let mut s = serv();
+            s.nav.road_limit = 100.;
+            s.vehicle_tbt.active = true;
+            s.speed.atc_road = (true, true);
+            s.settings.curve_lower_limit = 30.;
+            s
+        };
+        let mut s = fresh();
+        // a gentle ramp: 70 km/h curve 600 m past the fork keeps the approach
+        s.auto_turn((4, 450.), Some(&ramp(900., 70.)), true);
+        let gentle = s.auto_turn((4, 300.), Some(&ramp(900., 70.)), true).speed;
+        assert!((gentle - 95.).abs() < 1e-6, "{gentle}");
+        // a 40 km/h loop 120 m past the fork
+        let loop_speed = s.auto_turn((4, 300.), Some(&ramp(420., 40.)), true).speed;
+        let expected = crate::serv::speed::current_speed(120., (40., 3.), 1.);
+        assert!((loop_speed - expected).abs() < 1e-6 && loop_speed > 40. && loop_speed < 65.);
+        // the profile dropping out keeps the curve-based target
+        let mut gone = ramp(420., 40.);
+        gone.vehicle_navi_curve_is_ramp = false;
+        gone.v_ego = 80. / 3.6;
+        assert!((s.auto_turn((4, 250.), Some(&gone), true).speed - expected).abs() < 1e-6);
+        // 0000035d s139: armed 84 km/h curve 180 m ahead, TBT 430 m to the gore
+        let mut armed = fresh();
+        let mut early = ramp(180., 84.);
+        early.v_ego = 93. / 3.6;
+        assert!((armed.auto_turn((4, 430.), Some(&early), true).speed - 84.).abs() < 1e-6);
+        // ramp curve control off: no ramp fork speed (adaptive instead)
+        let mut off = fresh();
+        off.settings.vehicle_ramp_curve_control = false;
+        off.auto_turn((4, 450.), Some(&ramp(900., 70.)), true);
+        assert!((off.auto_turn((4, 300.), Some(&ramp(900., 70.)), true).speed - 100.).abs() < 1e-6);
     }
 
     #[test]
