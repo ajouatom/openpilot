@@ -632,7 +632,11 @@ impl Kick {
         lateral_active: bool,
     ) -> Result<u8, Error> {
         let enabled = self.enabled();
-        if !enabled {
+        // My branch never configures KickOutput: no policy worker runs behind
+        // the lever Kick (kick_pulse asks for the lamp), so none of its
+        // journal writes do either, such as the TBT low-speed right-lamp mask.
+        // The pin-only no-lever / no-stock Kicks keep theirs.
+        if !enabled || !self.no_lever {
             self.worker = None;
             self.record = None;
         } else if initialized && self.worker.is_none() {
@@ -1410,6 +1414,24 @@ mod tests {
         kick.park_test(true, true, (false, false), 10., &settings);
         let frame = spas::frame(0x16a, 1, Some(spas::Direction::Left), 0);
         assert_eq!(kick.isolate(vec![frame], None, 10.1).len(), 1);
+    }
+
+    #[test]
+    fn the_lever_kick_runs_no_policy_worker() {
+        // My branch never configures KickOutput: no worker, so none of its
+        // journal writes (the TBT low-speed right mask) behind the lamp.
+        let (mut kick, _t, settings) = tester();
+        let subs = Subscribers::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let lane = LaneState::UNKNOWN;
+        let direction = kick
+            .request(cs, 10., true, &subs, &settings, lane, false)
+            .unwrap();
+        assert!(kick.worker.is_none() && kick.record.is_none());
+        assert_eq!(direction, 0);
     }
 
     fn waiting_after_a_refused_quiet(mode: i32) -> (Kick, CanWriter) {

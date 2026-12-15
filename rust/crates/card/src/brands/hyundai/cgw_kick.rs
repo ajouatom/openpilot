@@ -27,7 +27,7 @@
 //! 0x5B6, 5/6 0x5B6 alone (to tell which of the two lit a lamp).
 //!
 //! With `CanfdBlinkerKick` on as well, the request is my branch's
-//! `cgw_blinkers` (658496bd8) instead of the policy worker: `kick_pulse`
+//! `cgw_blinkers` (658496bd8) and no policy worker runs: `kick_pulse`
 //! (the driver's lane crossing, a model lane change start, a Bluetooth remote
 //! press) asks for the lamp. `ClassicCgwBlinker` stays the switch that lets
 //! panda admit CGW1; the lease, the journal and the isolation stay as they are.
@@ -368,7 +368,9 @@ impl CgwKick {
         settings: &Params,
     ) -> Result<u8, Error> {
         let enabled = self.enabled();
-        if !enabled {
+        // With CanfdBlinkerKick, kick_pulse asks for the lamp: my branch's
+        // cgw_blinkers runs no policy worker, so none of its journal writes.
+        if !enabled || self.kick_setting {
             self.worker = None;
             self.record = None;
         } else if initialized && self.worker.is_none() {
@@ -1011,5 +1013,24 @@ mod tests {
         assert_eq!(bench.k.direction, 2);
         assert!(sent.iter().all(|(_, d)| (d[5] >> 1) & 3 == 1));
         assert!(!bench.k.pulse.remote_pulse, "the press is not taken");
+    }
+
+    #[test]
+    fn with_canfd_blinker_kick_no_policy_worker_runs() {
+        // My branch's cgw_blinkers: kick_pulse alone, no worker or its journal.
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        let subs = Subscribers::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        message
+            .init_root::<car_state::Builder<'_>>()
+            .set_gear_shifter(car_state::GearShifter::Drive);
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let mut bench = Bench::new();
+        let direction = bench.k.request(cs, 10., true, &subs, &settings).unwrap();
+        assert!(bench.k.worker.is_none() && bench.k.record.is_none());
+        assert_eq!(direction, 0);
     }
 }
