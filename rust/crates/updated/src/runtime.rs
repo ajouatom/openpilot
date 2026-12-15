@@ -99,8 +99,16 @@ impl LoopState {
             self.failed_count = 0;
             Ok(false)
         })();
-        // Retrying every 5 min would fetch again just to meet the same full disk.
-        let storage_short = matches!(attempt, Err(Error::Storage { .. }));
+        // Retrying every 5 min would fetch again just to meet the same full disk
+        // or the same fetch time limit.
+        let wait_long = matches!(
+            attempt,
+            Err(Error::Storage { .. }
+                | Error::Command {
+                    code: crate::updater::FETCH_TIMED_OUT,
+                    ..
+                })
+        );
         let failure = match attempt {
             Ok(true) => {
                 return Ok(Cycle {
@@ -162,7 +170,7 @@ impl LoopState {
         }
         wake.clear_request()?;
         Ok(Cycle {
-            wait_seconds: if self.failed_count > 0 && !storage_short {
+            wait_seconds: if self.failed_count > 0 && !wait_long {
                 300
             } else {
                 5400

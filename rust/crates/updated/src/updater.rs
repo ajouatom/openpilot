@@ -218,10 +218,34 @@ impl<'a> Updater<'a> {
             Some(&merged),
         )?;
         let branch = self.target_branch()?;
+        let shallow = self
+            .context
+            .commands
+            .run(
+                &args(&["git", "rev-parse", "--is-shallow-repository"]),
+                Some(&merged),
+            )?
+            .trim()
+            == "true";
+        let tip_here = match self
+            .branch_hash(&branch)
+            .filter(|tip| shallow && !tip.is_empty())
+        {
+            Some(tip) => match self
+                .context
+                .commands
+                .run(&args(&["git", "cat-file", "-e", &tip]), Some(&merged))
+            {
+                Ok(_) => true,
+                Err(Error::Command { .. }) => false,
+                Err(error) => return Err(error),
+            },
+            None => false,
+        };
         let output = self
             .context
             .commands
-            .run(&args(&["git", "fetch", "origin", &branch]), Some(&merged))?;
+            .run(&fetch_command(&branch, shallow, tip_here), Some(&merged))?;
         report::info(self.context.logger, &format!("git fetch success: {output}"))?;
         report::info(self.context.logger, "git reset in progress")?;
         let commands = [
@@ -271,6 +295,22 @@ impl<'a> Updater<'a> {
         Ok(())
     }
 }
+/// The exit code of a fetch stopped at its time limit (coreutils `timeout`).
+pub const FETCH_TIMED_OUT: i32 = 124;
+
+/// carrot-server's shallow-clone rule (git_config/shallow.rs): a tip not here
+/// yet is fetched at --depth=1, since without depth a tip that merged another
+/// line brings that line's whole history (GBs on 12-15); a tip already here is
+/// fetched without depth, which would cut its history. 180 s, the server's
+/// limit for one branch, bounds a stalled or oversized download.
+pub fn fetch_command(branch: &str, shallow: bool, tip_here: bool) -> Vec<String> {
+    let mut command = args(&["timeout", "180", "git", "fetch"]);
+    if shallow && !tip_here {
+        command.push("--depth=1".into());
+    }
+    command.extend(args(&["origin", branch]));
+    command
+}
 fn short(value: &str) -> String {
     value.chars().take(7).collect()
 }
@@ -292,4 +332,20 @@ pub fn remote_head(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((hash, branch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shallow_clone_fetches_a_new_tip_at_depth_one_within_the_limit() {
+        let fetch = |shallow, here| fetch_command("carrot-wip", shallow, here).join(" ");
+        let new_tip = "timeout 180 git fetch --depth=1 origin carrot-wip";
+        assert_eq!(fetch(true, false), new_tip);
+        // A tip already here keeps its history; a full clone keeps the fetch.
+        let whole = "timeout 180 git fetch origin carrot-wip";
+        assert_eq!(fetch(true, true), whole);
+        assert_eq!(fetch(false, false), whole);
+    }
 }
