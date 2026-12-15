@@ -100,11 +100,17 @@ impl Context<'_> {
                     "+refs/heads/{}:refs/remotes/{}/{}",
                     tracking.branch, tracking.remote, tracking.branch
                 );
-                self.git(
-                    &["fetch", "--quiet", &tracking.remote, &refspec],
-                    FETCH_TIMEOUT,
-                )
-                .await?
+                // Shallow clone: without depth a tip that merged another line
+                // brings its whole history (12-15: past this timeout every
+                // minute, each try leaving a partial pack behind).
+                // shortcut: the tip is not looked up first, so one already here is cut to depth 1 as well; fine while device_cleanup.sh cuts there anyway, ask the server first (ls-remote) if a deeper clone needs that history.
+                let shallow = self.text(&["rev-parse", "--is-shallow-repository"]).await? == "true";
+                let mut fetch = vec!["fetch", "--quiet"];
+                if shallow {
+                    fetch.push("--depth=1");
+                }
+                fetch.extend([tracking.remote.as_str(), refspec.as_str()]);
+                self.git(&fetch, FETCH_TIMEOUT).await?
             } else {
                 (0, String::new())
             };

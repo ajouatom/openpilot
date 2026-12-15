@@ -148,24 +148,22 @@ pub(super) fn run(
         )?;
         messages.push(format!("Enabled remote branch tracking for {selected}."));
     }
-    let mut fetch = vec!["fetch", "--prune", "--no-recurse-submodules", selected];
-    let reference = format!(
-        "+refs/heads/{}:refs/remotes/{selected}/{}",
-        prepared.target, prepared.target
-    );
-    if !prepared.target.is_empty() {
-        fetch.push(&reference);
-    }
-    let output = git(
-        repository,
-        &fetch,
-        Options {
-            deadline: Deadline::Float(180),
-            ..Options::default()
-        },
-    )?;
-    if !output.is_empty() {
-        messages.push(output);
+    let tip = heads.get(&prepared.target).map(String::as_str);
+    let fetch = super::shallow::repair_fetch(repository, selected, &prepared.target, tip)
+        .map_err(Failure::Caught)?;
+    if let Some(fetch) = fetch {
+        let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
+        let output = git(
+            repository,
+            &fetch,
+            Options {
+                deadline: Deadline::Float(180),
+                ..Options::default()
+            },
+        )?;
+        if !output.is_empty() {
+            messages.push(output);
+        }
     }
     if !prepared.target.is_empty() {
         messages.push(upstream::finish(repository, &selection, &prepared)?);

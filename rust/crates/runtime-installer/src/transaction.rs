@@ -141,6 +141,14 @@ fn output(command: &mut Command) -> Result<String> {
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     output(git_command(root).args(args))
 }
+fn shallow(root: &Path) -> Result<bool> {
+    Ok(git(root, &["rev-parse", "--is-shallow-repository"])?.trim() == "true")
+}
+/// `commit` is where a shallow clone's history stops (no parent here).
+fn shallow_cut(root: &Path, commit: &str) -> Result<bool> {
+    Ok(shallow(root)?
+        && git(root, &["rev-list", "--count", "--max-count=2", commit])?.trim() == "1")
+}
 // Read user transport/tracking metadata without copying clone-specific core paths.
 fn config_values(root: &Path, pattern: &str) -> Result<Vec<(String, String)>> {
     let output = git_command(root)
@@ -359,7 +367,10 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
     if !identity::hex(&target, 40) {
         return Err(invalid("target is not an exact source commit"));
     }
-    if options.ff_only {
+    // A pull on a shallow clone fetches its target at depth 1, so no history
+    // links the active commit to it. One at the cut (no parent here) carries no
+    // local commit and may be replaced without that proof.
+    if options.ff_only && !shallow_cut(&root, &previous)? {
         git(&root, &["merge-base", "--is-ancestor", &previous, &target])?;
     }
     let remotes = config_values(&root, "^(remote|url)\\.")?;
@@ -529,6 +540,17 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
     }
     for (key, value) in config_values(&root, "^branch\\.")? {
         git(&candidate, &["config", "--local", "--add", &key, &value])?;
+    }
+    // A shallow source is cloned over the Git protocol, which copies only its
+    // branches: commits that only its remote-tracking refs or the target reach
+    // (a pull's depth-1 fetch) would be missing below.
+    if shallow(&source)? {
+        output(
+            git_command(&candidate)
+                .args(["fetch", "--quiet", "--no-tags", "--update-shallow", "--"])
+                .arg(&source)
+                .args(["+refs/remotes/*:refs/remotes/*", target.as_str()]),
+        )?;
     }
     let upstreams = git(
         &source,
@@ -871,5 +893,88 @@ mod tests {
             fs::read_to_string(root.join("source")).unwrap(),
             "replacement source"
         );
+    }
+
+    struct Offline;
+    impl crate::Download for Offline {
+        fn download(&self, _: &str, _: &Path, _: u64) -> Result<()> {
+            Err(invalid("offline test"))
+        }
+    }
+
+    fn run(repo: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Stage test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Stage test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "git {args:?}: {stderr}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// prepare's error: "offline test" once every Git step passed and the
+    /// package download is reached.
+    fn stage(root: &Path, args: &[&str]) -> String {
+        let mut argv: Vec<OsString> = vec![
+            "--root".into(),
+            root.into(),
+            "--reserve-bytes".into(),
+            "0".into(),
+        ];
+        argv.extend(args.iter().map(OsString::from));
+        match prepare(StageOptions::parse(argv.into_iter()).unwrap(), &Offline) {
+            Ok(target) => panic!("staged {target} without a package"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_shallow_pull_stages_its_depth_one_target() {
+        // Given a depth-1 device whose remote moved on, the new commit fetched
+        // at depth 1 into its remote-tracking branch only, as a pull does.
+        let temp = tempfile::tempdir().unwrap();
+        let seed = temp.path().join("seed");
+        let remote = temp.path().join("origin.git");
+        let device = temp.path().join("device");
+        let (seed_path, remote_path) = (seed.to_str().unwrap(), remote.to_str().unwrap());
+        fs::create_dir(&seed).unwrap();
+        run(&seed, &["init", "-q", "-b", "main"]);
+        for name in ["one", "two"] {
+            fs::write(seed.join("file"), name).unwrap();
+            run(&seed, &["add", "file"]);
+            run(&seed, &["commit", "-qm", name]);
+        }
+        run(&seed, &["clone", "-q", "--bare", seed_path, remote_path]);
+        let url = format!("file://{remote_path}");
+        run(
+            &seed,
+            &["clone", "-q", "--depth=1", &url, device.to_str().unwrap()],
+        );
+        fs::write(seed.join("file"), "three").unwrap();
+        run(&seed, &["commit", "-qam", "three"]);
+        run(&seed, &["push", "-q", remote_path, "main"]);
+        let fetch = "+refs/heads/main:refs/remotes/origin/main";
+        run(&device, &["fetch", "-q", "--depth=1", "origin", fetch]);
+        let tip = run(&device, &["rev-parse", "refs/remotes/origin/main"]);
+
+        // Then a pull and a branch change both get past every Git step.
+        let pull = ["--target", tip.as_str(), "--ff-only"];
+        assert_eq!(stage(&device, &pull), "offline test");
+        let change = ["--target", "refs/remotes/origin/main", "--branch", "main"];
+        assert_eq!(stage(&device, &change), "offline test");
+
+        // A local commit on the cut is no proven fast-forward: refused.
+        fs::write(device.join("local"), "local").unwrap();
+        run(&device, &["add", "local"]);
+        run(&device, &["commit", "-qm", "local"]);
+        assert_ne!(stage(&device, &pull), "offline test");
     }
 }
