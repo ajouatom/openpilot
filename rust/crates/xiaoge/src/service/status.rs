@@ -142,6 +142,13 @@ impl State {
             }
             status.insert("recognizer".into(), recognizer);
         }
+        if !self.light_status.is_null() {
+            let mut light = Value::from_json(self.light_status.clone()).unwrap_or(Value::Null);
+            if let Value::Object(fields) = &mut light {
+                fields.insert("lastResult".into(), self.light_value(nanos));
+            }
+            status.insert("trafficLight".into(), light);
+        }
         // Preserve the original default CPU status shape. GPU status is additive.
         if self.compute_mode != crate::compute::ComputeMode::Cpu {
             status.insert(
@@ -341,7 +348,27 @@ impl State {
                 ]),
             ),
             ("recog", recognition),
+            ("light", self.light_value(nanos)),
         ]))
+    }
+
+    /// The NOO traffic light recognizer's last result, valid while under 1.5 s
+    /// old; `receivedMonoTimeNanos` is when its frames were taken.
+    fn light_value(&self, nanos: u64) -> Value {
+        let fresh = self.light_updated != 0
+            && crate::vision::fresh(self.light_updated, nanos, LIGHT_TIMEOUT_NS);
+        let mut value = serde_json::to_value(&self.light)
+            .ok()
+            .and_then(|value| Value::from_json(value).ok())
+            .unwrap_or(Value::Null);
+        if let Value::Object(fields) = &mut value {
+            fields.insert("valid".into(), Value::Bool(fresh));
+            fields.insert(
+                "receivedMonoTimeNanos".into(),
+                Value::Integer(i128::from(self.light_updated)),
+            );
+        }
+        value
     }
 
     /// The carrot recognizer's last result: stop line, crosswalk, obstacles
@@ -364,3 +391,4 @@ impl State {
 }
 
 const RECOGNITION_TIMEOUT_NS: u64 = 1_500_000_000;
+const LIGHT_TIMEOUT_NS: u64 = 1_500_000_000;

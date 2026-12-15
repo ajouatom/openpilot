@@ -299,6 +299,13 @@ struct NooAux @0x80ae746ee2596b11 {
 	mapLane @27 :Int8;
 	# Lane changes completed this drive (left negative), as counted by drivingd.
 	laneChanges @28 :Int16;
+	# Where the light fields above come from: 0 the NOO head, 1 the traffic light recognizer
+	# (xiaoge `light`, NooLightVision) while its frames are under 1 s old.
+	lightSource @29 :UInt8;
+	# The recognizer's light when used (-1 unsure or a first red, 0 none, 1 red, 2 green, 3 yellow)
+	# and its age in seconds (NaN when not used).
+	visionLight @30 :Int8;
+	visionAge @31 :Float32;
 }
 
 # plannerd stop-line decision from `nooAux` (NooSignalStop 1).

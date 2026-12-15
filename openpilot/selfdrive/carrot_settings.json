@@ -332,6 +332,7 @@
                 "TrafficLightDetectMode",
                 "SignalAssistMode",
                 "NooSignalStop",
+                "NooLightVision",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
               ]
@@ -4553,6 +4554,23 @@
       "cgroup": "速度控制",
       "ctitle": "NOO 信号停止线停车(1)",
       "cdescr": "模型带 NOO 辅助输出(noo_aux)时, 用模型看到的信号灯颜色和停止线距离在停止线前停车\n1(默认): 开。红灯(概率0.9以上)持续0.2秒且4帧, 连续3次看到的停止线在80米内且3m/s²以内能停下时, 减速并停在停止线前2米(太近不启动), 绿灯持续0.5秒解除。踩油门只解除当前信号, 3秒无红灯、确认绿灯或驶过该停止线30米后重新识别(刹车不解除)。转弯导航仅在本停止线路口使用: 左转·掉头有箭头视为绿灯, 无箭头的直行绿灯视为红灯, 右转忽略信号\n0: 关\n没有 noo_aux 的模型不起作用。记录: nooAux(模型值)、nooStop(决定)。未经实车验证的试验功能",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "risk": "high"
+    },
+    {
+      "group": "감속제어",
+      "name": "NooLightVision",
+      "title": "NOO 신호 인식기(1)",
+      "descr": "NOO 신호 정지선 정차가 쓰는 신호등 색을 NOO 모델 대신 별도 신호 인식기로 봅니다(Jetlink 앱 필요)\n1(기본): 켬. 0.4초마다 도로·광각 카메라 위쪽을 앱으로 보내 작은 신호등 검출기와 색 분류기로 내 신호를 고르고, 1초 안 결과면 그 색을 씀. 빨강은 두 번 이어 봐야 인정, 크기가 비슷한 다른 신호와 색이 다르면 색 없음. 앱이 없거나 결과가 늦으면 NOO 모델의 신호로 돌아감\n0: 끔(NOO 모델의 신호만)\n기록: nooAux lightSource·visionLight·visionAge, xiaoge light. 실차 미검증 시험 기능",
+      "egroup": "SPEED",
+      "etitle": "NOO traffic light recognizer(1)",
+      "edescr": "The traffic light colour NOO signal stop uses comes from a separate light recognizer instead of the NOO model (needs the Jetlink App)\n1 (default): on. Every 0.4 s the top of the road and wide cameras goes to the App, where a small light detector and a colour classifier pick my light; a result under 1 s old replaces the model's colour. A red counts once seen twice in a row; another light as big in another colour means no colour. Without the App or with late results the NOO model's light is used\n0: off (the NOO model's light only)\nLogged as nooAux lightSource, visionLight, visionAge and xiaoge light. Experimental, not yet verified on the road",
+      "cgroup": "速度控制",
+      "ctitle": "NOO 信号灯识别器(1)",
+      "cdescr": "NOO 信号停止线停车使用的信号灯颜色改由独立的信号灯识别器判断, 不用 NOO 模型(需要 Jetlink 应用)\n1(默认): 开。每0.4秒把前方和广角摄像头上部发送到应用, 由小型信号灯检测器和颜色分类器选出本车道信号, 1秒内的结果代替模型颜色。红灯需连续两次看到才确认, 大小相近的其他信号颜色不同时视为无颜色。没有应用或结果太晚时使用 NOO 模型的信号\n0: 关(只用 NOO 模型的信号)\n记录: nooAux lightSource·visionLight·visionAge, xiaoge light。未经实车验证的试验功能",
       "min": 0,
       "max": 1,
       "default": 1,

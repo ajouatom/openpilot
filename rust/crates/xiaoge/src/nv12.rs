@@ -161,6 +161,16 @@ impl<'a> Frame<'a> {
         Ok(output)
     }
 
+    /// The Y plane (`stride` per row) and the interleaved UV plane (from
+    /// `uv_offset`), checked to hold the whole picture.
+    pub fn planes(&self) -> Result<(&'a [u8], &'a [u8]), Error> {
+        let uv_end = self.validate_uv()?;
+        Ok((
+            &self.data[..self.y_size],
+            &self.data[self.layout.uv_offset..uv_end],
+        ))
+    }
+
     /// Packs an even-aligned [x, y, width, height] region as Y then NV12 UV.
     pub fn crop_nv12(&self, bounds: [usize; 4]) -> Result<Vec<u8>, Error> {
         // Preserve full-frame validation, including unselected UV rows/padding.

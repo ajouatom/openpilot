@@ -107,6 +107,78 @@ pub fn turn_here(turn_m: f64, stop_m: Option<f64>) -> bool {
     }
 }
 
+/// The light recognizer's result older than this (from its camera frames) is not used.
+pub const VISION_MAX_AGE_S: f64 = 1.0;
+/// xiaoge's message older than this is not read at all.
+const VISION_MESSAGE_MAX_AGE_S: f64 = 1.5;
+
+/// The NOO traffic light recognizer (xiaoge `light`, `NooLightVision`, md 12-15): while
+/// fresh its colour replaces the head's light outputs, as the recordings were scored on
+/// the training PC (noo/tl_small_score.py, rule R2, 1,216 segments).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vision {
+    /// -1 unsure (or a first red), 0 none, 1 red, 2 green, 3 yellow.
+    pub state: i8,
+    pub arrow: f32,
+    pub age_s: f64,
+}
+
+impl Vision {
+    /// Visible, red, green, yellow, left arrow in place of the head's.
+    pub fn probs(&self) -> [f32; 5] {
+        let s = self.state;
+        let colour = |on: bool| {
+            if on {
+                0.97
+            } else if s == -1 {
+                0.3
+            } else {
+                0.02
+            }
+        };
+        [
+            if s != 0 { 0.97 } else { 0.03 },
+            colour(s == 1),
+            colour(s == 2),
+            if s == 3 { 0.97 } else { 0.02 },
+            self.arrow.clamp(0.001, 0.999),
+        ]
+    }
+
+    fn usable(&self) -> bool {
+        (-1..=3).contains(&self.state)
+            && self.arrow.is_finite()
+            && (0. ..=VISION_MAX_AGE_S).contains(&self.age_s)
+    }
+}
+
+/// xiaoge's `light` item (`customReservedRawData0`) when its frames are fresh.
+pub fn read_vision(state: &openpilot_messaging::state::State, now: f64) -> Option<Vision> {
+    let topic = state.topic("customReservedRawData0").ok()?;
+    if !topic.fresh(now, VISION_MESSAGE_MAX_AGE_S) {
+        return None;
+    }
+    let since_receive = now - topic.receive_time;
+    let event::CustomReservedRawData0(bytes) = topic.event().ok()?.which().ok()? else {
+        return None;
+    };
+    let json: serde_json::Value = serde_json::from_slice(bytes.ok()?).ok()?;
+    let light = json.get("light")?;
+    if light.get("valid")?.as_bool() != Some(true) {
+        return None;
+    }
+    let received = light.get("receivedMonoTimeNanos")?.as_u64()?;
+    if received == 0 {
+        return None;
+    }
+    let vision = Vision {
+        state: i8::try_from(light.get("state")?.as_i64()?).ok()?,
+        arrow: light.get("arrow")?.as_f64()? as f32,
+        age_s: crate::bus::item_age(received, topic.log_mono_time, since_receive)?,
+    };
+    vision.usable().then_some(vision)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Output {
     /// A finite observation from a valid model frame.
@@ -115,8 +187,13 @@ pub struct Output {
     pub light: u8,
     /// This frame's model colour.
     pub model_light: u8,
-    /// Visible, red, green, yellow, left arrow.
+    /// Visible, red, green, yellow, left arrow (the recognizer's when `light_source` 1).
     pub probs: [f32; 5],
+    /// 0 the NOO head, 1 the light recognizer (`Vision`).
+    pub light_source: u8,
+    /// The recognizer's state when used, else 0, and its age (NaN when not used).
+    pub vision_state: i8,
+    pub vision_age_s: f64,
     pub stop_prob: f32,
     pub stop_model_m: f32,
     pub stop_m: Option<f64>,
@@ -169,9 +246,16 @@ pub struct Filter {
     changing: u8,
     /// When the last counted lane change finished.
     changed_at: Option<f64>,
+    /// This frame's light recognizer result (`set_vision`).
+    vision: Option<Vision>,
 }
 
 impl Filter {
+    /// The light recognizer's result for the next `update` (`None` = the head's light).
+    pub fn set_vision(&mut self, vision: Option<Vision>) {
+        self.vision = vision.filter(Vision::usable);
+    }
+
     pub fn set_turn(&mut self, (turn, distance_m): (i8, f64), now: f64) {
         self.turn = turn;
         self.turn_m = distance_m;
@@ -342,7 +426,9 @@ impl Filter {
         self.turn_m -= step;
 
         let (line_probs, lines) = self.lines(aux, dt.clamp(0., 0.5), now);
-        let probs: [f32; 5] = std::array::from_fn(|i| sigmoid(aux[i]));
+        let head: [f32; 5] = std::array::from_fn(|i| sigmoid(aux[i]));
+        let vision = self.vision;
+        let probs = vision.map_or(head, |v| v.probs());
         let stop_prob = sigmoid(aux[6]);
         let stop_model_m = aux[7] * 50.;
         let seen = f64::from(stop_model_m);
@@ -401,6 +487,9 @@ impl Filter {
             light,
             model_light,
             probs,
+            light_source: u8::from(vision.is_some()),
+            vision_state: vision.map_or(0, |v| v.state),
+            vision_age_s: vision.map_or(f64::NAN, |v| v.age_s),
             stop_prob,
             stop_model_m,
             stop_m: self.stop_m,
@@ -485,6 +574,9 @@ pub fn message(
     m.set_map_lane_count(out.map_lanes[0]);
     m.set_map_lane(out.map_lanes[1]);
     m.set_lane_changes(out.lane_changes);
+    m.set_light_source(out.light_source);
+    m.set_vision_light(out.vision_state);
+    m.set_vision_age(out.vision_age_s as f32);
     Ok(capnp::serialize::write_message_to_words(&message))
 }
 
@@ -910,5 +1002,49 @@ mod tests {
         );
         assert_eq!(m.get_raw().unwrap().len(), NOO_AUX_LEN as u32);
         assert!(m.get_stop_line_distance().is_nan());
+    }
+
+    #[test]
+    fn a_fresh_recognizer_light_replaces_the_heads() {
+        let mut f = Filter::default();
+        // The head sees green, the recognizer red.
+        f.set_vision(Some(Vision {
+            state: 1,
+            arrow: 0.1,
+            age_s: 0.3,
+        }));
+        let out = f.update(&aux(GREEN, false, None), 10., 0.);
+        assert_eq!(out.light_source, 1);
+        assert_eq!(out.model_light, RED);
+        assert_eq!(out.light, RED);
+        assert_eq!(out.vision_state, 1);
+        // Older than VISION_MAX_AGE_S: the head again.
+        f.set_vision(Some(Vision {
+            state: 1,
+            arrow: 0.1,
+            age_s: 1.2,
+        }));
+        let out = f.update(&aux(GREEN, false, None), 10., 0.05);
+        assert_eq!(out.light_source, 0);
+        assert_eq!(out.model_light, GREEN);
+        assert!(out.vision_age_s.is_nan());
+    }
+
+    #[test]
+    fn an_unsure_recognizer_light_is_no_colour_and_its_arrow_counts() {
+        let mut f = Filter::default();
+        f.set_vision(Some(Vision {
+            state: -1,
+            arrow: 0.8,
+            age_s: 0.2,
+        }));
+        let out = f.update(&aux(RED, false, None), 10., 0.);
+        assert_eq!(out.model_light, NONE);
+        assert_eq!(out.probs[1], 0.3);
+        assert_eq!(out.probs[2], 0.3);
+        assert!(out.probs[4] > 0.5);
+        f.set_vision(None);
+        let out = f.update(&aux(RED, false, None), 10., 0.05);
+        assert_eq!((out.light_source, out.model_light), (0, RED));
     }
 }

@@ -146,6 +146,11 @@ pub struct State {
     pub recognition: crate::lane::Recognition,
     pub recognition_updated: u64,
     pub recognition_status: serde_json::Value,
+    /// The NOO traffic light recognizer's last result (`inference::light`), the
+    /// time its frames were taken and its App status.
+    pub light: crate::vision::Light,
+    pub light_updated: u64,
+    pub light_status: serde_json::Value,
     pub side_at: [f64; 2],
     pub followup_until: [f64; 2],
     /// `OnnxBsdEnabled`: visual blindspot detection is off unless it is 1.
@@ -219,6 +224,9 @@ impl State {
             recognition: crate::lane::Recognition::default(),
             recognition_updated: 0,
             recognition_status: serde_json::Value::Null,
+            light: crate::vision::Light::default(),
+            light_updated: 0,
+            light_status: serde_json::Value::Null,
             side_at: [0.0; 2],
             followup_until: [0.0; 2],
             bsd_enabled: false,

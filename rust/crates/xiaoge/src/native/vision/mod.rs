@@ -1,5 +1,6 @@
 mod camera;
 mod diagnostics;
+mod light;
 mod publisher;
 mod road;
 mod wide;
@@ -86,11 +87,15 @@ pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Erro
     let (ready, wait) = mpsc::sync_channel(2);
     let mut starters = Vec::new();
     let workers: Vec<(&str, CameraWorker)> = if VISION_BSD {
-        vec![("wide", wide::run), ("road", road::run)]
+        vec![
+            ("wide", wide::run),
+            ("road", road::run),
+            ("light", light::run),
+        ]
     } else {
         shared.state()?.models[0].error =
             "vision BSD (v_asm) removed for the recognizer test on md".to_owned();
-        vec![("road", road::run)]
+        vec![("road", road::run), ("light", light::run)]
     };
     let count = workers.len();
     for (name, worker) in workers {
