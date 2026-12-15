@@ -1878,7 +1878,7 @@ mod atc_tests {
         for previous in [21, 25] {
             for line in [10, 15] {
                 for block in [
-                    "object", "bsd", "rear", "narrow", "stale", "inputs", "radar",
+                    "object", "closing", "bsd", "rear", "narrow", "stale", "inputs", "radar",
                 ] {
                     let why = format!("{previous}->{line} {block}");
                     let mut d = Drive::new();
@@ -1891,6 +1891,17 @@ mod atc_tests {
                                 d_rel: 3.,
                                 v_rel: Some(-1.),
                                 v_lead: Some(19.),
+                                radar_track_id: 1,
+                            }]
+                        }
+                        // 20 m ahead, closing to 2 m in 3 s: the target lane's
+                        // front gap only, not a side object
+                        "closing" => {
+                            d.input.objects[1] = vec![Lead {
+                                status: true,
+                                d_rel: 20.,
+                                v_rel: Some(-6.),
+                                v_lead: Some(14.),
                                 radar_track_id: 1,
                             }]
                         }
@@ -2118,6 +2129,36 @@ mod atc_tests {
         assert_eq!(d.step(30), State::PreLaneChange);
         d.input.atc.blindspot_oem[1] = false;
         assert_eq!(d.step(10), State::Starting);
+    }
+
+    /// 만종 JCT 12-05 (`test_atc_dashed_lane.py` MANJONG at 528 m): inside a
+    /// same-side exit before the route's own, an automatic right fork waits
+    /// for the driver's torque.
+    #[test]
+    fn an_earlier_exit_holds_an_automatic_fork_until_the_driver_steers() {
+        let mut d = Drive::new();
+        let xd = 528.;
+        d.input.navigation.x_dist_to_turn = xd;
+        d.input.atc.controlled_access_road = true;
+        (d.input.atc.current_lane, d.input.atc.lane_count) = (2, 3);
+        for (source, side, rel, length) in [
+            (2, 0, -681., 154.),
+            (1, 2, -395., 0.),
+            (2, 0, -245., 129.),
+            (1, 2, -4., 0.),
+        ] {
+            d.input.atc.exit_points.push(crate::atc::ExitPoint {
+                source,
+                side,
+                distance: xd + rel,
+                length,
+            });
+        }
+        d.input.car.right_lane_line = 15;
+        assert_eq!(d.step(40), State::PreLaneChange);
+        d.input.car.steering_pressed = true;
+        d.input.car.steering_torque = -500.;
+        assert_eq!(d.step(3), State::Starting);
     }
 
     #[test]
@@ -2618,6 +2659,51 @@ mod lane_tests {
         }
     }
 
+    /// Nudges toward the left for up to five frames; whether that started it.
+    fn nudged(helper: &mut DesireHelper, mut frame: Input) -> bool {
+        frame.car.steering_pressed = true;
+        frame.car.steering_torque = 1.;
+        (0..5).any(|_| {
+            step(helper, &frame);
+            helper.lane_change_state == State::Starting
+        })
+    }
+
+    /// Neither automatic trigger, the line turning dashed nor (LaneLineCheck 2)
+    /// a lane opening at the last lane, starts a left ATC change.
+    #[test]
+    fn a_left_atc_change_ignores_the_automatic_triggers() {
+        for kind in ["atc left", "fork left"] {
+            // an unknown line type, never solid, turns dashed: a one-frame edge
+            let mut helper = DesireHelper::new(false, None);
+            let mut frame = middle_lane(60., "");
+            frame.car.left_lane_line = 4;
+            run(&mut helper, &frame, 10);
+            frame.navigation.atc_type = kind.into();
+            run(&mut helper, &frame, 5);
+            assert_eq!(helper.lane_change_state, State::PreLaneChange, "{kind}");
+            frame.car.left_lane_line = 0;
+            run(&mut helper, &frame, 20);
+            assert_eq!(helper.lane_change_state, State::PreLaneChange, "{kind}");
+            assert!(nudged(&mut helper, frame), "{kind}: the nudge starts it");
+
+            // armed at the last lane; a lane opens beyond an unknown line
+            let mut helper = DesireHelper::new(false, None);
+            helper.config.line_check = 2;
+            let mut frame = input(60., kind, false);
+            frame.car.left_lane_line = 4;
+            run(&mut helper, &frame, 15);
+            assert_eq!(helper.lane_change_state, State::PreLaneChange, "{kind}");
+            assert!(helper.auto_lane_change_enable, "{kind}");
+            let mut open = input(60., kind, true);
+            open.car.left_lane_line = 4;
+            run(&mut helper, &open, 40);
+            assert!(helper.left.lane_appeared && helper.left.edge_available);
+            assert_eq!(helper.lane_change_state, State::PreLaneChange, "{kind}");
+            assert!(nudged(&mut helper, open), "{kind}: the nudge starts it");
+        }
+    }
+
     /// joongyu01/carrot-wip-dev: an ATC request starts once. Ended unfinished
     /// (the driver pushed back, a car came alongside) it is not re-armed while
     /// the same guidance lasts; the driver's push against a fork change ends
@@ -2712,6 +2798,21 @@ mod lane_tests {
         assert_eq!(helper.lane_change_state, State::PreLaneChange);
         run(&mut helper, &input(29., "fork left", false), 5);
         assert_eq!(helper.lane_change_state, State::Off);
+    }
+
+    /// joongyu01/carrot-wip-dev: below 30 km/h an ATC lane request neither
+    /// waits nor starts, also toward a turn pocket opening on its side.
+    #[test]
+    fn an_atc_lane_request_below_lane_change_speed_does_nothing() {
+        for kind in ["atc right", "fork right"] {
+            let mut helper = DesireHelper::new(false, None);
+            let pocket = input(20., kind, false);
+            for _ in 0..60 {
+                step(&mut helper, &pocket);
+                assert_eq!(helper.lane_change_state, State::Off, "{kind}");
+                assert_eq!(helper.desire, 0, "{kind}");
+            }
+        }
     }
 
     #[test]
