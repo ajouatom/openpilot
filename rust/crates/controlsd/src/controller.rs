@@ -493,7 +493,8 @@ mod tests {
             assert_eq!(seed, actual);
             let request = smooth(0.02, seed, 0.1);
             let (next, limited) = clip_curvature(20., seed, request, 0.).unwrap();
-            assert!(limited);
+            // carrot clip_curvature: the jerk rate limit alone is not `limited`.
+            assert!(!limited);
             assert!(next > actual && next < request);
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
