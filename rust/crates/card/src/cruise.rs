@@ -174,6 +174,8 @@ impl CruiseCarrot {
             control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
+        // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
+        self.s.speed_up_limit = self.live_road_limit(cs);
         // joongyu01 `_paddle_highway`: paddle stop requests are for city
         // lights. card does not subscribe to its own carState, so the stock
         // HDA road class comes from the state being built.
@@ -292,7 +294,8 @@ impl CruiseCarrot {
             && cm.get_desired_speed() <= 250
         {
             self.s.n_road_limit_speed = f64::from(cm.get_n_road_limit_speed());
-            self.s.road_limit_live = cm.get_active_carrot() >= 2;
+            self.s.road_limit_live =
+                buttons::road_limit_live(cm.get_active_carrot(), cm.get_external_route_active());
             self.s.desired_speed = f64::from(cm.get_desired_speed());
             self.s.carrot_cmd_index = cm.get_carrot_cmd_index();
             self.s.carrot_cmd = cm
