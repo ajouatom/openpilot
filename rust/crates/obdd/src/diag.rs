@@ -3,23 +3,23 @@
 //! The web may only send what `check` allows: 0x22 one-DID reads, 0x19 ReadDTCInformation, OBD Mode 01 reads, and
 //! 0x14 FF FF FF (clear all DTCs) only while parked. Never 0x2E/0x2F/0x31/0x11/0x27/0x10.
 
-/// Request address -> name; replies come from address + 8. Owner's measured ECU map.
-pub const ECUS: [(u16, &str); 15] = [
-    (0x7E0, "ECM"), // Mode 01 responder on non-EV Hyundai/Kia (obdd profile ICE)
-    (0x7E2, "VCU"),
-    (0x7E3, "MCU"),
-    (0x7E4, "BMS"),
-    (0x7E5, "ICCU"),
-    (0x7E6, "SCU"),
-    (0x7A0, "BDC"),
-    (0x7B3, "HVAC"),
-    (0x7C4, "SVM"),
-    (0x7C6, "CLU"),
-    (0x7D0, "FR_RDR"),
-    (0x7D1, "ESC"),
-    (0x7D2, "SRS"),
-    (0x7D4, "MDPS"),
-    (0x730, "ADAS"),
+/// Request address -> (name, description); replies come from address + 8. Owner's measured ECU map.
+pub const ECUS: [(u16, &str, &str); 15] = [
+    (0x7E0, "ECM", "엔진 제어 (내연기관·하이브리드)"), // Mode 01 responder on non-EV Hyundai/Kia (obdd profile ICE)
+    (0x7E2, "VCU", "차량 제어"),
+    (0x7E3, "MCU", "구동 모터 · 인버터"),
+    (0x7E4, "BMS", "고전압 배터리"),
+    (0x7E5, "ICCU", "충전기 · 저전압 변환"),
+    (0x7E6, "SCU", "전자식 변속"),
+    (0x7A0, "BDC", "바디 · 타이어 압력"),
+    (0x7B3, "HVAC", "에어컨 · 히터"),
+    (0x7C4, "SVM", "카메라 · 서라운드 뷰"),
+    (0x7C6, "CLU", "계기반"),
+    (0x7D0, "FR_RDR", "전방 레이더"),
+    (0x7D1, "ESC", "ABS · 자세 제어"),
+    (0x7D2, "SRS", "에어백"),
+    (0x7D4, "MDPS", "전동 조향"),
+    (0x730, "ADAS", "주행 보조 제어기"),
 ];
 /// Owner 12-08: airbag (7D2) clear allowed too; same park gate as every ECU.
 pub const NO_CLEAR: [u16; 0] = [];
@@ -65,7 +65,7 @@ pub(crate) fn is_did_read(req: &str) -> bool {
 
 /// Err unless the web may send `req` to `ecu`. `parked`: carState says P and standstill (clear only).
 pub fn check(ecu: u16, req: &str, parked: bool) -> Result<(), String> {
-    let Some((_, name)) = ECUS.iter().find(|(address, _)| *address == ecu) else {
+    let Some((_, name, _)) = ECUS.iter().find(|(address, _, _)| *address == ecu) else {
         return Err(format!("unknown ECU {ecu}"));
     };
     if req == CLEAR {
@@ -134,7 +134,7 @@ pub(crate) fn hex_body(reply: &str) -> (Option<usize>, String) {
 }
 
 /// Whole bytes of upper-case hex text; an odd last digit is dropped.
-pub(crate) fn unhex(text: &str) -> Vec<u8> {
+pub fn unhex(text: &str) -> Vec<u8> {
     text.as_bytes()
         .chunks_exact(2)
         .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())

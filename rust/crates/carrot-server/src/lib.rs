@@ -33,6 +33,7 @@ pub mod mapbox_tokens;
 mod native;
 mod native_http;
 pub mod navigation;
+pub mod obd_diag;
 pub mod param_changes;
 mod param_coercion;
 mod param_native;
