@@ -347,6 +347,12 @@ impl CarrotServ {
             turn_distance: self.nav.x_turn_distance,
             ego_kph: car.map_or(0., cluster_kph),
         });
+        // Before the rear camera (carrot_serv `bump_target`).
+        let bump_target = if legacy && self.nav.speed_type == 22 {
+            (sdi_speed, "bump")
+        } else {
+            (vehicle_bump, "hda_bump")
+        };
         let rear_holding = rear_speed < 250. && rear_speed <= sdi_speed;
         sdi_speed = sdi_speed.min(rear_speed);
         if rear_holding {
@@ -419,7 +425,7 @@ impl CarrotServ {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((250., "none"));
         let (desired_speed, source) = if let Some(car) = car {
-            self.gas_floor(car, desired, source, road_changed, input.now)
+            self.navigation_overrides(car, desired, source, road_changed, input.now, bump_target)
         } else {
             (desired, source.into())
         };
