@@ -485,7 +485,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut next_render, mut next_config, mut was_ready) = (0f64, 0f64, false);
     let (mut demand_checked, mut wanted, mut retry_at, mut next_preview) =
         (0f64, false, 0f64, 0f64);
-    let (mut car_heading, mut route_align) = (true, false);
+    let (mut car_heading, mut route_align) = (false, false);
     let mut map_failures = 0u32;
     let mut synthesizer = VehicleNaviRouteSynthesizer::default();
     // VehicleNaviRouteDrive; whether the last navRoute had no route to draw.
@@ -552,7 +552,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wanted = demand(&params);
             route_drive = params.get_bool("VehicleNaviRouteDrive").unwrap_or(false);
             let mode = text(&params, "MapCarHeading");
-            car_heading = mode != "0";
+            // Anything but 1 or 2 is carrot's route pose.
+            car_heading = matches!(mode.as_str(), "1" | "2");
             route_align = mode == "2";
             demand_checked = now + 1.;
             panel_style = display::read_demand(Path::new(display::DEMAND_PATH));
