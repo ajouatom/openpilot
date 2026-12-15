@@ -372,4 +372,16 @@ mod tests {
         // nothing left to remove at the next transition
         clear_session_destination(root.path()).unwrap();
     }
+
+    #[test]
+    fn c3x_lite_leaves_out_micd_soundd_and_loggerd_and_records_no_audio() {
+        let lite = Store::with(&[
+            ("HardwareC3xLite", b"1"),
+            ("DongleId", b"0123456789abcdef"),
+            ("RecordAudio", b"1"),
+        ]);
+        let ignore = crate::lifecycle::ignore_list(&lite, &Default::default()).unwrap();
+        assert_eq!(ignore, ["micd", "soundd", "loggerd"]);
+        assert_eq!(lite.value("RecordAudio").as_deref(), Some(&b"0"[..]));
+    }
 }
