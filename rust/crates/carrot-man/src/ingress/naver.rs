@@ -258,6 +258,7 @@ pub fn parse(root: &JsonValue, now: f64) -> Result<Snapshot> {
         road_limit_kph: road_limit,
         road_limit_received_mono_s: road_limit.map(|_| now),
         road_category,
+        road_category_valid: road_category.is_some(),
         road_category_received_mono_s: road_category.map(|_| now),
         ..Control::default()
     };

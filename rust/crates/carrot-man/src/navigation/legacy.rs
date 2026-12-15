@@ -144,6 +144,7 @@ pub fn parse_legacy(data: &Value, now: f64) -> Option<LegacyFields> {
             speed_received_mono_s: Some(now),
             road_limit_received_mono_s: Some(now),
             road_category: category,
+            road_category_valid: category.is_some(),
             road_category_received_mono_s: category.map(|_| now),
             route_present: route,
             route_received_mono_s: route.then_some(now),

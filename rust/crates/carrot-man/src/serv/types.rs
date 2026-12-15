@@ -246,6 +246,12 @@ pub struct SpeedState {
     pub carrot_left_seconds: i64,
     pub sdi_inform: bool,
     pub fork_cancel: super::fork_cancel::ForkCancel,
+    /// ATC approach speed latch (atc.rs).
+    pub atc_approach: super::atc::Approach,
+    /// ATC freeway fork left that stays on the main line (atc.rs).
+    pub keep_mainline: super::atc::KeepMainline,
+    /// (highway, controlled access) for this tick's ATC (atc::highway).
+    pub atc_road: (bool, bool),
     /// Monotonic time of the current tick (s), for the fork cancel.
     pub tick_now: f64,
     pub atc_activate_count: i64,
@@ -273,6 +279,9 @@ impl Default for SpeedState {
             carrot_left_seconds: 100,
             sdi_inform: false,
             fork_cancel: Default::default(),
+            atc_approach: Default::default(),
+            keep_mainline: Default::default(),
+            atc_road: (false, false),
             tick_now: 0.,
             atc_activate_count: 0,
             bump_hold: Default::default(),
