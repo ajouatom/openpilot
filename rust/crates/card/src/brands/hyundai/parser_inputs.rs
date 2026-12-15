@@ -63,6 +63,9 @@ impl Inputs {
                 ][..]
             } else {
                 &[
+                    // joongyu01 PR #591: registered from startup so a head unit that
+                    // boots after the 123-frame capture still feeds HDA limits and cameras.
+                    "HDA_INFO_4A3",
                     "NEW_MSG_4B4",
                     "NEW_MSG_4B9",
                     "NEW_MSG_4BE",
@@ -433,5 +436,18 @@ mod tests {
         let inputs = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
         assert!(inputs.pt.states.contains_key(&0x4BA));
         assert!(inputs.pt.states.contains_key(&0x4B7));
+    }
+
+    #[test]
+    fn late_head_unit_hda_info_is_captured_without_being_seen_first() {
+        let current = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let mut inputs = Inputs::new(&current, &canfd("HYUNDAI_IONIQ_5_PE"), 0).unwrap();
+        assert!(inputs.pt.states.contains_key(&0x4A3));
+        // Frame 123 of the startup monitor: nothing from the head unit yet.
+        assert!(inputs
+            .capture((Channel::Pt, "HDA_INFO_4A3", "hda_info_4a3"), false, 0)
+            .unwrap());
+        assert!(inputs.captured("hda_info_4a3").unwrap().is_some());
     }
 }
