@@ -144,7 +144,8 @@ pub fn parse_legacy(data: &Value, now: f64) -> Option<LegacyFields> {
             speed_received_mono_s: Some(now),
             road_limit_received_mono_s: Some(now),
             road_category: category,
-            road_category_valid: category.is_some(),
+            // carrot_serv `_i(roadcate, 8)`: a null roadcate is no road class for ATC.
+            road_category_valid: data.get("roadcate").is_some_and(|v| !v.is_null()),
             road_category_received_mono_s: category.map(|_| now),
             route_present: route,
             route_received_mono_s: route.then_some(now),
