@@ -142,22 +142,16 @@ This setting changes only the wait **before the lane change starts**. It does no
 
 Vehicle BSD is an assistive signal. It cannot cover every fast-closing vehicle, motorcycle, object outside its sensing area, adverse condition, or sensor fault. Never interpret the absence of a BSD warning as proof that no vehicle is behind you.
 
-### `AtcLaneChangeNoBsd` — ATC lane change without BSD
+### ATC lane change entry
 
-When the target side's BSD lights after a lane change started but before the car's centre crossed the line, the change waits again unless the driver is pushing toward it. An ATC lane change that ends unfinished (driver cancel, a car alongside) waits again after 3 s while the same guidance lasts; after two driver cancels that guidance is left to the driver.
+The conditions when automatic turn control (ATC) moves into the neighbouring lane before a turn or a fork. There is no setting for them.
 
-The entry condition when automatic turn control (ATC) moves into an **existing** neighboring lane before a turn.
-
-| Value | Behavior |
-|---:|---|
-| `0` (default) | Starts by itself only after that side's vehicle BSD signal has lit **at least once this drive**. Before then it needs steering torque in the same direction |
-| `1` | Starts by itself without having seen the BSD signal. For cars without BSD, on the premise that the driver checks the side and rear |
-
-On a car without BSD, or whose BSD signal does not arrive, the side and rear are judged only by radar side detection and the model's lane geometry (some cars have no radar side detection either). To use automatic ATC lane changes on a car without BSD, set `1` and check the side and rear yourself. A pocket lane opening beside the last lane, and the car's camera reporting a crossable line, start by themselves with either value as before.
-
-To the **left**, into an existing lane, it starts by itself only when TMAP's lane guidance for that turn puts the car in lane 2 or beyond; in lane 1 or without guidance either value needs steering torque in that direction. When TMAP's lane guidance marks the current lane as one that keeps to the route, ATC does not change lanes: on an overpass reached from lanes 1 and 2, the car stays in lane 2. On an undivided road the lane beyond the left line may be the oncoming one, and without the line's colour the model's road edge includes it (the Seoul round-trip log has a left change starting from the lane beside the double yellow line). carrot left it to the driver for the same reason. A pocket opening on the left still starts by itself, and none starts within 30 m of the turn point (inside the junction).
-
-In the turn phase, when the car is already in the lane at the edge (no lane on that side, less than 1.2 m to the edge, no BSD there), the turn starts within 20 m of the turn point below 40 km/h instead of waiting for a lane change.
+- To the **left** (`fork left`, `atc left`) it starts only on the driver's steering torque toward that side.
+- To the **right** without torque, the right line must read as a white or blue dashed line (vehicle values `10`, `15`, `30`, `35`) for more than 0.2 s, with the line information under 0.35 s old, no right vehicle BSD or rear-corner warning (and the BSD input alive), no car alongside or BSD hold, and every car ahead in the target lane more than 5 m away now and 3 s from now.
+- ATC without torque does not start within 1 s of that line reading solid, while that side's OEM BSD is on, or, at a highway fork, inside a same-side exit that leaves before the route's exit (when the stock navigation reports its exits).
+- A change into the next lane starts on the same dashed check only when the previous change crossed its line before it finished; otherwise it needs steering torque.
+- An ATC request starts once. The driver steering against it or the fork cancel cue ends it at once, and it does not start again while the same guidance lasts. A change that has started goes on until the model ends it.
+- Below 30 km/h no lane change starts or waits. The turn desire comes as soon as the maneuver is classified as a turn (the road edge on that side more than 4 m away, or within 20 m of an ATC turn below 35 km/h with no lane beside the car). Past 80° of steering with the model's turn easing, the turn desire is off for 10 s.
 
 ### `AtcLaneCount` — ATC lane count
 
