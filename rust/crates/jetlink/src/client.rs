@@ -13,6 +13,8 @@ mod boot;
 mod model_cache;
 mod upload;
 
+/// The boot gate handed its cable to the selected runtime (`RuntimeHandoff`).
+pub const RUNTIME_HANDOFF: &str = "Jetson boot gate ended; reconnecting to runtime";
 pub struct Message {
     pub header: Header,
     pub payload: Vec<u8>,
@@ -87,6 +89,8 @@ struct AppSelection {
     connected: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
     /// Parked: `IsOffroad and not IsOnroad`, as carrot's daemon reads it.
     parked: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The model library whose boot selection a Jetson runs (`jetson_model`).
+    catalog: openpilot_usbgpu::library::Library,
     /// Our engine request was given back to the App and must be made again
     /// before the next modeld session.
     released: bool,
@@ -181,6 +185,7 @@ impl<T: Transport> Client<T> {
             cache,
             connected: std::sync::Arc::new(|| true),
             parked: std::sync::Arc::new(parked),
+            catalog: crate::jetson_model::library(),
             released: false,
             pick_at: None,
         });
@@ -679,7 +684,8 @@ impl<T: Transport> Client<T> {
         }
         // The App answers with the newer of its pick and ours; when that is
         // ours, ask for it whatever the App has loaded (hot swap), else
-        // follow the App's own choice.
+        // follow the App's own choice. A Jetson runs the model library's
+        // boot selection (carrot's JETSON_SPEC).
         let orin = if path == "usb"
             && hello["carrot_host"] == "jetson"
             && hello["backend"] == "trt"
@@ -689,19 +695,38 @@ impl<T: Transport> Client<T> {
                 .app
                 .as_ref()
                 .ok_or(Error::Contract("missing Orin selection"))?;
-            crate::jetson_pick::resolve(&app.cache)?
+            Some(crate::jetson_model::pick(&app.catalog)?)
         } else {
             None
         };
         if let Some(model) = &orin {
             if self.transport.version() == wire::Version::V2
-                && (hello["stateful_v2"] != true || hello["carrot_nav_u8_v1"] != true)
+                && (hello["stateful_v2"] != true
+                    || model.spec.navigation() && hello["carrot_nav_u8_v1"] != true)
             {
-                return Err(Error::Contract("Orin host lacks v2 navigation support"));
+                return Err(Error::Contract("Orin host lacks v2 stateful support"));
             }
-            let app = self.app.as_ref().ok_or(Error::Closed)?;
-            if hello["loaded"] != model.spec.sha256 && !(app.parked)() && !crate::park::in_park() {
-                return Err(Error::Contract("park before preparing the Orin model"));
+            // carrot's prepare_jetson: onroad only a resident engine is used; a
+            // new model is prepared with the ignition off.
+            let parked = std::sync::Arc::clone(&self.app.as_ref().ok_or(Error::Closed)?.parked);
+            while hello["loaded"] != model.spec.sha256 && !parked() {
+                self.report("loading", "resident-wait", None, None);
+                self.require_setup()?;
+                let deadline = Deadline::after(Duration::from_secs(2))?;
+                let seq = self.send(12, b"{}", deadline)?;
+                let state: Value =
+                    serde_json::from_slice(&self.expect(13, seq, deadline)?.payload)?;
+                hello["loaded"] = state
+                    .get("loaded")
+                    .ok_or(Error::Contract("Jetson did not report its loaded model"))?
+                    .clone();
+                if state["engine_state"] == "failed" {
+                    return Err(Error::Peer(format!(
+                        "Jetson model preparation failed: {}",
+                        state["detail"].as_str().unwrap_or_default()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
         }
         let ours = orin
@@ -777,9 +802,11 @@ impl<T: Transport> Client<T> {
             serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?;
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
-                if orin.is_some() && pick.spec.sha256 == crate::jetson_pick::KR_V8_SHA {
+                if orin.is_some() {
+                    // carrot never uploads to a Jetson: it installs the model of
+                    // the release the boot gate named.
                     return Err(Error::Contract(
-                        "N16 KR v8 requires its prepared engine in the Jetson cache",
+                        "the Jetson has not installed the selected model from its release",
                     ));
                 }
                 state = match self.upload_picked_model(pick) {
@@ -827,12 +854,10 @@ impl<T: Transport> Client<T> {
             self.transport.version(),
         )?;
         if self.transport.version() == wire::Version::V2
-            && crate::jetson_pick::supports_v2(&session.spec)
+            && session.spec.stateful()
             && orin.is_none()
         {
-            return Err(Error::Contract(
-                "v2 navigation requires an Orin model selection",
-            ));
+            return Err(Error::Contract("a stateful v2 graph requires a Jetson"));
         }
         if session.spec.sha256 != selected || bytes != 0 && session.spec.nbytes != bytes {
             return Err(Error::Contract("App engine identity/extent changed"));
@@ -1654,42 +1679,98 @@ mod tests {
         assert_eq!(client.transport.sent.len(), 3);
         assert!(crate::selection::approved(cache.path()).unwrap().is_none());
     }
+    fn sent_packets(client: &Client<AppWire>, version: wire::Version) -> Vec<(u16, Value)> {
+        client
+            .transport
+            .sent
+            .iter()
+            .map(|packet| {
+                let h = Header::decode_version(packet[..32].try_into().unwrap(), version).unwrap();
+                let body = &packet[32..32 + h.length as usize];
+                (h.kind, serde_json::from_slice(body).unwrap_or(Value::Null))
+            })
+            .collect()
+    }
     #[test]
-    fn orin_override_requests_the_verified_model_only_while_parked() {
+    fn jetson_boot_gate_gets_the_signed_release_of_the_catalog_model() {
+        let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true});
+        let wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(13, 3, json!({"carrot_update":{"state":"ready"}})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.app.as_mut().unwrap().catalog =
+            crate::jetson_model::repository_library(storage.path());
+        // The gate hands the cable to the runtime, which is greeted afresh.
+        assert!(
+            matches!(client.connect(), Err(Error::Peer(message)) if message == RUNTIME_HANDOFF)
+        );
+        let sent = sent_packets(&client, wire::Version::V2);
+        assert_eq!(sent[1].0, 0x4003);
+        assert_eq!(
+            sent[1].1["source_commit"],
+            "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
+        );
+        assert_eq!(sent[1].1["model"]["sha256"], crate::jetson_pick::N16_SHA);
+    }
+    #[test]
+    fn jetson_requests_the_catalog_model_and_onroad_waits_for_a_resident_engine() {
+        let n16 = crate::jetson_pick::N16_SHA;
         for parked in [true, false] {
-            let cache = tempfile::tempdir().unwrap();
-            crate::jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
+            let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let hello = json!({"protocol":3,"backend":"trt","device":"NVIDIA Orin",
                 "carrot_host":"jetson","loaded":null});
+            let mut replies: VecDeque<Message> = [json_reply(2, 1, hello)].into();
+            let mut sequence = 2;
+            if !parked {
+                replies.push_back(json_reply(13, 2, json!({"loaded":null})));
+                replies.push_back(json_reply(13, 3, json!({"loaded":n16})));
+                sequence = 4;
+            }
+            // Not prepared yet: carrot asks again later and never uploads it.
+            replies.push_back(json_reply(
+                4,
+                sequence,
+                json!({"state":"need_upload","sha256":n16}),
+            ));
             let wire = AppWire {
                 version: wire::Version::V3,
-                replies: [json_reply(2, 1, hello)].into(),
+                replies,
                 sent: vec![],
                 closed: false,
             };
             let mut client = Client::app(wire, cache.path().to_owned());
-            client.app.as_mut().unwrap().parked = std::sync::Arc::new(move || parked);
-            assert!(client.connect().is_err()); // Fixture ends before the engine responds.
-            assert_eq!(client.transport.sent.len(), if parked { 2 } else { 1 });
-            if parked {
-                let packet = &client.transport.sent[1];
-                let h = Header::decode_version(packet[..32].try_into().unwrap(), wire::Version::V3)
-                    .unwrap();
-                let request: Value =
-                    serde_json::from_slice(&packet[32..32 + h.length as usize]).unwrap();
-                assert_eq!(request["sha256"], crate::jetson_pick::KR_V8_SHA);
-                assert_eq!(request["nbytes"], 814591107);
-            }
+            let app = client.app.as_mut().unwrap();
+            app.parked = std::sync::Arc::new(move || parked);
+            app.catalog = crate::jetson_model::repository_library(storage.path());
+            assert!(client.connect().is_err());
+            let sent = sent_packets(&client, wire::Version::V3);
+            let kinds: Vec<u16> = sent.iter().map(|(kind, _)| *kind).collect();
+            assert_eq!(
+                kinds,
+                if parked {
+                    vec![1, 3]
+                } else {
+                    vec![1, 12, 12, 3]
+                }
+            );
+            let request = &sent.last().unwrap().1;
+            assert_eq!(request["sha256"], n16);
+            assert_eq!(request["nbytes"], 814591107);
         }
     }
     #[test]
     fn orin_v2_ready_sends_compact_map_before_navigation() {
-        let cache = tempfile::tempdir().unwrap();
-        crate::jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
-        let spec = crate::jetson_pick::resolve(cache.path())
-            .unwrap()
-            .unwrap()
-            .spec;
+        let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let catalog = crate::jetson_model::repository_library(storage.path());
+        let spec = crate::jetson_model::pick(&catalog).unwrap().spec;
         let sha = &spec.sha256;
         let hello = json!({
             "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
@@ -1711,6 +1792,7 @@ mod tests {
             wire.replies.push_back(reply(3 + frame, frame, 0, &output));
         }
         let mut client = Client::app(wire, cache.path().to_owned());
+        client.app.as_mut().unwrap().catalog = catalog;
         client.connect().unwrap();
         let mut packed = vec![0.0_f32; client.session_contract().packed_count()];
         packed[11] = 2.0;

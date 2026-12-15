@@ -50,15 +50,11 @@ pub struct Policy {
     pub tail: Option<usize>,
 }
 
-/// `hud_wifi.publisher` plus the daemon's send placement.
-///
-/// carrot-wip only sends USB display data to a Jetson that advertises
-/// `carrot_hud_usb_v2`. The Jetson runtime this branch pins
-/// (`data/host_release.json`, carrot 84087a5b7, 2026-10-07) predates that
-/// capability: it advertises `carrot_hud_v1` and receives the display over
-/// USB exactly as carrot's daemon of that commit sent it (snapshot each
-/// window, media tail after the reply). That rule is kept for such a
-/// runtime; a runtime that asks for WLAN display is not served here.
+/// `hud_wifi.publisher` plus the daemon's send placement: a Jetson gets USB
+/// display data only when it advertises `carrot_hud_usb_v2` with all three
+/// display capabilities. An older runtime is updated by the boot gate
+/// (`jetson_model`) and gets none meanwhile; a runtime that asks for WLAN
+/// display is not served here.
 pub fn policy(peer: &Value) -> Option<Policy> {
     let yes = |key: &str| peer[key] == true;
     let fast = yes(navi::PUMP_CAPABILITY);
@@ -81,16 +77,8 @@ pub fn policy(peer: &Value) -> Option<Policy> {
             tail: None,
         });
     }
-    if yes(WIFI_CAPABILITY) || !yes(CAPABILITY) {
-        return None;
-    }
-    let navi = yes(navi::CAPABILITY);
-    Some(Policy {
-        navi,
-        nav_map: false,
-        early_media: false,
-        tail: tail(navi),
-    })
+    // Old Jetson runtimes must be updated; never send display over USB.
+    None
 }
 
 /// State the USB owner and the display workers share.
@@ -255,19 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_jetson_runtime_keeps_its_own_usb_display_rule() {
+    fn an_old_jetson_runtime_gets_no_usb_display() {
         // carrot 84087a5b7 HELLO: HUD/NAVI/PUMP, no USB v2 or WLAN display.
-        let pinned = json!({"carrot_host":"jetson","carrot_hud_v1":true,"carrot_navi_v1":true,
-                            "carrot_navi_pump_v1":true,"carrot_wifi_v1":true});
-        assert_eq!(
-            policy(&pinned),
-            Some(Policy {
-                navi: true,
-                nav_map: false,
-                early_media: false,
-                tail: Some(8)
-            })
-        );
+        let old = json!({"carrot_host":"jetson","carrot_hud_v1":true,"carrot_navi_v1":true,
+                         "carrot_navi_pump_v1":true,"carrot_wifi_v1":true});
+        assert_eq!(policy(&old), None);
         let wlan = json!({"carrot_host":"jetson","carrot_hud_v1":true,"carrot_hud_wifi_v1":true});
         assert_eq!(policy(&wlan), None);
     }

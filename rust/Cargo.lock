@@ -2967,6 +2967,7 @@ dependencies = [
  "openpilot-msgq",
  "openpilot-params",
  "openpilot-runtime-core",
+ "openpilot-usbgpu",
  "regex",
  "rustix",
  "rustls-native-certs",

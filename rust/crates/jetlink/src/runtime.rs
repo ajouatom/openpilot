@@ -62,6 +62,14 @@ fn slow_frame_line(frame: u32, stages: &Stages) -> String {
         ms(stages.parse),
     )
 }
+/// No jetlinkd session socket yet. carrot's model.py connects only once the
+/// link reports ready, so this is not a model error for the badge.
+fn session_absent(error: &Error) -> bool {
+    matches!(error, Error::Io(error) if matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    ))
+}
 enum Complete {
     Connected(Box<Model>),
     Inferred {
@@ -346,7 +354,11 @@ impl Runtime {
             }
             Err(error) => {
                 if was_connecting {
-                    self.detail = error.to_string().chars().take(240).collect();
+                    self.detail = if session_absent(&error) {
+                        String::new()
+                    } else {
+                        error.to_string().chars().take(240).collect()
+                    };
                     self.retry_at = Instant::now() + Duration::from_secs(5);
                 } else {
                     self.lost(error);
@@ -646,6 +658,18 @@ mod tests {
             .is_some_and(|mean| (mean - 70.).abs() < 1e-9));
         slow.clear();
         assert!(slow.too_slow().is_none());
+    }
+
+    #[test]
+    fn a_missing_session_socket_is_not_a_model_error() {
+        let missing = Path::new("/nonexistent/carrot-jetlink.sock");
+        let error = match crate::rpc::ProxyClient::connect(missing) {
+            Err(error) => error,
+            Ok(_) => unreachable!("no socket there"),
+        };
+        assert!(session_absent(&error));
+        assert!(!session_absent(&Error::Deadline));
+        assert!(!session_absent(&Error::Contract("peer error")));
     }
 
     #[test]

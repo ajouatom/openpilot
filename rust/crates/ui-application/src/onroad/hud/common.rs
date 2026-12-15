@@ -114,25 +114,16 @@ pub fn styled(
 /// none), for what sits beside it.
 pub(crate) fn badge(
     context: &Context,
-    jetson: &mut super::jetson::JetsonHud,
     draw: &mut dyn Draw,
     rect: Rect,
 ) -> Result<Option<Rect>, Error> {
     let ui = context.ui.borrow();
     let status = &ui.slow;
-    let mici = context.device_type == "mici";
-    let jetlink = if mici {
-        jetson.refresh(context);
-        jetson
-            .badge
-            .as_ref()
-            .map(|b| (b.text.as_str(), b.style.as_str()))
-    } else {
-        status
-            .jetlink_badge
-            .as_ref()
-            .map(|b| (b.text.as_str(), b.style.as_str()))
-    };
+    // carrot's C3 and C4 HUDs both draw jetlink_status.badge() as one badge.
+    let jetlink = status
+        .jetlink_badge
+        .as_ref()
+        .map(|b| (b.text.as_str(), b.style.as_str()));
     if !(jetlink.is_some()
         || status.recovery_badge.is_some()
         || status.delivery_badge.is_some()
@@ -190,13 +181,6 @@ pub(crate) fn badge(
         if let Some(badge) = &status.recovery_badge {
             text = &badge.text;
             style = &badge.style;
-        }
-    }
-    if mici && !status.usbgpu_active && status.recovery_badge.is_none() {
-        if let Some((value, tint)) = &jetson.timing {
-            return jetson
-                .paint_connected(draw, rect, context.big, text, value, *tint)
-                .map(Some);
         }
     }
     let big = context.big;

@@ -54,6 +54,7 @@ pub struct MobileBackend {
     pub cancel: Arc<Cancel>,
     client: Option<Client<Box<dyn Transport>>>,
     legacy: bool,
+    usb_known: bool,
     status: Arc<Mutex<serde_json::Value>>,
 }
 pub struct Options {
@@ -63,6 +64,9 @@ pub struct Options {
     pub grace: Duration,
     pub cache: PathBuf,
     pub legacy: bool,
+    /// Auto: a USB HELLO was answered on this attachment (daemon.py usb_mode),
+    /// so USB is greeted at once with the normal HELLO timeout.
+    pub usb_known: bool,
     pub status: Arc<Mutex<serde_json::Value>>,
 }
 impl MobileBackend {
@@ -80,11 +84,14 @@ impl MobileBackend {
             cancel: Arc::new(Cancel::default()),
             client: None,
             legacy: options.legacy,
+            usb_known: options.usb_known,
             status: options.status,
         }
     }
     fn choose(&self) -> Result<Box<dyn Transport>, Error> {
-        if matches!(self.mode, Mode::Usb | Mode::Android) {
+        if matches!(self.mode, Mode::Usb | Mode::Android)
+            || self.mode == Mode::Auto && self.usb_known
+        {
             return Ok(Box::new(FfsTransport::with_version(
                 Arc::clone(&self.owner),
                 self.version,
@@ -94,6 +101,18 @@ impl MobileBackend {
             .cable
             .as_ref()
             .ok_or(Error::Contract("composite listener missing"))?;
+        if self.admission_mode == Mode::Auto {
+            self.stage(
+                "transport-selection",
+                if self.mode == Mode::Ios {
+                    "NCM selected; waiting for the App to redial, without USB probing"
+                } else if self.grace > Duration::from_secs(5) {
+                    "Waiting for NCM TCP before the next USB retry"
+                } else {
+                    "Auto pending: TCP gets a 5-second grace period before bounded USB HELLO discovery"
+                },
+            );
+        }
         let grace = Instant::now() + self.grace;
         loop {
             if self.cancel.stopped.load(Ordering::Acquire) || !self.owner.bound()? {
@@ -114,11 +133,24 @@ impl MobileBackend {
                 Err(error) => return Err(error),
             }
             if self.mode == Mode::Auto && Instant::now() >= grace && self.owner.configured()? {
+                self.stage(
+                    "usb-probe",
+                    "Bounded USB HELLO probe (3 seconds); failure re-enumerates NCM",
+                );
                 return Ok(Box::new(FfsTransport::with_version(
                     Arc::clone(&self.owner),
                     self.version,
                 )));
             }
+        }
+    }
+}
+impl MobileBackend {
+    /// carrot's daemon `publish('connecting', preparation=...)`.
+    fn stage(&self, stage: &str, message: &str) {
+        if let Ok(mut status) = self.status.lock() {
+            status["state"] = serde_json::json!("connecting");
+            status["preparation"] = serde_json::json!({"stage": stage, "message": message});
         }
     }
 }
@@ -167,7 +199,7 @@ impl Backend for MobileBackend {
         client
             .set_hello_check(move |peer| crate::physical::admit(&owner.speed()?, mode, peer, tcp));
         client.hello_complete = Arc::clone(&self.hello_complete);
-        if self.mode == Mode::Auto && !tcp {
+        if self.mode == Mode::Auto && !tcp && !self.usb_known {
             client.set_hello_timeout(Duration::from_secs(3))?;
         }
         self.client = Some(client);

@@ -185,6 +185,21 @@ pub fn migrate_nav_model_command(params: &impl Parameters) -> Result<(), Error> 
     Ok(())
 }
 
+/// MapCarHeading is 0 by default (2026-12-15): carrot's mapsd draws the map
+/// on the route pose with the whole route. A device that stored pin's
+/// default 2 is switched to 0 once; a later choice of 1 or 2 stays.
+pub fn migrate_map_car_heading(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "MapCarHeadingDefaulted";
+    if params.get(MARKER)?.is_none() {
+        // The value first, so an interruption leaves the migration retryable.
+        if params.get("MapCarHeading")?.as_deref() == Some(b"2") {
+            params.put("MapCarHeading", b"0")?;
+        }
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
 pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error> {
     params.put_bool("IsOnroad", started)?;
     params.put_bool("IsOffroad", !started)
@@ -383,5 +398,23 @@ mod tests {
         let ignore = crate::lifecycle::ignore_list(&lite, &Default::default()).unwrap();
         assert_eq!(ignore, ["micd", "soundd", "loggerd"]);
         assert_eq!(lite.value("RecordAudio").as_deref(), Some(&b"0"[..]));
+    }
+
+    #[test]
+    fn map_car_heading_returns_to_the_original_once_and_a_later_choice_stays() {
+        let old = Store::with(&[("MapCarHeading", b"2")]);
+        migrate_map_car_heading(&old).unwrap();
+        assert_eq!(old.value("MapCarHeading").as_deref(), Some(&b"0"[..]));
+        // the driver picks 2 again: the next start keeps that
+        old.put("MapCarHeading", b"2").unwrap();
+        migrate_map_car_heading(&old).unwrap();
+        assert_eq!(old.value("MapCarHeading").as_deref(), Some(&b"2"[..]));
+        let heading = Store::with(&[("MapCarHeading", b"1")]);
+        migrate_map_car_heading(&heading).unwrap();
+        assert_eq!(heading.value("MapCarHeading").as_deref(), Some(&b"1"[..]));
+        // a new device takes the default from set_defaults
+        let new = Store::with(&[]);
+        migrate_map_car_heading(&new).unwrap();
+        assert_eq!(new.value("MapCarHeading"), None);
     }
 }

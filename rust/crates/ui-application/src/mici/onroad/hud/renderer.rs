@@ -46,7 +46,6 @@ type OverlayKey = (
     Option<openpilot_mapsd::noo::State>,
 );
 pub struct Hud {
-    jetson: crate::onroad::hud::jetson::JetsonHud,
     noo: crate::onroad::hud::noo::NooHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
     overlay_state: Option<crate::overlay_state::Shared>,
@@ -92,7 +91,6 @@ pub struct Hud {
 impl Hud {
     pub fn new(context: Context, canvas: &mut Canvas, fps: f64) -> Result<Self, Error> {
         Ok(Self {
-            jetson: Default::default(),
             noo: Default::default(),
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(1),
             overlay_state: None,
@@ -318,7 +316,7 @@ impl Widget for Hud {
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
                 let rect = self.state.rect;
-                let egpu = common::badge(&self.context, &mut self.jetson, draw, rect)?;
+                let egpu = common::badge(&self.context, draw, rect)?;
                 let can = can_badge::paint(&self.context, draw, rect, egpu)?;
                 // CAN is the lowest badge when it shows: alone at the top or
                 // under the eGPU badge.

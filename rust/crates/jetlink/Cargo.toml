@@ -34,6 +34,7 @@ openpilot-http-transport = { path = "../http-transport" }
 openpilot-msgq = { path = "../msgq" }
 openpilot-jpeg = { path = "../jpeg" }
 openpilot-blink = { path = "../blink" }
+openpilot-usbgpu = { path = "../usbgpu", default-features = false }
 base64 = "=0.22.1"
 capnp = "=0.27.2"
 
