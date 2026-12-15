@@ -373,7 +373,8 @@ impl Hud {
             self.device_panels(draw, [x, y])?;
         }
         drop(sm);
-        self.travel(draw)
+        self.travel(draw)?;
+        self.lanes(draw)
     }
     fn device_panels(&self, draw: &mut dyn Draw, position: [f64; 2]) -> Result<(), Error> {
         let [x, y] = position;

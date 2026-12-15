@@ -1,3 +1,4 @@
+mod lanes;
 mod panels;
 mod plot;
 mod travel;
