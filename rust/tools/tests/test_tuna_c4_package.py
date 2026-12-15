@@ -157,10 +157,29 @@ class TUNAReleaseTest(unittest.TestCase):
         key = "openpilot/selfdrive/carrot/web/assets/test.svg"
         self.put(key, b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a"*64 + b"\nsize 3\n")
         self.commit("tracked LFS pointer")
-        candidate = self.workspace / "candidate"
+        candidate = self.workspace / "candidate" / key
+        candidate.parent.mkdir(parents=True)
         candidate.write_bytes(b"bad")
         with self.assertRaisesRegex(package.PackageError, "LFS pointer"):
-            installer.needs_asset(self.root, self.head(), candidate, key)
+            installer.needs_asset(self.root, self.head(), self.workspace / "candidate", key)
+
+    @unittest.skipUnless(shutil.which("git-lfs"), "requires git-lfs")
+    def test_large_lfs_asset_is_checked_against_its_staged_length(self):
+        key = "openpilot/selfdrive/carrot/xiaoge/assets/test.onnx"
+        body = b"model" * 16384
+        pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{package.digest(body)}\nsize {len(body)}\n"
+        self.git("lfs", "install", "--local", "--skip-repo")
+        self.put(".gitattributes", b"*.onnx filter=lfs -text\n")
+        self.put(key, pointer.encode())
+        self.commit("tracked model pointer")
+        new = self.workspace / "new"
+        (new / key).parent.mkdir(parents=True)
+        (new / key).write_bytes(body)
+        self.assertTrue(installer.needs_asset(self.root, self.head(), new, key))
+        self.assertEqual((self.root / key).read_text(), pointer)
+        self.put(key, b"local model")
+        with self.assertRaisesRegex(package.PackageError, "locally changed"):
+            installer.needs_asset(self.root, self.head(), new, key)
 
     def test_reproducible_and_exact_package(self):
         repeat = self.workspace / "repeat"

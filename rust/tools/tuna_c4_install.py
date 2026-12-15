@@ -315,7 +315,7 @@ def check_launcher(directory):
     subprocess.run([str(directory / "openpilot-launch"), "--help"], env=env, check=True, timeout=20)
 
 
-def needs_asset(root, commit, staged, key):
+def needs_asset(root, commit, stage_root, key):
     """Never downgrade tracked firmware. Only materialize exact Git LFS content."""
     target = checked_path(root, key)
     entry = git(root, "ls-tree", "-z", commit, "--", key).stdout
@@ -329,6 +329,7 @@ def needs_asset(root, commit, staged, key):
         # The assets archive includes older signed panda binaries. The
         # checkout is authoritative, even when the archive has a newer stamp.
         return False
+    staged = checked_path(stage_root, key)
     incoming = describe(staged)
     expected = f'oid sha256:{incoming["sha256"]}\nsize {incoming["size"]}\n'.encode()
     if source.split(b"\n", 1)[1] != expected:
@@ -338,7 +339,9 @@ def needs_asset(root, commit, staged, key):
             return False
         if target.stat().st_size != len(source) or target.read_bytes() != source:
             raise PackageError(f"refusing to replace a locally changed asset: {key}")
-    if git(root, "hash-object", f"--path={key}", str(staged)).stdout.strip() != oid:
+    # git-lfs clean stats its path. A pointer in the old checkout is tiny
+    # and can make it stop at the first 1024 bytes of an incoming model.
+    if git(root, f"--work-tree={stage_root}", "hash-object", f"--path={key}", str(staged)).stdout.strip() != oid:
         raise PackageError(f"Git LFS clean filter unavailable for {key}")
     return True
 
@@ -386,7 +389,7 @@ def install(root, store, transaction, commit, data):
             external.extend(
                 str(path.relative_to(new)) for path in subtree.rglob("*")
                 if path.is_file() and not path.is_relative_to(new / RECOG)
-                and needs_asset(root, commit, path, str(path.relative_to(new)))
+                and needs_asset(root, commit, new, str(path.relative_to(new)))
             )
     if (new / RECOG).is_dir():
         external.append(RECOG)
