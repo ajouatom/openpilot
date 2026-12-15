@@ -53,6 +53,14 @@ impl Inputs {
             if super::vehicle_gps::supported(&dbc) {
                 pt.add(super::vehicle_gps::MESSAGE, Some(f64::NAN), false, now)?;
             }
+            if super::vehicle_gps::supported_canfd(&dbc) {
+                pt.add(
+                    super::vehicle_gps::CANFD_MESSAGE,
+                    Some(f64::NAN),
+                    false,
+                    now,
+                )?;
+            }
             // PV5 and EV4 carry the same stock-navigation set (PV5 uses 0x099 for curves only).
             let names = if matches!(config.candidate.as_str(), "KIA_PV5" | "KIA_EV4") {
                 &[
