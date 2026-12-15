@@ -46,6 +46,15 @@ impl Playback {
         }
         unsupported.then_some(alert)
     }
+    /// `alert` is playing and has not finished its first pass.
+    fn first_pass(&self, alert: u16) -> bool {
+        self.alert == alert
+            && self
+                .sounds
+                .iter()
+                .find(|sound| sound.alert == alert)
+                .is_some_and(|sound| self.frame < sound.samples.len())
+    }
     pub fn render(&mut self, output: &mut [f32]) -> Result<(), Error> {
         output.fill(0.);
         if self.alert == 0 {
@@ -117,6 +126,8 @@ pub struct Snapshot {
     pub timeout: bool,
     pub filter: f64,
 }
+/// `AudibleAlert.laneChange`.
+const LANE_CHANGE: u16 = 14;
 /// joongyu01 (owner 12-13, was 2 s): the dashcam-mode sound follows card's
 /// MAIN hold (`card/src/toggle.rs` `LONG_PRESS_SECONDS`).
 const MAIN_LONG_PRESS_S: f64 = 1.;
@@ -185,7 +196,13 @@ impl Policy {
         }
         if input.updated_selfdrive || input.updated_carrot {
             let mut alert = input.alert;
-            if alert == 0 && self.countdown != input.countdown {
+            // carrot-wip 563bcf440 soundd.py: the ATC lane-change event lasts 0.2 s but its
+            // sentence is longer. It plays out once before a countdown replaces it; the
+            // count is not consumed meanwhile. Real alerts still interrupt it.
+            if alert == 0
+                && !self.playback.first_pass(LANE_CHANGE)
+                && self.countdown != input.countdown
+            {
                 self.countdown = input.countdown;
                 alert = match input.countdown {
                     0 => 11,
@@ -283,6 +300,53 @@ mod tests {
         player.render(&mut block).unwrap();
         assert_eq!(player.frame, 24_000);
         assert!(block.iter().all(|&v| v == 0.));
+    }
+
+    fn lane_sentence() -> Policy {
+        let sound = |alert| Sound {
+            alert,
+            samples: vec![1.; 100],
+            loops: Some(1),
+        };
+        let mut policy = Policy::new(vec![sound(LANE_CHANGE), sound(28), sound(5)], false);
+        policy.countdown = 100;
+        assert_eq!(policy.playback.update_alert(LANE_CHANGE), None);
+        // The short selfdrive event has already ended.
+        policy.playback.render(&mut [0.; 20]).unwrap();
+        policy
+    }
+
+    /// joongyu01 `test_navigation_countdown_waits_for_lane_sentence_but_uses_latest_count`.
+    #[test]
+    fn countdown_waits_for_the_lane_sentence_but_uses_the_latest_count() {
+        let mut policy = lane_sentence();
+        let countdown = |countdown| Input {
+            updated_carrot: true,
+            countdown,
+            ..Input::default()
+        };
+        policy.step(&countdown(7));
+        assert_eq!(
+            (policy.playback.alert, policy.playback.frame),
+            (LANE_CHANGE, 20)
+        );
+        policy.playback.render(&mut [0.; 80]).unwrap();
+        policy.step(&countdown(5));
+        assert_eq!((policy.playback.alert, policy.countdown), (28, 5));
+    }
+
+    /// joongyu01 `test_urgent_alert_still_interrupts_lane_sentence`.
+    #[test]
+    fn an_urgent_alert_still_interrupts_the_lane_sentence() {
+        let mut policy = lane_sentence();
+        policy.step(&Input {
+            updated_selfdrive: true,
+            alert: 5,
+            alert_type: "driverDistracted3/permanent".into(),
+            countdown: 7,
+            ..Input::default()
+        });
+        assert_eq!((policy.playback.alert, policy.playback.frame), (5, 0));
     }
 
     #[test]
