@@ -7,10 +7,13 @@ use std::{
     fs::OpenOptions,
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{watch, Mutex as AsyncMutex};
+use tokio::sync::{watch, Mutex as AsyncMutex, OwnedMutexGuard};
 
 pub const CACHE_TTL: f64 = 600.0;
 pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -40,11 +43,18 @@ pub struct Repository {
     pub launcher: PathBuf,
 }
 
+struct ActiveRefresh {
+    stop: Arc<watch::Sender<bool>>,
+    preempted: Arc<AtomicBool>,
+}
+
 pub struct Service {
     repository: Repository,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
     cache: Mutex<Option<Status>>,
     refresh: Arc<AsyncMutex<()>>,
+    active: Mutex<Option<ActiveRefresh>>,
+    preempting: Arc<AtomicUsize>,
 }
 
 pub(crate) struct LockedCommands<'a>(read::Context<'a>);
@@ -99,7 +109,7 @@ impl LockedCommands<'_> {
     }
 }
 
-struct Cancellation(watch::Sender<bool>);
+struct Cancellation(Arc<watch::Sender<bool>>);
 impl Drop for Cancellation {
     fn drop(&mut self) {
         self.0.send_replace(true);
@@ -111,6 +121,27 @@ impl Drop for Completion {
     fn drop(&mut self) {
         self.0.send_replace(true);
     }
+}
+
+struct ClearActive(Arc<Service>);
+impl Drop for ClearActive {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.0.active.lock() {
+            *active = None;
+        }
+    }
+}
+
+struct PreemptCounter(Arc<AtomicUsize>);
+impl Drop for PreemptCounter {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+pub struct PreemptGuard {
+    _counter: PreemptCounter,
+    _refresh: OwnedMutexGuard<()>,
 }
 
 impl Service {
@@ -157,7 +188,33 @@ impl Service {
             now: Arc::new(now),
             cache: Mutex::new(None),
             refresh: Arc::new(AsyncMutex::new(())),
+            active: Mutex::new(None),
+            preempting: Arc::new(AtomicUsize::new(0)),
         })
+    }
+
+    fn busy_status(&self) -> Result<Status, Failure> {
+        let mut state = Status::error("Build or another Git operation is running", (self.now)())?;
+        state.state = State::Busy;
+        Ok(state)
+    }
+
+    /// Cancel an in-flight background status fetch and hold the refresh mutex
+    /// until the caller acquires (or rejects) the repository flock.
+    pub async fn preempt_and_hold(&self) -> PreemptGuard {
+        self.preempting.fetch_add(1, Ordering::AcqRel);
+        let counter = PreemptCounter(Arc::clone(&self.preempting));
+        if let Ok(active) = self.active.lock() {
+            if let Some(refresh) = active.as_ref() {
+                refresh.preempted.store(true, Ordering::Release);
+                refresh.stop.send_replace(true);
+            }
+        }
+        let refresh = self.refresh.clone().lock_owned().await;
+        PreemptGuard {
+            _counter: counter,
+            _refresh: refresh,
+        }
     }
 
     fn fresh(&self) -> Result<Option<Status>, Failure> {
@@ -198,6 +255,9 @@ impl Service {
             }
         }
         let transaction = self.refresh.clone().lock_owned().await;
+        if self.preempting.load(Ordering::Acquire) > 0 {
+            return self.busy_status();
+        }
         if !force {
             if let Some(status) = self.fresh()? {
                 return Ok(status);
@@ -214,25 +274,43 @@ impl Service {
         );
         if rustix::fs::flock(&*file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
         {
-            let mut state =
-                Status::error("Build or another Git operation is running", (self.now)())?;
-            state.state = State::Busy;
-            return Ok(state);
+            return self.busy_status();
         }
         let (sender, stopped) = watch::channel(false);
+        let sender = Arc::new(sender);
+        let preempted = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = self.active.lock().map_err(|_| Failure::Cache)?;
+            *active = Some(ActiveRefresh {
+                stop: Arc::clone(&sender),
+                preempted: Arc::clone(&preempted),
+            });
+        }
+        let clear_active = ClearActive(Arc::clone(self));
+        if self.preempting.load(Ordering::Acquire) > 0 {
+            return self.busy_status();
+        }
         let cancellation = Cancellation(sender);
         let service = Arc::clone(self);
         let task = tokio::spawn(async move {
             let _completion = completion;
             let _transaction = transaction;
+            let _clear_active = clear_active;
             let context = read::Context {
                 service: &service,
                 lock: file,
                 stopped,
             };
-            let status = context.read().await?;
-            *service.cache.lock().map_err(|_| Failure::Cache)? = Some(status.clone());
-            Ok::<_, Failure>(status)
+            match context.read().await {
+                Ok(status) => {
+                    *service.cache.lock().map_err(|_| Failure::Cache)? = Some(status.clone());
+                    Ok::<_, Failure>(status)
+                }
+                Err(Failure::Cancelled) if preempted.load(Ordering::Acquire) => {
+                    service.busy_status()
+                }
+                Err(error) => Err(error),
+            }
         });
         let result = task.await?;
         drop(cancellation);
@@ -269,5 +347,180 @@ impl Service {
             }
             tokio::select! { _ = tokio::time::sleep(interval) => {}, _ = stopped.changed() => return Ok(()) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn run_git(dir: &std::path::Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn process_child_binary() -> PathBuf {
+        std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("openpilot-process-child")
+    }
+
+    #[tokio::test]
+    async fn queued_refresh_yields_to_preempt_and_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Service::with_clock(
+            Repository {
+                directory: dir.path().to_path_buf(),
+                lock: dir.path().join("repo.lock"),
+                launcher: process_child_binary(),
+            },
+            || 1.0,
+        );
+
+        let held = service.refresh.clone().lock_owned().await;
+        let queued = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.get(true).await })
+        };
+        tokio::task::yield_now().await;
+
+        let preempt = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.preempt_and_hold().await })
+        };
+        tokio::task::yield_now().await;
+
+        drop(held);
+
+        let guard = tokio::time::timeout(Duration::from_secs(2), preempt)
+            .await
+            .expect("preempt_and_hold timed out")
+            .unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(2), queued)
+            .await
+            .expect("queued git_status timed out")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(status.state, State::Busy));
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn preempt_cancels_inflight_git_fetch_and_releases_flock() {
+        let launcher = process_child_binary();
+        if !launcher.is_file() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let remote = root.path().join("remote.git");
+        let work = root.path().join("work");
+        let marker = root.path().join("fetch.started");
+        let upload_pack = root.path().join("slow-upload-pack.sh");
+        let lock_path = root.path().join("repo.lock");
+
+        std::fs::create_dir_all(&remote).unwrap();
+        run_git(&remote, &["init", "--bare"]);
+        run_git(
+            root.path(),
+            &["clone", remote.to_str().unwrap(), work.to_str().unwrap()],
+        );
+        run_git(&work, &["config", "user.email", "test@example.com"]);
+        run_git(&work, &["config", "user.name", "Test"]);
+        std::fs::write(work.join("README"), "hi\n").unwrap();
+        run_git(&work, &["add", "README"]);
+        run_git(&work, &["commit", "-m", "init"]);
+        let branch = String::from_utf8(
+            Command::new("git")
+                .current_dir(&work)
+                .args(["branch", "--show-current"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let branch = branch.trim();
+        run_git(&work, &["push", "-u", "origin", branch]);
+
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(
+            &upload_pack,
+            format!(
+                "#!/bin/sh\ntouch '{}'\nsleep 15\nexec git-upload-pack \"$@\"\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&upload_pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run_git(
+            &work,
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                upload_pack.to_str().unwrap(),
+            ],
+        );
+
+        let service = Service::with_clock(
+            Repository {
+                directory: work.clone(),
+                lock: lock_path.clone(),
+                launcher,
+            },
+            || 1.0,
+        );
+
+        let status_task = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.get(true).await })
+        };
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !marker.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "git_status fetch did not reach uploadpack"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let guard = tokio::time::timeout(Duration::from_secs(5), service.preempt_and_hold())
+            .await
+            .expect("preempt_and_hold timed out while cancelling fetch");
+        let tool_lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(&lock_path)
+            .unwrap();
+        rustix::fs::flock(
+            &tool_lock,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .expect("tool should acquire flock immediately after preempting git_status");
+        drop(guard);
+
+        let status = tokio::time::timeout(Duration::from_secs(5), status_task)
+            .await
+            .expect("preempted git_status did not finish")
+            .unwrap()
+            .expect("preempted git_status should return Ok(Busy), not Err");
+        assert!(matches!(status.state, State::Busy));
+        drop(tool_lock);
     }
 }

@@ -33,6 +33,10 @@ impl Context {
         self.id.is_some()
     }
     pub async fn lock(&mut self) -> Result<(), Reply> {
+        let _git_status = match &self.config.git_status {
+            Some(status) => Some(status.preempt_and_hold().await),
+            None => None,
+        };
         let path = &self.config.paths.lock;
         let file = OpenOptions::new()
             .create(true)
@@ -52,6 +56,7 @@ impl Context {
                 )
             },
         )?;
+        drop(_git_status);
         let file = Arc::new(file);
         self.runner.lock = Some(Arc::clone(&file));
         let recovery = crate::repo_update::Recovery::new(crate::git_status::Repository {
@@ -199,5 +204,79 @@ impl Context {
                 .map_err(|error| Error::Source(error.to_string()))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        git_status,
+        tools::{config::Paths, jobs::Store},
+    };
+    use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn external_flock_still_returns_git_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("repo.lock");
+        let external = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(&lock_path)
+            .unwrap();
+        rustix::fs::flock(
+            &external,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .unwrap();
+
+        let status = git_status::Service::with_clock(
+            git_status::Repository {
+                directory: dir.path().to_path_buf(),
+                lock: lock_path.clone(),
+                launcher: dir.path().join("openpilot-process-child"),
+            },
+            || 1.0,
+        );
+        let config = Arc::new(Config {
+            paths: Paths {
+                repository: dir.path().to_path_buf(),
+                lock: lock_path,
+                launcher: dir.path().join("openpilot-process-child"),
+                videos: dir.path().join("videos"),
+                logs: dir.path().join("logs"),
+                calibration: [dir.path().join("cal1"), dir.path().join("cal2")],
+                tmux_log: dir.path().join("tmux.log"),
+                backup: dir.path().join("backup"),
+                history: dir.path().join("history.json"),
+            },
+            params: None,
+            git_status: Some(status),
+            auto_update: None,
+        });
+        let (_tx, stopped) = watch::channel(false);
+        let mut context = Context {
+            jobs: Store::new(dir.path().join("history.json")),
+            runner: Runner {
+                repository: dir.path().to_path_buf(),
+                launcher: dir.path().join("openpilot-process-child"),
+                lock: None,
+                stopped,
+            },
+            config,
+            id: None,
+        };
+
+        let reply = context
+            .lock()
+            .await
+            .expect_err("external flock must still block tools::Context::lock");
+        assert_eq!(reply.status, 409);
+        assert!(reply.value.get("error_code").text_eq("GIT_BUSY"));
+        drop(external);
     }
 }
