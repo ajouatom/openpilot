@@ -79,10 +79,23 @@ pub(super) fn lane(record: &Value, value: &Value) -> Result<Value, Error> {
             integer(lane.get("road_category"), 0, Some(-32768), Some(32767))?,
         ),
         (
+            "roadCategoryValid",
+            Value::Bool(road_category_valid(lane.get("road_category"))),
+        ),
+        (
             "voiceCode",
             integer(lane.get("voice_code"), 0, Some(-32768), Some(32767))?,
         ),
     ]))
+}
+/// carrot_navi_cereal.py `_lane`: `type(road_category) is int and 0 <= it <= 12`.
+/// A bool, float or text is not a road category.
+fn road_category_valid(value: &Value) -> bool {
+    use num_traits::ToPrimitive;
+    match value {
+        Value::Integer(category) => (0..=12).contains(&category.to_i64().unwrap_or(-1)),
+        _ => false,
+    }
 }
 pub(super) fn polyline(snapshot: &Value) -> Result<Value, Error> {
     let record = record(snapshot, "route");
@@ -133,4 +146,29 @@ pub(super) fn route(snapshot: &Value, polyline: Value) -> Result<Value, Error> {
         ),
         ("polyline", polyline),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn road_category_valid_needs_an_integer_from_0_to_12() {
+        for (payload, valid) in [
+            (r#"{"road_category": 0}"#, true),
+            (r#"{"road_category": 12}"#, true),
+            (r#"{"road_category": 13}"#, false),
+            (r#"{"road_category": -1}"#, false),
+            (r#"{"road_category": 3.0}"#, false),
+            (r#"{"road_category": true}"#, false),
+            ("{}", false),
+        ] {
+            let projected = lane(&Value::Null, &Value::parse(payload).unwrap()).unwrap();
+            assert_eq!(
+                projected.get("roadCategoryValid"),
+                &Value::Bool(valid),
+                "{payload}"
+            );
+        }
+    }
 }
