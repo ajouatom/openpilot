@@ -499,8 +499,7 @@ impl Worker {
                     .turn_cancel
                     .distinct_cue(self.automatic.journey.remaining(travelled), navigation)
             {
-                self.automatic.journey.active = None;
-                self.automatic.journey.pending = None;
+                self.automatic.journey.cancel_current();
                 self.automatic.direction = None;
             }
             // Use ATC provenance for preparation lanes. Explicit commands,

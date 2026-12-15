@@ -70,7 +70,6 @@ impl Corner {
         let scale = speed.abs().max(5.).powi(2);
         let turning = |k: f64| k.abs() * scale > 0.1;
         let previous = self.before;
-        let age = time - self.start;
         for value in current.path() {
             if previous.path().into_iter().any(|old| opposite(old, value))
                 || (turning(previous.measured) && opposite(previous.measured, value))
@@ -79,8 +78,13 @@ impl Corner {
                 return false;
             }
         }
-        if age <= 150_000_000 && opposite(previous.actuator, current.actuator) {
+        // Keep actuator polarity until the same straight-road evidence that
+        // clears the path guard. The USB deadline says nothing about a curve.
+        if opposite(previous.actuator, current.actuator) {
             return false;
+        }
+        if previous.actuator == 0. {
+            self.before.actuator = current.actuator;
         }
         if time != self.last {
             self.last = time;
@@ -247,12 +251,9 @@ impl Handoff {
                     && first_native != 0
                     && native_plan
                 {
-                    self.state = if source == Some(Source::Jetlink)
-                        || (planned
-                            && !new_handoff
-                            && (!lane_required || !waiting)
-                            && !existing_grace)
-                    {
+                    // PREPARING only means the peer can be probed. It has not
+                    // taken over steering, even after an on-time drain.
+                    self.state = if source == Some(Source::Jetlink) && model.jetlink_validated {
                         State::Rejoined
                     } else {
                         State::Continuing { first_native }
@@ -688,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn drained_late_reply_does_not_lock_out_a_later_normal_override() {
+    fn only_verified_active_rejoin_restores_normal_override_handling() {
         for peer in [false, true] {
             let mut input = active_model();
             let mut h = Handoff::default();
@@ -703,14 +704,85 @@ mod tests {
                 input.model.source = Some(Source::Jetlink);
             }
             assert!(step(&mut h, &input, true));
-            assert!(!h.continuing());
+            assert_eq!(h.continuing(), !peer);
             input.car.steering_pressed = true;
             selfdrive(&mut input, OpenpilotState::Overriding);
             assert!(!step(&mut h, &input, false));
             input.car.steering_pressed = false;
             selfdrive(&mut input, OpenpilotState::Enabled);
+            assert_eq!(step(&mut h, &input, true), peer);
+            assert_eq!(h.blocked(), !peer);
+            if !peer {
+                selfdrive(&mut input, OpenpilotState::Disabled);
+                assert!(!step(&mut h, &input, true));
+                selfdrive(&mut input, OpenpilotState::Enabled);
+                assert!(step(&mut h, &input, true));
+            }
+        }
+    }
+
+    #[test]
+    fn preparing_peer_does_not_lift_driver_override_or_gas_brake_protection() {
+        for interrupt in [
+            (|i: &mut Inputs| i.car.steering_pressed = true) as fn(&mut Inputs),
+            |i| i.car.brake = true,
+            |i| i.car.gas = true,
+            |i| selfdrive(i, OpenpilotState::Overriding),
+        ] {
+            let mut input = active_model();
+            let mut h = Handoff::default();
             assert!(step(&mut h, &input, true));
-            assert!(!h.blocked());
+            fall_back(&mut input, false);
+            assert!(step(&mut h, &input, true));
+            input.model.native_standby = false;
+            input.model.preparing_with_peer = true;
+            for _ in 0..20 {
+                input.model_time += 50_000_000;
+                assert!(step(&mut h, &input, true));
+                assert!(h.continuing());
+            }
+            interrupt(&mut input);
+            assert!(!step(&mut h, &input, true));
+            assert!(h.blocked());
+            assert!(!step(&mut h, &active_model(), true));
+        }
+    }
+
+    #[test]
+    fn actuator_must_not_reverse_late_in_a_corner_or_through_a_zero_sample() {
+        for k in [-0.004, 0.004] {
+            for tick in [4, 11, 80] {
+                let mut input = active_model();
+                let mut h = Handoff::default();
+                input.car.speed = 16.;
+                let keep = curve(k);
+                assert!(frame(&mut h, &input, keep));
+                fall_back(&mut input, false);
+                assert!(frame(&mut h, &input, keep));
+                input.model.native_standby = false;
+                input.model.preparing_with_peer = true;
+                for _ in 1..tick {
+                    input.model_time += 50_000_000;
+                    assert!(frame(
+                        &mut h,
+                        &input,
+                        SteeringSample {
+                            actuator: 0.,
+                            ..keep
+                        }
+                    ));
+                }
+                input.model_time += 50_000_000;
+                assert!(!frame(
+                    &mut h,
+                    &input,
+                    SteeringSample {
+                        actuator: -keep.actuator,
+                        ..keep
+                    }
+                ));
+                assert!(h.blocked());
+            }
         }
     }
 
