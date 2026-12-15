@@ -49,6 +49,48 @@ impl Controller {
         effects: &mut impl Effects,
     ) -> Result<(), Error> {
         let views = Views { state };
+        // joongyu01 selfdrived.py adds both faults before `num_events`: they are not
+        // system errors that suppress the commIssue catch-all below.
+        let pandas_topic = state.topic("pandaStates")?;
+        let pandas_time = pandas_topic.log_mono_time as f64 * 1e-9;
+        let mut pandas = Vec::new();
+        for panda in views.pandas()?.iter() {
+            let faults: Vec<_> = panda.get_faults()?.iter().collect();
+            let bus = |state: log_capnp::panda_state::panda_can_state::Reader<'_>, name| {
+                crate::vehicle_faults::CanSample {
+                    error_passive: state.get_error_passive(),
+                    bus_off: state.get_bus_off(),
+                    total_error_count: state.get_total_error_cnt(),
+                    interrupt_rate_fault: faults
+                        .iter()
+                        .any(|fault| fault.as_ref().ok() == Some(&name)),
+                }
+            };
+            use log_capnp::panda_state::FaultType as Fault;
+            pandas.push(crate::vehicle_faults::PandaSample {
+                uptime: panda.get_uptime(),
+                buses: [
+                    bus(panda.get_can_state0()?, Fault::InterruptRateCan1),
+                    bus(panda.get_can_state1()?, Fault::InterruptRateCan2),
+                    bus(panda.get_can_state2()?, Fault::InterruptRateCan3),
+                ],
+            });
+        }
+        if self.vehicle_faults.update_pandas(
+            &pandas,
+            pandas_time,
+            state.all_checks(&["pandaStates"])?,
+        ) {
+            self.events.add(E::PandaCanFault, false);
+        }
+        let scc_time = cs.get_radar_input()?.get_receive_mono_time() as f64 * 1e-9;
+        if self.vehicle_faults.update_scc(
+            cs.get_stock_scc_fault(),
+            scc_time,
+            cs.get_can_valid() && !cs.get_can_timeout(),
+        ) {
+            self.events.add(E::StockSccFault, false);
+        }
         let count = self.events.names().len();
         let manager_frame = state.topic("managerState")?.receive_frame;
         if manager_frame != self.manager_frame {
@@ -156,47 +198,6 @@ impl Controller {
             self.events.add(E::CanBusMissing, false);
         } else if !cs.get_can_valid() {
             self.events.add(E::CanError, false);
-        }
-        let pandas_topic = state.topic("pandaStates")?;
-        let pandas_time = pandas_topic.log_mono_time as f64 * 1e-9;
-        let mut pandas = Vec::new();
-        for panda in views.pandas()?.iter() {
-            let faults: Vec<_> = panda.get_faults()?.iter().collect();
-            let bus = |state: log_capnp::panda_state::panda_can_state::Reader<'_>, name| {
-                crate::vehicle_faults::CanSample {
-                    error_passive: state.get_error_passive(),
-                    bus_off: state.get_bus_off(),
-                    total_error_count: state.get_total_error_cnt(),
-                    interrupt_rate_fault: faults
-                        .iter()
-                        .any(|fault| fault.as_ref().ok() == Some(&name)),
-                    carried_traffic: state.get_total_rx_cnt() > 0 || state.get_total_tx_cnt() > 0,
-                }
-            };
-            use log_capnp::panda_state::FaultType as Fault;
-            pandas.push(crate::vehicle_faults::PandaSample {
-                uptime: panda.get_uptime(),
-                buses: [
-                    bus(panda.get_can_state0()?, Fault::InterruptRateCan1),
-                    bus(panda.get_can_state1()?, Fault::InterruptRateCan2),
-                    bus(panda.get_can_state2()?, Fault::InterruptRateCan3),
-                ],
-            });
-        }
-        if self.vehicle_faults.update_pandas(
-            &pandas,
-            pandas_time,
-            state.all_checks(&["pandaStates"])?,
-        ) {
-            self.events.add(E::PandaCanFault, false);
-        }
-        let scc_time = cs.get_radar_input()?.get_receive_mono_time() as f64 * 1e-9;
-        if self.vehicle_faults.update_scc(
-            cs.get_stock_scc_fault(),
-            scc_time,
-            cs.get_can_valid() && !cs.get_can_timeout(),
-        ) {
-            self.events.add(E::StockSccFault, false);
         }
         let disable = self.events.contains(EventType::NoEntry)
             && (self.events.contains(EventType::SoftDisable)
