@@ -145,7 +145,7 @@ pub fn run(
     )?;
     let mut state = State::new(
         longitudinal_delay,
-        parameters::float(&params, "VEgoStopping")? * 0.01,
+        parameters::stopping_speed(&params)?,
         parameters::float(&params, "CameraYawTrimDeg")? * 0.01,
     );
     let mut calibration = DrivingCalibration::default();
