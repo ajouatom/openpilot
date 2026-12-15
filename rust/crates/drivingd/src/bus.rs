@@ -242,7 +242,7 @@ fn lane_recent(received: u64, published: u64, since_publish: f64) -> bool {
     item_age(received, published, since_publish).is_some_and(|age| age <= 3.)
 }
 
-/// TMAP lane guidance (carrotNavi.laneCurrent) for the desire helper.
+/// TMAP lane guidance (carrotNavi.laneCurrent).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NavLane {
     pub count: i64,
@@ -251,28 +251,7 @@ pub struct NavLane {
     pub distance: f64,
 }
 
-/// The lane guidance while carrotNavi is alive and valid and the guidance is
-/// present and visible; `None` without a navigation app.
-pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
-    let topic = state.topic("carrotNavi")?;
-    if !(topic.seen && topic.alive && topic.valid) {
-        return Ok(None);
-    }
-    let event::CarrotNavi(value) = topic.event()?.which()? else {
-        return Ok(None);
-    };
-    let navi = value?;
-    if !navi_on_route(navi)? {
-        return Ok(None);
-    }
-    current_lane(
-        navi,
-        topic.log_mono_time,
-        crate::clock::monotonic() - topic.receive_time,
-    )
-}
-
-/// Keep the model and the desire helper on the same visible lane guidance.
+/// The visible, recent lane guidance of the NOO input.
 pub(crate) fn current_lane(
     navi: carrot_navi_state::Reader<'_>,
     published: u64,

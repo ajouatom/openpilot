@@ -1,7 +1,9 @@
 //! TBT-only physical right indicator request; never a steering or lane
 //! command. Port of carrot's `tools/jetlink/blink_tbt.py`.
 use super::observed::Meta;
-use openpilot_desire::types::{Car, Lead, Model};
+/// carrot `atc_gap.right_front_clear`: the target lane's front gap.
+pub use openpilot_desire::atc::front_clear as right_front_clear;
+use openpilot_desire::types::{Car, Model};
 
 pub const CONFIRM_SEC: f64 = 1.0;
 pub const REPEAT_DELAY_SEC: f64 = 2.0;
@@ -12,8 +14,6 @@ pub const TBT_DISTANCE_MAX_M: f64 = 250.0;
 /// unless the road is a confirmed motorway/expressway.
 pub const RIGHT_LANE_CHANGE_MAX_M: i32 = 2000;
 pub const RIGHT_LANE_CHANGE_LOCAL_MAX_M: i32 = 500;
-pub const FRONT_GAP_MIN_M: f64 = 5.0;
-pub const FRONT_PREDICT_SEC: f64 = 3.0;
 pub const INDICATOR_SPEED_MIN: f64 = 10. / 3.6;
 const LANE_CHANGE_SPEED_MIN: f64 = 30. / 3.6;
 
@@ -45,30 +45,6 @@ pub fn right_lane_change_distance(setting: i32, highway: bool) -> i32 {
     } else {
         distance.min(RIGHT_LANE_CHANGE_LOCAL_MAX_M)
     }
-}
-
-/// Checks the full target-lane list: `leadRight` omits gaps within 5 m.
-/// `errors` is any radar error flag set.
-pub fn right_front_clear(errors: bool, leads: &[Lead]) -> bool {
-    if errors {
-        return false;
-    }
-    for lead in leads.iter().filter(|l| l.status) {
-        let distance = lead.d_rel;
-        if !distance.is_finite() {
-            return false;
-        }
-        if distance < 0. {
-            continue; // Rear admission is OEM BSD.
-        }
-        let Some(relative) = lead.v_rel.filter(|v| v.is_finite()) else {
-            return false;
-        };
-        if distance < FRONT_GAP_MIN_M || distance + relative * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M {
-            return false;
-        }
-    }
-    true
 }
 
 pub fn candidate(

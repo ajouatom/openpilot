@@ -2,9 +2,6 @@ use serde::{Deserialize, Serialize};
 
 pub const DT: f64 = 0.05;
 pub const MIN_SPEED: f64 = 30.0 / 3.6;
-/// A navigation lane change toward a turn may still start below `MIN_SPEED`,
-/// down to this speed, once the turn pocket's lane exists (see `helper.rs`).
-pub const POCKET_MIN_SPEED: f64 = 10.0 / 3.6;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum State {
@@ -27,8 +24,6 @@ pub enum Maneuver {
 pub struct Config {
     pub need_torque: i32,
     pub bsd: i32,
-    /// AtcLaneChangeNoBsd: ATC changes into an existing lane by itself without having seen BSD work.
-    pub atc_without_bsd: bool,
     pub line_check: i32,
     pub delay_tenths: f64,
     /// BlinkerLatchedTurn in m/s, 0 = off.
@@ -229,61 +224,9 @@ pub struct Navigation {
     pub argument: String,
     pub x_turn_info: i32,
     pub x_dist_to_turn: f64,
-    /// The Carrot recognizer's stop line ahead, metres (md; None when not seen
-    /// or stale).
-    pub stop_line_m: Option<f64>,
-    /// TMAP lane guidance (carrotNavi.laneCurrent) while fresh and visible:
-    /// the lane count, the car's lane from the left (1-based), the lanes that
-    /// keep to the route (`available` non-zero) and the distance to the guided
-    /// point. Zero or empty when unknown. On the Seoul round trip TMAP's lane
-    /// was the right one where the camera's count (right road edge) was not.
-    pub lane_count: i64,
-    pub current_lane: i64,
-    pub lanes_on_route: Vec<i64>,
-    pub lane_distance: f64,
     /// The NOO aux head sees a solid or yellow line on the left, right side
     /// (drivingd `noo_aux`, smoothed); false without the head.
     pub noo_line_block: [bool; 2],
-    /// The NOO aux head sees the line a turn must not cross yet (smoothed
-    /// probability 0.5): left = the yellow centre line, right = a solid white
-    /// or yellow edge; None without the head. The turn's desire waits while it
-    /// is there: the centre line ends at the stop line, the right edge at the
-    /// junction, and a slip lane's island edge runs along the whole curve.
-    pub noo_turn_lines: Option<[bool; 2]>,
-}
-
-/// Metres between TMAP's guided point and the navigation turn for the lane
-/// guidance to count as being about that turn.
-pub const LANE_GUIDANCE_MATCH_M: f64 = 80.;
-
-impl Navigation {
-    pub fn lane_known(&self) -> bool {
-        self.lane_count >= 2 && (1..=self.lane_count).contains(&self.current_lane)
-    }
-
-    /// The lane guidance is about the turn ATC is working toward.
-    pub fn lane_guides_turn(&self) -> bool {
-        self.lane_known()
-            && self.lane_distance >= 0.
-            && self
-                .lanes_on_route
-                .iter()
-                .any(|lane| (1..=self.lane_count).contains(lane))
-            && (self.lane_distance - self.x_dist_to_turn).abs() <= LANE_GUIDANCE_MATCH_M
-    }
-
-    /// For automatic left changes, a route lane must actually be to our left.
-    pub fn route_lane_left(&self) -> bool {
-        self.lane_guides_turn()
-            && self
-                .lanes_on_route
-                .iter()
-                .any(|lane| (1..self.current_lane).contains(lane))
-    }
-    /// Already in a lane that keeps to the route: no ATC lane change needed.
-    pub fn in_route_lane(&self) -> bool {
-        self.lane_guides_turn() && self.lanes_on_route.contains(&self.current_lane)
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -297,6 +240,7 @@ pub struct Input {
     pub lateral_active: bool,
     pub lane_change_prob: f64,
     pub indicator: Indicator,
+    pub atc: crate::atc::Atc,
 }
 
 /// Inputs of the physical-indicator observers (carrot's `indicator_*`
@@ -324,6 +268,9 @@ pub struct Indicator {
     pub config: Option<IndicatorConfig>,
     /// `valid` plus fresh radarState: voice-owned lamp masks expire on it.
     pub assistant_valid: bool,
+    /// `valid` plus fresh carrotMan and radarState (modeld `atc_valid`): the
+    /// right ATC dashed-line confirmation needs it.
+    pub atc_valid: bool,
     /// Tesla `turn_signal_context`: a stopped turn may keep its lamp.
     pub turn_hold_allowed: bool,
     /// Tesla `turn_signal_context` heading `(logMonoTime ns, NED z)`.
@@ -349,6 +296,7 @@ impl Default for Input {
             lateral_active: true,
             lane_change_prob: 0.1,
             indicator: Indicator::default(),
+            atc: crate::atc::Atc::default(),
         }
     }
 }

@@ -264,7 +264,7 @@ pub fn run(
         }
         let (lateral, longitudinal) = state.action_times();
         let model_controls = openpilot_driving_modeld::usb_model::Controls {
-            desire: i32::from(publication.desire.model_desire()),
+            desire: i32::from(publication.desire.desire),
             is_rhd: sources.monitoring.get_is_r_h_d(),
             lateral_time: lateral,
             longitudinal_time: longitudinal,
@@ -308,7 +308,7 @@ pub fn run(
             ),
         };
         let mut desire = [0.0; 8];
-        let desire_index = usize::from(u16::from(publication.desire.model_desire()));
+        let desire_index = usize::from(u16::from(publication.desire.desire));
         if let Some(value) = desire.get_mut(desire_index) {
             *value = 1.0;
         }
@@ -524,15 +524,8 @@ pub fn run(
                 Sources {
                     car: sources.car,
                     navigation,
-                    lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
-                    // 12-09 drive (00000d14): the aux head's stop line jumped 8-24 m and
-                    // held left turns past TMAP's point, and its lines held right turns
-                    // to the end; turn timing is the recognizer's line and TMAP again.
-                    stop_line: bus::stop_line(&subscribers.state, rpy, v_ego, desire_now),
                     radar: sources.radar,
                     noo_line_block,
-                    // Off since the 12-09 drive (see stop_line above); logged in nooAux.
-                    noo_turn_lines: None,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(

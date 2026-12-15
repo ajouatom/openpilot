@@ -5,6 +5,7 @@ use openpilot_cereal::{
     log_capnp::{self, model_data_v2, radar_state},
 };
 use openpilot_desire::{
+    atc::{Atc, ExitPoint},
     helper::DesireHelper,
     types::{Car, Indicator, Input, Lead, Model, Navigation, State},
 };
@@ -27,7 +28,6 @@ pub fn desire_input(
     car: car_state::Reader<'_>,
     model: model_data_v2::Reader<'_>,
     navigation: carrot_man::Reader<'_>,
-    lane: Option<&crate::bus::NavLane>,
     radar: radar_state::Reader<'_>,
     lateral_active: bool,
     indicator: Indicator,
@@ -48,6 +48,7 @@ pub fn desire_input(
     }
     let road_edges = [floats(edges.get(0).get_y()?), floats(edges.get(1).get_y()?)];
     let position = model.get_position()?;
+    let radar_errors = radar.get_radar_errors()?;
     Ok(Input {
         car: Car {
             // A cached CAN bit cannot authorize a maneuver on a stale control/model frame.
@@ -125,15 +126,8 @@ pub fn desire_input(
             argument: navigation.get_carrot_arg()?.to_str()?.to_owned(),
             x_turn_info: navigation.get_x_turn_info(),
             x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
-            lane_count: lane.map_or(0, |l| l.count),
-            current_lane: lane.map_or(0, |l| l.current),
-            lanes_on_route: lane.map_or_else(Vec::new, |l| l.on_route.clone()),
-            lane_distance: lane.map_or(0., |l| l.distance),
-            // Filled by the caller from xiaogeVision (md recognizer).
-            stop_line_m: None,
             // Filled by the caller from the NOO aux head.
             noo_line_block: [false; 2],
-            noo_turn_lines: None,
         },
         leads: [lead(radar.get_lead_left()?), lead(radar.get_lead_right()?)],
         objects: [
@@ -143,6 +137,33 @@ pub fn desire_input(
         lateral_active,
         lane_change_prob: f64::from(desires.get(3)) + f64::from(desires.get(4)),
         indicator,
+        atc: Atc {
+            radar_error: radar_errors.get_can_error()
+                || radar_errors.get_radar_fault()
+                || radar_errors.get_wrong_config()
+                || radar_errors.get_radar_unavailable_temporary(),
+            blindspot_oem: [car.get_left_blindspot_oem(), car.get_right_blindspot_oem()],
+            rear_inputs_available: car.get_tbt_rear_inputs_available(),
+            right_rear_blocked: car.get_tbt_right_rear_blocked(),
+            controlled_access_road: car.get_vehicle_navi_controlled_access_road()
+                || car.get_navi_motorway()
+                || car.get_vehicle_navi_curve_road_allowed(),
+            junction_type: car.get_vehicle_navi_junction_type(),
+            junction_side: car.get_vehicle_navi_junction_side(),
+            junction_distance: car.get_vehicle_navi_junction_distance().into(),
+            current_lane: car.get_vehicle_navi_current_lane(),
+            lane_count: car.get_vehicle_navi_lane_count(),
+            exit_points: car
+                .get_vehicle_navi_exit_points()?
+                .iter()
+                .map(|p| ExitPoint {
+                    source: p.get_source(),
+                    side: p.get_side(),
+                    distance: p.get_distance().into(),
+                    length: p.get_length().into(),
+                })
+                .collect(),
+        },
     })
 }
 
@@ -245,7 +266,6 @@ mod tests {
             car.get_root_as_reader().unwrap(),
             model.get_root_as_reader().unwrap(),
             navigation.get_root_as_reader().unwrap(),
-            None,
             radar.get_root_as_reader().unwrap(),
             true,
             Indicator::default(),
@@ -283,7 +303,6 @@ mod tests {
             car.get_root_as_reader()?,
             message.get_root_as_reader()?,
             nav.get_root_as_reader()?,
-            None,
             radar.get_root_as_reader()?,
             false,
             Indicator::default(),

@@ -1,3 +1,4 @@
+pub mod atc;
 pub mod command;
 pub mod double_tap;
 pub mod helper;

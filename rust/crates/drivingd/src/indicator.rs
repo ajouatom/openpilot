@@ -302,6 +302,9 @@ pub fn inputs(
             None
         },
         assistant_valid: valid && fresh(state, "radarState", now, 0.35)?,
+        atc_valid: valid
+            && fresh(state, "carrotMan", now, 0.35)?
+            && fresh(state, "radarState", now, 0.35)?,
         turn_hold_allowed,
         turn_pose,
         boot: boot as f64 / 1e9,
