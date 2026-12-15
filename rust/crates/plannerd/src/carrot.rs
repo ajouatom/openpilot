@@ -258,6 +258,20 @@ impl CarrotPlanner {
         }
     }
 
+    /// carrot `longitudinalPlan.events = carrot.events`: the signal events and
+    /// the Tesla CAN stop's. Any other event fails the whole publication.
+    pub fn publishable_event(name: EventName) -> bool {
+        matches!(
+            name,
+            EventName::AudioRefuse
+                | EventName::TrafficStopping
+                | EventName::TrafficSignGreen
+                | EventName::TrafficSignChanged
+                | EventName::TeslaTrafficStopTakeover
+                | EventName::TeslaTrafficStopWarning
+        )
+    }
+
     fn add_event(&mut self, event: EventName, clock: &mut impl FnMut() -> f64) {
         let now = clock();
         if now - self.last_event_time > 5. {
@@ -875,5 +889,39 @@ mod stop_release_tests {
                 .unwrap();
             assert_eq!(planner.x_state == XState::E2eCruise, released, "{count}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tesla_event_tests {
+    use super::*;
+    struct Settings;
+    impl Parameters for Settings {
+        fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+            Ok(if key == "MyDrivingMode" { 3 } else { 0 })
+        }
+        fn float(&mut self, _: &'static str) -> Result<f64, Error> {
+            Ok(0.)
+        }
+    }
+
+    /// Every event the planner adds must pass the publication check, or the
+    /// whole longitudinalPlan fails, as a Tesla stop warning used to.
+    #[test]
+    fn tesla_stop_events_publish_with_the_signal_events() {
+        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+        planner.add_tesla_event(true, &mut || 0.);
+        planner.add_tesla_event(false, &mut || 0.);
+        assert_eq!(planner.events.len(), 2);
+        let signal = [
+            EventName::AudioRefuse,
+            EventName::TrafficStopping,
+            EventName::TrafficSignGreen,
+            EventName::TrafficSignChanged,
+        ];
+        for name in planner.events.iter().copied().chain(signal) {
+            assert!(CarrotPlanner::publishable_event(name), "{name:?}");
+        }
+        assert!(!CarrotPlanner::publishable_event(EventName::PandaCanFault));
     }
 }
