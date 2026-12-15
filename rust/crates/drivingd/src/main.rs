@@ -1,5 +1,6 @@
 mod daemon;
 mod process;
+mod standby;
 
 use openpilot_driving_modeld::Error;
 use openpilot_logging::{

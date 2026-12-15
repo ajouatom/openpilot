@@ -260,6 +260,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NooLaneLineGuard", {PERSISTENT, INT, "0"}},
     {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
     {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
+    {"JetlinkHotStandby", {PERSISTENT, BOOL, "0"}},  // Opt in at modeld startup after device validation.
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}},

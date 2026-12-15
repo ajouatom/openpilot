@@ -31,6 +31,7 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
     let meta = model.get_meta()?;
     let jetlink = model.get_jetlink()?;
     let phase = meta.get_lane_change_state().ok();
+    let jetlink_phase = jetlink.get_phase().ok().map(|phase| phase.as_bytes());
     let route = meta
         .get_assistant_lane_signal_route()
         .ok()
@@ -42,7 +43,14 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
     let mut value = Model {
         desired_curvature: f64::from(model.get_action()?.get_desired_curvature()),
         jetlink_latched: jetlink.get_loss_latched(),
-        jetlink: jetlink.get_source() == Ok(log_capnp::jetlink_frame_status::Source::Jetlink),
+        jetlink_lost: jetlink_phase == Some(b"LOST"),
+        jetlink_validated: jetlink_phase == Some(b"ACTIVE") && jetlink.get_validated(),
+        native_standby: jetlink.get_native_standby(),
+        standby_guard: jetlink.get_standby_guard(),
+        handoff_mono_time: jetlink.get_handoff_mono_time(),
+        preparing_with_peer: jetlink_phase == Some(b"PREPARING") && jetlink.get_validated(),
+        standby_frame_matches: jetlink.get_frame_id() == model.get_frame_id(),
+        source: jetlink.get_source().ok(),
         // An unknown phase inhibits centering but cannot request a lamp.
         lane_change: phase != Some(log_capnp::LaneChangeState::Off),
         lane_change_starting: phase == Some(log_capnp::LaneChangeState::LaneChangeStarting),
@@ -92,13 +100,17 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
 // Both the stop-object display and coasting depend on a current plan and
 // radar. A stalled control loop or delayed delivery must not extend 200 ms.
 fn current_motion(topic: &Topic, frame: i64, now: f64) -> bool {
-    let now_ns = (now * 1e9).round() as u64;
     (0..=20).contains(&frame.saturating_sub(topic.receive_frame))
-        && topic.fresh(now, 0.2)
+        && published_within(topic, now, 0.2)
+}
+
+fn published_within(topic: &Topic, now: f64, max_age: f64) -> bool {
+    let now_ns = (now * 1e9).round() as u64;
+    topic.fresh(now, max_age)
         && topic.log_mono_time != 0
         && now_ns
             .checked_sub(topic.log_mono_time)
-            .is_some_and(|age| age <= 200_000_000)
+            .is_some_and(|age| age <= (max_age * 1e9).round() as u64)
 }
 
 pub fn decode(state: &State, now: f64) -> Result<Inputs, Error> {
@@ -109,6 +121,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let car = service!(state, "carState", CarState);
     let cruise = car.get_cruise_state()?;
     let gear = car.get_gear_shifter();
+    let regen_braking = car.get_regen_braking();
     let car = CarState {
         speed: f64::from(car.get_v_ego()),
         accel: f64::from(car.get_a_ego()),
@@ -164,6 +177,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         && (0. ..10. / topic.service.frequency).contains(&(now - topic.receive_time));
     let selfdrive = Selfdrive {
         current,
+        state: driving.get_state().ok(),
+        fresh: published_within(topic, now, 10. / topic.service.frequency),
         enabled: current && driving.get_enabled(),
         active: current && driving.get_active(),
         soft_disabling: driving.get_state()
@@ -197,6 +212,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
     let lateral = LateralPlan {
+        model_time: lateral.get_model_mono_time(),
         lane_lines: lateral.get_use_lane_lines(),
         solution_valid: lateral.get_mpc_solution_valid(),
         psis: floats(lateral.get_psis()?),
@@ -244,6 +260,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let plan_topic = state.topic("longitudinalPlan")?;
     let radar_topic = state.topic("radarState")?;
     let assistance = state.topic("driverAssistance")?;
+    let model_topic = state.topic("modelV2")?;
+    let events = service!(state, "onroadEvents", OnroadEvents);
     let startup = crate::readiness::decode(state)?;
     let mut input = Inputs {
         startup,
@@ -260,17 +278,35 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         output_angle: f64::from(output.get_steering_angle_deg()),
         output_curvature: f64::from(output.get_curvature()),
         delay: f64::from(service!(state, "liveDelay", LiveDelay).get_lateral_delay()),
-        override_long: service!(state, "onroadEvents", OnroadEvents)
-            .iter()
-            .any(|event| event.get_override_longitudinal()),
-        vehicle_fault: service!(state, "onroadEvents", OnroadEvents)
-            .iter()
-            .any(|event| {
-                matches!(
-                    event.get_name(),
-                    Ok(log_capnp::onroad_event::EventName::PandaCanFault)
-                )
+        override_long: events.iter().any(|event| event.get_override_longitudinal()),
+        link_soft_disable_only: !regen_braking
+            && events.iter().any(|event| {
+                event.get_soft_disable()
+                    && event.get_name() == Ok(log_capnp::onroad_event::EventName::CommIssue)
+            })
+            && !events.iter().any(|event| {
+                event.get_user_disable()
+                    || event.get_immediate_disable()
+                    || event.get_override_lateral()
+                    || event.get_override_longitudinal()
+                    || (event.get_soft_disable()
+                        && event.get_name() != Ok(log_capnp::onroad_event::EventName::CommIssue))
             }),
+        inhibit_handoff: regen_braking
+            || events.iter().any(|event| {
+                event.get_user_disable()
+                    || event.get_immediate_disable()
+                    || event.get_soft_disable()
+                    || event.get_override_lateral()
+                    || matches!(
+                        event.get_name(),
+                        Ok(log_capnp::onroad_event::EventName::CommIssue
+                            | log_capnp::onroad_event::EventName::CommIssueAvgFreq)
+                    )
+            }),
+        vehicle_fault: events
+            .iter()
+            .any(|event| event.get_name() == Ok(log_capnp::onroad_event::EventName::PandaCanFault)),
         monitoring_disabled: service!(state, "driverMonitoringState", DriverMonitoringState)
             .get_dm2_disabled(),
         distracted: service!(state, "driverMonitoringState", DriverMonitoringState)
@@ -279,6 +315,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         assistance_valid: assistance.seen && assistance.valid && assistance.alive,
         torque_checks: state.all_checks(&["liveTorqueParameters"])?,
         model_checks: startup.services.model.checks,
+        model_fresh: current_motion(model_topic, state.frame(), now),
         carrot_fresh,
         // Only export a current, enabled DM warning (including AlwaysOnDM).
         driver_monitoring_alert: {
@@ -302,7 +339,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         frame: state.frame(),
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,
-        model_time: state.topic("modelV2")?.log_mono_time,
+        model_time: model_topic.log_mono_time,
         ..Inputs::default()
     };
     if input.assistance_valid {
@@ -337,6 +374,100 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_native_model_still_has_to_pass_the_monitored_service_checks() {
+        use log_capnp::jetlink_frame_status::Source;
+        use openpilot_messaging::state::{Options, Poll};
+
+        let mut state = State::new(
+            &crate::SERVICES,
+            Options {
+                poll: Poll::One("selfdriveState".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let model_packet = |stamp: u64, valid: bool, source: Source, phase: &'static str| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(valid);
+            root.set_log_mono_time(stamp);
+            let mut model = root.init_model_v2();
+            model.set_frame_id(42);
+            let mut status = model.init_jetlink();
+            status.set_source(source);
+            status.set_phase(phase);
+            status.set_frame_id(if valid { 42 } else { 41 });
+            status.set_native_standby(phase == "LOST");
+            status.set_validated(source == Source::Jetlink);
+            capnp::serialize::write_message_to_words(&message)
+        };
+        let jetlink = model_packet(1_000_000_000, true, Source::Jetlink, "ACTIVE");
+        state.update(1., &[jetlink]).unwrap();
+        let initial = decode(&state, 1.).unwrap();
+        assert!(initial.model.jetlink_validated);
+        assert!(!initial.model_checks);
+
+        let native = model_packet(1_050_000_000, true, Source::Native, "LOST");
+        state.update(1.05, &[native]).unwrap();
+        let input = decode(&state, 1.05).unwrap();
+        assert_eq!(input.model.source, Some(Source::Native));
+        assert!(input.model.jetlink_lost && !input.model.jetlink_latched);
+        assert!(input.model.native_standby && input.model.standby_frame_matches);
+        assert!(input.model_checks && input.model_fresh);
+
+        state.update(1.26, &[]).unwrap();
+        let delayed = decode(&state, 1.26).unwrap();
+        assert!(delayed.model_checks && !delayed.model_fresh);
+        state.update(1.56, &[]).unwrap();
+        assert!(!decode(&state, 1.56).unwrap().model_checks);
+
+        let invalid = model_packet(1_610_000_000, false, Source::Native, "READY");
+        state.update(1.61, &[invalid]).unwrap();
+        let input = decode(&state, 1.61).unwrap();
+        assert!(!input.model.standby_frame_matches);
+        assert!(!input.model_checks && !input.model_fresh);
+    }
+
+    #[test]
+    fn only_an_isolated_link_soft_disable_is_eligible_for_existing_grace() {
+        use log_capnp::onroad_event::EventName;
+        for (immediate, driver, expected) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut event = root.init_onroad_events(1).get(0);
+            event.set_name(EventName::CommIssue);
+            event.set_soft_disable(true);
+            event.set_immediate_disable(immediate);
+            event.set_override_lateral(driver);
+            state
+                .update(1., &[capnp::serialize::write_message_to_words(&message)])
+                .unwrap();
+            let input = decode(&state, 1.).unwrap();
+            assert!(input.inhibit_handoff);
+            assert_eq!(input.link_soft_disable_only, expected);
+        }
+    }
+
+    #[test]
+    fn a_communication_event_inhibits_the_handoff_even_before_soft_disable() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_valid(true);
+        let mut event = root.init_onroad_events(1).get(0);
+        event.set_name(log_capnp::onroad_event::EventName::CommIssueAvgFreq);
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(1., &[bytes]).unwrap();
+        assert!(decode(&state, 1.).unwrap().inhibit_handoff);
+    }
 
     #[test]
     fn expired_lane_departure_is_not_replayed_on_the_hud() {

@@ -380,10 +380,8 @@ impl Transport for FfsTransport {
             return Err(Error::Contract("wire message cap"));
         }
         let pad = usize::from(header.flags & wire::PADDED != 0);
-        self.fill(32 + length + pad, deadline)?;
-        self.receive.drain(..32);
-        let payload = self.receive.drain(..length).collect();
-        self.receive.drain(..pad);
+        self.fill(wire::HEADER_SIZE + length + pad, deadline)?;
+        let payload = take_payload(&mut self.receive, length, pad);
         deadline.remaining()?;
         Ok(Message { header, payload })
     }
@@ -416,6 +414,20 @@ impl Transport for FfsTransport {
         }
     }
 }
+
+fn take_payload(receive: &mut VecDeque<u8>, length: usize, pad: usize) -> Vec<u8> {
+    let end = wire::HEADER_SIZE + length;
+    let (first, second) = receive.as_slices();
+    let first_len = first.len();
+    let mut payload = Vec::with_capacity(length);
+    payload.extend_from_slice(&first[wire::HEADER_SIZE.min(first_len)..end.min(first_len)]);
+    payload.extend_from_slice(
+        &second[wire::HEADER_SIZE.saturating_sub(first_len)..end.saturating_sub(first_len)],
+    );
+    drop(receive.drain(..end + pad));
+    payload
+}
+
 impl Drop for FfsTransport {
     fn drop(&mut self) {
         self.close();

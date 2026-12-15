@@ -872,6 +872,9 @@ struct ControlsState @0x97ff69c53601abf1 {
   # model's action plus corrections, before the 0.1 s filter). lagd measures
   # the lateral delay from this, so the delay includes that filter.
   desiredCurvatureTarget @68 :Float32;
+  # Steering continuity was denied on a Jetlink transition. The supervisor
+  # owns the takeover warning and disengagement.
+  jetlinkHandoffBlocked @69 :Bool;
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
@@ -995,6 +998,15 @@ struct JetlinkFrameStatus {
   frameId @4 :UInt32;
   executionMs @5 :Float32;
   validated @6 :Bool;
+  # A valid local prediction prepared on this camera pair took over from Jetlink.
+  # This is a one-frame observation. It never grants permission to steer.
+  nativeStandby @7 :Bool;
+  # Last active loss or hot handoff, retained across subsequent camera frames.
+  handoffMonoTime @8 :UInt64;
+  # Sound notification only. Last >=50 ms primary Jetson frame on this session.
+  delayMonoTime @9 :UInt64;
+  # Start guarding a handoff only for an opted-in, compatible model pair.
+  standbyGuard @10 :Bool;
   enum Source {
     native @0;
     jetlink @1;

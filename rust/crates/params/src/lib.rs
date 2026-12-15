@@ -367,6 +367,25 @@ mod cache_tests {
     use super::*;
 
     #[test]
+    fn jetlink_hot_standby_requires_explicit_opt_in() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        let key = "JetlinkHotStandby";
+        let info = metadata(key).unwrap();
+        assert_eq!(info.default, Some("0"));
+        assert_eq!(info.kind, metadata("IsOnroad").unwrap().kind);
+        assert!(!params.get_bool(key).unwrap());
+        for value in [b"".as_slice(), b"0", b"01", b"true", b"1\n", b"1\0"] {
+            params.put(key, value).unwrap();
+            assert!(!params.get_bool(key).unwrap());
+        }
+        params.put_bool(key, true).unwrap();
+        assert!(params.get_bool(key).unwrap());
+        params.remove(key).unwrap();
+        assert!(!params.get_bool(key).unwrap());
+    }
+
+    #[test]
     fn sees_writes_from_other_handles() {
         let root = tempfile::tempdir().unwrap();
         let first = Params::open(root.path(), "d").unwrap();

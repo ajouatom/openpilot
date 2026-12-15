@@ -1,4 +1,4 @@
-use crate::{process, Options};
+use crate::{process, standby, Options};
 use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
@@ -8,6 +8,11 @@ use openpilot_driving_modeld::{
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
+};
+use openpilot_jetlink::{
+    jetson_pick::T6W5_SHA,
+    runtime::{FRAME_BUDGET_NS, WARM_FRAME},
+    transition::{Phase, Source},
 };
 use openpilot_logging::{
     log_site,
@@ -50,6 +55,7 @@ pub fn run(
         usb: usb_config,
     } = config;
     let params = parameters::open()?;
+    let standby_requested = params.get_bool("JetlinkHotStandby").unwrap_or(false);
     let catalog = Catalog::load(&options.catalog)?;
     let Some((mut main, mut extra, main_wide)) =
         process::cameras(stop, parameters::use_wide(&params)?, logger)?
@@ -88,6 +94,16 @@ pub fn run(
         }
         None => process::model(&catalog, &layout, logger)?,
     };
+    let standby_configured = standby_requested && runtime.supports_jetlink_standby();
+    let _ = logger.emit(
+        log_site!(),
+        Record::text(
+            Level::Info,
+            format!(
+                "Jetlink hot standby requested={standby_requested} available={standby_configured}"
+            ),
+        ),
+    );
     if let Some(error) = &selection_error {
         logger.emit(
             log_site!(),
@@ -207,6 +223,9 @@ pub fn run(
     let mut noo_aux_filter = noo_aux::Filter::default();
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
+    let mut standby = standby::Standby::default();
+    let mut standby_logged: Option<(&'static str, Instant)> = None;
+    let mut last_valid_frame = None;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
     // Reuse an empty instruction after carrotMan stops publishing.
@@ -226,6 +245,7 @@ pub fn run(
         let Some(pair) =
             receive_pair_traced(&mut main, extra.as_mut(), Some(&mut camera_gap.received))?
         else {
+            standby.reset_history();
             logger.emit(
                 log_site!(),
                 Record::text(
@@ -236,6 +256,7 @@ pub fn run(
             continue;
         };
         let camera_ready = process::monotonic();
+        let camera_arrival = Instant::now();
         let frame = pair.main();
         let extra_frame = pair.extra();
         runtime.validate_frame(&frame.buffer.layout)?;
@@ -373,6 +394,37 @@ pub fn run(
         if let Some(model) = usb_navigation {
             model.set_navigation(&navigation)?;
         }
+        let primary_before_begin = external.status.decision.source == Source::Jetlink;
+        let standby_session = standby_configured
+            && !standby.suspended
+            && !runtime.uses_usb()
+            && external.selected_sha() == T6W5_SHA;
+        let standby_frame = standby::Frame {
+            main: frame.metadata,
+            extra: extra_frame.metadata,
+            orientation: rpy.unwrap_or([f64::NAN; 3]),
+            yaw_trim: state.settings.camera_yaw_trim,
+        };
+        let mut standby_reason = if standby_session {
+            standby
+                .begin_frame(
+                    standby_frame,
+                    // Spectra's VisionIPC SOF/EOF are in CLOCK_BOOTTIME.
+                    noo_aux::boot_ns(),
+                    dropped.prepare_only,
+                    calibration.seen()
+                        && subscribers.state.topic("liveCalibration")?.fresh(join_now, 2.)
+                        && matches!(
+                            sources.calibration.get_cal_status(),
+                            Ok(openpilot_cereal::log_capnp::live_calibration_data::Status::Calibrated)
+                        ),
+                )
+                .err()
+        } else {
+            standby.reset_history();
+            Some("not_in_t6w5_session")
+        };
+        let mut shared_warp = false;
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
                 controls,
@@ -387,35 +439,103 @@ pub fn run(
                 navigation_mode: navigation_input.mode(),
             },
             || {
-                runtime
+                let warped = runtime
                     .warp_for_jetlink(
                         &frame.buffer,
                         &extra_frame.buffer,
                         [calibration.main(), calibration.extra()],
                     )
-                    .map_err(|error| openpilot_jetlink::Error::Native(error.to_string()))
+                    .map_err(|error| openpilot_jetlink::Error::Native(error.to_string()));
+                shared_warp = standby_session && warped.is_ok();
+                warped
             },
         );
         jetlink::persist(&params, &mut external_stored, &external.status)?;
-        // carrot's JoiningModel.run: a frame the peer model answers is not also
-        // run on the internal model. The internal model's history goes stale
-        // meanwhile and is cleared before its next run.
         let external_frame = external.awaiting_frame() && !runtime.uses_usb();
-        let prediction = if external_frame {
-            internal_stale = true;
+        let standby_session = standby_session && external.selected_sha() == T6W5_SHA;
+        let failed_at_begin = standby_session
+            && external.status.decision.phase == Phase::Lost
+            && (primary_before_begin
+                || external.status.link_warning.is_some_and(|warning| {
+                    warning.kind == "unstable" && warning.frame_id == frame.metadata.frame_id
+                }));
+        let standby_primary = standby_session && (external_frame || failed_at_begin);
+        let mut standby_prediction = None;
+        let mut attempted_policy = false;
+        let mut clean_without_policy = false;
+        let mut policy_cost = Duration::ZERO;
+        let controls_finite = [v_ego, lateral, longitudinal]
+            .into_iter()
+            .all(|value| (value as f32).is_finite());
+        let controls_allow_standby = |reserve: Duration| {
+            let now = process::monotonic();
+            standby::controls_fresh(now, join_valid, join_received, reserve)
+                && sources.control.get_enabled()
+                && sources.control.get_lat_active()
+                && !sources.car.get_steering_pressed()
+                && !sources.car.get_brake_pressed()
+                && !sources.car.get_gas_pressed()
+        };
+        let prediction = if external_frame || failed_at_begin {
+            // The RPC worker can wait on Jetson while CD210 uses the same
+            // warped pair on the local GPU. Only this branch runs extra work.
+            if standby_primary && standby_reason.is_none() {
+                if !shared_warp {
+                    standby_reason = Some("shared_warp_unavailable");
+                } else if !controls_finite {
+                    standby_reason = Some("nonfinite_inputs");
+                } else if !standby.room_for_policy(camera_arrival.elapsed()) {
+                    standby.record_cost(camera_arrival.elapsed(), None);
+                    standby_reason = Some("frame_work_budget");
+                } else if !standby_frame.fresh(noo_aux::boot_ns()) {
+                    standby_reason = Some("camera_age");
+                } else if internal_stale
+                    && runtime.restart_prepared_standby(model_controls).is_err()
+                {
+                    standby.suspended = true;
+                    standby_reason = Some("internal_reset");
+                } else if !standby.room_for_policy(camera_arrival.elapsed()) {
+                    // The queues are clean. Do not rewrite them again while waiting
+                    // for a frame with enough time for the policy.
+                    clean_without_policy = true;
+                    standby.record_cost(camera_arrival.elapsed(), None);
+                    standby_reason = Some("reset_work_budget");
+                } else {
+                    attempted_policy = true;
+                    let policy_started = Instant::now();
+                    let candidate = runtime.infer_prepared_jetlink(false, true);
+                    policy_cost = policy_started.elapsed();
+                    let on_time = standby.record_cost(camera_arrival.elapsed(), Some(policy_cost));
+                    match candidate {
+                        Ok(Some(candidate)) => {
+                            standby_prediction = Some(candidate);
+                            if !on_time || !standby_frame.fresh(noo_aux::boot_ns()) {
+                                standby_reason = Some("frame_work_budget");
+                            }
+                        }
+                        Ok(None) | Err(_) => standby_reason = Some("internal_policy"),
+                    }
+                }
+            }
+            internal_stale = standby_prediction.is_none() && !clean_without_policy;
             Ok(None)
         } else {
             if internal_stale {
                 runtime.reset_internal()?;
                 runtime.update_inputs(model_controls);
                 internal_stale = false;
+                shared_warp = false;
             }
-            runtime.infer(
-                &frame.buffer,
-                &extra_frame.buffer,
-                [calibration.main(), calibration.extra()],
-                dropped.prepare_only,
-            )
+            if standby_session && shared_warp {
+                runtime.infer_prepared_jetlink(dropped.prepare_only, false)
+            } else {
+                runtime.infer(
+                    &frame.buffer,
+                    &extra_frame.buffer,
+                    [calibration.main(), calibration.extra()],
+                    dropped.prepare_only,
+                )
+            }
         };
         let prediction = match prediction {
             Ok(prediction) => prediction,
@@ -446,8 +566,63 @@ pub fn run(
             }
             Err(error) => return Err(error),
         };
-        let mut prediction = external.finish(prediction);
-        if external_frame && prediction.is_none() {
+        let native_output_finite = prediction
+            .as_ref()
+            .is_some_and(|_| standby_session && runtime.internal_output_is_finite());
+        if standby_session && prediction.is_some() && !native_output_finite {
+            internal_stale = true;
+        }
+        if standby_session && standby_reason.is_none() {
+            standby_reason = match standby_prediction.as_ref().or(prediction.as_ref()) {
+                Some(candidate)
+                    if controls_finite
+                        && (attempted_policy || native_output_finite)
+                        && standby_frame.fresh(noo_aux::boot_ns()) =>
+                {
+                    let action = state.preview_action(candidate, v_ego);
+                    standby.observe_prediction(action, v_ego).err().or_else(|| {
+                        if !standby_primary {
+                            return None;
+                        }
+                        if !controls_allow_standby(WARM_FRAME) {
+                            Some("controls_or_driver_override")
+                        } else if last_valid_frame != Some(frame.metadata.frame_id.wrapping_sub(1))
+                            || !standby::actions_close(state.previous_action, action, v_ego)
+                        {
+                            Some("previous_published_action")
+                        } else {
+                            None
+                        }
+                    })
+                }
+                _ => {
+                    standby.reset_history();
+                    Some("missing_or_invalid_internal_output")
+                }
+            };
+        } else if standby_primary {
+            standby.reset_history();
+        }
+        let fast_candidate = standby_primary
+            && standby_reason.is_none()
+            && policy_cost < WARM_FRAME
+            && camera_arrival.elapsed() < WARM_FRAME
+            && standby_frame.fresh(noo_aux::boot_ns());
+        let mut prediction = match standby_prediction.filter(|_| fast_candidate) {
+            Some(native) if external_frame => external.finish_with_standby(native),
+            Some(native) => external.finish(Some(native)),
+            None => external.finish(prediction),
+        };
+        let standby_handoff = fast_candidate
+            && external.status.decision.source == Source::Native
+            && prediction.is_some();
+        let before_deadline = || {
+            start.elapsed() < Duration::from_nanos(FRAME_BUDGET_NS)
+                && standby_frame.fresh(noo_aux::boot_ns())
+        };
+        let primary_loss = external_frame || failed_at_begin;
+        let fresh_fallback = !standby_primary || before_deadline();
+        if primary_loss && prediction.is_none() && !attempted_policy && fresh_fallback {
             // "Jetlink failed; restoring local model": the peer's frame was
             // lost (the fault file already asks for disengagement), so this
             // frame is answered by the internal model from a cleared history.
@@ -464,6 +639,10 @@ pub fn run(
                 external.count_native_output();
             }
         }
+        if primary_loss && prediction.is_none() {
+            standby.reset_history();
+            internal_stale |= standby_primary;
+        }
         jetlink::persist(&params, &mut external_stored, &external.status)?;
         external_display.update_selected(
             &external.status,
@@ -471,6 +650,15 @@ pub fn run(
             openpilot_jetlink::now_ns() as f64 / 1e9,
             external.selected_sha(),
         )?;
+        // A fast handoff or cold recovery in this mode is also bounded by
+        // both capture timestamps, even when Jetlink is no longer the source.
+        let bounded_fallback = standby_primary && external.status.decision.source == Source::Native;
+        let standby_publishable = || !standby_handoff || controls_allow_standby(Duration::ZERO);
+        if (bounded_fallback && !before_deadline()) || !standby_publishable() {
+            prediction = None;
+            standby.reset_history();
+            internal_stale = true;
+        }
         let model_execution_time = start.elapsed().as_secs_f64();
         let inference_finished = process::monotonic();
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
@@ -556,7 +744,9 @@ pub fn run(
                 .get_valid();
             let mut fresh = true;
             if let Some((aux, next, mut out, mono_ns, boot_ns)) = pending_aux {
-                fresh = external.valid_at_publish();
+                fresh = external.valid_at_publish()
+                    && (!bounded_fallback || before_deadline())
+                    && standby_publishable();
                 out.valid &= model_valid && fresh;
                 if out.valid {
                     noo_aux_filter = next;
@@ -567,6 +757,8 @@ pub fn run(
                 )?;
             }
             fresh = fresh && external.valid_at_publish();
+            jetlink::persist(&params, &mut external_stored, &external.status)?;
+            fresh = fresh && (!bounded_fallback || before_deadline()) && standby_publishable();
             // A Jetlink frame may expire while publication is built.
             model_valid &= fresh;
             if model_valid {
@@ -583,8 +775,16 @@ pub fn run(
                 // Never smooth the next action against a rejected model frame.
                 state.previous_action = previous_action;
             }
-            jetlink::persist(&params, &mut external_stored, &external.status)?;
-            jetlink::publication(&mut messages, &external.status, fresh)?;
+            let native_standby =
+                (standby_handoff && model_valid).then_some(frame.metadata.frame_id);
+            let standby_guard = standby_configured && external.selected_sha() == T6W5_SHA;
+            jetlink::publication(
+                &mut messages,
+                &external.status,
+                fresh,
+                native_standby,
+                standby_guard,
+            )?;
             publishers.send(
                 "modelV2",
                 &capnp::serialize::write_message_to_words(&messages.model),
@@ -600,6 +800,48 @@ pub fn run(
             if usb_first_publication && runtime.uses_usb() {
                 usb_selection::published(&params)?;
                 usb_first_publication = false;
+            }
+        }
+        if model_valid {
+            last_valid_frame = Some(frame.metadata.frame_id);
+        } else if standby_handoff {
+            standby.reset_history();
+            internal_stale = true;
+        }
+        if standby_configured && (standby_session || standby.suspended || standby_logged.is_some())
+        {
+            let reason = if standby_handoff {
+                if model_valid {
+                    "handoff"
+                } else {
+                    "handoff_rejected"
+                }
+            } else if standby.suspended {
+                "suspended_over_budget"
+            } else if standby_primary && fast_candidate {
+                "ready"
+            } else if standby_primary && standby_reason.is_none() {
+                "frame_work_budget"
+            } else {
+                standby_reason.unwrap_or("native_history_ready")
+            };
+            let last_log = standby_logged;
+            if standby_handoff
+                || last_log.is_none_or(|(last, at)| {
+                    last != reason && (standby.suspended || at.elapsed() >= Duration::from_secs(1))
+                })
+            {
+                standby_logged = Some((reason, Instant::now()));
+                let _ = logger.emit(
+                    log_site!(),
+                    Record::text(Level::Info, format!(
+                        "Jetlink hot standby {reason} phase={:?} frame={} policy_ms={:.1} frame_work_ms={:.1}",
+                        external.status.decision.phase,
+                        frame.metadata.frame_id,
+                        policy_cost.as_secs_f64() * 1000.,
+                        model_execution_time * 1000.,
+                    )),
+                );
             }
         }
         if !runtime.uses_usb() {

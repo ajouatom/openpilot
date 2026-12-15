@@ -12,6 +12,8 @@ pub const REQUEST_BYTES: usize = 29;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hello {
     pub ready: bool,
+    #[serde(default)]
+    pub jetson_peer: bool,
     pub generation: String,
     pub spec: serde_json::Value,
     pub identity: Identity,
@@ -97,6 +99,7 @@ pub fn encode_generation(bytes: [u8; 16]) -> String {
 }
 
 pub struct ProxyClient {
+    pub jetson_peer: bool,
     source_sof: u64,
     stream: Option<UnixStream>,
     shared: Option<crate::shared_input::Writer>,
@@ -167,6 +170,7 @@ impl ProxyClient {
             };
         Ok(Self {
             stream: Some(stream),
+            jetson_peer: hello.jetson_peer,
             shared,
             source_sof: 0,
             generation: generation(&hello.generation)?,

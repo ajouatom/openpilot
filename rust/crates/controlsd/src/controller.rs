@@ -3,12 +3,14 @@ use crate::{
     config::Config,
     inputs::{Inputs, Pose},
     interface::ControlInterface,
+    jetlink_handoff::{Handoff, SteeringSample},
     lateral::{Lateral, Log},
     longitudinal::Longitudinal,
     parameters::Parameters,
     suspend::Suspend,
     Error,
 };
+use openpilot_cereal::log_capnp::jetlink_frame_status::Source;
 use openpilot_control_policy::{
     drive::{self, Plan},
     math::{interp, maximum, smooth},
@@ -134,6 +136,7 @@ pub struct Controls {
     pub safety_limited: bool,
     pub lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
     pub lateral_started: bool,
+    handoff: Handoff,
     pub lane_lines: bool,
     /// carrot PR580 `lat_err_frames`: angle error above 3 deg in a row.
     pub lat_err_frames: u32,
@@ -149,6 +152,10 @@ pub struct Controls {
     pub physical_hold: crate::physical_hold::HoldReader,
 }
 impl Controls {
+    pub(crate) fn handoff_blocked(&self) -> bool {
+        self.handoff.blocked()
+    }
+
     pub fn new(
         config: Config,
         interface: ControlInterface,
@@ -198,6 +205,7 @@ impl Controls {
             safety_limited: false,
             lateral_startup: Default::default(),
             lateral_started: false,
+            handoff: Handoff::default(),
             lane_lines: false,
             lat_err_frames: 0,
             centering: Centering::default(),
@@ -246,8 +254,8 @@ impl Controls {
             ));
         }
         self.lateral.live(input);
-        let jetlink_lost =
-            input.model.jetlink_latched || (input.model.jetlink && !input.model_checks);
+        let jetlink_lost = input.model.jetlink_latched
+            || (input.model.source == Some(Source::Jetlink) && !input.model_checks);
         let always = cs.driving_gear && params.boolean("AlwaysLateral")? && !jetlink_lost;
         let below = cs.speed.abs() <= maximum(self.config.min_steer_speed, 0.3);
         let standstill = self.config.brand == "tesla" && self.config.standstill_steering;
@@ -263,6 +271,24 @@ impl Controls {
             && lateral_ready
             && !input.vehicle_fault
             && !impact_reboot;
+        let meb = self.config.meb();
+        let model_current = current_model(input);
+        let service = input.startup.services.lane;
+        let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
+        let requested = lane.use_lane_lines
+            && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
+        let was_continuing = self.handoff.continuing();
+        let rearm_allowed =
+            lateral_ready && cs.lat_enabled && !self.suspend.active && !impact_reboot;
+        let mut lateral = self.handoff.limit(
+            input,
+            lateral,
+            requested || (lane.use_lane_lines && meb),
+            rearm_allowed,
+        );
+        if !was_continuing && self.handoff.continuing() {
+            self.reset_model_corrections();
+        }
         let longitudinal = input.selfdrive.enabled
             && !input.override_long
             && !input.vehicle_fault
@@ -286,16 +312,16 @@ impl Controls {
             self.longitudinal
                 .update(&self.config, params, longitudinal, input, limits)?;
         let finite_target = input.model.desired_curvature.is_finite();
-        let model_current = current_model(input);
-        let service = input.startup.services.lane;
-        let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
-        let requested = lane.use_lane_lines
-            && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
-        self.lane_lines = requested && lane_ready;
-        let meb = self.config.meb();
+        let waiting_for_plan =
+            (requested || (lane.use_lane_lines && meb)) && self.handoff.waiting_for_plan(input);
+        self.lane_lines = requested && lane_ready && !waiting_for_plan;
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral || !finite_target {
             (self.curvature, None)
+        } else if waiting_for_plan {
+            // The new model reaches controlsd before the asynchronous MPC.
+            // Use only the current prediction, with normal rate limiting.
+            (input.model.desired_curvature, Some(LANELESS_SMOOTH_S))
         } else if lane_ready && (meb || requested) {
             let (delay, tau) = lane_timing(
                 params.float("LatSmoothSec")?,
@@ -347,7 +373,7 @@ impl Controls {
                 .update(&crate::lane_change_boost::Sample {
                     gain: f64::from(params.integer("JetlinkLaneChangeBoost")?) * 0.01,
                     speed: cs.speed,
-                    jetlink: model.jetlink,
+                    jetlink: model.source == Some(Source::Jetlink),
                     starting: boost_starting(input),
                     model_curvature: model.desired_curvature,
                     lane_x: &model.lane_x,
@@ -394,9 +420,7 @@ impl Controls {
             None => aim,
         };
         if !lateral || requested || meb || !model_current {
-            self.centering = Centering::default();
-            self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
-            self.pocket_hold = crate::pocket_hold::PocketHold::default();
+            self.reset_model_corrections();
         }
         let (desired, curvature_limited) =
             drive::clip_curvature(cs.speed, self.desired, new, live.roll)?;
@@ -424,7 +448,7 @@ impl Controls {
                 curvature = pid.update(step)? + (cs.steer_curvature - no_roll);
             }
         }
-        let (torque, angle, log) = self.lateral.update(
+        let (mut torque, mut angle, mut log) = self.lateral.update(
             &self.interface,
             params,
             crate::lateral::Request {
@@ -438,6 +462,40 @@ impl Controls {
                 curvature_limited,
             },
         )?;
+        if lateral
+            && !self.handoff.accept_steering(
+                input,
+                SteeringSample {
+                    model: input.model.desired_curvature,
+                    aim,
+                    desired,
+                    command: curvature,
+                    measured: self.curvature,
+                    actuator: if self.config.angle {
+                        angle - live.offset
+                    } else {
+                        torque
+                    },
+                },
+            )
+        {
+            // Reject the whole command before publication; a stale "safe"
+            // angle or torque must never be held through a source change.
+            lateral = false;
+            torque = 0.;
+            angle = cs.steer_angle;
+            curvature = 0.;
+            log = Log::default();
+            self.desired = self.curvature;
+            self.target = self.curvature;
+            self.lateral_started = false;
+            self.lane_lines = false;
+            self.lateral.reset();
+            self.reset_model_corrections();
+            if let Some(pid) = &mut self.meb {
+                pid.reset();
+            }
+        }
         let (left, right, assistant_id) = lane_signals(input, lateral, impact_reboot);
         let mut command = Command {
             enabled: input.selfdrive.enabled && !impact_reboot,
@@ -456,7 +514,14 @@ impl Controls {
             errors: Vec::new(),
         };
         crate::sanitize::apply(&mut command, self.longitudinal.state)?;
+        self.handoff.record(input, command.lateral);
         Ok(command)
+    }
+
+    fn reset_model_corrections(&mut self) {
+        self.centering = Centering::default();
+        self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
+        self.pocket_hold = crate::pocket_hold::PocketHold::default();
     }
 }
 
@@ -468,13 +533,16 @@ mod tests {
     #[test]
     fn invalid_curvature_history_recovers_from_measurement_under_the_rate_limit() {
         let actual = 0.005;
+        let speed: f64 = 20.;
+        let max_step = 5. * 0.01 / speed.powi(2);
         for previous in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let seed = curvature_seed(previous, actual, false);
             assert_eq!(seed, actual);
             let request = smooth(0.02, seed, 0.1);
-            let (next, limited) = clip_curvature(20., seed, request, 0.).unwrap();
-            assert!(limited);
-            assert!(next > actual && next < request);
+            let (next, limited) = clip_curvature(speed, seed, request, 0.).unwrap();
+            assert!(!limited); // The flag reports acceleration and absolute clipping.
+            assert!(request - actual > max_step);
+            assert!((next - (actual + max_step)).abs() < 1e-12);
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
         }
@@ -489,7 +557,7 @@ mod tests {
         input.car.can_valid = true;
         input.car.driving_gear = true;
         input.model_checks = true;
-        input.model.jetlink = true;
+        input.model.source = Some(super::Source::Jetlink);
         input.model.lane_change = true;
         input.model.lane_change_starting = true;
         input.model.assistant_route = "external".into();

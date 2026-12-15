@@ -70,12 +70,31 @@ enum Complete {
         model: Box<Model>,
         output: Box<DrivingPrediction>,
         frame: u32,
+        completed_ns: u64,
         stages: Stages,
     },
+}
+struct PendingFrame {
+    frame: u32,
+    source: Source,
+    deadline: Deadline,
+    handed_off: bool,
+    trace: FrameTrace,
+}
+impl PendingFrame {
+    fn standby_deadline(&self) -> Deadline {
+        Deadline(
+            self.deadline
+                .0
+                .saturating_sub(FRAME_BUDGET_NS - STANDBY_WAIT_NS),
+        )
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Status {
     pub decision: Decision,
+    pub handoff_mono_time: u64,
+    pub delay_mono_time: u64,
     pub generation: String,
     pub frame: u32,
     pub execution_ms: f64,
@@ -103,11 +122,11 @@ pub struct FrameInput {
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
     pub navigation_mode: i64,
 }
-/// How long modeld waits for the peer's answer to one frame: carrot's local
-/// client timeout (link.py `timeout=.15`). A frame slower than 50 ms is late,
-/// not lost. With a 50 ms budget every late frame swapped the published model
-/// to the internal one for five seconds and back, twice a minute in the car.
+/// Hard limit for a peer frame and the normal wait without a ready standby.
+/// Carrot uses the same client timeout (link.py `timeout=.15`).
 pub const FRAME_BUDGET_NS: u64 = 150_000_000;
+/// Limit the wait to one frame period when the internal output is ready.
+const STANDBY_WAIT_NS: u64 = 50_000_000;
 /// A shadow frame slower than this does not qualify the peer for joining.
 pub const PROBE_BUDGET: Duration = Duration::from_millis(100);
 /// A warm join (JetlinkJoinDriving) needs this many shadow frames in a row
@@ -164,12 +183,13 @@ pub struct Runtime {
     results: Receiver<Result<Complete, Error>>,
     worker: Option<JoinHandle<()>>,
     identity: Option<contract::Identity>,
+    jetson_peer: bool,
     selected_sha: String,
     abandoned: bool,
     path: PathBuf,
     transition: Transition,
     model: Option<Box<Model>>,
-    pending: bool,
+    pending: Option<PendingFrame>,
     connecting: bool,
     cancel: Option<UnixStream>,
     retry_at: Instant,
@@ -221,12 +241,13 @@ impl Runtime {
             results,
             worker: Some(worker),
             identity: None,
+            jetson_peer: false,
             selected_sha: contract::SHA256.into(),
             abandoned: false,
             path: path.to_owned(),
             transition: Transition::default(),
             model: None,
-            pending: false,
+            pending: None,
             connecting: false,
             cancel: None,
             retry_at: now,
@@ -255,6 +276,8 @@ impl Runtime {
                     reset_required: false,
                 },
                 generation: String::new(),
+                handoff_mono_time: 0,
+                delay_mono_time: 0,
                 frame: 0,
                 execution_ms: 0.0,
                 validated: false,
@@ -280,8 +303,16 @@ impl Runtime {
         }
     }
     fn lost(&mut self, error: impl std::fmt::Display) {
-        if self.status.decision.source == Source::Jetlink {
-            self.warn_link("unstable", self.frame);
+        let active = self.status.decision.source == Source::Jetlink;
+        let active_frame = self
+            .pending
+            .as_ref()
+            .filter(|pending| pending.source == Source::Jetlink && (active || pending.handed_off))
+            .map(|pending| pending.frame)
+            .or_else(|| active.then_some(self.frame));
+        if let Some(frame) = active_frame {
+            self.status.handoff_mono_time = crate::now_ns();
+            self.warn_link("unstable", frame);
             let fault = self.path.with_file_name("carrot-jetlink-fault");
             if let Err(error) = crate::fault::write(&fault, crate::now_ns() as f64 * 1e-9) {
                 eprintln!("could not persist active Jetlink fault: {error}");
@@ -291,6 +322,7 @@ impl Runtime {
         self.probe_passed = false;
         self.late_streak = 0;
         self.shadow_streak = 0;
+        self.speed.clear();
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
@@ -306,17 +338,35 @@ impl Runtime {
             frame_id,
         });
     }
-    fn collect(&mut self, result: Result<Complete, Error>) -> Option<DrivingPrediction> {
-        let was_connecting = self.connecting;
-        self.pending = false;
-        self.connecting = false;
-        if self.abandoned {
+    fn collect(
+        &mut self,
+        result: Result<Complete, Error>,
+        standby: bool,
+    ) -> Option<DrivingPrediction> {
+        let output = if self.abandoned {
             self.abandoned = false;
-            return None;
-        }
+            None
+        } else {
+            self.collect_live(result, standby)
+        };
+        self.pending = None;
+        self.connecting = false;
+        output
+    }
+    fn collect_live(
+        &mut self,
+        result: Result<Complete, Error>,
+        standby: bool,
+    ) -> Option<DrivingPrediction> {
         match result {
+            Ok(Complete::Connected(_)) if !self.connecting => {
+                self.frame_failed(Error::Contract("Unexpected Jetlink connection result"));
+                None
+            }
             Ok(Complete::Connected(model)) => {
                 self.status.link_warning = None;
+                self.status.delay_mono_time = 0;
+                self.jetson_peer = model.client.jetson_peer;
                 self.status.generation = crate::rpc::encode_generation(model.client.generation);
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
@@ -337,31 +387,57 @@ impl Runtime {
                 model,
                 output,
                 frame,
+                completed_ns,
                 stages,
             }) => {
+                let Some(pending) = self
+                    .pending
+                    .as_ref()
+                    .filter(|pending| pending.frame == frame && completed_ns <= pending.deadline.0)
+                else {
+                    self.pending_trace().stage("frame_deadline_or_identity");
+                    self.frame_failed(Error::Deadline);
+                    return None;
+                };
                 let elapsed = stages.total();
+                let sent_by = pending.source;
+                let late_standby = standby && completed_ns > pending.standby_deadline().0;
+                let discard = pending.handed_off || late_standby;
+                if late_standby {
+                    self.handoff_to_standby();
+                } else if !discard
+                    && self.jetson_peer
+                    && sent_by == Source::Jetlink
+                    && elapsed >= WARM_FRAME
+                {
+                    // Carry a single event across publications. A late reply
+                    // drained after a handoff must not start another phrase.
+                    self.status.delay_mono_time = completed_ns;
+                }
                 self.last_stages = Some(stages);
-                // Collected for a frame sent while the internal model was
-                // published: a shadow frame, which qualifies (or not) a join.
-                self.speed.record(elapsed.as_secs_f64() * 1000.0);
-                if self.status.decision.source != Source::Jetlink {
-                    self.probe_passed = elapsed <= PROBE_BUDGET && self.speed.may_join();
-                    self.shadow_streak = if elapsed <= WARM_FRAME {
-                        self.shadow_streak.saturating_add(1)
-                    } else {
-                        0
-                    };
-                } else if let Some(mean) = self.speed.too_slow() {
-                    // Leaves at the next `begin`; the link stays up.
-                    self.probe_passed = false;
-                    self.detail = format!(
-                        "Jetlink frames average {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
-                        SpeedGate::LEAVE_MEAN_MS
-                    );
-                    eprintln!("{}", self.detail);
+                // A response can arrive after a later iteration switched to
+                // internal. Only work sent as shadow can qualify a new join.
+                if sent_by == self.status.decision.source {
+                    self.speed.record(elapsed.as_secs_f64() * 1000.0);
+                    if sent_by == Source::Native {
+                        self.probe_passed = elapsed <= PROBE_BUDGET && self.speed.may_join();
+                        self.shadow_streak = if elapsed <= WARM_FRAME {
+                            self.shadow_streak.saturating_add(1)
+                        } else {
+                            0
+                        };
+                    } else if let Some(mean) = self.speed.too_slow() {
+                        // Leaves at the next `begin`; the link stays up.
+                        self.probe_passed = false;
+                        self.detail = format!(
+                            "Jetlink frames average {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
+                            SpeedGate::LEAVE_MEAN_MS
+                        );
+                        eprintln!("{}", self.detail);
+                    }
                 }
                 self.status.execution_ms = elapsed.as_secs_f64() * 1000.0;
-                if elapsed > WARM_FRAME && self.status.decision.source == Source::Jetlink {
+                if elapsed > WARM_FRAME && sent_by == Source::Jetlink {
                     self.late_streak = self.late_streak.saturating_add(1);
                     self.warn_link(
                         if self.late_streak >= 2 {
@@ -374,9 +450,8 @@ impl Runtime {
                 } else {
                     self.late_streak = 0;
                 }
-                // As carrot's model.py: a frame over 50 ms is reported, at most
-                // once a second, and still used.
-                if elapsed > Duration::from_millis(50)
+                // As carrot's model.py: report a slow frame at most once a second.
+                if elapsed > WARM_FRAME
                     && self
                         .slow_logged
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
@@ -386,12 +461,23 @@ impl Runtime {
                 }
                 self.status.frame = frame;
                 self.model = Some(model);
-                Some(*output)
+                if discard {
+                    None
+                } else {
+                    Some(*output)
+                }
             }
             Err(error) => {
-                if was_connecting {
+                if self.connecting {
                     self.detail = error.to_string().chars().take(240).collect();
                     self.retry_at = Instant::now() + Duration::from_secs(5);
+                } else if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.handed_off)
+                {
+                    self.pending_trace().stage("standby_rpc_result");
+                    self.frame_failed(error);
                 } else {
                     self.lost(error);
                 }
@@ -425,17 +511,46 @@ impl Runtime {
         self.frame = frame;
         self.trace = FrameTrace::new(frame);
         self.controls = controls;
-        if self.pending || self.connecting {
-            match self.results.try_recv() {
+        if self.pending.is_some() || self.connecting {
+            let deferred = !self.abandoned
+                && self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.handed_off);
+            let result = self.results.try_recv();
+            let expired = deferred
+                && matches!(&result, Err(TryRecvError::Empty))
+                && self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.deadline.remaining().is_err());
+            // A result can enter the queue between the first poll and the
+            // expiry check. Its timestamp and the original deadline decide.
+            let result = if expired {
+                self.results.try_recv()
+            } else {
+                result
+            };
+            match result {
                 Ok(result) => {
-                    self.collect(result);
+                    self.collect(result, false);
+                }
+                Err(TryRecvError::Empty) if expired => {
+                    self.pending_trace().stage("standby_rpc_timeout");
+                    self.frame_failed(Error::Deadline);
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.lost(Error::Closed),
+                Err(TryRecvError::Disconnected) => {
+                    self.collect(Err(Error::Closed), false);
+                }
+            }
+            if deferred && self.abandoned {
+                self.status.validated = false;
+                return;
             }
         }
         if self.model.is_none()
-            && !self.pending
+            && self.pending.is_none()
             && !self.connecting
             && Instant::now() >= self.retry_at
         {
@@ -445,26 +560,22 @@ impl Runtime {
                 Err(error) => self.lost(error),
             }
         }
+        if self.status.decision.source == Source::Jetlink
+            && self.model.as_ref().is_some_and(|model| model.client.dead())
+        {
+            self.lost(Error::Closed);
+            self.status.validated = false;
+            return;
+        }
         let ready = self
             .model
             .as_ref()
             .is_some_and(|model| !model.client.dead())
             && camera_ready
             && self.small_runs >= 3
-            && !self.pending;
+            && self.pending.is_none();
         self.status.validated = ready;
-        // carrot's JoiningModel switches on the first frame and, when the peer
-        // does not answer, holds modeld for the whole 150 ms budget every 5 s
-        // (dropped frames, commIssue at a standstill). Join only after a
-        // shadow frame answered in time; until then frames still go to the
-        // peer without being waited for.
-        let controls = ControlState {
-            warm_join: controls.warm_join && self.shadow_streak >= WARM_JOIN_FRAMES,
-            ..controls
-        };
-        self.status.decision =
-            self.transition
-                .update(ready && self.probe_passed, controls, Outcome::None);
+        self.update_source(ready);
         if !ready {
             return;
         }
@@ -514,11 +625,40 @@ impl Runtime {
                     prepared: Instant::now(),
                     trace: self.trace,
                 }) {
-                    Ok(()) => self.pending = true,
+                    Ok(()) => {
+                        self.pending = Some(PendingFrame {
+                            frame,
+                            source: self.status.decision.source,
+                            deadline: self.deadline,
+                            handed_off: false,
+                            trace: self.trace,
+                        });
+                    }
                     Err(error) => self.frame_failed(error),
                 }
             }
             Err(error) => self.frame_failed(error),
+        }
+    }
+    fn update_source(&mut self, ready: bool) {
+        // Probe before joining so an unresponsive peer never holds modeld
+        // for the full frame budget while it is still qualifying.
+        let controls = ControlState {
+            warm_join: self.controls.warm_join && self.shadow_streak >= WARM_JOIN_FRAMES,
+            ..self.controls
+        };
+        let previous = self.status.decision.source;
+        self.status.decision =
+            self.transition
+                .update(ready && self.probe_passed, controls, Outcome::None);
+        if previous != self.status.decision.source {
+            self.shadow_streak = 0;
+            if previous == Source::Jetlink {
+                // Requalify on fresh shadow timings, including after a
+                // healthy connection leaves because of its active average.
+                self.probe_passed = false;
+                self.speed.clear();
+            }
         }
     }
     /// Warp, hand-off, round trip and parse of this iteration's peer frame in
@@ -535,10 +675,12 @@ impl Runtime {
         })
     }
     /// True between `begin` and `finish` when this frame went to the peer and
-    /// the peer is the published model. carrot's JoiningModel.run does not run
-    /// the internal model for such a frame.
+    /// the peer is the published model.
     pub fn awaiting_frame(&self) -> bool {
-        self.pending && self.status.decision.source == Source::Jetlink
+        self.status.decision.source == Source::Jetlink
+            && self.pending.as_ref().is_some_and(|pending| {
+                pending.frame == self.frame && pending.source == Source::Jetlink
+            })
     }
     /// An internal output produced outside `finish` (the fallback run after a
     /// lost peer frame) counts toward the warm-up that precedes a join.
@@ -546,29 +688,60 @@ impl Runtime {
         self.small_runs = self.small_runs.saturating_add(1);
     }
     pub fn finish(&mut self, native: Option<DrivingPrediction>) -> Option<DrivingPrediction> {
+        self.finish_frame(native, false)
+    }
+    /// Finish with a validated internal prediction from this same frame.
+    /// Give the active peer one frame period to finish. If the internal
+    /// prediction takes over, the outstanding RPC keeps its original deadline.
+    pub fn finish_with_standby(&mut self, native: DrivingPrediction) -> Option<DrivingPrediction> {
+        self.finish_frame(Some(native), true)
+    }
+    fn finish_frame(
+        &mut self,
+        native: Option<DrivingPrediction>,
+        standby: bool,
+    ) -> Option<DrivingPrediction> {
         if native.is_some() {
             self.small_runs = self.small_runs.saturating_add(1);
         }
-        // While the peer model is the published one its answer is used for
-        // every received frame, including frames where the internal model only
-        // advanced its history (`native` is None), as carrot's model.py does.
         if self.status.decision.source != Source::Jetlink {
             return native;
         }
-        if !self.pending {
+        if !self.awaiting_frame() {
             self.trace.stage("no_external_frame");
             self.diagnostics.record(self.trace, "primary_failed", None);
             self.lost("No external frame available");
             return native;
         }
         let result = self.deadline.remaining().and_then(|remaining| {
-            self.results
-                .recv_timeout(remaining)
-                .map_err(|_| Error::Deadline)
+            let wait = self
+                .pending
+                .as_ref()
+                .filter(|_| standby)
+                .map_or(remaining, |pending| {
+                    pending
+                        .standby_deadline()
+                        .remaining()
+                        .unwrap_or(Duration::ZERO)
+                        .min(remaining)
+                });
+            match self.results.recv_timeout(wait) {
+                Ok(result) => Ok(Some(result)),
+                Err(mpsc::RecvTimeoutError::Timeout) if standby => {
+                    // Check once more for a worker completion racing the
+                    // timeout. The worker timestamp enforces the original cutoff.
+                    match self.results.try_recv() {
+                        Ok(result) => Ok(Some(result)),
+                        Err(TryRecvError::Empty) => Ok(None),
+                        Err(TryRecvError::Disconnected) => Err(Error::Deadline),
+                    }
+                }
+                Err(_) => Err(Error::Deadline),
+            }
         });
         match result {
-            Ok(result) => {
-                let output = self.collect(result);
+            Ok(Some(result)) => {
+                let output = self.collect(result, standby);
                 if output.is_none() {
                     return native;
                 }
@@ -580,12 +753,27 @@ impl Runtime {
                     output
                 }
             }
-            Err(error) => {
+            Ok(None) if self.deadline.remaining().is_ok() => {
+                self.handoff_to_standby();
+                native
+            }
+            Ok(None) | Err(_) => {
                 self.trace.stage("frame_thread_wait");
-                self.frame_failed(error);
+                self.frame_failed(Error::Deadline);
                 native
             }
         }
+    }
+    fn handoff_to_standby(&mut self) {
+        self.status.handoff_mono_time = crate::now_ns();
+        if let Some(pending) = &mut self.pending {
+            if self.jetson_peer && pending.source == Source::Jetlink && !pending.handed_off {
+                self.status.delay_mono_time = self.status.handoff_mono_time;
+            }
+            pending.handed_off = true;
+        }
+        self.status.validated = false;
+        self.update_source(false);
     }
     pub fn valid_at_publish(&mut self) -> bool {
         if self.status.decision.source == Source::Jetlink && crate::now_ns() > self.deadline.0 {
@@ -597,9 +785,26 @@ impl Runtime {
         }
         !(self.status.decision.loss_latched && crate::now_ns() > self.deadline.0)
     }
+    fn pending_trace(&mut self) -> &mut FrameTrace {
+        match &mut self.pending {
+            Some(pending) if pending.handed_off => &mut pending.trace,
+            _ => &mut self.trace,
+        }
+    }
     fn frame_failed(&mut self, error: Error) {
+        // A true timeout also counts when selfdrived is not engaged. The
+        // takeover alert always wins. A drained standby request already spoke.
+        if self.jetson_peer && matches!(error, Error::Deadline) {
+            let now = crate::now_ns();
+            if self.pending.as_ref().is_some_and(|p| {
+                p.source == Source::Jetlink && !p.handed_off && now >= p.standby_deadline().0
+            }) {
+                self.status.delay_mono_time = now;
+            }
+        }
+        let trace = *self.pending_trace();
         self.diagnostics
-            .record(self.trace, "primary_failed", Some(&error));
+            .record(trace, "primary_failed", Some(&error));
         self.lost(error);
     }
 }
@@ -648,6 +853,7 @@ fn execute(work: Work, diagnostics: &Diagnostics) -> Result<Complete, Error> {
                 model,
                 output,
                 frame,
+                completed_ns: crate::now_ns(),
                 stages: Stages {
                     warp: prepared.saturating_duration_since(started),
                     handoff: picked_up.saturating_duration_since(prepared),
@@ -691,6 +897,421 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FRAME: u32 = 812;
+    const STANDBY: f32 = 1.;
+    const PEER: f32 = 2.;
+
+    struct TestRuntime {
+        runtime: Runtime,
+        results: SyncSender<Result<Complete, Error>>,
+        work: Receiver<Work>,
+        dir: tempfile::TempDir,
+    }
+    impl TestRuntime {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut runtime = Runtime::new(&dir.path().join("jetlink.sock")).unwrap();
+            runtime.work.take();
+            runtime.worker.take().unwrap().join().unwrap();
+            let (work_tx, work) = mpsc::sync_channel(1);
+            let (results, result_rx) = mpsc::sync_channel(1);
+            runtime.work = Some(work_tx);
+            runtime.results = result_rx;
+            Self {
+                runtime,
+                results,
+                work,
+                dir,
+            }
+        }
+        fn activate(&mut self) {
+            self.runtime.controls.warm_join = true;
+            self.runtime.shadow_streak = WARM_JOIN_FRAMES;
+            self.runtime.probe_passed = true;
+            self.runtime.update_source(true);
+            assert_eq!(self.runtime.status.decision.source, Source::Jetlink);
+            assert_eq!(self.runtime.shadow_streak, 0);
+        }
+        fn submit(&mut self, frame: u32, remaining_ns: u64) {
+            self.runtime.frame = frame;
+            self.runtime.trace = FrameTrace::new(frame);
+            let deadline = Deadline(crate::now_ns() + remaining_ns);
+            self.runtime.deadline = deadline;
+            self.runtime.pending = Some(PendingFrame {
+                frame,
+                source: self.runtime.status.decision.source,
+                deadline,
+                handed_off: false,
+                trace: self.runtime.trace,
+            });
+        }
+        fn begin(&mut self, frame: u32, camera_ready: bool) {
+            self.runtime.begin(
+                FrameInput {
+                    controls: self.runtime.controls,
+                    frame,
+                    source_sof: 0,
+                    prepare_only: false,
+                    camera_ready,
+                    desire: [0.; 8],
+                    traffic: [0.; 2],
+                    action: [0.; 2],
+                    navigation: [0.; crate::model_spec::NAVIGATION_FLOATS],
+                    navigation_mode: 0,
+                },
+                || panic!("no new inference should start"),
+            );
+        }
+        fn fault_exists(&self) -> bool {
+            self.dir.path().join("carrot-jetlink-fault").exists()
+        }
+        fn assert_active_loss(&self) {
+            assert_eq!(self.runtime.status.decision.source, Source::Native);
+            assert_eq!(self.runtime.status.decision.phase, Phase::Lost);
+            assert!(self.fault_exists());
+            let warning = self.runtime.status.link_warning.unwrap();
+            assert_eq!(warning.kind, "unstable");
+            assert_eq!(warning.frame_id, FRAME);
+            assert!(self.runtime.cancel.is_none());
+        }
+    }
+
+    fn model() -> (Box<Model>, UnixStream) {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let hello = crate::rpc::Hello {
+            ready: true,
+            jetson_peer: true,
+            generation: "0123456789abcdef0123456789abcdef".into(),
+            spec: contract::contract().unwrap(),
+            identity: contract::Identity::new(),
+            protocol: 2,
+            shared_input: false,
+        };
+        let mut reply = vec![b'J'];
+        reply.extend(serde_json::to_vec(&hello).unwrap());
+        crate::rpc::send_packet(
+            &mut peer,
+            &reply,
+            Deadline::after(Duration::from_secs(2)).unwrap(),
+        )
+        .unwrap();
+        let client = ProxyClient::from_stream(stream).unwrap();
+        let adapter = Adapter::for_spec(&client.session.spec).unwrap();
+        (Box::new(Model { client, adapter }), peer)
+    }
+
+    fn prediction(marker: f32) -> DrivingPrediction {
+        use openpilot_modeld::parse::Normal;
+        fn zeros<const N: usize>() -> Normal<N> {
+            Normal {
+                mean: [0.; N],
+                std: [0.; N],
+            }
+        }
+        let mut plan = [[0.; 15]; 33];
+        plan[0][0] = marker;
+        DrivingPrediction {
+            plan,
+            plan_std: [[0.; 15]; 33],
+            pose: zeros(),
+            wide_euler: zeros(),
+            road_transform: zeros(),
+            lanes: zeros(),
+            edges: zeros(),
+            leads: zeros(),
+            lane_prob: [0.; 8],
+            lead_prob: [0.; 3],
+            meta: [0.; 55],
+            desire_state: [0.; 8],
+            desire_prediction: [0.; 32],
+            direct_action: None,
+            direct_curvature: None,
+            noo_aux: None,
+        }
+    }
+
+    fn complete(model: Box<Model>, frame: u32, completed_ns: u64, elapsed_ms: u64) -> Complete {
+        Complete::Inferred {
+            model,
+            output: Box::new(prediction(PEER)),
+            frame,
+            completed_ns,
+            stages: Stages {
+                warp: Duration::ZERO,
+                handoff: Duration::ZERO,
+                roundtrip: Duration::from_millis(elapsed_ms),
+                parse: Duration::ZERO,
+            },
+        }
+    }
+
+    #[test]
+    fn delay_voice_for_a_primary_timeout_preserves_loss_and_excludes_early_disconnects() {
+        for (remaining, audible) in [(0, true), (149_000_000, false)] {
+            let mut test = TestRuntime::new();
+            test.activate();
+            test.runtime.jetson_peer = true;
+            test.submit(FRAME, remaining);
+            test.runtime.frame_failed(Error::Deadline);
+            assert_eq!(test.runtime.status.delay_mono_time != 0, audible);
+            assert!(test.fault_exists());
+        }
+    }
+
+    #[test]
+    fn voice_marks_only_slow_primary_jetson_work_and_clears_on_connect() {
+        for (jetson, primary, elapsed, audible) in [
+            (true, true, 49_999_999, false),
+            (true, true, 50_000_000, true),
+            (true, true, 51_000_000, true),
+            (false, true, 51_000_000, false),
+            (true, false, 51_000_000, false),
+        ] {
+            let mut test = TestRuntime::new();
+            let (mut peer, _stream) = model();
+            assert!(peer.client.jetson_peer);
+            peer.client.jetson_peer = jetson;
+            test.runtime.status.delay_mono_time = 999;
+            test.runtime.connecting = true;
+            test.runtime.collect(Ok(Complete::Connected(peer)), false);
+            assert_eq!(test.runtime.status.delay_mono_time, 0);
+            if primary {
+                test.activate();
+            }
+            test.submit(FRAME, 90_000_000);
+            let done = test.runtime.deadline.0 - FRAME_BUDGET_NS + elapsed;
+            let mut result = complete(test.runtime.model.take().unwrap(), FRAME, done, 0);
+            if let Complete::Inferred { stages, .. } = &mut result {
+                stages.roundtrip = Duration::from_nanos(elapsed);
+            }
+            test.runtime.collect(Ok(result), false);
+            assert_eq!(
+                test.runtime.status.delay_mono_time,
+                if audible { done } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn standby_prioritizes_a_queued_on_time_peer_and_hands_off_a_51_ms_reply() {
+        for elapsed_ms in [50, 51] {
+            let mut test = TestRuntime::new();
+            let (model, _peer) = model();
+            test.runtime.cancel = Some(model.client.cancel_handle().unwrap());
+            test.activate();
+            // Call finish after the soft cutoff but with time left on the RPC.
+            test.submit(FRAME, 80_000_000);
+            let completed_ns = test.runtime.deadline.0 - (150 - elapsed_ms) * 1_000_000;
+            test.results
+                .send(Ok(complete(model, FRAME, completed_ns, elapsed_ms)))
+                .unwrap();
+            let output = test
+                .runtime
+                .finish_with_standby(prediction(STANDBY))
+                .unwrap();
+            assert_eq!(test.runtime.small_runs, 1);
+            assert!(test.runtime.pending.is_none());
+            assert!(test.runtime.cancel.is_some());
+            assert!(!test.fault_exists());
+            if elapsed_ms == 50 {
+                assert_eq!(test.runtime.status.handoff_mono_time, 0);
+                assert_eq!(output.plan[0][0], PEER);
+                assert_eq!(test.runtime.status.decision.source, Source::Jetlink);
+                assert!(test.runtime.status.link_warning.is_none());
+            } else {
+                assert_ne!(test.runtime.status.handoff_mono_time, 0);
+                assert_eq!(output.plan[0][0], STANDBY);
+                assert_eq!(test.runtime.status.decision.source, Source::Native);
+                assert_eq!(test.runtime.status.link_warning.unwrap().kind, "delay");
+                assert!(test.runtime.model.is_some());
+                assert!(!test.runtime.probe_passed);
+                assert_eq!(test.runtime.shadow_streak, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn standby_drains_the_original_rpc_before_accepting_new_work() {
+        let mut test = TestRuntime::new();
+        let (model, _peer) = model();
+        test.runtime.jetson_peer = true;
+        test.runtime.cancel = Some(model.client.cancel_handle().unwrap());
+        test.activate();
+        test.submit(FRAME, 80_000_000);
+        test.runtime.warn_link("delay", FRAME - 1);
+        let deadline = test.runtime.deadline.0;
+        let output = test
+            .runtime
+            .finish_with_standby(prediction(STANDBY))
+            .unwrap();
+        assert_eq!(output.plan[0][0], STANDBY);
+        assert_eq!(test.runtime.status.decision.source, Source::Native);
+        assert_eq!(
+            test.runtime.status.link_warning.unwrap().frame_id,
+            FRAME - 1
+        );
+        assert!(!test.fault_exists());
+        test.begin(FRAME + 1, true);
+        assert!(matches!(test.work.try_recv(), Err(TryRecvError::Empty)));
+        let pending = test.runtime.pending.as_ref().unwrap();
+        assert!(pending.handed_off);
+        assert_eq!(pending.deadline.0, deadline);
+        let announced = test.runtime.status.delay_mono_time;
+        assert_ne!(announced, 0);
+        // Collect after the original deadline, while the worker's stamp
+        // still shows that its result completed within the original budget.
+        let expired = crate::now_ns() - 1;
+        test.runtime.pending.as_mut().unwrap().deadline = Deadline(expired);
+        test.results
+            .send(Ok(complete(model, FRAME, expired - 99_000_000, 51)))
+            .unwrap();
+        test.begin(FRAME + 2, false);
+        assert!(test.runtime.pending.is_none());
+        assert_eq!(test.runtime.status.delay_mono_time, announced);
+        assert!(test.runtime.model.is_some());
+        assert!(test.runtime.cancel.is_some());
+        assert_eq!(test.runtime.status.decision.source, Source::Native);
+        assert!(!test.fault_exists());
+        assert!(test.runtime.speed.recent.is_empty());
+        assert_eq!(test.runtime.shadow_streak, 0);
+    }
+
+    #[test]
+    fn deferred_active_failure_keeps_the_original_fault_and_rejects_stale_results() {
+        for case in [
+            "rpc error",
+            "wrong frame",
+            "late response",
+            "missing response",
+        ] {
+            let mut test = TestRuntime::new();
+            let (model, _peer) = model();
+            test.runtime.cancel = Some(model.client.cancel_handle().unwrap());
+            test.activate();
+            test.submit(FRAME, 80_000_000);
+            assert!(test
+                .runtime
+                .finish_with_standby(prediction(STANDBY))
+                .is_some());
+            let deadline = test.runtime.pending.as_ref().unwrap().deadline.0;
+            let stale = match case {
+                "rpc error" => {
+                    test.results.send(Err(Error::Closed)).unwrap();
+                    None
+                }
+                "wrong frame" => {
+                    test.results
+                        .send(Ok(complete(model, FRAME + 1, deadline - 1, 149)))
+                        .unwrap();
+                    None
+                }
+                "late response" => {
+                    test.results
+                        .send(Ok(complete(model, FRAME, deadline + 1, 151)))
+                        .unwrap();
+                    None
+                }
+                _ => {
+                    test.runtime.pending.as_mut().unwrap().deadline = Deadline(0);
+                    Some(model)
+                }
+            };
+            test.begin(FRAME + 1, true);
+            test.assert_active_loss();
+            assert!(matches!(test.work.try_recv(), Err(TryRecvError::Empty)));
+            if let Some(model) = stale {
+                assert!(test.runtime.pending.is_some());
+                test.results
+                    .send(Ok(complete(model, FRAME, deadline, 150)))
+                    .unwrap();
+                test.begin(FRAME + 2, true);
+                assert!(test.runtime.pending.is_none());
+                assert!(test.runtime.model.is_none());
+                assert!(test.runtime.cancel.is_none());
+                assert!(test.fault_exists());
+                assert_eq!(test.runtime.status.link_warning.unwrap().frame_id, FRAME);
+                assert_eq!(test.runtime.shadow_streak, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_finish_preserves_native_pass_through_and_the_normal_wait() {
+        let mut test = TestRuntime::new();
+        let output = test.runtime.finish(Some(prediction(STANDBY))).unwrap();
+        assert_eq!(output.plan[0][0], STANDBY);
+        assert_eq!(test.runtime.small_runs, 1);
+        let (model, _peer) = model();
+        test.activate();
+        test.submit(FRAME, 80_000_000);
+        let completed_ns = test.runtime.deadline.0 - 99_000_000;
+        test.results
+            .send(Ok(complete(model, FRAME, completed_ns, 51)))
+            .unwrap();
+        let output = test.runtime.finish(Some(prediction(STANDBY))).unwrap();
+        assert_eq!(output.plan[0][0], PEER);
+        assert_eq!(test.runtime.status.decision.source, Source::Jetlink);
+        assert_eq!(test.runtime.small_runs, 2);
+        assert!(!test.fault_exists());
+        test.submit(FRAME, 0);
+        assert!(test.runtime.finish(None).is_none());
+        test.assert_active_loss();
+        assert_eq!(test.runtime.small_runs, 2);
+    }
+
+    #[test]
+    fn missing_active_submission_still_faults_with_a_ready_standby() {
+        let mut test = TestRuntime::new();
+        test.activate();
+        test.runtime.frame = FRAME;
+        let output = test
+            .runtime
+            .finish_with_standby(prediction(STANDBY))
+            .unwrap();
+        assert_eq!(output.plan[0][0], STANDBY);
+        test.assert_active_loss();
+        assert_eq!(test.runtime.small_runs, 1);
+    }
+
+    #[test]
+    fn leaving_on_average_requires_a_new_run_of_shadow_frames() {
+        let mut test = TestRuntime::new();
+        let (mut model, _peer) = model();
+        test.activate();
+        for frame in 0..SpeedGate::LEAVE_FRAMES as u32 {
+            test.submit(frame, FRAME_BUDGET_NS);
+            assert!(test
+                .runtime
+                .collect(Ok(complete(model, frame, 0, 70)), false)
+                .is_some());
+            model = test.runtime.model.take().unwrap();
+        }
+        assert!(test.runtime.speed.too_slow().is_some());
+        test.runtime.update_source(true);
+        assert_eq!(test.runtime.status.decision.source, Source::Native);
+        assert!(test.runtime.speed.recent.is_empty());
+        assert!(!test.runtime.probe_passed);
+        for frame in 0..WARM_JOIN_FRAMES {
+            test.submit(frame, FRAME_BUDGET_NS);
+            assert!(test
+                .runtime
+                .collect(Ok(complete(model, frame, 0, 20)), false)
+                .is_some());
+            model = test.runtime.model.take().unwrap();
+            test.runtime.update_source(true);
+            assert_eq!(
+                test.runtime.status.decision.source,
+                if frame + 1 == WARM_JOIN_FRAMES {
+                    Source::Jetlink
+                } else {
+                    Source::Native
+                },
+            );
+        }
+        assert_eq!(test.runtime.shadow_streak, 0);
+    }
+
     #[test]
     fn speed_gate_keeps_a_fast_peer_and_benches_a_slow_one() {
         let mut gate = SpeedGate::default();

@@ -9,7 +9,6 @@ use openpilot_desire::{
     types::{Config, Indicator, RemoteLaneBlock},
 };
 use openpilot_modeld::{
-    action::{self, ActionInputs, PlanActionInput},
     derived_wire::{self, PoseTiming},
     model_wire::{self, ModelFrame, ModelTiming},
     prediction::DrivingPrediction,
@@ -75,25 +74,7 @@ impl Publication {
         config: impl FnMut() -> Config,
         command: impl FnMut(bool) -> Option<String>,
     ) -> Result<Messages, Error> {
-        let (lat_action_t, long_action_t) = state.action_times();
-        let velocity = f64::from(sources.car.get_v_ego());
-        let action = action::from_plan(
-            PlanActionInput {
-                plan: &output.prediction.plan,
-                direct_action: output.prediction.direct_action,
-                direct_curvature: output.prediction.direct_curvature,
-            },
-            state.previous_action,
-            ActionInputs {
-                lat_action_t,
-                long_action_t,
-                v_ego: if velocity < 0.0 { 0.0 } else { velocity },
-                lat_smooth_seconds: action::dynamic_lat_smooth_seconds(
-                    state.settings.lateral_smooth,
-                ),
-                v_ego_stopping: state.settings.v_ego_stopping,
-            },
-        );
+        let action = state.preview_action(output.prediction, f64::from(sources.car.get_v_ego()));
         let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {

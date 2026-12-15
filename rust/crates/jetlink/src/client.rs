@@ -63,6 +63,7 @@ type HelloCheck = Box<dyn Fn(&Value) -> Result<(), Error> + Send>;
 /// (the modified Jetlink app; the server keeps it until the next one).
 pub const NAV_MAP_FLAG: u32 = 1 << 3;
 const WANT_HIDDEN_FLAG: u32 = 1 << 2;
+const MAX_RETAINED_INFER_TX: usize = 1 << 20;
 
 enum T6w5Engine {
     Ready(Value),
@@ -71,6 +72,7 @@ enum T6w5Engine {
 
 pub struct Client<T: Transport> {
     transport: T,
+    infer_tx: Vec<u8>,
     sequence: u32,
     last_frame: Option<u32>,
     ready: bool,
@@ -87,7 +89,7 @@ pub struct Client<T: Transport> {
     hello_check: Option<HelloCheck>,
     source_sof: u64,
     phase: crate::phase::Publisher,
-    phase_enabled: bool,
+    jetson_peer: bool,
     wifi: Option<crate::wifi::Publisher>,
     /// carrot's Jetson HUD (`crate::hud`), when the peer accepts display data.
     hud: Option<crate::hud::Hud>,
@@ -174,6 +176,7 @@ impl<T: Transport> Client<T> {
     pub fn new(transport: T) -> Self {
         Self {
             transport,
+            infer_tx: Vec::new(),
             sequence: 0,
             last_frame: None,
             ready: false,
@@ -187,7 +190,7 @@ impl<T: Transport> Client<T> {
             hello_check: None,
             source_sof: 0,
             phase: crate::phase::Publisher::device(),
-            phase_enabled: false,
+            jetson_peer: false,
             wifi: None,
             hud: None,
             app_request_pending: false,
@@ -649,31 +652,46 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
     fn send(&mut self, kind: u16, payload: &[u8], deadline: Deadline) -> Result<u32, Error> {
-        self.send_with(kind, payload.len(), deadline, |bytes| {
-            bytes.extend_from_slice(payload);
-        })
+        let sequence = self.next_sequence()?;
+        let bytes = wire::frame_version(
+            kind,
+            sequence,
+            payload,
+            self.transport.gadget(),
+            self.transport.version(),
+        )?;
+        self.transport.send(&bytes, deadline)?;
+        Ok(sequence)
     }
-    fn send_with(
-        &mut self,
-        kind: u16,
-        payload_len: usize,
-        deadline: Deadline,
-        append: impl FnOnce(&mut Vec<u8>),
-    ) -> Result<u32, Error> {
+    fn next_sequence(&mut self) -> Result<u32, Error> {
         self.sequence = self
             .sequence
             .checked_add(1)
             .ok_or(Error::Contract("sequence exhausted"))?;
-        let bytes = wire::frame_with(
-            kind,
-            self.sequence,
+        Ok(self.sequence)
+    }
+    fn send_inference(
+        &mut self,
+        payload_len: usize,
+        deadline: Deadline,
+        append: impl FnOnce(&mut Vec<u8>),
+    ) -> Result<u32, Error> {
+        let sequence = self.next_sequence()?;
+        let sent = wire::frame_into(
+            &mut self.infer_tx,
+            8,
+            sequence,
             payload_len,
             self.transport.gadget(),
             self.transport.version(),
             append,
-        )?;
-        self.transport.send(&bytes, deadline)?;
-        Ok(self.sequence)
+        )
+        .and_then(|()| self.transport.send(&self.infer_tx, deadline));
+        if self.infer_tx.capacity() > MAX_RETAINED_INFER_TX {
+            self.infer_tx = Vec::new();
+        }
+        sent?;
+        Ok(sequence)
     }
     fn expect(&mut self, kind: u16, sequence: u32, deadline: Deadline) -> Result<Message, Error> {
         self.expect_traced(kind, sequence, deadline, None)
@@ -835,7 +853,7 @@ impl<T: Transport> Client<T> {
             ));
         }
         self.report("loading", "hello", Some(&hello), None);
-        self.phase_enabled = hello["carrot_host"] == "jetson";
+        self.jetson_peer = hello["carrot_host"] == "jetson";
         self.hello_complete
             .store(true, std::sync::atomic::Ordering::Release);
         if let Some(check) = &self.hello_check {
@@ -1164,7 +1182,7 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("peer runtime/artifact"));
         }
         self.report("loading", "hello", Some(&hello), None);
-        self.phase_enabled = hello["carrot_host"] == "jetson";
+        self.jetson_peer = hello["carrot_host"] == "jetson";
         self.hello_complete
             .store(true, std::sync::atomic::Ordering::Release);
         if let Some(check) = &self.hello_check {
@@ -1288,7 +1306,7 @@ impl<T: Transport> Client<T> {
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
         trace.stage("usb_send");
         let send_started = Instant::now();
-        let seq = self.send_with(8, size, deadline, |bytes| {
+        let seq = self.send_inference(size, deadline, |bytes| {
             bytes.extend(frame.to_le_bytes());
             bytes.extend(flags.to_le_bytes());
             bytes.extend_from_slice(warped);
@@ -1303,7 +1321,7 @@ impl<T: Transport> Client<T> {
         let sent_at = Instant::now();
         self.aux_schedule.primary_send = Some((size, sent_at.duration_since(send_started)));
         trace.stage("usb_sideband");
-        if self.phase_enabled {
+        if self.jetson_peer {
             self.phase.sent(self.source_sof);
         }
         if let Some(policy) = self.hud.as_ref().map(|hud| hud.policy) {
@@ -1389,6 +1407,9 @@ impl<T: Transport> Client<T> {
     }
 }
 impl<T: Transport> Backend for Client<T> {
+    fn jetson_peer(&self) -> bool {
+        self.jetson_peer
+    }
     fn after_primary(
         &mut self,
         aux_until: Option<Deadline>,
@@ -1478,6 +1499,7 @@ impl<T: Transport> Backend for Client<T> {
         }
         if !self.dead {
             self.dead = true;
+            self.infer_tx = Vec::new();
             self.wifi = None;
             self.hud = None;
             self.transport.close();
@@ -1882,6 +1904,7 @@ mod tests {
         transport.replies.push_back(output);
         let mut client = Client::app(transport, cache.path().to_owned());
         let identity = client.connect().unwrap();
+        assert!(!client.jetson_peer());
         client.release_app_request().unwrap();
         assert_eq!(identity["artifact_sha256"], spec["sha256"]);
         assert_eq!(client.session_contract().packed_count(), 12);
@@ -2200,6 +2223,7 @@ mod tests {
             client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
             client.status.lock().unwrap()["orin_t6w5_error"] = json!("orin_engine_timeout");
             let identity = client.connect().unwrap();
+            assert!(client.jetson_peer());
             assert_eq!(identity["artifact_sha256"], spec.sha256);
             assert_eq!(
                 client.status.lock().unwrap()["orin_t6w5_error"],

@@ -27,6 +27,8 @@ use std::{
 const FRAME_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub trait Backend: Send + 'static {
+    /// Audio routing hint from HELLO. Never used for admission or control.
+    fn jetson_peer(&self) -> bool;
     fn after_reply(&mut self) -> Result<(), Error> {
         Ok(())
     }
@@ -423,6 +425,7 @@ fn serve(
             backend.session_start()?;
             let info = rpc::Hello {
                 ready: true,
+                jetson_peer: backend.jetson_peer(),
                 generation: rpc::encode_generation(generation),
                 spec: backend.session_contract().raw().clone(),
                 protocol: backend.session_contract().version as u16,

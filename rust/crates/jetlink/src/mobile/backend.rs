@@ -124,6 +124,9 @@ impl MobileBackend {
     }
 }
 impl Backend for MobileBackend {
+    fn jetson_peer(&self) -> bool {
+        self.client.as_ref().is_some_and(Backend::jetson_peer)
+    }
     fn after_primary(
         &mut self,
         aux_until: Option<Deadline>,

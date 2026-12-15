@@ -77,6 +77,7 @@ pub struct DrivingRuntime<'a> {
     t6w5: Option<t6w5::Navigation>,
     usb: Option<UsbModel>,
     internal_dirty: bool,
+    jetlink_prepared: bool,
 }
 
 /// The internal model a bundle runs, for logs and the web status.
@@ -192,6 +193,7 @@ impl<'a> DrivingRuntime<'a> {
             t6w5: t6w5_graph_sha256.map(|_| t6w5::Navigation::new()),
             usb: None,
             internal_dirty: false,
+            jetlink_prepared: false,
         })
     }
 
@@ -205,6 +207,7 @@ impl<'a> DrivingRuntime<'a> {
     }
 
     pub fn reset_internal(&mut self) -> Result<(), Error> {
+        self.jetlink_prepared = false;
         match &mut self.backend {
             Backend::Cpu(model) => model.reset_mutable()?,
             Backend::Qcom(model) => model.reset_mutable()?,
@@ -288,9 +291,23 @@ impl<'a> DrivingRuntime<'a> {
         transforms: [[f32; 9]; 2],
         prepare_only: bool,
     ) -> Result<Option<DrivingPrediction>, Error> {
+        self.jetlink_prepared = false;
         if let Some(usb) = &mut self.usb {
             return usb.infer_with_prepare([main.bytes(), extra.bytes()], transforms, prepare_only);
         }
+        self.bind_internal_images(main, extra, transforms)?;
+        self.pack_internal_inputs()?;
+        self.internal_dirty = true;
+        self.backend.execute("prepare")?;
+        self.run_internal_policy(prepare_only, false)
+    }
+
+    fn bind_internal_images(
+        &mut self,
+        main: &Image,
+        extra: &Image,
+        transforms: [[f32; 9]; 2],
+    ) -> Result<(), Error> {
         self.backend.frame("frame", main)?;
         self.backend.frame("big_frame", extra)?;
         for (name, matrix) in ["tfm", "big_tfm"].into_iter().zip(transforms) {
@@ -300,6 +317,10 @@ impl<'a> DrivingRuntime<'a> {
             }
             self.backend.write(name, &bytes)?;
         }
+        Ok(())
+    }
+
+    fn pack_internal_inputs(&mut self) -> Result<(), Error> {
         if let Some(navigation) = &mut self.t6w5 {
             navigation.pack(&self.inputs, &mut self.input_bytes);
             if navigation.map_needs_upload {
@@ -318,8 +339,14 @@ impl<'a> DrivingRuntime<'a> {
             }
         }
         self.backend.write("packed_npy_inputs", &self.input_bytes)?;
-        self.internal_dirty = true;
-        self.backend.execute("prepare")?;
+        Ok(())
+    }
+
+    fn run_internal_policy(
+        &mut self,
+        prepare_only: bool,
+        validate_finite: bool,
+    ) -> Result<Option<DrivingPrediction>, Error> {
         // Recurrent models advance their history through a full policy call.
         if prepare_only && !self.recurrent {
             return Ok(None);
@@ -332,6 +359,9 @@ impl<'a> DrivingRuntime<'a> {
             .zip(self.output_bytes.chunks_exact(4))
         {
             *value = f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        if validate_finite && !self.internal_output_is_finite() {
+            return Err(Error::Contract("non-finite internal standby output"));
         }
         if !self.recurrent {
             self.inputs
@@ -349,12 +379,68 @@ impl<'a> DrivingRuntime<'a> {
         Ok(Some(prediction))
     }
 
+    pub fn supports_jetlink_standby(&self) -> bool {
+        // The CD210 source pinned by models/driving_supercombo.onnx.
+        const CD210_SHA: &str = "f73a9e535523d5e9acb9e642c64e33d631825dc8ba74123757d107cedd047bb5";
+        matches!(self.backend, Backend::Qcom(_))
+            && self.model_id() == crate::internal_model::CD210.id
+            && self
+                .bundle
+                .descriptor
+                .sources
+                .get("onnx")
+                .map(String::as_str)
+                == Some(CD210_SHA)
+    }
+
+    /// CD210 shares the current warp with the peer. Invalidate only the four
+    /// history inputs, after the peer request has left the frame thread.
+    /// A full device reset here would reload weights and erase the warp.
+    pub fn restart_prepared_standby(&mut self, controls: Controls) -> Result<(), Error> {
+        if !self.jetlink_prepared || self.uses_usb() || !self.supports_jetlink_standby() {
+            return Err(Error::Contract("no CD210 standby warp"));
+        }
+        static ZERO: [u8; 5 * 6 * 128 * 256] = [0; 5 * 6 * 128 * 256];
+        // The backend verifies each input's byte count before writing it.
+        for (name, len) in [
+            ("img_q", ZERO.len()),
+            ("big_img_q", ZERO.len()),
+            ("feat_q", 96 * 512 * 4),
+            ("desire_q", 100 * 8 * 4),
+        ] {
+            self.backend.write(name, &ZERO[..len])?;
+        }
+        self.inputs = PolicyInputs::new(self.hidden[1] - self.hidden[0])?;
+        self.update_inputs(controls);
+        Ok(())
+    }
+
+    /// Run CD210 policy for the current frame immediately after a successful
+    /// `warp_for_jetlink`. Its input, image queue and feedback updates match
+    /// `infer`, while the graph consumes the already-computed warp.
+    pub fn infer_prepared_jetlink(
+        &mut self,
+        prepare_only: bool,
+        validate_finite: bool,
+    ) -> Result<Option<DrivingPrediction>, Error> {
+        if !std::mem::take(&mut self.jetlink_prepared) || self.uses_usb() {
+            return Err(Error::Contract("missing current Jetlink prepare"));
+        }
+        self.pack_internal_inputs()?;
+        self.run_internal_policy(prepare_only, validate_finite)
+    }
+
+    pub fn internal_output_is_finite(&self) -> bool {
+        self.output_values.iter().all(|value| value.is_finite())
+    }
+
     pub fn warp_for_jetlink(
         &mut self,
         main: &Image,
         extra: &Image,
         transforms: [[f32; 9]; 2],
     ) -> Result<Vec<u8>, Error> {
+        self.jetlink_prepared = false;
         if self.bundle.backend != "qcom-cl"
             || !transforms.as_flattened().iter().all(|v| v.is_finite())
         {
@@ -372,19 +458,12 @@ impl<'a> DrivingRuntime<'a> {
         if warped.bytes()? != openpilot_jetlink::contract::WARPED_BYTES {
             return Err(Error::Contract("Jetlink warped shape"));
         }
-        self.backend.frame("frame", main)?;
-        self.backend.frame("big_frame", extra)?;
-        for (name, matrix) in ["tfm", "big_tfm"].into_iter().zip(transforms) {
-            let mut bytes = [0; 36];
-            for (target, value) in bytes.chunks_exact_mut(4).zip(matrix) {
-                target.copy_from_slice(&value.to_ne_bytes());
-            }
-            self.backend.write(name, &bytes)?;
-        }
+        self.bind_internal_images(main, extra, transforms)?;
         self.internal_dirty = true;
         self.backend.execute("prepare")?;
         let mut bytes = vec![0; openpilot_jetlink::contract::WARPED_BYTES];
         self.backend.read("warped", &mut bytes)?;
+        self.jetlink_prepared = true;
         Ok(bytes)
     }
 
@@ -400,6 +479,7 @@ impl<'a> DrivingRuntime<'a> {
         }
     }
     pub fn enable_usb(&mut self, model: UsbModel) {
+        self.jetlink_prepared = false;
         self.usb = Some(model);
     }
     pub fn uses_usb(&self) -> bool {

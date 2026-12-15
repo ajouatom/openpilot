@@ -34,7 +34,12 @@ pub fn persist(
     }
     Ok(())
 }
-fn fill(mut builder: jetlink_frame_status::Builder<'_>, status: &Status) {
+fn fill(
+    mut builder: jetlink_frame_status::Builder<'_>,
+    status: &Status,
+    handoff: Option<u32>,
+    standby_guard: bool,
+) {
     builder.set_source(match status.decision.source {
         Source::Native => jetlink_frame_status::Source::Native,
         Source::Jetlink => jetlink_frame_status::Source::Jetlink,
@@ -48,11 +53,38 @@ fn fill(mut builder: jetlink_frame_status::Builder<'_>, status: &Status) {
     });
     builder.set_loss_latched(status.decision.loss_latched);
     builder.set_generation(&status.generation);
-    builder.set_frame_id(status.frame);
+    builder.set_frame_id(handoff.unwrap_or(status.frame));
     builder.set_execution_ms(status.execution_ms as f32);
     builder.set_validated(status.validated);
+    builder.set_native_standby(handoff.is_some());
+    builder.set_handoff_mono_time(status.handoff_mono_time);
+    builder.set_delay_mono_time(status.delay_mono_time);
+    builder.set_standby_guard(standby_guard);
 }
-pub fn publication(messages: &mut Messages, status: &Status, fresh: bool) -> Result<(), Error> {
+pub fn publication(
+    messages: &mut Messages,
+    status: &Status,
+    fresh: bool,
+    native_standby: Option<u32>,
+    standby_guard: bool,
+) -> Result<(), Error> {
+    let mut handoff = None;
+    if let Some(frame) = native_standby
+        .filter(|_| standby_guard && fresh && status.decision.source == Source::Native)
+    {
+        let model = messages.model.get_root_as_reader::<event::Reader>()?;
+        let driving = messages.driving.get_root_as_reader::<event::Reader>()?;
+        if let (event::ModelV2(m), event::DrivingModelData(d)) = (model.which()?, driving.which()?)
+        {
+            if model.get_valid()
+                && driving.get_valid()
+                && m?.get_frame_id() == frame
+                && d?.get_frame_id() == frame
+            {
+                handoff = Some(frame);
+            }
+        }
+    }
     for message in [
         &mut messages.model,
         &mut messages.driving,
@@ -63,8 +95,10 @@ pub fn publication(messages: &mut Messages, status: &Status, fresh: bool) -> Res
             root.set_valid(false);
         }
         match root.which()? {
-            event::ModelV2(value) => fill(value?.init_jetlink(), status),
-            event::DrivingModelData(value) => fill(value?.init_jetlink(), status),
+            event::ModelV2(value) => fill(value?.init_jetlink(), status, handoff, standby_guard),
+            event::DrivingModelData(value) => {
+                fill(value?.init_jetlink(), status, handoff, standby_guard)
+            }
             event::CameraOdometry(_) => {}
             _ => return Err(Error::Contract("Jetlink publication topic")),
         }
@@ -122,5 +156,84 @@ impl ModelStatusWriter {
         self.previous = Some(current);
         self.next = now + 1.0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capnp::message::Builder;
+    use openpilot_jetlink::transition::Decision;
+
+    fn messages(driving_frame: u32) -> Messages {
+        let mut model = Builder::new_default();
+        let mut root = model.init_root::<event::Builder>();
+        root.set_valid(true);
+        root.init_model_v2().set_frame_id(42);
+        let mut driving = Builder::new_default();
+        let mut root = driving.init_root::<event::Builder>();
+        root.set_valid(true);
+        root.init_driving_model_data().set_frame_id(driving_frame);
+        let mut pose = Builder::new_default();
+        pose.init_root::<event::Builder>().init_camera_odometry();
+        Messages {
+            model,
+            driving,
+            pose,
+        }
+    }
+
+    #[test]
+    fn marks_only_the_valid_same_frame_native_handoff_in_both_messages() {
+        let mut status = Status {
+            decision: Decision {
+                source: Source::Native,
+                phase: Phase::Preparing,
+                loss_latched: false,
+                reset_required: false,
+            },
+            generation: "jetson".into(),
+            handoff_mono_time: 900_000_000,
+            delay_mono_time: 899_000_000,
+            frame: 41,
+            execution_ms: 48.,
+            validated: false,
+            link_warning: None,
+        };
+        for (source, fresh, driving_frame, handoff, expected) in [
+            (Source::Native, true, 42, Some(42), true),
+            (Source::Native, true, 42, None, false),
+            (Source::Native, false, 42, Some(42), false),
+            (Source::Native, true, 43, Some(42), false),
+            (Source::Jetlink, true, 42, Some(42), false),
+        ] {
+            status.decision.source = source;
+            let mut messages = messages(driving_frame);
+            publication(&mut messages, &status, fresh, handoff, true).unwrap();
+            let model = messages
+                .model
+                .get_root_as_reader::<event::Reader>()
+                .unwrap();
+            let driving = messages
+                .driving
+                .get_root_as_reader::<event::Reader>()
+                .unwrap();
+            let (event::ModelV2(model), event::DrivingModelData(driving)) =
+                (model.which().unwrap(), driving.which().unwrap())
+            else {
+                panic!("model topics changed");
+            };
+            for wire in [
+                model.unwrap().get_jetlink().unwrap(),
+                driving.unwrap().get_jetlink().unwrap(),
+            ] {
+                assert_eq!(wire.get_native_standby(), expected);
+                assert_eq!(wire.get_handoff_mono_time(), 900_000_000);
+                assert_eq!(wire.get_delay_mono_time(), 899_000_000);
+                assert!(wire.get_standby_guard());
+                assert_eq!(wire.get_frame_id(), if expected { 42 } else { 41 });
+                assert_eq!(wire.get_phase().unwrap(), "PREPARING");
+            }
+        }
     }
 }

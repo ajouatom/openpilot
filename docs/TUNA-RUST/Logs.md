@@ -72,6 +72,10 @@
 
 ## Jetlink 연결 지연 확인
 
+주행 로그에서 `modelV2`의 Jetlink 상태와 `controlsState`를 같은 시각에 비교합니다. `delayMonoTime`은 최근 지연의 단조 시각을 담습니다. 값이 바뀔 때 한 건으로 세면 됩니다. 지연 음성은 기존 경고에 양보하므로 지연 건수와 실제 재생 횟수는 다를 수 있습니다.
+
+실험 기능으로 같은 프레임의 내부 결과를 채택하면 `nativeStandby`가 해당 프레임에만 표시됩니다. `handoffMonoTime`은 전환이나 손실 시점, `standbyGuard`는 해당 조합의 인계 보호 사용 여부입니다. `controlsState.jetlinkHandoffBlocked`가 켜진 경우에는 조향 인계를 거부한 것입니다. 모델이 내부로 바뀐 사실만으로 조향이 계속됐다고 판단할 수 없습니다.
+
 주차한 뒤 재부팅 전에 확인합니다. 콤마4의 임시 메모리에 다음 두 파일을 남깁니다.
 
 - `/dev/shm/carrot-jetlink-owner-diagnostics.jsonl`에는 USB 송수신 단계와 보조 응답 처리량이 남습니다.

@@ -90,6 +90,12 @@ pub struct JourneyInput<'a> {
 }
 
 impl TurnJourney {
+    pub(crate) fn remaining(&self, travelled: Option<(u64, f64)>) -> Option<(Side, f64)> {
+        let active = self.active.as_ref()?;
+        let (epoch, metres) = travelled?;
+        (epoch == active.epoch).then_some((active.direction, active.turn - metres))
+    }
+
     pub fn new() -> Self {
         Self {
             reason: "idle",

@@ -1,4 +1,7 @@
-use openpilot_modeld::action::{dynamic_lat_smooth_seconds, Action};
+use openpilot_modeld::{
+    action::{self, dynamic_lat_smooth_seconds, Action, ActionInputs, PlanActionInput},
+    prediction::DrivingPrediction,
+};
 
 pub struct Settings {
     pub custom_lateral_delay: f64,
@@ -68,6 +71,25 @@ impl State {
         (
             self.lateral_delay + 0.05 + 0.025,
             self.settings.longitudinal_delay + 0.05 + 0.025,
+        )
+    }
+
+    pub fn preview_action(&self, prediction: &DrivingPrediction, velocity: f64) -> Action {
+        let (lat_action_t, long_action_t) = self.action_times();
+        action::from_plan(
+            PlanActionInput {
+                plan: &prediction.plan,
+                direct_action: prediction.direct_action,
+                direct_curvature: prediction.direct_curvature,
+            },
+            self.previous_action,
+            ActionInputs {
+                lat_action_t,
+                long_action_t,
+                v_ego: if velocity < 0.0 { 0.0 } else { velocity },
+                lat_smooth_seconds: dynamic_lat_smooth_seconds(self.settings.lateral_smooth),
+                v_ego_stopping: self.settings.v_ego_stopping,
+            },
         )
     }
 
