@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    onroad::hud::presentation::{Navigation, SetSpeed},
+    onroad::hud::{
+        presentation::{self, Navigation, SetSpeed},
+        slots::{self, Slot},
+    },
     paint::color,
 };
 impl Hud {
@@ -99,6 +102,16 @@ impl Hud {
             color(0, 203, 0, 255),
             [1.0, 5.0],
         )?;
+        let navi = sm.state.topic("carrotNavi").map_err(crate::Error::from)?;
+        let connected =
+            navi.alive && navi.valid && messages::carrot_navi(&sm.state)?.get_connected();
+        let external = presentation::external_connected(
+            man.get_remote()
+                .map_err(crate::Error::from)?
+                .to_str()
+                .map_err(crate::Error::from)?,
+            connected,
+        );
         let override_ = SetSpeed {
             cruise_target: Some(f64::from(
                 messages::longitudinal_plan(&sm.state)?.get_cruise_target(),
@@ -109,17 +122,17 @@ impl Hud {
                 .map_err(crate::Error::from)?
                 .to_str()
                 .map_err(crate::Error::from)?,
-            provider: man
-                .get_decel_provider()
-                .map_err(crate::Error::from)?
-                .to_str()
-                .map_err(crate::Error::from)?,
+            // carrot labels the reason alone ("cam", not "HDA cam").
+            provider: "",
             set_speed_kph: self.set_speed,
             max_label: &self.context.tr("MAX"),
-            vehicle_navi_active: false,
+            // Stock navigation in use: no external navigation connected.
+            vehicle_navi_active: man.get_vehicle_navi_available() && !external,
         }
         .compute();
+        let mut curve = None;
         if override_.active {
+            let family = slots::curve_family(&override_.label);
             let tint = match override_.speed_color_mode {
                 2 => color(255, 165, 0, 230),
                 3 => color(199, 125, 255, 230),
@@ -134,9 +147,56 @@ impl Hud {
                     override_.label,
                 )
             };
-            Self::text(draw, &value, [x + 250.0, y - 45.0], 50.0, tint, [1.0, 5.0])?;
-            Self::text(draw, &label, [x + 250.0, y - 100.0], 30.0, tint, [1.0, 5.0])?;
+            if family {
+                curve = Some(Slot {
+                    value,
+                    label,
+                    color: tint,
+                });
+            } else {
+                Self::text(draw, &value, [x + 250.0, y - 45.0], 50.0, tint, [1.0, 5.0])?;
+                Self::text(draw, &label, [x + 250.0, y - 100.0], 30.0, tint, [1.0, 5.0])?;
+            }
         }
+        let curve = curve.or_else(|| {
+            slots::navi_curve(
+                man.get_vehicle_navi_curve_current_speed(),
+                man.get_vehicle_navi_curve_is_ramp(),
+                scale,
+            )
+        });
+        if let Some(slot) = curve {
+            Self::text(
+                draw,
+                &slot.value,
+                [x + 345.0, y - 45.0],
+                44.0,
+                slot.color,
+                [1.0, 5.0],
+            )?;
+            Self::text(
+                draw,
+                &slot.label,
+                [x + 345.0, y - 96.0],
+                26.0,
+                slot.color,
+                [1.0, 5.0],
+            )?;
+        }
+        // Stock-navi fork/merge ("<- FORK 300m"); empty draws nothing.
+        let junction = presentation::vehicle_navi_junction(
+            u64::from(man.get_vehicle_navi_junction_type()),
+            u64::from(man.get_vehicle_navi_junction_side()),
+            f64::from(man.get_vehicle_navi_junction_distance()),
+        );
+        Self::text(
+            draw,
+            &junction,
+            [x + 250.0, y - 135.0],
+            24.0,
+            slots::LAVENDER,
+            [1.0, 4.0],
+        )?;
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), color(255, 165, 0, 230))
         } else {

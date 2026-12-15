@@ -3,7 +3,8 @@ use crate::onroad::model_renderer::math;
 use crate::{
     onroad::hud::{
         common::{GREEN, WHITE},
-        presentation::{ColorMode, Navigation, SetSpeed},
+        presentation::{self, SetSpeed},
+        slots::{self, Slot},
         style::{self, Anchor, Text},
     },
     paint::{color, Image},
@@ -140,24 +141,22 @@ impl Hud {
             .map_err(crate::Error::from)?
             .to_str()
             .map_err(crate::Error::from)?;
-        let provider = man
-            .get_decel_provider()
-            .map_err(crate::Error::from)?
-            .to_str()
-            .map_err(crate::Error::from)?;
         let override_ = SetSpeed {
             cruise_target: Some(f64::from(
                 messages::longitudinal_plan(&messages.state)?.get_cruise_target(),
             )),
             desired_speed: Some(f64::from(man.get_desired_speed())),
             source,
-            provider,
+            // carrot labels the reason alone ("cam", not "HDA cam").
+            provider: "",
             set_speed_kph: self.set_speed,
             max_label: &self.context.tr("MAX"),
             vehicle_navi_active: false,
         }
         .compute();
+        let mut curve = None;
         if override_.active {
+            let family = slots::curve_family(&override_.label);
             let (set, label, tint) = if self.debug_speed {
                 ("111".into(), "vturn".into(), color(255, 165, 0, 230))
             } else {
@@ -172,21 +171,76 @@ impl Hud {
                     },
                 )
             };
-            for (text, size, ratio, shift) in [(&set, 40.0, 0.25, 0.0), (&label, 30.0, 0.10, -20.0)]
-            {
+            if family {
+                curve = Some(Slot {
+                    value: set,
+                    label,
+                    color: tint,
+                });
+            } else {
+                for (text, size, ratio, shift) in
+                    [(&set, 40.0, 0.25, 0.0), (&label, 30.0, 0.10, -20.0)]
+                {
+                    let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
+                    common::styled(
+                        draw,
+                        text,
+                        [
+                            (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
+                            (y + height * ratio - f64::from(measured.y) * 0.5 + shift).trunc(),
+                        ],
+                        size,
+                        tint,
+                        Anchor::LeftTop,
+                    )?;
+                }
+            }
+        }
+        let curve = curve.or_else(|| {
+            slots::navi_curve(
+                man.get_vehicle_navi_curve_current_speed(),
+                man.get_vehicle_navi_curve_is_ramp(),
+                speed_scale,
+            )
+        });
+        if let Some(slot) = curve {
+            for (text, size, ratio, shift) in [
+                (&slot.value, 34.0, 0.25, 0.0),
+                (&slot.label, 24.0, 0.10, -20.0),
+            ] {
                 let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
                 common::styled(
                     draw,
                     text,
                     [
-                        (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
+                        (x + width * 0.90 - f64::from(measured.x) * 0.5 + 125.0).trunc(),
                         (y + height * ratio - f64::from(measured.y) * 0.5 + shift).trunc(),
                     ],
                     size,
-                    tint,
+                    slot.color,
                     Anchor::LeftTop,
                 )?;
             }
+        }
+        // Stock-navi fork/merge ("<- FORK 300m"), above the reason slot.
+        let junction = presentation::vehicle_navi_junction(
+            u64::from(man.get_vehicle_navi_junction_type()),
+            u64::from(man.get_vehicle_navi_junction_side()),
+            f64::from(man.get_vehicle_navi_junction_distance()),
+        );
+        if !junction.is_empty() {
+            let measured = text_layout::measure(draw, Font::Display, &junction, 22.0, 0.0);
+            common::styled(
+                draw,
+                &junction,
+                [
+                    (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
+                    y - 38.0,
+                ],
+                22.0,
+                slots::LAVENDER,
+                Anchor::LeftTop,
+            )?;
         }
         let gap = match self.context.params.integer("LongitudinalPersonality") {
             Ok(value) => i64::from(value) + 1,
@@ -211,23 +265,15 @@ impl Hud {
             .map_err(crate::Error::from)?
             .to_str()
             .map_err(crate::Error::from)?;
-        let navigation = Navigation {
-            vehicle_available: man.get_vehicle_navi_available(),
-            external_active: crate::onroad::hud::presentation::external_connected(
-                remote, connected,
-            ),
-            owner: man
-                .get_navi_owner()
-                .map_err(crate::Error::from)?
-                .to_str()
-                .map_err(crate::Error::from)?,
-            lifecycle: man
-                .get_navi_lifecycle()
-                .map_err(crate::Error::from)?
-                .to_str()
-                .map_err(crate::Error::from)?,
+        // navigation_status_presentation: any external navigation connection
+        // shows NAVI, else available stock navigation vNAVI (no guidance state).
+        let status = if presentation::external_connected(remote, connected) {
+            Some(("NAVI", color(244, 172, 54, 230)))
+        } else {
+            man.get_vehicle_navi_available()
+                .then_some(("vNAVI", slots::LAVENDER))
         };
-        if let Some((text, mode)) = navigation.status() {
+        if let Some((text, tint)) = status {
             style::text(
                 draw,
                 Text {
@@ -238,11 +284,7 @@ impl Hud {
                     ],
                     size: 26.0,
                     font: Font::Display,
-                    color: if mode == ColorMode::Vehicle {
-                        color(199, 125, 255, 230)
-                    } else {
-                        color(244, 172, 54, 230)
-                    },
+                    color: tint,
                     anchor: Anchor::LeftTop,
                     border: 1.0,
                     shadow: 8.0,
