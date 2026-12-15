@@ -133,9 +133,8 @@ impl Navigation {
 
     pub fn update_route(&mut self, input: &Input<'_>) -> Result<(), Error> {
         if let Some(data) = input.segment {
-            // Both legacy 0x4B9 and wrapped 0x099 send all-FF padding after
-            // sparse route updates (carrot-wip b428e03fb). It neither
-            // invalidates the route nor renews its timeout.
+            // Legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse route
+            // updates. It neither invalidates the route nor renews its timeout.
             let padding = (1..=8).all(|index| {
                 data.get(format!("BYTE_{index}").as_str())
                     .copied()

@@ -304,12 +304,12 @@ mod ev4_tests {
     }
 
     #[test]
-    fn padding_does_not_renew_the_route() {
-        // BYTE_3 bit 6 is route state 1 (on route). Legacy 0x4B9 pads like the
-        // wrapped EV4 0x099 (carrot-wip b428e03fb).
-        let route = segment([0, 0, 0x40, 0, 0, 0, 0, 0]);
+    fn padding_does_not_renew_or_reset_the_route() {
+        // BYTE_3 bit 6 is route state 1 (on route); path 8 keeps the curve route alive.
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
         let padding = segment([0xff; 8]);
-        for (ev4, expected) in [(true, 100), (false, 100)] {
+        // joongyu01 b428e03fb: the legacy 0x4B9 padding is ignored like EV4's.
+        for ev4 in [true, false] {
             let mut navigation = Navigation::with(false, ev4, 3., 1, false);
             navigation
                 .update_route(&input(Some(&route), 100, 0))
@@ -318,8 +318,9 @@ mod ev4_tests {
             navigation
                 .update_route(&input(Some(&padding), 200, 0))
                 .expect("padding");
-            assert_eq!(navigation.segment_timestamp, expected, "ev4 {ev4}");
+            assert_eq!(navigation.segment_timestamp, 100, "ev4 {ev4}");
             assert_eq!(navigation.route_state, 1, "ev4 {ev4}");
+            assert_eq!(navigation.curve.route_state, 1, "ev4 {ev4}");
         }
     }
 
