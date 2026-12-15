@@ -8,6 +8,7 @@
 use super::{
     super::{parameters::setting_int, wire::Values, Error},
     profile::Segment,
+    tbt::AnchorKey,
 };
 use openpilot_params::Params;
 
@@ -48,6 +49,54 @@ pub const HDA_TIMEOUT_NS: i128 = 2_000_000_000;
 /// 0x4B9/0x099 SEGMENT is event-driven (~300 s refresh); 0x4A3/0x364 (2 s) gates liveness.
 pub const ROUTE_TIMEOUT_NS: i128 = 600_000_000_000;
 const MS_TO_KPH: f64 = 3.6;
+/// Keep an armed ramp preview across the blinker-off -> ramp-entry handoff.
+const RAMP_HOLD_NS: u64 = 6_000_000_000;
+/// TBT rounding and taper/turn-point offsets.
+const RAMP_TBT_JUNCTION_TOLERANCE: f64 = 200.0;
+const RAMP_TBT_HOLD_POSITION_TOLERANCE: f64 = 60.0;
+const RAMP_TBT_MAX_DISTANCE: f64 = 500.0;
+/// A taken exit resets the horizon (route 2); 0000039c showed the JC loop only 20-40 m
+/// before it. When the TBT exit counted down within 60 m no more than 200 m back, the
+/// armed 0x098 ramp profile becomes the new path's curves.
+const RAMP_PROMOTE_TBT_NEAR_M: f64 = 60.0;
+const RAMP_PROMOTE_WINDOW_M: f64 = 200.0;
+const RAMP_ENTRY_NEAR_M: f64 = 25.0;
+/// Exits without a lane zone or stub: on the MPP path 9 is the other branch at the next
+/// diverge, accepted when the TBT says exit there and the ramp profile starts at the point.
+const RAMP_TBT_ONLY_MAX_DISTANCE: f64 = 300.0;
+const RAMP_TBT_ONLY_START_BEFORE_M: f64 = 100.0;
+const RAMP_TBT_ONLY_START_AFTER_M: f64 = 250.0;
+const RAMP_TBT_ONLY_PASSED_EXIT_M: f64 = 300.0;
+/// About 1 deg/s toward the matched exit.
+const RAMP_ENTRY_YAW_RAD_S: f64 = 0.018;
+const RAMP_PROMOTED_TIMEOUT_NS: i128 = 12_000_000_000;
+
+/// Explicit-TBT and motion inputs of the ramp-curve arming (joongyu01 carstate.py).
+#[derive(Clone, Copy, Debug)]
+pub struct RampInput {
+    /// Explicit 0x2A3 xTurnInfo (-1 inactive); ADASIS turns never arm a ramp.
+    pub turn_info: i8,
+    pub turn_distance: f64,
+    /// (anchor key, anchor odometer) of the explicit TBT distance.
+    pub anchor: Option<(AnchorKey, f64)>,
+    /// A CarPlay icon change is not yet confirmed.
+    pub pending: bool,
+    pub yaw_rate: f64,
+    pub ev4: bool,
+}
+
+impl Default for RampInput {
+    fn default() -> Self {
+        Self {
+            turn_info: -1,
+            turn_distance: 0.0,
+            anchor: None,
+            pending: false,
+            yaw_rate: 0.0,
+            ev4: false,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct CurveConfig {
@@ -179,6 +228,16 @@ pub struct CurveState {
     pub exit_points: Vec<ExitPoint>,
     /// (side, end odometer) of the last exit junction the car passed.
     pub passed_exit: Option<(u8, f64)>,
+    /// Ramp profile kept as the new path's curves after a taken exit's horizon reset.
+    pub promoted_curves: Vec<CurvePoint>,
+    pub promoted_at: Option<(u64, f64)>,
+    pub ramp_hold_side: u8,
+    pub ramp_hold_until: u64,
+    pub ramp_hold_tbt_position: Option<f64>,
+    pub ramp_hold_tbt_anchor: Option<(AnchorKey, f64)>,
+    /// (now, odometer) of an EV4 ramp entry on the armed exit.
+    pub ramp_handoff: Option<(u64, f64)>,
+    pub tbt_exit_near_odom: Option<f64>,
     pub route_state: u8,
     pub route_active: bool,
     pub path_index: Option<u8>,
@@ -203,6 +262,14 @@ impl Default for CurveState {
             junctions: Vec::new(),
             exit_points: Vec::new(),
             passed_exit: None,
+            promoted_curves: Vec::new(),
+            promoted_at: None,
+            ramp_hold_side: 0,
+            ramp_hold_until: 0,
+            ramp_hold_tbt_position: None,
+            ramp_hold_tbt_anchor: None,
+            ramp_handoff: None,
+            tbt_exit_near_odom: None,
             route_state: 3,
             route_active: false,
             path_index: None,
@@ -378,6 +445,42 @@ impl CurveState {
         self.junctions.clear();
         self.exit_points.clear();
         self.passed_exit = None;
+        self.reset_ramp_hold();
+        self.ramp_hold_tbt_position = None;
+        self.ramp_hold_tbt_anchor = None;
+        self.tbt_exit_near_odom = None;
+    }
+
+    fn reset_ramp_hold(&mut self) {
+        self.ramp_hold_side = 0;
+        self.ramp_hold_until = 0;
+        self.ramp_handoff = None;
+    }
+
+    fn handoff_active(&self, now: u64, total_distance: f64) -> bool {
+        self.ramp_handoff.is_some_and(|(at, odometer)| {
+            (0..=i128::from(RAMP_HOLD_NS)).contains(&(i128::from(now) - i128::from(at)))
+                && (0.0..=RAMP_PROMOTE_WINDOW_M).contains(&(total_distance - odometer))
+        })
+    }
+
+    /// The armed ramp profile, only when the car is demonstrably taking that exit: armed
+    /// for a side and the TBT exit counted down to the diverge (or an EV4 entry handoff).
+    fn ramp_curves_for_taken_exit(&self, timestamp: u64, total_distance: f64) -> Vec<CurvePoint> {
+        let armed = matches!(self.ramp_hold_side, 1 | 2)
+            && (timestamp == 0 || timestamp <= self.ramp_hold_until);
+        let near_armed_exit = armed
+            && self.tbt_exit_near_odom.is_some_and(|near| {
+                (0.0..=RAMP_PROMOTE_WINDOW_M).contains(&(total_distance - near))
+            });
+        if !(near_armed_exit || self.handoff_active(timestamp, total_distance)) {
+            return Vec::new();
+        }
+        self.ramp_curves
+            .iter()
+            .filter(|c| c.target + c.span >= total_distance)
+            .copied()
+            .collect()
     }
 
     fn record_exit_point(&mut self, total_distance: f64, junction: &DecodedJunction) {
@@ -413,7 +516,7 @@ impl CurveState {
         self.exit_points.truncate(MAX_JUNCTIONS);
     }
 
-    pub fn apply_segment(&mut self, segment: &Segment, timestamp: u64) {
+    pub fn apply_segment(&mut self, segment: &Segment, timestamp: u64, total_distance: f64) {
         self.segment_timestamp = timestamp;
         let mut route = segment.route;
         let path_index = segment.path;
@@ -438,11 +541,16 @@ impl CurveState {
                 self.path_index = Some(path_index);
             }
             2 => {
+                let promoted = self.ramp_curves_for_taken_exit(timestamp, total_distance);
                 self.route_reset_timestamp = timestamp;
                 self.route_state = 2;
                 self.route_active = false;
                 self.path_index = None;
                 self.clear();
+                if !promoted.is_empty() {
+                    self.promoted_curves = promoted;
+                    self.promoted_at = Some((timestamp, total_distance));
+                }
             }
             _ => {
                 self.route_reset_timestamp = timestamp;
@@ -450,6 +558,7 @@ impl CurveState {
                 self.route_active = false;
                 self.path_index = None;
                 self.clear();
+                self.promoted_curves.clear();
             }
         }
     }
@@ -707,6 +816,172 @@ impl CurveState {
         self.stub_timestamp = latest;
     }
 
+    /// joongyu01 `_update_vehicle_navi_curve_output` ramp arming: a matching TBT exit, a TBT
+    /// exit alone where the MPP ramp profile starts, or a matching blinker arms the ramp
+    /// profile for 6 s; the near TBT countdown and EV4 ramp entry carry it into the exit.
+    fn ramp_armed(
+        &mut self,
+        total: f64,
+        (link_class, frw_info): (u8, u8),
+        [left, right]: [bool; 2],
+        now: u64,
+        ramp: &RampInput,
+    ) -> bool {
+        let both_blinkers = left && right;
+        let single_blinker = left != right;
+        let blinker_side = if left {
+            1
+        } else if right {
+            2
+        } else {
+            0
+        };
+        let expected_exit = self
+            .junctions
+            .iter()
+            .filter(|j| j.kind == 1 && j.end >= total && j.start - total <= 600.0)
+            .find(|j| matches!(j.side, 1 | 2))
+            .copied();
+        let expected_side = expected_exit.map_or(0, |j| j.side);
+        let tbt_exit_side = match ramp.turn_info {
+            3 => 1,
+            4 => 2,
+            _ => 0,
+        };
+        let tbt_dist = ramp.turn_distance;
+        // Frwinfo alone cannot identify the exit of a short TBT prompt.
+        let mut tbt_matches_exit = expected_exit.is_some_and(|exit| {
+            tbt_exit_side == expected_side
+                && (0.0..=RAMP_TBT_MAX_DISTANCE).contains(&tbt_dist)
+                && (tbt_dist - (exit.start - total).max(0.0)).abs() <= RAMP_TBT_JUNCTION_TOLERANCE
+        });
+        if !tbt_matches_exit && expected_exit.is_none() && matches!(tbt_exit_side, 1 | 2) {
+            let tbt_point = total + tbt_dist;
+            let ramp_starts_at_tbt = self.ramp_curves.iter().any(|c| {
+                (tbt_point - RAMP_TBT_ONLY_START_BEFORE_M..=tbt_point + RAMP_TBT_ONLY_START_AFTER_M)
+                    .contains(&c.target)
+            });
+            let other_side_exit_just_passed = self
+                .junctions
+                .iter()
+                .filter(|j| j.kind == 1 && matches!(j.side, 1 | 2) && j.end < total)
+                .map(|j| (j.side, j.end))
+                .chain(self.passed_exit)
+                .any(|(side, end)| {
+                    side != tbt_exit_side && total - end <= RAMP_TBT_ONLY_PASSED_EXIT_M
+                });
+            tbt_matches_exit = self.route_state == 0
+                && matches!(frw_info, 1..=4)
+                && (0.0..=RAMP_TBT_ONLY_MAX_DISTANCE).contains(&tbt_dist)
+                && ramp_starts_at_tbt
+                && !other_side_exit_just_passed;
+        }
+        // Active TBT guiding straight or elsewhere: a highway lane-change blinker is not an exit.
+        let tbt_suppresses_blinker = ramp.pending || (ramp.turn_info > 0 && !tbt_matches_exit);
+        let in_ramp_zone = matches!(frw_info, 1..=4);
+        // On the EV4 mainline a matching blinker can be a lane change: wait for a ramp link.
+        let on_ramp = matches!(link_class, 2 | 3);
+        let blinker_matches_exit = (on_ramp || !ramp.ev4)
+            && !tbt_suppresses_blinker
+            && single_blinker
+            && matches!(expected_side, 1 | 2)
+            && blinker_side == expected_side;
+        // Odometer-relative turn points, so the countdown alone cannot invalidate the hold.
+        let tbt_position = total + tbt_dist;
+        let same_held_tbt_exit = self.ramp_hold_tbt_position.is_some_and(|held| {
+            tbt_exit_side == self.ramp_hold_side
+                && ((tbt_position - held).abs() <= RAMP_TBT_HOLD_POSITION_TOLERANCE
+                    || (ramp.anchor.is_some() && ramp.anchor == self.ramp_hold_tbt_anchor))
+        });
+        let manual_hold_left_ramp = ramp.ev4 && !on_ramp && self.ramp_hold_tbt_position.is_none();
+        if !self.config.ramp_control || both_blinkers || manual_hold_left_ramp {
+            self.reset_ramp_hold();
+        } else if matches!(self.ramp_hold_side, 1 | 2)
+            && ((single_blinker && blinker_side != self.ramp_hold_side && !same_held_tbt_exit)
+                || (matches!(expected_side, 1 | 2) && expected_side != self.ramp_hold_side))
+        {
+            self.reset_ramp_hold();
+        }
+        let direct_arm = self.config.ramp_control
+            && !both_blinkers
+            && in_ramp_zone
+            && (tbt_matches_exit || blinker_matches_exit);
+        let armed = if direct_arm {
+            if !same_held_tbt_exit {
+                self.ramp_handoff = None;
+                self.tbt_exit_near_odom = None;
+            }
+            self.ramp_hold_tbt_position = tbt_matches_exit.then_some(tbt_position);
+            self.ramp_hold_tbt_anchor = if tbt_matches_exit { ramp.anchor } else { None };
+            self.ramp_hold_side = if tbt_matches_exit {
+                tbt_exit_side
+            } else {
+                blinker_side
+            };
+            self.ramp_hold_until = if now > 0 {
+                now.saturating_add(RAMP_HOLD_NS)
+            } else {
+                0
+            };
+            true
+        } else {
+            let hold_active = self.config.ramp_control
+                && matches!(self.ramp_hold_side, 1 | 2)
+                && now > 0
+                && now <= self.ramp_hold_until;
+            if !hold_active && !self.handoff_active(now, total) {
+                self.reset_ramp_hold();
+            }
+            hold_active
+        };
+        // Some loop connectors still report LinkClass 1: a near countdown to the same armed
+        // exit, then yaw toward it as the fork warning clears, bridges to the next horizon.
+        let toward = if tbt_exit_side == 1 { 1.0 } else { -1.0 };
+        let turning_toward_exit = ramp.yaw_rate * toward >= RAMP_ENTRY_YAW_RAD_S;
+        if armed && same_held_tbt_exit && (0.0..=RAMP_PROMOTE_TBT_NEAR_M).contains(&tbt_dist) {
+            self.tbt_exit_near_odom = Some(total);
+        }
+        if ramp.ev4
+            && armed
+            && same_held_tbt_exit
+            && (0.0..=RAMP_ENTRY_NEAR_M).contains(&tbt_dist)
+            && (on_ramp || (!in_ramp_zone && turning_toward_exit))
+            && self.ramp_handoff.is_none()
+        {
+            self.ramp_handoff = Some((now, total));
+        }
+        armed || self.handoff_active(now, total)
+    }
+
+    /// joongyu01 `_emit_vehicle_navi_curve`: the spot that needs the lowest speed now.
+    fn emit(&self, out: &mut CurveOutput, candidates: Vec<(CurvePoint, bool)>, total: f64) {
+        let best = candidates
+            .into_iter()
+            .filter(|(c, _)| c.speed < 250.0)
+            .map(|(c, is_ramp)| {
+                let distance = (c.target - total).max(0.0);
+                let target_speed = self
+                    .config
+                    .lower_limit
+                    .max(c.speed * self.config.speed_factor);
+                let safe_speed = target_speed / MS_TO_KPH;
+                let decel_distance = (distance - safe_speed * self.config.control_end).max(0.0);
+                let preview_speed = (safe_speed * safe_speed
+                    + 2.0 * self.config.decel_rate * decel_distance)
+                    .sqrt()
+                    * MS_TO_KPH;
+                (preview_speed, distance, target_speed, c, is_ramp)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, distance, target_speed, curve, is_ramp)) = best {
+            out.distance = distance;
+            out.speed = curve.speed;
+            out.target_speed = target_speed;
+            out.curvature = curve.curvature;
+            out.is_ramp = is_ramp;
+        }
+    }
+
     pub fn update_outputs(
         &mut self,
         total_distance: f64,
@@ -714,12 +989,16 @@ impl CurveState {
         hda_timestamp: u64,
         last_update: u64,
         blinkers: [bool; 2],
+        ramp: &RampInput,
     ) -> CurveOutput {
         let (link_class, frw_info, hda_fresh) = hda_state(hda, hda_timestamp, last_update);
+        let now = last_update;
 
         // Keep a curve until its far end so the target holds through the bend (distance 0 inside it).
         self.curves.retain(|c| c.target + c.span >= total_distance);
         self.ramp_curves
+            .retain(|c| c.target + c.span >= total_distance);
+        self.promoted_curves
             .retain(|c| c.target + c.span >= total_distance);
 
         // Freeway (1), IC (2) and JC (3).
@@ -732,59 +1011,28 @@ impl CurveState {
             ..CurveOutput::default()
         };
 
+        let promoted_expired = self.promoted_at.is_some_and(|(at, odometer)| {
+            i128::from(now) - i128::from(at) > RAMP_PROMOTED_TIMEOUT_NS
+                || total_distance - odometer > RAMP_PROMOTE_WINDOW_M
+        });
+        if !road_allowed || !self.config.ramp_control || promoted_expired {
+            self.promoted_curves.clear();
+        }
         if road_allowed && matches!(self.route_state, 0 | 1) {
-            let mut candidates_raw: Vec<(CurvePoint, bool)> =
+            let mut candidates: Vec<(CurvePoint, bool)> =
                 self.curves.iter().map(|&c| (c, false)).collect();
-            let [left_blinker, right_blinker] = blinkers;
-            let single_blinker = left_blinker != right_blinker;
-            let blinker_side = if left_blinker {
-                1
-            } else if right_blinker {
-                2
-            } else {
-                0
-            };
-            let expected_exit_side = self
-                .junctions
-                .iter()
-                .filter(|j| {
-                    j.kind == 1 && j.end >= total_distance && j.start - total_distance <= 600.0
-                })
-                .find_map(|j| matches!(j.side, 1 | 2).then_some(j.side))
-                .unwrap_or(0);
-            let ramp_armed = self.config.ramp_control
-                && matches!(frw_info, 1..=4)
-                && single_blinker
-                && blinker_side == expected_exit_side;
-            if ramp_armed {
-                candidates_raw.extend(self.ramp_curves.iter().map(|&c| (c, true)));
+            candidates.extend(self.promoted_curves.iter().map(|&c| (c, true)));
+            if self.ramp_armed(total_distance, (link_class, frw_info), blinkers, now, ramp) {
+                candidates.extend(self.ramp_curves.iter().map(|&c| (c, true)));
             }
-
-            let best = candidates_raw
-                .into_iter()
-                .filter(|(c, _)| c.speed < 250.0)
-                .map(|(c, is_ramp)| {
-                    let distance = (c.target - total_distance).max(0.0);
-                    let target_speed = self
-                        .config
-                        .lower_limit
-                        .max(c.speed * self.config.speed_factor);
-                    let safe_speed = target_speed / MS_TO_KPH;
-                    let decel_distance = (distance - safe_speed * self.config.control_end).max(0.0);
-                    let preview_speed = (safe_speed * safe_speed
-                        + 2.0 * self.config.decel_rate * decel_distance)
-                        .sqrt()
-                        * MS_TO_KPH;
-                    (preview_speed, distance, target_speed, c, is_ramp)
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-
-            if let Some((_, distance, target_speed, curve, is_ramp)) = best {
-                out.distance = distance;
-                out.speed = curve.speed;
-                out.target_speed = target_speed;
-                out.curvature = curve.curvature;
-                out.is_ramp = is_ramp;
+            self.emit(&mut out, candidates, total_distance);
+        } else {
+            self.reset_ramp_hold();
+            if road_allowed && self.route_state == 2 && !self.promoted_curves.is_empty() {
+                // Between the exit's horizon reset and the new path's curves, the promoted
+                // ramp profile is all we know.
+                let promoted = self.promoted_curves.iter().map(|&c| (c, true)).collect();
+                self.emit(&mut out, promoted, total_distance);
             }
         }
 
@@ -923,6 +1171,7 @@ mod tests {
                 offset: 0,
             },
             timestamp,
+            0.0,
         );
     }
 
@@ -941,13 +1190,34 @@ mod tests {
         state.consume_proshort(&sample, 200, 0, 0.0, false);
         // JC connector (LinkClass 3) is a curve road too.
         let hda = map(&[("LinkClass", 3.0), ("Frwinfo", 0.0)]);
-        let ahead = state.update_outputs(0.0, Some(&hda), 300, 400, [false, false]);
+        let ahead = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert!(ahead.road_allowed);
         assert!((ahead.distance - 200.0).abs() < 1e-9);
-        let inside = state.update_outputs(250.0, Some(&hda), 300, 400, [false, false]);
+        let inside = state.update_outputs(
+            250.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert_eq!(inside.distance, 0.0);
         assert!((inside.target_speed - ahead.target_speed).abs() < 1e-9);
-        let past = state.update_outputs(301.0, Some(&hda), 300, 400, [false, false]);
+        let past = state.update_outputs(
+            301.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert_eq!(past.target_speed, 0.0);
         assert!(state.curves.is_empty());
     }
@@ -1004,12 +1274,232 @@ mod tests {
         );
         let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 0.0)]);
         // Past the taper end (420 m) the exit is remembered; points stay until 60 m behind.
-        state.update_outputs(430.0, Some(&hda), 300, 400, [false, false]);
+        state.update_outputs(
+            430.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert_eq!(state.passed_exit, Some((2, 420.0)));
         assert!(state.junctions.is_empty());
         assert_eq!(state.exit_points.len(), 2);
-        state.update_outputs(561.0, Some(&hda), 300, 400, [false, false]);
+        state.update_outputs(
+            561.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert!(state.exit_points.is_empty());
+    }
+
+    fn ramp_sample(offset: f64) -> Values {
+        // Path 9, v0 = 511 + 20 -> R = 76 m (~48 km/h), span 10 m.
+        map(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", offset),
+            ("PROSHORT_PATH_INDEX", 9.0),
+            ("PROSHORT_DISTANCE", 5.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ])
+    }
+
+    fn right_exit(offset: f64) -> Values {
+        map(&[
+            ("STUB_OFFSET", offset),
+            ("STUB_PATH_INDEX", 8.0),
+            ("STUB_BRANCH_TYPE", f64::from(STUB_EXIT_BRANCH_TYPE)),
+            ("STUB_TURN_ANGLE", 30.0),
+        ])
+    }
+
+    fn tbt(turn_info: i8, turn_distance: f64) -> RampInput {
+        RampInput {
+            turn_info,
+            turn_distance,
+            ..RampInput::default()
+        }
+    }
+
+    fn exit_with_ramp(route: u8) -> CurveState {
+        let mut state = CurveState::default();
+        state.apply_segment(
+            &Segment {
+                route,
+                path: 8,
+                road: 1,
+                offset: 0,
+            },
+            100,
+            0.0,
+        );
+        if route == 1 {
+            state.consume_stub_batch(&[(200, right_exit(250.0))], 0, 0.0);
+        }
+        state.consume_ramp(&ramp_sample(260.0), 200, 0, 0.0, false);
+        state
+    }
+
+    const S: u64 = 1_000_000_000;
+
+    #[test]
+    fn tbt_exit_arms_the_ramp_and_holds_it_for_six_seconds() {
+        let mut state = exit_with_ramp(1);
+        let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let armed = state.update_outputs(0.0, Some(&hda), S, S, [false, false], &tbt(4, 240.0));
+        assert!(armed.is_ramp);
+        let at = S + 3_000_000_000;
+        let held = state.update_outputs(
+            10.0,
+            Some(&hda),
+            at,
+            at,
+            [false, false],
+            &RampInput::default(),
+        );
+        assert!(held.is_ramp);
+        let at = S + 7_000_000_000;
+        let expired = state.update_outputs(
+            20.0,
+            Some(&hda),
+            at,
+            at,
+            [false, false],
+            &RampInput::default(),
+        );
+        assert!(!expired.is_ramp);
+    }
+
+    #[test]
+    fn tbt_guidance_elsewhere_keeps_a_lane_change_blinker_from_arming() {
+        let mut state = exit_with_ramp(1);
+        let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let straight = state.update_outputs(0.0, Some(&hda), S, S, [false, true], &tbt(9, 1500.0));
+        assert!(!straight.is_ramp);
+        let pending = RampInput {
+            pending: true,
+            ..RampInput::default()
+        };
+        assert!(
+            !state
+                .update_outputs(0.0, Some(&hda), S, S, [false, true], &pending)
+                .is_ramp
+        );
+        let free =
+            state.update_outputs(0.0, Some(&hda), S, S, [false, true], &RampInput::default());
+        assert!(free.is_ramp);
+    }
+
+    #[test]
+    fn tbt_exit_alone_arms_an_mpp_ramp_that_starts_at_the_turn_point() {
+        let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let mut state = exit_with_ramp(0);
+        assert!(
+            state
+                .update_outputs(0.0, Some(&hda), S, S, [false, false], &tbt(4, 200.0))
+                .is_ramp
+        );
+        // An exit on the other side was just passed: this branch is not the TBT exit.
+        let mut other = exit_with_ramp(0);
+        other.passed_exit = Some((1, -100.0));
+        assert!(
+            !other
+                .update_outputs(0.0, Some(&hda), S, S, [false, false], &tbt(4, 200.0))
+                .is_ramp
+        );
+        let mut far = exit_with_ramp(0);
+        assert!(
+            !far.update_outputs(0.0, Some(&hda), S, S, [false, false], &tbt(4, 350.0))
+                .is_ramp
+        );
+    }
+
+    #[test]
+    fn taken_exit_promotes_the_ramp_profile_across_the_horizon_reset() {
+        let mut state = CurveState::default();
+        on_route(&mut state, 100);
+        state.consume_stub_batch(&[(200, right_exit(250.0))], 0, 0.0);
+        state.consume_ramp(&ramp_sample(300.0), 200, 0, 0.0, false);
+        let mainline = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let anchor = Some(((4, 0x42, 250, false), 0.0));
+        let approach = RampInput {
+            anchor,
+            ..tbt(4, 250.0)
+        };
+        assert!(
+            state
+                .update_outputs(0.0, Some(&mainline), S, S, [false, false], &approach)
+                .is_ramp
+        );
+        // Same exit counted down within 60 m.
+        let near = RampInput {
+            anchor,
+            ..tbt(4, 50.0)
+        };
+        let at = 2 * S;
+        state.update_outputs(200.0, Some(&mainline), at, at, [false, false], &near);
+        assert_eq!(state.tbt_exit_near_odom, Some(200.0));
+        let reset = Segment {
+            route: 2,
+            path: 0,
+            road: 7,
+            offset: 0,
+        };
+        state.apply_segment(&reset, 2_500_000_000, 260.0);
+        assert_eq!(state.promoted_curves.len(), 1);
+        let ramp_link = map(&[("LinkClass", 2.0), ("Frwinfo", 0.0)]);
+        let at = 3 * S;
+        let promoted = state.update_outputs(
+            270.0,
+            Some(&ramp_link),
+            at,
+            at,
+            [false, false],
+            &RampInput::default(),
+        );
+        assert!(promoted.is_ramp);
+        assert!((promoted.distance - 30.0).abs() < 1e-9);
+        let at = 15 * S;
+        let expired = state.update_outputs(
+            280.0,
+            Some(&ramp_link),
+            at,
+            at,
+            [false, false],
+            &RampInput::default(),
+        );
+        assert_eq!(expired.target_speed, 0.0);
+        assert!(state.promoted_curves.is_empty());
+    }
+
+    #[test]
+    fn ev4_blinker_alone_waits_for_the_ramp_link() {
+        let mut state = exit_with_ramp(1);
+        let ev4 = RampInput {
+            ev4: true,
+            ..RampInput::default()
+        };
+        let mainline = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let ramp_link = map(&[("LinkClass", 2.0), ("Frwinfo", 2.0)]);
+        assert!(
+            !state
+                .update_outputs(0.0, Some(&mainline), S, S, [false, true], &ev4)
+                .is_ramp
+        );
+        assert!(
+            state
+                .update_outputs(0.0, Some(&ramp_link), S, S, [false, true], &ev4)
+                .is_ramp
+        );
+        // Back on the mainline a blinker-only hold is dropped.
+        assert!(
+            !state
+                .update_outputs(0.0, Some(&mainline), S + 1, S + 1, [false, false], &ev4)
+                .is_ramp
+        );
     }
 
     #[test]
@@ -1035,6 +1525,7 @@ mod tests {
                 offset: 0,
             },
             100,
+            0.0,
         );
         let reset_ts = state.route_reset_timestamp;
         // Main road short spot (dist=4 => span=8m < 10m, sharp curve v0=521 => R=44m => ~33kph)
@@ -1071,6 +1562,7 @@ mod tests {
                 offset: 0,
             },
             100,
+            0.0,
         );
         let reset_ts = state.route_reset_timestamp;
         let stub = map(&[
@@ -1091,22 +1583,50 @@ mod tests {
         let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
 
         // No blinker -> ramp not armed
-        let out_none = state.update_outputs(0.0, Some(&hda), 300, 400, [false, false]);
+        let out_none = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert!(!out_none.is_ramp);
         assert_eq!(out_none.speed, 0.0);
         assert_eq!(out_none.junction_type, 1);
         assert_eq!(out_none.junction_side, 2);
 
         // Hazards -> ramp not armed
-        let out_haz = state.update_outputs(0.0, Some(&hda), 300, 400, [true, true]);
+        let out_haz = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [true, true],
+            &RampInput::default(),
+        );
         assert!(!out_haz.is_ramp);
 
         // Wrong side (left) -> ramp not armed
-        let out_left = state.update_outputs(0.0, Some(&hda), 300, 400, [true, false]);
+        let out_left = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [true, false],
+            &RampInput::default(),
+        );
         assert!(!out_left.is_ramp);
 
         // Matching right blinker -> ramp armed!
-        let out_right = state.update_outputs(0.0, Some(&hda), 300, 400, [false, true]);
+        let out_right = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [false, true],
+            &RampInput::default(),
+        );
         assert!(out_right.is_ramp);
         assert!(out_right.speed > 0.0);
     }
@@ -1115,7 +1635,14 @@ mod tests {
     fn hda_frwinfo_fallback_emits_diverge_when_no_junction_buffered() {
         let mut state = CurveState::default();
         let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 1.0)]);
-        let out = state.update_outputs(0.0, Some(&hda), 300, 400, [false, false]);
+        let out = state.update_outputs(
+            0.0,
+            Some(&hda),
+            300,
+            400,
+            [false, false],
+            &RampInput::default(),
+        );
         assert_eq!(out.junction_type, 1);
         assert_eq!(out.junction_side, 0);
         assert_eq!(out.junction_distance, 500.0);

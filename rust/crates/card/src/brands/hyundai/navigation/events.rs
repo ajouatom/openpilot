@@ -98,18 +98,28 @@ impl Navigation {
         }
         let (link_class, _, hda_fresh) =
             super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
-        self.tbt.update(
+        let tbt_pending = self.tbt.update(
             input.tbt,
             (link_class, self.ev4, self.total_distance, input.v_ego),
             &mut output.tbt,
             &mut output.available,
         );
+        // Only the explicit TBT arms ramps (ADASIS turns are published after this).
+        let ramp = super::curve::RampInput {
+            turn_info: output.tbt.turn_info,
+            turn_distance: output.tbt.distance,
+            anchor: self.tbt.anchor_key.map(|key| (key, self.tbt.anchor_odom)),
+            pending: tbt_pending,
+            yaw_rate: input.yaw_rate,
+            ev4: self.ev4,
+        };
         output.curve = self.curve.update_outputs(
             self.total_distance,
             input.hda,
             input.hda_timestamp,
             input.last_update,
             input.blinkers,
+            &ramp,
         );
         output.exit_points = self
             .curve

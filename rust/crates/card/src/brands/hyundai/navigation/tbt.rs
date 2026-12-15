@@ -250,7 +250,7 @@ pub fn stock_bias(raw_dist: f64, v_ego: f64) -> f64 {
 }
 
 /// (turn info, display type, rounded distance, CarPlay).
-type AnchorKey = (i8, u8, i64, bool);
+pub type AnchorKey = (i8, u8, i64, bool);
 
 #[derive(Debug, Default)]
 pub struct Tbt {
