@@ -308,6 +308,28 @@ class _LocalRoadGraph:
           if fwd_idx >= 0:
             self.edges[fwd_idx].reverse_idx = rev_idx
 
+  def _same_road_edges(self, start: _Edge, max_dist: float = MAX_MATCH_DIST_M) -> set[int]:
+    """Directed edges on the same road continuation through start (not distinct parallel roads)."""
+    same = {start.idx}
+    for forward in (True, False):
+      cur, dist = start, 0.0
+      while dist < max_dist:
+        node = cur.v if forward else cur.u
+        # Only collapse unbranched vertices. A straight-looking exit or merge
+        # is still a competing match, even when it shares the nearest node.
+        neighbors = {self.edges[i].v for i in self.outgoing[node]}
+        neighbors.update(self.edges[i].u for i in self.incoming[node])
+        if len(neighbors) != 2:
+          break
+        step = self._straightest_next if forward else self._straightest_prev
+        nxt = step(cur, visited=same)
+        if nxt is None or nxt.rank != start.rank or nxt.is_link != start.is_link or nxt.is_minor != start.is_minor:
+          break
+        same.add(nxt.idx)
+        dist += nxt.length
+        cur = nxt
+    return same
+
   def match_ego(self, bearing_deg: float) -> tuple[_Edge, float, np.ndarray] | None:
     """Match ego at (0, 0) with bearing_deg to the closest heading-aligned directed edge."""
     best = None
@@ -325,13 +347,15 @@ class _LocalRoadGraph:
       if hdg_err > MAX_MATCH_HEADING_DEG:
         continue
       cost = dist + 0.35 * hdg_err - 0.6 * e.rank + (6.0 if e.is_minor else 0.0)
-      candidates.append((cost, proj))
+      candidates.append((e.idx, cost, proj))
       if cost < best_cost:
         best_cost = cost
         best = (e, t, proj)
-    if best is not None and any(cost <= best_cost + MATCH_SCORE_MARGIN and
-                               np.linalg.norm(proj - best[2]) > SNAP_RADIUS_M for cost, proj in candidates):
-      return None
+    if best is not None:
+      same_road = self._same_road_edges(best[0])
+      if any(eid not in same_road and cost <= best_cost + MATCH_SCORE_MARGIN and
+             np.linalg.norm(proj - best[2]) > SNAP_RADIUS_M for eid, cost, proj in candidates):
+        return None
     return best
 
   def branch_heading(self, start_edge: _Edge, max_dist: float = BRANCH_HEADING_LOOKAHEAD_M) -> float:
@@ -662,12 +686,14 @@ class VehicleNaviRouteSynthesizer:
     self._straight = None
     self.turn_status: dict | None = None
     self.ramp_status: dict | None = None
+    self.last_failure: str | None = None
 
   def reset(self):
     self._locked = None
     self._straight = None
     self.turn_status = None
     self.ramp_status = None
+    self.last_failure = None
 
   def _update_ramp_status(self, curves: list[tuple[float, float]], progress: float, now: float):
     ahead = [[round(s_route - progress, 1), round(radius, 1)] for s_route, radius in curves if s_route - progress > -20.0]
@@ -743,6 +769,7 @@ class VehicleNaviRouteSynthesizer:
 
   def synthesize(self, gps, nav_instruction, renderer: MapRenderer,
                  now: float | None = None) -> tuple[np.ndarray, tuple[float, float, float]] | None:
+    self.last_failure = None
     if gps is None or renderer is None:
       self.reset()
       return None
@@ -794,6 +821,7 @@ class VehicleNaviRouteSynthesizer:
 
     merc_roads, complete = renderer.view_roads(lon, lat)
     if not complete or not merc_roads:
+      self.last_failure = 'tiles' if not complete else 'no_roads'
       return None
 
     origin_merc = mercator(np.array([[lon, lat]], dtype=np.float64))[0]
@@ -802,6 +830,7 @@ class VehicleNaviRouteSynthesizer:
     graph = _LocalRoadGraph(enu_roads)
     match = graph.match_ego(bearing)
     if match is None:
+      self.last_failure = 'match_ego'
       return None
     edge, t_ego, ego_proj = match
     initial_remaining = (1.0 - t_ego) * edge.length
@@ -818,6 +847,7 @@ class VehicleNaviRouteSynthesizer:
         fwd_pts, junction_pt = turn_res
       elif mdist <= TURN_FAIL_CLOSED_M:
         # Never draw a misleading straight route through an imminent unmatched turn.
+        self.last_failure = 'unmatched_turn'
         return None
       else:
         fwd_pts = graph.trace_straight(edge, ego_proj, initial_remaining, max(60.0, mdist - 15.0))
@@ -826,13 +856,16 @@ class VehicleNaviRouteSynthesizer:
 
     route_enu = _dedup_polyline(back_pts + fwd_pts)
     if len(route_enu) < 2:
+      self.last_failure = 'short_route'
       return None
     total_len = float(np.linalg.norm(np.diff(route_enu, axis=0), axis=1).sum())
     if total_len < MIN_ROUTE_LENGTH_M:
+      self.last_failure = 'short_route'
       return None
 
     route_lonlat = enu_to_lonlat(route_enu, origin_merc, scale)
     if not np.isfinite(route_lonlat).all():
+      self.last_failure = 'invalid_route'
       return None
 
     tracker = RouteTracker(route_lonlat)
@@ -840,8 +873,10 @@ class VehicleNaviRouteSynthesizer:
     advance = max(0.0, float(getattr(gps, 'speed', 0.0)) * dt)
     pose = tracker.update_pose(lon, lat, advance, max_distance=MAX_MATCH_DIST_M + advance)
     if pose is None:
+      self.last_failure = 'pose'
       return None
     if abs(angle_diff_deg(bearing, pose[2])) > 75.0:
+      self.last_failure = 'heading'
       return None
 
     # Route progress is measured on lon/lat; the ENU arc length matches it within the local plane's scale error.
