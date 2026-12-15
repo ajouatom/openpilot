@@ -2,7 +2,7 @@
 //! its approach latch, the road class it is chosen on, and the freeway fork
 //! left that stays on the main line.
 use super::CarState;
-use crate::sources::{Snapshot, Source};
+use crate::sources::{Selection, Source};
 use serde::Serialize;
 
 /// Keep at least this share of the approach speed through the maneuver.
@@ -106,14 +106,21 @@ pub fn adaptive_speed(approach_kph: f64, main_limit_kph: f64) -> f64 {
 }
 
 /// carrot_serv atc_highway: with a navigation app, only its explicit and
-/// fresh road class 0-1 (carrotNavi `navi_motorway`, a legacy roadcate); an
-/// app that went quiet still owns ATC; without one, the stock HDA class.
-pub fn highway(owner: Option<&Snapshot>, route_connected: bool, car: Option<&CarState>) -> bool {
-    match owner {
-        Some(s) => {
+/// fresh road class 0-1 (carrotNavi `navi_motorway`: its last message at most
+/// 2 s old, connected and with a session, not just within the 10 s lease; a
+/// legacy roadcate); an app that went quiet still owns ATC; without one, the
+/// stock HDA class.
+pub fn highway(owner: Option<&Selection>, route_connected: bool, car: Option<&CarState>) -> bool {
+    match owner.and_then(|o| o.snapshot.as_ref().map(|s| (s, o))) {
+        Some((s, o)) => {
+            // accept_v2 records connected=false, an empty sessionId and a
+            // dead carrotNavi service as a transport loss of the session.
             s.control.road_category_valid
                 && matches!(s.control.road_category, Some(0 | 1))
-                && !(s.source == Source::CarrotNaviV2 && s.control.off_route)
+                && !(s.source == Source::CarrotNaviV2
+                    && (s.control.off_route
+                        || o.transport_loss_age_s.is_some()
+                        || o.owner_age_s.is_none_or(|age| age > 2.)))
         }
         None if route_connected => false,
         None => car.is_some_and(|c| c.can_valid && c.vehicle_navi_controlled_access_road),
@@ -257,7 +264,20 @@ mod tests {
             assert!(!confirmed_exit_taper(&car, false, turn, 285.));
         }
     }
-    use crate::sources::{Control, Lifecycle, Snapshot, Source};
+    use crate::sources::{Control, Lifecycle, Selection, Snapshot, Source};
+
+    fn selection(snapshot: Snapshot) -> Selection {
+        Selection {
+            snapshot: Some(snapshot),
+            reason: "activated",
+            owner_age_s: Some(0.),
+            safety_age_s: None,
+            road_category_age_s: None,
+            projection_revision: 0,
+            transport_loss_age_s: None,
+            secondary_safety_age_s: None,
+        }
+    }
 
     fn snapshot(source: Source, category: Option<i64>, valid: bool) -> Snapshot {
         Snapshot {
@@ -291,7 +311,7 @@ mod tests {
             for source in [Source::TmapLegacy, Source::CarrotNaviV2] {
                 let s = snapshot(source, category, valid);
                 assert_eq!(
-                    highway(Some(&s), true, None),
+                    highway(Some(&selection(s)), true, None),
                     expected,
                     "{category:?} {valid}"
                 );
@@ -299,7 +319,7 @@ mod tests {
         }
         let mut off_route = snapshot(Source::CarrotNaviV2, Some(0), true);
         off_route.control.off_route = true;
-        assert!(!highway(Some(&off_route), true, None));
+        assert!(!highway(Some(&selection(off_route)), true, None));
         let stock = CarState {
             can_valid: true,
             vehicle_navi_controlled_access_road: true,
@@ -330,7 +350,49 @@ mod tests {
             let mut s = snapshot(Source::TmapLegacy, None, false);
             s.control = crate::navigation::parse_legacy(&data, 0.).unwrap().control;
             assert_eq!(s.control.road_category, category, "{packet}");
-            assert_eq!(highway(Some(&s), true, None), expected, "{packet}");
+            assert_eq!(
+                highway(Some(&selection(s)), true, None),
+                expected,
+                "{packet}"
+            );
         }
+    }
+
+    /// signal_road_policy.navi_motorway: carrotNavi's road class counts only
+    /// while its last message is at most 2 s old, connected and with a
+    /// session; the 10 s owner lease keeps the snapshot, not the highway.
+    #[test]
+    fn only_a_live_carrot_navi_road_class_is_a_highway() {
+        use crate::navigation::{v2::Payload, NavigationRuntime};
+        let highway_at = |nav: &mut NavigationRuntime, now: f64| {
+            highway(Some(&nav.select(now, None).unwrap().selection), true, None)
+        };
+        let mut live = Payload {
+            schema_version: 1,
+            connected: true,
+            session_id: "s".into(),
+            ..Payload::default()
+        };
+        live.navigation_status.meta.present = true;
+        live.navigation_status.guidance_active = true;
+        live.lane_current.meta.present = true;
+        live.lane_current.road_category_valid = true;
+        let mut disconnected = live.clone();
+        disconnected.connected = false;
+        let mut no_session = live.clone();
+        no_session.session_id.clear();
+        let mut nav = NavigationRuntime::default();
+        assert!(nav.accept_v2(live.clone(), 10.));
+        assert!(highway_at(&mut nav, 12.), "fresh");
+        assert!(!highway_at(&mut nav, 12.1), "quiet for over 2 s");
+        for (now, lost) in [(13., disconnected), (14., no_session)] {
+            assert!(nav.accept_v2(live.clone(), now));
+            assert!(highway_at(&mut nav, now), "{now}");
+            assert!(!nav.accept_v2(lost, now + 0.5));
+            assert!(!highway_at(&mut nav, now + 0.5), "{now}");
+        }
+        assert!(nav.accept_v2(live, 15.));
+        assert!(nav.v2_transport_lost(15.5));
+        assert!(!highway_at(&mut nav, 15.5), "carrotNavi gone");
     }
 }
