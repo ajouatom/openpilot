@@ -1520,6 +1520,38 @@ mod tests {
     }
 
     #[test]
+    fn a_7f_28_refusal_waits_out_the_whole_quiet_window() {
+        // test_aprk_blinkers: my branch reads no 7F reply, so the quiet window
+        // after 28 83 01 always runs its full 0.4 s, and a 7F is no answer to
+        // 10 03 either (test_carstate_sees_stock_frames_and_replies_...).
+        let (mut kick, mut writer) = waiting_after_a_refused_quiet(1);
+        let refusal = Packet {
+            mono_time: 1_060_000_000,
+            frames: vec![Frame {
+                address: spas::RESPONSE,
+                data: vec![0x03, 0x7f, 0x28, 0x22, 0, 0, 0, 0],
+                bus: 0,
+            }],
+        };
+        let mut message = capnp::message::Builder::new_default();
+        kick.observe(
+            &[refusal],
+            message.init_root::<car_state::Builder<'_>>(),
+            1.06,
+        );
+        assert_eq!(kick.ack_at, 1.01, "a refusal is not an answer");
+        let drive = drive_cs();
+        let cs = drive.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        for frame in 1..APRK_REPLY_FRAMES {
+            kick.aprk_blinkers(&mut writer, cs, frame).unwrap();
+            assert_eq!(kick.aprk, Aprk::WaitQuiet, "frame {frame}");
+        }
+        kick.aprk_blinkers(&mut writer, cs, APRK_REPLY_FRAMES)
+            .unwrap();
+        assert!(kick.aprk == Aprk::Active && kick.aprk_refused);
+    }
+
+    #[test]
     fn every_kick_asks_the_parking_ecu_again() {
         // carrot bf11c1388 would skip the probe of the next kick for 60 s
         // after an unanswered one; my branch asks every time.
