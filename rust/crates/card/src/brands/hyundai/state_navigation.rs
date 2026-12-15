@@ -316,6 +316,7 @@ pub fn update(
         ret.set_vehicle_navi_junction_distance(float32(output.curve.junction_distance)?);
         ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
         ret.set_vehicle_navi_frw_info(output.curve.frw_info);
+        ret.set_vehicle_navi_controlled_access_road(output.controlled_access_road);
     }
     Ok(())
 }

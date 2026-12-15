@@ -202,6 +202,24 @@ fn value_i64(values: &Values, key: &str, default: i64) -> i64 {
     values.get(key).map_or(default, |v| v.trunc() as i64)
 }
 
+/// joongyu01 `_vehicle_navi_hda_state`: (LinkClass, Frwinfo, fresh) of the HDA info within 2 s.
+pub fn hda_state(hda: Option<&Values>, hda_timestamp: u64, last_update: u64) -> (u8, u8, bool) {
+    match hda {
+        Some(values)
+            if hda_timestamp > 0
+                && (0..=HDA_TIMEOUT_NS)
+                    .contains(&(i128::from(last_update) - i128::from(hda_timestamp))) =>
+        {
+            (
+                u8::try_from(value_i64(values, "LinkClass", 0)).unwrap_or(0),
+                u8::try_from(value_i64(values, "Frwinfo", 0)).unwrap_or(0),
+                true,
+            )
+        }
+        _ => (0, 0, false),
+    }
+}
+
 /// Decode Hyundai CAN-FD PROSHORT ptype=1 10-bit radius code: R ~= 3.8 * |v0 - 511| m.
 pub fn decode_curvature(raw: i64) -> Option<f64> {
     if !(0..1023).contains(&raw) || raw == 511 {
@@ -657,20 +675,7 @@ impl CurveState {
         last_update: u64,
         blinkers: [bool; 2],
     ) -> CurveOutput {
-        let (link_class, frw_info, hda_fresh) = match hda {
-            Some(values)
-                if hda_timestamp > 0
-                    && (0..=HDA_TIMEOUT_NS)
-                        .contains(&(i128::from(last_update) - i128::from(hda_timestamp))) =>
-            {
-                (
-                    u8::try_from(value_i64(values, "LinkClass", 0)).unwrap_or(0),
-                    u8::try_from(value_i64(values, "Frwinfo", 0)).unwrap_or(0),
-                    true,
-                )
-            }
-            _ => (0, 0, false),
-        };
+        let (link_class, frw_info, hda_fresh) = hda_state(hda, hda_timestamp, last_update);
 
         // Keep a curve until its far end so the target holds through the bend (distance 0 inside it).
         self.curves.retain(|c| c.target + c.span >= total_distance);
@@ -861,6 +866,7 @@ mod tests {
                 route: 1,
                 path: 8,
                 road: 1,
+                offset: 0,
             },
             timestamp,
         );
@@ -922,6 +928,7 @@ mod tests {
                 route: 1,
                 path: 8,
                 road: 1,
+                offset: 0,
             },
             100,
         );
@@ -957,6 +964,7 @@ mod tests {
                 route: 1,
                 path: 8,
                 road: 1,
+                offset: 0,
             },
             100,
         );

@@ -5,6 +5,7 @@ mod limits;
 pub mod policy;
 mod profile;
 mod pv5;
+mod road_horizon;
 pub mod section_average;
 pub mod speedcam;
 use super::{parameters::setting_int, wire::Values, Error};
@@ -32,6 +33,9 @@ pub struct Output {
     pub available: bool,
     pub speed: f64,
     pub curve: curve::CurveOutput,
+    /// carState.vehicleNaviControlledAccessRoad (joongyu01 carstate.py).
+    #[serde(default)]
+    pub controlled_access_road: bool,
 }
 
 pub struct Input<'a> {
@@ -95,6 +99,7 @@ pub struct Navigation {
     pub route_state: u8,
     pub route_path: Option<u8>,
     pub road_class: u8,
+    pub road_horizon: road_horizon::RoadHorizon,
     pub camera_target: Option<f64>,
     pub camera_event: Option<Event>,
     pub camera_speed: f64,
@@ -144,6 +149,7 @@ impl Navigation {
             route_state: 0,
             route_path: None,
             road_class: 7,
+            road_horizon: road_horizon::RoadHorizon::default(),
             camera_target: None,
             camera_event: None,
             camera_speed: 0.,
@@ -245,7 +251,7 @@ impl Navigation {
 
 #[cfg(test)]
 mod ev4_tests {
-    use super::{Input, Navigation, Output, Values};
+    use super::{EventType, Input, Navigation, Output, Profile, Values};
 
     fn input<'a>(segment: Option<&'a Values>, segment_ts: u64, hda_ts: u64) -> Input<'a> {
         Input {
@@ -378,6 +384,165 @@ mod ev4_tests {
                 "wrapped {wrapped} ev4 {ev4}"
             );
             assert!(output.available || wrapped || ev4);
+        }
+    }
+
+    fn values(pairs: &[(&str, f64)]) -> Values {
+        pairs.iter().map(|&(k, v)| (k.into(), v)).collect()
+    }
+
+    fn segment_raw(raw: u64) -> Values {
+        segment(raw.to_le_bytes())
+    }
+
+    #[test]
+    fn mode_1_rejects_off_path_profiles() {
+        // (route path, ev4, profile path, accepted)
+        for (route, ev4, path, expected) in [
+            (Some(8), false, 8, true),
+            (Some(8), false, 0, true),
+            (Some(8), false, 9, false),
+            (None, false, 9, true),
+            (None, true, 9, false),
+            (None, false, 63, false),
+        ] {
+            let mut navigation = Navigation::with(false, ev4, 3., 1, false);
+            navigation.route_path = route;
+            navigation.route_state = u8::from(route.is_some());
+            let profile = Profile {
+                value: 6,
+                offset: 300,
+                counter: 0,
+                update: 0,
+                path,
+                profile_type: 16,
+            };
+            assert_eq!(
+                navigation.profile_allowed(EventType::Bump, profile),
+                expected,
+                "route {route:?} ev4 {ev4} path {path}"
+            );
+        }
+    }
+
+    // joongyu01 test_ev4_far_lookahead_frc1_segment_does_not_clear_surface_bump, legacy layout.
+    #[test]
+    fn far_freeway_segment_keeps_the_surface_road_and_its_bump() {
+        let hda = values(&[("LinkClass", 0.0), ("Frwinfo", 0.0)]);
+        let position = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let surface_now = segment_raw((8 << 13) | (1 << 22) | (5 << 24));
+        let freeway_far = segment_raw(1248 | (8 << 13) | (1 << 22) | (1 << 24));
+        let bump = values(&[
+            ("PROLONG_VALUE", 6.0),
+            ("PROLONG_OFFSET", 350.0),
+            ("PROLONG_PATH_INDEX", 8.0),
+            ("PROLONG_PROFILE_TYPE", 16.0),
+        ]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 4900.0;
+        let mut first = input(Some(&surface_now), 1_000_000_000, 1_000_000_000);
+        first.hda = Some(&hda);
+        first.position = Some(&position);
+        first.position_timestamp = 1_000_000_000;
+        first.profile = Some(&bump);
+        first.profile_timestamp = 1_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&first, &mut output, false)
+            .expect("first");
+        assert_eq!(navigation.road_class, 5);
+        assert!(!output.controlled_access_road);
+        assert!((output.bump_distance - 350.0).abs() < 1e-9);
+
+        navigation.total_distance = 4947.0;
+        let mut second = input(Some(&freeway_far), 2_000_000_000, 2_000_000_000);
+        second.hda = Some(&hda);
+        second.position = Some(&position);
+        second.position_timestamp = 2_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&second, &mut output, false)
+            .expect("second");
+        assert_eq!(navigation.road_class, 5);
+        assert!(!output.controlled_access_road);
+        assert!((output.bump_distance - 303.0).abs() < 1e-9);
+
+        // Reaching the FRC 1 segment (4947 + 1248 m) changes the road class.
+        navigation.total_distance = 6200.0;
+        let mut third = input(Some(&freeway_far), 2_000_000_000, 3_000_000_000);
+        third.hda = Some(&hda);
+        third.position = Some(&position);
+        third.position_timestamp = 3_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&third, &mut output, false)
+            .expect("third");
+        assert_eq!(navigation.road_class, 1);
+        assert!(output.controlled_access_road);
+    }
+
+    // joongyu01 test_ev4_atc_controlled_access_requires_fresh_road_evidence, legacy layout.
+    #[test]
+    fn controlled_access_road_needs_fresh_road_evidence() {
+        let freeway = values(&[("LinkClass", 1.0)]);
+        let surface = values(&[("LinkClass", 0.0)]);
+        let local = values(&[("LinkClass", 5.0)]);
+        let position = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let arterial = segment_raw((8 << 13) | (1 << 22) | (2 << 24));
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+
+        let mut live = input(None, 0, 1_000_000_000);
+        live.hda = Some(&freeway);
+        let mut output = Output::default();
+        navigation
+            .update_events(&live, &mut output, false)
+            .expect("live");
+        assert!(output.controlled_access_road);
+
+        let mut stale = input(None, 0, 1_000_000_000);
+        stale.hda = Some(&freeway);
+        stale.last_update = 4_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&stale, &mut output, false)
+            .expect("stale");
+        assert!(!output.controlled_access_road);
+
+        let mut routed = input(Some(&arterial), 5_000_000_000, 5_000_000_000);
+        routed.hda = Some(&surface);
+        routed.position = Some(&position);
+        routed.position_timestamp = 5_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&routed, &mut output, false)
+            .expect("routed");
+        assert!(output.controlled_access_road);
+
+        let mut old_route = input(Some(&arterial), 5_000_000_000, 8_000_000_000);
+        old_route.hda = Some(&local);
+        let mut output = Output::default();
+        navigation
+            .update_events(&old_route, &mut output, false)
+            .expect("old route");
+        assert!(!output.controlled_access_road);
+    }
+
+    #[test]
+    fn range_average_510_or_511_is_not_a_section() {
+        for (range, expected) in [(80.0, true), (255.0, true), (510.0, false), (511.0, false)] {
+            let position = values(&[("POS_RANGE_AVG_SPEED", range)]);
+            let mut navigation = Navigation::with(false, false, 3., 1, false);
+            let mut step = input(None, 0, 1_000_000_000);
+            step.position = Some(&position);
+            step.position_timestamp = 1_000_000_000;
+            let mut output = Output {
+                speed_limit: 80.,
+                ..Output::default()
+            };
+            navigation
+                .update_events(&step, &mut output, true)
+                .expect("update");
+            assert_eq!(navigation.speed_zone_active, expected, "range {range}");
         }
     }
 
