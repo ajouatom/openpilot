@@ -90,6 +90,22 @@ pub(crate) fn ratio(value: &Value, fallback: f64) -> Result<Value, Error> {
     Ok(Value::text(&format!("{ratio:.2}")))
 }
 
+/// `_normalize_web_sound_volume`: 0..1 with two decimals, 1.00 when not a number.
+pub(crate) fn volume(value: &Value) -> Result<Value, Error> {
+    let volume = match value.float() {
+        Ok(number) => number,
+        Err(error) if error.kind == "TypeError" || error.kind == "ValueError" => 1.,
+        Err(error) => return Err(error.into()),
+    };
+    // min(1.0, max(0.0, v)): NaN and -0.0 give 0.0.
+    let volume = if volume.is_nan() || volume <= 0. {
+        0.
+    } else {
+        volume.min(1.)
+    };
+    Ok(Value::text(&format!("{volume:.2}")))
+}
+
 pub(crate) fn kmap_url(value: &Value) -> Result<Value, Error> {
     let points = stripped(value, true)?;
     Ok(if points.is_empty() {

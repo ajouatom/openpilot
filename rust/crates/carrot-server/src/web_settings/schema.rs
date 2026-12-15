@@ -10,6 +10,7 @@ pub(crate) enum Kind {
     Ratio(f64),
     KmapUrl,
     UploadUrl,
+    Volume,
 }
 pub(crate) enum DefaultValue {
     Bool(bool),
@@ -20,6 +21,8 @@ pub(crate) struct Field {
     kind: Kind,
     default: DefaultValue,
     gated: bool,
+    /// Kept on the device but left out of the settings page schema.
+    hidden: bool,
 }
 impl Field {
     const fn boolean(key: &'static str, gated: bool) -> Self {
@@ -28,6 +31,7 @@ impl Field {
             kind: Kind::Bool,
             default: DefaultValue::Bool(false),
             gated,
+            hidden: false,
         }
     }
     const fn text(key: &'static str, kind: Kind, default: &'static str) -> Self {
@@ -36,7 +40,12 @@ impl Field {
             kind,
             default: DefaultValue::Text(default),
             gated: false,
+            hidden: false,
         }
+    }
+    const fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
     }
     pub fn default(&self) -> Value {
         match self.default {
@@ -59,6 +68,7 @@ impl Field {
             Kind::Ratio(fallback) => coercion::ratio(value, fallback),
             Kind::KmapUrl => coercion::kmap_url(value),
             Kind::UploadUrl => coercion::upload_url(value),
+            Kind::Volume => coercion::volume(value),
         }
     }
 }
@@ -77,6 +87,10 @@ pub(crate) const FIELDS: &[Field] = &[
         "last",
     ),
     Field::boolean("mini_hud_enabled", false),
+    // Drive-page web sound state, kept on the device so it survives browser
+    // restarts and address changes; the drive sound dialog is its UI.
+    Field::boolean("web_sound_enabled", false).hidden(),
+    Field::text("web_sound_volume", Kind::Volume, "1.00").hidden(),
     Field::text("web_language", Kind::Language, ""),
     Field::boolean("web_lab_enabled", false),
     Field::boolean("vision_fullscreen_default", false),
@@ -156,11 +170,16 @@ pub fn client_spec(catalog: &Catalog) -> Value {
     Value::Array(
         FIELDS
             .iter()
+            .filter(|field| !field.hidden)
             .map(|field| {
                 let kind = match field.kind {
                     Kind::Bool => "bool",
                     Kind::Enum(_) | Kind::Content => "enum",
-                    Kind::Language | Kind::Ratio(_) | Kind::KmapUrl | Kind::UploadUrl => "str",
+                    Kind::Language
+                    | Kind::Ratio(_)
+                    | Kind::KmapUrl
+                    | Kind::UploadUrl
+                    | Kind::Volume => "str",
                 };
                 let mut entries = vec![
                     (
@@ -191,7 +210,8 @@ pub fn client_spec(catalog: &Catalog) -> Value {
                     | Kind::Language
                     | Kind::Ratio(_)
                     | Kind::KmapUrl
-                    | Kind::UploadUrl => None,
+                    | Kind::UploadUrl
+                    | Kind::Volume => None,
                 };
                 if let Some(choices) = choices {
                     entries.push((
@@ -203,4 +223,33 @@ pub fn client_spec(catalog: &Catalog) -> Value {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{client_spec, defaults, FIELDS};
+    use crate::{Error, Value};
+
+    #[test]
+    fn drive_web_sound_is_stored_but_not_listed() -> Result<(), Error> {
+        let volume = FIELDS
+            .iter()
+            .find(|field| field.key == "web_sound_volume")
+            .ok_or_else(|| Error::Source("web_sound_volume".into()))?;
+        for (raw, stored) in [
+            (Value::text("0.35"), "0.35"),
+            (Value::text("1.7"), "1.00"),
+            (Value::text("-0"), "0.00"),
+            (Value::text("loud"), "1.00"),
+            (Value::Float(f64::NAN), "0.00"),
+            (Value::Null, "1.00"),
+        ] {
+            assert!(volume.coerce(&raw)?.text_eq(stored), "{raw:?}");
+        }
+        assert_eq!(defaults().get("web_sound_enabled"), &Value::Bool(false));
+        let catalog = crate::web_settings::load_catalog(std::path::Path::new("/nonexistent.json"));
+        let spec = client_spec(&catalog).encode()?;
+        assert!(!spec.contains("web_sound") && spec.contains("mini_hud_enabled"));
+        Ok(())
+    }
 }
