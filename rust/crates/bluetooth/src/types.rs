@@ -21,6 +21,12 @@ pub enum Action {
     BlinkerRight,
     PaddleDecel,
     CarrotCruise,
+    /// joongyu01/carrot-wip-dev: card's `CanfdHazardTest` trial, not ported.
+    /// A mapping saved with them still loads: before, one of them made the
+    /// whole file invalid and every remote button stopped. A press only
+    /// answers the DM and lands in the 'blinker' journal, which card ignores.
+    Hazard,
+    HazardFast,
     /// joongyu01/carrot-wip-dev: toggle the cluster blind-spot view of that
     /// side (card `remote_bvm`).
     BvmLeft,
