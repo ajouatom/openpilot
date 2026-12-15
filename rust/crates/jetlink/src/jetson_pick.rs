@@ -1,4 +1,6 @@
-//! A separate Orin preference: never sent in an Android/Mac HELLO.
+//! A separate Orin preference: never sent in an Android/Mac HELLO. jetlinkd
+//! no longer reads it: a Jetson runs the model library's boot selection
+//! (`jetson_model`), as on carrot.
 use crate::{app_pick::AppPick, model_spec::ModelSpec, Error};
 use std::{
     fs,
@@ -9,10 +11,6 @@ use std::{
 const FILE: &str = "orin-model";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
-
-pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
-    spec.stateful() && spec.navigation() && matches!(spec.sha256.as_str(), N16_SHA | KR_V8_SHA)
-}
 
 pub fn read(cache: &Path) -> std::io::Result<String> {
     match fs::read_to_string(cache.join(FILE)) {

@@ -193,7 +193,7 @@ impl Builder {
             params: openpilot_params::Params::for_runtime().ok(),
             settings: Map::new(),
             next_params: 0.,
-            release: serde_json::from_slice(include_bytes!("../../data/host_release.json")).ok(),
+            release: crate::jetson_model::selected_release(&crate::jetson_model::library()),
             network: None,
             next_network: 0.,
             label: String::new(),

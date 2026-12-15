@@ -9,10 +9,17 @@ impl<T: Transport> Client<T> {
         if hello["carrot_host"] != "jetson" || hello["carrot_boot_update_v1"] != true {
             return Ok(());
         }
-        let release = include_bytes!("../../data/host_release.json");
+        // carrot's wait_for_boot_update: the boot's catalog model's release.
+        let release = serde_json::to_vec(&crate::jetson_model::required_release(
+            &self
+                .app
+                .as_ref()
+                .ok_or(Error::Contract("App setup missing"))?
+                .catalog,
+        )?)?;
         while self.app.as_ref().is_some_and(|app| (app.connected)()) {
             let deadline = Deadline::after(Duration::from_secs(2))?;
-            self.send(0x4003, release, deadline)?;
+            self.send(0x4003, &release, deadline)?;
             self.provision_wifi(false)?;
             let sequence = self.send(12, b"{}", deadline)?;
             let state: Value =

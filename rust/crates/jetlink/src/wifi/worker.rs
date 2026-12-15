@@ -54,8 +54,7 @@ pub fn run() -> Result<(), Error> {
     let params = openpilot_params::Params::for_runtime()
         .map_err(|_| Error::Contract("private Params unavailable"))?;
     let owner = format!("{:x}", Sha256::digest(std::fs::read("/etc/machine-id")?));
-    let release: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../../data/host_release.json"))?;
+    let release = crate::jetson_model::selected_release(&crate::jetson_model::library());
     let channel = std::io::stdin();
     let mut profiles = None;
     let mut refresh = 0;
@@ -80,7 +79,10 @@ pub fn run() -> Result<(), Error> {
                         b"1" => Some(true),
                         _ => None,
                     });
-            let value = json!({"version":1,"owner":owner,"profiles":profiles,"onroad":onroad,"jetson_release":release});
+            let mut value = json!({"version":1,"owner":owner,"profiles":profiles,"onroad":onroad});
+            if let Some(release) = &release {
+                value["jetson_release"] = release.clone();
+            }
             validate(&value)?;
             let payload = serde_json::to_vec(&value)?;
             if payload.len() <= LIMIT {

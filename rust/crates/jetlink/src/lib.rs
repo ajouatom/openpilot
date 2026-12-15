@@ -8,6 +8,7 @@ pub mod fault;
 pub mod ffs;
 pub mod gadget;
 pub mod hud;
+pub mod jetson_model;
 pub mod jetson_pick;
 pub mod mobile;
 pub mod model_spec;
