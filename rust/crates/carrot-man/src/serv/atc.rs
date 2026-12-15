@@ -312,4 +312,25 @@ mod tests {
         );
         assert!(!highway(None, false, None));
     }
+
+    /// test_legacy_atc_requires_explicit_recent_road_category: a legacy
+    /// `"roadcate": null` reads 8 for ATC (`_i(None, 8)`) but 0 for the bump.
+    #[test]
+    fn a_legacy_null_road_class_is_no_highway() {
+        for (packet, category, expected) in [
+            (r#"{"nRoadLimitSpeed": 100, "roadcate": 1}"#, Some(1), true),
+            (
+                r#"{"nRoadLimitSpeed": 100, "roadcate": null}"#,
+                Some(0),
+                false,
+            ),
+            (r#"{"nRoadLimitSpeed": 100}"#, None, false),
+        ] {
+            let data: serde_json::Value = serde_json::from_str(packet).unwrap();
+            let mut s = snapshot(Source::TmapLegacy, None, false);
+            s.control = crate::navigation::parse_legacy(&data, 0.).unwrap().control;
+            assert_eq!(s.control.road_category, category, "{packet}");
+            assert_eq!(highway(Some(&s), true, None), expected, "{packet}");
+        }
+    }
 }
