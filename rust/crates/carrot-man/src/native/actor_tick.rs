@@ -8,7 +8,7 @@ use crate::{
     curve::{curve_speed, CurveInput, VisionCurveSpeed},
     geos::Geos,
     owner::Owner,
-    route::{RouteInput, RouteRef},
+    route::RouteInput,
     serv::TickInput,
     Error,
 };
@@ -72,13 +72,10 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     let mut inputs = bus::read(&sub.state, gps)?;
     let mono = clock::monotonic();
     network_connected.store(inputs.network_connected, Ordering::Relaxed);
-    let navd_updated = inputs.navd_route.is_some();
     if let Some(route) = &inputs.navd_route {
-        let coordinates = owner.route.send_routes(route, true)?;
-        publisher.send(
-            "navRoute",
-            &crate::wire::route(&coordinates, clock::timestamp()?)?,
-        )?;
+        // carrot_man: navd's route waits in RouteSource for its turn.
+        owner.route.source.mapbox =
+            crate::route_source::coordinates(route.iter().map(|c| (c.latitude, c.longitude)));
     }
     if let Some(payload) = inputs.v2.take() {
         owner.navigation.accept_v2(payload, mono);
@@ -107,23 +104,31 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     if let Some(action) = action {
         writes.send(Write::Traffic(action))?;
     }
-    let route_update = owner.serv.projected.as_ref().and_then(|p| {
-        let control = &p.selection.snapshot.as_ref()?.control;
-        Some(RouteRef {
-            session_id: &p.session_id,
-            sequence: i64::try_from(p.sequences[4]).unwrap_or(i64::MAX),
-            points: if control.route_present {
-                &control.route_points
+    // carrot_man _select_navigation_route: a connected carrotNavi (or pin's
+    // Naver) sends its own route; legacy TMAP's comes from 7709 or 7706.
+    let v2 = owner
+        .serv
+        .projected
+        .as_ref()
+        .and_then(|p| p.selection.snapshot.as_ref())
+        .filter(|s| s.source != crate::sources::Source::TmapLegacy)
+        .map(|s| {
+            if s.control.route_present && !s.control.off_route {
+                s.control.route_points.as_slice()
             } else {
                 &[]
-            },
-            onroad,
-        })
-    });
-    if let Some(coordinates) = owner.route.update_borrowed(route_update, navd_updated)? {
+            }
+        });
+    let external = crate::wire::external_route_connected(&owner.serv);
+    let stock = owner.serv.vehicle_tbt.active || owner.serv.vehicle_tbt.guidance.is_some();
+    if let Some((coordinates, id)) =
+        owner
+            .route
+            .select(mono, clock::timestamp()?, external, v2, stock)?
+    {
         publisher.send(
             "navRoute",
-            &crate::wire::route(&coordinates, clock::timestamp()?)?,
+            &crate::wire::route(&coordinates, id, clock::timestamp()?)?,
         )?;
     }
     let factor = f64::from_bits(CURVE_FACTOR_BITS.load(Ordering::Relaxed));
