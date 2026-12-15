@@ -52,6 +52,7 @@ pub struct Navigation {
     pub active_carrot: i32,
     pub x_dist_to_turn: f64,
     pub x_turn_info: i32,
+    pub vehicle_navi_atc_active: bool,
     pub desired_speed: f64,
     pub vehicle_navi_junction_type: u8,
     pub vehicle_navi_junction_distance: i32,
