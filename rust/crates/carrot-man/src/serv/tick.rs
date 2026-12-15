@@ -213,6 +213,13 @@ impl CarrotServ {
         let mut vehicle_curve_is_ramp = false;
         let mut school = 250.;
         let mut section = 250.;
+        let bump_distance = self.speed.bump_hold.update(
+            car,
+            self.vehicle_bump_enabled(),
+            self.settings.bump_end_distance,
+            delta,
+            input.now,
+        );
         if let Some(car) = car {
             if self.vehicle_camera(car) {
                 vehicle_camera = current_speed(
@@ -224,9 +231,9 @@ impl CarrotServ {
                     self.settings.deceleration,
                 );
             }
-            if self.vehicle_bump(car) {
+            if self.bump_active(bump_distance) {
                 vehicle_bump = current_speed(
-                    car.speed_bump_distance,
+                    bump_distance,
                     (self.settings.bump_speed, self.settings.bump_time),
                     self.settings.deceleration,
                 );
