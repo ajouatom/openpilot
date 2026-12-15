@@ -347,6 +347,8 @@ impl Widget for Road {
             height: content.height.trunc(),
         }))?;
         let mode = if big { 0 } else { self.road_view_mode()? };
+        // C4: whether an alert shows, for the DM eyes drawn after the scissor.
+        let mut compact_alert = None;
         let mut values = [0.0; 6];
         let mut measure =
             |index: usize, run: &mut dyn FnMut() -> Result<(), Error>| -> Result<(), Error> {
@@ -450,11 +452,7 @@ impl Widget for Road {
                 Alerts::Compact(alerts) => alerts.will_render()?,
                 Alerts::Big(_) => return Err(Error::Contract("compact alert renderer")),
             };
-            measure(2, &mut || {
-                self.driver
-                    .draw_onroad(rect, alert.is_some(), frame.monotonic, draw)?;
-                Ok(())
-            })?;
+            compact_alert = Some(alert.is_some());
             if let Hud::Compact(hud) = &mut self.hud {
                 hud.set_can_draw_top_icons(alert.is_none());
                 hud.set_wheel_critical_icon(
@@ -488,6 +486,13 @@ impl Widget for Road {
             })?;
         }
         draw.scissor(None)?;
+        if let Some(alert) = compact_alert {
+            measure(2, &mut || {
+                self.driver
+                    .draw_onroad(rect, alert, frame.monotonic, draw)?;
+                Ok(())
+            })?;
+        }
         measure(5, &mut || {
             if big {
                 self.border(draw, rect)?;
