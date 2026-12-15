@@ -8,7 +8,7 @@ use openpilot_logging::{
     record::{Level, Record},
     Fields, Value,
 };
-use openpilot_registration::{Clock, Hardware, Registration, Spinner};
+use openpilot_registration::{comma_connect_enabled, Clock, Hardware, Registration, Spinner};
 use openpilot_runtime_version::BuildMetadata;
 use std::path::Path;
 
@@ -60,6 +60,7 @@ impl<S: Sdk, I: Inputs, B: BootBoundary> Startup for NativeStartup<'_, S, I, B> 
             api_host: self.api_host,
             source_root: self.source_root,
             logger: &mut logger,
+            comma_connect: comma_connect_enabled(),
         };
         let spinner = self
             .spinner

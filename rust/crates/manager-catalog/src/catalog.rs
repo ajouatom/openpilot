@@ -8,6 +8,9 @@ pub struct ImportConfig {
     pub carrot_web_external: bool,
     pub darwin: bool,
     pub bodyteleop_available: bool,
+    /// common/api.py `comma_connect_enabled` (carrot 76345a830): comma's
+    /// device cloud, Athena here, runs only with COMMA_CONNECT_ENABLED=1.
+    pub comma_connect: bool,
 }
 impl ImportConfig {
     /// Capture once, as the original module does at import. Bodyteleop module
@@ -22,6 +25,8 @@ impl ImportConfig {
                 .is_some_and(|value| value == "1"),
             darwin: cfg!(target_os = "macos"),
             bodyteleop_available,
+            comma_connect: std::env::var_os("COMMA_CONNECT_ENABLED")
+                .is_some_and(|value| value == "1"),
         }
     }
 }
@@ -170,7 +175,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
                 pid_key: "AthenadPid",
             },
             Always,
-            true,
+            config.comma_connect,
             false,
         ),
         Descriptor::new(
@@ -748,6 +753,7 @@ mod tests {
             carrot_web_external: false,
             darwin: false,
             bodyteleop_available: false,
+            comma_connect: false,
         })
         .into_iter()
         .find(|descriptor| descriptor.name == "carrot_man")
@@ -805,6 +811,7 @@ mod tests {
             carrot_web_external: false,
             darwin: false,
             bodyteleop_available: false,
+            comma_connect: false,
         })
         .into_iter()
         .find(|descriptor| descriptor.name == "signalcolord")
@@ -870,6 +877,7 @@ mod tests {
                 carrot_web_external: false,
                 darwin: false,
                 bodyteleop_available: false,
+                comma_connect: false,
             })
             .into_iter()
             .find(|descriptor| descriptor.name == "obdd")
@@ -902,5 +910,25 @@ mod tests {
             openpilot_params::metadata("ObdBleDongle").and_then(|key| key.default),
             Some("0")
         );
+    }
+
+    #[test]
+    fn athena_starts_only_with_comma_connect_enabled() {
+        let enabled = |comma_connect| {
+            catalog(ImportConfig {
+                pc: false,
+                tici: true,
+                webcam: false,
+                carrot_web_external: false,
+                darwin: false,
+                bodyteleop_available: false,
+                comma_connect,
+            })
+            .into_iter()
+            .find(|descriptor| descriptor.name == "manage_athenad")
+            .expect("registered Athena")
+            .enabled
+        };
+        assert!(enabled(true) && !enabled(false));
     }
 }
