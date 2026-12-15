@@ -390,6 +390,8 @@ impl CarrotServ {
             ),
             (next_atc.desired, "atc2"),
             (sdi_speed, sdi_source),
+            // carrot_serv order: a section ties ahead of the spot camera.
+            (section, "hda_section"),
             (vehicle_camera, "hda"),
             (vehicle_bump, "hda_bump"),
             (
@@ -401,7 +403,6 @@ impl CarrotServ {
                 },
             ),
             (school, "school"),
-            (section, "hda_section"),
             (limit_speed, "road"),
             (gap, "gap"),
             (vision_cap, "vturn"),
@@ -772,5 +773,19 @@ mod camera_target_tests {
             assert!((speed - on).abs() < 1e-9, "{source}: {speed}");
             assert_eq!(from, source);
         }
+    }
+
+    /// test_section_source_wins_tie_over_spot_camera_source
+    #[test]
+    fn a_section_wins_a_tie_with_the_spot_camera() {
+        let car = CarState {
+            v_ego: 25.,
+            vehicle_navi_section_active: true,
+            vehicle_navi_speed: 100.,
+            speed_limit: 100.,
+            speed_limit_distance: 10.,
+            ..CarState::default()
+        };
+        assert_eq!(desired(0., &car), (100., "hda_section".to_owned()));
     }
 }
