@@ -82,6 +82,8 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         vehicle_navi_junction_distance: f64::from(reader.get_vehicle_navi_junction_distance()),
         vehicle_navi_junction_lane: reader.get_vehicle_navi_junction_lane(),
         vehicle_navi_frw_info: reader.get_vehicle_navi_frw_info(),
+        vehicle_navi_controlled_access_road: reader.get_vehicle_navi_controlled_access_road(),
+        navi_motorway: reader.get_navi_motorway(),
         gas_pressed: reader.get_gas_pressed(),
         brake_pressed: reader.get_brake_pressed(),
         steering_pressed: reader.get_steering_pressed(),

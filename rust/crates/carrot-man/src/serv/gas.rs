@@ -1,28 +1,36 @@
 use super::{CarState, CarrotServ};
 
-/// Near a junction turn the gas floor is at most this much above the curve cap
-/// (1.3 = 1.7 times the cap's lateral acceleration, about 3 m/s2).
-const TURN_GAS_RATIO: f64 = 1.3;
-/// Distance to the turn point from which that holds.
-const TURN_GAS_DIST_M: f64 = 150.;
+/// carrot_serv BUMP_GAS_FLOOR_RESUME_MAX_KPH: a bump hidden by a kept gas
+/// floor comes back after the pedal is released only at or below this speed.
+const BUMP_RESUME_MAX_KPH: f64 = 60.;
 
 impl CarrotServ {
-    /// One press of the pedal under a curve cap keeps that speed as the floor
-    /// until the cap's source changes or the brake is pressed. Before a junction
-    /// turn the cap keeps falling, so the floor hid the whole slowdown and the
-    /// driver had to brake (00000cf5: 9 of 15 such floors were within 150 m of a
-    /// turn, e.g. 58 km/h held to 28 m before a right turn whose cap was 29).
-    /// Once the pedal is released, the floor there follows the cap down and
-    /// stays down for the rest of that cap.
-    fn hold_gas_floor_to_turn(&mut self, car: &CarState, desired: f64, source: &str) {
-        let curve = matches!(source, "route" | "vturn" | "atc" | "atc2");
-        // left, right, U-turn
-        let turn = matches!(self.nav.turn_info, 1 | 2 | 7)
-            && self.nav.x_turn_distance > 0.
-            && self.nav.x_turn_distance <= TURN_GAS_DIST_M;
-        if curve && turn && !car.gas_pressed {
-            self.speed.gas_override = self.speed.gas_override.min(desired * TURN_GAS_RATIO);
+    /// carrot_serv `_apply_navigation_speed_overrides`: the gas floor, then a
+    /// floor kept after the pedal is released may not hide a bump behind a
+    /// turn target. Old navigation alerts can survive on fast roads, so the
+    /// bump comes back only at local-road speeds off the highway.
+    pub fn navigation_overrides(
+        &mut self,
+        car: &CarState,
+        desired: f64,
+        source: &str,
+        road_changed: bool,
+        now: f64,
+        bump_target: (f64, &str),
+    ) -> (f64, String) {
+        let (speed, source) = self.gas_floor(car, desired, source, road_changed, now);
+        let highway = car.navi_motorway
+            || car.vehicle_navi_controlled_access_road
+            || car.vehicle_navi_curve_road_allowed;
+        if source == "gas"
+            && !car.gas_pressed
+            && bump_target.0 < speed
+            && car.v_ego * 3.6 <= BUMP_RESUME_MAX_KPH
+            && !highway
+        {
+            return (bump_target.0, bump_target.1.into());
         }
+        (speed, source)
     }
 
     pub fn gas_floor(
@@ -83,6 +91,22 @@ impl CarrotServ {
                 (desired, source.into())
             };
         }
+        if source == "route" {
+            // A route has successive bends, not one dismissible event: the
+            // pedal is honoured while held, then the route's ceiling resumes.
+            self.speed.gas_override = if car.gas_pressed && !car.brake_pressed && car.v_ego >= 0.1 {
+                ego_kph
+            } else {
+                0.
+            };
+            self.speed.gas_pressed_state = car.gas_pressed;
+            self.speed.last_source = source.into();
+            return if desired < self.speed.gas_override {
+                (self.speed.gas_override, "gas".into())
+            } else {
+                (desired, source.into())
+            };
+        }
         if source != self.speed.last_source {
             self.speed.gas_override = 0.;
             self.speed.gas_pressed_state = car.gas_pressed;
@@ -107,7 +131,6 @@ impl CarrotServ {
         } else {
             self.speed.gas_pressed_state = false;
         }
-        self.hold_gas_floor_to_turn(car, desired, source);
         self.speed.last_source = source.into();
         if desired < self.speed.gas_override {
             (self.speed.gas_override, "gas".into())
@@ -121,56 +144,137 @@ impl CarrotServ {
 mod tests {
     use super::{CarState, CarrotServ};
 
-    fn serv(turn_info: i64, distance: f64) -> CarrotServ {
-        let settings = serde_json::from_value(serde_json::json!({"bump_speed":0.,"bump_time":0.,"bump_end_distance":0.,"control_end":0.,"rear_hold_distance":0.,"control_mode":0,"vehicle_can_control":0,"school_control":false,"camera_control_mode":0,"safety_factor":0.,"deceleration":0.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
-        let mut s = CarrotServ::new(settings);
-        s.nav.turn_info = turn_info;
-        s.nav.x_turn_distance = distance;
-        s
+    /// carrot_serv tests' `_serv(mode)`: VehicleSpeedCameraControlMode `mode`.
+    fn serv(mode: i64) -> CarrotServ {
+        let settings = serde_json::from_value(serde_json::json!({"bump_speed":0.,"bump_time":0.,"bump_end_distance":0.,"control_end":0.,"rear_hold_distance":0.,"control_mode":0,"vehicle_can_control":0,"school_control":false,"camera_control_mode":mode,"safety_factor":0.,"deceleration":0.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
+        CarrotServ::new(settings)
     }
 
-    fn at(s: &mut CarrotServ, kph: f64, gas: bool, cap: f64) -> (f64, String) {
-        let car = CarState {
+    fn car(kph: f64, gas: bool) -> CarState {
+        CarState {
             v_ego: kph / 3.6,
             gas_pressed: gas,
             ..CarState::default()
-        };
-        s.gas_floor(&car, cap, "route", false, 0.)
+        }
     }
 
-    /// 58 km/h under a route cap: the pedal pressed once, then released.
-    fn pressed(turn_info: i64, distance: f64) -> CarrotServ {
-        let mut s = serv(turn_info, distance);
-        at(&mut s, 58., false, 57.);
-        assert_eq!(at(&mut s, 58., true, 55.), (58., "gas".into()));
-        s
+    fn floor(s: &mut CarrotServ, c: &CarState, desired: f64, source: &str) -> (f64, String) {
+        s.gas_floor(c, desired, source, false, 0.)
     }
 
+    fn overrides(
+        s: &mut CarrotServ,
+        c: &CarState,
+        desired: f64,
+        source: &str,
+        bump: (f64, &str),
+    ) -> (f64, String) {
+        s.navigation_overrides(c, desired, source, false, 0., bump)
+    }
+
+    /// test_route_gas_override_releases_before_next_turn_target
     #[test]
-    fn the_floor_follows_the_cap_down_before_a_junction_turn() {
-        let mut s = pressed(2, 140.);
-        // a small margin over the cap stays the driver's
-        assert_eq!(at(&mut s, 58., false, 50.), (58., "gas".into()));
-        s.nav.x_turn_distance = 60.;
-        assert_eq!(at(&mut s, 56., false, 40.), (52., "gas".into()));
-        s.nav.x_turn_distance = 28.;
-        assert_eq!(at(&mut s, 50., false, 30.), (39., "gas".into()));
-        // past the turn point, still in the corner: the floor does not come back
-        s.nav.x_turn_distance = -3.;
-        assert_eq!(at(&mut s, 40., false, 20.), (39., "gas".into()));
-        // the pedal itself is never limited
-        s.nav.x_turn_distance = 20.;
-        assert_eq!(at(&mut s, 45., true, 25.), (45., "gas".into()));
+    fn a_route_floor_lasts_only_while_the_pedal_is_held() {
+        let mut s = serv(2);
+        s.speed.last_source = "route".into();
+        assert_eq!(
+            floor(&mut s, &car(65., true), 80., "route"),
+            (80., "route".into())
+        );
+        assert_eq!(
+            floor(&mut s, &car(65., true), 50., "route"),
+            (65., "gas".into())
+        );
+        assert_eq!(
+            floor(&mut s, &car(62., false), 45., "route"),
+            (45., "route".into())
+        );
+        assert_eq!(s.speed.gas_override, 0.);
     }
 
+    /// test_route_does_not_inherit_latched_road_override
     #[test]
-    fn away_from_a_turn_or_at_a_fork_the_floor_stays() {
-        for (turn_info, distance) in [(2, 300.), (4, 60.), (-1, 60.), (2, -3.)] {
-            let mut s = pressed(turn_info, distance);
+    fn a_route_does_not_inherit_a_road_floor() {
+        let mut s = serv(2);
+        s.speed.last_source = "road".into();
+        s.speed.gas_override = 80.;
+        assert_eq!(
+            floor(&mut s, &car(60., false), 25., "route"),
+            (25., "route".into())
+        );
+    }
+
+    /// test_active_speed_bump_limits_accelerator_floor_after_pedal_release
+    #[test]
+    fn a_bump_behind_a_kept_floor_comes_back_after_the_pedal_is_released() {
+        for (source, bump_source) in [
+            ("hda_bump", "hda_bump"),
+            ("bump", "bump"),
+            ("hda_atc", "hda_bump"),
+            ("atc", "bump"),
+        ] {
+            let mut s = serv(1);
+            let mut c = car(43., false);
+            overrides(&mut s, &c, 30., source, (30., bump_source));
+            c.gas_pressed = true;
             assert_eq!(
-                at(&mut s, 58., false, 30.),
-                (58., "gas".into()),
-                "{turn_info} {distance}"
+                overrides(&mut s, &c, 30., source, (30., bump_source)),
+                (43., "gas".into())
+            );
+            c.gas_pressed = false;
+            let bump = if source == bump_source { 30. } else { 37. };
+            assert_eq!(
+                overrides(&mut s, &c, 30., source, (bump, bump_source)),
+                (bump, bump_source.into()),
+                "{source}"
+            );
+        }
+    }
+
+    /// test_accelerator_floor_is_preserved_without_a_lower_bump_target
+    #[test]
+    fn without_a_lower_bump_the_floor_stays() {
+        for bump in [250., 60.] {
+            let mut s = serv(2);
+            let mut c = car(43., true);
+            overrides(&mut s, &c, 30., "hda", (bump, "hda_bump"));
+            c.gas_pressed = false;
+            assert_eq!(
+                overrides(&mut s, &c, 30., "hda", (bump, "hda_bump")),
+                (43., "gas".into())
+            );
+        }
+    }
+
+    /// test_bump_arbitration_preserves_a_lower_enforced_camera_target
+    #[test]
+    fn a_lower_camera_target_is_kept() {
+        let mut s = serv(1);
+        assert_eq!(
+            overrides(&mut s, &car(43., false), 30., "hda", (37., "hda_bump")),
+            (30., "hda".into())
+        );
+    }
+
+    /// test_bump_arbitration_preserves_accelerator_floor_on_fast_roads
+    #[test]
+    fn on_fast_roads_the_floor_is_kept_after_release() {
+        for (kph, road) in [(61., 0), (43., 1), (43., 2), (43., 3)] {
+            let mut s = serv(1);
+            let mut c = car(kph, true);
+            c.navi_motorway = road == 1;
+            c.vehicle_navi_controlled_access_road = road == 2;
+            c.vehicle_navi_curve_road_allowed = road == 3;
+            let ego = c.v_ego * 3.6;
+            assert_eq!(
+                overrides(&mut s, &c, 30., "hda_bump", (30., "hda_bump")),
+                (ego, "gas".into())
+            );
+            c.gas_pressed = false;
+            assert_eq!(
+                overrides(&mut s, &c, 30., "hda_bump", (30., "hda_bump")),
+                (ego, "gas".into()),
+                "{kph} {road}"
             );
         }
     }
