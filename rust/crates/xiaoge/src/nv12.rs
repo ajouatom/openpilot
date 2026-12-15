@@ -114,6 +114,53 @@ impl<'a> Frame<'a> {
         Ok(output)
     }
 
+    /// The centred 16:9 region scaled to `width` x `height` as planar RGB
+    /// (R plane, G plane, B plane): each pixel averages the 2x2 luma block at
+    /// its source corner with that block's chroma, full-range BT.601 like the
+    /// onroad camera view.
+    pub fn rgb_planes_16x9(&self, width: usize, height: usize) -> Result<Vec<u8>, Error> {
+        let uv_end = self.validate_uv()?;
+        let layout = self.layout;
+        let (crop_w, crop_h) = if layout.width * 9 >= layout.height * 16 {
+            (layout.height * 16 / 9, layout.height)
+        } else {
+            (layout.width, layout.width * 9 / 16)
+        };
+        if width == 0 || height == 0 || crop_w < 2 || crop_h < 2 {
+            return Err(Error::Dimensions);
+        }
+        let (x0, y0) = ((layout.width - crop_w) / 2, (layout.height - crop_h) / 2);
+        let plane = width.checked_mul(height).ok_or(Error::Overflow)?;
+        let mut output = vec![0u8; plane.checked_mul(3).ok_or(Error::Overflow)?];
+        let y_plane = &self.data[..self.y_size];
+        let uv_plane = &self.data[layout.uv_offset..uv_end];
+        let source = |o: usize, n: usize, crop: usize, start: usize, limit: usize| {
+            (start + o * crop / n).min(limit - 2)
+        };
+        let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        for oy in 0..height {
+            let sy = source(oy, height, crop_h, y0, layout.height);
+            let rows = [sy * layout.stride, (sy + 1) * layout.stride];
+            let uv_row = (sy / 2) * layout.stride;
+            for ox in 0..width {
+                let sx = source(ox, width, crop_w, x0, layout.width);
+                let luma = rows
+                    .iter()
+                    .map(|row| u32::from(y_plane[row + sx]) + u32::from(y_plane[row + sx + 1]))
+                    .sum::<u32>() as f32
+                    / 4.0;
+                let uv = uv_row + (sx / 2) * 2;
+                let u = f32::from(uv_plane[uv]) - 128.0;
+                let v = f32::from(uv_plane[uv + 1]) - 128.0;
+                let index = oy * width + ox;
+                output[index] = clamp(luma + 1.402 * v);
+                output[plane + index] = clamp(luma - 0.344 * u - 0.714 * v);
+                output[2 * plane + index] = clamp(luma + 1.772 * u);
+            }
+        }
+        Ok(output)
+    }
+
     /// Packs an even-aligned [x, y, width, height] region as Y then NV12 UV.
     pub fn crop_nv12(&self, bounds: [usize; 4]) -> Result<Vec<u8>, Error> {
         // Preserve full-frame validation, including unselected UV rows/padding.

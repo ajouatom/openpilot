@@ -45,9 +45,13 @@ fn interpolate(x: f64, bp: &[f64], values: &[f64]) -> f64 {
 /// Metres before a U-turn where ATC announces it with the turn chime.
 const UTURN_NOTICE: f64 = 150.;
 
-/// Seconds of travel per lane to cross before a turn.
-const LANE_CHANGE_S: f64 = 5.;
-const LANE_START_MAX: f64 = 600.;
+/// Seconds of travel per lane to cross before a turn when AtcLaneChangeTime is
+/// unset (the setting defaults to 8 s: room to wait for a gap in traffic).
+pub const LANE_CHANGE_S: f64 = 5.;
+/// The farthest an ATC lane change starts before its turn or fork.
+pub const LANE_START_MAX: f64 = 1000.;
+/// A fork's lane changes finish this many seconds (at the road limit) before it.
+const FORK_FINISH_S: f64 = 2.;
 
 /// Where a turn's ATC lane changes start. carrot starts them 160-350 m before
 /// a turn by road limit whatever the road's width; on a road of `lanes` lanes
@@ -56,12 +60,18 @@ const LANE_START_MAX: f64 = 600.;
 /// Where a turn's ATC lane changes start from TMAP's lane guidance: `changes`
 /// lane changes to the nearest route lane, each LANE_CHANGE_S of travel at the
 /// road limit, finished by `turn_start` (where the turn desire begins); never
-/// before carrot's `fork_start`, at most LANE_START_MAX.
-pub fn guided_start(fork_start: f64, changes: u8, road_limit: f64, turn_start: f64) -> f64 {
+/// before carrot's `fork_start`, at most LANE_START_MAX. `per_lane` s each.
+pub fn guided_start(
+    fork_start: f64,
+    changes: u8,
+    road_limit: f64,
+    turn_start: f64,
+    per_lane: f64,
+) -> f64 {
     if changes == 0 {
         return fork_start;
     }
-    (f64::from(changes) * road_limit.max(30.) / 3.6 * LANE_CHANGE_S + turn_start)
+    (f64::from(changes) * road_limit.max(30.) / 3.6 * per_lane + turn_start)
         .clamp(fork_start, LANE_START_MAX.max(fork_start))
 }
 
@@ -82,10 +92,9 @@ pub fn shifted_turn_distance(turn_info: i64, distance: f64) -> f64 {
     }
 }
 
-pub fn lane_start(fork_start: f64, lanes: Option<u8>, road_limit: f64) -> f64 {
+pub fn lane_start(fork_start: f64, lanes: Option<u8>, road_limit: f64, per_lane: f64) -> f64 {
     match lanes {
-        Some(n) if n >= 3 => (fork_start
-            + f64::from(n - 2) * road_limit.max(30.) / 3.6 * LANE_CHANGE_S)
+        Some(n) if n >= 3 => (fork_start + f64::from(n - 2) * road_limit.max(30.) / 3.6 * per_lane)
             .clamp(fork_start, LANE_START_MAX.max(fork_start)),
         _ => fork_start,
     }
@@ -142,10 +151,20 @@ impl CarrotServ {
         };
         // TMAP's lane guidance knows the car's lane; the node-link only the
         // lane count, so it assumes the far side.
-        let turn_lane_start = match changes {
-            Some(k) => guided_start(fork_start, k, self.nav.road_limit, turn_start),
-            None => lane_start(fork_start, lanes, self.nav.road_limit),
+        let per_lane = if self.settings.atc_lane_change_time > 0. {
+            self.settings.atc_lane_change_time
+        } else {
+            LANE_CHANGE_S
         };
+        let lane_changes_start = |finish: f64| match changes {
+            Some(k) => guided_start(fork_start, k, self.nav.road_limit, finish, per_lane),
+            None => lane_start(fork_start, lanes, self.nav.road_limit, per_lane),
+        };
+        let turn_lane_start = lane_changes_start(turn_start);
+        // A fork (a highway exit from lane 1, say) used carrot's fixed 160-350 m
+        // whatever the lanes to cross: three changes at 100 km/h in 350 m.
+        let fork_lane_start =
+            lane_changes_start(self.nav.road_limit.max(30.) / 3.6 * FORK_FINISH_S);
         let (kind, speed, end, start) = match turn_info {
             1 => (
                 "turn left",
@@ -169,13 +188,13 @@ impl CarrotServ {
                 "fork left",
                 fork_speed,
                 self.settings.auto_turn_end * fork_speed / 3.6,
-                fork_start,
+                fork_lane_start,
             ),
             4 => (
                 "fork right",
                 fork_speed,
                 self.settings.auto_turn_end * fork_speed / 3.6,
-                fork_start,
+                fork_lane_start,
             ),
             6 => (
                 "straight",
@@ -282,11 +301,11 @@ mod lane_start_tests {
 
     #[test]
     fn wide_roads_start_the_lane_changes_earlier() {
-        assert_eq!(lane_start(200., None, 50.), 200.);
-        assert_eq!(lane_start(200., Some(2), 50.), 200.);
-        assert!((lane_start(200., Some(4), 50.) - 338.9).abs() < 0.1);
-        assert_eq!(lane_start(350., Some(8), 100.), 600.);
-        assert_eq!(lane_start(200., Some(3), 0.), 200. + 30. / 3.6 * 5.);
+        assert_eq!(lane_start(200., None, 50., 5.), 200.);
+        assert_eq!(lane_start(200., Some(2), 50., 5.), 200.);
+        assert!((lane_start(200., Some(4), 50., 5.) - 338.9).abs() < 0.1);
+        assert_eq!(lane_start(350., Some(8), 100., 8.), 1000.);
+        assert_eq!(lane_start(200., Some(3), 0., 5.), 200. + 30. / 3.6 * 5.);
     }
 }
 
@@ -300,6 +319,33 @@ mod uturn_arrive_tests {
         let mut serv = CarrotServ::new(settings);
         serv.nav.road_limit = 50.;
         serv
+    }
+
+    #[test]
+    fn a_fork_from_lane_1_prepares_by_the_lanes_to_cross() {
+        use crate::serv::types::LaneGuide;
+        let mut s = serv();
+        s.settings.atc_lane_count = true;
+        s.settings.atc_lane_change_time = 8.;
+        s.nav.road_limit = 100.;
+        // lane 1 of 3, the exit lane is lane 3: two changes, start 500 m before.
+        s.nav.lane_guide = LaneGuide::from_tmap(true, 3, 1, 600, &[0, 0, 16]);
+        assert_eq!(
+            s.auto_turn((4, 600.), None, true).kind,
+            "fork right prepare"
+        );
+        s.nav.lane_guide = LaneGuide::from_tmap(true, 3, 1, 480, &[0, 0, 16]);
+        assert_eq!(
+            s.auto_turn((4, 480.), None, true).kind,
+            "fork right",
+            "carrot's fixed 350 m would still wait here"
+        );
+        // Already in the exit lane: carrot's distance.
+        s.nav.lane_guide = LaneGuide::from_tmap(true, 3, 3, 480, &[0, 0, 16]);
+        assert_eq!(
+            s.auto_turn((4, 480.), None, true).kind,
+            "fork right prepare"
+        );
     }
 
     #[test]
@@ -357,15 +403,28 @@ mod guided_start_tests {
         // lane 1 of 4, a right turn from lane 4: three changes at 50 km/h
         let guide = LaneGuide::from_tmap(true, 4, 1, 300, &[0, 0, 0, 16]).unwrap();
         assert_eq!(guide.changes_for(320.), Some(3));
-        let start = guided_start(200., 3, 50., 50.);
+        let start = guided_start(200., 3, 50., 50., 5.);
         assert!((start - 258.3).abs() < 0.1, "{start}");
+        let start = guided_start(200., 3, 50., 50., 8.);
+        assert!((start - 383.3).abs() < 0.1, "8 s a lane: {start}");
         assert_eq!(
-            guided_start(200., 1, 50., 50.),
+            guided_start(200., 1, 50., 50., 5.),
             200.,
             "one change fits carrot's window"
         );
-        assert_eq!(guided_start(200., 0, 50., 50.), 200.);
-        assert_eq!(guided_start(350., 6, 100., 60.), 600.);
+        assert_eq!(guided_start(200., 0, 50., 50., 8.), 200.);
+        assert_eq!(guided_start(350., 6, 100., 60., 8.), 1000.);
+    }
+
+    #[test]
+    fn a_highway_exit_from_lane_1_starts_by_the_lanes_to_cross() {
+        // 100 km/h, lane 1 of 3, exit on the right: two changes, 8 s each,
+        // finished 2 s (56 m) before the fork: 500 m instead of carrot's 350 m.
+        let start = guided_start(350., 2, 100., 100. / 3.6 * 2., 8.);
+        assert!((start - 500.).abs() < 0.1, "{start}");
+        // three changes: 722 m
+        let start = guided_start(350., 3, 100., 100. / 3.6 * 2., 8.);
+        assert!((start - 722.2).abs() < 0.1, "{start}");
     }
 
     #[test]

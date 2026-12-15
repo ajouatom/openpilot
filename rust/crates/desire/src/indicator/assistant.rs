@@ -172,20 +172,25 @@ impl AssistantLane {
 
     /// `(direction to request, cancel our not-yet-started preparation)`.
     pub fn before(&mut self, now: f64, state: &State) -> (Option<String>, bool) {
-        let started = *self.started.get_or_insert(now);
-        let gap = self.last_tick.is_some_and(|t| now - t > 0.35);
+        let started = if now.is_finite() && now >= 0. {
+            *self.started.get_or_insert(now)
+        } else {
+            f64::INFINITY
+        };
+        let gap = self
+            .last_tick
+            .is_some_and(|t| !(0. ..=0.35).contains(&(now - t)));
         self.last_tick = Some(now);
         let command = read_json(&self.root.join("request.json"));
         let id = command
             .get("id")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if command.is_object() && identity(&id) && !self.seen.contains(&id) {
+            .unwrap_or_default();
+        if identity(id) && !self.seen.iter().rev().any(|seen| seen == id) {
             if self.seen.len() == 128 {
                 self.seen.pop_front();
             }
-            self.seen.push_back(id.clone());
+            self.seen.push_back(id.to_owned());
             if self.active.is_none() {
                 let direction = command
                     .get("direction")
@@ -193,7 +198,7 @@ impl AssistantLane {
                     .unwrap_or_default()
                     .to_owned();
                 self.active = Some(Active {
-                    id,
+                    id: id.to_owned(),
                     direction: direction.clone(),
                     began: false,
                     finishing: false,
@@ -221,33 +226,30 @@ impl AssistantLane {
                 }
             }
         }
-        let Some(active) = self.active.clone() else {
+        let Some(active) = &self.active else {
             return (None, false);
         };
         let cancelled = read_json(&self.root.join("cancel.json"));
         if cancelled.get("id").and_then(Value::as_str) == Some(active.id.as_str()) {
+            let cancel = !active.began;
             self.publish(
                 now,
-                if active.began {
-                    "interrupted"
-                } else {
-                    "cancelled"
-                },
+                if cancel { "cancelled" } else { "interrupted" },
                 "permission_revoked",
             );
-            return (None, !active.began);
+            return (None, cancel);
         }
         if active.began {
             // Never force a steering/path transition once a maneuver is underway.
             if !state.valid || !state.lateral_active || state.driver_override {
                 self.publish(now, "interrupted", "driver_override_or_state_lost");
-            } else if now - active.accepted > 15. {
+            } else if !(0. ..=15.).contains(&(now - active.accepted)) {
                 self.publish(now, "unverified", "completion_not_observed");
             }
             return (None, false);
         }
         let reason = self.blocked(state, &active.direction);
-        if !reason.is_empty() || gap || now - active.accepted > 3. {
+        if !reason.is_empty() || gap || !(0. ..=3.).contains(&(now - active.accepted)) {
             let timeout = if self.signal_id().is_empty() {
                 "start_not_observed"
             } else {
@@ -264,8 +266,9 @@ impl AssistantLane {
             );
             return (None, true);
         }
+        let direction = active.direction.clone();
         self.publish(now, "waiting", "existing_lane_change_conditions");
-        (Some(active.direction), false)
+        (Some(direction), false)
     }
 
     fn indicator_route(&self, now: f64) -> String {
@@ -375,5 +378,44 @@ impl AssistantLane {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{atomic_json, json, read_json, AssistantLane, SideState, State};
+
+    #[test]
+    fn a_discontinuous_clock_cancels_only_preparation() {
+        let root = std::env::temp_dir().join(format!("assistant-lane-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let state = State {
+            valid: true,
+            lateral_active: true,
+            drive: true,
+            speed: 15.,
+            phase: "off",
+            left: SideState {
+                available: true,
+                blindspot: false,
+            },
+            ..Default::default()
+        };
+        let command = json!({"id": "a".repeat(43), "time": 10., "direction": "left"});
+        atomic_json(&root.join("request.json"), &command).unwrap();
+        for now in [9.9, 10.4, f64::NAN] {
+            let mut lane = AssistantLane::new(&root, "", false);
+            assert_eq!(lane.before(10., &state).0.as_deref(), Some("left"));
+            assert_eq!(lane.before(now, &state), (None, true));
+            assert!(lane.active.is_none());
+            assert_eq!(read_json(&root.join("result.json"))["status"], "expired");
+            assert_eq!(lane.before(10.1, &state), (None, false));
+        }
+        let mut lane = AssistantLane::new(&root, "", false);
+        assert_eq!(lane.before(10., &state).0.as_deref(), Some("left"));
+        lane.after(10., "laneChangeStarting", "left", false);
+        assert_eq!(lane.before(9.9, &state), (None, false));
+        assert_eq!(read_json(&root.join("result.json"))["status"], "unverified");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

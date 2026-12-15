@@ -132,7 +132,8 @@ pub fn inject(config: &Config, stop: &AtomicBool) -> Result<(), Error> {
         let at = &config.at;
         let _ = at.command(&format!("AT+QFDEL=\"UFS:{NAME}\""), stop);
         let result = at.upload(NAME, &data, stop).and_then(|()| {
-            if openpilot_timed::clock::valid(&openpilot_timed::clock::SystemClock, &config.systemd)? {
+            if openpilot_timed::clock::valid(&openpilot_timed::clock::SystemClock, &config.systemd)?
+            {
                 at.command(
                     &format!(
                         "AT+QGPSXTRATIME=0,\"{}\",1,1,5",

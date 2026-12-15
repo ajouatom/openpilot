@@ -18,6 +18,12 @@ pub fn fresh(path: &Path) -> bool {
         .is_some_and(|age| age.as_secs_f64() < PREVIEW_MAX_AGE)
 }
 
+/// Why the map shows what it shows, as `write` left it.
+pub fn reason(path: &Path) -> Option<String> {
+    let status: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    status["reason"].as_str().map(str::to_owned)
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for &byte in bytes {
@@ -124,6 +130,10 @@ mod tests {
         write(&[0; 4], 2, 2, "route", &dir).unwrap();
         let status = std::fs::read_to_string(dir.join("carrot_nav_status.json")).unwrap();
         assert_eq!(status, r#"{"reason":"route"}"#);
+        assert_eq!(
+            reason(&dir.join("carrot_nav_status.json")).as_deref(),
+            Some("route")
+        );
         assert!(fresh(&dir.join("carrot_nav_map.png")));
         std::fs::remove_dir_all(&dir).unwrap();
     }

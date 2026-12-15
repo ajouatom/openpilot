@@ -44,6 +44,9 @@ pub struct Diagnostics {
     logger: Option<Logger>,
     last: f64,
     count: u64,
+    recognizer_outcome: String,
+    recognizer_last: f64,
+    recognizer_repeats: u64,
 }
 impl Diagnostics {
     pub fn new() -> Self {
@@ -51,7 +54,35 @@ impl Diagnostics {
             logger: logger(),
             last: f64::NEG_INFINITY,
             count: 0,
+            recognizer_outcome: String::new(),
+            recognizer_last: f64::NEG_INFINITY,
+            recognizer_repeats: 0,
         }
+    }
+
+    /// The Carrot recognizer's state on the route log: a change at once, the
+    /// same state every 10 s. Its failures (no bundle, the App refusing the
+    /// model) used to leave no trace; a drive with it on recorded nothing.
+    pub fn recognizer(&mut self, outcome: &str, status: Value) {
+        let now = platform::monotonic().unwrap_or(0.0);
+        if outcome == self.recognizer_outcome && now - self.recognizer_last < 10.0 {
+            self.recognizer_repeats = self.recognizer_repeats.saturating_add(1);
+            return;
+        }
+        emit(
+            &mut self.logger,
+            "xiaoge_recognizer",
+            json!({
+                "schema": 1,
+                "mono_ns": platform::timestamp().unwrap_or(0),
+                "outcome": outcome,
+                "repeats_since_last": self.recognizer_repeats,
+                "status": status,
+            }),
+        );
+        outcome.clone_into(&mut self.recognizer_outcome);
+        self.recognizer_last = now;
+        self.recognizer_repeats = 0;
     }
     pub fn backend(&mut self, stream: Stream, generation: u64, status: Value) {
         let now = platform::timestamp().unwrap_or(0);

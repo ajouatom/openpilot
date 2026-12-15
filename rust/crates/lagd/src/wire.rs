@@ -35,13 +35,26 @@ pub fn saved(bytes: &[u8], previous: &[u8], current: &Car) -> Result<(f64, i32),
         return Err(Error::Contract("Car model mismatch"));
     }
     let count = value.get_valid_blocks();
-    if count > 50 {
+    if !(0..=50).contains(&count) {
         return Err(Error::Contract("Invalid number of valid blocks"));
     }
-    if value.get_status() == Ok(live_delay_data::Status::Invalid) {
+    if !event.get_valid() || value.get_status()? == live_delay_data::Status::Invalid {
         return Err(Error::Contract("Lag estimate is invalid"));
     }
-    Ok((f64::from(value.get_lateral_delay_estimate()), count))
+    // Learnt from controlsState.desiredCurvature, after controlsd's laneless
+    // smoothing: the filter's delay is missing, start over.
+    if !value.get_from_controls_target() {
+        return Err(Error::Contract(
+            "Lag estimate predates desiredCurvatureTarget",
+        ));
+    }
+    let estimate = f64::from(value.get_lateral_delay_estimate());
+    // Completed blocks are means of delays searched in the 0.15..=1 s interval.
+    // Without a block the packet may still contain the car's startup delay.
+    if !estimate.is_finite() || estimate < 0. || (count > 0 && !(0.15..=1.).contains(&estimate)) {
+        return Err(Error::Contract("Invalid cached lateral delay"));
+    }
+    Ok((estimate, count))
 }
 fn measurement(value: live_pose::x_y_z_measurement::Reader<'_>) -> Measurement {
     Measurement {
@@ -83,16 +96,23 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
             };
             Input::Controls {
                 saturated,
-                curvature: f64::from(value.get_desired_curvature()),
+                // Before controlsd's own smoothing, so the delay runs from what the
+                // model asked for to the car's response (carrot smooths again
+                // after the model; measured after it, the delay came out short
+                // and EV6 never accepted an estimate).
+                curvature: f64::from(value.get_desired_curvature_target()),
             }
         }
         event::LiveCalibration(value) => {
             let value = value?;
-            let rpy: Vec<_> = value.get_rpy_calib()?.iter().map(f64::from).collect();
+            let rpy = value.get_rpy_calib()?;
+            if rpy.len() != 3 {
+                return Err(Error::Contract(
+                    "calibration RPY must contain three entries",
+                ));
+            }
             Input::Calibration {
-                rpy: rpy
-                    .try_into()
-                    .map_err(|_| Error::Contract("calibration RPY must contain three entries"))?,
+                rpy: [rpy.get(0), rpy.get(1), rpy.get(2)].map(f64::from),
                 valid: value.get_cal_status()
                     == Ok(openpilot_cereal::log_capnp::live_calibration_data::Status::Calibrated),
             }
@@ -107,7 +127,10 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
                     acceleration: measurement(value.get_acceleration_device()?),
                     angular_velocity: measurement(angular),
                 },
-                valid: angular.get_valid() && value.get_posenet_o_k() && value.get_inputs_o_k(),
+                valid: angular.get_valid()
+                    && value.get_posenet_o_k()
+                    && value.get_inputs_o_k()
+                    && value.get_sensors_o_k(),
             }
         }
         _ => return Err(Error::Contract("unexpected lag estimator service")),
@@ -128,6 +151,7 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
     target.set_lateral_delay_estimate_std(float(packet.std)?);
     target.set_valid_blocks(packet.valid_blocks);
     target.set_cal_perc(packet.percent);
+    target.set_from_controls_target(true);
     target.set_status(match packet.status {
         Status::Unestimated => live_delay_data::Status::Unestimated,
         Status::Estimated => live_delay_data::Status::Estimated,
@@ -142,4 +166,68 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
         target.set_points(points.as_slice())?;
     }
     Ok(capnp::serialize::write_message_to_words(&message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{car, car_params, encode, event, input, saved, Error, Input, Packet, Status};
+
+    #[test]
+    fn pose_needs_sensor_validity_even_when_the_angular_rate_is_valid() -> Result<(), Error> {
+        for sensors_ok in [false, true] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut pose = root.init_live_pose();
+            pose.set_inputs_o_k(true);
+            pose.set_posenet_o_k(true);
+            pose.set_sensors_o_k(sensors_ok);
+            pose.init_angular_velocity_device().set_valid(true);
+            let (_, sample) = input(message.get_root_as_reader::<event::Reader>()?)?;
+            let Input::Pose { valid, .. } = sample else {
+                panic!("expected a pose");
+            };
+            assert_eq!(valid, sensors_ok);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_valid_bounded_delay_seeds_are_restored() -> Result<(), Error> {
+        let mut message = capnp::message::Builder::new_default();
+        message
+            .init_root::<car_params::Builder>()
+            .set_car_fingerprint("test car");
+        let previous = capnp::serialize::write_message_to_words(&message);
+        let current = car(&previous)?;
+        let mut packet = Packet {
+            delay: 0.25,
+            estimate: 0.25,
+            std: 0.,
+            valid_blocks: 5,
+            percent: 100,
+            status: Status::Estimated,
+            points: None,
+        };
+        let read = |p: &Packet, valid| saved(&encode(p, 42, valid)?, &previous, &current);
+        assert_eq!(read(&packet, true)?, (0.25, 5));
+        assert!(read(&packet, false).is_err());
+        for count in [-1, 51] {
+            packet.valid_blocks = count;
+            assert!(read(&packet, true).is_err());
+        }
+        packet.valid_blocks = 50;
+        assert_eq!(read(&packet, true)?, (0.25, 50));
+        for delay in [f64::NAN, f64::INFINITY, -1., 0., 1.5] {
+            packet.estimate = delay;
+            assert!(read(&packet, true).is_err());
+        }
+        packet.status = Status::Unestimated;
+        packet.valid_blocks = 0;
+        packet.estimate = 0.375;
+        assert_eq!(read(&packet, true)?, (0.375, 0));
+        packet.status = Status::Invalid;
+        assert!(read(&packet, true).is_err());
+        Ok(())
+    }
 }

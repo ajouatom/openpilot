@@ -43,6 +43,18 @@ pub fn visible<'a>(
     primary_distance: Option<f64>,
     protected: &HashSet<Identity>,
 ) -> Vec<&'a Point> {
+    visible_scoped(scoped, primary_distance, |point| {
+        !protected.is_empty() && protected.contains(&point.identity())
+    })
+    .map(|value| value.point)
+    .collect()
+}
+
+pub(crate) fn visible_scoped<'s, 'p: 's>(
+    scoped: &'s [Scoped<'p>],
+    primary_distance: Option<f64>,
+    protected: impl Fn(&Point) -> bool + 's,
+) -> impl Iterator<Item = &'s Scoped<'p>> + 's {
     let overlap = 1.8 + 0.12;
     let primary = primary_distance.filter(|value| value.is_finite() && *value > 0.);
     let mut nearest = [f64::INFINITY; 2];
@@ -52,17 +64,13 @@ pub fn visible<'a>(
             nearest[side] = minimum(nearest[side], value.distance);
         }
     }
-    scoped
-        .iter()
-        .filter(|value| {
-            value.distance < 5.
-                || value.projection.d_path.abs() <= overlap
-                || protected.contains(&value.point.identity())
-                || primary.is_some_and(|distance| value.distance < distance)
-                || value.distance <= nearest[usize::from(value.projection.d_path > 0.)] + 1.
-        })
-        .map(|value| value.point)
-        .collect()
+    scoped.iter().filter(move |value| {
+        value.distance < 5.
+            || value.projection.d_path.abs() <= overlap
+            || protected(value.point)
+            || primary.is_some_and(|distance| value.distance < distance)
+            || value.distance <= nearest[usize::from(value.projection.d_path > 0.)] + 1.
+    })
 }
 
 pub fn turning_entry_allowed(point: &Point, d_path: f64, yaw: f64, cross_sensor: bool) -> bool {

@@ -7,6 +7,15 @@ use crate::{
 };
 use openpilot_control_policy::math::{interp, maximum};
 
+fn reset_warning(status: i32, now: f64, last: &mut f64) -> Option<i32> {
+    if status != 0 && now > *last + 5. {
+        *last = now;
+        Some(status)
+    } else {
+        None
+    }
+}
+
 impl LongitudinalMpc {
     pub fn update(
         &mut self,
@@ -206,10 +215,13 @@ impl LongitudinalMpc {
                 }
             }
         }
+        if self.solution_status != 0 {
+            return Ok(warning);
+        }
         if mode == PlannerMode::Acc {
             self.predicted_danger_margin = 1000.;
             if input.radar.lead_one.status {
-                let margins: Vec<_> = TIMES
+                let margins = TIMES
                     .iter()
                     .enumerate()
                     .filter(|(_, time)| **time > 0.2 && **time < 3.)
@@ -218,9 +230,8 @@ impl LongitudinalMpc {
                             - self.x[i][0]
                             - self.danger_factor
                                 * trajectory::safe_distance(self.x[i][1], following, brake, stop)
-                    })
-                    .collect();
-                self.predicted_danger_margin = trajectory::numpy_min(&margins);
+                    });
+                self.predicted_danger_margin = trajectory::numpy_min_iter(margins);
             }
         }
         let crashed = TIMES
@@ -266,6 +277,13 @@ impl LongitudinalMpc {
             Statistic::IntegratorTime,
         ]
         .map(|field| self.solver.statistic(field));
+        // Preserve the failed solve's status and warning cooldown across
+        // recovery. Coasting and publication both consume this status.
+        let warning = reset_warning(self.solution_status, clock(), &mut self.last_warning);
+        if self.solution_status != 0 {
+            self.reset_solver()?;
+            return Ok(warning);
+        }
         for (stage, row) in self.x.iter_mut().enumerate() {
             self.solver.get(stage, Field::State, row)?;
         }
@@ -278,15 +296,21 @@ impl LongitudinalMpc {
         for (i, value) in self.previous_acceleration.iter_mut().enumerate() {
             *value = interp(TIMES[i] + self.dt, &TIMES, &self.acceleration)?;
         }
-        let now = clock();
-        let mut warning = None;
-        if self.solution_status != 0 {
-            if now > self.last_warning + 5. {
-                self.last_warning = now;
-                warning = Some(self.solution_status);
-            }
-            self.reset()?;
-        }
-        Ok(warning)
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reset_warning;
+
+    #[test]
+    fn solver_status_and_warning_cooldown_are_independent() {
+        let mut last = 0.;
+        assert_eq!(reset_warning(4, 6., &mut last), Some(4));
+        assert_eq!(reset_warning(1, 6.05, &mut last), None);
+        assert_eq!(reset_warning(0, 10., &mut last), None);
+        assert_eq!(reset_warning(3, 11., &mut last), None);
+        assert_eq!(reset_warning(3, 11.05, &mut last), Some(3));
     }
 }

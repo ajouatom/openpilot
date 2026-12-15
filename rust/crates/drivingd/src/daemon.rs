@@ -1,10 +1,10 @@
 use crate::{process, Options};
-use openpilot_cereal::car_capnp::car_params;
+use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, parameters,
+    indicator, jetlink, noo, noo_aux, parameters,
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
@@ -204,10 +204,15 @@ pub fn run(
         openpilot_jetlink::status::MODEL_STATUS,
     ));
     let mut frame_count = 0u64;
+    let mut noo_aux_filter = noo_aux::Filter::default();
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
+    // Reuse an empty instruction after carrotMan stops publishing.
+    let mut empty = capnp::message::Builder::new_default();
+    empty.init_root::<carrot_man::Builder>();
+    let idle_navigation = empty.get_root_as_reader::<carrot_man::Reader>()?;
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -313,12 +318,58 @@ pub fn run(
             [1.0, 0.0]
         };
         let usb_navigation = runtime.usb_navigation_model();
+        // NOO input v0: built at 5 Hz for the log, every frame for NavModelCommand 2.
+        let v_ego = f64::from(sources.car.get_v_ego());
+        let noo_now = process::monotonic();
+        let rpy = sources
+            .calibration
+            .get_rpy_calib()
+            .ok()
+            .filter(|rpy| rpy.len() == 3)
+            .map(|rpy| [rpy.get(0), rpy.get(1), rpy.get(2)].map(f64::from));
+        let noo_log = frame_count.is_multiple_of(4);
+        let navi_only = || noo::Inputs {
+            navi: noo::read_navi(&subscribers.state, noo_now).unwrap_or(None),
+            recog: None,
+        };
+        let noo_inputs = if noo_log {
+            Some(noo::read(&subscribers.state, rpy, v_ego, noo_now))
+        } else {
+            (navigation_input.mode() == 2).then(navi_only)
+        };
+        let noo_vector = noo_inputs.as_ref().map(noo::vector);
+        if let Some(inputs) = noo_inputs.as_ref() {
+            noo_aux_filter.set_turn(noo_aux::turn(inputs), noo_now);
+            let lanes = inputs.navi.as_ref().and_then(|n| n.lanes.as_ref());
+            noo_aux_filter
+                .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
+        }
         let navigation = navigation_input
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
-                f64::from(sources.car.get_v_ego()),
+                v_ego,
+                || match noo_vector {
+                    Some(vector) => noo::without_recognizer(vector),
+                    // The mode can change in update() on the same frame.
+                    None => noo::model_vector(&navi_only()),
+                },
             )
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
+        if let (true, Some(inputs), Some(vector)) =
+            (noo_log, noo_inputs.as_ref(), noo_vector.as_ref())
+        {
+            if inputs.navi.is_some() || inputs.recog.is_some() {
+                publishers.send(
+                    "nooInput",
+                    &noo::message(
+                        vector,
+                        inputs,
+                        (noo_now * 1e9) as u64,
+                        navigation_input.mode(),
+                    )?,
+                )?;
+            }
+        }
         if let Some(model) = usb_navigation {
             model.set_navigation(&navigation)?;
         }
@@ -423,13 +474,31 @@ pub fn run(
         let inference_finished = process::monotonic();
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
         let published = prediction.is_some();
+        let mut model_valid = false;
         if let Some(prediction) = prediction {
+            // Use the current lines for desire, but commit the filter only once
+            // this frame has passed the same publication deadline as modelV2.
+            let mut noo_line_block = [false; 2];
+            let pending_aux = prediction.noo_aux.as_ref().map(|aux| {
+                let aux_now = process::monotonic();
+                let mut next = noo_aux_filter.clone();
+                let out = next.update(aux, v_ego, aux_now);
+                noo_line_block = out.line_block;
+                (aux, next, out, (aux_now * 1e9) as u64, noo_aux::boot_ns())
+            });
             let config = if (publication.desire.frame + 1).is_multiple_of(100) {
                 Some(parameters::desire_config(&params)?)
             } else {
                 None
             };
             let now = process::timestamp()?;
+            let desire_now = now as f64 * 1e-9;
+            let navigation = if subscribers.state.topic("carrotMan")?.fresh(desire_now, 1.) {
+                sources.navigation
+            } else {
+                idle_navigation
+            };
+            let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
                 Output {
@@ -454,9 +523,16 @@ pub fn run(
                 },
                 Sources {
                     car: sources.car,
-                    navigation: sources.navigation,
+                    navigation,
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
+                    // 12-09 drive (00000d14): the aux head's stop line jumped 8-24 m and
+                    // held left turns past TMAP's point, and its lines held right turns
+                    // to the end; turn timing is the recognizer's line and TMAP again.
+                    stop_line: bus::stop_line(&subscribers.state, rpy, v_ego, desire_now),
                     radar: sources.radar,
+                    noo_line_block,
+                    // Off since the 12-09 drive (see stop_line above); logged in nooAux.
+                    noo_turn_lines: None,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(
@@ -465,13 +541,45 @@ pub fn run(
                         &params,
                         &publication.desire,
                         support.kick_no_lever,
-                        process::monotonic(),
+                        desire_now,
                     )?,
                 },
                 || config.clone().unwrap_or_default(),
                 |allowed| commands.read(allowed, process::monotonic()),
             )?;
-            let fresh = external.valid_at_publish();
+            model_valid = messages
+                .model
+                .get_root_as_reader::<event::Reader>()?
+                .get_valid();
+            let mut fresh = true;
+            if let Some((aux, next, mut out, mono_ns, boot_ns)) = pending_aux {
+                fresh = external.valid_at_publish();
+                out.valid &= model_valid && fresh;
+                if out.valid {
+                    noo_aux_filter = next;
+                }
+                publishers.send(
+                    "nooAux",
+                    &noo_aux::message(aux, &out, frame.metadata.frame_id, mono_ns, boot_ns)?,
+                )?;
+            }
+            fresh = fresh && external.valid_at_publish();
+            // A Jetlink frame may expire while publication is built.
+            model_valid &= fresh;
+            if model_valid {
+                noo_aux_filter.lane_change(
+                    match publication.desire.lane_change_state {
+                        openpilot_desire::types::State::Off => 0,
+                        openpilot_desire::types::State::PreLaneChange => 1,
+                        openpilot_desire::types::State::Starting => 2,
+                        openpilot_desire::types::State::Finishing => 3,
+                    },
+                    publication.desire.lane_change_direction,
+                );
+            } else {
+                // Never smooth the next action against a rejected model frame.
+                state.previous_action = previous_action;
+            }
             jetlink::persist(&params, &mut external_stored, &external.status)?;
             jetlink::publication(&mut messages, &external.status, fresh)?;
             publishers.send(
@@ -495,10 +603,7 @@ pub fn run(
             if let Some(active_recovery) = &mut recovery {
                 let now = process::monotonic();
                 let camera_age = now - frame.metadata.timestamp_eof as f64 * 1e-9;
-                let healthy = published
-                    && !external_frame
-                    && calibration.seen()
-                    && (0. ..0.15).contains(&camera_age);
+                let healthy = model_valid && !external_frame && (0. ..0.15).contains(&camera_age);
                 let join_topics = ["carState", "selfdriveState", "carControl"];
                 let mut valid = [false; 3];
                 let mut received = [0.; 3];

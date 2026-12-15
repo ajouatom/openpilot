@@ -35,22 +35,30 @@ impl CarrotPlanner {
             Some(source) => source.policy()?,
             None => false,
         };
+        let resumed = self.signal_detection_suspended && !suspended;
         self.signal_policy(input, suspended);
-        self.signal_lead_present = input.radar.lead_one.status;
+        self.signal_lead_present = input.traffic_lead();
         self.parameters_update(parameters)?;
-        self.vehicle_navi_junction_accel_limited = input.navigation.is_some_and(|nav| {
+        // Guidance older than 1 s limits nothing.
+        let navigation = input.current_navigation(mono_clock);
+        self.vehicle_navi_junction_accel_limited = navigation.is_some_and(|nav| {
             self.config.vehicle_navi_junction_assist
                 && matches!(nav.vehicle_navi_junction_type, 1 | 2)
                 && (0..=300).contains(&nav.vehicle_navi_junction_distance)
                 && input.car.v_ego > 10.0
                 && !input.car.gas_pressed
         });
-        self.detector.update(&TrafficSample {
-            valid: input.mode_checks,
-            dt: 0.05,
-            ego_speed: input.car.v_ego,
-            lead: input.radar.lead_one,
-        });
+        self.observe_model(input.model_ns);
+        // A live radar refresh reuses the camera's 50 ms step. It can
+        // invalidate evidence immediately, but cannot add another step.
+        if self.model_updated || !input.mode_checks {
+            self.detector.update(&TrafficSample {
+                valid: input.mode_checks,
+                dt: 0.05,
+                ego_speed: input.car.v_ego,
+                lead: input.radar.lead_one,
+            });
+        }
         if self.config.automatic_mode > 0 && !self.disable_auto {
             self.driving_mode = self.detector.mode(self.config.automatic_mode);
         }
@@ -100,59 +108,67 @@ impl CarrotPlanner {
             self.traffic_starting_count = 0;
         }
         let cruise_kph = self.eco_control(input.car.v_ego_cluster * 3.6, cruise_kph);
-        let (cruise_kph, atc_active) = self.navigation(
-            input,
-            input.current_navigation(mono_clock),
-            cruise_kph,
-            clock,
-        );
+        let (cruise_kph, atc_active) = self.navigation(input, navigation, cruise_kph, clock);
         self.atc_active = atc_active;
         let mut cruise = cruise_kph * (1. / 3.6);
         if input.car.v_clu_ratio > 0.5 {
             cruise *= input.car.v_clu_ratio;
         }
         self.fake_cruise_distance = 0.;
+        let previous_traffic = self.traffic_state;
+        // carrot 00d9cae3b red-light slow-roll hold: while a red stop rolls
+        // to the line below 3 m/s, a green/off frame does not end it (the
+        // model planned "go" 2 m before a red line and the car accelerated
+        // 1.4 -> 10 km/h). Once stopped, a green starts the car as before.
+        let approaching = self.x_state == XState::E2eStop;
+        let slow_roll = approaching && input.car.v_ego < 3.;
+        if self.signal_detection_suspended {
+            self.traffic_state = TrafficState::Off;
+            self.stop_sign_count = 0;
+            self.start_sign_count = 0;
+        } else {
+            self.check_stopping(input, cruise, resumed)?;
+        }
+        let detect = self.driving_mode != DrivingMode::High && self.config.traffic_light_mode != 0;
+        if !detect {
+            self.traffic_state = TrafficState::Off;
+        }
+        // Off can mean an inconclusive frame or an unconfirmed start.
+        // Neither should move an active line or remove it from the MPC.
+        let hold_line = approaching
+            && detect
+            && !self.signal_detection_suspended
+            && self.stop_distance < 300.
+            && self.traffic_state != TrafficState::Red
+            && (slow_roll || self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES);
+        // A paddle stop keeps its target the same way (joongyu01).
+        let stop_hold = self.paddle.stop || slow_roll || hold_line;
         let position = *input
             .model
             .position
             .x
             .get(31)
             .ok_or(Error::Contract("missing traffic stop horizon"))?;
-        self.stop_filter.push(position);
-        self.stop_filter2.push(self.stop_filter.median()?);
-        self.x_stop = self.stop_filter2.mean()?;
+        // A go horizon must not move the filtered line away if red returns.
+        if self.model_updated && !hold_line {
+            self.stop_filter.push(position);
+            self.stop_filter2.push(self.stop_filter.median()?);
+            self.x_stop = self.stop_filter2.mean()?;
+        }
         let stop_raw = self.x_stop;
         let stop_rl = match self.stop_x_rate_limited {
             None => stop_raw,
+            Some(previous) if !self.model_updated || hold_line => previous,
             Some(previous) if stop_raw > previous => stop_raw,
             Some(previous) => maximum(previous - (input.car.v_ego * 0.05 + 0.5), stop_raw),
         };
         self.stop_x_rate_limited = Some(stop_rl);
         let mut stop_model = stop_rl;
-        let previous_traffic = self.traffic_state;
-        // carrot 00d9cae3b red-light slow-roll hold: while a red stop rolls
-        // to the line below 3 m/s, a green/off frame does not end it (the
-        // model planned "go" 2 m before a red line and the car accelerated
-        // 1.4 -> 10 km/h). Once stopped, a green starts the car as before.
-        // A paddle stop keeps its target the same way (joongyu01).
-        let stop_hold =
-            self.paddle.stop || (self.x_state == XState::E2eStop && input.car.v_ego < 3.);
-        if self.signal_detection_suspended {
-            self.traffic_state = TrafficState::Off;
-            self.stop_sign_count = 0;
-            self.start_sign_count = 0;
-        } else {
-            self.check_stopping(input, cruise)?;
-        }
-        if self.driving_mode == DrivingMode::High || self.config.traffic_light_mode == 0 {
-            self.traffic_state = TrafficState::Off;
-        }
         let start_read = match signals.as_deref_mut() {
             Some(source) => Some(source.start()?),
             None => None,
         };
-        let lead = input.radar.lead_one;
-        let lead_follow = super::signal::lead_in_stop_range(lead.status, lead.d_rel, stop_raw);
+        let lead_follow = input.lead_in_stop_range(stop_raw);
         let start_hold = self.signal_start(input, start_read.as_ref(), lead_follow);
         if let (Some(source), Some(decision)) = (signals.as_deref_mut(), &self.start_decision) {
             source.record_start(decision, input.car.v_ego, stop_rl)?;
@@ -178,24 +194,31 @@ impl CarrotPlanner {
                 clock,
             )?;
         }
-        // The slow-roll hold keeps its stop target through off/green frames.
+        // A lead handover or a driver override still ends the stop immediately.
         if (matches!(self.traffic_state, TrafficState::Off | TrafficState::Green) && !stop_hold)
             || !self.stopping()
         {
             stop_model = 1000.;
         }
+        let travel = if self.model_updated {
+            input.car.v_ego * 0.05
+        } else {
+            0.
+        };
         if self.user_stop_distance >= 0. && !start_hold {
             self.signal_stop_owned = false;
             if self.signal_detection_suspended {
                 stop_model = 0.;
             }
-            self.user_stop_distance = maximum(0., self.user_stop_distance - input.car.v_ego * 0.05);
+            self.user_stop_distance = maximum(0., self.user_stop_distance - travel);
             self.actual_stop_distance = self.user_stop_distance;
             self.x_state = if self.user_stop_distance > 0. {
                 XState::E2eStop
             } else {
                 XState::E2eStopped
             };
+        } else {
+            self.actual_stop_distance = maximum(0., self.actual_stop_distance - travel);
         }
         self.mode = if start_hold {
             PlannerMode::Acc
@@ -204,7 +227,6 @@ impl CarrotPlanner {
         } else {
             mode
         };
-        self.actual_stop_distance = maximum(0., self.actual_stop_distance - input.car.v_ego * 0.05);
         if stop_model == 1000. {
             self.actual_stop_distance = 0.;
         } else if self.actual_stop_distance > 0. {
@@ -220,7 +242,7 @@ impl CarrotPlanner {
             None
         };
         let first = |values: &[f64]| values.first().copied().unwrap_or(f64::NAN);
-        self.traffic_stop_model_lead_offset = self.matcher.update(&ModelLeadInput {
+        let observation = ModelLeadInput {
             stop_active: self.stopping() && stop < 300.,
             allow_confirmation: self.traffic_state == TrafficState::Red && input.car.v_ego > 0.3,
             active_lead: input.radar.lead_one.status,
@@ -231,7 +253,10 @@ impl CarrotPlanner {
             lead_x_std: lead.map_or(f64::NAN, |lead| first(&lead.x_std)),
             lead_y_std: lead.map_or(f64::NAN, |lead| first(&lead.y_std)),
             lead_v_std: lead.map_or(f64::NAN, |lead| first(&lead.v_std)),
-        })?;
+        };
+        self.traffic_stop_model_lead_offset = self
+            .matcher
+            .update_frame(&observation, self.model_updated)?;
         if let Some(hint) = self.paddle.hint_speed(self.stopping(), input.car.v_ego) {
             cruise = hint;
         }

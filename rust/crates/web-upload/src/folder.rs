@@ -1,13 +1,13 @@
 use crate::{
     api_url,
     compatibility::{or_empty, remote_size, truncate, truth},
-    http::{auth, Body, Client, Request},
+    http::{auth, Body, Client, Replayable, Request},
     Error,
 };
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Seek},
     path::Path,
 };
 pub const CHUNK_SIZE: usize = 1024 * 1024;
@@ -104,17 +104,7 @@ impl FolderUpload<'_> {
             let mut last_error = None;
             for _ in 0..2 {
                 observer.check()?;
-                let mut stream = Stream {
-                    path: &path,
-                    file: None,
-                    observer,
-                    filename: &filename,
-                    size,
-                    sent: 0,
-                    started: false,
-                    ended: false,
-                    error: None,
-                };
+                let mut stream = Stream::new(&path, observer, &filename, size);
                 let mut headers = auth(self.token);
                 headers.insert("Content-Type".into(), "application/octet-stream".into());
                 headers.insert("X-File-Size".into(), size.to_string());
@@ -143,6 +133,11 @@ impl FolderUpload<'_> {
                         )));
                     }
                     let remote = remote_size(body.get("size"))?;
+                    if sent != size {
+                        return Err(Error::Source(format!(
+                            "incomplete upload for {filename}: sent {sent}, expected {size}"
+                        )));
+                    }
                     if remote != i128::from(sent) {
                         return Err(Error::Source(format!(
                             "size mismatch for {filename}: sent {sent}, remote {remote}"
@@ -183,9 +178,37 @@ struct Stream<'a, 'b> {
     ended: bool,
     error: Option<Error>,
 }
-impl Stream<'_, '_> {
+impl Replayable for Stream<'_, '_> {
+    fn restart(&mut self) -> io::Result<()> {
+        if let Some(error) = &self.error {
+            return Err(io::Error::other(error.to_string()));
+        }
+        if let Some(file) = &mut self.file {
+            file.rewind()?;
+        }
+        self.started = false;
+        self.ended = false;
+        self.sent = 0;
+        Ok(())
+    }
+}
+impl<'a, 'b> Stream<'a, 'b> {
+    fn new(path: &'a Path, observer: &'a mut Observer<'b>, name: &'a str, size: u64) -> Self {
+        Self {
+            path,
+            file: None,
+            observer,
+            filename: name,
+            size,
+            sent: 0,
+            started: false,
+            ended: false,
+            error: None,
+        }
+    }
+
     fn read_chunk(&mut self, output: &mut [u8]) -> Result<usize, Error> {
-        if self.ended {
+        if self.ended || output.is_empty() {
             return Ok(0);
         }
         if !self.started {
@@ -197,25 +220,25 @@ impl Stream<'_, '_> {
                 chunk: 0,
             })?;
             self.observer.check()?;
-            self.file = Some(File::open(self.path)?);
-        }
-        self.observer.check()?;
-        let limit = output.len().min(CHUNK_SIZE);
-        let mut size = 0;
-        if let Some(file) = &mut self.file {
-            while size < limit {
-                let count = file.read(&mut output[size..limit])?;
-                if count == 0 {
-                    break;
-                }
-                size += count;
+            if self.file.is_none() {
+                self.file = Some(File::open(self.path)?);
             }
         }
+        self.observer.check()?;
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| Error::Source("upload file unavailable".into()))?;
+        let remaining = usize::try_from(self.size - self.sent).unwrap_or(usize::MAX);
+        let size = output.len().min(CHUNK_SIZE).min(remaining);
         if size == 0 {
+            if file.metadata()?.len() != self.size {
+                return Err(Error::Source("upload file size changed".into()));
+            }
             self.ended = true;
-            self.file = None;
             return Ok(0);
         }
+        file.read_exact(&mut output[..size])?;
         self.sent +=
             u64::try_from(size).map_err(|_| Error::Source("chunk length overflow".into()))?;
         self.observer.progress(Progress {
@@ -236,6 +259,77 @@ impl Read for Stream<'_, '_> {
                 self.error = Some(error);
                 Err(io::Error::other(message))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streamed_body_restarts_after_partial_reads_and_eof() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rlog");
+        fs::write(&path, b"abcdef").unwrap();
+        let mut updates = Vec::new();
+        let mut progress = |event: Progress<'_>| {
+            updates.push((event.sent, event.chunk));
+            Ok(())
+        };
+        let mut observer = Observer {
+            cancel: None,
+            progress: Some(&mut progress),
+        };
+        let mut stream = Stream::new(&path, &mut observer, "rlog", 6);
+        let mut body = Body::Stream(&mut stream);
+        assert_eq!(body.read(&mut []).unwrap(), 0);
+        let mut prefix = [0; 2];
+        body.read_exact(&mut prefix).unwrap();
+        assert_eq!(&prefix, b"ab");
+        for _ in 0..2 {
+            body.restart().unwrap();
+            let mut bytes = [0; 6];
+            body.read_exact(&mut bytes).unwrap();
+            assert_eq!(&bytes, b"abcdef");
+            assert_eq!(body.read(&mut prefix).unwrap(), 0);
+        }
+        assert_eq!(updates, [(0, 0), (2, 2), (0, 0), (6, 6), (0, 0), (6, 6)]);
+    }
+
+    #[test]
+    fn cancellation_is_checked_again_before_replaying_a_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rlog");
+        fs::write(&path, b"abc").unwrap();
+        let canceled = std::cell::Cell::new(false);
+        let mut cancel = || canceled.get();
+        let mut observer = Observer {
+            cancel: Some(&mut cancel),
+            progress: None,
+        };
+        let mut stream = Stream::new(&path, &mut observer, "rlog", 3);
+        let mut chunk = [0; 3];
+        assert_eq!(stream.read(&mut chunk).unwrap(), 3);
+        stream.restart().unwrap();
+        canceled.set(true);
+        assert!(stream.read(&mut chunk).is_err());
+        assert!(matches!(stream.error, Some(Error::Canceled)));
+        assert_eq!(stream.sent, 0);
+    }
+
+    #[test]
+    fn source_length_changes_do_not_look_like_completed_uploads() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rlog");
+        fs::write(&path, b"abc").unwrap();
+        for size in [2, 4] {
+            let mut observer = Observer::default();
+            let mut stream = Stream::new(&path, &mut observer, "rlog", size);
+            let mut bytes = Vec::new();
+            assert!(stream.read_to_end(&mut bytes).is_err());
+            assert!(bytes.len() <= size as usize);
+            assert!(stream.restart().is_err());
         }
     }
 }

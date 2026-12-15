@@ -62,21 +62,27 @@ fn road_curvature(s: &Sample<'_>, lookahead: f64) -> Option<f64> {
         // against steeringAngleDeg: -0.98 on 00000cf5).
         Some((yl - 2. * ym + y0) / half.powi(2))
     };
-    let lines: Vec<f64> = [(s.left_prob, s.left_y), (s.right_prob, s.right_y)]
-        .into_iter()
-        .filter(|(prob, _)| *prob >= LINE_PROB_MIN)
-        .filter_map(|(_, ys)| bend(ys))
-        .collect();
-    (!lines.is_empty()).then(|| lines.iter().sum::<f64>() / lines.len() as f64)
+    let mut sum = 0.;
+    let mut count = 0_u8;
+    for (prob, ys) in [(s.left_prob, s.left_y), (s.right_prob, s.right_y)] {
+        if (LINE_PROB_MIN..=1.).contains(&prob) {
+            if let Some(curvature) = bend(ys).filter(|k| k.is_finite()) {
+                sum += curvature;
+                count += 1;
+            }
+        }
+    }
+    (count > 0).then(|| sum / f64::from(count))
 }
 
 /// The curvature (1/m, + right) one step should add; see the module notes.
 #[must_use]
 pub fn target(s: &Sample<'_>) -> f64 {
-    let gain = s.gain.min(GAIN_MAX);
-    if gain <= 1.
+    if !s.gain.is_finite()
+        || s.gain <= 1.
         || !s.jetlink
         || !s.starting
+        || !s.speed.is_finite()
         || s.speed < MIN_SPEED
         || !s.model_curvature.is_finite()
     {
@@ -89,6 +95,7 @@ pub fn target(s: &Sample<'_>) -> f64 {
     if road.abs() > ROAD_CURVATURE_MAX {
         return 0.;
     }
+    let gain = s.gain.min(GAIN_MAX);
     let limit = ACCEL_MAX / s.speed.powi(2);
     ((gain - 1.) * (s.model_curvature - road)).clamp(-limit, limit)
 }
@@ -101,9 +108,17 @@ pub struct LaneChangeBoost {
 
 impl LaneChangeBoost {
     pub fn update(&mut self, sample: &Sample<'_>) -> f64 {
+        if !sample.speed.is_finite() || sample.speed < 0. {
+            self.value = 0.;
+            return 0.;
+        }
         let target = target(sample);
-        let step = RATE * DT / sample.speed.max(MIN_SPEED).powi(2);
+        let speed_sq = sample.speed.max(MIN_SPEED).powi(2);
+        let step = RATE * DT / speed_sq;
         self.value += (target - self.value).clamp(-step, step);
+        // A curvature retained from a lower speed can exceed the cap at this speed.
+        let limit = ACCEL_MAX / speed_sq;
+        self.value = self.value.clamp(-limit, limit);
         if !self.value.is_finite() {
             self.value = 0.;
         }
@@ -184,6 +199,46 @@ mod tests {
             0.,
             "100 m radius"
         );
+    }
+
+    #[test]
+    fn malformed_inputs_do_not_request_extra_steering() {
+        let (l, r) = lines(0., 0.);
+        let mut s = sample(1.7, 1e-3, &l, &r);
+        for invalid in [f64::NAN, f64::INFINITY] {
+            s.gain = invalid;
+            assert_eq!(target(&s), 0.);
+            s.gain = 1.7;
+            s.speed = invalid;
+            assert_eq!(target(&s), 0.);
+            s.speed = 17.5;
+        }
+        s.left_prob = 1.1;
+        s.right_prob = f64::NAN;
+        assert_eq!(target(&s), 0.);
+        s.right_prob = 0.9;
+        assert!(target(&s) > 0.);
+    }
+
+    #[test]
+    fn retained_boost_respects_the_current_speed_in_both_directions() {
+        let (l, r) = lines(0., 0.);
+        for k in [-4e-3, 4e-3] {
+            let mut s = sample(2.5, k, &l, &r);
+            let mut boost = LaneChangeBoost::default();
+            for _ in 0..100 {
+                boost.update(&s);
+            }
+            assert!((boost.value.abs() * s.speed.powi(2) - ACCEL_MAX).abs() < 1e-9);
+            s.speed = 25.;
+            s.starting = false;
+            let accel = boost.update(&s) * s.speed.powi(2);
+            assert!(accel * k > 0. && accel.abs() <= ACCEL_MAX + 1e-12);
+            s.speed = f64::NAN;
+            assert_eq!(boost.update(&s), 0.);
+            s.speed = 17.5;
+            assert_eq!(boost.update(&s), 0.);
+        }
     }
 
     #[test]

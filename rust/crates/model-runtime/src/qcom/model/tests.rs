@@ -22,6 +22,9 @@ impl Driver for HostDriver {
         self.1.set(self.1.get() + 1);
         Ok(HostMemory(vec![0xa5; size]))
     }
+    fn map_user(&mut self, address: u64, _size: usize) -> io::Result<u64> {
+        Ok(address)
+    }
     fn submit(&mut self, _address: u64, _size: usize) -> io::Result<u32> {
         self.0.set(self.0.get() + 1);
         Ok(self.0.get())
@@ -33,6 +36,113 @@ impl Driver for HostDriver {
     fn close(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+fn pair_program() -> ProgramImage {
+    ProgramImage {
+        image_size: 128,
+        prg_offset: 0,
+        brnchstck: 0,
+        pvtmem: 0,
+        shmem: 0,
+        samp_cnt: 0,
+        samplers: vec![],
+        buf_offs: vec![0, 8],
+        tex_cnt: 0,
+        ibo_cnt: 0,
+        ibo_off: 0,
+        tex_off: 0,
+        samp_off: 0,
+        consts_info: vec![],
+        fregs: 0,
+        hregs: 0,
+        pvtmem_size_per_item: 0,
+        pvtmem_size_total: 0,
+        hw_stack_offset: 1024,
+        shared_size: 0,
+        max_threads: 1,
+        kernargs_alloc_size: 16,
+        image: vec![0; 128],
+    }
+}
+
+#[test]
+fn mixed_arguments_keep_buffer_and_scalar_offsets_separate_from_images() -> Result<(), Error> {
+    use super::super::Argument;
+    let mut program = pair_program();
+    program.tex_cnt = 1;
+    program.ibo_off = 64;
+    program.tex_off = 64;
+    program.kernargs_alloc_size = 128;
+    program.buf_offs.push(16);
+    let image = 0x1_0000_5000u64;
+    let args = [
+        Argument::Buffer { address: 0x2000 },
+        Argument::Image {
+            address: image,
+            width: 1,
+            height: 1,
+            pitch: 64,
+            element_bytes: 4,
+        },
+        Argument::Buffer { address: 0x3000 },
+    ];
+    let bytes = program.arguments(&args, &[17])?;
+    assert_eq!(&bytes[..8], &0x2000u64.to_le_bytes());
+    assert_eq!(&bytes[8..16], &0x3000u64.to_le_bytes());
+    assert_eq!(&bytes[16..20], &17u32.to_le_bytes());
+    assert_eq!(&bytes[80..88], &image.to_le_bytes());
+    assert!(program.arguments(&args, &[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn rebinding_one_input_keeps_the_other_address_in_the_same_kernel() -> Result<(), Error> {
+    let graph = serde_json::json!({
+        "version": 1, "backend": "qcom-cl", "arch": "a630", "weights_sha256": "0".repeat(64),
+        "allocations": [{"bytes": 16}, {"bytes": 16}],
+        "views": [
+            {"allocation": 0, "offset": 0, "bytes": 16},
+            {"allocation": 1, "offset": 0, "bytes": 16},
+            {"allocation": 0, "offset": 4, "bytes": 8}
+        ],
+        "inputs": [{"name": "left", "view": 0}, {"name": "right", "view": 1}],
+        "outputs": [],
+        "kernels": [{
+            "name": "pair", "binary_sha256": "0".repeat(64), "binary_bytes": 128,
+            "arguments": [[{"kind": "buffer"}], [{"kind": "buffer"}]]
+        }],
+        "calls": [{
+            "op": "kernel", "kernel": 0, "views": [2, 1], "scalars": [],
+            "global": [1, 1, 1], "local": [1, 1, 1]
+        }]
+    });
+    let program = pair_program();
+    let bundle = QcomBundle {
+        graph: QcomGraph::parse(&serde_json::to_vec(&graph)?)?,
+        programs: vec![program],
+        weights: vec![],
+    };
+    let driver = HostDriver(Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let mut model = Model::new(bundle, driver)?;
+    let arguments = |model: &Model<HostDriver>| {
+        let buffer = model.input_kernels[&0][0].buffer;
+        let bytes = model.device.read(buffer, 0, 16).unwrap();
+        [0usize, 8].map(|i| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap()))
+    };
+    let internal = arguments(&model);
+    model.bind_input("left", 0x2000, 16)?;
+    model.bind_input("right", 0x3000, 16)?;
+    assert_eq!(arguments(&model), [0x2004, 0x3000]);
+    assert!(model.write_input("left", &[0; 4]).is_err());
+    assert_eq!(arguments(&model), [0x2004, 0x3000]);
+    model.bind_input("left", 0x4000, 16)?;
+    assert_eq!(arguments(&model), [0x4004, 0x3000]);
+    model.write_input("right", &[1; 16])?;
+    assert_eq!(arguments(&model), [0x4004, internal[1]]);
+    model.write_input("left", &[2; 16])?;
+    assert_eq!(arguments(&model), internal);
+    Ok(())
 }
 
 #[test]

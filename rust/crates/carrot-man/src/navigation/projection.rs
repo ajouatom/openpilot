@@ -49,15 +49,36 @@ impl Projector {
         } else {
             None
         };
+        // A route can change without a revision bump. Compare its borrowed
+        // points as before, and copy them only when recording a new key.
+        if !matches!(
+            &self.keys[4],
+            Some(Key::Route(present, revision, points))
+                if *present == c.route_present
+                    && *revision == c.route_revision
+                    && points == &c.route_points
+        ) {
+            self.keys[4] = Some(Key::Route(
+                c.route_present,
+                c.route_revision,
+                c.route_points.clone(),
+            ));
+            self.sequences[4] += 1;
+        }
         let keys = [
-            Key::Speed(primary, secondary, category, c.off_route),
-            Key::Guidance(c.current.clone()),
-            Key::Guidance(c.next.clone()),
-            Key::Receipt(c.position_present, c.position_received_mono_s),
-            Key::Route(c.route_present, c.route_revision, c.route_points.clone()),
-            Key::Receipt(c.traffic_present, c.traffic_received_mono_s),
+            (0, Key::Speed(primary, secondary, category, c.off_route)),
+            (1, Key::Guidance(c.current.clone())),
+            (2, Key::Guidance(c.next.clone())),
+            (
+                3,
+                Key::Receipt(c.position_present, c.position_received_mono_s),
+            ),
+            (
+                5,
+                Key::Receipt(c.traffic_present, c.traffic_received_mono_s),
+            ),
         ];
-        for (index, key) in keys.into_iter().enumerate() {
+        for (index, key) in keys {
             if self.keys[index].as_ref() != Some(&key) {
                 self.keys[index] = Some(key);
                 self.sequences[index] += 1;

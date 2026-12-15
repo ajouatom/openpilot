@@ -254,6 +254,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"MapCarHeading", {PERSISTENT, INT, "2"}},
     {"NavModelCommand", {PERSISTENT, INT, "0"}},
+    {"NooSignalStop", {PERSISTENT, INT, "1"}},
+    {"NooLaneLineGuard", {PERSISTENT, INT, "0"}},
     {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
     {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
 
@@ -398,6 +400,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LanelessCentering", {PERSISTENT, INT, "0"}},
     {"JetlinkLaneChangeBoost", {PERSISTENT, INT, "100"}},
     {"PocketLaneHold", {PERSISTENT, INT, "0"}},
+    {"TurnCurvGain", {PERSISTENT, INT, "100"}},
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},
@@ -405,7 +408,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneChangeBsd", {PERSISTENT, INT, "0"}},
     {"AtcLaneChangeNoBsd", {PERSISTENT, INT, "0"}},
     {"AtcLaneCount", {PERSISTENT, INT, "1"}},
+    {"AtcLaneChangeTime", {PERSISTENT, INT, "8"}},
     {"AtcTurnPointShift", {PERSISTENT, INT, "1"}},
+    {"AtcGapSeek", {PERSISTENT, INT, "0"}},
     {"AtcMerge", {PERSISTENT, INT, "1"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},

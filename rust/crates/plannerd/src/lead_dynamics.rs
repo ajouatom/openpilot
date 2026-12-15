@@ -74,28 +74,31 @@ impl LeadAccelTau {
             self.ordinary_tau = self.tau;
             return self.tau;
         }
-        let mut strength = if measured {
+        if let Some(previous) = self.sample_time {
+            // A single live measurement can be selected for both lead roles.
+            // Never decay tau twice or confirm braking across a clock reversal.
+            if time <= previous {
+                if time < previous {
+                    self.clear_evidence();
+                } else if !measured {
+                    self.previous_strength = 0.;
+                }
+                return self.tau;
+            }
+        }
+        let strength = if measured {
             maximum(0., minimum(1., (-acceleration - 0.5) / (1.5 - 0.5)))
                 * maximum(0., minimum(1., (-jerk - 1.5) / (3. - 1.5)))
         } else {
             0.
         };
-        let mut confirmed = 0.;
-        if let Some(previous) = self.sample_time {
-            if time < previous {
-                strength = 0.;
-            }
-            if time - previous > 0. && time - previous <= 0.15 {
-                confirmed = minimum(strength, self.previous_strength);
-            }
-        }
-        if self.sample_time != Some(time) {
-            self.previous_strength = strength;
-            self.sample_time = Some(time);
-        }
-        if !measured {
-            self.previous_strength = 0.;
-        }
+        let confirmed = if self.sample_time.is_some_and(|last| time - last <= 0.15) {
+            minimum(strength, self.previous_strength)
+        } else {
+            0.
+        };
+        self.previous_strength = strength;
+        self.sample_time = Some(time);
         if acceleration.abs() < 0.5 && jerk.abs() < 0.5 {
             self.tau = 1.5;
             self.ordinary_tau = self.tau;
@@ -110,5 +113,29 @@ impl LeadAccelTau {
             }
         }
         self.tau
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_or_reordered_evidence_cannot_repeat_a_braking_update() {
+        let mut tau = LeadAccelTau::new(1.5);
+        let braking = |time| AccelerationSample {
+            time,
+            acceleration: -2.,
+            jerk: -4.,
+            measured: true,
+        };
+        let initial = tau.update(braking(1.));
+        assert_eq!(tau.update(braking(1.)), initial);
+        assert_eq!(tau.update(braking(0.99)), initial);
+        assert_eq!(tau.snapshot().sample_time, None);
+        let next = tau.update(braking(1.05));
+        assert_eq!(next, tau.snapshot().ordinary_tau);
+        let confirmed = tau.update(braking(1.10));
+        assert!(confirmed < tau.snapshot().ordinary_tau);
     }
 }

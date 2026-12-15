@@ -40,6 +40,8 @@ pub struct CarState {
     pub steering_angle_deg: f64,
     pub can_valid: bool,
     pub can_timeout: bool,
+    pub left_blindspot: bool,
+    pub right_blindspot: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -306,6 +308,9 @@ pub struct TickInput {
     pub gps: GpsInput,
     #[serde(default)]
     pub nav_instruction: Option<InstructionInput>,
+    /// The desire helper waiting in preLaneChange: 1 left, 2 right, 0 not (gap.rs).
+    #[serde(default)]
+    pub lane_change_wait: u8,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -340,32 +345,55 @@ impl LaneGuide {
         distance_m: i64,
         available: &[i64],
     ) -> Option<Self> {
-        let on_route: Vec<i64> = (1..)
+        if !visible || count < 2 || !(1..=count).contains(&current) || distance_m < 0 {
+            return None;
+        }
+        let on_route: Vec<i64> = (1..=count)
             .zip(available)
             .filter(|(_, flag)| **flag != 0)
             .map(|(lane, _)| lane)
             .collect();
-        (visible && count >= 2 && (1..=count).contains(&current) && !on_route.is_empty()).then_some(
-            Self {
-                count,
-                current,
-                on_route,
-                distance: distance_m as f64,
-            },
-        )
+        (!on_route.is_empty()).then_some(Self {
+            count,
+            current,
+            on_route,
+            distance: distance_m as f64,
+        })
     }
 
     /// Lane changes from the car's lane to the nearest route lane when the
     /// guided point is the turn `distance` m ahead (within 80 m).
     pub fn changes_for(&self, distance: f64) -> Option<u8> {
-        if !distance.is_finite() || (self.distance - distance).abs() > 80. {
+        if !(1..=self.count).contains(&self.current)
+            || !distance.is_finite()
+            || !self.distance.is_finite()
+            || (self.distance - distance).abs() > 80.
+        {
             return None;
         }
         let k = self
             .on_route
             .iter()
+            .copied()
+            .filter(|lane| (1..=self.count).contains(lane))
             .map(|lane| (lane - self.current).abs())
             .min()?;
         u8::try_from(k).ok()
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::LaneGuide;
+
+    #[test]
+    fn route_lanes_have_to_exist_on_the_guided_road() {
+        assert!(LaneGuide::from_tmap(true, 2, 1, 60, &[0, 0, 1]).is_none());
+        assert!(LaneGuide::from_tmap(true, 2, 1, -1, &[0, 1]).is_none());
+        let mut g = LaneGuide::from_tmap(true, 3, 2, 60, &[1, 0, 0, 1]).unwrap();
+        assert_eq!(g.on_route, [1]);
+        assert_eq!(g.changes_for(60.), Some(1));
+        g.distance = f64::NAN;
+        assert_eq!(g.changes_for(60.), None);
     }
 }

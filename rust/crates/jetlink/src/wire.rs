@@ -87,24 +87,42 @@ pub fn frame_version(
     gadget: bool,
     version: Version,
 ) -> Result<Vec<u8>, Error> {
-    let length = u32::try_from(payload.len()).map_err(|_| Error::Contract("wire length"))?;
-    let total = HEADER_SIZE + payload.len();
+    frame_with(kind, sequence, payload.len(), gadget, version, |bytes| {
+        bytes.extend_from_slice(payload);
+    })
+}
+
+/// Encode header, payload and transport padding in one allocation. The payload
+/// writer can append camera planes directly from the original input slice.
+pub(crate) fn frame_with(
+    kind: u16,
+    sequence: u32,
+    payload_len: usize,
+    gadget: bool,
+    version: Version,
+    append: impl FnOnce(&mut Vec<u8>),
+) -> Result<Vec<u8>, Error> {
+    let length = u32::try_from(payload_len).map_err(|_| Error::Contract("wire length"))?;
+    let total = HEADER_SIZE + payload_len;
     let pad = if gadget {
         (TX_ALIGN - total % TX_ALIGN) % TX_ALIGN
     } else {
         usize::from(total.is_multiple_of(version.packet_multiple()))
     };
     let flags = if !gadget && pad != 0 { PADDED } else { 0 };
-    let mut bytes = Header {
+    let header = Header {
         kind,
         sequence,
         flags,
         length,
         reserved: 0,
+    };
+    let mut bytes = Vec::with_capacity(total + pad);
+    bytes.extend_from_slice(&header.encode_version(version));
+    append(&mut bytes);
+    if bytes.len() != total {
+        return Err(Error::Contract("wire payload length"));
     }
-    .encode_version(version)
-    .to_vec();
-    bytes.extend(payload);
     bytes.resize(total + pad, 0);
     Ok(bytes)
 }
@@ -139,4 +157,45 @@ pub fn strings() -> Vec<u8> {
     bytes.extend(0x0409u16.to_le_bytes());
     bytes.extend(b"jetlink\0");
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streamed_frames_keep_the_declared_length_and_transport_padding() {
+        for version in [Version::V2, Version::V3] {
+            for gadget in [false, true] {
+                let packet = version.packet_multiple();
+                for size in [packet - 1, packet, packet + 1, TX_ALIGN] {
+                    let len = size - HEADER_SIZE;
+                    let bytes = frame_with(8, 42, len, gadget, version, |out| {
+                        out.extend_from_slice(&[7; 4]);
+                        out.resize(size, 9);
+                    })
+                    .unwrap();
+                    let header = bytes[..HEADER_SIZE].try_into().unwrap();
+                    let h = Header::decode_version(header, version).unwrap();
+                    assert_eq!((h.kind, h.sequence, h.length), (8, 42, len as u32));
+                    let padded = !gadget && size % packet == 0;
+                    assert_eq!(h.flags, if padded { PADDED } else { 0 });
+                    let total = if gadget {
+                        TX_ALIGN
+                    } else {
+                        size + usize::from(padded)
+                    };
+                    assert_eq!(bytes.len(), total);
+                    assert_eq!(&bytes[HEADER_SIZE..HEADER_SIZE + 4], &[7; 4]);
+                    assert!(bytes[HEADER_SIZE + 4..size].iter().all(|&v| v == 9));
+                    assert!(bytes[size..].iter().all(|&v| v == 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_incomplete_frame_cannot_be_padded_into_a_valid_request() {
+        assert!(frame_with(8, 1, 4, true, Version::V3, |_| {}).is_err());
+    }
 }

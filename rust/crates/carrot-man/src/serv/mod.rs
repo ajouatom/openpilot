@@ -1,5 +1,6 @@
 mod detection;
 pub mod fork_cancel;
+mod gap;
 mod gas;
 mod gps;
 pub mod merge;
@@ -49,6 +50,9 @@ pub struct CarrotServ {
     pub turn_floor_until: f64,
     /// Largest wheel angle of the corner being driven (0 on the straight).
     pub corner_peak: f64,
+    /// AtcGapSeek state (gap.rs).
+    #[serde(skip)]
+    pub gap: gap::GapSeek,
     /// On-ramp merge state (merge.rs).
     #[serde(skip)]
     pub merge: merge::Merge,
@@ -63,6 +67,7 @@ impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
             corner_peak: 0.,
+            gap: gap::GapSeek::default(),
             merge: merge::Merge::default(),
             nav: NavigationState::default(),
             speed: SpeedState::default(),

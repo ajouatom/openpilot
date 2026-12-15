@@ -33,15 +33,34 @@ pub fn step(estimator: &mut Estimator, state: &State) -> Result<Actions, Error> 
         estimator.update_points();
     }
     let publish = state.frame() % 5 == 0;
-    let evaluation = if publish {
-        estimator.update_estimate()?
+    let evaluation = if valid && publish {
+        estimator.evaluate(false)?
     } else {
         None
     };
     Ok(Actions {
         valid,
         publish,
-        persist: publish && state.frame() % 1200 == 0,
+        persist: valid && publish && state.frame() % 1200 == 0,
         evaluation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{step, Error, Estimator, State, TOPICS};
+
+    #[test]
+    fn the_first_invalid_publication_cannot_overwrite_live_delay() -> Result<(), Error> {
+        let mut state = State::new(&TOPICS, Default::default())?;
+        state.update(1., &[])?;
+        assert_eq!(state.frame(), 0);
+        let mut estimator = Estimator::new(Default::default(), 0.2)?;
+        estimator.reset(0.35, 5)?;
+        let actions = step(&mut estimator, &state)?;
+        assert!(actions.publish && !actions.valid);
+        assert!(!actions.persist && actions.evaluation.is_none());
+        assert_eq!(estimator.blocks.valid_blocks, 5);
+        Ok(())
+    }
 }

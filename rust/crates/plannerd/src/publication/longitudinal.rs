@@ -155,3 +155,27 @@ fn reason(reason: FastReason) -> FastLeadReason {
         FastReason::SelectionStale => FastLeadReason::SelectionStale,
     }
 }
+
+/// `nooStop`: the NOO stop-line decision and its input, every cycle it runs.
+pub fn noo_stop(owner: &LongitudinalPlanner, now_ns: u64) -> Result<Option<Vec<u8>>, Error> {
+    let Some((car, decision)) = owner.noo.as_ref() else {
+        return Ok(None);
+    };
+    let mut message = Builder::new_default();
+    let mut event = message.init_root::<event::Builder<'_>>();
+    event.set_valid(true);
+    event.set_log_mono_time(now_ns);
+    let mut m = event.init_noo_stop();
+    m.set_enabled(true);
+    m.set_active(decision.active);
+    m.set_hold(decision.hold);
+    m.set_warn(decision.warn);
+    m.set_fault(decision.fault);
+    m.set_distance(decision.distance as f32);
+    m.set_required_decel(decision.required_decel as f32);
+    m.set_reason(decision.reason.as_str());
+    m.set_light(car.light);
+    m.set_stop_line_distance(car.stop_line_distance as f32);
+    m.set_v_ego(car.v_ego as f32);
+    Ok(Some(serialize::write_message_to_words(&message)))
+}

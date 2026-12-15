@@ -134,6 +134,17 @@ impl Remote {
         input: TensorView<'_>,
         names: &[String],
     ) -> Result<Vec<Tensor>, String> {
+        self.run_with_timeout(model, input, names, TIMEOUT)
+    }
+
+    /// `run` for a model that may take longer than a frame on the App.
+    pub fn run_with_timeout(
+        &mut self,
+        model: &Path,
+        input: TensorView<'_>,
+        names: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<Tensor>, String> {
         let result = (|| {
             let mut blob = Vec::with_capacity(input.values().len() * 4);
             for value in input.values() {
@@ -143,9 +154,9 @@ impl Remote {
                 "model": model.to_string_lossy(),
                 "outputs": names,
                 "shape": input.shape(),
-                "timeout_ms": TIMEOUT.as_millis() as u64,
+                "timeout_ms": timeout.as_millis() as u64,
             });
-            let reply = self.exchange(&encode(&head, &blob), TIMEOUT)?;
+            let reply = self.exchange(&encode(&head, &blob), timeout)?;
             let length = reply
                 .get(..4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)

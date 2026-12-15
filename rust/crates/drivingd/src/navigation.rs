@@ -10,7 +10,8 @@ use openpilot_modeld::navigation::{navigation_input, Maneuver, NAVIGATION_LEN};
 use openpilot_params::Params;
 use std::time::Duration;
 
-/// `NavModelCommand`: 1 sends the next maneuver (the original input), otherwise
+/// `NavModelCommand`: 1 sends the next maneuver (the original input), 2 the
+/// NOO input v0 (`crate::noo`, only for models trained on it), otherwise
 /// the command half stays zero and only the map (mapsd) carries the route.
 /// Replays of 117 held-out drives: N16 reads the 47 floats as noise (each
 /// command moves the plan 1-3 deg, left and right alike), and nav turns at 4 s
@@ -22,24 +23,37 @@ pub struct NavigationInput {
     subscriber: Option<SubMaster>,
     demand_at: f64,
     params: Option<Params>,
-    commands: bool,
+    mode: i64,
 }
 
 impl NavigationInput {
-    fn read_commands(&mut self) -> bool {
+    fn read_mode(&mut self) -> i64 {
         if self.params.is_none() {
             self.params = Params::for_runtime().ok();
         }
         self.params
             .as_ref()
             .and_then(|params| params.get(COMMAND_PARAM).ok().flatten())
-            .is_some_and(|value| String::from_utf8_lossy(&value).trim() == "1")
+            .and_then(|value| String::from_utf8_lossy(&value).trim().parse().ok())
+            .filter(|mode| (1..=2).contains(mode))
+            .unwrap_or(0)
+    }
+
+    /// The `NavModelCommand` last read (0 before the first navigation frame).
+    pub fn mode(&self) -> i64 {
+        self.mode
     }
 }
 
 impl NavigationInput {
-    /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists.
-    pub fn update(&mut self, wanted: bool, speed: f64) -> Result<[f32; NAVIGATION_LEN], Error> {
+    /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists;
+    /// with `NavModelCommand` 2 the NOO vector `noo` gives it instead.
+    pub fn update(
+        &mut self,
+        wanted: bool,
+        speed: f64,
+        noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
+    ) -> Result<[f32; NAVIGATION_LEN], Error> {
         if !wanted {
             self.subscriber = None;
             return Ok([0.; NAVIGATION_LEN]);
@@ -48,9 +62,13 @@ impl NavigationInput {
         if now - self.demand_at >= 1. {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
-            self.commands = self.read_commands();
+            self.mode = self.read_mode();
         }
-        if !self.commands {
+        if self.mode == 2 {
+            self.subscriber = None;
+            return Ok(noo());
+        }
+        if self.mode != 1 {
             self.subscriber = None;
             return Ok([0.; NAVIGATION_LEN]);
         }

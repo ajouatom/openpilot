@@ -110,7 +110,8 @@ pub fn styled(
     )
 }
 
-/// Returns the painted badge's rect (None when there is none).
+/// The driving model's badge; returns where it was drawn (None when there is
+/// none), for what sits beside it.
 pub(crate) fn badge(
     context: &Context,
     jetson: &mut super::jetson::JetsonHud,
@@ -259,4 +260,48 @@ pub(crate) fn badge(
         },
     )?;
     Ok(Some(badge))
+}
+
+/// The rect around the badges painted so far (None: none was), so the NOO
+/// badge sits beside all of them instead of on the CAN badge.
+pub(crate) fn around(badges: &[Option<Rect>]) -> Option<Rect> {
+    badges.iter().flatten().copied().reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect {
+            x,
+            y,
+            width: (a.x + a.width).max(b.x + b.width) - x,
+            height: (a.y + a.height).max(b.y + b.height) - y,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::around;
+    use openpilot_ui_framework::geometry::Rect;
+
+    #[test]
+    fn around_spans_every_painted_badge() {
+        let rect = |x, y, width, height| {
+            Some(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        assert!(around(&[None, None]).is_none());
+        // C4: eGPU at the top, CAN under it, no calibration badge.
+        let column = around(&[
+            rect(444.0, 12.0, 68.0, 36.0),
+            rect(459.0, 54.0, 53.0, 29.0),
+            None,
+        ])
+        .unwrap();
+        assert_eq!(
+            [column.x, column.y, column.width, column.height],
+            [444.0, 12.0, 68.0, 71.0]
+        );
+    }
 }

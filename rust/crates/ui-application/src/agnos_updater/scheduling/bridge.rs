@@ -5,7 +5,9 @@ pub(super) mod ffi {
     }
 
     pub fn set_fifo(priority: i32) -> Result {
-        let param = libc::sched_param { sched_priority: priority };
+        let param = libc::sched_param {
+            sched_priority: priority,
+        };
         // SAFETY: `param` is a live, initialized struct for this call only.
         let result = unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) };
         Result {

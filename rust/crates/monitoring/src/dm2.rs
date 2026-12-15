@@ -1,5 +1,5 @@
 //! Final carrot-wip DM2 policy, source e8e152dbcfd9574a1791ed12026d1880e87689b3 (dm2.py).
-use crate::{AlertLevel, DriverMonitoring, Input, InputError, Policy, DT_DMON};
+use crate::{events::EventInput, AlertLevel, DriverMonitoring, Input, InputError, Policy, DT_DMON};
 
 pub struct DriverMonitoring2 {
     pub monitor: DriverMonitoring,
@@ -190,16 +190,18 @@ impl DriverMonitoring2 {
     }
     pub fn run_step(&mut self, input: &Input) -> Result<(), InputError> {
         // Base camera state/filter logic is shared; event processing is overridden below.
-        let mut normalized = input.clone();
-        if input.demo {
-            normalized = Input {
+        let demo_input;
+        let input = if input.demo {
+            demo_input = Input {
                 driver: input.driver.clone(),
                 car_speed: 30.,
                 demo: true,
                 ..Input::default()
             };
-        }
-        let input = &normalized;
+            &demo_input
+        } else {
+            input
+        };
         self.monitor.update_camera(input)?;
         let driver = if self.monitor.wheel_on_right {
             &input.driver.right
@@ -250,17 +252,15 @@ impl DriverMonitoring2 {
         } else {
             0
         };
-        self.update_events(input);
+        self.update_events(input.into());
         Ok(())
     }
-    fn update_events(&mut self, input: &Input) {
+    fn update_events(&mut self, mut input: EventInput) {
         self.forward_recovery = false;
         let custom = self.camera_available && self.experimental_active();
         let grace = custom && self.interaction_grace_remaining() > 0.;
-        let mut input = input.clone();
         if custom {
-            input.steering_pressed = self.input_received;
-            input.gas_pressed = false;
+            input.interacting = self.input_received;
             if self.forward_frames >= 40 {
                 self.forward_recovery = self.response_reset();
             }
@@ -269,7 +269,7 @@ impl DriverMonitoring2 {
             }
         }
         let previous = self.monitor.alert_3_cnt;
-        self.monitor.update_events(&input);
+        self.monitor.update_events(input);
         if grace {
             self.response_reset();
         }
@@ -300,12 +300,11 @@ impl DriverMonitoring2 {
         if response {
             self.response_reset();
         }
-        self.update_events(&Input {
-            steering_pressed: response,
+        self.update_events(EventInput {
+            interacting: response,
             enabled,
-            car_speed: if lowspeed { 0. } else { 3. },
+            low_speed: lowspeed,
             wrong_gear,
-            ..Input::default()
         });
     }
     pub fn update_parked_reset(&mut self, now: f64, eligible: bool) -> bool {
@@ -337,5 +336,41 @@ impl DriverMonitoring2 {
         self.input_received = false;
         self.input_credit_seconds = 0.;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_camera_events_follow_the_base_policy() {
+        let mut base = DriverMonitoring::new(false, false, false);
+        let mut dm = DriverMonitoring2::new(false, false, false);
+        let mut input = Input::default();
+        for frame in 0..60 {
+            input.steering_pressed = frame == 15;
+            input.gas_pressed = frame == 30;
+            input.enabled = frame != 45;
+            input.demo = frame >= 50;
+            base.run_step(&input).unwrap();
+            dm.run_step(&input).unwrap();
+            assert_eq!(dm.monitor.driver_interacting, base.driver_interacting);
+            assert_eq!(dm.monitor.alert_level, base.alert_level);
+            assert_eq!(dm.monitor.awareness, base.awareness);
+        }
+    }
+
+    #[test]
+    fn no_camera_events_keep_the_response_and_low_speed_exemption() {
+        let mut dm = DriverMonitoring2::new(false, false, false);
+        dm.configure_context(1., false, false, false);
+        dm.run_without_camera(true, true, false, false);
+        assert!(dm.monitor.driver_interacting);
+        dm.monitor.awareness = dm.monitor.threshold_alert_1;
+        let before = dm.monitor.awareness;
+        dm.run_without_camera(false, true, true, false);
+        assert!(!dm.monitor.driver_interacting);
+        assert!(dm.monitor.awareness >= before);
     }
 }

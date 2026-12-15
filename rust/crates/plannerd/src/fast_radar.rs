@@ -11,6 +11,42 @@ use std::collections::BTreeMap;
 
 mod refresh;
 
+const SELECTION_MAX_AGE_NS: u64 = 150_000_000;
+
+pub(crate) fn selection_fresh(radar_ns: u64, live_ns: u64) -> bool {
+    radar_ns != 0
+        && live_ns
+            .checked_sub(radar_ns)
+            .is_some_and(|age| age <= SELECTION_MAX_AGE_NS)
+}
+
+// Keep only unique matches for the two leads. A third copy must not undo
+// the rejection of a duplicate ID. Both roles may refer to the same lead.
+pub(crate) fn select_points<T: Copy>(
+    radar: &Radar,
+    points: impl IntoIterator<Item = T>,
+    track_id: impl Fn(&T) -> u64,
+) -> [Option<T>; 2] {
+    let ids = [radar.lead_one.radar_track_id, radar.lead_two.radar_track_id]
+        .map(|id| u64::try_from(id).ok());
+    let mut selected = [None; 2];
+    let mut duplicated = [false; 2];
+    for point in points {
+        let id = Some(track_id(&point));
+        for role in 0..2 {
+            if id == ids[role] && !duplicated[role] {
+                if selected[role].is_some() {
+                    selected[role] = None;
+                    duplicated[role] = true;
+                } else {
+                    selected[role] = Some(point);
+                }
+            }
+        }
+    }
+    selected
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum FastReason {
@@ -101,9 +137,22 @@ impl FastRadarOverlay {
         }
     }
 
+    fn clear_selection(&mut self) {
+        self.selections = Default::default();
+        self.acceleration_tau.clear();
+        self.last_radar_ns = 0;
+    }
+
     pub fn observe(&mut self, radar: &Radar, mono_ns: u64, valid: bool) {
-        if mono_ns <= self.last_radar_ns {
+        if !valid || mono_ns == 0 || mono_ns < self.last_radar_ns {
+            self.clear_selection();
             return;
+        }
+        if mono_ns == self.last_radar_ns {
+            return;
+        }
+        if !selection_fresh(self.last_radar_ns, mono_ns) {
+            self.clear_selection();
         }
         self.last_radar_ns = mono_ns;
         let mut active = [None; 2];
@@ -113,11 +162,7 @@ impl FastRadarOverlay {
             .zip([&radar.lead_one, &radar.lead_two])
             .enumerate()
         {
-            let signature = if valid {
-                lead.signature()
-            } else {
-                (false, false, -1)
-            };
+            let signature = lead.signature();
             if signature == selection.signature {
                 selection.consecutive = selection.consecutive.saturating_add(1);
             } else {
@@ -156,8 +201,18 @@ impl FastRadarOverlay {
         points: &[RadarPoint],
         input: FastInput,
     ) -> Result<FastResult, Error> {
+        let selected = select_points(radar, points.iter(), |point| point.track_id);
+        self.build_selected(radar, selected, input)
+    }
+
+    pub(crate) fn build_selected(
+        &mut self,
+        radar: &Radar,
+        points: [Option<&RadarPoint>; 2],
+        input: FastInput,
+    ) -> Result<FastResult, Error> {
         let age = number::age_seconds(input.live_mono_ns, input.radar_mono_ns)?;
-        let age_valid = (0. ..=0.15).contains(&age);
+        let age_valid = selection_fresh(input.radar_mono_ns, input.live_mono_ns);
         if !input.radar_valid || !input.live_valid || !age_valid {
             for tau in self.acceleration_tau.values_mut() {
                 tau.clear_evidence();
@@ -191,23 +246,11 @@ impl FastRadarOverlay {
         .into_iter()
         .enumerate()
         {
-            let point = match u64::try_from(lead.radar_track_id) {
-                Ok(id) => {
-                    let mut matches = points.iter().filter(|point| point.track_id == id);
-                    let first = matches.next();
-                    if matches.next().is_some() {
-                        None
-                    } else {
-                        first
-                    }
-                }
-                Err(_) => None,
-            };
             let (active, reason) = self.refresh(
                 lead,
                 refresh::Refresh {
                     role,
-                    point,
+                    point: points[role],
                     ego_speed: input.ego_speed,
                     age,
                     sample_time,
@@ -230,5 +273,93 @@ impl FastRadarOverlay {
             result.lead_one_track_id = result.radar_state.lead_one.radar_track_id;
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn radar() -> Radar {
+        Radar {
+            lead_one: Lead {
+                status: true,
+                radar: true,
+                radar_track_id: 7,
+                d_rel: 25.,
+                v_lead: 15.,
+                a_lead_tau: 1.5,
+                ..Lead::default()
+            },
+            ..Radar::default()
+        }
+    }
+
+    #[test]
+    fn stability_needs_consecutive_distinct_radar_observations() {
+        let radar = radar();
+        let mut fast = FastRadarOverlay::new(0.);
+        fast.observe(&radar, 100_000_000, true);
+        fast.observe(&radar, 100_000_000, true);
+        assert!(!fast.lead_one_ready(&radar));
+        fast.observe(&radar, 150_000_000, true);
+        assert!(fast.lead_one_ready(&radar));
+        fast.observe(&radar, 150_000_000, false);
+        fast.observe(&radar, 200_000_000, true);
+        assert!(!fast.lead_one_ready(&radar));
+        fast.observe(&radar, 400_000_000, true);
+        assert!(!fast.lead_one_ready(&radar));
+        fast.observe(&radar, 450_000_000, true);
+        assert!(fast.lead_one_ready(&radar));
+        fast.observe(&radar, 50_000_000, true);
+        assert!(!fast.lead_one_ready(&radar));
+        fast.observe(&radar, 100_000_000, true);
+        fast.observe(&radar, 150_000_000, true);
+        assert!(fast.lead_one_ready(&radar));
+    }
+
+    #[test]
+    fn live_selection_requires_ordered_nonzero_stamps_within_the_window() {
+        assert!(!selection_fresh(0, 1));
+        assert!(!selection_fresh(100, 99));
+        assert!(selection_fresh(100, 100));
+        assert!(selection_fresh(100, 150_000_100));
+        assert!(!selection_fresh(100, 150_000_101));
+    }
+
+    #[test]
+    fn shared_lead_uses_one_measurement_and_nonfinite_ego_cannot_replace_it() {
+        let mut radar = radar();
+        radar.lead_two = radar.lead_one;
+        let mut fast = FastRadarOverlay::new(0.);
+        fast.observe(&radar, 950_000_000, true);
+        fast.observe(&radar, 1_000_000_000, true);
+        let input = FastInput {
+            ego_speed: 15.,
+            radar_mono_ns: 1_000_000_000,
+            live_mono_ns: 1_020_000_000,
+            radar_valid: true,
+            live_valid: true,
+        };
+        let point = RadarPoint {
+            track_id: 7,
+            measured: true,
+            d_rel: 24.8,
+            a_lead: -2.,
+            j_lead: -4.,
+            ..RadarPoint::default()
+        };
+        let first = fast.build(&radar, &[point], input).unwrap();
+        assert_eq!(first.lead_mask, 3);
+        let tau = first.radar_state.lead_one.a_lead_tau;
+        assert_eq!(first.radar_state.lead_two.a_lead_tau, tau);
+        let repeated = fast.build(&radar, &[point], input).unwrap();
+        assert_eq!(repeated.radar_state.lead_one.a_lead_tau, tau);
+        let mut bad = input;
+        bad.ego_speed = f64::NAN;
+        let skipped = fast.build(&radar, &[point], bad).unwrap();
+        assert_eq!(skipped.lead_mask, 0);
+        assert_eq!(skipped.lead_one_reason, FastReason::NonFinite);
+        assert_eq!(skipped.radar_state.lead_one.v_lead, 15.);
     }
 }

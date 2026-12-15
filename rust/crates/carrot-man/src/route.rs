@@ -28,6 +28,14 @@ pub struct RouteUpdate {
     pub onroad: bool,
 }
 
+/// Borrow the selected polyline until a route publication is actually needed.
+pub(crate) struct RouteRef<'a> {
+    pub session_id: &'a str,
+    pub sequence: i64,
+    pub points: &'a [Point],
+    pub onroad: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RouteInput {
     pub onroad: bool,
@@ -70,7 +78,21 @@ impl RouteState {
         update: Option<RouteUpdate>,
         force: bool,
     ) -> Result<Option<Vec<Coordinate>>, Error> {
-        let points = match update {
+        let borrowed = update.as_ref().map(|u| RouteRef {
+            session_id: &u.session_id,
+            sequence: u.sequence,
+            points: if u.present { &u.polyline } else { &[] },
+            onroad: u.onroad,
+        });
+        self.update_borrowed(borrowed, force)
+    }
+
+    pub(crate) fn update_borrowed(
+        &mut self,
+        update: Option<RouteRef<'_>>,
+        force: bool,
+    ) -> Result<Option<Vec<Coordinate>>, Error> {
+        let points: &[Point] = match update {
             None => {
                 if self.session_id.is_empty() {
                     return Ok(None);
@@ -84,23 +106,20 @@ impl RouteState {
                 if !self.owned {
                     return Ok(None);
                 }
-                Vec::new()
+                &[]
             }
             Some(update) => {
-                let new_session = update.session_id != self.session_id;
+                let new_session = update.session_id != self.session_id.as_str();
                 if !force && !new_session && update.sequence == self.sequence {
-                    let available = update.present && !update.polyline.is_empty();
+                    let available = !update.points.is_empty();
                     if !available || self.active || !update.onroad {
                         return Ok(None);
                     }
                 }
-                self.session_id = update.session_id;
+                self.session_id.clear();
+                self.session_id.push_str(update.session_id);
                 self.sequence = update.sequence;
-                let points = if update.present {
-                    update.polyline
-                } else {
-                    Vec::new()
-                };
+                let points = update.points;
                 if points.is_empty() && force {
                     self.owned = false;
                     return Ok(None);
@@ -426,5 +445,34 @@ mod curve_speed_tests {
     fn too_little_route_sets_no_limit() {
         assert!(curve_speed(&[(0., 0.), (3., 0.)], 10., 1.2) >= 299.);
         assert!(curve_speed(&[], 10., 1.2) >= 299.);
+    }
+}
+
+#[cfg(test)]
+mod route_update_tests {
+    use super::{Error, RouteRef, RouteState};
+
+    #[test]
+    fn unchanged_route_is_skipped_until_requested_again_or_cleared() -> Result<(), Error> {
+        let mut state = RouteState::default();
+        let points = [(37., 127.), (37.001, 127.001)];
+        let update = || {
+            Some(RouteRef {
+                session_id: "nav",
+                sequence: 1,
+                points: &points,
+                onroad: true,
+            })
+        };
+        assert!(state.update_borrowed(update(), false)?.is_some());
+        assert_eq!(state.points, [(127., 37.), (127.001, 37.001)]);
+        assert!(state.update_borrowed(update(), false)?.is_none());
+        assert!(state.update_borrowed(update(), true)?.is_some());
+        state.active = false;
+        assert!(state.update_borrowed(update(), false)?.is_some());
+        let cleared = state.update_borrowed(None, false)?.expect("clear route");
+        assert!(cleared.is_empty() && !state.active && !state.owned);
+        assert!(state.update_borrowed(None, false)?.is_none());
+        Ok(())
     }
 }

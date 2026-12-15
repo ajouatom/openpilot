@@ -868,6 +868,10 @@ struct ControlsState @0x97ff69c53601abf1 {
   ufAccelCmd @33 :Float32;
   curvature @37 :Float32;  # path curvature from vehicle model
   desiredCurvature @61 :Float32;  # lag adjusted curvatures used by lateral controllers
+  # The curvature controlsd aimed at before its own smoothing (laneless: the
+  # model's action plus corrections, before the 0.1 s filter). lagd measures
+  # the lateral delay from this, so the delay includes that filter.
+  desiredCurvatureTarget @68 :Float32;
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
@@ -2435,6 +2439,10 @@ struct LiveDelayData {
   lateralDelayEstimateStd @5 :Float32;
   points @4 :List(Float32);
   calPerc @6 :Int8;
+  # true: lateralDelay is measured from controlsState.desiredCurvatureTarget
+  # (model output to vehicle response, controlsd smoothing included). A cached
+  # estimate without it was measured after that smoothing and is discarded.
+  fromControlsTarget @7 :Bool;
 
   enum Status {
     unestimated @0;
@@ -2779,9 +2787,9 @@ struct Event {
     carrotMan @107 :Custom.CarrotMan;
     carrotNavi @108 :Custom.CarrotNaviState;
     carrotNaviMedia @109 :Custom.CarrotNaviMedia;
-    customReserved3 @110 :Custom.CustomReserved3;
-    customReserved4 @111 :Custom.CustomReserved4;
-    customReserved5 @112 :Custom.CustomReserved5;
+    nooInput @110 :Custom.NooInput;
+    nooAux @111 :Custom.NooAux;
+    nooStop @112 :Custom.NooStop;
     customReserved6 @113 :Custom.CustomReserved6;
     customReserved7 @114 :Custom.CustomReserved7;
     customReserved8 @115 :Custom.CustomReserved8;

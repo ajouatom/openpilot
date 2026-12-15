@@ -264,24 +264,51 @@ pub fn encode_request(
     warped: &[u8],
     packed: &[f32],
 ) -> Vec<u8> {
-    let mut request = Vec::with_capacity(1 + REQUEST_BYTES + warped.len() + packed.len() * 4);
+    // infer_inner may append the 8-byte camera timestamp on the socket path.
+    let size = 1 + REQUEST_BYTES + warped.len() + std::mem::size_of_val(packed);
+    let mut request = Vec::with_capacity(size + 8);
     request.push(b'I');
     request.extend(generation);
     request.extend(frame.to_le_bytes());
     request.extend(deadline.0.to_le_bytes());
     request.push(u8::from(reset));
-    request.extend(warped);
+    request.extend_from_slice(warped);
     for value in packed {
         request.extend(value.to_le_bytes());
     }
     request
 }
 pub fn decode_floats(bytes: &[u8]) -> Result<Vec<f32>, Error> {
+    Ok(float_values(bytes)?.collect())
+}
+
+pub(crate) fn float_values(bytes: &[u8]) -> Result<impl Iterator<Item = f32> + '_, Error> {
     if !bytes.len().is_multiple_of(4) {
         return Err(Error::Contract("float32 bytes"));
     }
     Ok(bytes
         .chunks_exact(4)
-        .map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]))
-        .collect())
+        .map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_camera_timestamp_fits_without_growing_the_request() {
+        let packed = [-1.25, 0.5];
+        let image = [1, 2, 3, 4];
+        let mut bytes = encode_request([7; 16], 42, Deadline(100), true, &image, &packed);
+        let start = 1 + REQUEST_BYTES;
+        let end = start + image.len();
+        assert_eq!(&bytes[start..end], &image);
+        assert_eq!(decode_floats(&bytes[end..]).unwrap(), packed);
+        assert!(decode_floats(&bytes[end + 1..]).is_err());
+        let capacity = bytes.capacity();
+        let len = bytes.len();
+        bytes.extend(123_u64.to_le_bytes());
+        assert_eq!(bytes.capacity(), capacity);
+        assert_eq!(&bytes[len..], &123_u64.to_le_bytes());
+    }
 }

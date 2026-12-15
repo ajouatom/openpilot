@@ -37,11 +37,14 @@ impl Matcher {
         now: f64,
         strong: bool,
     ) -> Option<(Point, f64)> {
-        let identity = point.identity();
+        let held = self
+            .stationary_identity
+            .as_ref()
+            .is_some_and(|id| point.has_identity(id));
         let strong_support = strong && vision_base_cost(frame.vision, point).is_some();
         let d_path = frame.path.project(point.d_rel, point.y_rel).d_path;
         let mut limit = STATIONARY_FRESH_MAX_DPATH_M;
-        if self.stationary_identity.as_ref() == Some(&identity) {
+        if held {
             if point.source == "frontRadar" && !strong_support && !self._stationary_corner_supported
             {
                 limit = if point.d_rel >= STATIONARY_RADAR_ONLY_FRONT_FAR_DREL_M {
@@ -59,7 +62,7 @@ impl Matcher {
                 };
             }
         }
-        let outlier = self.stationary_identity.as_ref() == Some(&identity)
+        let outlier = held
             && (self._stationary_seed_probability >= STATIONARY_VISION_MIN_PROB || strong_support)
             && frame.vision.is_some_and(|vision| {
                 vision.probability >= STATIONARY_VISION_PATH_OUTLIER_MIN_PROB
@@ -76,6 +79,9 @@ impl Matcher {
             self.reset_stationary();
             return None;
         };
+        if self._stationary_last_time_s.is_some_and(|last| now < last) {
+            self.reset_stationary();
+        }
         let strong = frame
             .vision
             .is_some_and(|vision| vision.probability >= STATIONARY_VISION_MIN_PROB);
@@ -109,10 +115,10 @@ impl Matcher {
         .collect();
         let mut held_cost = IndexMap::new();
         let mut eligible = Vec::new();
-        let held_present = frame
-            .points
-            .iter()
-            .any(|point| self.stationary_identity.as_ref() == Some(&point.identity()));
+        let held_present = self
+            .stationary_identity
+            .as_ref()
+            .is_some_and(|id| frame.points.iter().any(|point| point.has_identity(id)));
         for point in frame.points {
             let identity = point.identity();
             let held = self.stationary_identity.as_ref() == Some(&identity);
@@ -178,12 +184,10 @@ impl Matcher {
             }
             eligible.push(point.clone());
         }
-        let projection_points = if strong {
-            eligible.clone()
-        } else {
-            self.initial_projection_points(&eligible, now)
-        };
-        let mut candidates: Vec<_> = projection_points
+        let filtered = (!strong).then(|| self.initial_projection_points(&eligible, now));
+        let mut candidates: Vec<_> = filtered
+            .as_deref()
+            .unwrap_or(&eligible)
             .iter()
             .filter_map(|point| self.project_stationary(point, frame, now, strong))
             .collect();
@@ -280,18 +284,13 @@ impl Matcher {
             if corner_supported.contains(held) {
                 self._stationary_corner_supported = true;
             }
-            let with_hold: Vec<_> = supported
-                .iter()
-                .map(|(point, d_path, cost)| {
-                    (
-                        point.clone(),
-                        *d_path,
-                        cost - if &point.identity() == held { 0.75 } else { 0. },
-                    )
-                })
-                .collect();
-            let selected = if !with_hold.is_empty() {
-                choose(&with_hold, |candidate| (candidate.2, candidate.0.track_id))
+            for (point, _, cost) in &mut supported {
+                if point.has_identity(held) {
+                    *cost -= 0.75;
+                }
+            }
+            let selected = if !supported.is_empty() {
+                choose(&supported, |candidate| (candidate.2, candidate.0.track_id))
             } else if let Some((previous, time)) = self
                 ._stationary_last_point
                 .as_ref()
@@ -300,7 +299,7 @@ impl Matcher {
                 candidates
                     .iter()
                     .filter(|(point, _)| {
-                        (&point.identity() == held || self.cross_source_continuous(point, now))
+                        (point.has_identity(held) || self.cross_source_continuous(point, now))
                             && position_continuous(previous, time, point, now)
                     })
                     .min_by(|(left, _), (right, _)| {
@@ -371,11 +370,11 @@ impl Matcher {
             let corner = corner_supported.contains(&identity);
             let current_support = supported
                 .iter()
-                .any(|(point, _, _)| point.identity() == identity);
+                .any(|(point, _, _)| point.has_identity(&identity));
             let pending_held = !current_support
                 && pending_hold
                     .as_ref()
-                    .is_some_and(|candidate| candidate.0.identity() == identity);
+                    .is_some_and(|candidate| candidate.0.has_identity(&identity));
             if self._stationary_pending_identity.as_ref() == Some(&identity)
                 && current_support
                 && self._stationary_seed_probability < STATIONARY_VISION_MIN_PROB
@@ -400,10 +399,6 @@ impl Matcher {
                     self._stationary_pending_vision_support_frames = 0;
                     self._stationary_pending_last_support_time_s = None;
                 }
-                if current_support {
-                    self._stationary_pending_vision_support_frames += 1;
-                    self._stationary_pending_last_support_time_s = Some(now);
-                }
                 let probability = frame.vision.map_or(0., |vision| vision.probability);
                 self._stationary_seed_probability = if carry {
                     maximum(self._stationary_seed_probability, probability)
@@ -418,10 +413,8 @@ impl Matcher {
                 };
                 self._stationary_pending_weak_pair_supported = weak_supported
                     .iter()
-                    .any(|(point, _, _)| point.identity() == identity);
+                    .any(|(point, _, _)| point.has_identity(&identity));
             } else if current_support {
-                self._stationary_pending_vision_support_frames += 1;
-                self._stationary_pending_last_support_time_s = Some(now);
                 if let Some(vision) = frame.vision.filter(|_| strong) {
                     self._stationary_seed_probability =
                         maximum(self._stationary_seed_probability, vision.probability);
@@ -435,6 +428,10 @@ impl Matcher {
             {
                 self.reset_stationary();
                 return None;
+            }
+            if current_support && self._stationary_pending_last_support_time_s != Some(now) {
+                self._stationary_pending_vision_support_frames += 1;
+                self._stationary_pending_last_support_time_s = Some(now);
             }
             self._stationary_last_point = Some(selected.0.clone());
             self._stationary_last_time_s = Some(now);
@@ -468,13 +465,14 @@ impl Matcher {
         let (point, d_path, score) = selected;
         let identity = point.identity();
         if self.stationary_identity.as_ref() != Some(&identity) {
+            self.reset_stationary_handoffs();
             self._stationary_corner_supported = corner_supported.contains(&identity)
                 || (self._stationary_corner_supported && self.cross_source_continuous(&point, now));
         }
         let current_vision_support = strong
             && supported
                 .iter()
-                .any(|(point, _, _)| point.identity() == identity);
+                .any(|(point, _, _)| point.has_identity(&identity));
         if self.stationary_identity.as_ref() == Some(&identity)
             && point.source == "frontRadar"
             && !current_vision_support
@@ -513,5 +511,48 @@ impl Matcher {
             score: minimum(1., maximum(0., 1. - score)),
             d_path,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Frame, Matcher, Point};
+    use crate::{model::VisionLead, path::Path, point::TrackId};
+
+    #[test]
+    fn stationary_confirmation_counts_distinct_observations_in_time_order() {
+        let path = Path::new(&[[0., 0.], [100., 0.]]).unwrap();
+        let points = [Point {
+            source: "frontRadar".into(),
+            track_id: TrackId(1),
+            measured: true,
+            d_rel: 20.,
+            radar_track_state: 2,
+            ..Point::default()
+        }];
+        let mut matcher = Matcher::default();
+        let mut observe = |time| {
+            matcher.match_stationary(&Frame {
+                vision: Some(VisionLead {
+                    probability: 1.,
+                    d_rel: 20.,
+                    ..VisionLead::default()
+                }),
+                points: &points,
+                path: &path,
+                time: Some(time),
+                prefer_corner: false,
+                prefer_primary: true,
+                yaw_rate: 0.,
+                allowed_output_sources: None,
+            })
+        };
+        assert!(observe(1.).is_none());
+        assert!(observe(1.).is_none());
+        assert!(observe(1.25).is_none());
+        assert!(observe(1.30).is_some());
+        assert!(observe(0.9).is_none());
+        assert!(observe(1.0).is_none());
+        assert!(observe(1.16).is_some());
     }
 }

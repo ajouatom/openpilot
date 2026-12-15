@@ -295,6 +295,7 @@ test("final presentation payload retains cluster-only fields", () => {
     vEgoKph: 52,
     gear: "D",
     navigationLabel: "",
+    navigationGuided: false,
     evActive: true,
     activeLaneLine: false,
     laneModeRequested: true,

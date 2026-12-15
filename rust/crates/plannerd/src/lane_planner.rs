@@ -15,12 +15,10 @@ pub struct LanePathInput<'a> {
 
 #[derive(Debug)]
 pub struct LanePlanner {
-    times: Vec<f64>,
-    x: Vec<f64>,
-    left_y: Vec<f64>,
-    right_y: Vec<f64>,
-    left_edge: Vec<f64>,
-    right_edge: Vec<f64>,
+    times: [f64; 33],
+    x: [f64; 33],
+    left_y: [f64; 33],
+    right_y: [f64; 33],
     probabilities: [f64; 2],
     deviations: [f64; 2],
     pub lane_change_probabilities: [f64; 2],
@@ -38,12 +36,10 @@ pub struct LanePlanner {
 impl Default for LanePlanner {
     fn default() -> Self {
         Self {
-            times: vec![0.; 33],
-            x: vec![0.; 33],
-            left_y: vec![0.; 33],
-            right_y: vec![0.; 33],
-            left_edge: vec![0.; 33],
-            right_edge: vec![0.; 33],
+            times: [0.; 33],
+            x: [0.; 33],
+            left_y: [0.; 33],
+            right_y: [0.; 33],
             probabilities: [0.; 2],
             deviations: [0.; 2],
             lane_change_probabilities: [0.; 2],
@@ -61,75 +57,175 @@ impl Default for LanePlanner {
 }
 
 impl LanePlanner {
+    pub(crate) fn clear_observation(&mut self) {
+        // Keep learned width and offset filters across a brief interruption.
+        self.probabilities = [0.; 2];
+        self.deviations = [0.; 2];
+        self.probability_count = 0;
+        self.d_probability = 0.;
+        self.lane_change_probabilities = [0.; 2];
+    }
+
     pub fn parse_model(&mut self, model: &Model) -> Result<(), Error> {
-        let lines = &model.lane_lines;
-        if lines.len() >= 4 && lines[0].t.len() == 33 {
-            self.times = math::paired(&lines[1].t, &lines[2].t, |a, b| (a + b) / 2.)?;
-            self.x.clone_from(&lines[1].x);
-            self.left_y.clone_from(&lines[1].y);
-            self.right_y.clone_from(&lines[2].y);
-            self.probabilities = [
-                *model
-                    .lane_line_probs
-                    .get(1)
-                    .ok_or(Error::Contract("left lane probability missing"))?,
-                *model
-                    .lane_line_probs
-                    .get(2)
-                    .ok_or(Error::Contract("right lane probability missing"))?,
-            ];
-            self.deviations = [
-                *model
-                    .lane_line_stds
-                    .get(1)
-                    .ok_or(Error::Contract("left lane deviation missing"))?,
-                *model
-                    .lane_line_stds
-                    .get(2)
-                    .ok_or(Error::Contract("right lane deviation missing"))?,
-            ];
+        if self.read_lines(model).is_none() {
+            self.clear_observation();
         }
-        let edge = model
-            .road_edges
-            .first()
-            .ok_or(Error::Contract("road edges missing"))?;
-        if edge.t.len() == 33 {
-            let right = model
-                .road_edges
-                .get(1)
-                .ok_or(Error::Contract("right road edge missing"))?;
-            let left_std = *model
-                .road_edge_stds
-                .first()
-                .ok_or(Error::Contract("left edge deviation missing"))?;
-            let right_std = *model
-                .road_edge_stds
-                .get(1)
-                .ok_or(Error::Contract("right edge deviation missing"))?;
-            self.left_edge = edge.y.iter().map(|value| value + left_std * 0.4).collect();
-            self.right_edge = right
-                .y
-                .iter()
-                .map(|value| value - right_std * 0.4)
-                .collect();
-        } else {
-            self.left_edge.clone_from(&self.left_y);
-            self.right_edge.clone_from(&self.right_y);
+        self.lane_change_probabilities = match model.meta.desire_state.get(3..5) {
+            Some(pair) if pair.iter().all(|p| (0. ..=1.).contains(p)) => [pair[0], pair[1]],
+            _ => [0.; 2],
+        };
+        Ok(())
+    }
+
+    fn read_lines(&mut self, model: &Model) -> Option<()> {
+        let [outer, left, right, _, ..] = model.lane_lines.as_slice() else {
+            return None;
+        };
+        if outer.t.len() != 33 {
+            return None;
         }
-        if !model.meta.desire_state.is_empty() {
-            self.lane_change_probabilities = [
-                *model
-                    .meta
-                    .desire_state
-                    .get(3)
-                    .ok_or(Error::Contract("left desire state missing"))?,
-                *model
-                    .meta
-                    .desire_state
-                    .get(4)
-                    .ok_or(Error::Contract("right desire state missing"))?,
-            ];
+        // The edge confidence fields are required on edge-bearing frames.
+        // No edge coordinates enter the lane center calculation.
+        let edge = model.road_edges.first()?;
+        if edge.t.len() == 33 && (model.road_edges.len() < 2 || model.road_edge_stds.len() < 2) {
+            return None;
         }
+        let left_t = math::samples(&left.t)?;
+        let right_t = math::samples(&right.t)?;
+        let times: [f64; 33] = std::array::from_fn(|i| (left_t[i] + right_t[i]) / 2.);
+        let x = math::samples(&left.x)?;
+        let left_y = math::samples(&left.y)?;
+        let right_y = math::samples(&right.y)?;
+        let probabilities = model.lane_line_probs.get(1..3)?;
+        let deviations = model.lane_line_stds.get(1..3)?;
+        if !times[0].is_finite()
+            || !times.iter().filter(|t| t.is_finite()).is_sorted()
+            || !x.iter().all(|v| v.is_finite())
+            || !x.is_sorted()
+            || !left_y.iter().chain(&right_y).all(|v| v.is_finite())
+            || !probabilities.iter().all(|p| (0. ..=1.).contains(p))
+            || !deviations.iter().all(|s| s.is_finite() && *s >= 0.)
+        {
+            return None;
+        }
+        self.times = times;
+        self.x = x;
+        self.left_y = left_y;
+        self.right_y = right_y;
+        self.probabilities = [probabilities[0], probabilities[1]];
+        self.deviations = [deviations[0], deviations[1]];
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::Trajectory, parameters::Parameters};
+
+    struct Settings;
+
+    impl Parameters for Settings {
+        fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+            assert_eq!(key, "AdjustLaneOffset");
+            Ok(0)
+        }
+
+        fn float(&mut self, key: &'static str) -> Result<f64, Error> {
+            assert_eq!(key, "LatMpcInputOffset");
+            Ok(0.)
+        }
+    }
+
+    fn model() -> Model {
+        let t: Vec<_> = (0..33).map(f64::from).collect();
+        let lane = Trajectory {
+            t: t.clone(),
+            x: t,
+            y: vec![0.; 33],
+            ..Trajectory::default()
+        };
+        let mut model = Model {
+            lane_lines: vec![lane.clone(); 4],
+            road_edges: vec![lane; 2],
+            lane_line_probs: vec![0., 1., 1., 0.],
+            lane_line_stds: vec![0.; 4],
+            road_edge_stds: vec![0.; 2],
+            ..Model::default()
+        };
+        model.lane_lines[1].y.fill(-1.5);
+        model.lane_lines[2].y.fill(2.);
+        model
+    }
+
+    fn tick(planner: &mut LanePlanner, data: &Model) -> Result<(bool, f64), Error> {
+        planner.parse_model(data)?;
+        let mut path = [[0.; 3]; 33];
+        let active = planner.apply(
+            LanePathInput {
+                speed: 12.,
+                times: &[0.5],
+                curve_speed: 0.,
+                lane_mode: true,
+                change_multiplier: 1.,
+                side_widths: [1., 1.],
+            },
+            &mut Settings,
+            &mut path,
+        )?;
+        Ok((active, path[0][1]))
+    }
+
+    #[test]
+    fn lost_lane_geometry_breaks_the_twenty_frame_streak() -> Result<(), Error> {
+        let mut planner = LanePlanner::default();
+        let data = model();
+        let mut missing = data.clone();
+        missing.lane_lines.clear();
+        let mut short = data.clone();
+        short.lane_lines[1].y.pop();
+        let mut bad = data.clone();
+        bad.lane_line_probs[2] = f64::NAN;
+        let mut unordered = data.clone();
+        unordered.lane_lines[1].x[4] = -1.;
+        for invalid in [&missing, &short, &bad, &unordered] {
+            for _ in 0..20 {
+                assert_eq!(tick(&mut planner, &data)?, (false, 0.));
+            }
+            assert_eq!(tick(&mut planner, &data)?, (true, 0.25));
+            assert_eq!(tick(&mut planner, invalid)?, (false, 0.));
+            assert_eq!(planner.d_probability, 0.);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lane_center_ignores_unavailable_times_and_keeps_alignment() -> Result<(), Error> {
+        let mut planner = LanePlanner::default();
+        let mut data = model();
+        data.lane_lines[1].t[1] = f64::NAN;
+        data.lane_lines[1].y[1] = 1.;
+        data.lane_lines[2].y[1] = 4.5;
+        data.lane_lines[1].y[2] = -0.5;
+        data.lane_lines[2].y[2] = 3.;
+        planner.probability_count = 20;
+        let (active, y) = tick(&mut planner, &data)?;
+        assert!(active);
+        assert!((y - 0.5).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn one_visible_boundary_keeps_the_weighted_center_and_scalar_input() -> Result<(), Error> {
+        let mut planner = LanePlanner::default();
+        let mut data = model();
+        data.lane_lines[1].y = vec![-1.5];
+        data.lane_line_probs[2] = 0.;
+        planner.probability_count = 20;
+        let (active, y) = tick(&mut planner, &data)?;
+        assert!(active);
+        let expected = (-1.5 + planner.lane_width / 2.) / 1.0001;
+        assert_eq!(y, expected);
         Ok(())
     }
 }

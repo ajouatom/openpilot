@@ -141,6 +141,11 @@ pub struct State {
     pub next_side: Side,
     pub lane: ResultData,
     pub lane_updated: u64,
+    /// The carrot recognizer's last result (Jetlink App only), its time and
+    /// its App status for the status page.
+    pub recognition: crate::lane::Recognition,
+    pub recognition_updated: u64,
+    pub recognition_status: serde_json::Value,
     pub side_at: [f64; 2],
     pub followup_until: [f64; 2],
     /// `OnnxBsdEnabled`: visual blindspot detection is off unless it is 1.
@@ -211,6 +216,9 @@ impl State {
             next_side: Side::Left,
             lane: ResultData::failed(String::new()),
             lane_updated: 0,
+            recognition: crate::lane::Recognition::default(),
+            recognition_updated: 0,
+            recognition_status: serde_json::Value::Null,
             side_at: [0.0; 2],
             followup_until: [0.0; 2],
             bsd_enabled: false,
@@ -230,6 +238,7 @@ impl State {
         self.compute_status = [None, None];
         self.lane = ResultData::failed("compute mode changed; waiting for a new result".into());
         self.lane_updated = 0;
+        self.recognition_updated = 0;
         self.blindspot_updated = 0;
         self.blindspot_side_updated = [0; 2];
         self.blindspot_active = [false; 2];

@@ -1,6 +1,7 @@
 //! Road polylines from Protomaps or Mapbox Streets v8 MVT tiles without a
 //! protobuf runtime (carrot `vector_tile.py`).
 use crate::{pmtiles::read_varint, Error};
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Road {
@@ -14,8 +15,8 @@ pub struct Road {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Value {
-    Text(String),
+enum Value<'a> {
+    Text(&'a [u8]),
     Bool(bool),
     Other,
 }
@@ -28,6 +29,7 @@ struct Fields<'a> {
 enum Field<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
+    Fixed,
 }
 
 impl<'a> Iterator for Fields<'a> {
@@ -40,7 +42,7 @@ impl<'a> Iterator for Fields<'a> {
             let (tag, offset) = read_varint(self.data, self.offset)?;
             self.offset = offset;
             let (number, wire) = (tag >> 3, tag & 7);
-            if number == 0 {
+            if number == 0 || tag > u64::from(u32::MAX) {
                 return Err(Error::Format("invalid protobuf field"));
             }
             let field = match wire {
@@ -53,17 +55,25 @@ impl<'a> Iterator for Fields<'a> {
                     let length = if wire == 2 {
                         let (length, offset) = read_varint(self.data, self.offset)?;
                         self.offset = offset;
-                        length as usize
+                        usize::try_from(length)
+                            .map_err(|_| Error::Format("invalid protobuf length"))?
                     } else if wire == 1 {
                         8
                     } else {
                         4
                     };
-                    let end = self.offset.checked_add(length).filter(|&e| e <= self.data.len())
+                    let end = self
+                        .offset
+                        .checked_add(length)
+                        .filter(|&e| e <= self.data.len())
                         .ok_or(Error::Format("truncated protobuf field"))?;
                     let bytes = &self.data[self.offset..end];
                     self.offset = end;
-                    Field::Bytes(bytes)
+                    if wire == 2 {
+                        Field::Bytes(bytes)
+                    } else {
+                        Field::Fixed
+                    }
                 }
                 _ => return Err(Error::Format("unsupported protobuf wire type")),
             };
@@ -76,26 +86,29 @@ fn fields(data: &[u8]) -> Fields<'_> {
     Fields { data, offset: 0 }
 }
 
-fn integers(data: &[u8], out: &mut Vec<u64>) -> Result<(), Error> {
+// MVT tags and geometry are repeated uint32, whether packed or unpacked.
+fn integer(value: u64) -> Result<u32, Error> {
+    u32::try_from(value).map_err(|_| Error::Format("MVT integer exceeds 32 bits"))
+}
+
+fn integers(data: &[u8], out: &mut Vec<u32>) -> Result<(), Error> {
     let mut offset = 0;
     while offset < data.len() {
         let (value, next) = read_varint(data, offset)?;
-        out.push(value);
+        out.push(integer(value)?);
         offset = next;
     }
     Ok(())
 }
 
-fn unzigzag(value: u64) -> i64 {
-    ((value >> 1) as i64) ^ -((value & 1) as i64)
+fn unzigzag(value: u32) -> i64 {
+    i64::from(value >> 1) ^ -i64::from(value & 1)
 }
 
-fn decode_value(data: &[u8]) -> Result<Value, Error> {
+fn decode_value(data: &[u8]) -> Result<Value<'_>, Error> {
     for field in fields(data) {
         match field? {
-            (1, Field::Bytes(text)) => {
-                return Ok(Value::Text(String::from_utf8_lossy(text).into_owned()))
-            }
+            (1, Field::Bytes(text)) => return Ok(Value::Text(text)),
             (7, Field::Varint(v)) => return Ok(Value::Bool(v != 0)),
             _ => {}
         }
@@ -103,7 +116,14 @@ fn decode_value(data: &[u8]) -> Result<Value, Error> {
     Ok(Value::Other)
 }
 
-fn decode_lines(commands: &[u64]) -> Result<Vec<Vec<[f64; 2]>>, Error> {
+fn string<'a>(value: Option<&Value<'a>>) -> Cow<'a, str> {
+    match value {
+        Some(Value::Text(t)) => String::from_utf8_lossy(*t),
+        _ => Cow::Borrowed(""),
+    }
+}
+
+fn decode_lines(commands: &[u32]) -> Result<Vec<Vec<[f64; 2]>>, Error> {
     let mut lines = Vec::new();
     let mut line: Vec<[f64; 2]> = Vec::new();
     let (mut x, mut y, mut offset) = (0i64, 0i64, 0usize);
@@ -111,29 +131,35 @@ fn decode_lines(commands: &[u64]) -> Result<Vec<Vec<[f64; 2]>>, Error> {
         let command = commands[offset];
         offset += 1;
         let (kind, count) = (command & 7, (command >> 3) as usize);
-        if !(kind == 1 || kind == 2) || count == 0 || offset + 2 * count > commands.len() {
+        if !matches!(kind, 1 | 2) || count == 0 || count > (commands.len() - offset) / 2 {
             return Err(Error::Format("invalid MVT line geometry"));
         }
-        if kind == 1 && count != 1 {
-            return Err(Error::Format("LineString MoveTo must contain one point"));
-        }
-        if kind == 2 && line.is_empty() {
+        if kind == 1 {
+            if count != 1 || line.len() == 1 {
+                return Err(Error::Format("invalid LineString MoveTo"));
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+        } else if line.is_empty() {
             return Err(Error::Format("LineTo before MoveTo"));
         }
+        line.reserve(count);
         for _ in 0..count {
-            x += unzigzag(commands[offset]);
-            y += unzigzag(commands[offset + 1]);
+            x = x
+                .checked_add(unzigzag(commands[offset]))
+                .ok_or(Error::Format("MVT x coordinate overflow"))?;
+            y = y
+                .checked_add(unzigzag(commands[offset + 1]))
+                .ok_or(Error::Format("MVT y coordinate overflow"))?;
             offset += 2;
-            if kind == 1 {
-                if line.len() >= 2 {
-                    lines.push(std::mem::take(&mut line));
-                }
-                line.clear();
-            }
             line.push([x as f64, y as f64]);
         }
     }
-    if line.len() >= 2 {
+    if line.len() == 1 {
+        return Err(Error::Format("LineString ends with MoveTo"));
+    }
+    if !line.is_empty() {
         lines.push(line);
     }
     Ok(lines)
@@ -142,35 +168,40 @@ fn decode_lines(commands: &[u64]) -> Result<Vec<Vec<[f64; 2]>>, Error> {
 pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
     let mut roads = Vec::new();
     for field in fields(data) {
-        let (3, Field::Bytes(layer)) = field? else { continue };
-        let mut name = String::new();
+        let (3, Field::Bytes(layer)) = field? else {
+            continue;
+        };
+        let mut name: &[u8] = b"";
         let (mut version, mut extent) = (1u64, 4096u64);
         let (mut keys, mut values, mut features) = (Vec::new(), Vec::new(), Vec::new());
         for f in fields(layer) {
             match f? {
-                (1, Field::Bytes(v)) => name = String::from_utf8_lossy(v).into_owned(),
+                (1, Field::Bytes(v)) => name = v,
                 (15, Field::Varint(v)) => version = v,
                 (5, Field::Varint(v)) => extent = v,
-                (3, Field::Bytes(v)) => keys.push(String::from_utf8_lossy(v).into_owned()),
+                (3, Field::Bytes(v)) => keys.push(v),
                 (4, Field::Bytes(v)) => values.push(decode_value(v)?),
                 (2, Field::Bytes(v)) => features.push(v),
                 _ => {}
             }
         }
-        if name != "roads" && name != "road" {
+        if name != b"roads" && name != b"road" {
             continue;
         }
         if !(1..=2).contains(&version) || extent == 0 || extent > u64::from(u32::MAX) {
             return Err(Error::Format("unsupported MVT roads layer"));
         }
+        let (mut tags, mut geometry) = (Vec::new(), Vec::new());
         for feature in features {
-            let (mut tags, mut geometry, mut geometry_type) = (Vec::new(), Vec::new(), 0);
+            tags.clear();
+            geometry.clear();
+            let mut geometry_type = 0;
             for f in fields(feature) {
                 match f? {
                     (2, Field::Bytes(v)) => integers(v, &mut tags)?,
-                    (2, Field::Varint(v)) => tags.push(v),
+                    (2, Field::Varint(v)) => tags.push(integer(v)?),
                     (4, Field::Bytes(v)) => integers(v, &mut geometry)?,
-                    (4, Field::Varint(v)) => geometry.push(v),
+                    (4, Field::Varint(v)) => geometry.push(integer(v)?),
                     (3, Field::Varint(v)) => geometry_type = v,
                     _ => {}
                 }
@@ -181,36 +212,41 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
             if tags.len() % 2 != 0 {
                 return Err(Error::Format("unpaired MVT tags"));
             }
-            let text = |key: &str| -> Option<&Value> {
-                tags.chunks(2).find_map(|pair| {
-                    let (k, v) = (pair[0] as usize, pair[1] as usize);
-                    (keys.get(k).map(String::as_str) == Some(key)).then(|| values.get(v)).flatten()
-                })
-            };
-            for pair in tags.chunks(2) {
+            for pair in tags.chunks_exact(2) {
                 if pair[0] as usize >= keys.len() || pair[1] as usize >= values.len() {
                     return Err(Error::Format("MVT tag index out of bounds"));
                 }
             }
-            let string = |v: Option<&Value>| match v {
-                Some(Value::Text(t)) => t.clone(),
-                _ => String::new(),
+            let text = |key: &str| {
+                tags.chunks_exact(2).find_map(|pair| {
+                    let (k, v) = (pair[0] as usize, pair[1] as usize);
+                    (keys[k] == key.as_bytes()).then(|| &values[v])
+                })
             };
-            let (kind, detail, tunnel, bridge) = if name == "road" {
+            let (kind, detail, tunnel, bridge) = if name == b"road" {
                 // Mapbox Streets v8: class/structure instead of Protomaps kind.
                 let detail = string(text("class"));
-                let kind = match detail.as_str() {
-                    "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link" | "primary_link" => "highway",
+                let kind = match detail.as_ref() {
+                    "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link"
+                    | "primary_link" => "highway",
                     "secondary" | "tertiary" | "secondary_link" | "tertiary_link" => "major_road",
                     "street" | "street_limited" | "service" | "track" => "minor_road",
                     // rail, pedestrian, path, ferry, construction: not driveable
                     _ => continue,
                 };
                 let structure = string(text("structure"));
-                (kind.to_owned(), detail, structure == "tunnel", structure == "bridge")
+                (
+                    Cow::Borrowed(kind),
+                    detail,
+                    structure == "tunnel",
+                    structure == "bridge",
+                )
             } else {
                 let kind = string(text("kind"));
-                if !matches!(kind.as_str(), "highway" | "major_road" | "minor_road" | "other") {
+                if !matches!(
+                    kind.as_ref(),
+                    "highway" | "major_road" | "minor_road" | "other"
+                ) {
                     continue;
                 }
                 let detail = string(text("kind_detail"));
@@ -221,9 +257,9 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
             for points in decode_lines(&geometry)? {
                 roads.push(Road {
                     points,
-                    kind: kind.clone(),
+                    kind: kind.to_string(),
                     extent: extent as u32,
-                    detail: detail.clone(),
+                    detail: detail.to_string(),
                     tunnel,
                     bridge,
                 });
@@ -252,6 +288,50 @@ mod tests {
         varint(tag << 3 | 2, out);
         varint(data.len() as u64, out);
         out.extend_from_slice(data);
+    }
+
+    #[test]
+    fn geometry_has_a_checked_word_size_and_preserves_the_cursor_across_lines() {
+        let mut invalid = Vec::new();
+        varint(u64::from(u32::MAX) + 1, &mut invalid);
+        assert!(integers(&invalid, &mut Vec::new()).is_err());
+        assert_eq!(unzigzag(u32::MAX), i64::from(i32::MIN));
+        assert!(decode_lines(&[9, 4, 6]).is_err());
+        assert!(decode_lines(&[9, 4, 6, 9, 4, 6, 10, 8, 0]).is_err());
+        assert!(decode_lines(&[9, 4, 6, 18, 8, 0]).is_err());
+        let lines = decode_lines(&[9, 4, 6, 10, 8, 0, 9, 1, 3, 10, 0, 6]).unwrap();
+        assert_eq!(lines[0], [[2., 3.], [6., 3.]]);
+        assert_eq!(lines[1], [[5., 1.], [5., 4.]]);
+    }
+
+    #[test]
+    fn a_new_feature_cannot_inherit_the_previous_tags_or_coordinates() {
+        let mut layer = Vec::new();
+        bytes(1, b"road", &mut layer);
+        bytes(3, b"class", &mut layer);
+        for name in [b"street".as_slice(), b"trunk".as_slice()] {
+            let mut value = Vec::new();
+            bytes(1, name, &mut value);
+            bytes(4, &value, &mut layer);
+        }
+        for index in [0u8, 1] {
+            let mut feature = Vec::new();
+            bytes(2, &[0, index], &mut feature);
+            feature.extend_from_slice(&[3 << 3, 2]);
+            // A packed MoveTo followed by unpacked LineTo words.
+            bytes(4, &[9, index * 2, 0], &mut feature);
+            for word in [10, 2, 0] {
+                feature.extend_from_slice(&[4 << 3, word]);
+            }
+            bytes(2, &feature, &mut layer);
+        }
+        let mut tile = Vec::new();
+        bytes(3, &layer, &mut tile);
+        let roads = decode_roads(&tile).unwrap();
+        assert_eq!(roads.len(), 2);
+        assert_eq!(roads[0].kind, "minor_road");
+        assert_eq!(roads[1].kind, "highway");
+        assert_eq!(roads[1].points, [[1., 0.], [2., 0.]]);
     }
 
     #[test]

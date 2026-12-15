@@ -13,12 +13,6 @@ fn floats(values: capnp::primitive_list::Reader<'_, f32>) -> Vec<f64> {
     values.iter().map(f64::from).collect()
 }
 
-fn lanes_y(
-    lanes: capnp::struct_list::Reader<'_, log_capnp::x_y_z_t_data::Owned>,
-) -> Result<Vec<Vec<f64>>, Error> {
-    (0..4).map(|i| Ok(floats(lanes.get(i).get_y()?))).collect()
-}
-
 fn lead(value: radar_state::lead_data::Reader<'_>) -> Lead {
     Lead {
         status: value.get_status(),
@@ -41,21 +35,23 @@ pub fn desire_input(
     let lanes = model.get_lane_lines()?;
     let edges = model.get_road_edges()?;
     let probs = model.get_lane_line_probs()?;
-    let desires = model.get_meta()?.get_desire_state()?;
+    let meta = model.get_meta()?;
+    let desires = meta.get_desire_state()?;
     if lanes.len() != 4 || edges.len() != 2 || probs.len() != 4 || desires.len() != 8 {
         return Err(Error::Contract("invalid model geometry for desire"));
     }
-    let lane_x = (0..4)
-        .map(|i| Ok(floats(lanes.get(i).get_x()?)))
-        .collect::<Result<Vec<_>, Error>>()?;
-    let lanes = lanes_y(lanes)?;
-    let edges = (0..2)
-        .map(|i| Ok(floats(edges.get(i).get_y()?)))
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut lane_line_x = std::array::from_fn(|_| Vec::new());
+    let mut lane_lines = std::array::from_fn(|_| Vec::new());
+    for (i, lane) in lanes.iter().enumerate() {
+        lane_line_x[i] = floats(lane.get_x()?);
+        lane_lines[i] = floats(lane.get_y()?);
+    }
+    let road_edges = [floats(edges.get(0).get_y()?), floats(edges.get(1).get_y()?)];
     let position = model.get_position()?;
     Ok(Input {
         car: Car {
-            can_valid: car.get_can_valid(),
+            // A cached CAN bit cannot authorize a maneuver on a stale control/model frame.
+            can_valid: indicator.valid && car.get_can_valid() && !car.get_can_timeout(),
             left_blinker: car.get_left_blinker(),
             right_blinker: car.get_right_blinker(),
             v_ego: car.get_v_ego().into(),
@@ -87,6 +83,7 @@ pub fn desire_input(
                 car.get_right_blinker_stalk_count(),
             ],
             drive: car.get_gear_shifter() == Ok(car_state::GearShifter::Drive),
+            driving_gear: openpilot_messaging::driving_gear(car.get_gear_shifter()),
             steer_fault_temporary: car.get_steer_fault_temporary(),
             steer_fault_permanent: car.get_steer_fault_permanent(),
             lane_line_info_mono_time: car.get_lane_line_info_mono_time(),
@@ -99,18 +96,12 @@ pub fn desire_input(
             standstill: car.get_standstill(),
         },
         model: Model {
-            lane_lines: lanes
-                .try_into()
-                .map_err(|_| Error::Contract("lane count"))?,
-            road_edges: edges
-                .try_into()
-                .map_err(|_| Error::Contract("edge count"))?,
+            lane_lines,
+            road_edges,
             lane_line_probs: std::array::from_fn(|i| f64::from(probs.get(i as u32))),
             desire_state: std::array::from_fn(|i| f64::from(desires.get(i as u32))),
             orientation_rate_z: floats(model.get_orientation_rate()?.get_z()?),
-            lane_line_x: lane_x
-                .try_into()
-                .map_err(|_| Error::Contract("lane count"))?,
+            lane_line_x,
             position_t: floats(position.get_t()?),
             position_x: floats(position.get_x()?),
             position_y: floats(position.get_y()?),
@@ -125,7 +116,7 @@ pub fn desire_input(
                     }
                 })
             },
-            desire_prediction: floats(model.get_meta()?.get_desire_prediction()?),
+            desire_prediction: floats(meta.get_desire_prediction()?),
         },
         navigation: Navigation {
             atc_type: navigation.get_atc_type()?.to_str()?.to_owned(),
@@ -138,6 +129,11 @@ pub fn desire_input(
             current_lane: lane.map_or(0, |l| l.current),
             lanes_on_route: lane.map_or_else(Vec::new, |l| l.on_route.clone()),
             lane_distance: lane.map_or(0., |l| l.distance),
+            // Filled by the caller from xiaogeVision (md recognizer).
+            stop_line_m: None,
+            // Filled by the caller from the NOO aux head.
+            noo_line_block: [false; 2],
+            noo_turn_lines: None,
         },
         leads: [lead(radar.get_lead_left()?), lead(radar.get_lead_right()?)],
         objects: [
@@ -258,5 +254,44 @@ mod tests {
         assert_eq!(input.car.long_dist, [1., 2.]);
         assert_eq!(input.car.rear_long_dist, [3., 4.]);
         assert_eq!(input.car.blindspot_vision, [false, true]);
+    }
+
+    #[test]
+    fn desire_keeps_lane_axes_and_road_edges_in_model_order() -> Result<(), Error> {
+        let mut message = Builder::new_default();
+        let mut model = message.init_root::<model_data_v2::Builder>();
+        let mut lanes = model.reborrow().init_lane_lines(4);
+        for i in 0..4 {
+            let mut lane = lanes.reborrow().get(i);
+            lane.set_x(&[10. + i as f32][..])?;
+            lane.set_y(&[i as f32 - 2.][..])?;
+        }
+        let mut edges = model.reborrow().init_road_edges(2);
+        edges.reborrow().get(0).set_y(&[-6_f32][..])?;
+        edges.get(1).set_y(&[7_f32][..])?;
+        model.reborrow().init_lane_line_probs(4);
+        model.init_meta().init_desire_state(8);
+
+        let mut car = Builder::new_default();
+        let mut nav = Builder::new_default();
+        let mut radar = Builder::new_default();
+        car.init_root::<car_state::Builder>()
+            .set_gear_shifter(car_state::GearShifter::Sport);
+        nav.init_root::<carrot_man::Builder>();
+        radar.init_root::<radar_state::Builder>();
+        let input = desire_input(
+            car.get_root_as_reader()?,
+            message.get_root_as_reader()?,
+            nav.get_root_as_reader()?,
+            None,
+            radar.get_root_as_reader()?,
+            false,
+            Indicator::default(),
+        )?;
+        assert_eq!(input.model.lane_line_x.map(|x| x[0]), [10., 11., 12., 13.]);
+        assert_eq!(input.model.lane_lines.map(|y| y[0]), [-2., -1., 0., 1.]);
+        assert_eq!(input.model.road_edges.map(|y| y[0]), [-6., 7.]);
+        assert_eq!((input.car.drive, input.car.driving_gear), (false, true));
+        Ok(())
     }
 }

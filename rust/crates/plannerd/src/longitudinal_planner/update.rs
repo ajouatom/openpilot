@@ -82,10 +82,31 @@ impl LongitudinalPlanner {
             if decision.active {
                 self.mpc.mode = PlannerMode::Acc;
             }
-            self.tesla_decision = Some(decision);
+            self.stop_line_decision = Some(decision);
+        } else if parameters.integer("NooSignalStop")? == 1 && input.noo.is_some() {
+            // Non-Tesla cars: the NOO model's light and stop line (noo_signal_stop.rs:
+            // gas releases this red only, newest line distance, NooSignalStop default 1).
+            let car = input.noo.clone().unwrap_or_default();
+            let decision = self.noo_stop.update(
+                &car,
+                input.boot_ns,
+                input.enabled,
+                !reset && input.long_active_checks,
+            );
+            self.tesla_blended = self.mpc.mode == PlannerMode::Blended && decision.active;
+            if decision.active {
+                self.mpc.mode = PlannerMode::Acc;
+            }
+            self.stop_line_decision = Some(decision.clone());
+            self.noo = Some((car, decision));
+        } else {
+            self.noo_stop = Default::default();
+            self.noo = None;
+            self.stop_line_decision = None;
+            self.tesla_blended = false;
         }
         let tesla_stop_distance = self
-            .tesla_decision
+            .stop_line_decision
             .as_ref()
             .filter(|d| d.active)
             .map(|d| maximum(0., d.distance - crate::tesla_traffic_stop::STOP_BUFFER));
@@ -154,8 +175,14 @@ impl LongitudinalPlanner {
         turn_limits[0] = minimum(turn_limits[0], self.desired_acceleration + 0.05);
         turn_limits[1] =
             lead_obstacles::apply_predecel(turn_limits[1], self.desired_acceleration, cutin);
-        self.update_tracks(input.carrot.radar);
-        let response_enabled = carrot.lead_response > 0
+        let observed = self.observe_tracks(
+            input.carrot.radar,
+            input.carrot.radar_ns,
+            input.carrot.mode_checks && input.tesla.can_valid && !input.tesla.sensors_invalid,
+        );
+        let response_enabled = observed
+            && !car.brake_pressed
+            && carrot.lead_response > 0
             && !carrot.lane_change_active
             && !reset
             && !car.gas_pressed
@@ -182,8 +209,10 @@ impl LongitudinalPlanner {
                 gap_enabled,
                 track_frames: self.track_frames,
                 measured_acceleration: car.a_ego,
-                cutout_enabled: !reset
+                cutout_enabled: observed
+                    && !reset
                     && !car.gas_pressed
+                    && !car.brake_pressed
                     && !input.force_deceleration
                     && !self.should_stop,
                 tesla_stop_distance,
@@ -204,7 +233,7 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         );
-        if let Some(decision) = self.tesla_decision.clone().filter(|d| d.active) {
+        if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
             self.coasting_target = 0.;
             self.coasting.reset();
             if decision.hold {
@@ -267,8 +296,10 @@ impl LongitudinalPlanner {
                 allow_relax: !input.force_deceleration
                     && self.mpc.source == MpcSource::Lead0
                     && !input.carrot.radar.lead_two.status,
+                // Neither may it cross a red stop line (Tesla CAN or the NOO model).
                 signal_stop: matches!(carrot.x_state, XState::E2eStop | XState::E2eStopped)
-                    || carrot.traffic_state == TrafficState::Red,
+                    || carrot.traffic_state == TrafficState::Red
+                    || self.stop_line_decision.as_ref().is_some_and(|d| d.active),
                 lead: &input.carrot.radar.lead_one,
                 v_ego: car.v_ego,
                 stop_distance: carrot.config.stop_distance,

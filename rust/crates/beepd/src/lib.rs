@@ -142,6 +142,22 @@ impl Pattern {
         }
     }
 }
+/// Malformed volume settings must not stop the alert daemons. Keep the strict
+/// integer parser for other users and honor explicit low or muted values.
+pub fn volume_setting(params: &Params, key: &str) -> Result<i32, openpilot_params::Error> {
+    let bytes = match params.get(key) {
+        Ok(value) => value.unwrap_or_default(),
+        Err(openpilot_params::Error::Io(_)) => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    Ok(integer(&bytes).unwrap_or_else(|_| {
+        openpilot_params::metadata(key)
+            .and_then(|info| info.default)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
+    }))
+}
+
 struct Shared {
     params: Arc<Params>,
     commands: Arc<dyn Commands>,
@@ -149,12 +165,8 @@ struct Shared {
 }
 impl Shared {
     fn beep(&self, on: bool) -> Result<(), Error> {
-        let bytes = match self.params.get("SoundVolumeAdjust") {
-            Ok(value) => value.unwrap_or_default(),
-            Err(openpilot_params::Error::Io(_)) => Vec::new(),
-            Err(error) => return Err(error.into()),
-        };
-        let enabled = integer(&bytes)? > 5 && on;
+        // Switching off must never depend on reading or parsing a setting.
+        let enabled = on && volume_setting(&self.params, "SoundVolumeAdjust")? > 5;
         let command = if enabled {
             "echo \"1\" | sudo tee /sys/class/gpio/gpio42/value"
         } else {
@@ -168,8 +180,9 @@ impl Shared {
         let (count, on, off) = pattern.pulse();
         for _ in 0..count {
             self.beep(true)?;
-            self.clock.sleep(on)?;
+            let pause = self.clock.sleep(on);
             self.beep(false)?;
+            pause?;
             if let Some(off) = off {
                 self.clock.sleep(off)?;
             }
@@ -236,11 +249,6 @@ impl Driver {
                         .spawn(move || {
                             if let Err(error) = shared.play(pattern) {
                                 eprintln!("beepd worker {}: {error}", pattern.name());
-                                if matches!(error, Error::Integer(_)) {
-                                    // Original get_int lets std::stoi escape Cython and aborts
-                                    // the whole process, even on a daemon thread (source #82).
-                                    std::process::exit(1);
-                                }
                             }
                         })?,
                 );
@@ -261,5 +269,64 @@ impl Driver {
                 index += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::process::ExitStatusExt, sync::Mutex};
+
+    #[test]
+    fn malformed_volumes_use_their_registry_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        for (key, default) in [("SoundVolumeAdjust", 100), ("SoundVolumeAdjustEngage", 10)] {
+            for invalid in ["True", "2147483648", "-"] {
+                params.put(key, invalid.as_bytes()).unwrap();
+                assert!(integer(invalid.as_bytes()).is_err());
+                assert_eq!(volume_setting(&params, key).unwrap(), default);
+            }
+            for valid in [0, 5, 65] {
+                params.put(key, valid.to_string().as_bytes()).unwrap();
+                assert_eq!(volume_setting(&params, key).unwrap(), valid);
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Pulses(Mutex<Vec<bool>>);
+    impl Commands for Pulses {
+        fn run(&self, command: &str) -> io::Result<ExitStatus> {
+            let enabled = command.starts_with("echo \"1\"");
+            self.0.lock().unwrap().push(enabled);
+            Ok(ExitStatus::from_raw(0))
+        }
+    }
+
+    struct FailedClock;
+    impl Clock for FailedClock {
+        fn monotonic(&self) -> Result<f64, Error> {
+            Ok(0.)
+        }
+        fn sleep(&self, _: f64) -> Result<(), Error> {
+            Err(Error::Contract("interrupted pulse"))
+        }
+    }
+
+    #[test]
+    fn interrupted_pulse_still_switches_off() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        params.put("SoundVolumeAdjust", b"100").unwrap();
+        let commands = Arc::new(Pulses::default());
+        let driver = Driver::new(
+            Arc::new(params),
+            commands.clone(),
+            Arc::new(FailedClock),
+            Arc::new(Stdout),
+        );
+        assert!(driver.play(Pattern::Engage).is_err());
+        assert_eq!(*commands.0.lock().unwrap(), [true, false]);
     }
 }

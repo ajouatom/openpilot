@@ -26,7 +26,8 @@ pub struct Client {
     shared: tempfile::NamedTempFile,
     progress: Option<tempfile::NamedTempFile>,
     pub info: Info,
-    packed: Vec<u8>,
+    // Transforms, controls and optional navigation up to the first camera plane.
+    input_prefix: Vec<u8>,
     output: Vec<u8>,
     values: Vec<f32>,
     first: bool,
@@ -198,7 +199,7 @@ impl Client {
             if receive(stdout, Duration::from_secs(5), &self.cancelled)? != b"1\n" {
                 return Err(Error::Contract("invalid worker reset response"));
             }
-            self.packed.fill(0);
+            self.input_prefix.fill(0);
             self.output.fill(0);
             self.values.fill(0.0);
             Ok(())
@@ -270,7 +271,7 @@ impl Client {
             shared,
             progress,
             info: placeholder,
-            packed: Vec::new(),
+            input_prefix: Vec::new(),
             output: Vec::new(),
             values: Vec::new(),
             first: true,
@@ -303,7 +304,7 @@ impl Client {
         if client.shared.as_file().metadata()?.len() != info.size as u64 {
             return Err(Error::Contract("worker shared file length mismatch"));
         }
-        client.packed = vec![0; info.input_bytes];
+        client.input_prefix = vec![0; info.layout["img"].offset];
         client.output = vec![0; info.output_count * 4];
         client.values = vec![0.0; info.output_count];
         client.info = info;

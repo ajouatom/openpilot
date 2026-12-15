@@ -7,7 +7,7 @@ use crate::{
 };
 use openpilot_cereal::{
     car_capnp::car_state,
-    log_capnp::{event, nav_instruction},
+    log_capnp::{event, nav_instruction, LaneChangeDirection, LaneChangeState},
 };
 use openpilot_messaging::state::State;
 use openpilot_navd::geometry::Coordinate;
@@ -31,6 +31,8 @@ pub struct Inputs {
     pub x_state: i64,
     pub traffic_state: i64,
     pub network_connected: bool,
+    /// preLaneChange side from modelV2.meta: 1 left, 2 right, 0 not waiting.
+    pub lane_change_wait: u8,
 }
 
 macro_rules! topic {
@@ -87,6 +89,8 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         steering_angle_deg: f64::from(reader.get_steering_angle_deg()),
         can_valid: reader.get_can_valid(),
         can_timeout: reader.get_can_timeout(),
+        left_blindspot: reader.get_left_blindspot(),
+        right_blindspot: reader.get_right_blindspot(),
     })
 }
 
@@ -112,12 +116,30 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
 pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
     let car_topic = state.topic("carState")?;
     let car = if car_topic.alive {
-        Some(car(topic!(state, "carState", CarState))?)
+        let mut sample = car(topic!(state, "carState", CarState))?;
+        sample.can_valid &= car_topic.valid;
+        Some(sample)
     } else {
         None
     };
+    let selfdrive_topic = state.topic("selfdriveState")?;
+    let selfdrive_alive = selfdrive_topic.alive && selfdrive_topic.valid;
     let selfdrive = topic!(state, "selfdriveState", SelfdriveState);
     let model = topic!(state, "modelV2", ModelV2);
+    let model_topic = state.topic("modelV2")?;
+    let model_usable = car_topic.alive && car_topic.valid && model_topic.alive && model_topic.valid;
+    let meta = model.get_meta()?;
+    let lane_change_wait = if model_usable
+        && meta.get_lane_change_state().ok() == Some(LaneChangeState::PreLaneChange)
+    {
+        match meta.get_lane_change_direction().ok() {
+            Some(LaneChangeDirection::Left) => 1,
+            Some(LaneChangeDirection::Right) => 2,
+            _ => 0,
+        }
+    } else {
+        0
+    };
     let xyz = model.get_position()?;
     let model_path = ModelPath {
         x: xyz.get_x()?.iter().map(f64::from).collect(),
@@ -188,15 +210,12 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
     let device = topic!(state, "deviceState", DeviceState);
     Ok(Inputs {
         car,
-        selfdrive_alive: state.topic("selfdriveState")?.alive,
+        selfdrive_alive,
         distance_traveled: f64::from(selfdrive.get_distance_traveled()),
-        selfdrive_active: state.topic("selfdriveState")?.alive && selfdrive.get_active(),
+        selfdrive_active: selfdrive_alive && selfdrive.get_active(),
         model: model_path,
-        model_usable: car_topic.alive
-            && car_topic.valid
-            && state.topic("modelV2")?.alive
-            && state.topic("modelV2")?.valid,
-        model_stamp: state.topic("modelV2")?.log_mono_time,
+        model_usable,
+        model_stamp: model_topic.log_mono_time,
         gps,
         v2,
         v2_alive,
@@ -214,6 +233,7 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
         },
         network_connected: device.get_network_type()?
             != openpilot_cereal::log_capnp::device_state::NetworkType::None,
+        lane_change_wait,
     })
 }
 

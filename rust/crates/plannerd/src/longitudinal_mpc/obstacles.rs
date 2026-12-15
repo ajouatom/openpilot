@@ -61,7 +61,7 @@ impl LongitudinalMpc {
                 let mut relief = [0.; 13];
                 if input.cutout_enabled && !input.reset {
                     if input.carrot.lane_change_gap.active {
-                        relief.copy_from_slice(&input.carrot.lane_change_gap.credit(
+                        input.carrot.lane_change_gap.fill_credit(
                             Some(&input.radar.lead_one),
                             &TIMES,
                             CreditInput {
@@ -71,7 +71,8 @@ impl LongitudinalMpc {
                                 stop_distance: input.carrot.config.stop_distance,
                                 ratio: input.carrot.config.lane_change_ratio,
                             },
-                        )?);
+                            &mut relief,
+                        )?;
                     } else {
                         relief = cutout_relief(
                             &input.radar.lead_one,

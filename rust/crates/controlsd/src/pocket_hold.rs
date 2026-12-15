@@ -79,7 +79,7 @@ pub struct PocketHold {
 impl PocketHold {
     /// The curvature (1/m, + right) to add to the model's this step.
     pub fn update(&mut self, s: &Sample<'_>) -> f64 {
-        if s.strength <= 0. {
+        if !s.strength.is_finite() || s.strength <= 0. || !s.speed.is_finite() || s.speed < 0. {
             *self = Self::default();
             return 0.;
         }
@@ -105,7 +105,8 @@ impl PocketHold {
     }
 
     fn learn(&mut self, s: &Sample<'_>) {
-        if s.left_prob <= 0.5 || s.right_prob <= 0.5 {
+        let confident = |p: f64| p > 0.5 && p <= 1.;
+        if !confident(s.left_prob) || !confident(s.right_prob) {
             return;
         }
         let width = |x: f64| Some(at(s.lane_x, s.right_y, x)? - at(s.lane_x, s.left_y, x)?);
@@ -126,10 +127,10 @@ impl PocketHold {
         if !s.allowed
             || self.width == 0.
             || s.speed < MIN_SPEED
-            || s.model_curvature.abs() > CURVATURE_MAX
-            || s.left_prob < 0.3
-            || s.right_prob < 0.5
-            || s.outer_prob < 0.3
+            || !(-CURVATURE_MAX..=CURVATURE_MAX).contains(&s.model_curvature)
+            || !(0.3..=1.).contains(&s.left_prob)
+            || !(0.5..=1.).contains(&s.right_prob)
+            || !(0.3..=1.).contains(&s.outer_prob)
         {
             return None;
         }
@@ -256,7 +257,7 @@ mod tests {
     #[test]
     fn nothing_when_not_allowed_slow_curved_unsure_or_off() {
         let r = road(1.2, 0., 0.);
-        let cases: [Case; 7] = [
+        let cases: [Case; 12] = [
             ("not allowed", |s| s.allowed = false),
             ("slow", |s| s.speed = 25. / 3.6),
             ("curve", |s| s.model_curvature = 1. / 100.),
@@ -264,6 +265,11 @@ mod tests {
             ("no right line", |s| s.right_prob = 0.4),
             ("no neighbour", |s| s.outer_prob = 0.2),
             ("off", |s| s.strength = 0.),
+            ("bad strength", |s| s.strength = f64::NAN),
+            ("bad speed", |s| s.speed = f64::INFINITY),
+            ("unknown curve", |s| s.model_curvature = f64::NAN),
+            ("unknown neighbour", |s| s.outer_prob = f64::NAN),
+            ("invalid line", |s| s.left_prob = 1.1),
         ];
         for (why, change) in cases {
             let mut s = sample(&r);
@@ -276,6 +282,22 @@ mod tests {
         let mut s = sample(&r);
         s.strength = 0.5;
         assert!(after(&mut learnt(), &s, 300) <= ACCEL_MAX / 2. + 1e-12);
+    }
+
+    #[test]
+    fn invalid_confidence_cannot_teach_a_lane_width() {
+        let straight = road(0., 0., 0.);
+        let mut s = sample(&straight);
+        let mut hold = PocketHold::default();
+        s.left_prob = f64::NAN;
+        hold.update(&s);
+        s.left_prob = 0.9;
+        s.right_prob = 1.1;
+        hold.update(&s);
+        assert_eq!(hold.width, 0.);
+        s.right_prob = 0.9;
+        hold.update(&s);
+        assert!((hold.width - 2.8).abs() < 1e-12);
     }
 
     #[test]

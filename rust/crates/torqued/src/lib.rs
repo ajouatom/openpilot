@@ -13,6 +13,12 @@ pub mod platform;
 pub mod random;
 pub mod wire;
 
+/// controlsd smooths the model's curvature once more with this time constant
+/// before steering (laneless, carrot c4-v1). lagd's `liveDelay` runs from
+/// before that filter, so readers that start after it subtract this. Same
+/// value as `openpilot_controlsd::controller::LANELESS_SMOOTH_S`.
+pub const CONTROLS_LATERAL_SMOOTH_S: f64 = 0.1;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("torqued contract: {0}")]

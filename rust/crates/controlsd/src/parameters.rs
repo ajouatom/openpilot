@@ -21,13 +21,21 @@ impl Parameters for Params {
     // A stored value that is not a number reads as 0, like a missing one:
     // a single corrupt setting must not fail every control frame.
     fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
-        Ok(openpilot_beepd::integer(&raw(self, key)?).unwrap_or(0))
+        self.get_scalar_or_default(key, |v| openpilot_beepd::integer(v).unwrap_or(0))
+            .map_err(Error::from)
     }
     fn float(&mut self, key: &'static str) -> Result<f64, Error> {
-        Ok(openpilot_calibrationd::parameters::parse_float(&raw(self, key)?).unwrap_or(0.))
+        self.get_scalar_or_default(key, |bytes| {
+            openpilot_calibrationd::parameters::parse_float(bytes).unwrap_or(0.)
+        })
+        .map_err(Error::from)
     }
     fn boolean(&mut self, key: &'static str) -> Result<bool, Error> {
-        Ok(raw(self, key)? == b"1")
+        match self.get_bool(key) {
+            Ok(value) => Ok(value),
+            Err(openpilot_params::Error::Io(_)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
     fn string(&mut self, key: &'static str) -> Result<Option<String>, Error> {
         let bytes = raw(self, key)?;

@@ -195,6 +195,8 @@ impl<P: CutOutPredictor> Controller<P> {
         self.primary_cut_out_predictor = P::default();
         self.trajectory_cutout.reset();
         self.lead_dynamics.reset();
+        self.front_kinematic_associator.reset();
+        self._same_row_suppressed_until.clear();
         self.trajectory_cutin.reset();
         self.reset_vision_transition();
         self.reset_range_mismatch();
@@ -256,5 +258,57 @@ impl<P: CutOutPredictor> Controller<P> {
         let mut lead = crate::lead::from_point(point, d_path, probability, score)?;
         lead.a_lead_tau = self.lead_dynamics.tau(point);
         Ok(lead)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Controller, Input, Model, Options, Point};
+    use crate::{point::TrackId, selection::Identity};
+
+    #[test]
+    fn missing_path_breaks_associations_observation_age_and_cut_in_suppression() {
+        let mut radar: Controller = Controller::new(Options::default());
+        let point = |source: &str, d_rel| Point {
+            source: source.into(),
+            track_id: TrackId(7),
+            d_rel,
+            measured: true,
+            ..Point::default()
+        };
+        let front = point("frontRadar", 20.);
+        let corner = point("cornerLeft", 20.);
+        let pair = [corner, front];
+        let matches = radar.front_kinematic_associator.update(&pair);
+        assert_eq!(matches.len(), 1);
+        let id = pair[1].identity();
+        for matcher in [
+            &mut radar.primary_matcher,
+            &mut radar.scc_primary_fallback_matcher,
+        ] {
+            matcher._observed_since_s.insert(id.clone(), 1.);
+            matcher._observed_last_s.insert(id.clone(), 2.);
+        }
+        radar
+            ._same_row_suppressed_until
+            .insert(Identity("frontRadar".into(), TrackId(7), 7), 2.75);
+        let empty = Input {
+            time_s: 2.05,
+            v_ego: 0.,
+            points: vec![],
+            model: Model::default(),
+            yaw_rate_rad_s: 0.,
+            radar_to_model_time_s: 0.,
+        };
+        assert!(radar.update(&empty).unwrap().lead_one.is_none());
+        for matcher in [&radar.primary_matcher, &radar.scc_primary_fallback_matcher] {
+            assert!(matcher._observed_since_s.is_empty());
+            assert!(matcher._observed_last_s.is_empty());
+        }
+        assert!(radar._same_row_suppressed_until.is_empty());
+        // Seven metres would allow a remembered pair but cannot form a new one.
+        let reused = [point("cornerLeft", 13.), point("frontRadar", 20.)];
+        assert!(radar.front_kinematic_associator.update(&reused).is_empty());
+        assert_eq!(radar.front_kinematic_associator.update(&pair).len(), 1);
     }
 }

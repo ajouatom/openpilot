@@ -30,8 +30,13 @@ impl CarrotServ {
     pub fn tick(&mut self, input: TickInput) -> Decision {
         let car = input.car.as_ref().filter(|_| input.selfdrive_alive);
         let (v_ego, delta) = if let Some(car) = car {
-            let delta = input.distance_traveled - self.speed.total_distance;
-            self.speed.total_distance = input.distance_traveled;
+            let delta = if input.distance_traveled.is_finite() && input.distance_traveled >= 0. {
+                let moved = input.distance_traveled - self.speed.total_distance;
+                self.speed.total_distance = input.distance_traveled;
+                moved.max(0.)
+            } else {
+                0.
+            };
             (car.v_ego, delta)
         } else {
             (0., 0.)
@@ -257,16 +262,30 @@ impl CarrotServ {
         if !matches!(self.settings.auto_turn_control, 1 | 2) {
             atc.kind = "none".into();
         }
-        let merge = self
-            .merge
-            .update(self.nav.merge_ahead.take(), self.speed.total_distance);
-        if let Some(kind) = merge.filter(|_| {
-            self.settings.atc_merge
-                && matches!(self.settings.auto_turn_control, 1 | 2)
-                && super::merge::yields_to_merge(&atc.kind)
-        }) {
+        let ahead = self.nav.merge_ahead.take();
+        let car_current = car.is_some_and(|c| c.can_valid && !c.can_timeout);
+        let merge = if self.settings.atc_merge
+            && matches!(self.settings.auto_turn_control, 1 | 2)
+            && car_current
+            && !self.off_route
+        {
+            self.merge.update(ahead, input.distance_traveled)
+        } else {
+            self.merge = Default::default();
+            None
+        };
+        if let Some(kind) = merge.filter(|_| super::merge::yields_to_merge(&atc.kind)) {
             atc.kind = kind.into();
         }
+        let gap = self.gap.update(&super::gap::GapInput {
+            enabled: self.settings.atc_gap_seek && car_current && !self.off_route,
+            now: input.now,
+            kind: &atc.kind,
+            car,
+            waiting: input.lane_change_wait,
+            turn_distance: self.nav.x_turn_distance,
+            ego_kph: car.map_or(0., cluster_kph),
+        });
         let rear_holding = rear_speed < 250. && rear_speed <= sdi_speed;
         sdi_speed = sdi_speed.min(rear_speed);
         if rear_holding {
@@ -283,7 +302,21 @@ impl CarrotServ {
                 _ => "cam",
             }
         };
-        let mut candidates = vec![
+        let mode = self.settings.turn_speed_mode;
+        let vision_cap = if matches!(mode, 1 | 2) {
+            input.vision_speed.abs().max(curve_floor)
+        } else {
+            f64::INFINITY
+        };
+        let route_speed = (input.route_speed * self.settings.map_turn_factor).max(curve_floor);
+        let use_route =
+            (mode == 2 && self.nav.x_turn_distance.abs() < 500.) || matches!(mode, 3 | 4);
+        let route_cap = if use_route {
+            route_speed
+        } else {
+            f64::INFINITY
+        };
+        let mut candidates = [
             (atc.desired, "atc"),
             (next_atc.desired, "atc2"),
             (sdi_speed, sdi_source),
@@ -300,18 +333,10 @@ impl CarrotServ {
             (school, "school"),
             (section, "hda_section"),
             (limit_speed, "road"),
+            (gap, "gap"),
+            (vision_cap, "vturn"),
+            (route_cap, "route"),
         ];
-        if matches!(self.settings.turn_speed_mode, 1 | 2) {
-            candidates.push((input.vision_speed.abs().max(curve_floor), "vturn"));
-        }
-        let route_speed = (input.route_speed * self.settings.map_turn_factor).max(curve_floor);
-        if (self.settings.turn_speed_mode == 2
-            && self.nav.x_turn_distance > -500.
-            && self.nav.x_turn_distance < 500.)
-            || matches!(self.settings.turn_speed_mode, 3 | 4)
-        {
-            candidates.push((route_speed, "route"));
-        }
         if let Some(car) = car {
             if self.corner_exit(car.steering_angle_deg) {
                 release_curve_limits(&mut candidates, cluster_kph(car));
@@ -321,6 +346,7 @@ impl CarrotServ {
         }
         let (desired, source) = candidates
             .into_iter()
+            .filter(|(speed, _)| speed.is_finite())
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((250., "none"));
         let (desired_speed, source) = if let Some(car) = car {
@@ -558,6 +584,7 @@ mod camera_target_tests {
             route_speed: 250.,
             gps: GpsInput::default(),
             nav_instruction: None,
+            lane_change_wait: 0,
         });
         (decision.desired_speed, decision.source)
     }

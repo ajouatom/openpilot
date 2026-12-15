@@ -1,22 +1,11 @@
 use crate::Error;
 
-pub(super) fn paired(
-    left: &[f64],
-    right: &[f64],
-    operation: impl Fn(f64, f64) -> f64,
-) -> Result<Vec<f64>, Error> {
-    let length = if left.len() == right.len() {
-        left.len()
-    } else if left.len() == 1 {
-        right.len()
-    } else if right.len() == 1 {
-        left.len()
-    } else {
-        return Err(Error::Contract("lane vector broadcasting dimensions"));
-    };
-    (0..length)
-        .map(|index| Ok(operation(value(left, index)?, value(right, index)?)))
-        .collect()
+// Preserve scalar broadcasting for single-valued lane inputs.
+pub(super) fn samples(values: &[f64]) -> Option<[f64; 33]> {
+    match values {
+        [single] => Some([*single; 33]),
+        _ => values.try_into().ok(),
+    }
 }
 
 pub(super) fn value(values: &[f64], index: usize) -> Result<f64, Error> {

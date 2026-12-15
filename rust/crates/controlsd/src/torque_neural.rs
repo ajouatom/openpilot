@@ -33,7 +33,15 @@ impl Neural {
         params: &mut impl Parameters,
     ) -> Result<Self, Error> {
         let jerk_time = if interface.use_nnff || interface.use_nnff_lite {
-            params.float("SteerActuatorDelay")? * 0.01 + 0.3
+            // twilsonco NNFF: CP.steerActuatorDelay + 0.3. carrot swapped in
+            // the SteerActuatorDelay setting, whose 0 (auto) left 0.3 alone;
+            // auto falls back to the car's value as NNFF had it.
+            let custom = params.float("SteerActuatorDelay")? * 0.01;
+            (if custom > 0. {
+                custom
+            } else {
+                config.steer_delay
+            }) + 0.3
         } else {
             0.
         };

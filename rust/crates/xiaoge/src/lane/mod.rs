@@ -40,6 +40,10 @@ impl Candidate {
 pub struct ResultData {
     pub left_line: i8,
     pub right_line: i8,
+    /// Marking colour as the OEM code's tens digit: 0 unknown, 1 white,
+    /// 2 yellow, 3 blue. Only the carrot recognizer knows colours.
+    pub left_color: i8,
+    pub right_color: i8,
     pub left_conf: f64,
     pub right_conf: f64,
     pub valid: bool,
@@ -52,6 +56,8 @@ impl ResultData {
         Self {
             left_line: -1,
             right_line: -1,
+            left_color: 0,
+            right_color: 0,
             left_conf: 0.0,
             right_conf: 0.0,
             valid: false,
@@ -78,6 +84,8 @@ pub fn select(candidates: &[Candidate]) -> Result<ResultData, Error> {
     Ok(ResultData {
         left_line: sides[0].map_or(-1, Candidate::line_type),
         right_line: sides[1].map_or(-1, Candidate::line_type),
+        left_color: 0,
+        right_color: 0,
         left_conf: confidence(sides[0])?,
         right_conf: confidence(sides[1])?,
         valid: true,
@@ -85,4 +93,38 @@ pub fn select(candidates: &[Candidate]) -> Result<ResultData, Error> {
         candidates_count: u64::try_from(candidates.len())
             .map_err(|_| Error::Invalid("lane candidate count overflow"))?,
     })
+}
+
+/// The carrot recognizer's results besides the lane lines (`inference::recog`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Obstacle {
+    /// 1 animal, 2 person, 3 bag, 4 work-zone sign, 5 cone, 6 box, 7 rock,
+    /// 8 pothole, 9 patched pothole, 10 manhole; vehicles 11 car, 12 bus or
+    /// truck, 13 motorbike or bicycle.
+    pub class: u8,
+    pub score: f64,
+    /// x0, y0, x1, y1 in the 960x540 view of the road camera's centre 16:9.
+    pub bbox: [f64; 4],
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recognition {
+    pub stop_line: bool,
+    /// Image row of the stop line in the 960x540 view (0 top), -1 if none.
+    pub stop_line_y: f64,
+    /// The same row in the road camera's full frame (drivingd turns it into a
+    /// distance with the calibration), -1 if none.
+    pub stop_line_row: f64,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub crosswalk: bool,
+    pub crosswalk_y: f64,
+    pub obstacles: Vec<Obstacle>,
+    /// Vehicles from the same model (classes 11-13), kept apart from obstacles.
+    pub vehicles: Vec<Obstacle>,
+    pub run_ms: f64,
+    /// The obstacle model's last round trip (it runs every 2 s).
+    pub obstacle_ms: f64,
+    pub device: String,
 }

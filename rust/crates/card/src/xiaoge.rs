@@ -23,6 +23,9 @@ pub enum Error {
 pub struct VisionResult {
     pub left_lane: i16,
     pub right_lane: i16,
+    /// The recognizer's colour (1 white, 2 yellow, 3 blue), 0 when unknown.
+    pub left_color: i16,
+    pub right_color: i16,
     pub lane_valid: bool,
     pub lane_received: Option<u64>,
     pub left_blindspot: bool,
@@ -38,11 +41,19 @@ fn fresh(received: Option<u64>, now: u64, timeout: u64) -> bool {
     })
 }
 
-pub fn merge_lane(current: i16, detected: i16) -> i16 {
+/// The OEM colour wins; the recognizer's colour fills in where the car sends
+/// none (e.g. HDA1 without lane messages).
+pub fn merge_lane(current: i16, detected: i16, detected_color: i16) -> i16 {
     if detected < 0 {
         return current;
     }
-    let color = if current >= 10 { current / 10 * 10 } else { 0 };
+    let color = if current >= 10 {
+        current / 10 * 10
+    } else if (1..=3).contains(&detected_color) {
+        detected_color * 10
+    } else {
+        0
+    };
     color + detected
 }
 
@@ -54,12 +65,12 @@ pub fn apply(mut state: car_state::Builder<'_>, result: Option<&VisionResult>, n
     if result.lane_valid && fresh(result.lane_received, now, 4_000_000_000) {
         if result.left_lane >= 0 {
             let previous = state.reborrow_as_reader().get_left_lane_line();
-            state.set_left_lane_line(merge_lane(previous, result.left_lane));
+            state.set_left_lane_line(merge_lane(previous, result.left_lane, result.left_color));
             applied = true;
         }
         if result.right_lane >= 0 {
             let previous = state.reborrow_as_reader().get_right_lane_line();
-            state.set_right_lane_line(merge_lane(previous, result.right_lane));
+            state.set_right_lane_line(merge_lane(previous, result.right_lane, result.right_color));
             applied = true;
         }
     }
@@ -116,4 +127,22 @@ pub fn record_sources(
     state.set_right_blindspot_onnx(vision[1]);
     state.set_blindspot_split_sources_valid(true);
     [oem[0], oem[1], vision[0], vision[1]]
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::merge_lane;
+
+    #[test]
+    fn oem_colour_wins_and_recognizer_colour_fills_in() {
+        assert_eq!(merge_lane(21, 0, 1), 20, "OEM yellow stays");
+        assert_eq!(merge_lane(0, 1, 2), 21, "no OEM colour: recognizer yellow");
+        assert_eq!(merge_lane(0, 0, 0), 0);
+        assert_eq!(merge_lane(-1, 1, 9), 1, "unknown colour codes are ignored");
+        assert_eq!(
+            merge_lane(11, -1, 2),
+            11,
+            "no detection keeps the OEM value"
+        );
+    }
 }

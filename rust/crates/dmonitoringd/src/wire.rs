@@ -103,21 +103,26 @@ pub fn camera_usable(state: &State, rhd: bool, demo: bool, now: f64) -> Result<b
     {
         return Ok(false);
     }
+    let stamp = state.topic("driverStateV2")?.log_mono_time;
+    if !(0. ..0.5).contains(&(now - stamp as f64 / 1e9)) {
+        return Ok(false);
+    }
     let d = driver(state)?;
-    let value = data(if rhd {
+    let value = if rhd {
         d.get_right_driver_data()?
     } else {
         d.get_left_driver_data()?
-    })?;
+    };
     if ![
-        value.face_prob,
-        value.left_eye_prob,
-        value.right_eye_prob,
-        value.left_blink_prob,
-        value.right_blink_prob,
-        value.sleep_prob,
-        value.phone_prob,
-        value.sunglasses_prob,
+        d.get_wheel_on_right_prob(),
+        value.get_face_prob(),
+        value.get_left_eye_prob(),
+        value.get_right_eye_prob(),
+        value.get_left_blink_prob(),
+        value.get_right_blink_prob(),
+        value.get_sleep_prob(),
+        value.get_phone_prob(),
+        value.get_sunglasses_prob(),
     ]
     .iter()
     .all(|v| v.is_finite() && (0. ..=1.).contains(v))
@@ -125,16 +130,14 @@ pub fn camera_usable(state: &State, rhd: bool, demo: bool, now: f64) -> Result<b
         return Ok(false);
     }
     if ![
-        value.face_orientation,
-        value.face_position,
-        value.face_orientation_std,
-        value.face_position_std,
+        value.get_face_orientation()?,
+        value.get_face_position()?,
+        value.get_face_orientation_std()?,
+        value.get_face_position_std()?,
     ]
-    .iter()
-    .all(|v| {
-        v.as_ref()
-            .is_some_and(|v| v.len() >= 2 && v.iter().all(|n| n.is_finite()))
-    }) {
+    .into_iter()
+    .all(|v| v.len() >= 2 && v.iter().all(|n| n.is_finite()))
+    {
         return Ok(false);
     }
     if !demo {
@@ -152,5 +155,49 @@ pub fn camera_usable(state: &State, rhd: bool, demo: bool, now: f64) -> Result<b
             return Ok(false);
         }
     }
-    Ok((0. ..0.5).contains(&(now - state.topic("driverStateV2")?.log_mono_time as f64 / 1e9)))
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(wheel_probability: f32, orientation: f32) -> State {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        event.set_log_mono_time(1_000_000_000);
+        let mut driver = event.init_driver_state_v2();
+        driver.set_wheel_on_right_prob(wheel_probability);
+        let mut right = driver.init_right_driver_data();
+        right
+            .reborrow()
+            .init_face_orientation(3)
+            .set(0, orientation);
+        right.reborrow().init_face_position(2);
+        right.reborrow().init_face_orientation_std(3);
+        right.init_face_position_std(2);
+        let mut state = State::new(
+            &["driverStateV2"],
+            openpilot_messaging::state::Options {
+                ignore_frequency: vec!["driverStateV2".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(1., &[bytes]).unwrap();
+        state
+    }
+
+    #[test]
+    fn camera_checks_the_selected_side_and_rejects_invalid_probabilities() {
+        let right = frame(1., 0.);
+        assert!(camera_usable(&right, true, true, 1.1).unwrap());
+        assert!(!camera_usable(&right, false, true, 1.1).unwrap());
+        assert!(!camera_usable(&right, true, true, 1.5).unwrap());
+        for bad in [frame(f32::NAN, 0.), frame(1.2, 0.), frame(1., f32::NAN)] {
+            assert!(!camera_usable(&bad, true, true, 1.1).unwrap());
+        }
+    }
 }

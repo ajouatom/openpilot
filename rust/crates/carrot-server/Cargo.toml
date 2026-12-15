@@ -16,6 +16,7 @@ unsafe_code = "deny"
 [dependencies]
 openpilot-hardware-control = { path = "../hardware-control" }
 openpilot-jetlink = { path = "../jetlink" }
+openpilot-mapsd = { path = "../mapsd" }
 regex = "1"
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-params = { path = "../params" }

@@ -45,6 +45,11 @@ fn config(path: &Path) -> Result<Config, Error> {
     }
 }
 
+/// md recognizer test: the wide-camera BSD model (v_asm) does not run at all,
+/// whatever `OnnxBsdEnabled` says; vision BSD stays unpublished (invalid), so
+/// carState keeps the car's own BSD. `true` brings it back.
+const VISION_BSD: bool = false;
+
 pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Error> {
     platform::background_affinity()?;
     openpilot_opencv_runtime::initialize(2)?;
@@ -80,10 +85,15 @@ pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Erro
     let publisher = publisher::Publisher::start()?;
     let (ready, wait) = mpsc::sync_channel(2);
     let mut starters = Vec::new();
-    for (name, worker) in [
-        ("wide", wide::run as CameraWorker),
-        ("road", road::run as CameraWorker),
-    ] {
+    let workers: Vec<(&str, CameraWorker)> = if VISION_BSD {
+        vec![("wide", wide::run), ("road", road::run)]
+    } else {
+        shared.state()?.models[0].error =
+            "vision BSD (v_asm) removed for the recognizer test on md".to_owned();
+        vec![("road", road::run)]
+    };
+    let count = workers.len();
+    for (name, worker) in workers {
         let (start, started) = mpsc::sync_channel(1);
         starters.push(start);
         let shared = Arc::clone(&shared);
@@ -101,7 +111,7 @@ pub fn run(options: Options, parent_running: Arc<AtomicBool>) -> Result<(), Erro
             })?;
     }
     drop(ready);
-    for _ in 0..2 {
+    for _ in 0..count {
         wait.recv()
             .map_err(|_| Error::Contract("camera owner startup failed"))??;
     }

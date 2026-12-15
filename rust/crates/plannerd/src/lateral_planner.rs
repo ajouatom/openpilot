@@ -73,6 +73,25 @@ fn columns(value: &Trajectory) -> Result<[[f64; 3]; 33], Error> {
     Ok(std::array::from_fn(|i| [x[i], y[i], z[i]]))
 }
 
+fn record_solution(
+    invalid_count: &mut u64,
+    status: i32,
+    cost: f64,
+    states: &[[f64; 4]],
+    controls: &[[f64; 1]],
+) -> bool {
+    let failed = status != 0
+        || !cost.is_finite()
+        || states.iter().flatten().any(|x| !x.is_finite())
+        || controls.iter().flatten().any(|u| !u.is_finite());
+    *invalid_count = if failed || cost > 1e6 {
+        invalid_count.saturating_add(1)
+    } else {
+        0
+    };
+    failed
+}
+
 impl LateralPlanner {
     pub fn load(
         vehicle: Vehicle,
@@ -122,6 +141,15 @@ impl LateralPlanner {
         })
     }
 
+    pub(crate) fn interrupt_model(&mut self) {
+        self.lanes_active = false;
+        self.lane_mode = false;
+        self.laneless_only = true;
+        self.lane.clear_observation();
+        self.model_speed_guard
+            .update(self.ego_speed, f64::NAN, f64::NAN);
+    }
+
     pub fn update(
         &mut self,
         input: Input<'_>,
@@ -140,40 +168,38 @@ impl LateralPlanner {
             self.params_countdown = 10;
             self.lane_speed = input.car.use_lane_line_speed;
             self.path_offset = f64::from(parameters.integer("PathOffset")?) * 0.01;
-            self.weights = [
+            let weights = [
                 parameters.float("LatMpcPathCost")? * 0.01,
                 parameters.float("LatMpcMotionCost")? * 0.01,
                 parameters.float("LatMpcAccelCost")? * 0.01,
                 parameters.float("LatMpcJerkCost")? * 0.01,
                 parameters.float("LatMpcSteeringRateCost")?,
             ];
+            if weights.iter().all(|w| w.is_finite() && *w >= 0.) {
+                self.weights = weights;
+            }
         }
         let speed = maximum(input.car.v_ego, 1.);
         let speed_kph = speed * 3.6;
         self.ego_speed = speed;
         self.curve_speed = input.curve_speed;
         let model = input.model;
-        if model.position.x.len() == 33
-            && model.orientation.x.len() == 33
-            && model.velocity.x.len() == 33
-        {
-            self.path = columns(&model.position)?;
-            self.times.clone_from(&model.position.t);
-            self.yaw = array(&model.orientation.z)?;
-            self.yaw_rate = array(&model.orientation_rate.z)?;
-            self.planned_speed = columns(&model.velocity)?
-                .map(|[x, y, z]| clip((x * x + y * y + z * z).sqrt(), 1., f64::INFINITY));
-            self.ego_speed = self.planned_speed[0];
-            self.laneless_only = !self.model_speed_guard.update(
-                input.car.v_ego,
-                model.velocity.x[0],
-                model.velocity.x[32],
-            );
-        } else {
-            self.model_speed_guard
-                .update(input.car.v_ego, f64::NAN, f64::NAN);
-            self.laneless_only = true;
+        if model.orientation.x.len() != 33 || model.position.t.len() != 33 {
+            self.interrupt_model();
+            return Err(Error::Contract("lateral model trajectory dimensions"));
         }
+        self.path = columns(&model.position)?;
+        self.times.clone_from(&model.position.t);
+        self.yaw = array(&model.orientation.z)?;
+        self.yaw_rate = array(&model.orientation_rate.z)?;
+        self.planned_speed = columns(&model.velocity)?
+            .map(|[x, y, z]| clip((x * x + y * y + z * z).sqrt(), 1., f64::INFINITY));
+        self.ego_speed = self.planned_speed[0];
+        self.laneless_only = !self.model_speed_guard.update(
+            input.car.v_ego,
+            model.velocity.x[0],
+            model.velocity.x[32],
+        );
         self.lane.parse_model(model)?;
         if self.lane_speed == 0. || self.laneless_only {
             self.lane_mode = false;
@@ -225,30 +251,72 @@ impl LateralPlanner {
             heading: &self.yaw,
             yaw_rate: &self.yaw_rate,
         })?;
-        self.initial[3] = interp(
-            0.05,
-            self.times
-                .get(..33)
-                .ok_or(Error::Contract("short lateral time trajectory"))?,
-            &self.mpc.x.map(|row| row[3]),
-        )?;
-        let nan = self.mpc.x.iter().any(|row| row[3].is_nan());
+        // reset() clears cost and status. Count the actual solve first.
+        let failed = record_solution(
+            &mut self.invalid_count,
+            self.mpc.status,
+            self.mpc.cost,
+            &self.mpc.x,
+            &self.mpc.u,
+        );
         let now = clock();
         let mut warning = false;
-        if nan || self.mpc.status != 0 {
+        if failed {
             self.initial = [0.; 4];
             self.mpc.reset(self.initial)?;
-            self.initial[3] = input.curvature * self.ego_speed;
+            let yaw_rate = input.curvature * self.ego_speed;
+            if yaw_rate.is_finite() {
+                self.initial[3] = yaw_rate;
+            }
             if now > self.last_warning + 5. {
                 self.last_warning = now;
                 warning = true;
             }
-        }
-        self.invalid_count = if self.mpc.cost > 1e6 || nan {
-            self.invalid_count + 1
         } else {
-            0
-        };
+            self.initial[3] = interp(
+                0.05,
+                self.times
+                    .get(..33)
+                    .ok_or(Error::Contract("short lateral time trajectory"))?,
+                &self.mpc.x.map(|row| row[3]),
+            )?;
+        }
         Ok(warning)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record_solution;
+
+    #[test]
+    fn solver_failures_count_before_reset_and_a_healthy_solve_recovers() {
+        let mut count = 0;
+        let states = [[0.; 4]];
+        let controls = [[0.]];
+        assert!(record_solution(&mut count, 4, 0., &states, &controls));
+        assert_eq!(count, 1);
+        assert!(record_solution(&mut count, 3, 0., &states, &controls));
+        assert_eq!(count, 2);
+        assert!(!record_solution(&mut count, 0, 1e6, &states, &controls));
+        assert_eq!(count, 0);
+        let costly = 1e6 + 1.;
+        assert!(!record_solution(&mut count, 0, costly, &states, &controls));
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn nonfinite_heading_control_or_cost_also_requires_reset() {
+        let mut count = 0;
+        let mut states = [[0.; 4]];
+        let controls = [[0.]];
+        states[0][2] = f64::NAN;
+        assert!(record_solution(&mut count, 0, 0., &states, &controls));
+        states[0][2] = 0.;
+        let bad = [[f64::INFINITY]];
+        assert!(record_solution(&mut count, 0, 0., &states, &bad));
+        let cost = f64::NAN;
+        assert!(record_solution(&mut count, 0, cost, &states, &controls));
+        assert_eq!(count, 3);
     }
 }

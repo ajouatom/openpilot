@@ -78,14 +78,23 @@ pub struct Merge {
     pub on_ramp: OnRamp,
     /// Odometer (m) up to which the merge is asked.
     end: Option<f64>,
+    last_odometer: Option<f64>,
     left: bool,
 }
 
 impl Merge {
     /// `ahead` is Some only on the ticks that looked it up.
     pub fn update(&mut self, ahead: Option<MergeAhead>, odometer: f64) -> Option<&'static str> {
-        if let Some(a) = ahead.filter(|a| a.distance.is_finite() && a.distance <= MERGE_ARM_M) {
-            self.end = Some(odometer + a.distance.max(0.) + MERGE_AFTER_M);
+        if !odometer.is_finite()
+            || odometer < 0.
+            || self.last_odometer.is_some_and(|last| odometer < last)
+        {
+            *self = Self::default();
+            return None;
+        }
+        self.last_odometer = Some(odometer);
+        if let Some(a) = ahead.filter(|a| (0. ..=MERGE_ARM_M).contains(&a.distance)) {
+            self.end = Some(odometer + a.distance + MERGE_AFTER_M);
             self.left = a.left;
         }
         match self.end {
@@ -185,6 +194,23 @@ mod tests {
         }
         assert!(!on.update(Some(Place::Road)));
         assert!(!on.update(BESIDE));
+    }
+
+    #[test]
+    fn a_bad_position_cannot_start_or_extend_a_merge() {
+        let ahead = |distance| {
+            Some(MergeAhead {
+                distance,
+                left: true,
+            })
+        };
+        let mut m = Merge::default();
+        assert_eq!(m.update(ahead(-50.), 120.), None);
+        assert_eq!(m.update(ahead(50.), 130.), Some("merge left"));
+        assert_eq!(m.update(None, 0.), None);
+        assert_eq!(m.update(None, 10.), None);
+        assert_eq!(m.update(ahead(50.), f64::INFINITY), None);
+        assert_eq!(m.update(None, 20.), None);
     }
 
     #[test]

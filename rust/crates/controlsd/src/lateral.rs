@@ -50,6 +50,26 @@ pub struct Lateral {
     pub frame: u64,
     pub neural: Option<Neural>,
 }
+
+// The physical response path divides by the acceleration factor. Apply
+// the three coefficients together, preserving the last usable calibration.
+fn set_scale(torque: &mut Torque, factor: f32, offset: f32, friction: f32) -> bool {
+    if !factor.is_finite() || factor <= 0. || !offset.is_finite() || !friction.is_finite() {
+        return false;
+    }
+    torque.factor = factor;
+    torque.offset = offset;
+    torque.friction = friction;
+    true
+}
+
+fn set_constant(gain: &mut Gain, value: f64) {
+    gain.x.clear();
+    gain.x.push(0.);
+    gain.y.clear();
+    gain.y.push(value);
+}
+
 impl Lateral {
     pub fn new(
         config: &Config,
@@ -112,9 +132,8 @@ impl Lateral {
     pub fn live(&mut self, input: &Inputs) {
         if self.custom <= 0 && input.torque_checks && input.torque.use_params {
             if let Some(torque) = &mut self.torque {
-                torque.factor = input.torque.factor;
-                torque.offset = input.torque.offset;
-                torque.friction = input.torque.friction;
+                let live = &input.torque;
+                set_scale(torque, live.factor, live.offset, live.friction);
             }
         }
     }
@@ -133,22 +152,33 @@ impl Lateral {
             .as_ref()
             .ok_or(Error::Contract("torque defaults"))?;
         if custom > 0 {
-            torque.factor = (params.float("LateralTorqueAccelFactor")? * 0.001) as f32;
-            torque.friction = (params.float("LateralTorqueFriction")? * 0.001) as f32;
+            let factor = (params.float("LateralTorqueAccelFactor")? * 0.001) as f32;
+            let friction = (params.float("LateralTorqueFriction")? * 0.001) as f32;
             let p = params.float("LateralTorqueKpV")? * 0.01;
             let i = params.float("LateralTorqueKiV")? * 0.01;
             let f = params.float("LateralTorqueKf")? * 0.01;
             let d = params.float("LateralTorqueKd")? * 0.01;
             let pid = self.pid.as_mut().ok_or(Error::Contract("torque PID"))?;
-            pid.gains.p = Gain::constant(p);
-            pid.gains.i = Gain::constant(i);
+            if ![p, i, f, d].into_iter().all(f64::is_finite) {
+                return Ok(());
+            }
+            if !set_scale(torque, factor, defaults.offset, friction) {
+                return Ok(());
+            }
+            set_constant(&mut pid.gains.p, p);
+            set_constant(&mut pid.gains.i, i);
+            set_constant(&mut pid.gains.d, d);
             pid.gains.f = f;
-            pid.gains.d = Gain::constant(d);
-            torque.offset = defaults.offset;
-        } else if self.custom > 1 {
+        } else if self.custom > 0 {
+            // Turned off (1 -> 0): back to the car's values, gains included.
+            // carrot checked `> 1`, which the 0..1 setting never reaches, so
+            // the custom values stayed until restart.
             torque.factor = defaults.factor;
             torque.friction = defaults.friction;
             torque.offset = defaults.offset;
+            if let Some(pid) = self.pid.as_mut() {
+                pid.gains = defaults.gains.clone();
+            }
         }
         self.custom = custom;
         Ok(())
@@ -234,5 +264,136 @@ impl Lateral {
             0.
         };
         Ok((output, angle, log))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_control_policy::pid::Gains;
+
+    struct Settings {
+        custom: i32,
+        factor: f64,
+        feedforward: f64,
+    }
+
+    impl Parameters for Settings {
+        fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+            assert_eq!(key, "LateralTorqueCustom");
+            Ok(self.custom)
+        }
+
+        fn float(&mut self, key: &'static str) -> Result<f64, Error> {
+            Ok(match key {
+                "LateralTorqueAccelFactor" => self.factor,
+                "LateralTorqueFriction" => 250.,
+                "LateralTorqueKpV" => 125.,
+                "LateralTorqueKiV" => 50.,
+                "LateralTorqueKf" => self.feedforward,
+                "LateralTorqueKd" => 25.,
+                _ => unreachable!(),
+            })
+        }
+
+        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
+            unreachable!()
+        }
+
+        fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            unreachable!()
+        }
+
+        fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
+            unreachable!()
+        }
+
+        fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
+            unreachable!()
+        }
+    }
+
+    fn controller() -> Lateral {
+        let defaults = Torque {
+            gains: Gains::constants(1., 0., 1.),
+            factor: 2.,
+            offset: 0.125,
+            friction: 0.5,
+            steering_angle: true,
+            deadzone: 0.,
+        };
+        Lateral {
+            saturation: 0.,
+            limit: 1.,
+            pid: Some(Pid::new(defaults.gains.clone(), [-1., 1.])),
+            torque: Some(defaults.clone()),
+            defaults: Some(defaults),
+            custom: 0,
+            frame: 9,
+            neural: None,
+        }
+    }
+
+    #[test]
+    fn custom_torque_is_atomic_and_reuses_the_gain_buffers() -> Result<(), Error> {
+        let mut lateral = controller();
+        let mut settings = Settings {
+            custom: 1,
+            factor: 3000.,
+            feedforward: 75.,
+        };
+        let gains = &lateral.pid.as_ref().unwrap().gains;
+        let buffers = (gains.p.x.as_ptr(), gains.i.y.as_ptr(), gains.d.y.as_ptr());
+        lateral.refresh(&mut settings)?;
+        assert_eq!(lateral.custom, 1);
+        for (factor, feedforward) in [(0., 100.), (f64::NAN, 100.), (5000., f64::INFINITY)] {
+            settings.factor = factor;
+            settings.feedforward = feedforward;
+            lateral.frame += 9;
+            lateral.refresh(&mut settings)?;
+            let torque = lateral.torque.as_ref().unwrap();
+            assert_eq!((torque.factor, torque.friction), (3., 0.25));
+            let gains = &lateral.pid.as_ref().unwrap().gains;
+            let next = (gains.p.x.as_ptr(), gains.i.y.as_ptr(), gains.d.y.as_ptr());
+            assert_eq!(buffers, next);
+            assert_eq!(gains.p.y, [1.25]);
+            assert_eq!(gains.i.y, [0.5]);
+            assert_eq!(gains.d.y, [0.25]);
+            assert_eq!(gains.f, 0.75);
+        }
+        settings.custom = 0;
+        lateral.frame += 9;
+        lateral.refresh(&mut settings)?;
+        assert_eq!(lateral.custom, 0);
+        assert_eq!(lateral.torque.as_ref().unwrap().factor, 2.);
+        assert_eq!(lateral.pid.as_ref().unwrap().gains.d.y, [0.]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_live_torque_keeps_the_last_complete_calibration() {
+        let mut lateral = controller();
+        let mut input = Inputs::default();
+        input.torque_checks = true;
+        input.torque.use_params = true;
+        input.torque.factor = 3.;
+        input.torque.offset = 0.25;
+        input.torque.friction = 0.75;
+        lateral.live(&input);
+        for (factor, offset, friction) in [
+            (0., 1., 1.),
+            (-1., 1., 1.),
+            (f32::INFINITY, 1., 1.),
+            (1., f32::NAN, 1.),
+            (1., 1., f32::NAN),
+        ] {
+            input.torque.factor = factor;
+            input.torque.offset = offset;
+            input.torque.friction = friction;
+            lateral.live(&input);
+            let torque = lateral.torque.as_ref().unwrap();
+            let kept = (torque.factor, torque.offset, torque.friction);
+            assert_eq!(kept, (3., 0.25, 0.75));
+        }
     }
 }

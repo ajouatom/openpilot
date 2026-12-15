@@ -195,6 +195,22 @@ for internal in cheddar popv2 nd dtr6; do
     status "Internal model $internal unavailable; CD210 stays the internal model"
   fi
 done
+# The carrot recognizer (lane colour/type, stop line, obstacles) for the
+# Jetlink App: xiaoge sends it there with OnnxComputeMode 3. Optional.
+if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
+  recog_id=$(bundle_id recog)
+  recog_stamp=rust/bin/.recog
+  if [[ ! -f $recog_stamp || $(<"$recog_stamp") != "$recog_id" ]]; then
+    status 'Preparing recognizer model'
+    rm -rf openpilot/selfdrive/carrot/xiaoge/assets/recog
+    if unpack recog .; then
+      echo "$recog_id" > "$recog_stamp"
+    else
+      rm -rf openpilot/selfdrive/carrot/xiaoge/assets/recog
+      status 'Recognizer model unavailable; lane detection stays on the comma'
+    fi
+  fi
+fi
 
 export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
 export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0

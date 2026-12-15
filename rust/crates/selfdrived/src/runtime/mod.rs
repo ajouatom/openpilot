@@ -150,9 +150,9 @@ impl Runtime {
                     params: &self.params,
                     logger: &mut self.logger,
                 };
-                self.controller.step(
+                self.controller.step_owned(
                     (
-                        &car,
+                        car,
                         &mut self.sockets.subscriber.state,
                         self.ratekeeper.lagging(),
                     ),
