@@ -811,6 +811,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// obd/obdd.py serve: 7F xx 78 (response pending) asks a read once more, and never re-sends a clear.
+    #[test]
+    fn response_pending_asks_a_read_again_but_never_a_clear() {
+        let mut d = make(r0924(), Some(Profile::Ev));
+        d.step(); // connect
+        d.link.queued = ["7F1978".to_owned(), DTC_REPLY.to_owned()].into();
+        let res = d.ask(0x7E4, "1902FF").unwrap();
+        assert!(res["ok"] == true && res["hex"].as_str().unwrap().starts_with("FFC10100"));
+        assert_eq!(count(&d, "1902FF"), 2);
+        d.core.host.parked = true;
+        d.link.queued = ["7F1478".to_owned()].into();
+        let res = d.ask(0x7E4, CLEAR).unwrap();
+        assert!(res["ok"] == false && res["error"].as_str().unwrap().starts_with("거부 78"));
+        assert_eq!(count(&d, CLEAR), 1);
+    }
+
     #[test]
     fn not_connected_answers_instead_of_timing_out() {
         let (mut d, dir) = queue("offline", r0924());
