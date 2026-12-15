@@ -1,7 +1,10 @@
 //! carrot's `tools/jetlink/test_blinker_tbt.py`.
 use super::{
     observed::Meta,
-    tbt::{candidate, Nav, TbtBlinker, TbtCar, TbtInput, TBT_DISTANCE_MAX_M},
+    tbt::{
+        candidate, right_lane_change_distance, Nav, TbtBlinker, TbtCar, TbtInput,
+        TBT_DISTANCE_MAX_M,
+    },
     Side,
 };
 use openpilot_desire::types::{Car, Model};
@@ -205,6 +208,39 @@ fn interrupted_maneuver_and_start_timeout_cancel() {
         step(&mut t, &s, 11.1 + f64::from(i) * 0.05);
     }
     assert_eq!(t.phase, "cancelled");
+}
+
+/// carrot `tools/jetlink/test_atc_params.py`: local roads cap at 500 m, a
+/// stored 1 is the old ON (250 m) only for AutoTurnControlRightLaneChange.
+#[test]
+fn right_lane_change_distance_follows_atc_params() {
+    for (stored, local, highway) in [
+        (0, 0, 0),
+        (1, 250, 250),
+        (250, 250, 250),
+        (300, 300, 300),
+        (500, 500, 500),
+        (501, 500, 501),
+        (2000, 500, 2000),
+        (-1, 0, 0),
+        (2001, 0, 0),
+    ] {
+        assert_eq!(
+            right_lane_change_distance(stored, false, false),
+            local,
+            "{stored}"
+        );
+        assert_eq!(
+            right_lane_change_distance(stored, true, false),
+            highway,
+            "{stored}"
+        );
+    }
+    // test_stock_atc_uses_its_own_distance_and_retains_road_caps
+    assert_eq!(right_lane_change_distance(1750, true, true), 1750);
+    assert_eq!(right_lane_change_distance(1750, false, true), 500);
+    assert_eq!(right_lane_change_distance(0, true, true), 0);
+    assert_eq!(right_lane_change_distance(1, true, true), 1);
 }
 
 #[test]

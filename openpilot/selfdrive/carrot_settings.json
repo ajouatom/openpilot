@@ -191,6 +191,7 @@
                 "VehicleNaviAtcTurnEnd",
                 "VehicleNaviAtcMapChange",
                 "AtcLaneChangeNoBsd",
+                "VehicleNaviAtcRightLaneChange",
                 "AtcLaneCount",
                 "AtcLaneChangeTime",
                 "AtcTurnPointShift",
@@ -1991,6 +1992,25 @@
       "default": 0,
       "unit": 1,
       "control": "toggle"
+    },
+    {
+      "group": "조향일반",
+      "name": "VehicleNaviAtcRightLaneChange",
+      "title": "우회전 전 자동 차선변경 거리",
+      "descr": "0m는 끄기입니다. 최신 고속도로 정보가 확인되면 설정 거리, 일반도로 또는 도로 정보 미확인 시에는 최대 500m를 사용합니다. 기존 ATC 차선변경 조건을 적용합니다.",
+      "egroup": "LATSET",
+      "etitle": "Automatic lane-change distance before right turns",
+      "edescr": "Zero metres disables this feature. The selected distance applies on confirmed highways, capped at 500m otherwise. Existing ATC lane-change conditions apply.",
+      "cgroup": "转向设置",
+      "ctitle": "右转前自动变道距离",
+      "cdescr": "0米关闭。确认是高速公路时使用设定距离，其他情况最多500米。适用现有 ATC 变道条件。",
+      "min": 0,
+      "max": 2000,
+      "default": 0,
+      "unit": 50,
+      "control": "slider",
+      "risk": "high",
+      "display_unit": "distanceM"
     },
     {
       "group": "조향일반",

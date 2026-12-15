@@ -158,6 +158,7 @@ pub fn carrot(
     carrot.set_vehicle_navi_junction_type(decision.vehicle_junction_display.0);
     carrot.set_vehicle_navi_junction_side(decision.vehicle_junction_display.1);
     carrot.set_vehicle_navi_junction_distance(decision.vehicle_junction_display.2);
+    carrot.set_vehicle_navi_atc_active(state.vehicle_tbt.active);
     Ok(capnp::serialize::write_message_to_words(&output))
 }
 
@@ -463,6 +464,41 @@ mod tests {
             let end = if separate { 12. } else { 5. };
             assert!((atc.distance - end * expected_speed / 3.6).abs() < 1e-9);
         }
+    }
+
+    /// carrot_serv: carrotMan.vehicleNaviAtcActive is the stock TBT driving
+    /// ATC (test_waze_mapbox_navigation: `vehicleNaviAtcActive == (not external)`).
+    #[test]
+    fn carrot_man_flags_stock_tbt_guidance() {
+        let atc_active = |state: &CarrotServ, decision: &Decision| {
+            let bytes = carrot(state, decision, "", 1, "").unwrap();
+            let mut slice = bytes.as_slice();
+            let message = capnp::serialize::read_message_from_flat_slice(
+                &mut slice,
+                capnp::message::ReaderOptions::new(),
+            )
+            .unwrap();
+            let event = message.get_root::<event::Reader>().unwrap();
+            let event::CarrotMan(Ok(c)) = event.which().unwrap() else {
+                panic!("not carrotMan");
+            };
+            c.get_vehicle_navi_atc_active()
+        };
+        let mut state = serv();
+        state.settings.vehicle_navi_route_drive = true;
+        let car = crate::serv::CarState {
+            v_ego: 20.,
+            vehicle_navi_turn_info: 2,
+            vehicle_navi_turn_distance: 80.,
+            vehicle_navi_turn_display_type: 0x43,
+            ..Default::default()
+        };
+        let decision = stock_decision(&mut state, car.clone());
+        assert!(atc_active(&state, &decision));
+        // an external navigation owns ATC
+        state.navi_active = true;
+        let decision = stock_decision(&mut state, car);
+        assert!(!atc_active(&state, &decision));
     }
 
     /// navd's instruction stands in only while no external navigation is
