@@ -154,7 +154,7 @@ impl Settings {
             vehicle_curve_speed_factor: {
                 let raw = integer("VehicleNaviCurveSpeedFactor")?;
                 let factor = if raw <= 0 { 100 } else { raw };
-                (factor as f64 * 0.01).clamp(0.5, 2.0)
+                (factor as f64 * 0.01).clamp(0.5, 3.0)
             },
             vehicle_curve_control_end: {
                 match params.get("VehicleNaviCurveCtrlEnd")? {
