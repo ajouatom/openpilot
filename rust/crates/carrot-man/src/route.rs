@@ -1,6 +1,7 @@
 use crate::{
     geometry::{path_after_distance, relative_xy, Point},
     geos::Geos,
+    route_source::{LatLon, RouteSource, MAX_ROUTE_POINTS},
     Error,
 };
 use openpilot_navd::geometry::{limit_route_points, Coordinate};
@@ -13,27 +14,8 @@ pub struct RouteState {
     pub active: bool,
     pub navd_active: bool,
     pub last_active_carrot: i64,
-    pub session_id: String,
-    pub sequence: i64,
-    pub owned: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RouteUpdate {
-    pub session_id: String,
-    pub sequence: i64,
-    pub present: bool,
-    pub polyline: Vec<Point>,
-    pub force: bool,
-    pub onroad: bool,
-}
-
-/// Borrow the selected polyline until a route publication is actually needed.
-pub(crate) struct RouteRef<'a> {
-    pub session_id: &'a str,
-    pub sequence: i64,
-    pub points: &'a [Point],
-    pub onroad: bool,
+    /// Which route navRoute carries (carrot RouteSource).
+    pub source: RouteSource,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,88 +40,35 @@ pub struct RouteOutput {
 }
 
 impl RouteState {
-    pub fn send_routes(
+    /// carrot_man `_select_navigation_route`: the navRoute due now and its
+    /// carrotRouteId. A new selection is also the route the curve speed
+    /// follows.
+    pub fn select(
         &mut self,
-        coordinates: &[Coordinate],
-        from_navd: bool,
-    ) -> Result<Vec<Coordinate>, Error> {
-        let coordinates = limit_route_points(coordinates, 4096)?;
-        if from_navd {
-            self.points = coordinates
-                .iter()
-                .map(|c| (c.longitude, c.latitude))
-                .collect();
+        now: f64,
+        id_now: u64,
+        external_active: bool,
+        v2: Option<&[LatLon]>,
+        vehicle_navi_active: bool,
+    ) -> Result<Option<(Vec<Coordinate>, u64)>, Error> {
+        let Some(changed) =
+            self.source
+                .publish(now, id_now, external_active, v2, vehicle_navi_active)
+        else {
+            return Ok(None);
+        };
+        let route = self.source.route();
+        if changed {
+            self.points = route.iter().map(|p| (p.1, p.0)).collect();
             self.start_index = 0;
-            self.active = !coordinates.is_empty();
+            self.active = !route.is_empty();
             self.navd_active = self.active;
         }
-        Ok(coordinates)
-    }
-
-    pub fn update(
-        &mut self,
-        update: Option<RouteUpdate>,
-        force: bool,
-    ) -> Result<Option<Vec<Coordinate>>, Error> {
-        let borrowed = update.as_ref().map(|u| RouteRef {
-            session_id: &u.session_id,
-            sequence: u.sequence,
-            points: if u.present { &u.polyline } else { &[] },
-            onroad: u.onroad,
-        });
-        self.update_borrowed(borrowed, force)
-    }
-
-    pub(crate) fn update_borrowed(
-        &mut self,
-        update: Option<RouteRef<'_>>,
-        force: bool,
-    ) -> Result<Option<Vec<Coordinate>>, Error> {
-        let points: &[Point] = match update {
-            None => {
-                if self.session_id.is_empty() {
-                    return Ok(None);
-                }
-                self.session_id.clear();
-                self.sequence = -1;
-                if force {
-                    self.owned = false;
-                    return Ok(None);
-                }
-                if !self.owned {
-                    return Ok(None);
-                }
-                &[]
-            }
-            Some(update) => {
-                let new_session = update.session_id != self.session_id.as_str();
-                if !force && !new_session && update.sequence == self.sequence {
-                    let available = !update.points.is_empty();
-                    if !available || self.active || !update.onroad {
-                        return Ok(None);
-                    }
-                }
-                self.session_id.clear();
-                self.session_id.push_str(update.session_id);
-                self.sequence = update.sequence;
-                let points = update.points;
-                if points.is_empty() && force {
-                    self.owned = false;
-                    return Ok(None);
-                }
-                if points.is_empty() && !self.owned {
-                    return Ok(None);
-                }
-                points
-            }
-        };
-        let coords: Vec<_> = points.iter().map(|p| Coordinate::new(p.0, p.1)).collect();
-        self.points = points.iter().map(|p| (p.1, p.0)).collect();
-        self.start_index = 0;
-        self.active = !points.is_empty();
-        self.owned = self.active;
-        self.navd_active = self.active;
-        Ok(Some(self.send_routes(&coords, false)?))
+        let coordinates: Vec<_> = route.iter().map(|p| Coordinate::new(p.0, p.1)).collect();
+        Ok(Some((
+            limit_route_points(&coordinates, MAX_ROUTE_POINTS)?,
+            self.source.id,
+        )))
     }
 
     /// The route point `distance` m past the car's projection and the route's
@@ -176,10 +105,7 @@ impl RouteState {
         geos: Option<&Geos>,
     ) -> Result<RouteOutput, Error> {
         if !input.onroad || !self.active || (input.active_carrot <= 1 && !self.navd_active) {
-            if self.active {
-                self.points.clear();
-                self.active = false;
-            }
+            // RouteSource owns the route: a pause offroad keeps it (carrot_man).
             self.last_active_carrot = input.active_carrot;
             return Ok(RouteOutput {
                 points: Vec::new(),
@@ -217,30 +143,35 @@ impl RouteState {
 }
 
 #[cfg(test)]
-mod route_update_tests {
-    use super::{Error, RouteRef, RouteState};
+mod route_select_tests {
+    use super::{Error, RouteInput, RouteState};
 
+    /// test_carrot_navi_route_bridge.py: the selection is the curve route,
+    /// and a pause offroad keeps it.
     #[test]
-    fn unchanged_route_is_skipped_until_requested_again_or_cleared() -> Result<(), Error> {
+    fn a_selection_is_the_curve_route_and_offroad_keeps_it() -> Result<(), Error> {
         let mut state = RouteState::default();
-        let points = [(37., 127.), (37.001, 127.001)];
-        let update = || {
-            Some(RouteRef {
-                session_id: "nav",
-                sequence: 1,
-                points: &points,
-                onroad: true,
-            })
+        let v2 = [(37.5, 127.1), (37.6, 127.2)];
+        let (sent, id) = state
+            .select(0., 7, true, Some(&v2), false)?
+            .expect("new selection");
+        assert_eq!((sent.len(), id), (2, 7));
+        assert_eq!(state.points, [(127.1, 37.5), (127.2, 37.6)]);
+        assert!(state.active && state.navd_active);
+        assert!(state.select(0.05, 8, true, Some(&v2), false)?.is_none());
+        let input = RouteInput {
+            onroad: false,
+            active_carrot: 2,
+            position: (127.1, 37.5),
+            heading_deg: 0.,
+            road_limit: 0.,
+            deceleration: 1.,
+            v_ego: 0.,
+            factor: 1.,
+            lower_limit: 0.,
         };
-        assert!(state.update_borrowed(update(), false)?.is_some());
-        assert_eq!(state.points, [(127., 37.), (127.001, 37.001)]);
-        assert!(state.update_borrowed(update(), false)?.is_none());
-        assert!(state.update_borrowed(update(), true)?.is_some());
-        state.active = false;
-        assert!(state.update_borrowed(update(), false)?.is_some());
-        let cleared = state.update_borrowed(None, false)?.expect("clear route");
-        assert!(cleared.is_empty() && !state.active && !state.owned);
-        assert!(state.update_borrowed(None, false)?.is_none());
+        assert_eq!(state.preview(input, None)?.speed, 300.);
+        assert_eq!(state.points, [(127.1, 37.5), (127.2, 37.6)]);
         Ok(())
     }
 }

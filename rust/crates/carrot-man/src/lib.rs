@@ -15,6 +15,7 @@ pub mod nodelink;
 pub mod owner;
 #[cfg(feature = "native-skip-miri")]
 pub mod route;
+pub mod route_source;
 pub mod route_speed;
 pub mod serv;
 pub mod sources;
