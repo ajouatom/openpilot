@@ -139,6 +139,20 @@ pub struct Junction {
     pub source: JunctionSource,
 }
 
+/// joongyu01 `vehicleNaviExitPoints`: raw exit branch points and exit tapers at their
+/// own positions (the merged junction list folds a stub into a nearby taper).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExitPoint {
+    /// 1 stub (branch point), 2 taper (lane-zone start).
+    pub source: u8,
+    /// Stubs: 0 unknown, 1 left, 2 right; tapers: 0.
+    pub side: u8,
+    /// Odometer position, m.
+    pub position: f64,
+    /// Taper length, m (0 for stubs).
+    pub length: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CurveOutput {
     pub distance: f64,
@@ -162,6 +176,9 @@ pub struct CurveState {
     pub curves: Vec<CurvePoint>,
     pub ramp_curves: Vec<CurvePoint>,
     pub junctions: Vec<Junction>,
+    pub exit_points: Vec<ExitPoint>,
+    /// (side, end odometer) of the last exit junction the car passed.
+    pub passed_exit: Option<(u8, f64)>,
     pub route_state: u8,
     pub route_active: bool,
     pub path_index: Option<u8>,
@@ -184,6 +201,8 @@ impl Default for CurveState {
             curves: Vec::new(),
             ramp_curves: Vec::new(),
             junctions: Vec::new(),
+            exit_points: Vec::new(),
+            passed_exit: None,
             route_state: 3,
             route_active: false,
             path_index: None,
@@ -357,6 +376,41 @@ impl CurveState {
         self.curves.clear();
         self.ramp_curves.clear();
         self.junctions.clear();
+        self.exit_points.clear();
+        self.passed_exit = None;
+    }
+
+    fn record_exit_point(&mut self, total_distance: f64, junction: &DecodedJunction) {
+        if junction.kind != 1 {
+            return;
+        }
+        let source = if junction.source == JunctionSource::Stub {
+            1
+        } else {
+            2
+        };
+        let position = total_distance + junction.offset;
+        if let Some(point) = self
+            .exit_points
+            .iter_mut()
+            .find(|point| point.source == source && (point.position - position).abs() < 60.0)
+        {
+            point.position = position;
+            point.length = junction.length;
+            if matches!(junction.side, 1 | 2) {
+                point.side = junction.side;
+            }
+            return;
+        }
+        self.exit_points.push(ExitPoint {
+            source,
+            side: junction.side,
+            position,
+            length: junction.length,
+        });
+        self.exit_points
+            .sort_by(|a, b| a.position.total_cmp(&b.position));
+        self.exit_points.truncate(MAX_JUNCTIONS);
     }
 
     pub fn apply_segment(&mut self, segment: &Segment, timestamp: u64) {
@@ -465,6 +519,7 @@ impl CurveState {
     }
 
     pub fn add_junction(&mut self, total_distance: f64, mut junction: DecodedJunction) {
+        self.record_exit_point(total_distance, &junction);
         let target = total_distance + junction.offset;
         let min_len: f64 = if junction.source == JunctionSource::Stub {
             30.0
@@ -629,23 +684,8 @@ impl CurveState {
         }
     }
 
-    #[cfg(test)]
-    pub fn consume_stub(
-        &mut self,
-        values: &Values,
-        timestamp: u64,
-        route_reset_timestamp: u64,
-        total_distance: f64,
-    ) {
-        self.consume_stub_batch(
-            &[(timestamp, values.clone())],
-            route_reset_timestamp,
-            total_distance,
-        );
-    }
-
-    /// carrot-wip 13ff4306a: every stub frame of one CAN update, each with its own
-    /// receipt time, so a burst ending in MPP/empty padding keeps its exits.
+    /// joongyu01 13ff4306a: every stub accepted in this CAN update, each with its own
+    /// receipt time; a burst can end in MPP/empty padding that would hide the exits.
     pub fn consume_stub_batch(
         &mut self,
         batch: &[(u64, Values)],
@@ -681,7 +721,6 @@ impl CurveState {
         self.curves.retain(|c| c.target + c.span >= total_distance);
         self.ramp_curves
             .retain(|c| c.target + c.span >= total_distance);
-        self.junctions.retain(|j| j.end >= total_distance);
 
         // Freeway (1), IC (2) and JC (3).
         let road_allowed = hda_fresh && matches!(link_class, 1..=3);
@@ -749,6 +788,21 @@ impl CurveState {
             }
         }
 
+        // Junction output (joongyu01 `_update_vehicle_navi_junction_output`): the curve logic
+        // above still saw an exit ending in this frame.
+        self.exit_points
+            .retain(|p| p.position + p.length >= total_distance - 60.0);
+        // rev(): max_by keeps the last of equal ends, the source keeps the first.
+        if let Some(last) = self
+            .junctions
+            .iter()
+            .rev()
+            .filter(|j| j.end < total_distance && j.kind == 1 && matches!(j.side, 1 | 2))
+            .max_by(|a, b| a.end.total_cmp(&b.end))
+        {
+            self.passed_exit = Some((last.side, last.end));
+        }
+        self.junctions.retain(|j| j.end >= total_distance);
         if road_allowed && matches!(self.route_state, 0 | 1) {
             if let Some(best) = self
                 .junctions
@@ -909,6 +963,56 @@ mod tests {
     }
 
     #[test]
+    fn exit_points_keep_raw_stub_and_taper_positions_and_the_passed_exit() {
+        let mut state = CurveState::default();
+        on_route(&mut state, 100);
+        let taper = map(&[
+            ("PROSHORT_PROFILE_TYPE", 16.0),
+            ("PROSHORT_OFFSET", 300.0),
+            ("PROSHORT_PATH_INDEX", 8.0),
+            ("PROSHORT_DISTANCE", 120.0),
+            ("PROSHORT_VALUE_0", 1.0),
+            ("PROSHORT_VALUE_1", 4.0),
+        ]);
+        state.consume_proshort(&taper, 200, 0, 0.0, false);
+        let stub = map(&[
+            ("STUB_OFFSET", 500.0),
+            ("STUB_PATH_INDEX", 8.0),
+            ("STUB_BRANCH_TYPE", f64::from(STUB_EXIT_BRANCH_TYPE)),
+            ("STUB_TURN_ANGLE", 16.875),
+        ]);
+        state.consume_stub_batch(&[(210, stub)], 0, 0.0);
+        // The stub only lends its side to the taper but keeps its own exit point.
+        assert_eq!(state.junctions.len(), 1);
+        assert_eq!(state.junctions[0].side, 2);
+        assert_eq!(
+            state.exit_points,
+            [
+                ExitPoint {
+                    source: 2,
+                    side: 0,
+                    position: 300.0,
+                    length: 120.0,
+                },
+                ExitPoint {
+                    source: 1,
+                    side: 2,
+                    position: 500.0,
+                    length: 0.0,
+                },
+            ]
+        );
+        let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 0.0)]);
+        // Past the taper end (420 m) the exit is remembered; points stay until 60 m behind.
+        state.update_outputs(430.0, Some(&hda), 300, 400, [false, false]);
+        assert_eq!(state.passed_exit, Some((2, 420.0)));
+        assert!(state.junctions.is_empty());
+        assert_eq!(state.exit_points.len(), 2);
+        state.update_outputs(561.0, Some(&hda), 300, 400, [false, false]);
+        assert!(state.exit_points.is_empty());
+    }
+
+    #[test]
     fn stub_on_mpp_or_invalid_path_is_ignored() {
         for path in [0.0, 63.0] {
             let stub = map(&[
@@ -975,7 +1079,7 @@ mod tests {
             ("STUB_BRANCH_TYPE", f64::from(STUB_EXIT_BRANCH_TYPE)),
             ("STUB_TURN_ANGLE", 30.0), // positive => right (side=2)
         ]);
-        state.consume_stub(&stub, 200, reset_ts, 0.0);
+        state.consume_stub_batch(&[(200, stub)], reset_ts, 0.0);
         let ramp = map(&[
             ("PROSHORT_PROFILE_TYPE", 1.0),
             ("PROSHORT_OFFSET", 260.0),

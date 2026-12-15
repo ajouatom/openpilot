@@ -1,13 +1,10 @@
-//! carrot-wip 13ff4306a `_vehicle_navi_stub_batch`: every frame accepted in this CAN
-//! update, each paired with its own receipt time, instead of only the last. A navigation
-//! burst can end in MPP/empty padding; reading only the last frame lost the exits before it.
-//! (Taken from joongyu01/test01 a99cdbdd7.)
+//! joongyu01 `_vehicle_navi_stub_batch` / navi_turn `accepted_navigation_batch`: every frame
+//! accepted in this CAN update, each paired with its own receipt time, instead of only the last.
 use crate::brands::hyundai::wire::Values;
 use openpilot_can::parser::Parser;
 use std::sync::Arc;
 
-// VEHICLE_NAVI_HDA_TIMEOUT_NS in carstate.py.
-const MAX_AGE_NS: u64 = super::curve::HDA_TIMEOUT_NS as u64;
+const MAX_AGE_NS: u64 = 2_000_000_000;
 
 /// Frames of `name` accepted in the last parser update and received within 2 s of it.
 /// `key` is a signal every frame carries; `size` (if set) must be the DBC frame size.
@@ -95,7 +92,7 @@ mod tests {
         frame(packer, offset, 8., 73., 16.875)
     }
 
-    /// Port of carrot-wip test_navi_stub.py `consume`: parser update, then the stub batch.
+    /// Port of joongyu01 test_navi_stub.py `consume`: parser update, then the stub batch.
     fn consume(
         curve: &mut CurveState,
         parser: &mut Parser,
@@ -141,6 +138,7 @@ mod tests {
             0,
         );
         assert_eq!(starts(&curve), [(200., 2), (800., 1)]);
+        assert_eq!(curve.exit_points.len(), 2);
         // An empty update must not reapply cached frames.
         consume(
             &mut curve,

@@ -103,6 +103,12 @@ impl Navigation {
             input.last_update,
             input.blinkers,
         );
+        output.exit_points = self
+            .curve
+            .exit_points
+            .iter()
+            .map(|p| (p.source, p.side, p.position - self.total_distance, p.length))
+            .collect();
         if let Some(road) = self.road_horizon.sync(self.total_distance) {
             self.road_class = road;
         }

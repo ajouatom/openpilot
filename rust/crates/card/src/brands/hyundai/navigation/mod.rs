@@ -36,6 +36,9 @@ pub struct Output {
     /// carState.vehicleNaviControlledAccessRoad (joongyu01 carstate.py).
     #[serde(default)]
     pub controlled_access_road: bool,
+    /// carState.vehicleNaviExitPoints: (source, side, distance m, length m).
+    #[serde(default)]
+    pub exit_points: Vec<(u8, u8, f64, f64)>,
 }
 
 pub struct Input<'a> {

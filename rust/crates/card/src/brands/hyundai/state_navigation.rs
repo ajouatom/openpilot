@@ -317,6 +317,15 @@ pub fn update(
         ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
         ret.set_vehicle_navi_frw_info(output.curve.frw_info);
         ret.set_vehicle_navi_controlled_access_road(output.controlled_access_road);
+        let count = u32::try_from(output.exit_points.len()).map_err(|_| Error::Numeric)?;
+        let mut points = ret.reborrow().init_vehicle_navi_exit_points(count);
+        for (index, &(source, side, distance, length)) in (0..count).zip(&output.exit_points) {
+            let mut point = points.reborrow().get(index);
+            point.set_source(source);
+            point.set_side(side);
+            point.set_distance(float32(distance)?);
+            point.set_length(float32(length)?);
+        }
     }
     Ok(())
 }
