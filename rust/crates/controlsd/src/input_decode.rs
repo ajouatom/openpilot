@@ -269,7 +269,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             .any(|event| {
                 matches!(
                     event.get_name(),
-                    Ok(log_capnp::onroad_event::EventName::PandaCanFault)
+                    Ok(log_capnp::onroad_event::EventName::PandaCanFault
+                        | log_capnp::onroad_event::EventName::StockSccFault)
                 )
             }),
         monitoring_disabled: service!(state, "driverMonitoringState", DriverMonitoringState)

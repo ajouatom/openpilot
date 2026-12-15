@@ -1,6 +1,6 @@
 {
   "sources": {
-    "openpilot/selfdrive/selfdrived/events.py": "74f7f9b3785e372c4315ddce73e6bab9d32148040c3868f0585fbd88d7e2a7cb",
+    "openpilot/selfdrive/selfdrived/events.py": "7968a07ea4144bd3eeae13707623237789d91a011d0db222e1f44855910e2e16",
     "openpilot/common/realtime.py": "6337d64508299a53c00f0795397e5043ec7b69c864d6ca8c02604244502aba5e",
     "openpilot/cereal/log.capnp": "141888a2bf61c82e26b0bc9f8af0db5de9090d80df1a46f465c7278a72fce967",
     "opendbc_repo/opendbc/car/car.capnp": "47c621c6cfd558fc62b1f132d303a0d02c026ffe6dcd40a8c3c26756fa5dda5d"
@@ -4193,6 +4193,44 @@
               "event_type": null
             }
           }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "Front Safety System Fault",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "openpilot Unavailable",
+              "alert_text_2": "Front Safety System Fault: Check Vehicle",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
         }
       ]
     },
@@ -8357,8 +8395,8 @@
           "definition": {
             "kind": "static",
             "alert": {
-              "alert_text_1": "openpilot Unavailable",
-              "alert_text_2": "CAN Controller Fault: Check Connections",
+              "alert_text_1": "CAN Controller Fault: Check Connections",
+              "alert_text_2": "openpilot Unavailable",
               "alert_status": 0,
               "alert_size": 2,
               "priority": "low",
@@ -8390,6 +8428,44 @@
               "visual_alert": 0,
               "audible_alert": 0,
               "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "Front Safety System Fault",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "Front Safety System Fault: Check Vehicle",
+              "alert_text_2": "openpilot Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
               "creation_delay": 0.0,
               "alert_type": "",
               "event_type": null

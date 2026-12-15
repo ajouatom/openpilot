@@ -16,8 +16,6 @@ pub struct CanSample {
     pub bus_off: bool,
     pub total_error_count: u32,
     pub interrupt_rate_fault: bool,
-    /// The controller has received or sent at least one frame since boot.
-    pub carried_traffic: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -49,14 +47,8 @@ impl VehicleFaultMonitor {
         let mut healthy = !pandas.is_empty();
         let mut keys = BTreeSet::new();
         for (index, panda) in pandas.iter().enumerate() {
+            // joongyu01 vehicle_faults.py checks all three controllers of every panda.
             for (bus, state) in panda.buses.iter().enumerate() {
-                // A controller that never exchanged a frame is not part of this
-                // car's control path: a Casper EV logged 10k errors/s on its
-                // unused middle controller while both used buses were clean.
-                // Losing a used bus is still caught by canError/canBusMissing.
-                if !state.carried_traffic {
-                    continue;
-                }
                 let key = (index, bus);
                 keys.insert(key);
                 healthy &= !(state.error_passive || state.bus_off);
@@ -168,7 +160,6 @@ mod tests {
             bus_off: false,
             total_error_count: count,
             interrupt_rate_fault: bad,
-            carried_traffic: true,
         };
         PandaSample {
             uptime: 100,
@@ -176,21 +167,54 @@ mod tests {
         }
     }
 
+    /// joongyu01 `test_current_can_error_storm_blocks_after_confirmation_and_requires_healthy_recovery`:
+    /// the middle controller (`canState1`, `interruptRateCan2`) counts like the others.
     #[test]
-    fn errors_on_a_controller_that_never_carried_traffic_are_not_a_fault() {
+    fn a_storm_on_the_middle_controller_latches_after_confirmation() {
         let mut monitor = VehicleFaultMonitor::default();
-        let mut count = 0;
-        for step in 0..30 {
-            count += 1000;
+        for step in 0..6 {
             let mut sample = panda(0, false);
             sample.buses[1] = CanSample {
                 error_passive: true,
                 bus_off: false,
-                total_error_count: count,
+                total_error_count: step * 1000,
                 interrupt_rate_fault: true,
-                carried_traffic: false,
             };
-            assert!(!monitor.update_pandas(&[sample], f64::from(step) * 0.1, true));
+            let time = 10. + f64::from(step) * 0.1;
+            assert_eq!(monitor.update_pandas(&[sample], time, true), step == 5);
+        }
+    }
+
+    /// joongyu01 `test_confirmed_fault_disables_state_machine_and_always_lateral`.
+    #[test]
+    fn a_confirmed_fault_disables_at_once_and_blocks_entry() {
+        use crate::events::{Catalog, Events};
+        use crate::state::{EventType, State, StateMachine};
+        use openpilot_cereal::log_capnp::onroad_event::EventName;
+        for mici in [false, true] {
+            for event in [EventName::PandaCanFault, EventName::StockSccFault] {
+                let mut events = Events::new(Catalog::load(mici).unwrap());
+                events.add(event, false);
+                let mut categories: Vec<_> = events.categories(event).map(|c| c.category).collect();
+                let mut machine = StateMachine {
+                    state: State::Enabled,
+                    ..StateMachine::default()
+                };
+                let flags = machine.update(&categories);
+                assert!(!flags.enabled && !flags.active, "{event:?}");
+                categories.push(EventType::Enable);
+                assert!(!machine.update(&categories).enabled, "{event:?}");
+                // C4's NoEntryAlert puts the reason in the first line.
+                let alerts = events
+                    .create_alerts(
+                        &[EventType::NoEntry],
+                        |_| Err::<crate::alerts::Alert, ()>(()),
+                        str::to_owned,
+                    )
+                    .unwrap();
+                let generic_first = alerts[0].alert_text_1 == "openpilot Unavailable";
+                assert_eq!(generic_first, !mici, "{event:?}");
+            }
         }
     }
 
