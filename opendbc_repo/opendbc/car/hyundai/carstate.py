@@ -9,6 +9,7 @@ from opendbc.car import Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
+from opendbc.car.hyundai.casper_scc import CasperSccRecovery
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
@@ -338,6 +339,7 @@ class CarState(CarStateBase):
 
     # for generic CAN parsing
     self.fca11 = None
+    self.casper_scc_recovery = CasperSccRecovery() if CP.carFingerprint == CAR.HYUNDAI_CASPER_EV else None
     self.scc11 = None
     self.scc12 = None
     self.scc13 = None
@@ -1001,6 +1003,7 @@ class CarState(CarStateBase):
       if self.CP.carFingerprint == CAR.HYUNDAI_CASPER_EV and aeb_src == "FCA11":
         fca_fault = cp_cruise.vl["FCA11"]["FCA_Failinfo"] != 0 or cp_cruise.vl["FCA11"]["FCA_Status"] == 3
         ret.stockSccFault = fca_fault
+        ret.stockSccNoLeadRecovery = self.casper_scc_recovery.update(cp_cruise, fca_fault)
         if fca_fault:
           aeb_warning = False
           aeb_braking = False
