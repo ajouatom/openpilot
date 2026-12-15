@@ -4,6 +4,7 @@ mod corner_motion;
 mod corroboration;
 mod dispatch;
 mod evidence;
+mod fresh_stationary;
 mod handoff;
 mod moving;
 mod radar_moving;
@@ -112,6 +113,9 @@ pub struct Matcher {
     pub _rejected_radar_only_moving_identity: Option<Identity>,
     pub _rejected_radar_only_moving_last_point: Option<Point>,
     pub _rejected_radar_only_moving_last_time_s: Option<f64>,
+    /// Tunnel FCW gate (`fresh_stationary`, carrot-wip `_fresh_stationary_blocked`).
+    #[serde(skip)]
+    pub _fresh_stationary: fresh_stationary::FreshStationaryGate,
 }
 
 pub fn entries<S: serde::Serializer, K: Serialize, V: Serialize>(
