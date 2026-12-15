@@ -293,9 +293,7 @@ impl CarrotServ {
         }
         self.speed.tick_now = input.now;
         let highway = super::atc::highway(
-            self.projected
-                .as_ref()
-                .and_then(|p| p.selection.snapshot.as_ref()),
+            self.projected.as_ref().map(|p| &p.selection),
             route_connected,
             car,
         );
