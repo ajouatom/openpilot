@@ -109,13 +109,7 @@ pub fn longitudinal(
         u32::try_from(carrot.events.len()).map_err(|_| Error::Contract("planning event count"))?,
     );
     for (index, name) in carrot.events.iter().enumerate() {
-        if !matches!(
-            name,
-            EventName::AudioRefuse
-                | EventName::TrafficStopping
-                | EventName::TrafficSignGreen
-                | EventName::TrafficSignChanged
-        ) {
+        if !carrot_event(*name) {
             return Err(Error::Contract("unrecognized Carrot planner event"));
         }
         let mut event = events
@@ -126,6 +120,21 @@ pub fn longitudinal(
     }
     plan.set_my_driving_mode(i32::from(carrot.driving_mode));
     Ok(serialize::write_message_to_words(&message))
+}
+
+/// carrot `longitudinalPlan.events = carrot.events`: the signal events and the
+/// Tesla CAN stop's (`update_tesla_traffic_stop`). A Tesla warning used to
+/// fail the whole publication.
+fn carrot_event(name: EventName) -> bool {
+    matches!(
+        name,
+        EventName::AudioRefuse
+            | EventName::TrafficStopping
+            | EventName::TrafficSignGreen
+            | EventName::TrafficSignChanged
+            | EventName::TeslaTrafficStopTakeover
+            | EventName::TeslaTrafficStopWarning
+    )
 }
 
 fn source(source: MpcSource) -> LongitudinalPlanSource {
@@ -178,4 +187,24 @@ pub fn noo_stop(owner: &LongitudinalPlanner, now_ns: u64) -> Result<Option<Vec<u
     m.set_stop_line_distance(car.stop_line_distance as f32);
     m.set_v_ego(car.v_ego as f32);
     Ok(Some(serialize::write_message_to_words(&message)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{carrot_event, EventName};
+
+    #[test]
+    fn tesla_stop_events_publish_with_the_signal_events() {
+        for name in [
+            EventName::AudioRefuse,
+            EventName::TrafficStopping,
+            EventName::TrafficSignGreen,
+            EventName::TrafficSignChanged,
+            EventName::TeslaTrafficStopTakeover,
+            EventName::TeslaTrafficStopWarning,
+        ] {
+            assert!(carrot_event(name), "{name:?}");
+        }
+        assert!(!carrot_event(EventName::PandaCanFault));
+    }
 }
