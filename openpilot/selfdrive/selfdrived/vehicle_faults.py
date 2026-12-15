@@ -9,6 +9,7 @@ CAN_SAMPLE_GAP_S = 0.5
 RECOVERY_S = 2.0
 SCC_WINDOW_S = 1.0
 SCC_CONFIRM_S = 0.10
+SCC_TRANSIENT_RECOVERY_S = 0.5
 
 
 class VehicleFaultMonitor:
@@ -21,6 +22,7 @@ class VehicleFaultMonitor:
     self.scc_samples = deque()
     self.scc_last_time = None
     self.scc_last_bad = None
+    self.scc_recovery_since = None
     self.scc_good_since = None
     self.scc_fault = False
 
@@ -82,8 +84,9 @@ class VehicleFaultMonitor:
         self.can_fault = False
     return self.can_fault
 
-  def update_scc(self, fault, sample_time, *, valid):
+  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False):
     if not valid or not math.isfinite(sample_time):
+      self.scc_recovery_since = None
       self.scc_good_since = None
       self.scc_samples.clear()
       return self.scc_fault
@@ -101,6 +104,15 @@ class VehicleFaultMonitor:
       self.scc_good_since = None
     elif self.scc_good_since is None:
       self.scc_good_since = sample_time
+    if fault or not no_lead_recovery or self.scc_fault or self.scc_last_bad is None:
+      self.scc_recovery_since = None
+    elif self.scc_recovery_since is None or dt <= 0 or dt > 0.05:
+      self.scc_recovery_since = sample_time
+    elif sample_time - self.scc_recovery_since >= SCC_TRANSIENT_RECOVERY_S:
+      # Separate recovered no-target interruptions only before confirmation.
+      # Confirmed failures always require the full healthy recovery interval.
+      self.scc_samples.clear()
+      self.scc_last_bad = None
     self.scc_samples.append((sample_time, min(dt, 0.05) if fault else 0.0))
     while self.scc_samples and sample_time - self.scc_samples[0][0] > SCC_WINDOW_S:
       self.scc_samples.popleft()

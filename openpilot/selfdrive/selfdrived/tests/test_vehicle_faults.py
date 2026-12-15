@@ -73,6 +73,36 @@ def test_short_fca_fault_is_not_accumulated_forever_but_recurring_fault_is():
   assert not m.scc_fault
 
 
+@pytest.mark.parametrize('case', ['recovered', 'unverified', 'short', 'interrupted', 'missing'])
+def test_only_continuous_no_lead_recovery_separates_short_faults(case):
+  m = VehicleFaultMonitor()
+  second = 48 if case == 'short' else 68
+  for i in range(second + 8):
+    if case == 'missing' and 24 <= i <= 34:
+      continue
+    recovered = case != 'unverified' and not (case == 'interrupted' and i == 30)
+    m.update_scc(i < 6 or i >= second, 1 + i * .01, valid=True, no_lead_recovery=recovered)
+  assert m.scc_fault == (case != 'recovered')
+
+
+def test_no_lead_recovery_never_suppresses_continuous_fault_or_shortens_confirmed_latch():
+  m = VehicleFaultMonitor()
+  for i in range(11):
+    assert m.update_scc(True, 1 + i * .01, valid=True, no_lead_recovery=True) == (i == 10)
+  for i in range(200):
+    assert m.update_scc(False, 1.11 + i * .01, valid=True, no_lead_recovery=True)
+  assert not m.update_scc(False, 3.12, valid=True, no_lead_recovery=True)
+
+
+def test_casper_recovered_evidence_is_opt_in_and_survives_serialization():
+  cs = car.CarState.new_message()
+  assert not cs.stockSccNoLeadRecovery
+  cs.stockSccNoLeadRecovery = True
+  with car.CarState.from_bytes(cs.to_bytes()) as read:
+    assert read.stockSccNoLeadRecovery
+    assert not read.stockSccFault
+
+
 @pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault'])
 def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)

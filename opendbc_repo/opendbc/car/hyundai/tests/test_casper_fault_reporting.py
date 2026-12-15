@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from opendbc.car import structs
+from opendbc.car.hyundai.casper_scc import CasperSccRecovery
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.hyundaican import suppress_casper_ev_fca11_fault
 
@@ -19,18 +20,59 @@ def load_stock_aeb_boundary():
   )
   wrapper = ast.parse("def check(self, cp_cruise, ret): pass")
   wrapper.body[0].body = [node]
-  env = dict(CAR=CAR, HyundaiFlags=HyundaiFlags)
+  env = {"CAR": CAR, "HyundaiFlags": HyundaiFlags}
   exec(compile(ast.fix_missing_locations(wrapper), str(path), "exec"), env)
   return env["check"]
 
 
 @pytest.mark.parametrize("status,fail,expected", [(2, 0, False), (3, 0, True), (2, 3, True), (3, 3, True)])
 def test_received_fault_is_reported_before_outgoing_fca_suppression(status, fail, expected):
-  received = dict(FCA_Status=status, FCA_Failinfo=fail, CF_VSM_Warn=0, CF_VSM_DecCmdAct=0, FCA_CmdAct=0)
+  received = {"FCA_Status": status, "FCA_Failinfo": fail, "CF_VSM_Warn": 0, "CF_VSM_DecCmdAct": 0, "FCA_CmdAct": 0}
   cp = NS(carFingerprint=CAR.HYUNDAI_CASPER_EV, flags=int(HyundaiFlags.CAMERA_SCC | HyundaiFlags.USE_FCA), openpilotLongitudinalControl=True)
   ret = structs.CarState.new_message()
-  load_stock_aeb_boundary()(NS(CP=cp), NS(vl={"FCA11": received, "SCC12": {"TakeOverReq": 0}}), ret)
+  parser = NS(vl={"FCA11": received, "SCC12": {"TakeOverReq": 0}}, ts_nanos={}, _last_update_nanos=0)
+  load_stock_aeb_boundary()(NS(CP=cp, casper_scc_recovery=CasperSccRecovery()), parser, ret)
   assert ret.stockSccFault == expected
+  assert not ret.stockSccNoLeadRecovery
   outgoing = suppress_casper_ev_fca11_fault(dict(received))
   assert outgoing["FCA_Failinfo"] == 0
   assert received["FCA_Failinfo"] == fail  # keep RX evidence separate
+
+
+def sample(tracker, ms, state, *, fail=0, stale=False, scc_error=False):
+  now = 1_000_000_000 + ms * 1_000_000
+  status, distance, speed = {"empty": (0, 204.6, 239.4), "missing": (2, 204.7, 239.5),
+                             "lead": (1, 10.4, 0.2), "other": (2, 204.6, 239.4)}[state]
+  vl = {"SCC11": {"ACC_ObjStatus": status, "ObjValid": status == 1, "ACC_ObjDist": distance, "ACC_ObjRelSpd": speed},
+        "SCC12": {"ACCFailInfo": int(scc_error), "AEB_Failinfo": 0, "TakeOverReq": 0},
+        "FCA11": {"FCA_Status": 3 if fail else 2, "FCA_Failinfo": fail, "CF_VSM_Warn": 0, "CF_VSM_DecCmdAct": 0, "FCA_CmdAct": 0}}
+  stamps = {"SCC11": {"ACC_ObjStatus": now}, "SCC12": {"ACCFailInfo": now}, "FCA11": {"FCA_Status": 0 if stale else now}}
+  return tracker.update(NS(vl=vl, ts_nanos=stamps, _last_update_nanos=now), bool(fail))
+
+
+@pytest.mark.parametrize("case", ["paired", "lead", "stale", "other", "scc_error", "other_fail", "no_fault", "gap", "short"])
+def test_only_paired_no_target_interruption_can_recover(case):
+  tracker = CasperSccRecovery()
+  for ms in range(200 if case == "short" else 0, 620, 20):
+    assert not sample(tracker, ms, "lead" if case == "lead" else "empty")
+  # SCC11 can change one frame before the FCA flag.
+  state = "other" if case == "other" else "missing"
+  assert not sample(tracker, 620, state)
+  for ms in (640, 660, 680):
+    assert not sample(tracker, ms, state, fail={"other_fail": 1, "no_fault": 0}.get(case, 3),
+                      stale=case == "stale", scc_error=case == "scc_error")
+  assert sample(tracker, 800 if case == "gap" else 700, "empty") == (case == "paired")
+  if case == "paired":
+    assert sample(tracker, 720, "lead")
+    assert not sample(tracker, 740, "lead", stale=True)
+
+
+def test_long_unavailability_and_direct_reacquisition_do_not_qualify():
+  for duration, after in ((100, "empty"), (60, "lead")):
+    tracker = CasperSccRecovery()
+    for ms in range(0, 620, 20):
+      sample(tracker, ms, "empty")
+    for ms in range(620, 620 + duration, 20):
+      assert not sample(tracker, ms, "missing", fail=3)
+    assert not sample(tracker, 620 + duration, after)
+    assert not sample(tracker, 640 + duration, "empty")
