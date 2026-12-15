@@ -167,6 +167,7 @@ class VCruiseCarrot:
   # Class defaults keep VCruiseCarrot.__new__ test helpers working; update_v_cruise sets them per instance.
   _cluster_limit_kph = 0
   _cluster_limit_hold_m = 0.
+  _speed_up_limit = 0
 
   def __init__(self, CP):
     self.CP = CP
@@ -331,7 +332,10 @@ class VCruiseCarrot:
     carrot_man = get_carrot_man(sm)
     if carrot_man is not None:
       self.nRoadLimitSpeed = carrot_man.nRoadLimitSpeed
-      self._road_limit_live = carrot_man.activeCarrot >= 2  # navigation app / KISA limit refreshed recently
+      # Navigation app (1, 2 with SDI) or KISA (2) keeps the limit fresh. 3-6 are stock-navi events (decel, section, bump,
+      # limit) that leave carrot_serv's last value in place: tester route 505 (12-15) seg 2 held boot 30 under a bump
+      # event while the sign showed 50, seg 25 held an old 60 on a 30 road.
+      self._road_limit_live = carrot_man.activeCarrot in (1, 2) or carrot_man.externalRouteActive
       self.desiredSpeed = carrot_man.desiredSpeed
       self.carrot_cmd_index = carrot_man.carrotCmdIndex
       self.carrot_cmd = carrot_man.carrotCmd
@@ -362,6 +366,7 @@ class VCruiseCarrot:
     self.assistant_speed_valid = bool(getattr(sm, 'valid', {}).get('carControl', False) and sm.alive['carControl'] and
                                      0 <= time.monotonic() - getattr(sm, 'recv_time', {}).get('carControl', 0) < .35)
     self._update_carrot_man(sm)
+    self._speed_up_limit = self._live_road_limit(CS)  # 0 = unknown: _auto_speed_up keeps carrot_serv's value as before
     self._paddle_highway = signal_detection_suspended(sm, car_state=CS)  # card's sm has no carState: pass the HDA road class
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
@@ -914,7 +919,8 @@ class VCruiseCarrot:
     #  return v_cruise_kph
     if not self._pause_auto_speed_up and self.applyModelSpeed != 0.0:
       model_kph = self.model_v_kph * abs(self.applyModelSpeed)
-      apply_speed = min(model_kph, self.nRoadLimitSpeed * 1.1)
+      # Live navi/car limit, else the cluster sign; only when both are unknown carrot_serv's last value (may be stale).
+      apply_speed = min(model_kph, (self._speed_up_limit or self.nRoadLimitSpeed) * 1.1)
 
       if self.applyModelSpeed < 0.0:
         v_cruise_kph = min(model_kph, apply_speed)

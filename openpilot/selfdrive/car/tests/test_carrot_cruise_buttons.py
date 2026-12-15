@@ -1002,3 +1002,32 @@ def test_cluster_sign_is_held_150_m_after_it_blanks_and_not_by_time():
 
   helper._update_cluster_limit(car.CarState(clusterSpeedLimit=40., vEgo=10.))  # a new sign replaces it at once
   assert helper._cluster_limit_kph == 40
+
+
+@pytest.mark.parametrize("active, external, live", [
+  (0, False, False), (1, False, True), (2, False, True),  # navigation app (1, 2 with SDI) / KISA (2)
+  (3, False, False), (4, False, False), (5, False, False), (6, False, False),  # stock-navi events keep an old value
+  (5, True, True),  # an external route owns the limit even while a bump event is shown
+])
+def test_only_navigation_or_kisa_make_carrot_road_limit_live(monkeypatch, active, external, live):
+  import openpilot.selfdrive.car.cruise as cruise
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  monkeypatch.setattr(cruise, "get_carrot_man", lambda sm: SimpleNamespace(
+    nRoadLimitSpeed=30, activeCarrot=active, externalRouteActive=external, desiredSpeed=250,
+    carrotCmdIndex=0, carrotCmd="", carrotArg=""))
+  helper._update_carrot_man(None)
+  assert helper._road_limit_live is live
+
+
+@pytest.mark.parametrize("road, sign, live, expected", [
+  (30, 50, False, 55),  # 505 seg 2: bump event kept boot 30, the sign shows 50 -> 50 * 1.1 (was 33)
+  (60, 30, False, 33),  # 505 seg 25: an old 60 on a 30 road -> 33 (was 66)
+  (60, 0, False, 66),   # nothing else known: carrot_serv's value as before
+  (40, 60, True, 44),   # a live navi/car limit stays first
+])
+def test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign(road, sign, live, expected):
+  helper = make_auto_speed_helper(0., 0., road, road)
+  helper.applyModelSpeed, helper.model_v_kph = 1.1, 100.
+  helper._road_limit_live, helper._cluster_limit_kph = live, sign
+  helper._speed_up_limit = helper._live_road_limit(car.CarState())
+  assert helper._auto_speed_up(20) == pytest.approx(expected)
