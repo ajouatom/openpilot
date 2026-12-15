@@ -1,3 +1,4 @@
+pub mod burst;
 pub mod curve;
 mod events;
 mod limits;
@@ -35,6 +36,9 @@ pub struct Output {
     /// carState.vehicleNaviControlledAccessRoad (joongyu01 carstate.py).
     #[serde(default)]
     pub controlled_access_road: bool,
+    /// carState.vehicleNaviExitPoints: (source, side, distance m, length m).
+    #[serde(default)]
+    pub exit_points: Vec<(u8, u8, f64, f64)>,
 }
 
 pub struct Input<'a> {
@@ -52,6 +56,8 @@ pub struct Input<'a> {
     pub ramp: Option<&'a Values>,
     pub ramp_4b0: Option<&'a Values>,
     pub stub: Option<&'a Values>,
+    /// Every stub frame accepted in this CAN update with its receipt time.
+    pub stub_batch: &'a [(u64, Values)],
     pub profile_timestamp: u64,
     pub profile_4b8_timestamp: u64,
     pub position_timestamp: u64,
@@ -264,6 +270,7 @@ mod ev4_tests {
             ramp: None,
             ramp_4b0: None,
             stub: None,
+            stub_batch: &[],
             profile_timestamp: 0,
             profile_4b8_timestamp: 0,
             position_timestamp: 0,

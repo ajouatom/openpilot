@@ -21,6 +21,7 @@ pub struct NavigationData {
     ramp: Option<Values>,
     ramp_4b0: Option<Values>,
     stub: Option<Values>,
+    stub_batch: Vec<(u64, Values)>,
     profile_timestamp: u64,
     profile_4b8_timestamp: u64,
     position_timestamp: u64,
@@ -58,6 +59,7 @@ impl NavigationData {
             ramp: self.ramp.as_ref(),
             ramp_4b0: self.ramp_4b0.as_ref(),
             stub: self.stub.as_ref(),
+            stub_batch: &self.stub_batch,
             profile_timestamp: self.profile_timestamp,
             profile_4b8_timestamp: self.profile_4b8_timestamp,
             position_timestamp: self.position_timestamp,
@@ -98,6 +100,21 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         ramp: state.inputs.captured("navi_ramp_098")?,
         ramp_4b0: state.inputs.captured("navi_ramp_4b0")?,
         stub: state.inputs.captured("navi_stub_09a")?,
+        stub_batch: if wrapped_or_ev4 {
+            super::navigation::burst::accepted(
+                &state.inputs.pt,
+                "CANFD_NAVI_STUB_09A",
+                "STUB_OFFSET",
+                Some(24),
+            )
+        } else {
+            super::navigation::burst::accepted(
+                &state.inputs.pt,
+                "NEW_MSG_4BF",
+                "STUB_OFFSET",
+                Some(8),
+            )
+        },
         profile_timestamp: timestamp(
             state,
             Channel::Pt,
@@ -291,6 +308,15 @@ pub fn update(
         ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
         ret.set_vehicle_navi_frw_info(output.curve.frw_info);
         ret.set_vehicle_navi_controlled_access_road(output.controlled_access_road);
+        let count = u32::try_from(output.exit_points.len()).map_err(|_| Error::Numeric)?;
+        let mut points = ret.reborrow().init_vehicle_navi_exit_points(count);
+        for (index, &(source, side, distance, length)) in (0..count).zip(&output.exit_points) {
+            let mut point = points.reborrow().get(index);
+            point.set_source(source);
+            point.set_side(side);
+            point.set_distance(float32(distance)?);
+            point.set_length(float32(length)?);
+        }
     }
     Ok(())
 }
