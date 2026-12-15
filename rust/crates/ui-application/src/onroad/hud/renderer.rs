@@ -45,7 +45,6 @@ type OverlayKey = (
     Option<openpilot_mapsd::noo::State>,
 );
 pub struct Hud {
-    jetson: crate::onroad::hud::jetson::JetsonHud,
     noo: super::noo::NooHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
     overlay_state: Option<crate::overlay_state::Shared>,
@@ -96,7 +95,6 @@ impl Hud {
             turns.push(canvas.texture(&format!("images/{path}.png"), Default::default())?);
         }
         Ok(Self {
-            jetson: Default::default(),
             noo: Default::default(),
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(1),
             overlay_state: None,
@@ -283,7 +281,7 @@ impl Hud {
         self.plot.paint(draw, rect)?;
         self.date(draw)?;
         self.tpms(draw)?;
-        let egpu = common::badge(&self.context, &mut self.jetson, draw, rect)?;
+        let egpu = common::badge(&self.context, draw, rect)?;
         let can = super::can_badge::paint(&self.context, draw, rect, egpu)?;
         // NOO left of both: the CAN badge sits left of the eGPU badge.
         let badges = common::around(&[egpu, can]);
