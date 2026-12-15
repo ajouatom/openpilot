@@ -220,6 +220,22 @@ int main(void) {
   CHECK(!stock(spas(0x16A, 40, 0), T0, &out));
   CHECK(tx(spas(0x16A, 7, 3), T0 + 5000U) == 3);
 
+  // CanfdBlinkerKickMode 2/3 on every camera-SCC variant card may report for the car (openpilot or stock longitudinal,
+  // alt buttons, alt steering, cluster direct TX, HDA1): direct next to a live stock stream; without the Kick, refused.
+  const int variants[] = {HDA2, HDA2 & ~4, (HDA2 & ~4) | 32, HDA2 | 128, HDA2 | 2048, HDA1, HDA1 & ~4};
+  for (unsigned int i = 0; i < (sizeof(variants) / sizeof(variants[0])); i++) {
+    init(variants[i] | KICK | DIRECT);
+    CHECK(!stock(spas(0x16A, 40, 0), T0, &out));
+    CHECK(tx(spas(0x16A, 7, 3), T0 + 5000U) == 1);         // queued as it comes, not held
+    CHECK(tx(spas(0x165, 7, 0), T0 + 5000U) == 1);
+    CHECK(tx(uds(1, 0x00031002U, 0), T0 + 5000U) == 1);    // APRK 10 03 on ACAN as well
+    CHECK(!stock(spas(0x16A, 41, 0), T0 + 20000U, &out));  // nothing rides behind the stock frame
+    init(variants[i] | DIRECT);
+    CHECK(tx(spas(0x16A, 7, 3), T0 + 5000U) == 0);
+    CHECK(tx(spas(0x165, 7, 0), T0 + 5000U) == 0);
+    CHECK(tx(uds(0, 0x00031002U, 0), T0 + 5000U) == 0);
+  }
+
   printf("Hyundai CAN-FD Kick production safety: %u checks passed\n", checks);
   return 0;
 }
