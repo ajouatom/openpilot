@@ -1,5 +1,5 @@
 use crate::{process, Options};
-use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
+use openpilot_cereal::{car_capnp::car_params, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
@@ -211,10 +211,6 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
-    // Reuse an empty instruction after carrotMan stops publishing.
-    let mut empty = capnp::message::Builder::new_default();
-    empty.init_root::<carrot_man::Builder>();
-    let idle_navigation = empty.get_root_as_reader::<carrot_man::Reader>()?;
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -495,11 +491,6 @@ pub fn run(
             };
             let now = process::timestamp()?;
             let desire_now = now as f64 * 1e-9;
-            let navigation = if subscribers.state.topic("carrotMan")?.fresh(desire_now, 1.) {
-                sources.navigation
-            } else {
-                idle_navigation
-            };
             let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
@@ -525,7 +516,9 @@ pub fn run(
                 },
                 Sources {
                     car: sources.car,
-                    navigation,
+                    // modeld.py passes the last carrotMan however old;
+                    // atc_valid still asks for it within 0.35 s.
+                    navigation: sources.navigation,
                     radar: sources.radar,
                     noo_line_block,
                     lateral_active: sources.control.get_lat_active(),
