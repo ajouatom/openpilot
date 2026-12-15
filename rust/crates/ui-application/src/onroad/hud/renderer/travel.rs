@@ -80,17 +80,21 @@ impl Hud {
         let man = messages::carrot_man(&sm.state)?;
         let distance = man.get_n_go_pos_dist();
         let remaining = man.get_n_go_pos_time();
-        if distance <= 0 || remaining <= 0 {
+        let goal = distance > 0 && remaining > 0;
+        let turn = man.get_x_turn_info();
+        // Turn guidance without a destination still shows, in a 360 px card.
+        if !goal && turn <= 0 {
             return Ok(());
         }
-        let x = (f64::from(rect.x) + f64::from(rect.width) - 800.0).trunc();
+        let width = if goal { 790.0 } else { 360.0 };
+        let x = (f64::from(rect.x) + f64::from(rect.width) - width - 10.0).trunc();
         let y = (f64::from(rect.y) + f64::from(rect.height) - 250.0).trunc();
         Self::box_(
             draw,
             Rect {
                 x: math::float(x),
                 y: math::float(y - 60.0),
-                width: 790.0,
+                width: math::float(width),
                 height: 300.0,
             },
             color(0, 0, 0, 120),
@@ -115,7 +119,6 @@ impl Hud {
                 y_offset: 6.0,
             },
         )?;
-        let turn = man.get_x_turn_info();
         if turn > 0 {
             let bx = x + 100.0;
             let by = y + 85.0;
@@ -124,7 +127,7 @@ impl Hud {
                 .map_err(crate::Error::from)?
                 .to_str()
                 .map_err(crate::Error::from)?;
-            if !atc.is_empty() {
+            if atc_active(atc) {
                 Self::box_(
                     draw,
                     Rect {
@@ -196,6 +199,26 @@ impl Hud {
                     },
                 )?;
             }
+            if !goal {
+                let (label, tint) = turn_label(atc);
+                Self::left(
+                    draw,
+                    Text {
+                        value: label,
+                        position: [x + 195.0, y + 100.0],
+                        size: 34.0,
+                        font: Font::Bold,
+                        color: tint,
+                        anchor: Anchor::LeftTop,
+                        border: 2.0,
+                        shadow: 4.0,
+                        y_offset: 6.0,
+                    },
+                )?;
+            }
+        }
+        if !goal {
+            return Ok(());
         }
         let sdi = man
             .get_sz_sdi_descr()
@@ -270,5 +293,39 @@ impl Hud {
     }
     fn left(draw: &mut dyn Draw, text: Text<'_>) -> Result<(), Error> {
         style::text(draw, text)
+    }
+}
+
+/// carrotMan.atcType names a running ATC (not empty, "none" or "none prepare").
+fn atc_active(atc: &str) -> bool {
+    !atc.is_empty() && !matches!(atc, "none" | "none prepare")
+}
+
+/// The label of the turn card without a destination (_draw_turn_info_hud).
+fn turn_label(atc: &str) -> (&'static str, u32) {
+    if !atc_active(atc) {
+        ("V-NAVI", crate::onroad::hud::slots::LAVENDER)
+    } else if atc.contains("canceled") {
+        ("ATC 취소", color(253, 249, 0, 255))
+    } else if atc.contains("prepare") {
+        ("ATC 준비", color(180, 255, 180, 255))
+    } else {
+        ("ATC 작동", color(0, 228, 48, 255))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_card_label_follows_atc() {
+        for idle in ["", "none", "none prepare"] {
+            assert!(!atc_active(idle));
+            assert_eq!(turn_label(idle).0, "V-NAVI");
+        }
+        assert_eq!(turn_label("turn left prepare").0, "ATC 준비");
+        assert_eq!(turn_label("turn left canceled").0, "ATC 취소");
+        assert_eq!(turn_label("fork right").0, "ATC 작동");
     }
 }

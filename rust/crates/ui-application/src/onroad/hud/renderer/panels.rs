@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     onroad::hud::{
-        presentation::{self, Navigation, SetSpeed},
+        presentation::{self, SetSpeed},
         slots::{self, Slot},
     },
     paint::color,
@@ -282,38 +282,13 @@ impl Hud {
             common::WHITE,
             [2.0, 4.0],
         )?;
-        let lifecycle = man
-            .get_navi_lifecycle()
-            .map_err(crate::Error::from)?
-            .to_str()
-            .map_err(crate::Error::from)?;
-        let status = if lifecycle.is_empty() {
-            None
-        } else {
-            Navigation {
-                vehicle_available: man.get_vehicle_navi_available(),
-                external_active: false,
-                owner: man
-                    .get_navi_owner()
-                    .map_err(crate::Error::from)?
-                    .to_str()
-                    .map_err(crate::Error::from)?,
-                lifecycle,
-            }
-            .status()
-        };
-        let active = if lifecycle.is_empty() {
-            man.get_active_carrot()
-        } else {
-            0
-        };
-        if status.is_some() || active >= 1 {
-            let (label, size, tint) = if let Some((label, _)) = status {
-                (label, 29.0, color(0, 228, 48, 255))
-            } else if active >= 2 {
-                ("APN", 40.0, color(0, 228, 48, 255))
+        // _draw_carrot_lower_status: APN / APM by activeCarrot.
+        let active = man.get_active_carrot();
+        if active >= 1 {
+            let (label, tint) = if active >= 2 {
+                ("APN", color(0, 228, 48, 255))
             } else {
-                ("APM", 40.0, color(0, 120, 255, 210))
+                ("APM", color(0, 120, 255, 210))
             };
             Self::box_(
                 draw,
@@ -330,7 +305,7 @@ impl Hud {
                 draw,
                 label,
                 [x + 200.0, y + 175.0],
-                size,
+                40.0,
                 common::WHITE,
                 [2.0, 4.0],
             )?;
@@ -338,18 +313,20 @@ impl Hud {
         let (label, display, tint) = if limit > 0 && sign != 22 {
             (
                 "CAM",
-                Some(if metric {
+                if metric {
                     limit
                 } else {
                     math::integer(f64::from(limit) * 0.621371 + 0.5)?
-                }),
+                },
                 if self.blink <= 8 {
                     color(255, 0, 0, 210)
                 } else {
                     color(255, 255, 0, 210)
                 },
             )
-        } else if road_limit > 0 {
+        } else {
+            // _draw_carrot_speed_limit_box: without a limit this is 0 (red
+            // above 2 km/h), as in carrot.
             let limit = if metric {
                 road_limit
             } else {
@@ -357,15 +334,13 @@ impl Hud {
             };
             (
                 "LIMIT",
-                Some(limit),
+                limit,
                 if self.speed > f64::from(limit) + 2.0 {
                     color(255, 0, 0, 210)
                 } else {
                     color(255, 255, 255, 210)
                 },
             )
-        } else {
-            ("LIMIT", None, color(255, 255, 255, 210))
         };
         Self::text(
             draw,
@@ -388,7 +363,7 @@ impl Hud {
         )?;
         Self::text(
             draw,
-            &display.map_or_else(|| "--".into(), |value| value.to_string()),
+            &display.to_string(),
             [x + 75.0, y + 175.0],
             40.0,
             common::WHITE,
