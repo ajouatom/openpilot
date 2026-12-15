@@ -141,6 +141,45 @@ mod tests {
         assert_eq!(step(&c, 0.5, 201.2), 0.);
     }
 
+    /// VEHICLE_BUMP_DROPOUT_HOLD_SEC / _MAX_DIST: at most 1.8 s, only a bump
+    /// within 80 m, and the brake ends the hold like the gas.
+    #[test]
+    fn the_hold_lasts_1_8_s_covers_80_m_and_ends_on_the_brake() {
+        let mut hold = BumpHold::default();
+        let mut c = car(70., 10., 60., 0.);
+        assert_eq!(hold.update(Some(&c), true, 2., 0.5, 100.), 70.);
+        c.speed_bump_distance = 0.;
+        let mut now = 100.;
+        for _ in 0..17 {
+            now += 0.1;
+            assert!(hold.update(Some(&c), true, 2., 0.5, now) > 0., "{now}");
+        }
+        assert_eq!(hold.update(Some(&c), true, 2., 0.5, now + 0.2), 0., "1.8 s");
+        for (raw, held) in [(81., false), (80., true)] {
+            let mut hold = BumpHold::default();
+            let mut c = car(raw, 10., 60., 0.);
+            assert_eq!(hold.update(Some(&c), true, 2., 0.5, 1.), raw);
+            c.speed_bump_distance = 0.;
+            assert_eq!(
+                hold.update(Some(&c), true, 2., 0.5, 1.1) > 0.,
+                held,
+                "{raw}"
+            );
+        }
+        let mut hold = BumpHold::default();
+        let mut c = car(50., 10., 60., 0.);
+        hold.update(Some(&c), true, 2., 0.5, 1.);
+        c.speed_bump_distance = 0.;
+        c.brake_pressed = true;
+        assert_eq!(hold.update(Some(&c), true, 2., 0.5, 1.1), 0.);
+        // a bump seen while braking is not held either
+        c.speed_bump_distance = 40.;
+        assert_eq!(hold.update(Some(&c), true, 2., 0.5, 1.2), 40.);
+        c.speed_bump_distance = 0.;
+        c.brake_pressed = false;
+        assert_eq!(hold.update(Some(&c), true, 2., 0.5, 1.3), 0.);
+    }
+
     #[test]
     fn off_or_without_a_car_nothing_is_held() {
         let mut hold = BumpHold::default();

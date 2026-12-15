@@ -394,9 +394,10 @@ mod tests {
         s.nav.road_category = 6;
         s.project(projected(Source::CarrotNaviV2, None, 1));
         assert_eq!((s.nav.speed_type, s.nav.road_category), (22, 6));
-        // a motorway class lands after this speed update, then holds
+        // a motorway class lands after this speed update (the bump is still
+        // judged on the local road), then holds
         s.project(projected(Source::CarrotNaviV2, Some(0), 2));
-        assert_eq!(s.nav.road_category, 0);
+        assert_eq!((s.nav.speed_type, s.nav.road_category), (22, 0));
         s.project(projected(Source::CarrotNaviV2, None, 3));
         assert_eq!((s.nav.speed_type, s.nav.road_category), (-1, 0));
         // a legacy packet without roadcate reads 0: the bump is ignored
