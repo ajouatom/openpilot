@@ -214,7 +214,8 @@ mod tests {
 
     #[test]
     fn a_flooding_panda_is_drained_one_debug_ring_per_call() {
-        let panda = panda(64, i32::MAX);
+        // Four rings' worth: without the bound the first call returns all of it and fails at once.
+        let panda = panda(64, 0x1000);
         assert_eq!(panda.serial_read(0).unwrap().len(), 0x400);
         assert_eq!(panda.transport.reads.get(), 16);
         assert_eq!(panda.serial_read(0).unwrap().len(), 0x400);
