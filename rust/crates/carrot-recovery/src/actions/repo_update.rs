@@ -1,4 +1,6 @@
 pub(super) mod startup;
+#[cfg(test)]
+mod tests;
 use super::{git_config, process};
 use crate::{config::Config, Error};
 use num_traits::ToPrimitive;
@@ -253,17 +255,39 @@ fn pull(config: &Config, lock: &File) -> Result<i32, Error> {
     }
     stage(config, &target, None, true, lock)
 }
+/// Runs planned `git ...` commands under `lock`; the first failure stops them.
+fn steps(
+    config: &Config,
+    planned: Result<Vec<Vec<String>>, String>,
+    lock: &File,
+) -> Result<(), Error> {
+    for step in planned.map_err(Error::Source)? {
+        let args: Vec<&str> = step.iter().skip(1).map(String::as_str).collect();
+        checked_git(config, &args, lock)?;
+    }
+    Ok(())
+}
 fn native_action(
     config: &Config,
     action: &str,
     value: Option<&str>,
     lock: &File,
 ) -> Result<i32, Error> {
+    // On a shallow clone only what is staged is fetched, a tip not here yet at
+    // depth 1: without depth a tip that merged another line brought its whole
+    // history and the fetch timed out (12-15). A full clone is unchanged.
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: Some(lock.as_fd()),
+    };
     if action == "__stage-reset-repo" {
         checked_git(config, &["remote", "set-branches", "origin", "*"], lock)?;
     }
     if action != "__stage-repair" {
-        checked_git(config, &["fetch", "origin", "--prune"], lock)?;
+        let command = ["git", "fetch", "origin", "--prune"];
+        let fetch = git_config::fetch_all_commands(&repository, &command);
+        steps(config, fetch, lock)?;
     }
     if action == "__fetch-native" {
         return Ok(0);
@@ -294,6 +318,10 @@ fn native_action(
     }
     let branch = value.strip_prefix("origin/").unwrap_or(value);
     checked_git(config, &["check-ref-format", "--branch", branch], lock)?;
+    // Shallow clone: the fetch above brought no other branch. Origin's tip is
+    // what is staged, also over a local branch of that name.
+    let fetch = git_config::fetch_branch_commands(&repository, "origin", branch, true);
+    steps(config, fetch, lock)?;
     let reference = if action == "__stage-reset-repo" || value.starts_with("origin/") {
         format!("refs/remotes/origin/{branch}")
     } else {

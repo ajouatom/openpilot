@@ -71,32 +71,52 @@ fn failure(error: &str) -> Value {
 }
 
 fn branches(config: &Config) -> Result<Value, Error> {
-    let fetched = match repo_update::capture(config, &["git", "fetch", "--all", "--prune"], 180) {
-        Ok(result) => result,
-        Err(repo_update::Failure::Busy(message)) => return Ok(failure(&format!("{message}\n"))),
-        Err(repo_update::Failure::Runtime(error)) => return Err(error),
+    // Shallow clone: the server's branch names (ls-remote) instead of a fetch
+    // of every branch, which brought their whole histories and timed out
+    // (12-15). A full clone fetches and lists as before.
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: None,
     };
-    if fetched.code != 0 {
-        return Ok(failure(&fetched.combined()));
+    let server = match git_config::shallow_remote_refs(&repository) {
+        Some((0, names)) => Some(names),
+        Some((_, error)) => return Ok(failure(&error)),
+        None => None,
+    };
+    if server.is_none() {
+        let fetch = ["git", "fetch", "--all", "--prune"];
+        let fetched = match repo_update::capture(config, &fetch, 180) {
+            Ok(result) => result,
+            Err(repo_update::Failure::Busy(message)) => {
+                return Ok(failure(&format!("{message}\n")))
+            }
+            Err(repo_update::Failure::Runtime(error)) => return Err(error),
+        };
+        if fetched.code != 0 {
+            return Ok(failure(&fetched.combined()));
+        }
     }
     let current = process::run(config, &["git", "branch", "--show-current"], 15, None)?.combined();
-    let listed = process::run(
-        config,
-        &[
-            "git",
-            "for-each-ref",
-            "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
-            "refs/heads/",
-            "refs/remotes/",
-        ],
-        30,
-        None,
-    )?;
+    let mut args = vec![
+        "git",
+        "for-each-ref",
+        "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
+        "refs/heads/",
+    ];
+    if server.is_none() {
+        args.push("refs/remotes/");
+    }
+    let listed = process::run(config, &args, 30, None)?;
     if listed.code != 0 {
         return Ok(failure(&listed.combined()));
     }
+    let mut lines = git_config::text::lines(&listed.combined());
+    for name in server.iter().flat_map(|names| names.lines()) {
+        lines.push(format!("{name}\trefs/remotes/{name}\t"));
+    }
     let mut branches = Vec::new();
-    for line in git_config::text::lines(&listed.combined()) {
+    for line in lines {
         let parts: Vec<_> = line.split('\t').collect();
         let [name, full, ..] = parts.as_slice() else {
             continue;
