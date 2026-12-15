@@ -9,7 +9,8 @@ CAN_SAMPLE_GAP_S = 0.5
 RECOVERY_S = 2.0
 SCC_WINDOW_S = 1.0
 SCC_CONFIRM_S = 0.10
-SCC_TRANSIENT_RECOVERY_S = 0.5
+SCC_TRANSIENT_RECOVERY_S = 0.4
+SCC_MAX_FAULT_S = 0.20  # hard rolling limit, including recovered interruptions
 
 
 class VehicleFaultMonitor:
@@ -21,7 +22,8 @@ class VehicleFaultMonitor:
     self.can_fault = False
     self.scc_samples = deque()
     self.scc_last_time = None
-    self.scc_last_bad = None
+    self.scc_recovered_until = -math.inf
+    self.scc_pair_active = False
     self.scc_recovery_since = None
     self.scc_good_since = None
     self.scc_fault = False
@@ -84,11 +86,22 @@ class VehicleFaultMonitor:
         self.can_fault = False
     return self.can_fault
 
-  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False):
+  def _reset_scc_evidence(self):
+    # Losing the stream during a provisional recovery cannot erase a fault
+    # which already crossed the normal threshold.
+    if self.scc_pair_active and self._pending_scc_duration() >= SCC_CONFIRM_S - 1e-9:
+      self.scc_fault = True
+    self.scc_pair_active = False
+    self.scc_recovery_since = None
+    self.scc_good_since = None
+    self.scc_samples.clear()
+
+  def _pending_scc_duration(self):
+    return sum(duration for t, duration in self.scc_samples if t > self.scc_recovered_until)
+
+  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False, no_lead_interruption=False):
     if not valid or not math.isfinite(sample_time):
-      self.scc_recovery_since = None
-      self.scc_good_since = None
-      self.scc_samples.clear()
+      self._reset_scc_evidence()
       return self.scc_fault
     previous = self.scc_last_time
     if previous is not None and sample_time <= previous:
@@ -96,27 +109,33 @@ class VehicleFaultMonitor:
     self.scc_last_time = sample_time
     dt = sample_time - previous if previous is not None else 0.0
     if dt > CAN_SAMPLE_GAP_S:
-      self.scc_samples.clear()
-      self.scc_good_since = None
+      self._reset_scc_evidence()
       dt = 0.0
+    while self.scc_samples and sample_time - self.scc_samples[0][0] > SCC_WINDOW_S:
+      self.scc_samples.popleft()
+    pending = bool(self.scc_samples and self.scc_samples[-1][0] > self.scc_recovered_until)
     if fault:
-      self.scc_last_bad = sample_time
+      # Only an isolated, continuously qualified interruption can wait for
+      # its outcome. A second fault before recovery uses normal confirmation.
+      continuous = self.scc_pair_active and self.scc_good_since is None
+      self.scc_pair_active = no_lead_interruption and 0 < dt <= 0.05 and (not pending or continuous)
+      self.scc_samples.append((sample_time, min(dt, 0.05)))
       self.scc_good_since = None
-    elif self.scc_good_since is None:
-      self.scc_good_since = sample_time
-    if fault or not no_lead_recovery or self.scc_fault or self.scc_last_bad is None:
+    else:
+      self.scc_pair_active &= no_lead_recovery and 0 < dt <= 0.05
+      if self.scc_good_since is None:
+        self.scc_good_since = sample_time
+    if fault or not no_lead_recovery or self.scc_fault or not pending:
       self.scc_recovery_since = None
     elif self.scc_recovery_since is None or dt <= 0 or dt > 0.05:
       self.scc_recovery_since = sample_time
     elif sample_time - self.scc_recovery_since >= SCC_TRANSIENT_RECOVERY_S:
       # Separate recovered no-target interruptions only before confirmation.
       # Confirmed failures always require the full healthy recovery interval.
-      self.scc_samples.clear()
-      self.scc_last_bad = None
-    self.scc_samples.append((sample_time, min(dt, 0.05) if fault else 0.0))
-    while self.scc_samples and sample_time - self.scc_samples[0][0] > SCC_WINDOW_S:
-      self.scc_samples.popleft()
-    if sum(duration for _, duration in self.scc_samples) >= SCC_CONFIRM_S - 1e-9:
+      self.scc_recovered_until = sample_time
+      self.scc_pair_active = False
+    total = sum(duration for _, duration in self.scc_samples)
+    if total >= SCC_MAX_FAULT_S - 1e-9 or (not self.scc_pair_active and self._pending_scc_duration() >= SCC_CONFIRM_S - 1e-9):
       self.scc_fault = True
     elif self.scc_fault and self.scc_good_since is not None and sample_time - self.scc_good_since >= RECOVERY_S:
       self.scc_fault = False

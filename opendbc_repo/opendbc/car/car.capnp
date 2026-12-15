@@ -323,6 +323,7 @@ struct CarState {
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
   stockSccNoLeadRecovery @142 :Bool; # Casper EV: fresh SCC no-target -> unavailable -> no-target, original FCA flag preserved
+  stockSccNoLeadInterruption @143 :Bool; # Casper EV: paired FCA/SCC interruption still in progress on an empty track
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

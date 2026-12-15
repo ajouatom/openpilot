@@ -396,7 +396,7 @@ class SelfdriveD:
       self.events.add(EventName.pandaCanFault)
     if self.vehicle_fault_monitor.update_scc(
         CS.stockSccFault, CS.radarInput.receiveMonoTime * 1e-9, valid=CS.canValid and not CS.canTimeout,
-        no_lead_recovery=CS.stockSccNoLeadRecovery):
+        no_lead_recovery=CS.stockSccNoLeadRecovery, no_lead_interruption=CS.stockSccNoLeadInterruption):
       self.events.add(EventName.stockSccFault)
 
     for i, pandaState in enumerate(self.sm['pandaStates']):

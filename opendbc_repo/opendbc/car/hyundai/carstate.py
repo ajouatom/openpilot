@@ -1004,6 +1004,7 @@ class CarState(CarStateBase):
         fca_fault = cp_cruise.vl["FCA11"]["FCA_Failinfo"] != 0 or cp_cruise.vl["FCA11"]["FCA_Status"] == 3
         ret.stockSccFault = fca_fault
         ret.stockSccNoLeadRecovery = self.casper_scc_recovery.update(cp_cruise, fca_fault)
+        ret.stockSccNoLeadInterruption = self.casper_scc_recovery.interrupted
         if fca_fault:
           aeb_warning = False
           aeb_braking = False
