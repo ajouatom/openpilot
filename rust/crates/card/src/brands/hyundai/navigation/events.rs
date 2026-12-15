@@ -33,6 +33,36 @@ impl Navigation {
             };
             self.camera_speed = camera_speed;
         }
+        let (link_class, _, hda_fresh) =
+            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        let hda_value = |key: &str| {
+            input
+                .hda
+                .filter(|_| hda_fresh)
+                .and_then(|data| data.get(key))
+                .copied()
+                .unwrap_or(0.)
+                .trunc()
+        };
+        let hda_limit = hda_value("SPEED_LIMIT");
+        let hda_speed = if hda_limit > 0. && hda_limit < 255. {
+            hda_limit * if input.metric { 1. } else { 1.609344 }
+        } else {
+            0.
+        };
+        self.merge.update(
+            (link_class, hda_fresh),
+            (
+                camera || hda_value("MapSource") == 2.,
+                if output.speed_limit > 0. {
+                    output.speed_limit
+                } else {
+                    hda_speed
+                },
+            ),
+            input.last_update,
+            self.total_distance,
+        );
         let position_seen = input.position_timestamp > 0;
         let position_age = i128::from(input.last_update) - i128::from(input.position_timestamp);
         let recent = position_seen && (0..=1_000_000_000).contains(&position_age);
@@ -96,8 +126,6 @@ impl Navigation {
             self.curve
                 .consume_stub_batch(input.stub_batch, curve_reset, self.total_distance);
         }
-        let (link_class, _, hda_fresh) =
-            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
         let tbt_pending = self.tbt.update(
             input.tbt,
             (link_class, self.ev4, self.total_distance, input.v_ego),
@@ -161,15 +189,31 @@ impl Navigation {
                 self.handle_profile(data, timestamp, output, camera, controlled_access)?;
             }
         }
+        let mut range_active = false;
         if position_seen {
             if !section || self.mode == 0 || (output.speed_limit > 0. && output.speed_limit <= 30.)
             {
                 self.clear_speed_zone();
             } else if output.speed_limit > 30. && output.speed_limit < 255. {
+                range_active = true;
                 self.speed_zone_active = true;
                 self.speed_zone_speed = output.speed_limit;
             }
         }
+        // A section starting right after a merge without a start camera is not averaged.
+        if range_active && !self.prev_range_active {
+            self.section_merge_ignored = self.merge.recent_merge_without_start_camera(
+                output.speed_limit,
+                input.last_update,
+                self.total_distance,
+            );
+            if !self.section_merge_ignored {
+                self.merge.pending = false;
+            }
+        } else if !range_active && self.prev_range_active {
+            self.section_merge_ignored = false;
+        }
+        self.prev_range_active = range_active;
         let minimum = self.total_distance - 30.;
         self.events.retain(|event| {
             event.target >= minimum
@@ -255,12 +299,30 @@ impl Navigation {
             }
             return Ok(false);
         }
-        if self.mode != 0 && self.speed_zone_active {
+        // joongyu01 (D4): VehicleNaviSectionAvgControl 0 holds the section cap through the
+        // zone; at 1 a merge-ignored section is not controlled. Either way an ignored section
+        // decelerates only for a real upcoming camera at the warning speed.
+        let section_ignored = !self.section_avg_control || self.section_merge_ignored;
+        let section_held = self.speed_zone_active && !self.section_avg_control;
+        let section_suppressed = self.mode != 0 && self.speed_zone_active && section_ignored;
+        if self.mode != 0 && ((self.speed_zone_active && !section_ignored) || section_held) {
             output.active = true;
             output.section_active = true;
             output.speed = self.speed_zone_speed;
         }
-        let target = if self.wrapped {
+        let target = if section_suppressed {
+            // No 1 m virtual distance from a warning held through the section, and no side-road
+            // camera at another speed.
+            self.events
+                .iter()
+                .find(|event| {
+                    event.kind == EventType::Camera
+                        && event.target > self.total_distance
+                        && event.speed == camera_speed
+                })
+                .filter(|_| camera)
+                .cloned()
+        } else if self.wrapped {
             if camera {
                 self.camera_event.clone()
             } else {
