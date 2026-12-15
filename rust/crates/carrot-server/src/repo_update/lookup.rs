@@ -12,7 +12,11 @@ fn text(bytes: &[u8]) -> Result<String, Failure> {
         .to_owned())
 }
 
-pub(super) fn index_path(repository: &Repository, lock: &File) -> Result<PathBuf, Failure> {
+pub(super) fn git_path(
+    repository: &Repository,
+    lock: &File,
+    name: &str,
+) -> Result<PathBuf, Failure> {
     let command = CapturedCommand {
         launcher: repository.launcher.clone(),
         cwd: repository.directory.clone(),
@@ -21,7 +25,7 @@ pub(super) fn index_path(repository: &Repository, lock: &File) -> Result<PathBuf
             "rev-parse",
             "--path-format=absolute",
             "--git-path",
-            "index.lock",
+            name,
         ]
         .map(Into::into)
         .into(),
@@ -29,9 +33,9 @@ pub(super) fn index_path(repository: &Repository, lock: &File) -> Result<PathBuf
     let output = command
         .capture(Duration::from_secs(10), Some(lock.as_fd()))
         .map_err(|error| match error {
-            CaptureError::Timeout { .. } => Failure::Timeout(
-                "Command '['git', 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock']' timed out after 10 seconds".into(),
-            ),
+            CaptureError::Timeout { .. } => Failure::Timeout(format!(
+                "Command '['git', 'rev-parse', '--path-format=absolute', '--git-path', '{name}']' timed out after 10 seconds"
+            )),
             CaptureError::Io(error) => Failure::Runtime(error.into()),
             CaptureError::Launch(openpilot_process_supervision::Error::Io(error)) => {
                 let path = if repository.directory.is_dir()
@@ -55,7 +59,10 @@ pub(super) fn index_path(repository: &Repository, lock: &File) -> Result<PathBuf
     let stderr = text(&output.stderr)?;
     if !output.status.success() {
         return Err(Error::Source(if stderr.is_empty() {
-            "Unable to locate Git index lock".into()
+            format!(
+                "Unable to locate Git {} lock",
+                name.trim_end_matches(".lock")
+            )
         } else {
             stderr
         })
