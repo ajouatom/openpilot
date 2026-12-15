@@ -6,7 +6,11 @@
 //! even with the foreign heads at --depth=1: their tips were 210 MB. On a
 //! shallow clone nothing foreign is downloaded: a fetch-all brings only the
 //! upstreams of the local branches, the branch list comes from ls-remote and
-//! a checkout fetches its one branch.
+//! a checkout fetches its one branch. On 12-15 the tracked upstream had merged
+//! another line (pin's), and fetched without depth that line's whole history
+//! (GBs) came along: every pull timed out. A commit not here yet is fetched at
+//! --depth=1, and the pull moves the branch onto it
+//! (rust/tools/device_stage_update.sh).
 use super::{
     commands::{self, Deadline},
     Failure, Repository,
@@ -49,6 +53,11 @@ fn is_shallow(git: &mut Git<'_>) -> Result<bool, String> {
     Ok(query(git, &["rev-parse", "--is-shallow-repository"])? == "true")
 }
 
+/// `commit` is not in this clone yet. `cat-file -e`: 0 present, 1 missing.
+fn missing(git: &mut Git<'_>, commit: &str) -> Result<bool, String> {
+    Ok(git(&["cat-file", "-e", commit], &[0, 1])?.0 != 0)
+}
+
 /// (branch, commit) of the remote's heads, in the order the server lists them.
 fn remote_heads(
     git: &mut Git<'_>,
@@ -75,10 +84,10 @@ fn step(parts: &[&str]) -> Vec<String> {
 /// or of the named remotes.
 ///
 /// Full clone: `command` unchanged. Shallow clone: only the upstreams of all
-/// local branches are fetched, without depth so each stays connected to its
-/// branch (a fast-forward keeps working, also after switching away and back);
-/// with --prune, `git remote prune` then drops stale remote-tracking refs
-/// without a download. Err when Git cannot be queried.
+/// local branches are fetched, a tip not here yet at --depth=1 and one already
+/// here without depth (nothing to download, and a depth-1 fetch would cut its
+/// history); with --prune, `git remote prune` then drops stale remote-tracking
+/// refs without a download. Err when Git cannot be queried.
 fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String>>, String> {
     if !is_shallow(git)? {
         return Ok(vec![step(command)]);
@@ -101,9 +110,8 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
             .map(|argument| (*argument).to_owned())
             .collect()
     };
-    // All local branches, not only HEAD's: review 12-08 reproduced a branch
-    // left by a checkout whose upstream came at depth 1 meanwhile, so
-    // switching back failed the fast-forward (unrelated histories).
+    // All local branches, not only HEAD's: switching back to one stages its
+    // remote-tracking branch (device_stage_update.sh), so each is kept current.
     let mut tracked: Vec<(String, Vec<String>)> = remotes
         .into_iter()
         .map(|remote| (remote, Vec::new()))
@@ -134,14 +142,25 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
         } else {
             remote_heads(git, &remote, None)?
         };
-        // A deleted upstream is skipped (prune drops its ref).
-        let names: Vec<&String> = names
-            .iter()
-            .filter(|name| heads.iter().any(|(head, _)| head == *name))
-            .collect();
-        if !names.is_empty() {
+        // A deleted upstream is skipped (prune drops its ref). Without depth a
+        // new tip that merged another line brings that line's whole history.
+        let (mut here, mut new) = (Vec::new(), Vec::new());
+        for name in &names {
+            if let Some((_, commit)) = heads.iter().find(|(head, _)| head == name) {
+                if missing(git, commit)? {
+                    new.push(name);
+                } else {
+                    here.push(name);
+                }
+            }
+        }
+        for (names, depth) in [(here, None), (new, Some("--depth=1"))] {
+            if names.is_empty() {
+                continue;
+            }
             let mut fetch = step(&["git", "fetch"]);
             fetch.extend(flags.iter().map(|flag| (*flag).to_owned()));
+            fetch.extend(depth.map(str::to_owned));
             fetch.push(remote.clone());
             fetch.extend(
                 names
@@ -225,15 +244,53 @@ fn fetch_branch_steps(
         return Ok(Vec::new());
     }
     // A depth-1 fetch marks its tip shallow even when the commit is already
-    // complete here, cutting that history. `cat-file -e`: 0 present, 1 missing.
-    let (missing, _) = git(&["cat-file", "-e", commit.as_str()], &[0, 1])?;
-    // shortcut: a depth-1 tip that a tracked branch later fast-forwards onto stays shallow and blocks a fast-forward until a repo reset; upgrade if seen.
+    // complete here, cutting that history.
     let mut fetch = step(&["git", "fetch"]);
-    if missing != 0 {
+    if missing(git, commit)? {
         fetch.push("--depth=1".into());
     }
     fetch.extend([remote.to_owned(), format!("+{local}:{tracking}")]);
     Ok(vec![fetch])
+}
+
+/// repair's fetch (`fetch --prune --no-recurse-submodules <remote>` with the
+/// target's refspec, every branch without a target): the arguments after
+/// `git`, None when nothing is fetched. Shallow clone: the target alone, at
+/// --depth=1 unless `tip` (its commit on the server) is here already; nothing
+/// without a target (the branch list asks the server). Err when Git cannot be
+/// queried.
+fn repair_fetch_args(
+    git: &mut Git<'_>,
+    remote: &str,
+    target: &str,
+    tip: Option<&str>,
+) -> Result<Option<Vec<String>>, String> {
+    let mut fetch = step(&["fetch", "--prune", "--no-recurse-submodules"]);
+    if is_shallow(git)? {
+        let Some(commit) = tip.filter(|_| !target.is_empty()) else {
+            return Ok(None);
+        };
+        if missing(git, commit)? {
+            fetch.push("--depth=1".into());
+        }
+    }
+    fetch.push(remote.to_owned());
+    if !target.is_empty() {
+        fetch.push(format!(
+            "+refs/heads/{target}:refs/remotes/{remote}/{target}"
+        ));
+    }
+    Ok(Some(fetch))
+}
+
+/// `repair_fetch_args` on the repository.
+pub(super) fn repair_fetch(
+    repository: &Repository<'_>,
+    remote: &str,
+    target: &str,
+    tip: Option<&str>,
+) -> Result<Option<Vec<String>>, String> {
+    repair_fetch_args(&mut runner(repository), remote, target, tip)
 }
 
 /// `fetch_all_steps` on the repository. The steps are planned up front: every
@@ -280,18 +337,25 @@ mod tests {
     const FETCH_ORIGIN: [&str; 4] = ["git", "fetch", "origin", "--prune"];
     const FOREIGN: [&str; 5] = ["long-line", "feature", "same-as-tip", "mid", "ahead"];
 
-    fn command(repo: &Path, args: &[&str]) -> Output {
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
+    /// `program` without the user's Git configuration, as the test identity.
+    fn isolated(program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_AUTHOR_NAME", "Git repair test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Git repair test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+        command
+    }
+
+    fn command(repo: &Path, args: &[&str]) -> Output {
+        isolated("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
             .output()
             .unwrap()
     }
@@ -330,6 +394,32 @@ mod tests {
             let args: Vec<&str> = step[1..].iter().map(String::as_str).collect();
             git(repo, &args);
         }
+    }
+
+    /// The pull after the fetch: on a device rust/bin/openpilot-runtime-install
+    /// is device_stage_update.sh (device_build.sh installs it), given the
+    /// verified upstream commit and --ff-only (tools `git_pull`).
+    fn pull(device: &Path) -> Output {
+        let target = git(device, &["rev-parse", "@{upstream}"]);
+        let helper =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/device_stage_update.sh");
+        isolated("bash")
+            .arg(helper)
+            .args(["--stage-update", "--root"])
+            .arg(device)
+            .args(["--target", target.as_str(), "--ff-only"])
+            .output()
+            .unwrap()
+    }
+
+    fn pulled(device: &Path) {
+        let output = pull(device);
+        assert!(
+            output.status.success(),
+            "pull: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     fn uri(path: &Path) -> String {
@@ -434,6 +524,60 @@ mod tests {
         fork
     }
 
+    /// A depth-1 device whose remote then moved base.txt and merged "side", a
+    /// line forked below the device's cut, into carrot-wip: test01 merging
+    /// pin's line (12-15).
+    fn merged_layout() -> Repos {
+        let root = tempfile::tempdir().unwrap();
+        let seed = root.path().join("seed");
+        let remote = root.path().join("origin.git");
+        let device = root.path().join("device");
+        fs::create_dir(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "carrot-wip"]);
+        commit(&seed, "base");
+        git(&seed, &["branch", "side"]);
+        commit(&seed, "cut");
+        git(
+            &seed,
+            &["clone", "-q", "--bare", text(&seed), text(&remote)],
+        );
+        git(
+            &seed,
+            &[
+                "clone",
+                "-q",
+                "--depth=1",
+                "--branch",
+                "carrot-wip",
+                &uri(&remote),
+                text(&device),
+            ],
+        );
+        let wildcard = "+refs/heads/*:refs/remotes/origin/*";
+        git(
+            &device,
+            &["config", "--add", "remote.origin.fetch", wildcard],
+        );
+        fs::write(seed.join("base.txt"), "base moved\n").unwrap();
+        git(&seed, &["commit", "-qam", "move base"]);
+        git(&seed, &["checkout", "-q", "side"]);
+        for index in 0..5 {
+            commit(&seed, &format!("side{index}"));
+        }
+        git(&seed, &["checkout", "-q", "carrot-wip"]);
+        git(
+            &seed,
+            &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+        );
+        git(&seed, &["push", "-q", text(&remote), "--all"]);
+        Repos {
+            _root: root,
+            seed,
+            remote,
+            device,
+        }
+    }
+
     fn has_ref(repo: &Path, reference: &str) -> bool {
         command(repo, &["rev-parse", "--verify", "--quiet", reference])
             .status
@@ -473,6 +617,20 @@ mod tests {
                 [command]
             );
         }
+        let tip = git(&full, &["rev-parse", "origin/carrot-wip"]);
+        let refspec = "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip";
+        let fetch = [
+            "fetch",
+            "--prune",
+            "--no-recurse-submodules",
+            "origin",
+            refspec,
+        ];
+        let target =
+            repair_fetch_args(&mut plan(&full), "origin", "carrot-wip", Some(tip.as_str()));
+        assert_eq!(target.unwrap(), Some(step(&fetch)));
+        let every = repair_fetch_args(&mut plan(&full), "origin", "", None);
+        assert_eq!(every.unwrap(), Some(step(&fetch[..4])));
         let branch = fetch_branch_steps(&mut plan(&full), "origin", "never-fetched", false);
         assert!(branch.unwrap().is_empty());
         assert_eq!(remote_refs(&mut plan(&full)), None);
@@ -519,7 +677,7 @@ mod tests {
             assert_eq!(git(device, &["rev-parse", "HEAD"]), head);
             return;
         }
-        git(device, &["merge", "-q", "--ff-only", "@{upstream}"]);
+        pulled(device);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip());
         let remote = if upstream == "fork" {
             &fork
@@ -527,7 +685,11 @@ mod tests {
             &repos.remote
         };
         push_commit(seed, remote, "next");
-        git(device, &["pull", "-q", "--ff-only"]);
+        run_steps(
+            device,
+            fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
+        );
+        pulled(device);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip());
     }
 
@@ -569,8 +731,8 @@ mod tests {
         assert!(!has_ref(device, "refs/remotes/origin/long-line"));
         assert!(!has_ref(device, "refs/remotes/fork/ahead"));
         assert!(missing_objects(device, seed, &["long-line", "ahead"]));
-        // git_pull: the tracked upstream came without depth, so it fast-forwards.
-        git(device, &["merge", "-q", "--ff-only", "@{upstream}"]);
+        // git_pull: the tracked upstream came at depth 1; the pull moves onto it.
+        pulled(device);
         let tip = git(seed, &["rev-parse", "carrot-wip"]);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
 
@@ -593,6 +755,7 @@ mod tests {
             device,
             fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
         );
+        let cut = fs::read_to_string(device.join(".git/shallow")).unwrap();
         let fetch = fetch_branch_steps(&mut plan(device), "origin", branch, false).unwrap();
         assert_eq!(fetch.len(), 1);
         run_steps(device, fetch);
@@ -611,10 +774,10 @@ mod tests {
         if branch == "ahead" {
             assert_eq!(git(device, &["rev-list", "--count", "HEAD"]), "1");
         } else {
-            // Its commit was already complete (the tracked tip): a depth-1
-            // fetch would have cut carrot-wip's pull below.
+            // Its commit was here already (the tracked tip): fetched without
+            // depth, the cut stays where it was.
             let shallow = fs::read_to_string(device.join(".git/shallow")).unwrap();
-            assert!(!shallow.contains(&head));
+            assert_eq!(shallow, cut);
         }
         // Nothing more to fetch: the local branch exists and origin's is current.
         for refresh in [false, true] {
@@ -629,7 +792,7 @@ mod tests {
             fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
         );
         git(device, &["switch", "-q", "carrot-wip"]);
-        git(device, &["merge", "-q", "--ff-only", "@{upstream}"]);
+        pulled(device);
         let tip = git(seed, &["rev-parse", "carrot-wip"]);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
     }
@@ -666,7 +829,7 @@ mod tests {
         assert!(!has_ref(device, "refs/remotes/origin/gone"));
         assert!(!has_ref(device, "refs/remotes/origin/long-line"));
         assert!(missing_objects(device, seed, &["long-line", "ahead"]));
-        git(device, &["merge", "-q", "--ff-only", "@{upstream}"]);
+        pulled(device);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
     }
 
@@ -691,7 +854,7 @@ mod tests {
             fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
         );
         assert!(!has_ref(device, "refs/remotes/origin/X"));
-        git(device, &["merge", "-q", "--ff-only", "origin/carrot-wip"]);
+        pulled(device);
         run_steps(
             device,
             fetch_branch_steps(&mut plan(device), "origin", "X", false).unwrap(),
@@ -708,9 +871,83 @@ mod tests {
             fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
         );
         git(device, &["switch", "-q", "carrot-wip"]);
-        git(device, &["merge", "-q", "--ff-only", "origin/carrot-wip"]);
+        pulled(device);
         let tip = git(seed, &["rev-parse", "carrot-wip"]);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
+    }
+
+    #[test]
+    fn a_merged_line_below_the_cut_is_not_downloaded() {
+        // 12-15: without depth, the pull and the sync brought the merged line's
+        // whole history (GBs) and timed out.
+        for sync in [false, true] {
+            let repos = merged_layout();
+            let (seed, device) = (&repos.seed, &repos.device);
+            let tip = git(seed, &["rev-parse", "carrot-wip"]);
+            let steps = if sync {
+                fetch_all_steps(&mut plan(device), &FETCH_ORIGIN).unwrap()
+            } else {
+                let fetch = repair_fetch_args(
+                    &mut plan(device),
+                    "origin",
+                    "carrot-wip",
+                    Some(tip.as_str()),
+                );
+                vec![[step(&["git"]), fetch.unwrap().unwrap()].concat()]
+            };
+            assert!(steps[0].iter().any(|part| part == "--depth=1"), "{steps:?}");
+            run_steps(device, steps);
+            assert_eq!(
+                git(device, &["rev-parse", "refs/remotes/origin/carrot-wip"]),
+                tip
+            );
+            assert!(missing_objects(device, seed, &["side~1", "side~4"]));
+            pulled(device);
+            assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
+            assert_eq!(
+                git(device, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+                "origin/carrot-wip"
+            );
+        }
+        // No target on a shallow clone: not every branch's history either.
+        let repos = merged_layout();
+        let none = repair_fetch_args(&mut plan(&repos.device), "origin", "", None);
+        assert_eq!(none.unwrap(), None);
+    }
+
+    #[test]
+    fn a_pull_on_a_shallow_clone_keeps_local_work() {
+        let repos = merged_layout();
+        let device = &repos.device;
+        run_steps(
+            device,
+            fetch_all_steps(&mut plan(device), &FETCH_ORIGIN).unwrap(),
+        );
+        let head = git(device, &["rev-parse", "HEAD"]);
+        // An edit to a file the update changes stops it, as in a merge.
+        fs::write(device.join("base.txt"), "local edit\n").unwrap();
+        let refused = pull(device);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("base.txt"));
+        assert_eq!(git(device, &["rev-parse", "HEAD"]), head);
+        let edit = || fs::read_to_string(device.join("base.txt")).unwrap();
+        assert_eq!(edit(), "local edit\n");
+        // One the update does not touch stays.
+        git(device, &["checkout", "--", "base.txt"]);
+        fs::write(device.join("cut.txt"), "local edit\n").unwrap();
+        pulled(device);
+        let kept = fs::read_to_string(device.join("cut.txt")).unwrap();
+        assert_eq!(kept, "local edit\n");
+        // A local commit is never dropped: no fast-forward shown, so refused.
+        git(device, &["commit", "-qam", "local commit"]);
+        let local = git(device, &["rev-parse", "HEAD"]);
+        push_commit(&repos.seed, &repos.remote, "next");
+        run_steps(
+            device,
+            fetch_all_steps(&mut plan(device), &FETCH_ORIGIN).unwrap(),
+        );
+        assert!(!pull(device).status.success());
+        assert_eq!(git(device, &["rev-parse", "HEAD"]), local);
     }
 
     #[test]

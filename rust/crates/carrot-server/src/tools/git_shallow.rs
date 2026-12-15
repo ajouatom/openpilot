@@ -68,7 +68,8 @@ impl Context {
     }
 
     /// `command`, a fetch of `--all` or of the named remotes. On a shallow
-    /// clone only the upstreams of the local branches are fetched instead.
+    /// clone only the upstreams of the local branches are fetched instead, a
+    /// new tip at depth 1.
     pub async fn fetch_all(&self, command: &[&str], timeout: u64) -> Result<Completed, Failure> {
         let command: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
         let planned = self
