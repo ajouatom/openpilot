@@ -861,8 +861,12 @@ impl Kick {
             == car_state::GearShifter::Drive;
         // A remote press blinks in any gear and next to the other lamp.
         let remote = self.pulse.remote_pulse && !self.testing();
+        // joongyu01/carrot-wip-dev never configures KickOutput (its
+        // CANFD_BLINKER_KICK is 0): `kick = blinker_control and drive and
+        // pulse and not opposite` waits for no lease, stock contract or lever
+        // freshness. The pin-only no-lever / no-stock Kicks keep that gate.
         let want = self.enabled()
-            && self.output_ready
+            && (self.output_ready || !self.no_lever)
             && matches!(direction, 3 | 4)
             && (remote || ((drive || self.testing()) && !opposite));
         let uds = |data: [u8; 8], buses: &[u8]| {
@@ -1108,10 +1112,14 @@ impl Kick {
         isolation_mask: Option<u8>,
         now: f64,
     ) -> Vec<Frame> {
-        if !self.configured || self.testing() || self.pulse.remote_pulse {
+        if !self.configured || self.testing() || self.pulse.remote_pulse || !self.no_lever {
             // The parked test needs no lamp isolation: nothing can change
             // lanes at a standstill in P. A remote press is the driver's own
             // request: as on my branch its lamp reads back like a lever tap.
+            // So does every kick of the lever Kick: my branch never configures
+            // KickOutput, so its frames go out at once and kick_pulse keeps an
+            // unowned pulse short instead. The pin-only no-lever / no-stock
+            // Kicks keep the journal and the wait for modeld's mask.
             return frames;
         }
         let directions: Vec<u8> = frames
@@ -1269,6 +1277,10 @@ mod tests {
     fn isolate_drops_spas_until_the_mask_acknowledges() {
         let mut kick = Kick::new(true, bus());
         let frame = spas::frame(0x16a, 1, Some(spas::Direction::Left), 0);
+        // My branch's lever Kick: no journal, no wait for the mask.
+        assert_eq!(kick.isolate(vec![frame.clone()], Some(0), 10.).len(), 1);
+        // The pin-only no-lever Kick still isolates.
+        kick.no_lever = true;
         let other = Frame {
             address: 0x50,
             data: vec![0; 8],
@@ -1782,6 +1794,32 @@ mod tests {
         kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
         let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
         assert_eq!(sent(&out), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_pulse_waits_for_no_lease_or_stock_contract() {
+        // joongyu01 aprk_blinkers: kick_output_ready stays False there. With
+        // the stock contract as a gate, the stock stream stopping after
+        // 28 83 01 handed an answering ECU's session back before it lit.
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let (mut kick, mut writer) = ready(0);
+        kick.output_ready = false;
+        kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        kick.ack_at = kick.can_at;
+        kick.aprk_blinkers(&mut writer, cs, 2).unwrap();
+        kick.can_at += 0.2;
+        kick.aprk_blinkers(&mut writer, cs, 12).unwrap();
+        let out = kick.aprk_blinkers(&mut writer, cs, 13).unwrap();
+        assert_eq!((kick.aprk, sent(&out)), (Aprk::Active, (1, 1, 0)));
+        // The pin-only no-lever Kick still needs its output owner.
+        let (mut kick, mut writer) = ready(0);
+        kick.output_ready = false;
+        kick.no_lever = true;
+        let out = kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+        assert_eq!((kick.aprk, sent(&out)), (Aprk::Idle, (0, 0, 0)));
     }
 
     #[test]
