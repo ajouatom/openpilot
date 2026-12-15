@@ -49,8 +49,6 @@ pub struct CarrotServ {
     /// Monotonic time until which the turn floor applies (see curve_floor).
     #[serde(skip)]
     pub turn_floor_until: f64,
-    /// Largest wheel angle of the corner being driven (0 on the straight).
-    pub corner_peak: f64,
     /// AtcGapSeek state (gap.rs).
     #[serde(skip)]
     pub gap: gap::GapSeek,
@@ -67,7 +65,6 @@ pub const TURN_FLOOR_HOLD_S: f64 = 8.;
 impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
-            corner_peak: 0.,
             gap: gap::GapSeek::default(),
             merge: merge::Merge::default(),
             nav: NavigationState::default(),
