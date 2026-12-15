@@ -263,9 +263,14 @@ impl RenderResult {
     }
 }
 
+struct DecodedTile {
+    segments: Vec<Segment>,
+    empty_payload: bool,
+}
+
 /// Decoded segments per tile; a small LRU.
 pub struct MapRenderer {
-    cache: HashMap<(u64, u64), Option<Vec<Segment>>>,
+    cache: HashMap<(u64, u64), Option<DecodedTile>>,
     order: VecDeque<(u64, u64)>,
 }
 
@@ -284,7 +289,7 @@ impl MapRenderer {
         source: &mut dyn TileSource,
         x: u64,
         y: u64,
-    ) -> Result<Option<&Vec<Segment>>, Error> {
+    ) -> Result<Option<&DecodedTile>, Error> {
         let key = (x, y);
         if let Some(index) = self.order.iter().rposition(|&tile| tile == key) {
             self.order.remove(index);
@@ -327,7 +332,10 @@ impl MapRenderer {
                             });
                         }
                     }
-                    Some(segments)
+                    Some(DecodedTile {
+                        segments,
+                        empty_payload: data.is_empty(),
+                    })
                 }
             };
             if self.order.len() >= 128 {
@@ -491,13 +499,13 @@ impl MapRenderer {
         let Some((x, y)) = tile.pop() else {
             return false;
         };
-        let Ok(Some(segments)) = self.roads(source, x, y) else {
+        let Ok(Some(tile)) = self.roads(source, x, y) else {
             return false;
         };
         let origin = mercator(position.longitude, position.latitude);
         let project = projector(origin, &position, 1., 0.);
         let center = [SIZE as f64 / 2.; 2];
-        segments
+        tile.segments
             .iter()
             .filter_map(|edge| {
                 let (a, b) = (project(edge.start), project(edge.end));
@@ -546,7 +554,10 @@ impl MapRenderer {
         let mut all_covered = true;
         for (x, y) in tiles {
             let segments = match self.roads(source, x, y) {
-                Ok(Some(segments)) => segments,
+                // A cached Mapbox 404 can fill a background, but must not
+                // supply new road coverage to the strict stock matcher.
+                Ok(Some(tile)) if !partial && tile.empty_payload => return Ok(None),
+                Ok(Some(tile)) => &tile.segments,
                 Ok(None) if partial && (x, y) != ego_tile => continue,
                 Err(_) if partial && (x, y) != ego_tile => {
                     covered &= !critical.contains(&(x, y));
@@ -723,8 +734,8 @@ impl MapRenderer {
                 Ok(None) => complete = false,
                 Err(_) if partial => complete = false,
                 Err(error) => return Err(error),
-                Ok(Some(segments)) => {
-                    for s in segments {
+                Ok(Some(tile)) => {
+                    for s in &tile.segments {
                         let [inner, casing] = widths[s.style as usize];
                         let width = inner + if s.level < 0 { 0. } else { 2. * casing };
                         projected.push((project(s.start), project(s.end), width, s.level, s.caps));
@@ -841,6 +852,27 @@ mod tests {
     }
 
     #[test]
+    fn negative_cache_can_fill_a_background_but_never_proves_stock_coverage() {
+        let mut renderer = MapRenderer::default();
+        let pose = Position {
+            latitude: 37.5,
+            longitude: 127.,
+            bearing: 0.,
+        };
+        let area = MapRenderer::view_tiles(pose.longitude, pose.latitude);
+        assert!(renderer.render(&mut Empty, pose, None).unwrap().complete);
+        assert!(renderer
+            .stock_edges(&mut Empty, pose, area.clone(), false)
+            .unwrap()
+            .is_none());
+        assert!(renderer
+            .stock_edges(&mut Empty, pose, area, true)
+            .unwrap()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn locator_requires_roads_and_last_fix_has_no_vehicle_or_route() {
         let mut renderer = MapRenderer::default();
         let pose = Position {
@@ -856,16 +888,19 @@ mod tests {
         let tile = renderer.order[0];
         renderer.cache.insert(
             tile,
-            Some(vec![Segment {
-                start: mercator(126.999, 37.5004),
-                end: mercator(127.001, 37.5004),
-                style: 1,
-                level: -1,
-                caps: [true, true],
-                oneway: 0,
-                mainline: true,
-                highway: HighwayRoad::Other,
-            }]),
+            Some(DecodedTile {
+                empty_payload: false,
+                segments: vec![Segment {
+                    start: mercator(126.999, 37.5004),
+                    end: mercator(127.001, 37.5004),
+                    style: 1,
+                    level: -1,
+                    caps: [true, true],
+                    oneway: 0,
+                    mainline: true,
+                    highway: HighwayRoad::Other,
+                }],
+            }),
         );
         let before = renderer.render(&mut Empty, pose, None).unwrap();
         let mut background = |marker| {

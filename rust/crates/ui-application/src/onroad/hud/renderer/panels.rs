@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    onroad::hud::presentation::{Navigation, SetSpeed},
+    onroad::hud::{
+        presentation::Navigation,
+        slots::{fit, Slots, LAVENDER},
+    },
     paint::color,
 };
 impl Hud {
@@ -99,43 +102,37 @@ impl Hud {
             color(0, 203, 0, 255),
             [1.0, 5.0],
         )?;
-        let override_ = SetSpeed {
-            cruise_target: Some(f64::from(
-                messages::longitudinal_plan(&sm.state)?.get_cruise_target(),
-            )),
-            desired_speed: Some(f64::from(man.get_desired_speed())),
-            source: man
-                .get_desired_source()
-                .map_err(crate::Error::from)?
-                .to_str()
-                .map_err(crate::Error::from)?,
-            provider: man
-                .get_decel_provider()
-                .map_err(crate::Error::from)?
-                .to_str()
-                .map_err(crate::Error::from)?,
-            set_speed_kph: self.set_speed,
-            max_label: &self.context.tr("MAX"),
-            vehicle_navi_active: false,
-        }
-        .compute();
-        if override_.active {
-            let tint = match override_.speed_color_mode {
+        let slots = Slots::from_messages(
+            &sm.state,
+            man,
+            self.set_speed,
+            scale,
+            (self.context.now_monotonic)(),
+            self.debug_speed,
+        )?;
+        for (slot, center) in [(slots.reason, x + 230.0), (slots.curve, x + 310.0)] {
+            let Some(slot) = slot else { continue };
+            let tint = match slot.color_mode {
                 2 => color(255, 165, 0, 230),
-                3 => color(199, 125, 255, 230),
+                3 => LAVENDER,
                 4 => color(244, 172, 54, 230),
                 _ => color(0, 228, 48, 255),
             };
-            let (value, label) = if self.debug_speed {
-                ("111".into(), "vturn".into())
-            } else {
-                (
-                    format!("{:.0}", override_.speed_kph * scale),
-                    override_.label,
-                )
-            };
-            Self::text(draw, &value, [x + 250.0, y - 45.0], 50.0, tint, [1.0, 5.0])?;
-            Self::text(draw, &label, [x + 250.0, y - 100.0], 30.0, tint, [1.0, 5.0])?;
+            let digits = fit(draw, &slot.value, 36., 73., 34.);
+            let label = fit(draw, &slot.label, 22., 73., 21.);
+            Self::text(draw, &slot.value, [center, y - 47.], digits, tint, [1., 3.])?;
+            Self::text(draw, &slot.label, [center, y - 83.], label, tint, [1., 3.])?;
+        }
+        if !slots.junction.is_empty() {
+            let size = fit(draw, &slots.junction, 20., 184., 21.);
+            Self::text(
+                draw,
+                &slots.junction,
+                [x + 250.0, y - 107.0],
+                size,
+                LAVENDER,
+                [1.0, 4.0],
+            )?;
         }
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), color(255, 165, 0, 230))

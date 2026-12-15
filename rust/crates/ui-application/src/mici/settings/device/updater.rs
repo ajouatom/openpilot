@@ -18,6 +18,18 @@ enum State {
     Waiting,
     Responding,
 }
+
+fn release_action(started: bool, enabled: bool, value: &str) -> Option<UpdaterAction> {
+    if started || !enabled {
+        return None;
+    }
+    Some(match value {
+        "download update" => UpdaterAction::Download,
+        "update now" => UpdaterAction::Reboot,
+        _ => UpdaterAction::Check,
+    })
+}
+
 pub(super) struct Updater {
     button: BigButton,
     context: Context,
@@ -51,7 +63,7 @@ impl Updater {
         })
     }
     pub fn offroad(&mut self) {
-        self.button.state.enabled = true.into();
+        self.button.state.enabled = (self.state == State::Idle).into();
     }
     fn value(&mut self, value: &str) {
         self.button.value = value.into();
@@ -63,7 +75,17 @@ impl Updater {
         .into();
     }
     fn refresh(&mut self, now: f64) -> Result<(), Error> {
-        let started = self.context.ui.borrow().started;
+        if self.context.ui.borrow().started {
+            self.button.state.enabled = false.into();
+            self.button.set_rotate(false, now);
+            if self.state == State::Waiting {
+                self.state = State::Idle;
+                self.waiting = None;
+                self.value("");
+                self.button.icon = Some(self.icons[0]);
+            }
+            return Ok(());
+        }
         if self.state == State::Idle {
             self.button.state.enabled = true.into();
         }
@@ -71,18 +93,11 @@ impl Updater {
         let failed =
             typed::integer_value(self.context.params.as_ref(), "UpdateFailedCount", false)?
                 .is_some_and(|value| value != "0" && !value.starts_with('-'));
-        if self.context.params.boolean("UpdateAvailable")?
-            && !(started && self.context.params.boolean("UpdaterFetchAvailable")?)
-        {
+        if self.context.params.boolean("UpdateAvailable")? {
             self.button.set_rotate(false, now);
             self.button.state.enabled = true.into();
-            let value = if started {
-                "ready on restart"
-            } else {
-                "update now"
-            };
-            if self.button.value != value {
-                self.value(value);
+            if self.button.value != "update now" {
+                self.value("update now");
                 self.button.icon = Some(self.icons[1]);
             }
         } else {
@@ -166,6 +181,13 @@ impl Widget for Updater {
         draw: &mut dyn Draw,
     ) -> Result<(), Error> {
         self.button.mouse_release(position, frame, draw)?;
+        let Some(action) = release_action(
+            self.context.ui.borrow().started,
+            self.button.state.enabled.get(),
+            &self.button.value,
+        ) else {
+            return Ok(());
+        };
         if !self.context.system_time_valid()? {
             self.context.actions.push(Action::MiciAlert {
                 title: String::new(),
@@ -176,15 +198,35 @@ impl Widget for Updater {
         self.button.state.enabled = false.into();
         self.state = State::Waiting;
         self.button.icon = Some(self.icons[0]);
-        let action = match self.button.value.as_str() {
-            "download update" => UpdaterAction::Download,
-            "update now" if !self.context.ui.borrow().started => UpdaterAction::Reboot,
-            _ => UpdaterAction::Check,
-        };
         self.context.actions.push(Action::Updater(action));
         Ok(())
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
         self.button.paint(frame, draw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starting_before_release_blocks_all_update_requests() {
+        for value in ["", "download update", "update now"] {
+            assert!(release_action(true, true, value).is_none());
+            assert!(release_action(false, false, value).is_none());
+        }
+        assert!(matches!(
+            release_action(false, true, ""),
+            Some(UpdaterAction::Check)
+        ));
+        assert!(matches!(
+            release_action(false, true, "download update"),
+            Some(UpdaterAction::Download)
+        ));
+        assert!(matches!(
+            release_action(false, true, "update now"),
+            Some(UpdaterAction::Reboot)
+        ));
     }
 }

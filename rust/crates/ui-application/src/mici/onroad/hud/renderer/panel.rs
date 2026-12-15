@@ -3,7 +3,9 @@ use crate::onroad::model_renderer::math;
 use crate::{
     onroad::hud::{
         common::{GREEN, WHITE},
-        presentation::{ColorMode, Navigation, SetSpeed},
+        compact,
+        presentation::{ColorMode, Navigation},
+        slots::{fit, Slots, LAVENDER},
         style::{self, Anchor, Text},
     },
     paint::{color, Image},
@@ -65,8 +67,11 @@ impl Hud {
         } else {
             common::driving_mode(&self.context)?
         };
+        let mut mode_width = 0.;
         if !mode.is_empty() {
-            let measured = text_layout::measure(draw, Font::SemiBold, &mode, 25.0, 0.0);
+            let mode_size = fit(draw, &mode, 25., compact::MODE_WIDTH, 25.);
+            let measured = text_layout::measure(draw, Font::Display, &mode, mode_size, 0.0);
+            mode_width = f64::from(measured.x);
             common::styled(
                 draw,
                 &mode,
@@ -74,7 +79,7 @@ impl Hud {
                     x + 5.0,
                     (y + height * 0.05 - f64::from(measured.y) * 0.5 - 15.0).trunc(),
                 ],
-                25.0,
+                mode_size,
                 tint,
                 Anchor::LeftTop,
             )?;
@@ -88,72 +93,64 @@ impl Hud {
         } else {
             "--".into()
         };
-        let measured = text_layout::measure(draw, Font::Display, &set, 40.0, 0.0);
+        let cruise_x = x + width * 0.76;
+        let gear_y = (y + height * 0.50).trunc();
+        let cruise_size = fit(draw, &set, 40., compact::CRUISE_WIDTH, 44.);
         common::styled(
             draw,
             &set,
-            [
-                (x + width * 0.76 - f64::from(measured.x) * 0.5).trunc(),
-                (y + height * 0.33 - f64::from(measured.y) * 0.5).trunc(),
-            ],
-            40.0,
+            [cruise_x, y + height * 0.33],
+            cruise_size,
             GREEN,
-            Anchor::LeftTop,
+            Anchor::Center,
         )?;
         let messages = self.context.messages.borrow();
         let man = messages::carrot_man(&messages.state)?;
-        let source = man
-            .get_desired_source()
-            .map_err(crate::Error::from)?
-            .to_str()
-            .map_err(crate::Error::from)?;
-        let provider = man
-            .get_decel_provider()
-            .map_err(crate::Error::from)?
-            .to_str()
-            .map_err(crate::Error::from)?;
-        let override_ = SetSpeed {
-            cruise_target: Some(f64::from(
-                messages::longitudinal_plan(&messages.state)?.get_cruise_target(),
-            )),
-            desired_speed: Some(f64::from(man.get_desired_speed())),
-            source,
-            provider,
-            set_speed_kph: self.set_speed,
-            max_label: &self.context.tr("MAX"),
-            vehicle_navi_active: false,
-        }
-        .compute();
-        if override_.active {
-            let (set, label, tint) = if self.debug_speed {
-                ("111".into(), "vturn".into(), color(255, 165, 0, 230))
-            } else {
-                (
-                    format!("{:.0}", override_.speed_kph * speed_scale),
-                    override_.label,
-                    match override_.speed_color_mode {
-                        2 => color(255, 165, 0, 230),
-                        3 => color(199, 125, 255, 230),
-                        4 => color(244, 172, 54, 230),
-                        _ => GREEN,
-                    },
-                )
+        let slots = Slots::from_messages(
+            &messages.state,
+            man,
+            self.set_speed,
+            speed_scale,
+            (self.context.now_monotonic)(),
+            self.debug_speed,
+        )?;
+        let cells = compact::speed_cells(rect, cruise_x, gear_y);
+        for (slot, cell) in [slots.reason, slots.curve].into_iter().zip(cells) {
+            let (Some(slot), Some([center, top])) = (slot, cell) else {
+                continue;
             };
-            for (text, size, ratio, shift) in [(&set, 40.0, 0.25, 0.0), (&label, 30.0, 0.10, -20.0)]
-            {
-                let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
+            let tint = match slot.color_mode {
+                2 => color(255, 165, 0, 230),
+                3 => LAVENDER,
+                4 => color(244, 172, 54, 230),
+                _ => GREEN,
+            };
+            for (text, size, offset, max_height) in [
+                (&slot.label, 16., 0., 15.),
+                (&slot.value, 26., 16., compact::SLOT_HEIGHT - 16.),
+            ] {
+                let size = fit(draw, text, size, compact::SLOT_WIDTH, max_height);
                 common::styled(
                     draw,
                     text,
-                    [
-                        (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
-                        (y + height * ratio - f64::from(measured.y) * 0.5 + shift).trunc(),
-                    ],
+                    [center, (top + offset).trunc()],
                     size,
                     tint,
-                    Anchor::LeftTop,
+                    Anchor::CenterTop,
                 )?;
             }
+        }
+        if !slots.junction.is_empty() {
+            let (center, span) = compact::junction_cell(x, mode_width);
+            let size = fit(draw, &slots.junction, 19., span, 20.);
+            common::styled(
+                draw,
+                &slots.junction,
+                [center, y + 1.],
+                size,
+                LAVENDER,
+                Anchor::CenterBottom,
+            )?;
         }
         let gap = match self.context.params.integer("LongitudinalPersonality") {
             Ok(value) => i64::from(value) + 1,
@@ -221,7 +218,7 @@ impl Hud {
         let gear = common::gear(&self.context)?;
         let box_ = Rect {
             x: math::float((x + width - 44.0 - 14.0 + 70.0).trunc()),
-            y: math::float((y + height * 0.50).trunc()),
+            y: math::float(gear_y),
             width: 44.0,
             height: 54.0,
         };

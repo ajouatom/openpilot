@@ -197,7 +197,8 @@ impl Road {
             diagnostics: if big {
                 Some(crate::render_diagnostics::RenderDiagnostics::new("ui")?)
             } else {
-                None
+                // Optional measurements must not prevent startup of the compact HUD.
+                crate::render_diagnostics::RenderDiagnostics::new("uiC4").ok()
             },
         })
     }
@@ -310,7 +311,11 @@ impl Widget for Road {
             return Ok(RenderResult::None);
         }
         let elapsed = std::time::Instant::now();
-        let mut timing = self.diagnostics.take();
+        let mut timing = if started {
+            self.diagnostics.take()
+        } else {
+            None
+        };
         if let Some(timing) = &mut timing {
             timing.start();
         }
@@ -324,7 +329,7 @@ impl Widget for Road {
             }
         } else {
             Rect {
-                width: rect.width - 60.0,
+                width: rect.width - onroad::hud::compact::RIGHT_GUTTER,
                 ..rect
             }
         };
@@ -344,13 +349,13 @@ impl Widget for Road {
             |index: usize, run: &mut dyn FnMut() -> Result<(), Error>| -> Result<(), Error> {
                 let start = std::time::Instant::now();
                 let result = match &mut timing {
-                    Some(timing) => timing
+                    Some(timing) if big || index == 1 => timing
                         .call(
                             ["camera", "model", "driver_state", "hud", "alert", "border"][index],
                             || run().map_err(crate::Error::from),
                         )
                         .map_err(Error::from),
-                    None => run(),
+                    _ => run(),
                 };
                 values[index] += start.elapsed().as_secs_f64() * 1000.0;
                 result
@@ -547,8 +552,11 @@ impl Widget for Road {
             )
             .map_err(|error| Error::Io(std::io::Error::other(error)))?;
         if let Some(mut timing) = timing {
-            timing.finish()?;
+            let result = timing.finish();
             self.diagnostics = Some(timing);
+            if big {
+                result?;
+            }
         }
         Ok(RenderResult::None)
     }

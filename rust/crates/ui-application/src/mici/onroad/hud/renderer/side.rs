@@ -135,8 +135,20 @@ impl Hud {
             let gap = 3.0;
             let mut line_y = f64::from(badge.y) + f64::from(badge.height) + 4.0;
             let line_x = f64::from(badge.x) + 4.0;
+            let [dm_left, ..] = crate::onroad::hud::compact::driver_inset(self.state.rect);
             for text in [&ratio as &str, road] {
                 if !text.is_empty() {
+                    let font = if self.noo.state.is_some() {
+                        crate::onroad::hud::slots::fit(
+                            draw,
+                            text,
+                            font,
+                            (dm_left - line_x - 10.).max(1.),
+                            18.,
+                        )
+                    } else {
+                        font
+                    };
                     let size = text_layout::measure(draw, Font::Display, text, font, 0.0);
                     style::text(
                         draw,

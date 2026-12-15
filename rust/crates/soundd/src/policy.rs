@@ -46,6 +46,15 @@ impl Playback {
         }
         unsupported.then_some(alert)
     }
+    /// `alert` is playing and has yet to finish its first pass.
+    fn first_pass(&self, alert: u16) -> bool {
+        self.alert == alert
+            && self
+                .sounds
+                .iter()
+                .find(|sound| sound.alert == alert)
+                .is_some_and(|sound| self.frame < sound.samples.len())
+    }
     pub fn render(&mut self, output: &mut [f32]) -> Result<(), Error> {
         output.fill(0.);
         if self.alert == 0 {
@@ -117,6 +126,9 @@ pub struct Snapshot {
     pub timeout: bool,
     pub filter: f64,
 }
+/// `AudibleAlert.laneChange`.
+const LANE_CHANGE: u16 = 14;
+
 pub struct Policy {
     pub playback: Playback,
     pub adjust: f64,
@@ -180,7 +192,12 @@ impl Policy {
         }
         if input.updated_selfdrive || input.updated_carrot {
             let mut alert = input.alert;
-            if alert == 0 && self.countdown != input.countdown {
+            // The lane-change event can end before its sentence does. Leave the countdown
+            // unconsumed so the latest count can play after the first pass.
+            if alert == 0
+                && !self.playback.first_pass(LANE_CHANGE)
+                && self.countdown != input.countdown
+            {
                 self.countdown = input.countdown;
                 alert = match input.countdown {
                     0 => 11,
@@ -212,7 +229,7 @@ impl Policy {
 
 #[cfg(test)]
 mod tests {
-    use super::{Playback, Sound};
+    use super::{Input, Playback, Policy, Sound, LANE_CHANGE};
 
     fn playback(loops: Option<usize>) -> Playback {
         let mut player = Playback::new(vec![Sound {
@@ -257,6 +274,102 @@ mod tests {
         player.render(&mut block).unwrap();
         assert_eq!(player.frame, 24_000);
         assert!(block.iter().all(|&v| v == 0.));
+    }
+
+    fn lane_sentence() -> Policy {
+        let sound = |alert, loops| Sound {
+            alert,
+            samples: vec![1.; 100],
+            loops,
+        };
+        let mut policy = Policy::new(
+            vec![
+                sound(LANE_CHANGE, None),
+                sound(28, Some(1)),
+                sound(29, Some(1)),
+                sound(30, Some(1)),
+                sound(5, None),
+            ],
+            false,
+        );
+        policy.countdown = 100;
+        assert_eq!(policy.playback.update_alert(LANE_CHANGE), None);
+        policy.playback.render(&mut [0.; 20]).unwrap();
+        policy
+    }
+
+    fn countdown(countdown: i32) -> Input {
+        Input {
+            updated_carrot: true,
+            countdown,
+            ..Input::default()
+        }
+    }
+
+    #[test]
+    fn countdown_waits_for_the_first_pass_and_plays_only_the_latest_count() {
+        let mut policy = lane_sentence();
+        policy.step(&countdown(7));
+        assert_eq!(
+            (
+                policy.playback.alert,
+                policy.playback.frame,
+                policy.countdown
+            ),
+            (LANE_CHANGE, 20, 100)
+        );
+        policy.playback.render(&mut [0.; 79]).unwrap();
+        policy.step(&countdown(6));
+        assert_eq!(
+            (
+                policy.playback.alert,
+                policy.playback.frame,
+                policy.countdown
+            ),
+            (LANE_CHANGE, 99, 100)
+        );
+        policy.playback.render(&mut [0.; 1]).unwrap();
+        policy.step(&countdown(5));
+        assert_eq!(
+            (
+                policy.playback.alert,
+                policy.playback.frame,
+                policy.countdown
+            ),
+            (28, 0, 5)
+        );
+    }
+
+    #[test]
+    fn a_countdown_that_ends_during_the_lane_sentence_is_not_replayed() {
+        let mut policy = lane_sentence();
+        policy.step(&countdown(7));
+        policy.playback.render(&mut [0.; 80]).unwrap();
+        policy.step(&countdown(100));
+        assert_eq!((policy.playback.alert, policy.countdown), (0, 100));
+    }
+
+    #[test]
+    fn an_urgent_alert_interrupts_the_lane_sentence_with_a_countdown_waiting() {
+        let mut policy = lane_sentence();
+        policy.step(&countdown(7));
+        let alert_type = "driverDistracted3/permanent";
+        policy.step(&Input {
+            updated_selfdrive: true,
+            alert: 5,
+            alert_type: alert_type.into(),
+            countdown: 7,
+            ..Input::default()
+        });
+        assert_eq!(
+            (
+                policy.playback.alert,
+                policy.playback.frame,
+                policy.countdown
+            ),
+            (5, 0, 100)
+        );
+        assert_eq!(policy.playback.alert_type, alert_type);
     }
 
     #[test]

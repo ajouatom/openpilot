@@ -36,8 +36,7 @@ impl NooHud {
         );
     }
 
-    /// Left of the model badge on C3. On C4, use the top-right corner or
-    /// sit below the model badge and any Jetson diagnostics.
+    /// Left of the model badge on C3. Above the reserved DM inset on C4.
     pub fn paint(
         &self,
         draw: &mut dyn Draw,
@@ -55,6 +54,13 @@ impl NooHud {
             (22.0, 10.0, 5.0, 6.0)
         };
         let text = "NOO";
+        let font_size = if big {
+            font_size
+        } else {
+            let measured = text_layout::measure(draw, Font::SemiBold, text, font_size, 0.);
+            let available = super::compact::driver_inset(rect)[2] - 4. - 2. * pad_x;
+            font_size * (available / f64::from(measured.x).max(1.)).min(1.)
+        };
         let size = text_layout::measure(draw, Font::SemiBold, text, font_size, 0.0);
         let (width, height) = (
             f64::from(size.x) + pad_x * 2.0,
@@ -62,15 +68,19 @@ impl NooHud {
         );
         let edge = f64::from(rect.x) + f64::from(rect.width);
         let corner = f64::from(rect.y) + if big { 24.0 } else { 12.0 };
-        let (right, top) = match (big, model, jetson_bottom) {
-            (_, _, Some(bottom)) => (edge - if big { 246.0 } else { 52.0 }, bottom + gap),
-            (true, Some(model), _) => (f64::from(model.x) - gap, f64::from(model.y)),
-            (true, None, _) => (edge - 246.0, corner),
-            (false, Some(model), _) if f64::from(model.y) < corner + height + gap => (
-                edge - 52.0,
-                f64::from(model.y) + f64::from(model.height) + gap,
-            ),
-            (false, _, _) => (edge - 52.0, corner),
+        let (right, top) = if big {
+            match (model, jetson_bottom) {
+                (_, Some(bottom)) => (edge - 246., bottom + gap),
+                (Some(model), _) => (f64::from(model.x) - gap, f64::from(model.y)),
+                _ => (edge - 246., corner),
+            }
+        } else {
+            let bottom = jetson_bottom.or_else(|| {
+                model
+                    .filter(|model| f64::from(model.y) < corner + height + gap)
+                    .map(|model| f64::from(model.y) + f64::from(model.height))
+            });
+            super::compact::noo_corner(rect, bottom.map_or(corner, |y| y + gap), height)
         };
         let badge = Rect {
             x: math::float(right - width),

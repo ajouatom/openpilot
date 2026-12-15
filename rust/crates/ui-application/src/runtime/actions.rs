@@ -205,6 +205,8 @@ impl Effects {
                         self.page(Page::Pairing, context, root, frame, canvas, stack)?;
                     }
                 }
+                // The drive state may change after a C4 button queues a request.
+                Action::Updater(_) if !context.big && context.ui.borrow().started => continue,
                 Action::Updater(UpdaterAction::Reboot) => hardware.reboot()?,
                 Action::Updater(action @ (UpdaterAction::Check | UpdaterAction::Download)) => {
                     let sm = context.messages.borrow();

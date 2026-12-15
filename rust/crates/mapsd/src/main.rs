@@ -13,6 +13,7 @@ use openpilot_logging::{
 use openpilot_mapsd::{
     display,
     output::{self, Map, DEMAND_PATH, MAP_BYTES},
+    policy::MapRetry,
     preview,
     remote::{Archive, Mapbox},
     renderer::{MapRenderer, Position},
@@ -53,6 +54,12 @@ enum Source {
     Archive(Archive),
 }
 impl Remote for Source {
+    fn reconnect(&mut self) {
+        match self {
+            Self::Mapbox(r) => r.reconnect(),
+            Self::Archive(r) => r.reconnect(),
+        }
+    }
     fn version(&mut self) -> Result<Option<String>, Error> {
         match self {
             Self::Mapbox(r) => r.version(),
@@ -639,14 +646,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut panel_style: Option<display::Style> = None;
     let (mut route_generation, mut panel_route) = (0u64, None);
     let (mut next_render, mut next_config, mut was_ready) = (0f64, 0f64, false);
-    let (mut demand_checked, mut wanted, mut retry_at, mut next_preview) =
-        (0f64, false, 0f64, 0f64);
+    let (mut demand_checked, mut wanted, mut next_preview) = (0f64, false, 0f64);
+    let mut map_retry = MapRetry::default();
     let (mut car_heading, mut route_align) = (true, false);
     let mut web_wanted = false;
     let mut stock_enabled = false;
     let memory_params = openpilot_params::Params::for_runtime_at(Path::new("/dev/shm/params")).ok();
     let mut was_stock = false;
-    let (mut match_at, mut retry_match_at) = (0., 0.);
+    let mut match_at = 0.;
+    let mut match_retry = MapRetry::default();
     let mut control_path: Option<ControlPath> = None;
     let mut rejected_turn: Option<Turn> = None;
     let out = Path::new(output::PATH);
@@ -668,11 +676,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 renderer = MapRenderer::default();
                 web_stock.set_source(|| config.connect());
                 vehicle_display = VehicleDisplay::default();
-                retry_at = 0.;
+                map_retry = MapRetry::default();
                 next_render = 0.;
                 control_path = None;
                 match_at = 0.;
-                retry_match_at = 0.;
+                match_retry = MapRetry::default();
             }
         }
         if let Ok(topic) = sub.state.topic("navRoute") {
@@ -829,13 +837,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rejected_turn = Some(candidate.turn);
                 control_path = None;
             }
-            if rejected_turn != Some(candidate.turn) && now >= match_at && now >= retry_match_at {
+            if rejected_turn != Some(candidate.turn) && now >= match_at && match_retry.ready(now) {
                 match_at = now + 0.5;
                 let exit = exit_for(candidate).expect("validated stock candidate");
                 control_path = match renderer.match_stock_route(&mut tiles, motion.pose, exit) {
-                    Ok(path) => path.and_then(|path| ControlPath::new(path, motion, candidate)),
-                    Err(_) => {
-                        retry_match_at = monotonic() + 30.;
+                    Ok(path) => {
+                        match_retry = MapRetry::default();
+                        path.and_then(|path| ControlPath::new(path, motion, candidate))
+                    }
+                    Err(error) => {
+                        retry_tiles(&mut match_retry, &error, &mut renderer, &mut tiles, &config);
                         None
                     }
                 };
@@ -908,23 +919,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             "tiles"
         };
-        if let Some((path, (motion, _))) = stock {
+        let aligned;
+        let render_input = if let Some((path, (motion, _))) = stock {
             reason = "route";
-            if now >= retry_at {
-                match renderer.render(&mut tiles, motion.pose, Some(path.points())) {
-                    Ok(result) if result.valid() => {
-                        map.valid = true;
-                        map.image = result.image;
-                        reason = "ready";
-                    }
-                    Ok(_) => reason = "tiles",
-                    Err(_) => {
-                        reason = "tiles";
-                        retry_at = monotonic() + 30.;
-                    }
-                }
-            }
-        } else if ready && now >= retry_at {
+            map_retry.ready(now).then_some((motion.pose, path.points()))
+        } else if ready && map_retry.ready(now) {
             let fix = fix.expect("ready");
             let advance = fix.speed * (now - fix.time).max(0.);
             let tracker = tracker.as_mut().expect("ready");
@@ -942,30 +941,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         pose
                     };
-                    let aligned =
+                    aligned =
                         route_align.then(|| tracker.aligned_window(tracker.center(), bearing));
-                    match renderer.render(
-                        &mut tiles,
+                    Some((
                         Position {
                             latitude: lat,
                             longitude: lon,
                             bearing,
                         },
-                        Some(aligned.as_deref().unwrap_or_else(|| tracker.route())),
-                    ) {
-                        Ok(result) if result.valid() => {
-                            map.valid = true;
-                            map.image = result.image;
-                            reason = "ready";
-                        }
-                        Ok(_) => reason = "tiles",
-                        Err(error) => {
-                            eprintln!("mapsd: map unavailable; retry in 30 seconds: {error}");
-                            retry_at = monotonic() + 30.;
-                        }
-                    }
+                        aligned.as_deref().unwrap_or_else(|| tracker.route()),
+                    ))
                 }
-                None => reason = "route_position",
+                None => {
+                    reason = "route_position";
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some((pose, points)) = render_input {
+            match renderer.render(&mut tiles, pose, Some(points)) {
+                Ok(result) if result.valid() => {
+                    map.valid = true;
+                    map.image = result.image;
+                    reason = "ready";
+                    map_retry = MapRetry::default();
+                }
+                Ok(_) => reason = "tiles",
+                Err(error) => {
+                    reason = "tiles";
+                    retry_tiles(&mut map_retry, &error, &mut renderer, &mut tiles, &config);
+                }
             }
         }
         if !map.valid {
@@ -978,7 +985,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             map.image.fill(0);
             reason = "slow";
         }
-        next_render = render_deadline(started, finished, stock_active, map.valid);
+        next_render = map_retry.limit_deadline(
+            finished,
+            render_deadline(started, finished, stock_active, map.valid),
+        );
         if wanted {
             let logged_reason = if stock_active && map.valid {
                 "stock_ready"
@@ -1005,6 +1015,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn retry_tiles(
+    retry: &mut MapRetry,
+    error: &Error,
+    renderer: &mut MapRenderer,
+    tiles: &mut HybridTiles<Source>,
+    config: &TileConfig,
+) {
+    let (delay, rebuild) = retry.fail(error, monotonic());
+    eprintln!("mapsd: tiles unavailable, retry in {delay:.0} seconds, rebuild={rebuild}");
+    if rebuild {
+        *renderer = MapRenderer::default();
+        tiles.reset_remote(config.connect());
+    }
+}
+
 // The model reader rejects frames aged 500 ms from render START. Schedule
 // valid stock renders from that same instant, leaving room for the next tick.
 // Back off expensive frames instead of changing the consumer's freshness gate.
@@ -1022,6 +1047,25 @@ fn render_deadline(started: f64, finished: f64, stock: bool, valid: bool) -> f64
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn slow_network_errors_do_not_extend_the_tile_retry_schedule() {
+        let mut retry = MapRetry::default();
+        let mut started = 10.;
+        for delay in [2., 4., 8., 16., 30., 30.] {
+            let finished = started + 8.;
+            retry.fail(&Error::Remote("timeout".into()), finished);
+            let cost_deadline = render_deadline(started, finished, true, false);
+            assert_eq!(
+                retry.limit_deadline(finished, cost_deadline),
+                finished + delay
+            );
+            assert_eq!(retry.limit_deadline(finished, finished + 1.), finished + 1.);
+            started = finished + delay;
+            assert!(retry.ready(started));
+            assert_eq!(retry.limit_deadline(started, started + 1.), started + 1.);
+        }
+    }
+
     #[test]
     fn stock_refresh_has_headroom_without_extending_frame_validity() {
         use super::render_deadline;

@@ -1,4 +1,5 @@
 //! Shared stock display producer. Vector tiles and PNG work run off the model loop.
+mod diagnostics;
 mod follow;
 use super::{monotonic, store_root, Source};
 use openpilot_mapsd::{
@@ -281,6 +282,24 @@ impl Request {
         })
     }
 
+    fn held_notice(&self, now: f64) -> Option<TurnNotice> {
+        let latest = self.target.turn().map(|turn| turn.notice);
+        let Some(frame) = self.visible_frame(now) else {
+            return latest;
+        };
+        match (frame.turn, latest) {
+            (Some(old), Some(current))
+                if old.phase.is_none() && frame.status != "route_position" =>
+            {
+                Some(TurnNotice {
+                    confirmed: old.confirmed,
+                    ..current
+                })
+            }
+            _ => frame.turn,
+        }
+    }
+
     fn frame_for(&self, now: f64) -> RouteFrame {
         let mut frame = self
             .visible_frame(now)
@@ -313,14 +332,7 @@ impl Request {
             if frame.turn.is_none_or(|notice| notice.phase.is_none()) {
                 frame.valid_until = now + FRAME_LIFETIME;
             }
-            if let (Some(old), Some(latest)) = (frame.turn, self.target.turn()) {
-                if old.phase.is_none() && frame.status != "route_position" {
-                    frame.turn = Some(TurnNotice {
-                        confirmed: old.confirmed,
-                        ..latest.notice
-                    });
-                }
-            }
+            frame.turn = self.held_notice(now);
         }
         frame
     }
@@ -431,6 +443,10 @@ impl WebStock {
 }
 
 fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
+    let mut diagnostics = diagnostics::TurnLog::default();
+    let mut logger = openpilot_logging::producer::Factory::for_runtime()
+        .ok()
+        .map(|factory| factory.logger());
     let mut remote_revision = None;
     let mut current_lifetime = None;
     let mut tiles = None;
@@ -439,7 +455,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
     let mut backdrop = None;
     while !stop.load(Ordering::Relaxed) {
         let started = monotonic();
-        let (target, generation, lifetime, source, web, hold) = {
+        let (target, generation, lifetime, source, web, hold, held_notice) = {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
@@ -481,8 +497,14 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 source,
                 request.web && !cached,
                 hold,
+                matches!(target, Target::Hold { .. })
+                    .then(|| request.held_notice(started))
+                    .flatten(),
             )
         };
+        if !matches!(target, Target::Active { .. }) {
+            diagnostics.observe(started, target, held_notice, "hold", None, logger.as_mut());
+        }
         if current_lifetime != Some(lifetime) {
             current_lifetime = Some(lifetime);
             display = StockDisplay::default();
@@ -605,6 +627,16 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 if request.web {
                     request.publish(now, true);
                 }
+                // Only diagnose accepted frames, and never log under the display lock.
+                drop(request);
+                diagnostics.observe(
+                    now,
+                    target,
+                    turn,
+                    status,
+                    display.match_failure(),
+                    logger.as_mut(),
+                );
             }
         } else if let Target::Area {
             pose, view, marker, ..
