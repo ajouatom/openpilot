@@ -1,5 +1,13 @@
 # carrotpilot
 
+## TUNA-RUST · 투싼 NX4용 개인 배포 브랜치
+
+**[TUNA-RUST GitHub Wiki](https://github.com/TUNAISGOD/openpilot/wiki/TUNA-RUST)** · [브랜치별 문서](docs/TUNA-RUST/README.md) · [수동 업데이트](docs/TUNA-RUST/Updates.md) · [Mapbox와 순정 내비](docs/TUNA-RUST/Map.md) · [계기판과 감속](docs/TUNA-RUST/Driving.md) · [Jetson과 NOO](docs/TUNA-RUST/Jetson.md) · [영상과 로그](docs/TUNA-RUST/Logs.md)
+
+이 브랜치는 Rust 기반 carrotpilot에 NX4용 변경을 통합한 개인 배포판입니다. 처음 연결할 때 저장소와 브랜치를 확인하세요. 아래 원본 안내에 나오는 `carrot-wip` 설치 주소로는 `TUNA-RUST`가 설치되지 않습니다.
+
+---
+
 [한국어](#한국어) · [English](#english) · [简体中文](#简体中文)
 
 [사용 설명서](https://g4iwnl.gitbook.io/carrotpilot) · [CarrotPilot Wiki](https://github.com/ajouatom/openpilot/wiki)

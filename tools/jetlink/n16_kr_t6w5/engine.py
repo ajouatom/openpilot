@@ -21,6 +21,9 @@ CURRENT = Path('/opt/carrot-jetlink/current')
 DEFAULT_CACHE = CURRENT.parent / 'cache'
 RUNTIME_DIR = 'n16-wip-abbe9fa5'
 SERVER_SHA = '6aac030c0cde72dcb49c5ff15e743468f343fc240030b763f08cd21e0cb85bc5'
+# The NX4 release adds the CCNC lane auxiliary handler to the V8 server.
+CCNC_SERVER_SHA = '66b592164ad898588e3ac69c653eda2af19523748750a129249ed723e1e4cda5'
+CCNC_AUX_SHA = 'acbe9f5c8be75e498c12afae793e59455f0f76dad92e58d962de65b88beb08b0'
 INSTALL_LOCK = Path('/run/lock/carrot-n16-v8-install.lock')
 PLAN = 'engine.plan'
 METADATA = 'engine.json'
@@ -104,8 +107,13 @@ def require_parked_service(stopped_at=None):
 def active_runtime():
   release = CURRENT.resolve(strict=True)
   server = release / 'tools/jetlink/server.py'
-  if server.resolve(strict=True) != server or file_identity(server)['sha256'] != SERVER_SHA:
-    raise RuntimeError(f'Active JetLink server does not match V8 patched.py: {server}')
+  digest = file_identity(server)['sha256'] if server.resolve(strict=True) == server else None
+  if digest == CCNC_SERVER_SHA:
+    aux = server.with_name('ccnc_lane_aux.py')
+    if aux.resolve() != aux or not aux.is_file() or file_identity(aux)['sha256'] != CCNC_AUX_SHA:
+      raise RuntimeError(f'Unexpected CCNC lane auxiliary module: {aux}')
+  elif digest != SERVER_SHA:
+    raise RuntimeError(f'Active JetLink server does not match V8 patched.py or pinned NX4 release: {server}')
   directory = release / RUNTIME_DIR
   package = directory / 'jetlink/__init__.py'
   if package.resolve(strict=True) != package or not package.is_file():

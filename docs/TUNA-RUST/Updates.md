@@ -1,0 +1,84 @@
+# 콤마에서 원하는 시점에 TUNA-RUST 받기
+
+[위키 홈](README.md) · [GitHub 브랜치](https://github.com/TUNAISGOD/openpilot/tree/TUNA-RUST) · [변경 이력](https://github.com/TUNAISGOD/openpilot/commits/TUNA-RUST)
+
+PC에서 개인 저장소에 변경을 올리고, 콤마에서는 주차 후 당근웹의 **git pull**을 누르는 방식입니다. 기기에 이미 Rust 기반 carrotpilot이 설치된 경우를 기준으로 설명합니다.
+
+| 확인할 항목 | 기대하는 값 |
+|---|---|
+| GitHub 저장소 | `https://github.com/TUNAISGOD/openpilot.git` |
+| 콤마의 브랜치 | `TUNA-RUST` |
+| 이 문서에서 추가하는 원격 이름 | `tuna` |
+| 콤마가 따라갈 원격 브랜치 | `tuna/TUNA-RUST` |
+
+## 평소 업데이트
+
+이미 위 표대로 연결돼 있다면 이 절만 따라 하세요.
+
+1. 주차하고 주행 보조를 해제합니다. 네트워크와 전원이 유지되는 상태에서 작업합니다.
+2. 당근웹의 **자동 업데이트**를 끄고 **업데이트 후 자동 재부팅**을 **재부팅 안 함**으로 설정합니다. 이 설정은 기기마다 확인합니다.
+3. **도구 → Git Commands**에서 현재 저장소와 브랜치를 확인한 뒤 **git pull**을 누릅니다. 업데이트 결과와 받은 커밋을 확인합니다.
+4. 새 버전을 받았으면 주차 중 재부팅합니다. 다음 시작 때 기기에서 Rust 빌드가 진행됩니다. 빌드가 끝나고 정상 화면이 뜬 뒤 버전을 확인합니다. 이미 최신이면 업데이트를 위해 재부팅할 필요가 없습니다.
+
+GitHub에 새 커밋이 생긴 시점, 콤마가 코드를 받은 시점, 새 빌드가 실행되는 시점은 서로 다릅니다. 이 절차로 Jetson의 서버나 엔진이 바뀌지는 않습니다. [Jetson 모델 선택](Jetson.md)은 별도로 확인하세요.
+
+## 최초 한 번만 연결하기
+
+기존 로컬 패치 브랜치와 공개 브랜치의 파일이 같아도 Git 이력이 다를 수 있습니다. 처음에 공개 브랜치를 따로 연결해 둬야 다음부터 **git pull**로 업데이트할 수 있습니다. 다른 저장소에서 운용 중인 `origin` 주소는 그대로 둡니다.
+
+### 1. 기존 설치 상태와 백업 확인
+
+아래는 콤마의 SSH 셸에서 실행하는 명령입니다. 사용 중인 코드와 기기 전용 변경, 다른 로컬 브랜치 등 보존할 내용은 먼저 PC에 별도로 백업하세요. 기기의 [빌드 후 정리 작업](../../rust/tools/device_cleanup.sh)이 다른 브랜치와 이전 이력, 오래된 설치본을 정리할 수 있습니다. 기기 안에 만든 태그만으로는 복구를 보장할 수 없습니다.
+
+```sh
+cd /data/openpilot
+git status --short --branch
+git branch -vv
+git remote -v
+git rev-parse HEAD
+df -h /data
+```
+
+- 변경 파일, 미추적 파일 또는 별도의 로컬 커밋이 있으면 먼저 검토하고 백업합니다. 전환을 위해 변경을 강제로 지우지 마세요.
+- 당근웹 자동 업데이트와 별도로 **시스템 → 소프트웨어 → 소프트웨어메뉴활성화**(`SoftwareMenu`)가 켜져 있으면 기기 업데이트 프로세스도 동작할 수 있습니다. 수동으로만 관리하려면 해당 설정과 이미 대기 중인 업데이트를 확인합니다.
+- 당근웹의 **change branch**는 원격 저장소 주소를 추가하는 기능과 다릅니다. `tuna`나 `TUNA-RUST`가 이미 있다면 아래 새 연결 명령을 반복하지 말고, 주소와 추적 대상을 먼저 확인하세요.
+
+### 2. 개인 저장소의 브랜치 연결
+
+기존 Rust 설치에서 처음 연결할 때만 실행합니다. 아래 명령은 다른 업데이트가 진행 중이거나 변경 파일 또는 대기 중인 설치본이 있으면 전환을 중단합니다. 첫 연결에서는 필요한 파일을 GitHub에서 더 받을 수 있습니다.
+
+```sh
+(
+  set -eu
+  cd /data/openpilot
+  exec 9>"${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}"
+  flock -n 9
+  test ! -e /data/safe_staging/finalized
+  test ! -e /data/safe_staging/.runtime-update-journal.json
+  changes=$(git status --porcelain)
+  test -z "$changes"
+  test -z "$(git branch --list TUNA-RUST)"
+  git remote add -t TUNA-RUST tuna https://github.com/TUNAISGOD/openpilot.git
+  git fetch --no-tags --depth=1 --filter=blob:none tuna refs/heads/TUNA-RUST:refs/remotes/tuna/TUNA-RUST
+  git switch --track -c TUNA-RUST tuna/TUNA-RUST
+  git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'
+  git status --short --branch
+)
+```
+
+마지막 두 명령에서 `tuna/TUNA-RUST`와 `## TUNA-RUST...tuna/TUNA-RUST`를 확인합니다. 중간에 실패하면 먼저 `git status -sb`와 `git remote get-url tuna`로 실제 상태를 확인합니다. 주소가 일치하고 새 로컬 브랜치가 아직 없으면 중단 원인을 해결한 후 원격 추가 단계를 건너뛰고 다시 받을 수 있습니다.
+
+전환에 성공하면 주차 중 재부팅해 빌드를 마칩니다. 이후에는 위의 **평소 업데이트** 절차를 사용하세요.
+
+## 받은 버전과 실행 버전 대조
+
+```sh
+cd /data/openpilot
+git status -sb
+git rev-parse HEAD
+cat rust/.device-built
+```
+
+`HEAD`는 받은 소스 버전이며 `rust/.device-built`는 마지막으로 빌드를 마친 버전입니다. 재부팅 후 두 값이 같고 빌드 오류가 없는지 확인하세요. 차이가 있으면 [빌드 과정](../../rust/tools/device_build.sh)과 기본 로그 `/data/openpilot-build/build.log`를 확인합니다.
+
+**업데이트가 거절될 때** 이 버전의 당근웹은 [추적 브랜치 확인](../../rust/crates/carrot-server/src/git_config/repair.rs) 후 [단순 전진 병합](../../rust/tools/device_stage_update.sh)을 시도합니다. 로컬과 원격 이력이 갈라졌다면 자동으로 합치지 않습니다. 이때 `git reset`, `git sync`, `reset repo`로 해결하려 하면 보존하려던 변경을 잃을 수 있습니다. 현재 브랜치와 백업을 먼저 확인하세요.

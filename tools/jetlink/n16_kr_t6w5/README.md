@@ -12,7 +12,7 @@ python3 engine.py verify /path/to/n16_t6w5_noo2.onnx
 
 엔진 생성과 등록은 주차 상태의 Orin Jetson에서 `carrot-jetlink.service`를 중지한 뒤 실행한다. 각 명령은 V8 설치 및 롤백과 같은 `/run/lock/carrot-n16-v8-install.lock`을 사용한다. 잠금 경합이 발생하면 실행 중인 작업이 끝난 뒤 다시 시도한다. 락파일은 명령 종료 후에도 경로에 둔다.
 
-활성 `current/tools/jetlink/server.py`는 V8 설치기의 `patched.py`와 SHA-256이 일치해야 한다. `PYTHONPATH`와 실제로 가져온 `jetlink.__file__`은 같은 릴리스의 `current/n16-wip-abbe9fa5` 패키지를 가리켜야 한다. 아래 예시는 공유 락파일 생성과 캐시 쓰기 권한을 위해 `sudo`로 실행한다. `/path/to`는 실제 경로로 바꾸고 번들 경로의 상위 디렉터리를 미리 준비한다.
+활성 `current/tools/jetlink/server.py`는 V8 설치기의 `patched.py` 또는 NX4 CCNC 릴리스와 SHA-256이 일치해야 한다. NX4에서는 같은 디렉터리의 `ccnc_lane_aux.py`도 고정된 SHA-256으로 확인한다. `PYTHONPATH`와 실제로 가져온 `jetlink.__file__`은 같은 릴리스의 `current/n16-wip-abbe9fa5` 패키지를 가리켜야 한다. 아래 예시는 공유 락파일 생성과 캐시 쓰기 권한을 위해 `sudo`로 실행한다. `/path/to`는 실제 경로로 바꾸고 번들 경로의 상위 디렉터리를 미리 준비한다.
 
 ```sh
 jetlink_runtime=/opt/carrot-jetlink/current/n16-wip-abbe9fa5

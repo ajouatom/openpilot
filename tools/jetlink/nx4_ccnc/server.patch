@@ -1,0 +1,47 @@
+--- a/tools/jetlink/server.py
++++ b/tools/jetlink/server.py
+@@ -21,6 +21,7 @@
+ from host_reader import ReadAheadTransport
+ from host_health import health_worker
+ from wifi_protocol import CAPABILITY as WIFI_CAPABILITY, MESSAGE as WIFI_MESSAGE, receive as receive_wifi
++from ccnc_lane_aux import CAPABILITY as LANE_AUX_CAPABILITY, KINDS as LANE_AUX_KINDS, LaneAux
+ from jetlink import protocol as P
+ from jetlink.server.session import Session
+ from jetlink.server import main as server
+@@ -73,6 +74,7 @@
+     if sys.platform == 'linux':
+       self.t = VersionedReader(self.t)
+     self.telemetry = DisplayTelemetry(self.telemetry)
++    self.lane_aux = LaneAux(self._send)
+     self.navi = HostForwarder() if sys.platform == 'linux' else None
+
+   def _send_json(self, msg_type, seq, obj, flags=0):
+@@ -84,13 +86,19 @@
+       host = 'mac' if sys.platform == 'darwin' else (
+         'jetson' if Path('/etc/nv_tegra_release').is_file() else 'unknown')
+       obj = {**obj, HUD_CAPABILITY: sys.platform == 'linux', NAVI_CAPABILITY: sys.platform == 'linux',
+-             PUMP_CAPABILITY: sys.platform == 'linux', WIFI_CAPABILITY: host == 'jetson', 'carrot_host': host}
++             PUMP_CAPABILITY: sys.platform == 'linux', WIFI_CAPABILITY: host == 'jetson', 'carrot_host': host,
++             LANE_AUX_CAPABILITY: host == 'jetson' and self.lane_aux.enabled, 'carrot_aux_v2': host == 'jetson' and self.lane_aux.enabled}
+       if host == 'jetson':
+         obj['carrot_source_commit'] = (ROOT / 'SOURCE_COMMIT').read_text().strip()
+         obj['carrot_boot_update_installed'] = Path('/opt/carrot-jetlink/boot-update-required').is_file()
+     return super()._send_json(msg_type, seq, obj, flags)
+
+   def handle(self, msg):
++    if msg.msg_type in LANE_AUX_KINDS:
++      if msg.seq > self.last_seq:
++        self.last_seq = msg.seq
++        self.lane_aux.handle(msg)
++      return
+     if msg.msg_type == WIFI_MESSAGE:
+       if msg.seq > self.last_seq:
+         self.last_seq = msg.seq
+@@ -119,6 +127,7 @@
+       pass  # An unavailable display does not stop inference.
+
+   def close(self):
++    self.lane_aux.close()
+     if self.navi is not None:
+       self.navi.close()
+     if isinstance(self.t, ReadAheadTransport):

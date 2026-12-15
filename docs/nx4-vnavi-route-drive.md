@@ -1,5 +1,7 @@
 # 16번 투싼 NX4 vNAVI 경로주행
 
+> 이 문서는 초기 경로주행 구현을 설명합니다. 26번에서 바뀐 표시 거리, 배율과 연속 회전 동작은 [TUNA-RUST 지도 안내](TUNA-RUST/Map.md)를 참고하세요. 아래의 500m는 초기 표시 한도입니다.
+
 `VehicleNaviRouteDrive`는 기본 꺼짐이다. 켜면 순정 길안내의 회전·분기를 Mapbox 도로와 대조해 지도와 내비 모델에 주변 경로를 제공한다. 당근웹 목적지와 외부 내비 경로가 우선한다. 순정 최종 목적지는 차량 내비에서 관리한다.
 
 ssikssik의 [vNAVI 경로 생성](https://github.com/ssikssik/ssikssik-pilot/blob/72f33502ee0cc660d6fe4bc947816d7537f85a3d/openpilot/selfdrive/navigation/vehicle_navi_route.py)을 Rust 지도 처리에 맞춰 구현했다. 투싼의 도시 회전은 `0x4B9` 선택 경로와 `0x4BF`의 같은 경로에 있는 0xA9 분기, 각도, 거리를 사용한다. `0x4A3` 도로 등급과 `0x4B4` 위치 신호 신선도를 검사한다. all-FF 패딩은 경로를 갱신하지 않으며 경로 재탐색과 수신 만료는 회전 후보를 초기화한다. 고속도로는 현재 carState가 게시하는 순정 위치·방향이 확인된 진출 후보를 사용한다.

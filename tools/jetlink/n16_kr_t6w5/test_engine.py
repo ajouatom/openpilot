@@ -353,6 +353,25 @@ class RuntimeValidationTest(unittest.TestCase):
       engine.runtime()
     self.backend.assert_not_called()
 
+  def test_nx4_server_requires_exact_local_auxiliary_module(self):
+    self.server.write_bytes(b'NX4 server')
+    aux = self.server.with_name('ccnc_lane_aux.py')
+    with patch.multiple(engine, CCNC_SERVER_SHA=engine.file_identity(self.server)['sha256'],
+                        CCNC_AUX_SHA=hashlib.sha256(b'lane aux').hexdigest()):
+      with self.assertRaisesRegex(RuntimeError, 'CCNC lane auxiliary'):
+        engine.active_runtime()
+      aux.write_bytes(b'lane aux')
+      self.assertEqual(engine.active_runtime(), self.directory)
+      aux.write_bytes(b'changed')
+      with self.assertRaisesRegex(RuntimeError, 'CCNC lane auxiliary'):
+        engine.active_runtime()
+      other = self.work / 'aux.py'
+      other.write_bytes(b'lane aux')
+      aux.unlink()
+      aux.symlink_to(other)
+      with self.assertRaisesRegex(RuntimeError, 'CCNC lane auxiliary'):
+        engine.active_runtime()
+
   def test_runtime_rejects_symlinked_server_and_package(self):
     for path in (self.server, self.package):
       with self.subTest(path=path):
