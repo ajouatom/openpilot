@@ -16,6 +16,7 @@ unsafe_op_in_unsafe_fn = "deny"
 serde = { version = "1", features = ["derive"] }
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-cereal = { path = "../cereal" }
+openpilot-control-policy = { path = "../control-policy", default-features = false }
 openpilot-jetlink = { path = "../jetlink" }
 openpilot-modeld = { path = "../modeld" }
 openpilot-model-runtime = { path = "../model-runtime" }
