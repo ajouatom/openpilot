@@ -741,4 +741,40 @@ mod ev4_tests {
         assert_eq!(navigation.route_path, None);
         assert_eq!(navigation.segment_timestamp, 0);
     }
+
+    // joongyu01 `_is_alt_legacy_navi_arch`: after a 0x4B9 segment, 0x4B7/0x4B0 are not read.
+    #[test]
+    fn alt_4b7_and_4b0_are_ignored_on_a_4b9_car() {
+        let curve = values(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", 200.0),
+            ("PROSHORT_PATH_INDEX", 8.0),
+            ("PROSHORT_DISTANCE", 50.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ]);
+        let ramp = values(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", 200.0),
+            ("PROSHORT_PATH_INDEX", 9.0),
+            ("PROSHORT_DISTANCE", 5.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ]);
+        // Route state 1 on path 8: the ramp path 9 would match it.
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
+        for (segment_4b9, curves) in [(None, 1), (Some(&route), 0)] {
+            let mut navigation = Navigation::with(false, false, 3., 1, false);
+            let mut step = input(segment_4b9, 100, 0);
+            step.proshort_4b7 = Some(&curve);
+            step.proshort_4b7_timestamp = 100;
+            step.proshort_4b7_size = 8;
+            step.ramp_4b0 = Some(&ramp);
+            step.ramp_4b0_timestamp = 100;
+            step.ramp_4b0_size = 8;
+            navigation
+                .update_events(&step, &mut Output::default(), false)
+                .expect("update");
+            assert_eq!(navigation.curve.curves.len(), curves);
+            assert!(navigation.curve.ramp_curves.is_empty());
+        }
+    }
 }

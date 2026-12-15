@@ -91,7 +91,12 @@ impl Navigation {
                 false,
             );
         }
-        if !self.wrapped && !self.ev4 && input.proshort_4b7_size == 8 {
+        // joongyu01 `_is_alt_legacy_navi_arch`: the 8-byte 0x4B7/0x4B0 belong to head units that
+        // never send a 0x4B9 segment (GV80 family); a 0x4B9 car never reads them.
+        // shortcut: 0x4DE/0x4B5 are not registered, so their sighting is not required yet; add it
+        // with the GV80 0x4B5/0x4DE port.
+        let alt_legacy = !self.wrapped && !self.ev4 && self.segment_timestamp == 0;
+        if alt_legacy && input.proshort_4b7_size == 8 {
             if let Some(proshort) = input.proshort_4b7 {
                 self.curve.consume_proshort(
                     proshort,
@@ -111,7 +116,7 @@ impl Navigation {
                 false,
             );
         }
-        if !self.wrapped && !self.ev4 && input.ramp_4b0_size == 8 {
+        if alt_legacy && input.ramp_4b0_size == 8 {
             if let Some(ramp) = input.ramp_4b0 {
                 self.curve.consume_ramp(
                     ramp,
