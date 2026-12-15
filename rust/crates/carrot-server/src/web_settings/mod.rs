@@ -230,4 +230,27 @@ mod upload_default_tests {
             .unwrap()
             .contains("https://example.com"));
     }
+
+    /// carrot-wip test_web_settings_migrate_previous_default_server, plus the
+    /// saved default staying and this port's former default moving.
+    #[test]
+    fn uploads_go_to_carrot_wips_receiver_and_old_hosts_move_there() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("web_settings.json");
+        let settings = WebSettings::new(&path, &root.path().join("catalog.json"));
+        let default = "https://upload.shind0.synology.me";
+        assert_eq!(openpilot_web_upload::DEFAULT_WEB_UPLOAD_URL, default);
+        for (saved, expected) in [
+            ("https://op.wjcloud.kr", default),
+            ("https://shind0.synology.me", default),
+            ("https://SHIND0.synology.me", default),
+            ("https://lunabox.myqnapcloud.com:18443/", default),
+            ("https://upload.shind0.synology.me/", default),
+            ("https://example.com", "https://example.com"),
+        ] {
+            fs::write(&path, format!(r#"{{"web_upload_url":"{saved}"}}"#)).unwrap();
+            let read = settings.read().unwrap();
+            assert!(read.get("web_upload_url").text_eq(expected), "{saved}");
+        }
+    }
 }
