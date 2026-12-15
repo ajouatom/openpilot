@@ -46,7 +46,8 @@ impl Navigation {
         } else {
             0.
         };
-        let section = range > 0. && range < 511.;
+        // 1..255 km/h: rejects 510 (EV4 0x363 boot invalid) and 511 (0x1FF).
+        let section = range > 0. && range <= 255.;
         self.update_route(input)?;
         let curve_reset = self
             .route_reset_timestamp
@@ -102,6 +103,20 @@ impl Navigation {
             input.last_update,
             input.blinkers,
         );
+        if let Some(road) = self.road_horizon.sync(self.total_distance) {
+            self.road_class = road;
+        }
+        let (link_class, _, hda_fresh) =
+            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        let segment_age = i128::from(input.last_update) - i128::from(self.segment_timestamp);
+        output.controlled_access_road = hda_fresh
+            && (link_class == 1
+                || (recent
+                    && self.segment_timestamp > 0
+                    && (0..=super::curve::HDA_TIMEOUT_NS).contains(&segment_age)
+                    && matches!(self.route_state, 0 | 1)
+                    && input.segment.is_some()
+                    && matches!(self.road_class, 1 | 2)));
         let controlled_access = self.controlled_access(input);
         if controlled_access {
             self.clear_school();
@@ -262,7 +277,11 @@ impl Navigation {
         controlled_access: bool,
     ) -> Result<(), Error> {
         let profile = Profile::decode(data)?;
-        if profile.profile_type == 16 && !self.wrapped && timestamp > self.route_reset_timestamp {
+        if profile.profile_type == 16
+            && !self.wrapped
+            && timestamp > self.route_reset_timestamp
+            && self.on_active_path(profile)
+        {
             self.camera_policy.add_preview(
                 profile.value,
                 f64::from(profile.offset),
