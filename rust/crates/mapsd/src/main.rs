@@ -13,12 +13,16 @@ use openpilot_logging::{
 use openpilot_mapsd::{
     display,
     output::{self, Map, DEMAND_PATH, MAP_BYTES},
-    policy::map_retry_policy,
+    policy::{map_retry_policy, CarrotManNavi, StockNavi, TURN_PROBE_INTERVAL_S},
     preview,
     remote::{Archive, Mapbox},
     renderer::{MapRenderer, Position},
-    route::{car_pose, RouteSelection, RouteTracker, MAX_ROUTE_POINTS},
+    route::{car_pose, usable_route, RouteSelection, RouteTracker, MAX_ROUTE_POINTS},
     tiles::{HybridTiles, Remote},
+    vehicle_navi_route::{
+        primary_maneuver, ramp_status_path, turn_status_path, write_status, Maneuver, TileView,
+        VehicleNaviRouteSynthesizer,
+    },
     Error,
 };
 use openpilot_messaging::{runtime::SubMaster, state::Options};
@@ -279,6 +283,74 @@ fn map_failed(error: &Error, what: &str, failures: &mut u32, retry_at: &mut f64)
     reset
 }
 
+/// A seen, valid topic's alive flag and event.
+fn valid_event<'a>(sub: &'a SubMaster, name: &str) -> Option<(bool, event::Reader<'a>)> {
+    let topic = sub.state.topic(name).ok().filter(|t| t.seen && t.valid)?;
+    Some((topic.alive, topic.event().ok()?))
+}
+
+/// What mapsd.py's `stock_navi_map_active` reads from the bus.
+fn stock_navi(sub: &SubMaster, enabled: bool, no_route: bool, fresh_tbt: bool) -> StockNavi {
+    let mut gate = StockNavi {
+        enabled,
+        no_route,
+        fresh_tbt,
+        ..StockNavi::default()
+    };
+    if let Some((true, e)) = valid_event(sub, "carrotNavi") {
+        if let Ok(event::Which::CarrotNavi(Ok(navi))) = e.which() {
+            gate.carrot_navi_connected = navi.get_connected();
+        }
+    }
+    if let Some((_, e)) = valid_event(sub, "carrotMan") {
+        if let Ok(event::Which::CarrotMan(Ok(c))) = e.which() {
+            gate.carrot_man = Some(CarrotManNavi {
+                vehicle_navi_available: c.get_vehicle_navi_available(),
+                x_turn_info: c.get_x_turn_info(),
+                goal: c.get_n_go_pos_dist() > 0 || c.get_n_go_pos_time() > 0,
+                external_route_active: c.get_external_route_active(),
+            });
+        }
+    }
+    if let Some((_, e)) = valid_event(sub, "carState") {
+        if let Ok(event::Which::CarState(Ok(car))) = e.which() {
+            gate.guidance_only = matches!(car.get_vehicle_navi_turn_info(), 9 | 10);
+        }
+    }
+    gate
+}
+
+fn capnp_text(value: capnp::Result<capnp::text::Reader<'_>>) -> &str {
+    value.ok().and_then(|t| t.to_str().ok()).unwrap_or("")
+}
+
+/// navInstructionCarrot's maneuver (carrot `_extract_primary_maneuver`).
+fn maneuver(sub: &SubMaster) -> Option<Maneuver> {
+    let (_, e) = valid_event(sub, "navInstructionCarrot")?;
+    let Ok(event::Which::NavInstructionCarrot(Ok(i))) = e.which() else {
+        return None;
+    };
+    let first = i
+        .get_all_maneuvers()
+        .ok()
+        .filter(|all| all.len() > 0)
+        .map(|all| all.get(0));
+    primary_maneuver(
+        first.map(|m| {
+            (
+                capnp_text(m.get_type()),
+                capnp_text(m.get_modifier()),
+                f64::from(m.get_distance()),
+            )
+        }),
+        (
+            capnp_text(i.get_maneuver_type()),
+            capnp_text(i.get_maneuver_modifier()),
+            f64::from(i.get_maneuver_distance()),
+        ),
+    )
+}
+
 /// The map panel's downloads on their own thread (it inherits the little
 /// cores and nice 15). The loop only says where the car is and which style
 /// the panel wants; None stops the downloads.
@@ -356,6 +428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sub = SubMaster::for_runtime(
         &[
             "carrotMan",
+            "carrotNavi",
             "gpsLocation",
             "gpsLocationExternal",
             "navRoute",
@@ -383,6 +456,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (0f64, false, 0f64, 0f64);
     let (mut car_heading, mut route_align) = (true, false);
     let mut map_failures = 0u32;
+    let mut synthesizer = VehicleNaviRouteSynthesizer::default();
+    // VehicleNaviRouteDrive; whether the last navRoute had no route to draw.
+    let (mut route_drive, mut route_empty) = (false, true);
+    let mut next_turn_probe = 0f64;
+    let (mut last_turn, mut last_ramp) = (None, None);
     let out = Path::new(output::PATH);
     let preview_dir = Path::new(preview::PREVIEW_PATH)
         .parent()
@@ -401,6 +479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 renderer = MapRenderer::default();
                 retry_at = 0.;
                 map_failures = 0;
+                synthesizer.reset();
                 next_render = 0.;
             }
         }
@@ -419,12 +498,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }));
                         }
                     }
+                    route_empty = !usable_route(&coordinates);
                     if let Some((id, selected)) =
                         selection.update(r.get_carrot_route_id(), &coordinates)
                     {
                         route_id = id;
                         route_generation += 1;
                         tracker = RouteTracker::new(selected);
+                        synthesizer.reset();
                         next_render = 0.;
                     }
                 }
@@ -438,6 +519,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .is_some_and(|t| t.seen && t.valid && (0. ..2.).contains(&(now - t.receive_time)));
         if now >= demand_checked {
             wanted = demand(&params);
+            route_drive = params.get_bool("VehicleNaviRouteDrive").unwrap_or(false);
             let mode = text(&params, "MapCarHeading");
             car_heading = mode != "0";
             route_align = mode == "2";
@@ -459,7 +541,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             panel_route = None;
         }
         panel.aim(panel_style.zip(fix.as_ref().map(|f| (f.longitude, f.latitude))));
-        let ready = wanted && tracker.is_some() && fix.is_some() && instruction;
+        // An empty navRoute does not replace the drawn route (RouteSelection),
+        // but no route then owns the map against stock navigation either.
+        let stock = stock_navi(
+            &sub,
+            route_drive,
+            tracker.is_none() || route_empty,
+            instruction,
+        );
+        let stock = stock.active();
+        if !stock {
+            synthesizer.reset();
+        }
+        let ready = wanted && (tracker.is_some() || stock) && fix.is_some() && instruction;
+        // ATC needs the turn angle and the ramp curves even when nothing wants
+        // the map image.
+        if stock && !ready && now >= next_turn_probe && now >= retry_at {
+            if let Some(fix) = fix.as_ref() {
+                next_turn_probe = now + TURN_PROBE_INTERVAL_S;
+                if map_failures > 0 {
+                    tiles.retry_remote();
+                }
+                let mut view = TileView {
+                    renderer: &mut renderer,
+                    source: &mut tiles,
+                };
+                let probe =
+                    synthesizer.synthesize(Some(fix), maneuver(&sub).as_ref(), &mut view, now);
+                if let Err(error) = probe {
+                    if map_failed(&error, "turn probe map", &mut map_failures, &mut retry_at) {
+                        renderer = MapRenderer::default();
+                        tiles = tile_store(&config)?;
+                        synthesizer.reset();
+                    }
+                }
+            }
+        }
+        let turn = synthesizer.turn_status.as_ref().filter(|_| stock);
+        if turn != last_turn.as_ref() {
+            write_status(turn, &turn_status_path());
+            last_turn = turn.cloned();
+        }
+        let ramp = synthesizer.ramp_status.as_ref().filter(|_| stock);
+        if ramp != last_ramp.as_ref() {
+            write_status(ramp, &ramp_status_path());
+            last_ramp = ramp.cloned();
+        }
         if now < next_render && (ready || !was_ready) {
             was_ready = ready;
             continue;
@@ -474,7 +601,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut reason = if !wanted {
             "idle"
-        } else if tracker.is_none() {
+        } else if tracker.is_none() && !stock {
             "route"
         } else if fix.is_none() {
             "position"
@@ -488,49 +615,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if map_failures > 0 {
                 tiles.retry_remote();
             }
-            let advance = fix.speed * (now - fix.time).max(0.);
-            let tracker = tracker.as_mut().expect("ready");
-            match tracker.update_pose(fix.longitude, fix.latitude, advance, 50.) {
-                Some(pose) => {
-                    let (lon, lat, bearing) = if car_heading {
-                        car_pose(
-                            pose,
-                            fix.longitude,
-                            fix.latitude,
-                            fix.bearing,
-                            fix.speed,
-                            advance,
-                        )
-                    } else {
-                        pose
-                    };
-                    let aligned =
-                        route_align.then(|| tracker.aligned_window(tracker.center(), bearing));
-                    match renderer.render(
-                        &mut tiles,
-                        Position {
+            let rendered = if stock {
+                // carrot draws the synthesized route as it is, on its own pose.
+                let mut view = TileView {
+                    renderer: &mut renderer,
+                    source: &mut tiles,
+                };
+                let route =
+                    synthesizer.synthesize(Some(&fix), maneuver(&sub).as_ref(), &mut view, started);
+                match route {
+                    Ok(Some((route, (lon, lat, bearing)))) => {
+                        let position = Position {
                             latitude: lat,
                             longitude: lon,
                             bearing,
-                        },
-                        Some(aligned.as_deref().unwrap_or_else(|| tracker.route())),
-                    ) {
-                        Ok(result) if result.valid() => {
-                            map.valid = true;
-                            map.image = result.image;
-                            reason = "ready";
-                            map_failures = 0;
-                        }
-                        Ok(_) => reason = "tiles",
-                        Err(error) => {
-                            if map_failed(&error, "map", &mut map_failures, &mut retry_at) {
-                                renderer = MapRenderer::default();
-                                tiles = tile_store(&config)?;
-                            }
-                        }
+                        };
+                        Some(renderer.render(&mut tiles, position, Some(&route)))
+                    }
+                    Ok(None) => {
+                        reason = if synthesizer.last_failure == Some("tiles") {
+                            "tiles"
+                        } else {
+                            "route_match"
+                        };
+                        None
+                    }
+                    Err(error) => Some(Err(error)),
+                }
+            } else if let Some(tracker) = tracker.as_mut() {
+                let advance = fix.speed * (now - fix.time).max(0.);
+                match tracker.update_pose(fix.longitude, fix.latitude, advance, 50.) {
+                    Some(pose) => {
+                        let (lon, lat, bearing) = if car_heading {
+                            car_pose(
+                                pose,
+                                fix.longitude,
+                                fix.latitude,
+                                fix.bearing,
+                                fix.speed,
+                                advance,
+                            )
+                        } else {
+                            pose
+                        };
+                        let aligned =
+                            route_align.then(|| tracker.aligned_window(tracker.center(), bearing));
+                        Some(renderer.render(
+                            &mut tiles,
+                            Position {
+                                latitude: lat,
+                                longitude: lon,
+                                bearing,
+                            },
+                            Some(aligned.as_deref().unwrap_or_else(|| tracker.route())),
+                        ))
+                    }
+                    None => {
+                        reason = "route_position";
+                        None
                     }
                 }
-                None => reason = "route_position",
+            } else {
+                None
+            };
+            match rendered {
+                Some(Ok(result)) if result.valid() => {
+                    map.valid = true;
+                    map.image = result.image;
+                    reason = "ready";
+                    map_failures = 0;
+                }
+                Some(Ok(_)) => reason = "tiles",
+                Some(Err(error)) => {
+                    if map_failed(&error, "map", &mut map_failures, &mut retry_at) {
+                        renderer = MapRenderer::default();
+                        tiles = tile_store(&config)?;
+                        synthesizer.reset();
+                    }
+                }
+                None => {}
             }
         }
         if !map.valid {

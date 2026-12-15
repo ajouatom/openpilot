@@ -26,7 +26,8 @@ fn in_bounds(lon: f64, lat: f64) -> bool {
     (-180.0..=180.0).contains(&lon) && (-MAX_LATITUDE..=MAX_LATITUDE).contains(&lat)
 }
 
-fn usable_route(route: &[[f64; 2]]) -> bool {
+/// 2..=`MAX_ROUTE_POINTS` in-bounds points that are not all one place.
+pub fn usable_route(route: &[[f64; 2]]) -> bool {
     (2..=MAX_ROUTE_POINTS).contains(&route.len())
         && route.iter().all(|p| in_bounds(p[0], p[1]))
         && route
@@ -138,6 +139,22 @@ impl RouteTracker {
         self.center
     }
 
+    /// Route length, m.
+    pub fn length(&self) -> f64 {
+        self.end()
+    }
+
+    /// The last committed progress, m (-inf before the first pose).
+    pub fn progress(&self) -> f64 {
+        self.progress
+    }
+
+    /// carrot route.py `project` on a new tracker: the route distance of the
+    /// route point nearest to (longitude, latitude), over the whole route.
+    pub fn locate(&self, longitude: f64, latitude: f64) -> f64 {
+        self.project(longitude, latitude, 0..self.route.len() - 1)
+    }
+
     /// `MapCarHeading` 2: the route from `ALIGN_WINDOW.0` to `ALIGN_WINDOW.1` m
     /// around `center`, turned about the map centre so its first `ALIGN_AHEAD` m
     /// head along `bearing` (the map heading). Replays of 117 held-out drives
@@ -211,6 +228,30 @@ impl RouteTracker {
         advance: f64,
         max_distance: f64,
     ) -> Option<(f64, f64, f64)> {
+        self.pose_within(longitude, latitude, advance, max_distance, true)
+    }
+
+    /// carrot route.py `update_pose`: as `update_pose`, but a miss in the
+    /// window around the progress is not reacquired further along (the whole
+    /// route is searched only while nothing lies in that window).
+    pub fn update_pose_nearby(
+        &mut self,
+        longitude: f64,
+        latitude: f64,
+        advance: f64,
+        max_distance: f64,
+    ) -> Option<(f64, f64, f64)> {
+        self.pose_within(longitude, latitude, advance, max_distance, false)
+    }
+
+    fn pose_within(
+        &mut self,
+        longitude: f64,
+        latitude: f64,
+        advance: f64,
+        max_distance: f64,
+        reacquire: bool,
+    ) -> Option<(f64, f64, f64)> {
         if !in_bounds(longitude, latitude) || !advance.is_finite() || !max_distance.is_finite() {
             return None;
         }
@@ -218,9 +259,16 @@ impl RouteTracker {
         let start = self.distance[1..].partition_point(|d| *d < self.progress + WINDOW.0);
         let stop = self.distance[..end].partition_point(|d| *d <= self.progress + WINDOW.1);
         let nearby = start..stop;
+        let fallback = if reacquire {
+            start..end
+        } else if nearby.is_empty() {
+            0..end
+        } else {
+            0..0
+        };
         // Prefer the local road at crossings. Reacquire further along the same route
         // after a gap, applying the same 50 m caller limit to both candidates.
-        for segments in [nearby, start..end] {
+        for segments in [nearby, fallback] {
             if segments.is_empty() {
                 continue;
             }
@@ -428,6 +476,17 @@ mod tests {
         assert!(tracker.update_pose(128., 37.004, 0., 50.).is_none());
         let (_, lat, _) = tracker.update_pose(127., 37.004, 0., 50.).unwrap();
         assert!((lat - 37.004).abs() < 1e-6);
+    }
+
+    #[test]
+    fn nearby_updates_do_not_reacquire_further_along() {
+        let route = (0..100)
+            .map(|i| [127., 37. + f64::from(i) * 0.0001])
+            .collect();
+        let mut tracker = RouteTracker::new(route).unwrap();
+        tracker.update_pose_nearby(127., 37.001, 0., 50.).unwrap();
+        assert!(tracker.update_pose_nearby(127., 37.004, 0., 50.).is_none());
+        assert!(tracker.update_pose(127., 37.004, 0., 50.).is_some());
     }
 
     /// Distance (m) of a route point from (lon0, lat0) and its bearing (deg).
