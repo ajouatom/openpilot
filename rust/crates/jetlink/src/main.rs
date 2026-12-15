@@ -192,7 +192,7 @@ fn publish_link(
     configured: TransportMode,
     state: &str,
     detail: &str,
-    stage: Option<&str>,
+    extra: Option<serde_json::Value>,
 ) -> Result<(), Error> {
     let mut value = link
         .and_then(|link| link.status.lock().ok().map(|value| value.clone()))
@@ -233,8 +233,11 @@ fn publish_link(
     value["transport"] = serde_json::json!(transport);
     value["configured_transport"] = serde_json::json!(configured);
     value["error"] = serde_json::json!(detail);
-    if let Some(stage) = stage {
-        value["preparation"] = serde_json::json!({ "stage": stage });
+    // A daemon stage, or what an ended session's report still shows.
+    if let Some(serde_json::Value::Object(extra)) = extra {
+        for (key, item) in extra {
+            value[key] = item;
+        }
     }
     if !matches!(state, "connecting" | "loading" | "updating") {
         value
@@ -393,7 +396,7 @@ fn run() -> Result<(), EntryError> {
     // carrot's ConnectionStartup, and the last session's error with the
     // stage it is shown as until the next attempt.
     let mut startup = openpilot_jetlink::startup::ConnectionStartup::default();
-    let mut ended: Option<(String, Option<&str>)> = None;
+    let mut ended: Option<(String, Option<&str>, serde_json::Value)> = None;
     let mut grace = Duration::from_secs(5);
     let mut failed = false;
     let mut failure_detail = String::new();
@@ -449,7 +452,11 @@ fn run() -> Result<(), EntryError> {
                 } else {
                     None
                 };
-                ended = Some((error, stage));
+                let peer = current
+                    .status
+                    .lock()
+                    .map_or(serde_json::Value::Null, |status| status["peer"].clone());
+                ended = Some((error, stage, peer));
             }
             // Later sessions greet over USB at once: no TCP grace, no 3 s probe.
             if transport_mode == TransportMode::Auto && !hello_failed && !selected_tcp {
@@ -527,7 +534,7 @@ fn run() -> Result<(), EntryError> {
                         transport_mode,
                         "connecting",
                         "",
-                        Some("usb-setup"),
+                        Some(serde_json::json!({"preparation": {"stage": "usb-setup"}})),
                     )?;
                     setup_gadget(effective_transport)
                         .inspect_err(|_| mobile_failed.set(effective_transport.composite()))?;
@@ -553,7 +560,9 @@ fn run() -> Result<(), EntryError> {
                                 transport_mode,
                                 "connecting",
                                 "",
-                                Some("network-setup"),
+                                Some(
+                                    serde_json::json!({"preparation": {"stage": "network-setup"}}),
+                                ),
                             )?;
                             candidate.cable = Some(
                                 MobileCable::start(
@@ -659,9 +668,17 @@ fn run() -> Result<(), EntryError> {
             params.put("JetlinkStatus",&serde_json::to_vec(&serde_json::json!({"phase":phase,"detail":detail,"generation":server.as_ref().map(|s|openpilot_jetlink::rpc::encode_generation(s.generation)).unwrap_or_default()}))?)?;
             // carrot's daemon reports an ended session as 'retrying' with its
             // error, or as startup progress, until the next attempt.
-            let (state, detail, stage) = match (phase, &ended) {
-                ("OFF", Some((error, None))) => ("retrying", error.clone(), None),
-                ("OFF", Some((error, stage))) => ("connecting", error.clone(), *stage),
+            let (state, detail, extra) = match (phase, &ended) {
+                ("OFF", Some((error, None, peer))) => (
+                    "retrying",
+                    error.clone(),
+                    Some(serde_json::json!({ "peer": peer })),
+                ),
+                ("OFF", Some((error, Some(stage), peer))) => (
+                    "connecting",
+                    error.clone(),
+                    Some(serde_json::json!({"peer": peer, "preparation": {"stage": stage}})),
+                ),
                 ("OFF", None) => ("waiting", detail, None),
                 ("READY", _) => ("ready", detail, None),
                 ("LOST", _) => ("retrying", detail, None),
@@ -673,7 +690,7 @@ fn run() -> Result<(), EntryError> {
                 transport_mode,
                 state,
                 &detail,
-                stage,
+                extra,
             )?;
         }
         if failed && !attempt_error {
