@@ -34,10 +34,15 @@ impl Pairing {
         self.close.render(frame, draw)?;
         let mut y = content.y + 120.0;
         let left_width = (content.width * 0.5 - 15.0).trunc();
+        let enabled = comma_connect_enabled();
         let title = text_layout::wrap(
             draw,
             Font::Normal,
-            &self.context.tr("Pair your device to your comma account"),
+            &self.context.tr(if enabled {
+                "Pair your device to your comma account"
+            } else {
+                "comma Connect is disabled"
+            }),
             75.0,
             0.0,
             f64::from(left_width),
@@ -53,6 +58,9 @@ impl Pairing {
                 color: BLACK,
             },
         )?;
+        if !enabled {
+            return Ok(());
+        }
         y += title
             .len()
             .to_f32()

@@ -19,6 +19,11 @@ pub enum Error {
     #[error("token clock outside representable range")]
     ClockRange,
 }
+/// common/api.py `comma_connect_enabled`: comma's device cloud (prime status,
+/// firehose stats, pairing) is opt-in with `COMMA_CONNECT_ENABLED=1`.
+pub fn comma_connect_enabled() -> bool {
+    std::env::var("COMMA_CONNECT_ENABLED").is_ok_and(|value| value == "1")
+}
 #[derive(Default)]
 pub struct TokenCache {
     entry: Option<(String, u64, String)>,

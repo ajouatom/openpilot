@@ -1,4 +1,7 @@
-use crate::{context::Context, paint, qr::texture::Texture, widgets::pairing::pairing_url};
+use crate::{
+    api::comma_connect_enabled, context::Context, paint, qr::texture::Texture,
+    widgets::pairing::pairing_url,
+};
 use openpilot_ui_framework::{
     assets,
     canvas::Canvas,
@@ -20,7 +23,11 @@ pub struct Pairing {
 }
 impl Pairing {
     pub fn new(context: Context, canvas: &mut Canvas) -> Result<Self, Error> {
-        let mut label = UnifiedLabel::new("pair with comma connect");
+        let mut label = UnifiedLabel::new(if comma_connect_enabled() {
+            "pair with comma connect".into()
+        } else {
+            context.tr("comma Connect is disabled")
+        });
         label.font = Font::Bold;
         label.size = 48.0;
         label.line_height = 0.8;
@@ -40,7 +47,7 @@ impl Pairing {
             f64::from(canvas.renderer.config.height()),
         );
         nav.on_update = Some(Box::new(move |nav, _| {
-            if context.prime.is_paired() && !nav.motion.is_dismissing() {
+            if comma_connect_enabled() && context.prime.is_paired() && !nav.motion.is_dismissing() {
                 nav.dismiss(None);
             }
         }));
@@ -55,6 +62,15 @@ impl Widget for Pairing {
         &mut self.state
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
+        if !comma_connect_enabled() {
+            // pairing_dialog.py: only the notice; no pairing token or QR.
+            let rect = self.state.rect;
+            self.label
+                .set_max_width(draw, Some(f64::from((rect.width - 16.0).trunc())));
+            self.label.set_position(rect.x + 8.0, rect.y + 16.0);
+            self.label.render(frame, draw)?;
+            return Ok(RenderResult::None);
+        }
         if frame.monotonic - self.last_generation >= 300.0 {
             let url = (self.url)();
             self.qr.destroy();
