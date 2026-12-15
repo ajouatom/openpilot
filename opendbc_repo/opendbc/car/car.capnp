@@ -336,6 +336,14 @@ struct CarState {
     displayMergeDistance @150 :Float32; # fresh merge hint on the selected display path, in metres
     displayMergeMonoTime @151 :UInt64; # last agreeing observation; zero if missing or ambiguous
   }
+  vehicleNaviApproach :group {
+    side @152 :UInt8; # model map cross-check only (0 none, 1 left, 2 right)
+    distance @153 :Float32; # metres remaining on the current selected path
+    firstMonoTime @154 :UInt64; # first agreeing observation monotonic ns
+    lastMonoTime @155 :UInt64; # most recent agreeing observation monotonic ns
+    selectionMonoTime @156 :UInt64; # most recent selected-path confirmation monotonic ns
+    initialDistance @157 :UInt16; # metres at the first observation
+  }
 
   struct TeslaTrafficControl {
     available @0 :Bool;

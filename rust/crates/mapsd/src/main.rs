@@ -39,6 +39,7 @@ use std::{
     },
     time::Duration,
 };
+mod approach;
 mod vehicle_display;
 mod web_stock;
 use vehicle_display::VehicleDisplay;
@@ -692,6 +693,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut match_at = 0.;
     let mut match_retry = MapRetry::default();
     let mut control_path: Option<ControlPath> = None;
+    let mut approach = approach::Matcher::default();
+    let mut approach_retry = MapRetry::default();
     let mut rejected_turn: Option<Turn> = None;
     let out = Path::new(output::PATH);
     let preview_dir = Path::new(preview::PREVIEW_PATH)
@@ -717,6 +720,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 control_path = None;
                 match_at = 0.;
                 match_retry = MapRetry::default();
+                approach = approach::Matcher::default();
+                approach_retry = MapRetry::default();
             }
         }
         if let Ok(topic) = sub.state.topic("navRoute") {
@@ -929,7 +934,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path.distance(*motion)
                     .is_some_and(|distance| (distance - candidate.distance).abs() <= window)
             });
-        let stock_active = stock.is_some();
+        // A distant first observation may have expired before reaching the
+        // near-turn window. Check it independently, strictly downstream of
+        // send_match. Its geometry must never be published as a speed target.
+        let hint = if current.is_none()
+            && wanted
+            && stock_allowed
+            && model_stock_available
+            && !external_guidance(nav_instruction)
+            && !position.held
+            && vehicle_source
+            && approach_retry.ready(now)
+            && map_retry.ready(now)
+        {
+            stock_car(&sub, now).and_then(|car| {
+                let fix = fix.as_ref()?;
+                let source = inputs.carrot.as_ref()?;
+                if source.position_mono_ns as f64 / 1e9 != fix.time
+                    || source.fix_mono_ns as f64 / 1e9 != fix.fix_time
+                {
+                    return None;
+                }
+                approach::Observation::read(car, now, motion?, fix.fix_time)
+            })
+        } else {
+            None
+        };
+        if let Err(error) = approach.update(hint, now, |pose, exit| {
+            let path = renderer.match_stock_route(&mut tiles, pose, exit)?;
+            approach_retry = MapRetry::default();
+            Ok((monotonic() - now < 0.5).then_some(path).flatten())
+        }) {
+            retry_tiles(
+                &mut approach_retry,
+                &error,
+                &mut renderer,
+                &mut tiles,
+                &config,
+            );
+        }
+        let approach_map = approach.verified(hint, now);
+        let stock_active = stock.is_some() || approach_map.is_some();
         let ready = (wanted && tracker.is_some() && fix.is_some() && instruction) || stock_active;
         if stock_active != was_stock {
             next_render = 0.;
@@ -962,6 +1007,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let render_input = if let Some((path, (motion, _))) = stock {
             reason = "route";
             map_retry.ready(now).then_some((motion.pose, path.points()))
+        } else if let Some((pose, points)) = approach_map {
+            Some((pose, points))
         } else if ready && map_retry.ready(now) {
             let fix = fix.expect("ready");
             let advance = fix.speed * (now - fix.time).max(0.);
@@ -1019,7 +1066,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let finished = monotonic();
         let elapsed = finished - started;
-        if elapsed >= 0.5 {
+        if elapsed >= 0.5 || (approach_map.is_some() && finished - now >= 0.5) {
             map.valid = false;
             map.image.fill(0);
             reason = "slow";
@@ -1029,7 +1076,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_deadline(started, finished, stock_active, map.valid),
         );
         if wanted {
-            let logged_reason = if stock_active && map.valid {
+            let logged_reason = if approach_map.is_some() && map.valid {
+                "approach_ready"
+            } else if hint.is_some() && !stock_active {
+                "approach_pending"
+            } else if stock_active && map.valid {
                 "stock_ready"
             } else {
                 reason

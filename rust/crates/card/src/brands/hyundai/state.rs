@@ -241,6 +241,9 @@ impl State {
             let ego = ret.reborrow_as_reader();
             let speed = f64::from(ego.get_v_ego());
             let driving = ego.get_gear_shifter() == Ok(GearShifter::Drive);
+            self.display_route.update(packets, now, valid && !timeout);
+            self.selected_turn
+                .set_approach_route(self.display_route.route());
             if let Some((side, distance)) = self.selected_turn.update(
                 packets,
                 self.inputs.pt.bus,
@@ -251,7 +254,6 @@ impl State {
                 ret.set_vehicle_navi_map_turn_side(side);
                 ret.set_vehicle_navi_map_turn_distance(distance as f32);
             }
-            self.display_route.update(packets, now, valid && !timeout);
             self.display_turns.update(
                 packets,
                 self.inputs.pt.bus,
@@ -321,20 +323,23 @@ impl State {
         let city = source.get_vehicle_navi_map_turn_side();
         let city_distance = source.get_vehicle_navi_map_turn_distance();
         let junction = source.get_vehicle_navi_junction_side();
+        let junction_type = source.get_vehicle_navi_junction_type();
         let city_stamp = self.selected_turn.candidate_stamp();
         let junction_stamp = self.navigation.curve.display_junction_stamp;
         let turn = if city != 0 && route.includes(city_stamp) {
             Some((city, city_distance, true, city_stamp))
-        } else if source.get_vehicle_navi_junction_type() == 1
-            && junction != 0
-            && route.includes(junction_stamp)
-        {
+        } else if junction_type == 1 && junction != 0 && route.includes(junction_stamp) {
             Some((
                 junction,
                 source.get_vehicle_navi_junction_distance(),
                 false,
                 junction_stamp,
             ))
+        } else {
+            None
+        };
+        let approach = if junction_type == 0 {
+            self.selected_turn.approach_evidence(city)
         } else {
             None
         };
@@ -348,7 +353,16 @@ impl State {
             display.set_turn_mono_time(stamp);
         }
         self.display_turns
-            .preview(route, city, city_distance)
+            .preview(route, city, city_distance, approach.as_ref())
             .write(display);
+        if let Some(evidence) = approach {
+            let mut approach = car.reborrow().init_vehicle_navi_approach();
+            approach.set_side(evidence.side);
+            approach.set_distance(evidence.distance as f32);
+            approach.set_first_mono_time(evidence.first_seen);
+            approach.set_last_mono_time(evidence.last_seen);
+            approach.set_selection_mono_time(evidence.selection_stamp);
+            approach.set_initial_distance(evidence.initial_distance);
+        }
     }
 }

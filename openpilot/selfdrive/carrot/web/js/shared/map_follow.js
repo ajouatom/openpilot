@@ -2,11 +2,15 @@
 // measured poses. Route selection and validity stay with mapsd.
 (() => {
   "use strict";
+  const MAX_INTERPOLATION_GAP_MS = 1500;
+  const MAX_INTERPOLATED_TURN_DEGREES = 120;
   const point = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   const mix = (a,b,t) => a+(b-a)*t;
+  const normalizeBearing = (bearing) => ((bearing % 360) + 360) % 360;
+  const bearingDelta = (from, to) => normalizeBearing(to - from + 180) - 180;
   const pose = (a,b,t) => ({
     position: a.position.map((v,i) => mix(v,b.position[i],t)),
-    bearing: a.bearing + (((b.bearing-a.bearing+540)%360)-180)*t,
+    bearing: normalizeBearing(a.bearing + bearingDelta(a.bearing, b.bearing) * t),
     view: mix(a.view,b.view,t),
   });
 
@@ -39,6 +43,7 @@
       ctx.fillRect(0,0,n,n);
       ctx.translate(n/2,n*frame.ego);
       ctx.save();
+      // Backdrops have east at canvas +x and north at -y.
       ctx.rotate(-p.bearing*Math.PI/180);
       ctx.scale(n/p.view,n/p.view);
       ctx.translate(-x,-y);
@@ -80,6 +85,7 @@
           || frame.view <= 0 || frame.width <= 0 || frame.ttl > 2000 || frame.ego < 0 || frame.ego > 1) {
         throw new Error("Invalid map frame");
       }
+      frame = {...frame, bearing: normalizeBearing(frame.bearing)};
       const changed = !layer || last?.id !== frame.id;
       let next = layer;
       if (changed) {
@@ -92,6 +98,7 @@
       const now = performance.now();
       const remaining = started + frame.ttl - now;
       if (remaining <= 0) throw new Error("Map frame expired");
+      if (!changed && frame.at < last.at) return false;
       if (!changed && frame.at === last.at && grace === undefined) return true;
       cancelAnimationFrame(raf);
       clearTimeout(expiry);
@@ -104,7 +111,11 @@
       }
       const delay = from ? (frame.at-last.at)*1000 : 0;
       const jump = from && Math.hypot(from.position[0]-frame.position[0],from.position[1]-frame.position[1]);
-      const duration = delay>0 && delay<=750 && from && jump<45 ? Math.min(320,delay) : 0;
+      // Car GPS can update once a second. A discontinuity has no measured
+      // intermediate headings, so show the new pose directly.
+      const duration = from && delay > 0 && delay <= MAX_INTERPOLATION_GAP_MS && jump < 45
+        && Math.abs(bearingDelta(from.bearing, frame.bearing)) < MAX_INTERPOLATED_TURN_DEGREES
+        ? Math.min(320, delay) : 0;
       layer = next;
       last = frame;
       canvas.hidden = false;

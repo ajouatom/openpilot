@@ -2,7 +2,7 @@
 use super::{
     curve::{STUB_EXIT_BRANCH_TYPE, STUB_MERGE_BRANCH_TYPE},
     display_route::Route,
-    selected_turn::ROUTE_AGE,
+    selected_turn::{ApproachEvidence, ROUTE_AGE},
 };
 use openpilot_can::Packet;
 use openpilot_cereal::car_capnp::car_state::vehicle_navi_display_route;
@@ -371,7 +371,13 @@ impl DisplayTurns {
         self.points.truncate(MAX_POINTS);
     }
 
-    pub(crate) fn preview(&self, route: Route, control_side: u8, control_distance: f32) -> Preview {
+    pub(crate) fn preview(
+        &self,
+        route: Route,
+        control_side: u8,
+        control_distance: f32,
+        approach: Option<&ApproachEvidence>,
+    ) -> Preview {
         let now = self.tick.unwrap_or_default();
         let expired = self.interrupted_selection.filter(|s| {
             self.selection.is_none()
@@ -387,7 +393,7 @@ impl DisplayTurns {
             (Route::Active(_), None) => (1, expired.map_or(0, |s| s.epoch)),
         };
         let turn = (status == 2)
-            .then(|| self.closest_turn(now, control_side, control_distance))
+            .then(|| self.closest_turn(now, control_side, control_distance, approach))
             .flatten();
         Preview {
             status,
@@ -408,7 +414,13 @@ impl DisplayTurns {
         }
     }
 
-    fn closest_turn(&self, now: u64, control_side: u8, control_distance: f32) -> Option<Turn> {
+    fn closest_turn(
+        &self,
+        now: u64,
+        control_side: u8,
+        control_distance: f32,
+        approach: Option<&ApproachEvidence>,
+    ) -> Option<Turn> {
         let mut upcoming = self.points.iter().filter(|p| !p.passed);
         let point = upcoming.next()?;
         let distance = point.target - self.odometer;
@@ -431,8 +443,23 @@ impl DisplayTurns {
             || (point.side == control_side
                 && (distance - f64::from(control_distance)).abs() <= 15.);
         let in_range = if point.city {
+            let verified_approach = approach.is_some_and(|evidence| {
+                control_side == 0
+                    && self.passed_turn.is_none()
+                    && self.interrupted_selection.is_none()
+                    && self.selection.is_some_and(|selection| {
+                        selection.path == evidence.path
+                            && selection.epoch == evidence.selection_epoch
+                            && selection.stamp == evidence.selection_stamp
+                    })
+                    && point.side == evidence.side
+                    && point.first_seen == evidence.first_seen
+                    && point.last_seen >= evidence.last_seen
+                    && point.first_offset == evidence.initial_distance
+                    && (distance - evidence.distance).abs() <= 15.
+            });
             distance <= 225.
-                && point.last_offset <= 450
+                && (point.last_offset <= 450 || verified_approach)
                 && self.road.is_some_and(|(kind, _)| matches!(kind, 0 | 5))
         } else {
             // mapsd applies the smaller window if the current graph is short.
@@ -546,11 +573,11 @@ mod tests {
             }];
             self.route.update(&packets, now, valid);
             self.turns.update(&packets, 0, now, speed, valid);
-            self.turns.preview(self.route.route(), 0, 0.)
+            self.turns.preview(self.route.route(), 0, 0., None)
         }
 
         fn drive(&mut self, ticks: u64, speed: f64) -> Preview {
-            let mut preview = self.turns.preview(self.route.route(), 0, 0.);
+            let mut preview = self.turns.preview(self.route.route(), 0, 0., None);
             for _ in 0..ticks {
                 preview = self.tick(self.ms + 500, speed, vec![frame(0x4B9, ACTIVE)]);
             }
@@ -607,13 +634,13 @@ mod tests {
         assert!(turn.connectable);
         let turn = driver
             .turns
-            .preview(driver.route.route(), 2, 207.)
+            .preview(driver.route.route(), 2, 207., None)
             .turn
             .unwrap();
         assert!(!turn.connectable);
         let turn = driver
             .turns
-            .preview(driver.route.route(), 1, 191.)
+            .preview(driver.route.route(), 1, 191., None)
             .turn
             .unwrap();
         assert!(!turn.connectable);
@@ -640,13 +667,88 @@ mod tests {
                 assert_eq!(published, None);
                 let turn = driver
                     .turns
-                    .preview(driver.route.route(), 0, 0.)
+                    .preview(driver.route.route(), 0, 0., None)
                     .turn
                     .unwrap();
                 assert_eq!(turn.distance, 27.);
                 assert!(turn.connectable);
             }
         }
+    }
+
+    #[test]
+    fn only_matching_independent_evidence_connects_the_first_far_city_turn() {
+        use super::super::selected_turn::SelectedTurn;
+
+        let mut driver = Driver::default();
+        let mut control = SelectedTurn::default();
+        let mut tick = |driver: &mut Driver, ms, speed, extra: Vec<Frame>| {
+            let mut frames = vec![frame(0x4A3, 0), frame(0x4B4, 1)];
+            frames.extend(extra);
+            driver.feed(ms, speed, frames.clone(), true);
+            control.set_approach_route(driver.route.route());
+            let now = ms * MS;
+            let legacy = control.update(
+                &[Packet {
+                    mono_time: now,
+                    frames,
+                }],
+                0,
+                now,
+                speed,
+                true,
+            );
+            control.approach_evidence(legacy.map_or(0, |(side, _)| side))
+        };
+
+        tick(&mut driver, 1100, 0., vec![frame(0x4B9, ACTIVE)]);
+        tick(&mut driver, 1550, 0., vec![city(-65, 1058)]);
+        tick(&mut driver, 1589, 0., vec![city(-65, 1058)]);
+        tick(&mut driver, 1637, 0., vec![city(-65, 1058)]);
+        tick(&mut driver, 2000, 16., vec![city(-58, 1226)]);
+        for ms in (2250..54_500).step_by(250) {
+            let frames = if ms == 42_500 {
+                vec![frame(0x4B9, ACTIVE)]
+            } else {
+                vec![]
+            };
+            tick(&mut driver, ms, 16., frames);
+        }
+        let evidence = tick(&mut driver, 54_500, 16., vec![]).unwrap();
+        let route = driver.route.route();
+        let connects = |turns: &DisplayTurns, approach| {
+            turns
+                .preview(route, 0, 0., approach)
+                .turn
+                .unwrap()
+                .connectable
+        };
+        assert!(!connects(&driver.turns, None));
+        assert!(connects(&driver.turns, Some(&evidence)));
+        let wrong_point = ApproachEvidence {
+            first_seen: evidence.first_seen + MS,
+            ..evidence
+        };
+        assert!(!connects(&driver.turns, Some(&wrong_point)));
+        let wrong_path = ApproachEvidence {
+            path: 9,
+            ..evidence
+        };
+        assert!(!connects(&driver.turns, Some(&wrong_path)));
+
+        driver.turns.interrupted_selection = driver.turns.selection;
+        assert!(!connects(&driver.turns, Some(&evidence)));
+        driver.turns.interrupted_selection = None;
+        let first = driver.turns.points[0];
+        driver.turns.points.insert(
+            1,
+            Point {
+                target: first.target + 30.,
+                side: 2,
+                ..first
+            },
+        );
+        assert!(!connects(&driver.turns, Some(&evidence)));
     }
 
     #[test]

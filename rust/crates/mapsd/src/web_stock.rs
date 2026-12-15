@@ -94,6 +94,10 @@ impl Target {
                 marker: LocationMarker::Last,
                 ..
             } => "last",
+            Self::Area {
+                marker: LocationMarker::Arrow,
+                ..
+            } => "heading",
             Self::Area { .. } => "location",
             Self::Active {
                 selection_expired: true,
@@ -282,7 +286,8 @@ impl Request {
             || self.generation != generation
             || now - self.updated >= 1.
             || now - started >= 0.5
-            || !matches!(self.target, Target::Area { pose: current, .. } if current == pose)
+            || !matches!(self.target, Target::Area { pose: current, marker, .. }
+                if marker == LocationMarker::Arrow || current == pose)
         {
             return false;
         }
@@ -472,7 +477,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
     let mut backdrop = None;
     while !stop.load(Ordering::Relaxed) {
         let started = monotonic();
-        let (target, generation, lifetime, source, web, hold, held_notice) = {
+        let (target, generation, lifetime, source, web, cached, hold, held_notice) = {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
@@ -502,8 +507,8 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 }
                 _ => None,
             };
-            // Refresh a stationary locator once a second. Missing tiles
-            // and a new position still get the full worker cadence.
+            // Refresh an unchanged locator once a second. Missing tiles,
+            // a new position or a new heading get the full worker cadence.
             let cached = matches!(target, Target::Area { pose, .. }
                 if !request.png.is_empty() && request.location.is_some_and(|(old, at)|
                     old == pose && started - at < 1.));
@@ -512,7 +517,8 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 request.generation,
                 request.lifetime,
                 source,
-                request.web && !cached,
+                request.web,
+                cached,
                 hold,
                 matches!(target, Target::Hold { .. })
                     .then(|| request.held_notice(started))
@@ -527,7 +533,17 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
             display = StockDisplay::default();
             backdrop = None;
         }
-        if !web || !matches!(target, Target::Active { .. } | Target::Hold { .. }) {
+        if !web
+            || !matches!(
+                target,
+                Target::Active { .. }
+                    | Target::Hold { .. }
+                    | Target::Area {
+                        marker: LocationMarker::Arrow,
+                        ..
+                    }
+            )
+        {
             backdrop = None;
         }
         if let Some(source) = source {
@@ -611,24 +627,12 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 }
                 _ => started + FRAME_LIFETIME,
             };
-            let png = if web && selection_expired && points.is_empty() {
-                let pose = Position {
-                    bearing: 0.,
-                    ..motion.pose
-                };
-                location(
-                    &mut renderer,
-                    tiles.as_mut(),
-                    pose,
-                    view,
-                    LocationMarker::Dot,
-                )
-            } else if web && status != "route_position" {
+            let png = if web && status != "route_position" {
                 draw(&mut renderer, tiles.as_mut(), motion, view, &points, turn)
             } else {
                 Vec::new()
             };
-            let png = if !png.is_empty() && !selection_expired {
+            let png = if !png.is_empty() {
                 follow::pack(
                     &mut backdrop,
                     &mut renderer,
@@ -685,8 +689,25 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
             pose, view, marker, ..
         } = target
         {
-            if web {
+            if web && !cached {
                 let png = location(&mut renderer, tiles.as_mut(), pose, view, marker);
+                let png = if marker == LocationMarker::Arrow && !png.is_empty() {
+                    follow::pack(
+                        &mut backdrop,
+                        &mut renderer,
+                        pose,
+                        view,
+                        &[],
+                        None,
+                        None,
+                        lifetime,
+                        started,
+                        started + FRAME_LIFETIME,
+                        png,
+                    )
+                } else {
+                    png
+                };
                 if let Some(shared) = shared.upgrade() {
                     if let Ok(mut request) = shared.lock() {
                         let now = monotonic();
@@ -796,7 +817,7 @@ mod tests {
     use openpilot_mapsd::{renderer::Position, stock_route::Exit};
 
     #[test]
-    fn switching_to_last_fix_discards_dot_and_blocks_late_png() {
+    fn losing_course_or_position_discards_the_previous_locator() {
         let mut request = Request::default();
         let area = |marker| Target::Area {
             epoch: 7,
@@ -808,29 +829,31 @@ mod tests {
             view: 300.,
             marker,
         };
-        request.set_target(area(LocationMarker::Dot), false, true, 1.);
-        let old = request.generation;
-        let lifetime = request.lifetime;
+        request.set_target(area(LocationMarker::Arrow), false, true, 1.);
         let Target::Area { pose, .. } = request.target else {
             unreachable!()
         };
-        assert!(request.set_location(old, 1., 1., pose, vec![1]));
-        assert_eq!(request.reason(1.), "ready");
-        request.set_target(area(LocationMarker::Last), false, true, 1.1);
-        assert_eq!(request.lifetime, lifetime);
-        assert!(!request.set_location(old, 1., 1.1, pose, vec![1]));
-        assert!(request.generation > old && request.png.is_empty() && request.frame.is_none());
-        assert_eq!(request.reason(1.1), "position");
-        let frame = request.frame_for(1.1);
+        let lifetime = request.lifetime;
+        for (now, marker) in [(1., LocationMarker::Dot), (1.1, LocationMarker::Last)] {
+            let old = request.generation;
+            assert!(request.set_location(old, now, now, pose, vec![1]));
+            assert_eq!(request.reason(now), "ready");
+            request.set_target(area(marker), false, true, now + 0.1);
+            assert_eq!(request.lifetime, lifetime);
+            assert!(!request.set_location(old, now, now + 0.1, pose, vec![1]));
+            assert!(request.generation > old && request.png.is_empty() && request.frame.is_none());
+            assert_eq!(request.reason(now + 0.1), "position");
+        }
+        let frame = request.frame_for(1.2);
         assert!(frame.points.is_empty() && frame.turn.is_none());
         assert_eq!(frame.status, "last_fix");
         assert_eq!(frame.camera, Some([pose.longitude, pose.latitude, 0.]));
-        assert!(request.set_location(request.generation, 1.1, 1.1, pose, vec![2]));
-        assert_eq!(request.reason(1.1), "ready");
-        assert_eq!(request.reason(3.1), "tiles");
-        request.set_target(Target::Off, false, true, 1.2);
+        assert!(request.set_location(request.generation, 1.2, 1.2, pose, vec![2]));
+        assert_eq!(request.reason(1.2), "ready");
+        assert_eq!(request.reason(3.3), "tiles");
+        request.set_target(Target::Off, false, true, 1.3);
         assert!(request.png.is_empty() && request.frame.is_none());
-        assert_eq!(request.reason(1.2), "");
+        assert_eq!(request.reason(1.3), "");
     }
 
     #[test]

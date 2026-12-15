@@ -33,7 +33,7 @@ test("camera rotates through north, never the long way, without extrapolation",a
   assert.equal(canvas.dataset.matchReason,"branch_mismatch");
   assert.equal(await follow.show({...frame,png:null,at:2.25,bearing:1,position:[1,1],label:"RAMP"},80,()=>true),true);
   ticks.shift()(225);
-  assert.ok(Math.abs(calls.at(-1)+2*Math.PI)<0.00001);
+  assert.ok(Math.abs(calls.at(-1))<0.00001);
   ticks.shift()(350);
   assert.equal(ticks.length,0);
   assert.equal(labels.at(-1),"RAMP");
@@ -77,7 +77,33 @@ test("a matching previous layer rebases the camera across a tile boundary",async
   await follow.show(frame,80,()=>true);
   await follow.show({...frame,id:"next",previous:["one",[-5,2],1],at:2.25,bearing:1},80,()=>true);
   ticks.shift()(225);
-  assert.ok(Math.abs(calls.at(-1)+2*Math.PI)<0.00001);
+  assert.ok(Math.abs(calls.at(-1))<0.00001);
   ticks.shift()(350);
   assert.equal(ticks.length,0);
+});
+
+test("a route-free locator rotates the true-north backdrop to put travel up", async () => {
+  for (const [bearing, east, down] of [[90, 1, 0], [180, 0, 1], [-90, -1, 0]]) {
+    const {follow, calls} = harness();
+    await follow.show({...frame, bearing, route: [], label: null}, 80, () => true);
+    const angle = calls.at(-1);
+    assert.ok(Math.abs(east * Math.cos(angle) - down * Math.sin(angle)) < 1e-8);
+    assert.ok(Math.abs(east * Math.sin(angle) + down * Math.cos(angle) + 1) < 1e-8);
+  }
+});
+
+test("one-second turns interpolate, while stale or near-opposite frames never sweep the camera", async () => {
+  const {follow, ticks, calls} = harness();
+  const locator = {...frame, bearing: 0, route: [], label: null};
+  await follow.show(locator, 80, () => true);
+  await follow.show({...locator, png: null, at: 3, bearing: 90}, 80, () => true);
+  ticks.shift()(260);
+  assert.ok(Math.abs(calls.at(-1) + Math.PI / 4) < 1e-8);
+  ticks.shift()(420);
+  assert.equal(ticks.length, 0);
+  assert.equal(await follow.show({...locator, png: null, at: 2.5}, 80, () => true), false);
+  assert.ok(Math.abs(calls.at(-1) + Math.PI / 2) < 1e-8);
+  await follow.show({...locator, png: null, at: 4, bearing: 270}, 80, () => true);
+  assert.equal(ticks.length, 0);
+  assert.ok(Math.abs(calls.at(-1) + 3 * Math.PI / 2) < 1e-8);
 });

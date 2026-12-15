@@ -72,7 +72,17 @@ impl TurnLog {
                     city: shown.city,
                     side: shown.side,
                 };
-                let cause = (!shown.confirmed).then(|| reason(status, failure, guide.connectable));
+                let cause = (!shown.confirmed).then(|| {
+                    if shown.city
+                        && shown.distance > 225.
+                        && !guide.connectable
+                        && !matches!(status, "hold" | "tiles")
+                    {
+                        "outside_window"
+                    } else {
+                        reason(status, failure, guide.connectable)
+                    }
+                });
                 (notice, cause)
             })
         });
