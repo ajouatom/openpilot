@@ -52,7 +52,13 @@ impl CarrotServ {
             || control.next.present
             || control.route_present
             || self.navi_active;
-        self.nav.road_category = control.road_category.unwrap_or(0);
+        // carrot_serv: a legacy packet without roadcate reads 0 (before its SDI
+        // update); carrotNavi keeps the last category when the lane record
+        // omits it, applied after the speed update (`_update_carrot_navi`).
+        let v2 = snapshot.source == Source::CarrotNaviV2;
+        if !v2 {
+            self.nav.road_category = control.road_category.unwrap_or(0);
+        }
         if new_session || off_route_changed || projected.sequences[0] != self.sequences[0] {
             self.sequences[0] = projected.sequences[0];
             let identity = Some((
@@ -111,6 +117,9 @@ impl CarrotServ {
                         .any(|s| s.is_some_and(|s| s.kind == 22 && s.distance_m > 0.));
                 self.update_sdi(naver_bump);
             }
+        }
+        if let Some(category) = control.road_category.filter(|_| v2) {
+            self.nav.road_category = category;
         }
         if new_session || projected.sequences[3] != self.sequences[3] {
             self.sequences[3] = projected.sequences[3];
@@ -320,5 +329,82 @@ impl CarrotServ {
             self.nav.speed_distance = 0.;
             self.nav.speed_type = -1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CarrotServ, Projected, Source};
+    use crate::serv::settings::Settings;
+    use crate::sources::{Control, Lifecycle, SafetyItem, Selection, Snapshot};
+
+    fn projected(source: Source, category: Option<i64>, sequence: u64) -> Projected {
+        let bump = SafetyItem {
+            kind: 22,
+            distance_m: 100.,
+            speed_limit_kph: 0.,
+            received_mono_s: 0.,
+            reason: "cam".into(),
+            section: false,
+            section_type: -1,
+            block_type: -1,
+            block_speed_kph: 0.,
+            block_distance_m: 0.,
+            revision: None,
+        };
+        Projected {
+            selection: Selection {
+                snapshot: Some(Snapshot {
+                    source,
+                    session_id: "s".into(),
+                    sequence,
+                    lifecycle: Lifecycle::Guiding,
+                    received_mono_s: 0.,
+                    activation_epoch: 0,
+                    control: Control {
+                        safety: Some(bump),
+                        speed_present: true,
+                        road_category: category,
+                        road_category_valid: category.is_some(),
+                        ..Control::default()
+                    },
+                    owner_received_mono_s: None,
+                    original_json: None,
+                }),
+                reason: "",
+                owner_age_s: None,
+                safety_age_s: None,
+                road_category_age_s: None,
+                projection_revision: 0,
+                transport_loss_age_s: None,
+                secondary_safety_age_s: None,
+            },
+            session_id: "s".into(),
+            sequences: [sequence, 0, 0, 0, 0, 0],
+        }
+    }
+
+    /// carrot_serv `_update_sdi` road class: TMAP's bump (SDI 22) only off the
+    /// highway (roadcate > 1).
+    #[test]
+    fn a_tmap_bump_follows_the_road_category_carrot_keeps() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":35.,"bump_time":1.,"bump_end_distance":2.,"control_end":0.,"rear_hold_distance":0.,"control_mode":2,"vehicle_can_control":0,"school_control":false,"camera_control_mode":0,"safety_factor":1.,"deceleration":1.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
+        // carrotNavi without a lane record keeps the local road it last said
+        let mut s = CarrotServ::new(settings.clone());
+        s.nav.road_category = 6;
+        s.project(projected(Source::CarrotNaviV2, None, 1));
+        assert_eq!((s.nav.speed_type, s.nav.road_category), (22, 6));
+        // a motorway class lands after this speed update, then holds
+        s.project(projected(Source::CarrotNaviV2, Some(0), 2));
+        assert_eq!(s.nav.road_category, 0);
+        s.project(projected(Source::CarrotNaviV2, None, 3));
+        assert_eq!((s.nav.speed_type, s.nav.road_category), (-1, 0));
+        // a legacy packet without roadcate reads 0: the bump is ignored
+        let mut legacy = CarrotServ::new(settings);
+        legacy.nav.road_category = 6;
+        legacy.project(projected(Source::TmapLegacy, None, 1));
+        assert_eq!((legacy.nav.speed_type, legacy.nav.road_category), (-1, 0));
+        legacy.project(projected(Source::TmapLegacy, Some(5), 2));
+        assert_eq!(legacy.nav.speed_type, 22);
     }
 }

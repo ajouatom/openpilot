@@ -236,12 +236,17 @@ pub fn instruction(
         }
     } else if state.vehicle_tbt.active && state.nav.turn_info > 0 {
         // carrot_serv: the stock TBT maneuver (Valhalla names), one maneuver.
-        match crate::serv::vehicle_tbt_maneuver(state.vehicle_tbt.display_type, state.nav.turn_info) {
+        match crate::serv::vehicle_tbt_maneuver(state.vehicle_tbt.display_type, state.nav.turn_info)
+        {
             Some((kind, modifier)) => {
                 event.set_valid(true);
                 let distance = state.nav.x_turn_distance.max(0.);
                 let text = state.nav.main_text.as_str();
-                stock_instruction(event.init_nav_instruction_carrot(), state, (kind, modifier, distance, text))?;
+                stock_instruction(
+                    event.init_nav_instruction_carrot(),
+                    state,
+                    (kind, modifier, distance, text),
+                )?;
             }
             None => {
                 event.init_nav_instruction_carrot();
@@ -313,9 +318,11 @@ mod tests {
 
     fn read_instruction(bytes: &[u8]) -> (bool, String, String, f32, u32) {
         let mut slice = bytes;
-        let message =
-            capnp::serialize::read_message_from_flat_slice(&mut slice, capnp::message::ReaderOptions::new())
-                .unwrap();
+        let message = capnp::serialize::read_message_from_flat_slice(
+            &mut slice,
+            capnp::message::ReaderOptions::new(),
+        )
+        .unwrap();
         let event = message.get_root::<event::Reader>().unwrap();
         let event::NavInstructionCarrot(Ok(i)) = event.which().unwrap() else {
             panic!("not navInstructionCarrot");
@@ -323,7 +330,11 @@ mod tests {
         (
             event.get_valid(),
             i.get_maneuver_type().unwrap().to_str().unwrap().to_owned(),
-            i.get_maneuver_modifier().unwrap().to_str().unwrap().to_owned(),
+            i.get_maneuver_modifier()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned(),
             i.get_maneuver_distance(),
             i.get_all_maneuvers().unwrap().len(),
         )
@@ -380,7 +391,10 @@ mod tests {
         let (valid, kind, modifier, distance, count) =
             read_instruction(&instruction(&state, &decision, None, 1).unwrap());
         assert!(valid);
-        assert_eq!((kind.as_str(), modifier.as_str(), count), ("turn", "right", 1));
+        assert_eq!(
+            (kind.as_str(), modifier.as_str(), count),
+            ("turn", "right", 1)
+        );
         assert!((distance - 80.).abs() < 1e-3);
         // CarPlay 0x41 straight: no ATC, a continue/straight instruction
         let straight = crate::serv::CarState {
@@ -390,7 +404,10 @@ mod tests {
             ..car.clone()
         };
         let decision = stock_decision(&mut state, straight);
-        assert_eq!((state.nav.turn_info, decision.atc_type.as_str()), (-1, "none"));
+        assert_eq!(
+            (state.nav.turn_info, decision.atc_type.as_str()),
+            (-1, "none")
+        );
         let (valid, kind, modifier, distance, _) =
             read_instruction(&instruction(&state, &decision, None, 1).unwrap());
         assert!(valid);
@@ -433,7 +450,11 @@ mod tests {
             };
             let decision = stock_decision(&mut state, car);
             assert!(state.vehicle_tbt.active);
-            assert_eq!(decision.atc_type != "none", expected_turn, "{separate} {mode}");
+            assert_eq!(
+                decision.atc_type != "none",
+                expected_turn,
+                "{separate} {mode}"
+            );
             assert_eq!(decision.source == "hda_atc", slows, "{separate} {mode}");
             let shown = state.command.command == "DISPLAY" && state.command.argument == "MAP";
             assert_eq!(shown, separate, "{separate} {mode}");
