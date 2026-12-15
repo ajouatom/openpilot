@@ -1,0 +1,30 @@
+/* Tools > OBD 진단기(시험중) — js/pages/obd_diag.js. Same dialog look as the Bluetooth tool (src/features/tools/bluetooth.css). */
+.carrot-obd-dialog { width: min(760px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; background: var(--bg, #111923); color: var(--text, #edf4fa); border: 1px solid #526476; border-radius: 16px; padding: 20px; }
+.carrot-obd-dialog::backdrop { background: #000a; }
+.carrot-obd-dialog h2 { margin: 0; flex: 1; }
+.carrot-obd-dialog .obd-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.carrot-obd-dialog .obd-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+.carrot-obd-dialog .obd-tab[aria-selected="true"] { outline: 2px solid #7fb8ff; }
+.carrot-obd-dialog .obd-status, .carrot-obd-dialog .obd-note { font-size: 13px; opacity: .75; margin: 6px 0; }
+.carrot-obd-dialog .obd-error { color: #ffbf9c; overflow-wrap: anywhere; margin: 4px 0; }
+.carrot-obd-dialog .obd-message { font-size: 18px; color: #f9da86; padding: 24px 0; text-align: center; }
+.carrot-obd-dialog .obd-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.carrot-obd-dialog .obd-table td { border-bottom: 1px solid #52647660; padding: 5px 6px; vertical-align: top; overflow-wrap: anywhere; }
+.carrot-obd-dialog .obd-table td:first-child { white-space: nowrap; opacity: .85; }
+.carrot-obd-dialog .obd-hex { font-family: ui-monospace, monospace; font-size: 12px; }
+.carrot-obd-dialog .obd-changed { background: #f9da86; color: #111923; }
+.carrot-obd-dialog .obd-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 3px; font-size: 11px; font-family: ui-monospace, monospace; }
+.carrot-obd-dialog .obd-cells div { padding: 4px 2px; text-align: center; border-radius: 4px; }
+.carrot-obd-dialog .obd-ecu { border: 1px solid #52647680; border-radius: 10px; margin: 10px 0; padding: 8px 12px; }
+.carrot-obd-dialog .obd-danger { color: #ffbf9c; border-color: #ffbf9c; }
+.carrot-obd-dialog select { padding: 8px; background: #1b2937; color: #edf4fa; border: 1px solid #526476; border-radius: 8px; }
+.carrot-obd-dialog button:disabled { opacity: .45; }
+.carrot-obd-dialog .obd-det-ok { color: #8fe3a1; }
+.carrot-obd-dialog .obd-det-mid { color: #f9da86; }
+.carrot-obd-dialog .obd-det-bad { color: #ff8a80; font-weight: 700; }
+.carrot-obd-dialog .obd-det-grid div { display: flex; flex-direction: column; gap: 1px; background: #1b2937; }
+.carrot-obd-dialog .obd-det-grid small { font-size: 10px; opacity: .7; }
+.carrot-obd-dialog .obd-det-grid b { font-size: 12px; }
+.carrot-obd-dialog .obd-det-grid .obd-det-ok { background: #1f4d2c; }
+.carrot-obd-dialog .obd-det-grid .obd-det-mid { background: #5a4a14; }
+.carrot-obd-dialog .obd-det-grid .obd-det-bad { background: #5c1f1f; }

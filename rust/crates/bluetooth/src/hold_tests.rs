@@ -74,6 +74,42 @@ fn a_bvm_long_press_still_fires_in_r_and_p() {
 }
 
 #[test]
+fn hazard_is_a_remote_action_on_the_blinker_journal() {
+    // test_hazard_is_a_remote_action_on_the_blinker_journal: a mapping saved
+    // with hazard keeps every other button of the file.
+    let mac = "00:11:22:33:44:55";
+    let config = format!(
+        r#"{{"devices":{{"{mac}":{{"profile":"generic","enabled":true,"mapping":{{"key:115":"hazard","key:116":"hazardFast","key:117":"accelCruise"}}}}}}}}"#
+    );
+    let address = crate::Address::parse(mac).unwrap();
+    let parsed = Config::parse(&config).unwrap();
+    let mapping = &parsed.devices[&address].mapping.0;
+    assert_eq!(
+        mapping.values().copied().collect::<Vec<_>>(),
+        [Action::Hazard, Action::HazardFast, Action::AccelCruise]
+    );
+    let unknown = config.replace("hazardFast", "honk");
+    assert!(Config::parse(&unknown).is_err()); // like validate_config: an action outside ACTIONS
+    let dir = std::env::temp_dir().join(format!("bt-hazard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut writer = CommandWriter::new(&dir);
+    writer
+        .send(Intent {
+            address,
+            action: Action::Hazard,
+            at: Seconds(1.),
+            hold: None,
+            repeat: false,
+        })
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("blinker.json")).unwrap();
+    assert!(text.contains("\"hazard\""));
+    let cruise = std::fs::read_to_string(dir.join("cruise.json")).unwrap_or_default();
+    assert!(!cruise.contains("hazard"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn bvm_is_a_remote_action_on_the_blinker_journal() {
     // card reads it from the 'blinker' journal (-> remote_bvm); a mapping
     // may use it like any other action.

@@ -97,10 +97,13 @@ impl CommandWriter {
 
     pub fn send(&mut self, intent: Intent) -> Result<(), Error> {
         let channel = match intent.action {
-            // card reads the BVM toggles from the 'blinker' journal too.
-            Action::BlinkerLeft | Action::BlinkerRight | Action::BvmLeft | Action::BvmRight => {
-                Channel::Blinker
-            }
+            // model.py BLINKER_ACTIONS: card reads these from the 'blinker' journal.
+            Action::BlinkerLeft
+            | Action::BlinkerRight
+            | Action::Hazard
+            | Action::HazardFast
+            | Action::BvmLeft
+            | Action::BvmRight => Channel::Blinker,
             Action::LaneLeft | Action::LaneRight => Channel::Lane,
             Action::None
             | Action::AccelCruise

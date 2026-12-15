@@ -4,7 +4,7 @@ mod firmware;
 mod intent;
 mod worker;
 
-use intent::{command, Intent, Report, STATES};
+use intent::{command, write_after_read, BoardReport, Intent, Report, STATES};
 use openpilot_blink::{owner::Owner, source::Feedback, source::Record};
 use openpilot_bluetooth::{
     bluez::{gatt::B1_SERVICE, Action, Bluez},
@@ -98,6 +98,16 @@ fn params_flag(params: &Params, key: &str) -> bool {
     params.get_bool(key).unwrap_or(false)
 }
 
+/// carrot `external_output_allowed`: the SPAS option and the panda Kick own
+/// their own output; offroad has no control lease.
+fn external_output_allowed(params: Option<&Params>) -> bool {
+    params.is_some_and(|p| {
+        params_flag(p, "IsOnroad")
+            && !params_flag(p, "CanfdBlinkerControl")
+            && !params_flag(p, "CanfdBlinkerKick")
+    })
+}
+
 struct Monitor {
     shared: Arc<Shared>,
     owner: Owner,
@@ -107,6 +117,8 @@ struct Monitor {
     intent: Intent,
     attrs: Option<HashMap<String, String>>,
     session: Option<u32>,
+    /// The last metadata read, for `renew_hold`.
+    board_report: Option<BoardReport>,
     next_start: f64,
     source: Option<Record>,
     params: Option<Params>,
@@ -394,6 +406,7 @@ impl Monitor {
         }
         self.attrs = None;
         self.session = None;
+        self.board_report = None;
         self.intent = Intent::new(monotonic());
         let _ = self.client.close().await;
     }
@@ -456,10 +469,64 @@ impl Monitor {
             .map_err(|e| e.to_string())
     }
 
+    /// `write_command`: the next sequence number, authenticated and kept
+    /// for the board's `last_seq` proof.
+    async fn write_command(
+        &mut self,
+        key: &[u8],
+        nonce: u32,
+        stamp: u32,
+        op: u8,
+        ttl: f64,
+    ) -> Result<(), String> {
+        self.intent.seq = self.intent.seq.wrapping_add(1);
+        if self.intent.seq == 0 {
+            self.intent.seq = 1;
+        }
+        let packet = command(key, nonce, stamp, self.intent.seq, op, ttl);
+        self.write(CONTROL, &packet, TIMEOUT).await?;
+        if self.sent.len() == 6 {
+            self.sent.pop_front();
+        }
+        self.sent.push_back(self.intent.seq);
+        Ok(())
+    }
+
+    /// `renew_hold` (9eb26059a): renew an acknowledged hold before a
+    /// potentially slow ATT metadata read, whose 350 ms timeout is as long as
+    /// the lease. The board still enforces its local CAN, driver and
+    /// ownership guards. The op written, 0 for none.
+    async fn renew_hold(&mut self, key: &[u8]) -> Result<u8, String> {
+        let Some(report) = self.board_report else {
+            return Ok(0);
+        };
+        let running = self.worker.as_ref().is_some_and(|w| !w.exited());
+        if !running || !self.owner.held || !external_output_allowed(self.params.as_ref()) {
+            return Ok(0);
+        }
+        if let Some(latest) = self.worker.as_ref().and_then(worker::Handle::latest) {
+            self.source = Some(latest);
+        }
+        let now = monotonic();
+        let renewal = self.intent.renewal(
+            report,
+            self.session,
+            self.proven_at,
+            self.source.as_ref(),
+            now,
+        );
+        let Some((op, stamp, ttl)) = renewal else {
+            return Ok(0);
+        };
+        self.write_command(key, report.0, stamp, op, ttl).await?;
+        Ok(op)
+    }
+
     async fn exchange(&mut self, key: &[u8]) -> Result<(), String> {
         if self.params.is_none() {
             self.params = Params::for_runtime().ok();
         }
+        let renewed = self.renew_hold(key).await?;
         // Conservative board-clock sample: GATT latency only shortens the lease.
         let report = self.report(TIMEOUT).await?;
         if report.nonce == 0 || report.version != 2 || usize::from(report.state) >= STATES.len() {
@@ -467,6 +534,7 @@ impl Monitor {
         }
         let state = STATES[usize::from(report.state)];
         let now = monotonic();
+        self.board_report = Some((report.nonce, report.stamp, report.ack, state, now));
         if self.session != Some(report.nonce) {
             self.stop_source();
             self.session = Some(report.nonce);
@@ -482,16 +550,9 @@ impl Monitor {
             self.proven_at = now;
         }
         let authenticated = now - self.proven_at < 1.;
-        // carrot `external_output_allowed`: the SPAS option and the panda
-        // Kick own their own output; offroad has no control lease.
-        let onroad = self
-            .params
-            .as_ref()
-            .is_some_and(|p| params_flag(p, "IsOnroad"));
-        let spas = self.params.as_ref().is_some_and(|p| {
-            params_flag(p, "CanfdBlinkerControl") || params_flag(p, "CanfdBlinkerKick")
-        });
-        let available = authenticated && !matches!(state, "missing" | "error") && onroad && !spas;
+        let available = authenticated
+            && !matches!(state, "missing" | "error")
+            && external_output_allowed(self.params.as_ref());
         let ready = available && (self.owner.held || (state == "ready" && report.lamps == 0));
         let available = self.owner.acquire(ready, now);
         if self
@@ -547,16 +608,10 @@ impl Monitor {
         {
             self.last_signal_at = now;
         }
-        self.intent.seq = self.intent.seq.wrapping_add(1);
-        if self.intent.seq == 0 {
-            self.intent.seq = 1;
+        if write_after_read(renewed, op) {
+            self.write_command(key, report.nonce, report.stamp, op, ttl)
+                .await?;
         }
-        let packet = command(key, report.nonce, report.stamp, self.intent.seq, op, ttl);
-        self.write(CONTROL, &packet, TIMEOUT).await?;
-        if self.sent.len() == 6 {
-            self.sent.pop_front();
-        }
-        self.sent.push_back(self.intent.seq);
         if let Some(ident) = ident {
             self.last_command = Some(json!({"id": ident, "seq": self.intent.seq, "time": now}));
             self.intent.inflight = Some((self.intent.seq, ident, now));
@@ -848,6 +903,7 @@ pub fn start() -> Arc<Shared> {
                     intent: Intent::new(monotonic()),
                     attrs: None,
                     session: None,
+                    board_report: None,
                     next_start: 0.,
                     source: None,
                     params: None,
@@ -868,4 +924,27 @@ pub fn start() -> Arc<Shared> {
         eprintln!("B1 monitor startup: {error}");
     }
     shared
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// test_owned_hold_renews_before_slow_metadata_read's offroad,
+    /// CanfdBlinkerControl and CanfdBlinkerKick: no output lease, so nothing
+    /// is renewed or started.
+    #[test]
+    fn output_is_allowed_onroad_unless_spas_or_the_kick_owns_it() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::for_runtime_at(root.path()).unwrap();
+        assert!(!external_output_allowed(None));
+        assert!(!external_output_allowed(Some(&params))); // offroad
+        params.put_bool("IsOnroad", true).unwrap();
+        assert!(external_output_allowed(Some(&params)));
+        for owner in ["CanfdBlinkerControl", "CanfdBlinkerKick"] {
+            params.put_bool(owner, true).unwrap();
+            assert!(!external_output_allowed(Some(&params)), "{owner}");
+            params.put_bool(owner, false).unwrap();
+        }
+    }
 }
