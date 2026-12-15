@@ -8,6 +8,7 @@ mod pv5;
 mod road_horizon;
 pub mod section_average;
 pub mod speedcam;
+pub mod tbt;
 use super::{parameters::setting_int, wire::Values, Error};
 use openpilot_params::Params;
 pub use profile::{EventType, Profile};
@@ -39,6 +40,9 @@ pub struct Output {
     /// carState.vehicleNaviExitPoints: (source, side, distance m, length m).
     #[serde(default)]
     pub exit_points: Vec<(u8, u8, f64, f64)>,
+    /// carState.vehicleNaviTurn* from the stock TBT (0x2A3).
+    #[serde(default)]
+    pub tbt: tbt::TbtOutput,
 }
 
 pub struct Input<'a> {
@@ -58,6 +62,10 @@ pub struct Input<'a> {
     pub stub: Option<&'a Values>,
     /// Every stub frame accepted in this CAN update with its receipt time.
     pub stub_batch: &'a [(u64, Values)],
+    /// Last stock TBT frame of the optional 0x2A3 receiver.
+    pub tbt: Option<&'a tbt::Frame>,
+    pub v_ego: f64,
+    pub yaw_rate: f64,
     pub profile_timestamp: u64,
     pub profile_4b8_timestamp: u64,
     pub position_timestamp: u64,
@@ -115,6 +123,7 @@ pub struct Navigation {
     pub pv5_section_previous: bool,
     pub pv5_completed_speed: f64,
     pub curve: curve::CurveState,
+    pub tbt: tbt::Tbt,
     next_event: u64,
 }
 
@@ -165,6 +174,7 @@ impl Navigation {
             pv5_section_previous: false,
             pv5_completed_speed: 0.,
             curve: curve::CurveState::default(),
+            tbt: tbt::Tbt::default(),
             next_event: 0,
         }
     }
@@ -271,6 +281,9 @@ mod ev4_tests {
             ramp_4b0: None,
             stub: None,
             stub_batch: &[],
+            tbt: None,
+            v_ego: 0.,
+            yaw_rate: 0.,
             profile_timestamp: 0,
             profile_4b8_timestamp: 0,
             position_timestamp: 0,

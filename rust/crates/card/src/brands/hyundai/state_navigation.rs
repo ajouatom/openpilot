@@ -22,6 +22,9 @@ pub struct NavigationData {
     ramp_4b0: Option<Values>,
     stub: Option<Values>,
     stub_batch: Vec<(u64, Values)>,
+    tbt: Option<super::navigation::tbt::Frame>,
+    v_ego: f64,
+    yaw_rate: f64,
     profile_timestamp: u64,
     profile_4b8_timestamp: u64,
     position_timestamp: u64,
@@ -60,6 +63,9 @@ impl NavigationData {
             ramp_4b0: self.ramp_4b0.as_ref(),
             stub: self.stub.as_ref(),
             stub_batch: &self.stub_batch,
+            tbt: self.tbt.as_ref(),
+            v_ego: self.v_ego,
+            yaw_rate: self.yaw_rate,
             profile_timestamp: self.profile_timestamp,
             profile_4b8_timestamp: self.profile_4b8_timestamp,
             position_timestamp: self.position_timestamp,
@@ -115,6 +121,13 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
                 Some(8),
             )
         },
+        tbt: state
+            .inputs
+            .navi_tbt
+            .as_ref()
+            .and_then(super::navigation::tbt::Frame::read),
+        v_ego: 0.,
+        yaw_rate: 0.,
         profile_timestamp: timestamp(
             state,
             Channel::Pt,
@@ -213,12 +226,18 @@ pub fn update(
     canfd: bool,
     accel_rising: bool,
 ) -> Result<(), Error> {
-    let blinkers = {
+    let (blinkers, v_ego, yaw_rate) = {
         let reader = ret.reborrow_as_reader();
-        [reader.get_left_blinker(), reader.get_right_blinker()]
+        (
+            [reader.get_left_blinker(), reader.get_right_blinker()],
+            f64::from(reader.get_v_ego()),
+            f64::from(reader.get_yaw_rate()),
+        )
     };
     let mut data = data(state)?;
     data.blinkers = blinkers;
+    data.v_ego = v_ego;
+    data.yaw_rate = yaw_rate;
     let input = data.input();
     let changed = state.navigation.refresh(&state.settings)?;
     if canfd && state.navigation.params_counter == 0 {
@@ -317,6 +336,11 @@ pub fn update(
         ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
         ret.set_vehicle_navi_frw_info(output.curve.frw_info);
         ret.set_vehicle_navi_controlled_access_road(output.controlled_access_road);
+        ret.set_vehicle_navi_turn_info(output.tbt.turn_info);
+        ret.set_vehicle_navi_turn_distance(float32(output.tbt.distance)?);
+        ret.set_vehicle_navi_turn_next_distance(float32(output.tbt.next_distance)?);
+        ret.set_vehicle_navi_turn_display_type(output.tbt.display_type);
+        ret.set_vehicle_navi_turn_source(output.tbt.source);
         let count = u32::try_from(output.exit_points.len()).map_err(|_| Error::Numeric)?;
         let mut points = ret.reborrow().init_vehicle_navi_exit_points(count);
         for (index, &(source, side, distance, length)) in (0..count).zip(&output.exit_points) {

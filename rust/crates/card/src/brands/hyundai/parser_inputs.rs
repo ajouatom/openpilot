@@ -21,6 +21,8 @@ pub struct Inputs {
     pub alt: Option<Parser>,
     /// Comma Pedal sensor parser (`Bus.party`), only on configured cars.
     pub pedal: Option<Parser>,
+    /// joongyu01 `Bus.navi`: optional 24-byte stock TBT (0x2A3) receiver on ECAN.
+    pub navi_tbt: Option<Parser>,
     pub captures: BTreeMap<&'static str, (Channel, &'static str)>,
     /// Per message: the frame timestamp it was built from and its signal map.
     pub(crate) values_cache:
@@ -113,12 +115,19 @@ impl Inputs {
             }
             None => None,
         };
+        // Optional: a missing DBC leaves TBT unavailable, never stops card.
+        let navi_tbt = if fd {
+            super::navigation::tbt::receiver(path, config.bus.ecan, now)
+        } else {
+            None
+        };
         Ok(Self {
             diagnostics: super::diagnostics::Diagnostics::default(),
             pt,
             cam: Parser::new(dbc, if fd { config.bus.cam } else { 2 }, now),
             alt,
             pedal,
+            navi_tbt,
             captures: BTreeMap::new(),
             values_cache: Default::default(),
         })
@@ -160,6 +169,9 @@ impl Inputs {
         }
         if let Some(pedal) = &mut self.pedal {
             pedal.update(packets)?;
+        }
+        if let Some(tbt) = &mut self.navi_tbt {
+            tbt.update(packets)?;
         }
         Ok(())
     }
@@ -449,5 +461,44 @@ mod tests {
             .capture((Channel::Pt, "HDA_INFO_4A3", "hda_info_4a3"), false, 0)
             .unwrap());
         assert!(inputs.captured("hda_info_4a3").unwrap().is_some());
+    }
+
+    // joongyu01 test_canfd_tbt_variant / test_common_navi_tbt: checksum and the 24-byte layout.
+    #[test]
+    fn stock_tbt_receiver_accepts_only_checksummed_frames() {
+        let current = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let mut inputs = Inputs::new(&current, &canfd("HYUNDAI_IONIQ_5_PE"), 0).unwrap();
+        let receiver = inputs.navi_tbt.as_ref().expect("receiver");
+        let mut packer = openpilot_can::packer::Packer::new(Arc::clone(&receiver.dbc));
+        let data = packer
+            .pack(
+                super::super::navigation::tbt::MESSAGE,
+                &[("TBT_DISPLAY_TYPE", 70.), ("TBT_DISTANCE_TURN_POINT", 350.)],
+                None,
+            )
+            .unwrap();
+        assert_eq!(data.len(), 24);
+        let mut corrupt = data.clone();
+        corrupt[12] ^= 1;
+        for (mono_time, data) in [(1_000_000_000, data), (1_200_000_000, corrupt)] {
+            let frame = openpilot_can::Frame {
+                address: 0x2A3,
+                bus: 0,
+                data,
+            };
+            inputs
+                .update(&[Packet {
+                    mono_time,
+                    frames: vec![frame],
+                }])
+                .unwrap();
+        }
+        let tbt = super::super::navigation::tbt::Frame::read(inputs.navi_tbt.as_ref().unwrap())
+            .expect("frame");
+        assert_eq!(tbt.values["TBT_DISTANCE_TURN_POINT"], 350.);
+        assert_eq!(tbt.values["TBT_DISPLAY_TYPE"], 70.);
+        assert_eq!(tbt.raw.len(), 24);
+        assert_eq!((tbt.timestamp, tbt.now), (1_000_000_000, 1_200_000_000));
     }
 }
