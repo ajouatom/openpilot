@@ -5,6 +5,7 @@ pub mod display;
 pub mod noo;
 pub mod output;
 pub mod pmtiles;
+pub mod policy;
 pub mod preview;
 #[cfg(feature = "native")]
 pub mod remote;
@@ -12,6 +13,7 @@ pub mod renderer;
 pub mod route;
 pub mod tiles;
 pub mod vector_tile;
+pub mod vehicle_navi_route;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

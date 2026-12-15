@@ -169,6 +169,21 @@ pub fn migrate_jetlink_join(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// NavModelCommand became 1 by default (2026-12-15): carrot always gives the
+/// model the command input. A device that stored the old default 0 is switched
+/// to 1 once; a later choice of 0, and the NOO input 2, stay.
+pub fn migrate_nav_model_command(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "NavModelCommandDefaulted";
+    if params.get(MARKER)?.is_none() {
+        // The value first, so an interruption leaves the migration retryable.
+        if params.get("NavModelCommand")?.as_deref() == Some(b"0") {
+            params.put("NavModelCommand", b"1")?;
+        }
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
 pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error> {
     params.put_bool("IsOnroad", started)?;
     params.put_bool("IsOffroad", !started)
@@ -307,5 +322,23 @@ mod tests {
         let new = Store::with(&[]);
         migrate_jetlink_join(&new).unwrap();
         assert_eq!(new.value("JetlinkJoinDriving").as_deref(), Some(&b"1"[..]));
+    }
+
+    #[test]
+    fn nav_model_command_turns_on_once_and_a_later_zero_stays() {
+        let old = Store::with(&[("NavModelCommand", b"0")]);
+        migrate_nav_model_command(&old).unwrap();
+        assert_eq!(old.value("NavModelCommand").as_deref(), Some(&b"1"[..]));
+        // the driver switches it off again: the next start keeps that
+        old.put("NavModelCommand", b"0").unwrap();
+        migrate_nav_model_command(&old).unwrap();
+        assert_eq!(old.value("NavModelCommand").as_deref(), Some(&b"0"[..]));
+        // the NOO input stays; a new device takes the default from set_defaults
+        let noo = Store::with(&[("NavModelCommand", b"2")]);
+        migrate_nav_model_command(&noo).unwrap();
+        assert_eq!(noo.value("NavModelCommand").as_deref(), Some(&b"2"[..]));
+        let new = Store::with(&[]);
+        migrate_nav_model_command(&new).unwrap();
+        assert_eq!(new.value("NavModelCommand"), None);
     }
 }
