@@ -234,6 +234,27 @@ pub fn instruction(
             item.set_type(next.0);
             item.set_modifier(next.1);
         }
+    } else if state.vehicle_tbt.active && state.nav.turn_info > 0 {
+        // carrot_serv: the stock TBT maneuver (Valhalla names), one maneuver.
+        match crate::serv::vehicle_tbt_maneuver(state.vehicle_tbt.display_type, state.nav.turn_info) {
+            Some((kind, modifier)) => {
+                event.set_valid(true);
+                let distance = state.nav.x_turn_distance.max(0.);
+                let text = state.nav.main_text.as_str();
+                stock_instruction(event.init_nav_instruction_carrot(), state, (kind, modifier, distance, text))?;
+            }
+            None => {
+                event.init_nav_instruction_carrot();
+            }
+        }
+    } else if let Some(g) = &state.vehicle_tbt.guidance {
+        // Stock straight (continue) or roundabout guidance: no ATC.
+        event.set_valid(true);
+        stock_instruction(
+            event.init_nav_instruction_carrot(),
+            state,
+            (g.kind, g.modifier, g.distance, g.label),
+        )?;
     } else if let Some(fallback) = fallback.filter(|_| !external_route_connected(state)) {
         // carrot_serv.py: with no Carrot route app connected, navd's (Mapbox)
         // instruction is republished, valid, so a destination set on Carrot
@@ -259,6 +280,28 @@ pub fn instruction(
     Ok(capnp::serialize::write_message_to_words(&output))
 }
 
+fn stock_instruction(
+    mut instruction: nav_instruction::Builder<'_>,
+    state: &CarrotServ,
+    (kind, modifier, distance, text): (&str, &str, f64, &str),
+) -> Result<(), Error> {
+    let limit = if state.nav.road_limit > 0. {
+        state.nav.road_limit / 3.6
+    } else {
+        0.
+    };
+    instruction.set_speed_limit(float(limit)?);
+    instruction.set_maneuver_distance(float(distance)?);
+    instruction.set_maneuver_primary_text(text);
+    instruction.set_maneuver_type(kind);
+    instruction.set_maneuver_modifier(modifier);
+    let mut item = instruction.init_all_maneuvers(1).get(0);
+    item.set_distance(float(distance)?);
+    item.set_type(kind);
+    item.set_modifier(modifier);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +309,139 @@ mod tests {
     fn serv() -> CarrotServ {
         let settings = serde_json::from_value(serde_json::json!({"bump_speed":0.,"bump_time":0.,"bump_end_distance":0.,"control_end":0.,"rear_hold_distance":0.,"control_mode":0,"vehicle_can_control":0,"school_control":false,"camera_control_mode":0,"safety_factor":0.,"deceleration":0.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
         CarrotServ::new(settings)
+    }
+
+    fn read_instruction(bytes: &[u8]) -> (bool, String, String, f32, u32) {
+        let mut slice = bytes;
+        let message =
+            capnp::serialize::read_message_from_flat_slice(&mut slice, capnp::message::ReaderOptions::new())
+                .unwrap();
+        let event = message.get_root::<event::Reader>().unwrap();
+        let event::NavInstructionCarrot(Ok(i)) = event.which().unwrap() else {
+            panic!("not navInstructionCarrot");
+        };
+        (
+            event.get_valid(),
+            i.get_maneuver_type().unwrap().to_str().unwrap().to_owned(),
+            i.get_maneuver_modifier().unwrap().to_str().unwrap().to_owned(),
+            i.get_maneuver_distance(),
+            i.get_all_maneuvers().unwrap().len(),
+        )
+    }
+
+    fn stock_decision(state: &mut CarrotServ, car: crate::serv::CarState) -> Decision {
+        state.tick(crate::serv::TickInput {
+            now: 1.,
+            car: Some(car),
+            selfdrive_alive: true,
+            distance_traveled: 0.,
+            vision_speed: 250.,
+            route_speed: 250.,
+            gps: Default::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+            path_bend: None,
+        })
+    }
+
+    /// carrot_serv test_vehicle_bump_active_carrot_does_not_clobber_stock_navi_instruction
+    /// and test_carplay_tmap_0x2a3_0x41_straight_and_0x93_0x95_ramps
+    #[test]
+    fn stock_tbt_publishes_its_own_instruction_and_a_stock_bump_none() {
+        let mut state = serv();
+        state.settings.vehicle_can_control = 1;
+        state.settings.control_mode = 2;
+        state.settings.bump_end_distance = 2.;
+        state.settings.bump_speed = 25.;
+        state.settings.bump_time = 4.;
+        state.settings.deceleration = 1.2;
+        state.settings.auto_turn_control = 2;
+        state.settings.auto_turn_speed = 25.;
+        state.settings.auto_turn_end = 5.;
+        let car = crate::serv::CarState {
+            v_ego: 30. / 3.6,
+            speed_limit: 50.,
+            speed_bump_distance: 20.,
+            vehicle_navi_active: true,
+            vehicle_navi_available: true,
+            vehicle_navi_turn_info: 2,
+            vehicle_navi_turn_distance: 80.,
+            vehicle_navi_turn_display_type: 0x10,
+            ..Default::default()
+        };
+        let decision = stock_decision(&mut state, car.clone());
+        assert_eq!(state.nav.active_carrot, 5);
+        assert!(!state.vehicle_tbt.active);
+        assert!(!read_instruction(&instruction(&state, &decision, None, 1).unwrap()).0);
+        state.settings.vehicle_navi_route_drive = true;
+        let decision = stock_decision(&mut state, car.clone());
+        assert_eq!(state.nav.active_carrot, 5);
+        assert!(state.vehicle_tbt.active);
+        let (valid, kind, modifier, distance, count) =
+            read_instruction(&instruction(&state, &decision, None, 1).unwrap());
+        assert!(valid);
+        assert_eq!((kind.as_str(), modifier.as_str(), count), ("turn", "right", 1));
+        assert!((distance - 80.).abs() < 1e-3);
+        // CarPlay 0x41 straight: no ATC, a continue/straight instruction
+        let straight = crate::serv::CarState {
+            vehicle_navi_turn_info: 9,
+            vehicle_navi_turn_distance: 1200.,
+            vehicle_navi_turn_display_type: 0x41,
+            ..car.clone()
+        };
+        let decision = stock_decision(&mut state, straight);
+        assert_eq!((state.nav.turn_info, decision.atc_type.as_str()), (-1, "none"));
+        let (valid, kind, modifier, distance, _) =
+            read_instruction(&instruction(&state, &decision, None, 1).unwrap());
+        assert!(valid);
+        assert_eq!((kind.as_str(), modifier.as_str()), ("continue", "straight"));
+        assert!((distance - 1200.).abs() < 1e-3);
+        state.settings.vehicle_navi_route_drive = false;
+        let decision = stock_decision(&mut state, car);
+        assert!(!state.vehicle_tbt.active);
+        assert!(!read_instruction(&instruction(&state, &decision, None, 1).unwrap()).0);
+    }
+
+    /// test_stock_atc_applies_separate_settings_only_to_stock_guidance
+    #[test]
+    fn separate_stock_atc_settings_apply_only_to_stock_guidance() {
+        for (separate, mode, expected_turn, expected_speed, slows) in [
+            (false, 0, true, 30., true),
+            (true, 0, false, 15., false),
+            (true, 1, true, 15., false),
+            (true, 2, true, 15., true),
+            (true, 3, false, 15., true),
+        ] {
+            let mut state = serv();
+            state.settings.vehicle_navi_route_drive = true;
+            state.settings.vehicle_navi_atc_separate = separate;
+            state.settings.vehicle_navi_atc_mode = mode;
+            state.settings.vehicle_navi_atc_turn_speed = 15.;
+            state.settings.vehicle_navi_atc_turn_end = 12.;
+            state.settings.vehicle_navi_atc_map_change = true;
+            state.settings.auto_turn_control = 2;
+            state.settings.auto_turn_speed = 30.;
+            state.settings.auto_turn_end = 5.;
+            state.settings.deceleration = 1.5;
+            state.speed.atc_activate_count = 1;
+            let car = crate::serv::CarState {
+                v_ego: 20.,
+                vehicle_navi_turn_info: 2,
+                vehicle_navi_turn_distance: 35.,
+                vehicle_navi_turn_display_type: 0x43,
+                ..Default::default()
+            };
+            let decision = stock_decision(&mut state, car);
+            assert!(state.vehicle_tbt.active);
+            assert_eq!(decision.atc_type != "none", expected_turn, "{separate} {mode}");
+            assert_eq!(decision.source == "hda_atc", slows, "{separate} {mode}");
+            let shown = state.command.command == "DISPLAY" && state.command.argument == "MAP";
+            assert_eq!(shown, separate, "{separate} {mode}");
+            let atc = state.auto_turn((2, 35.), None, false);
+            assert_eq!(atc.speed, expected_speed);
+            let end = if separate { 12. } else { 5. };
+            assert!((atc.distance - end * expected_speed / 3.6).abs() < 1e-9);
+        }
     }
 
     /// navd's instruction stands in only while no external navigation is

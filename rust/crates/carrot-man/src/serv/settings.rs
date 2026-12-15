@@ -78,6 +78,24 @@ pub struct Settings {
     /// UseHiPass (default off): no ATC slowdown at a tollgate.
     #[serde(default)]
     pub use_hipass: bool,
+    /// VehicleNaviRouteDrive (default off): stock-navigation TBT drives ATC
+    /// without an external navigation (vehicle_tbt.rs).
+    #[serde(default)]
+    pub vehicle_navi_route_drive: bool,
+    /// VehicleNaviAtcSeparateSettings and the VehicleNaviAtc* values used
+    /// instead of AutoTurnControl* while stock TBT drives ATC.
+    #[serde(default)]
+    pub vehicle_navi_atc_separate: bool,
+    #[serde(default)]
+    pub vehicle_navi_atc_mode: i64,
+    #[serde(default)]
+    pub vehicle_navi_atc_turn_speed: f64,
+    #[serde(default)]
+    pub vehicle_navi_atc_highway_speed: f64,
+    #[serde(default)]
+    pub vehicle_navi_atc_turn_end: f64,
+    #[serde(default)]
+    pub vehicle_navi_atc_map_change: bool,
     pub curve_lower_limit: f64,
     /// AutoCurveSpeedTurnLowerLimit (km/h, 0 = off): the vision and route
     /// curve floor near an intersection turn, in place of curve_lower_limit.
@@ -196,6 +214,16 @@ impl Settings {
             atc_gap_seek: params.get("AtcGapSeek")?.is_some() && integer("AtcGapSeek")? == 1,
             atc_merge: params.get("AtcMerge")?.is_some() && integer("AtcMerge")? == 1,
             use_hipass: params.get_bool("UseHiPass")?,
+            vehicle_navi_route_drive: params.get_bool("VehicleNaviRouteDrive")?,
+            vehicle_navi_atc_separate: params.get_bool("VehicleNaviAtcSeparateSettings")?,
+            // carrot_serv `_get_int_param(key, default)`: the default when unreadable.
+            vehicle_navi_atc_mode: integer("VehicleNaviAtcMode").unwrap_or(0),
+            vehicle_navi_atc_turn_speed: integer("VehicleNaviAtcTurnSpeed").unwrap_or(20) as f64,
+            vehicle_navi_atc_highway_speed: (integer("VehicleNaviAtcHighwaySpeed").unwrap_or(0)
+                as f64)
+                .clamp(0., 120.),
+            vehicle_navi_atc_turn_end: integer("VehicleNaviAtcTurnEnd").unwrap_or(6) as f64,
+            vehicle_navi_atc_map_change: params.get_bool("VehicleNaviAtcMapChange")?,
             curve_lower_limit: num_traits::ToPrimitive::to_f64(&curve_lower)
                 .ok_or(crate::Error::Contract("curve lower limit conversion"))?,
             // Unset or unreadable means off: the ordinary floor everywhere.

@@ -16,6 +16,88 @@ pub const ADAPTIVE_MAIN_LIMIT_RATIO: f64 = 0.6;
 pub const APPROACH_LATCH_DIST_M: f64 = 400.;
 /// A junction this far (m) before the TBT point belongs to it.
 pub const EXIT_TAPER_TBT_MAX_GAP_M: f64 = 200.;
+/// Stock/CarPlay slight left (0x47, 0x0D) and right (0x42, 0x51, 0x2C) are
+/// no 90 deg corners: at least this (km/h, up to the road limit).
+pub const SLIGHT_TURN_MIN_KPH: f64 = 40.;
+pub const SLIGHT_TURN_DISPLAY_TYPES: [u8; 5] = [0x47, 0x42, 0x51, 0x2C, 0x0D];
+/// A confirmed exit taper reaches the ramp speed this much earlier (s).
+pub const RAMP_TAPER_LEAD_S: f64 = 2.;
+/// City turns by the junction angle mapsd measures: sharp keeps the turn
+/// speed, moderate eases toward 40 km/h, shallow barely slows.
+const TURN_SHARP_DEG: f64 = 70.;
+const TURN_MODERATE_DEG: f64 = 30.;
+const TURN_SHALLOW_DEG: f64 = 15.;
+const TURN_MODERATE_KPH: f64 = 40.;
+
+/// carrot_serv `atc_city_turn_speed` (angle None = unknown).
+pub fn city_turn_speed(
+    angle: Option<f64>,
+    turn_speed: f64,
+    road_speed: f64,
+    approach_kph: f64,
+) -> f64 {
+    let Some(angle) = angle.filter(|a| *a < TURN_SHARP_DEG) else {
+        return turn_speed;
+    };
+    let target = if angle >= TURN_MODERATE_DEG {
+        super::turn::interpolate(
+            angle,
+            &[TURN_MODERATE_DEG, TURN_SHARP_DEG],
+            &[TURN_MODERATE_KPH, turn_speed],
+        )
+    } else {
+        let near = TURN_MODERATE_KPH.max(ADAPTIVE_KEEP_RATIO * approach_kph);
+        super::turn::interpolate(
+            angle,
+            &[TURN_SHALLOW_DEG, TURN_MODERATE_DEG],
+            &[near, TURN_MODERATE_KPH],
+        )
+    };
+    let target = if road_speed > 0. {
+        target.min(road_speed)
+    } else {
+        target
+    };
+    turn_speed.max(target)
+}
+
+/// carrot_serv `_atc_confirmed_exit_taper`: the armed ramp profile, the
+/// junction on the fork's side within 200 m of the TBT point and before the
+/// curve, and the car in the exit lane (or next to it).
+pub fn confirmed_exit_taper(
+    car: &CarState,
+    curve_enabled: bool,
+    turn_info: i64,
+    tbt_distance: f64,
+) -> bool {
+    if !car.can_valid
+        || !matches!(turn_info, 3 | 4)
+        || !car.vehicle_navi_curve_is_ramp
+        || !curve_enabled
+        || car.vehicle_navi_junction_type != 1
+        || i64::from(car.vehicle_navi_junction_side) != turn_info - 2
+    {
+        return false;
+    }
+    let taper = car.vehicle_navi_junction_distance;
+    if !((0. ..=EXIT_TAPER_TBT_MAX_GAP_M).contains(&(tbt_distance - taper))
+        && 0. <= taper
+        && taper < car.vehicle_navi_curve_distance)
+    {
+        return false;
+    }
+    let lane = i64::from(car.vehicle_navi_current_lane);
+    let count = i64::from(car.vehicle_navi_lane_count);
+    let exit = i64::from(car.vehicle_navi_junction_lane);
+    if !(1 <= lane && lane <= count && count < 15) {
+        return false;
+    }
+    if turn_info == 3 {
+        lane <= 2 && exit == 1
+    } else {
+        (exit == count || exit == count + 1) && exit - lane <= 1
+    }
+}
 
 /// max(ADAPTIVE_MIN_KPH, 0.6 x main limit, 0.8 x approach).
 pub fn adaptive_speed(approach_kph: f64, main_limit_kph: f64) -> f64 {
@@ -124,7 +206,57 @@ impl KeepMainline {
 
 #[cfg(test)]
 mod tests {
-    use super::{highway, CarState};
+    use super::{city_turn_speed, confirmed_exit_taper, highway, CarState};
+
+    /// test_atc_city_turn_speed_follows_junction_angle
+    #[test]
+    fn a_city_turn_follows_its_junction_angle() {
+        for (angle, road, approach, expected) in [
+            (None, 60., 60., 25.),
+            (Some(90.), 60., 60., 25.),
+            (Some(70.), 60., 60., 25.),
+            (Some(50.), 60., 60., 32.5),
+            (Some(30.), 60., 60., 40.),
+            (Some(22.5), 60., 60., 44.),
+            (Some(10.), 60., 60., 48.),
+            (Some(10.), 30., 60., 30.),
+            (Some(10.), 60., 40., 40.),
+        ] {
+            let speed = city_turn_speed(angle, 25., road, approach);
+            assert!((speed - expected).abs() < 1e-9, "{angle:?}: {speed}");
+        }
+    }
+
+    /// test_armed_ramp_speed_anticipates_only_the_confirmed_exit_taper
+    #[test]
+    fn only_a_confirmed_exit_taper_advances_the_ramp_speed() {
+        for (turn, side, lane, taper, expected) in [
+            (4, 2, 4, 130., true),
+            (3, 1, 1, 130., true),
+            (4, 1, 4, 130., false),
+            (4, 2, 2, 130., false),
+            (4, 2, 4, 10., false),
+        ] {
+            let car = CarState {
+                can_valid: true,
+                vehicle_navi_curve_is_ramp: true,
+                vehicle_navi_curve_distance: 415.,
+                vehicle_navi_junction_type: 1,
+                vehicle_navi_junction_side: side,
+                vehicle_navi_junction_distance: taper,
+                vehicle_navi_junction_lane: if side == 2 { 5 } else { 1 },
+                vehicle_navi_current_lane: lane,
+                vehicle_navi_lane_count: 4,
+                ..CarState::default()
+            };
+            assert_eq!(
+                confirmed_exit_taper(&car, true, turn, 285.),
+                expected,
+                "{turn} {side} {lane} {taper}"
+            );
+            assert!(!confirmed_exit_taper(&car, false, turn, 285.));
+        }
+    }
     use crate::sources::{Control, Lifecycle, Snapshot, Source};
 
     fn snapshot(source: Source, category: Option<i64>, valid: bool) -> Snapshot {

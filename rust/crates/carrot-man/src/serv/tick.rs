@@ -108,6 +108,7 @@ impl CarrotServ {
             self.nav.goal_distance = 0.;
         }
         let mut debug_text = String::new();
+        let mapbox_active = !route_connected && input.nav_instruction.is_some();
         if !route_connected {
             // c5bbdfd8f: Mapbox has no next-TBT field. Never keep an old
             // external turn, or a Mapbox turn once its instruction is stale.
@@ -152,6 +153,7 @@ impl CarrotServ {
                 );
             }
         }
+        self.apply_vehicle_tbt(car, delta, input.now, mapbox_active);
         let (rear_speed, rear_remaining) = self.rear_camera(car, delta);
         // GpsSpeedCalib: camera and section targets mean true speed (not
         // cruise, curve or bump targets).
@@ -213,6 +215,29 @@ impl CarrotServ {
         let mut vehicle_curve_is_ramp = false;
         let mut school = 250.;
         let mut section = 250.;
+        // carrot_serv `_update_map_ramp_curves`: mapsd's ramp curves stand in
+        // only while stock navigation has no curve data of its own.
+        let ramp_target = car
+            .filter(|c| {
+                self.settings.vehicle_ramp_curve_control
+                    && !self.speed.external_active
+                    && self.vehicle_tbt.active
+                    && c.vehicle_navi_curve_road_allowed
+                    && !Self::vehicle_curve_available(c)
+            })
+            .map(|_| {
+                (
+                    self.settings.curve_lower_limit,
+                    self.settings.vehicle_curve_speed_factor,
+                )
+            });
+        self.map_ramp.update(
+            input.now,
+            v_ego,
+            self.speed.fork_cancel.paused,
+            ramp_target,
+            super::map_status::read_ramp_status,
+        );
         let bump_distance = self.speed.bump_hold.update(
             car,
             self.vehicle_bump_enabled(),
@@ -241,6 +266,13 @@ impl CarrotServ {
             }
             vehicle_curve = self.vehicle_curve_speed(car);
             vehicle_curve_is_ramp = car.vehicle_navi_curve_is_ramp;
+            let map_ramp = self.map_ramp.speed(
+                self.settings.vehicle_curve_control_end,
+                self.settings.deceleration,
+            );
+            if map_ramp < vehicle_curve {
+                (vehicle_curve, vehicle_curve_is_ramp) = (map_ramp, true);
+            }
             if vehicle_curve < 250. {
                 self.nav.active_carrot = 6;
             }
@@ -267,7 +299,12 @@ impl CarrotServ {
             route_connected,
             car,
         );
-        self.speed.atc_road = (highway, highway);
+        // Stock navigation also knows an IC/JC ramp (LinkClass 2), where forks
+        // carry ramp speed signs.
+        let controlled_access = highway
+            || (self.vehicle_tbt.active
+                && car.is_some_and(|c| c.can_valid && c.vehicle_navi_curve_road_allowed));
+        self.speed.atc_road = (highway, controlled_access);
         let mut atc = self.auto_turn((self.nav.turn_info, self.nav.x_turn_distance), car, true);
         let mut next_atc = self.auto_turn(
             (self.nav.next_turn_info, self.nav.x_next_turn_distance),
@@ -276,11 +313,16 @@ impl CarrotServ {
         );
         self.note_turn(&atc.kind, input.now);
         let curve_floor = self.curve_floor(input.now);
-        if !matches!(self.settings.auto_turn_control, 2 | 3) {
+        let atc_mode = if self.vehicle_tbt.active && self.settings.vehicle_navi_atc_separate {
+            self.settings.vehicle_navi_atc_mode
+        } else {
+            self.settings.auto_turn_control
+        };
+        if !matches!(atc_mode, 2 | 3) {
             atc.desired = 250.;
             next_atc.desired = 250.;
         }
-        if !matches!(self.settings.auto_turn_control, 1 | 2) {
+        if !matches!(atc_mode, 1 | 2) {
             atc.kind = "none".into();
         }
         let ahead = self.nav.merge_ahead.take();
@@ -338,7 +380,14 @@ impl CarrotServ {
             f64::INFINITY
         };
         let mut candidates = [
-            (atc.desired, "atc"),
+            (
+                atc.desired,
+                if self.vehicle_tbt.active {
+                    "hda_atc"
+                } else {
+                    "atc"
+                },
+            ),
             (next_atc.desired, "atc2"),
             (sdi_speed, sdi_source),
             (vehicle_camera, "hda"),
@@ -443,7 +492,7 @@ impl CarrotServ {
             .into();
         let provider = if matches!(
             source.as_str(),
-            "hda" | "hda_bump" | "hda_section" | "hda_curve" | "hda_ramp" | "school"
+            "hda" | "hda_bump" | "hda_section" | "hda_curve" | "hda_ramp" | "hda_atc" | "school"
         ) {
             "hda"
         } else if owner.is_some()
