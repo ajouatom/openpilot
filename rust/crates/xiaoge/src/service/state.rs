@@ -153,6 +153,12 @@ pub struct State {
     /// Bumped on every enable/disable so an inference that raced the switch
     /// can be recognised and dropped.
     pub bsd_generation: u64,
+    /// `OnnxCarrotRecognizer`: road camera uses the Jetlink App Carrot
+    /// recognizer instead of the comma `lane.onnx` model when 1 (default 0).
+    pub recognizer_enabled: bool,
+    /// Bumped on every switch between `lane.onnx` and the Carrot recognizer so
+    /// an in-flight inference racing the toggle is dropped.
+    pub recognizer_generation: u64,
 }
 
 impl State {
@@ -168,6 +174,25 @@ impl State {
         self.followup_until = [0.0; 2];
         self.metrics[0].last_inference = 0.0;
         self.bsd_enabled = enabled;
+        true
+    }
+
+    /// Switches the road camera between the default `lane.onnx` model (`false`)
+    /// and the Jetlink App Carrot recognizer (`true`), clearing stale lane and
+    /// recognizer results.
+    pub fn set_recognizer_enabled(&mut self, enabled: bool) -> bool {
+        if enabled == self.recognizer_enabled {
+            return false;
+        }
+        self.recognizer_generation += 1;
+        self.lane = ResultData::failed(String::new());
+        self.lane_updated = 0;
+        self.recognition = crate::lane::Recognition::default();
+        self.recognition_updated = 0;
+        self.recognition_status = serde_json::Value::Null;
+        self.compute_status[1] = None;
+        self.metrics[1].last_inference = 0.0;
+        self.recognizer_enabled = enabled;
         true
     }
 
@@ -223,6 +248,8 @@ impl State {
             followup_until: [0.0; 2],
             bsd_enabled: false,
             bsd_generation: 0,
+            recognizer_enabled: false,
+            recognizer_generation: 0,
         }
     }
 
@@ -351,5 +378,50 @@ mod tests {
         let on = text(&state);
         assert!(on.contains("\"bsdEnabled\": true"), "{on}");
         assert!(!on.contains("visual BSD is disabled"), "{on}");
+    }
+
+    #[test]
+    fn recognizer_toggle_defaults_off_and_clears_road_results_on_switch() {
+        let mut state = detecting();
+        assert!(!state.recognizer_enabled);
+        assert_eq!(state.recognizer_generation, 0);
+
+        state.lane = ResultData {
+            valid: true,
+            ..ResultData::failed(String::new())
+        };
+        state.lane_updated = 10_000_000_000;
+        state.recognition_updated = 10_000_000_000;
+        state.recognition_status = serde_json::json!({"connected": true});
+        state.metrics[1].last_inference = 9.5;
+
+        assert!(state.set_recognizer_enabled(true));
+        assert!(state.recognizer_enabled);
+        assert_eq!(state.recognizer_generation, 1);
+        assert!(!state.lane.valid);
+        assert_eq!(state.lane_updated, 0);
+        assert_eq!(state.recognition_updated, 0);
+        assert!(state.recognition_status.is_null());
+        assert_eq!(state.metrics[1].last_inference, 0.0);
+
+        assert!(!state.set_recognizer_enabled(true));
+        assert_eq!(state.recognizer_generation, 1);
+
+        let on = state
+            .status(10.0, 10_000_000_000)
+            .unwrap()
+            .to_json()
+            .unwrap();
+        assert!(on.contains("\"recognizerEnabled\": true"), "{on}");
+
+        assert!(state.set_recognizer_enabled(false));
+        assert!(!state.recognizer_enabled);
+        assert_eq!(state.recognizer_generation, 2);
+        let off = state
+            .status(10.0, 10_000_000_000)
+            .unwrap()
+            .to_json()
+            .unwrap();
+        assert!(off.contains("\"recognizerEnabled\": false"), "{off}");
     }
 }

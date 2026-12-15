@@ -47,6 +47,15 @@ pub struct LaneModel {
 }
 
 impl LaneModel {
+    /// Unloaded state while the road camera uses the Jetlink App Carrot
+    /// recognizer (`OnnxCarrotRecognizer == 1`).
+    pub fn unloaded() -> Self {
+        Self {
+            net: None,
+            error: "switched to OnnxCarrotRecognizer".to_owned(),
+        }
+    }
+
     pub fn load(path: &Path) -> Self {
         if !path.is_file() {
             return Self {
