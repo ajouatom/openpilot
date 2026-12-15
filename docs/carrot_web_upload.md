@@ -10,7 +10,8 @@ upload session automatically using its Dongle ID, and the server binds that
 session to the Dongle ID and source IP. The same server handles dashcam files
 and tmux diagnostics.
 
-This port sends nothing to the original project by default. Carrot Logs
+Uploads go to the same receiver as joongyu01/carrot-wip-dev by default.
+Carrot Logs
 (`https://tmux.carrotpilot.app/upload`, the original Discord forum) receives a
 copy only when `CARROT_TMUX_WEB_UPLOAD_URL` is set, and Discord exception
 reports only when a webhook is configured by environment variable or param;
@@ -20,8 +21,9 @@ tmux log.
 
 In Carrot Web, **Tools > Web settings > Web upload** contains only:
 
-- Upload server (default: `https://lunabox.myqnapcloud.com:18443`; a saved
-  `https://upload.shind0.synology.me` is moved to this default)
+- Upload server (default: `https://upload.shind0.synology.me`; a saved
+  `https://shind0.synology.me`, `https://op.wjcloud.kr` or
+  `https://lunabox.myqnapcloud.com:18443` is moved to this default)
 - Test connection
 
 An operator may override the base URL with `CARROT_WEB_UPLOAD_URL`. The
