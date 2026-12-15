@@ -482,6 +482,7 @@ pub fn run(
             let pending_aux = prediction.noo_aux.as_ref().map(|aux| {
                 let aux_now = process::monotonic();
                 let mut next = noo_aux_filter.clone();
+                next.set_vision(noo_aux::read_vision(&subscribers.state, aux_now));
                 let out = next.update(aux, v_ego, aux_now);
                 noo_line_block = out.line_block;
                 (aux, next, out, (aux_now * 1e9) as u64, noo_aux::boot_ns())
