@@ -60,9 +60,8 @@
   }
 
   function sourceMode(carrotMan) {
-    if (carrotMan?.naviLifecycle) {
-      return carrotMan.naviLifecycle === "guiding" && carrotMan.naviOwner ? "nav" : "stock";
-    }
+    // As on carrot-wip: navigation speed data (an SDI or an active deceleration)
+    // makes the mode "nav", whichever source owns the guidance.
     // Waze cannot be reliably distinguished from other nav providers in normal
     // driving (CarrotMan carries no provider field; only xSpdType 100/101 and
     // desiredSource "waze"/"police" hint at it, and only during an active alert).
@@ -113,7 +112,7 @@
 
     return {
       source,
-      sourceLabel: carrotMan.naviLifecycle === "guiding"
+      sourceLabel: source === "nav" && carrotMan.naviLifecycle === "guiding"
         ? ({ naver_v1: "NAVER", tmap_legacy: "TMAP" }[carrotMan.naviOwner] || source.toUpperCase())
         : source.toUpperCase(),
       isMetric,

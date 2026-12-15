@@ -39,3 +39,21 @@ test('mini HUD shows HDA reduction with no navigation owner', () => {
   assert.equal(nodes.get('[data-mini-hud-temp-speed]').textContent, '40');
   assert.equal(nodes.get('[data-mini-hud-temp-label]').textContent, 'HDA');
 });
+
+test('mini HUD mode follows navigation speed data as on carrot-wip', () => {
+  const window = {};
+  const context = vm.createContext({ window });
+  vm.runInContext(readFileSync(new URL('../js/realtime/mini_hud_model.js', import.meta.url), 'utf8'), context);
+  const build = carrotMan => window.CarrotMiniHudModel.build({}, { carrotMan });
+  // An SDI alert shows even when no owner is guiding.
+  const alert = build({ naviLifecycle: 'idle', naviOwner: '', xSpdType: 1, xSpdDist: 300, activeCarrot: 2 });
+  assert.equal(alert.source, 'nav');
+  assert.equal(alert.alert.visible, true);
+  // A stock bump, curve or section deceleration (activeCarrot 4-6) is nav too.
+  assert.equal(build({ naviLifecycle: 'idle', activeCarrot: 5 }).source, 'nav');
+  // A connected owner with no speed data is stock, labelled as such.
+  const quiet = build({ naviLifecycle: 'guiding', naviOwner: 'tmap_legacy', activeCarrot: 1 });
+  assert.equal(quiet.source, 'stock');
+  assert.equal(quiet.sourceLabel, 'STOCK');
+  assert.equal(build({ naviLifecycle: 'guiding', naviOwner: 'tmap_legacy', activeCarrot: 2 }).sourceLabel, 'TMAP');
+});
