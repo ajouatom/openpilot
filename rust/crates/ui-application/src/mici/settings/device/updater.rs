@@ -63,26 +63,20 @@ impl Updater {
         .into();
     }
     fn refresh(&mut self, now: f64) -> Result<(), Error> {
-        let started = self.context.ui.borrow().started;
-        if self.state == State::Idle {
-            self.button.state.enabled = true.into();
+        // device.py: off while driving, keeping its last text.
+        if self.context.ui.borrow().started {
+            self.button.state.enabled = false.into();
+            return Ok(());
         }
         let updater = self.context.params.string("UpdaterState")?;
         let failed =
             typed::integer_value(self.context.params.as_ref(), "UpdateFailedCount", false)?
                 .is_some_and(|value| value != "0" && !value.starts_with('-'));
-        if self.context.params.boolean("UpdateAvailable")?
-            && !(started && self.context.params.boolean("UpdaterFetchAvailable")?)
-        {
+        if self.context.params.boolean("UpdateAvailable")? {
             self.button.set_rotate(false, now);
             self.button.state.enabled = true.into();
-            let value = if started {
-                "ready on restart"
-            } else {
-                "update now"
-            };
-            if self.button.value != value {
-                self.value(value);
+            if self.button.value != "update now" {
+                self.value("update now");
                 self.button.icon = Some(self.icons[1]);
             }
         } else {
@@ -178,7 +172,11 @@ impl Widget for Updater {
         self.button.icon = Some(self.icons[0]);
         let action = match self.button.value.as_str() {
             "download update" => UpdaterAction::Download,
-            "update now" if !self.context.ui.borrow().started => UpdaterAction::Reboot,
+            "update now" if !self.context.ui.borrow().started => {
+                // device.py: through the manager (DoReboot) like the reboot button.
+                self.context.params.put_bool("DoReboot", true)?;
+                return Ok(());
+            }
             _ => UpdaterAction::Check,
         };
         self.context.actions.push(Action::Updater(action));
