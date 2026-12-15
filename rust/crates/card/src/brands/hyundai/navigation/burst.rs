@@ -50,6 +50,28 @@ pub fn accepted(parser: &Parser, name: &str, key: &str, size: Option<usize>) -> 
         .collect()
 }
 
+/// False when this update's values of `name` cannot be paired with their receipts
+/// (navi_turn treats that as a lost reset).
+pub fn aligned(parser: &Parser, name: &str, key: &str) -> bool {
+    let Some(address) = parser.dbc.names.get(name) else {
+        return true;
+    };
+    let (Some(message), Some(state)) =
+        (parser.dbc.messages.get(address), parser.states.get(address))
+    else {
+        return true;
+    };
+    let count = message
+        .signals
+        .iter()
+        .position(|signal| signal.name == key)
+        .and_then(|index| state.all_values.get(index))
+        .map_or(0, Vec::len);
+    count == 0
+        || (count <= state.timestamps.len()
+            && state.all_values.iter().all(|values| values.len() == count))
+}
+
 #[cfg(test)]
 mod tests {
     use super::accepted;
