@@ -227,3 +227,34 @@ impl Events {
         Ok(alerts)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// events.py: the Tesla CAN red-light warning alerts, and its takeover
+    /// soft-disables and blocks entry. Empty definitions ignored both.
+    #[test]
+    fn tesla_traffic_stop_events_carry_their_alerts() {
+        for mici in [false, true] {
+            let catalog = Catalog::load(mici).unwrap();
+            let categories = |event: EventName| -> Vec<EventType> {
+                catalog
+                    .get(event)
+                    .unwrap()
+                    .definitions
+                    .iter()
+                    .map(|entry| entry.category)
+                    .collect()
+            };
+            assert_eq!(
+                categories(EventName::TeslaTrafficStopWarning),
+                [EventType::Warning]
+            );
+            assert_eq!(
+                categories(EventName::TeslaTrafficStopTakeover),
+                [EventType::SoftDisable, EventType::NoEntry]
+            );
+        }
+    }
+}
