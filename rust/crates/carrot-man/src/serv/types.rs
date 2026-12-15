@@ -247,6 +247,8 @@ pub struct SpeedState {
     /// Monotonic time of the current tick (s), for the fork cancel.
     pub tick_now: f64,
     pub atc_activate_count: i64,
+    /// The stock speed bump held through a CAN gap (bump_hold.rs).
+    pub bump_hold: super::bump_hold::BumpHold,
 }
 impl Default for SpeedState {
     fn default() -> Self {
@@ -271,6 +273,7 @@ impl Default for SpeedState {
             fork_cancel: Default::default(),
             tick_now: 0.,
             atc_activate_count: 0,
+            bump_hold: Default::default(),
         }
     }
 }

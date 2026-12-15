@@ -1,3 +1,4 @@
+mod bump_hold;
 mod detection;
 pub mod fork_cancel;
 mod gap;

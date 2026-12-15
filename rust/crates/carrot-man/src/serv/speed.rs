@@ -63,11 +63,11 @@ impl CarrotServ {
             && !(car.school_zone_active && self.speed.school_suppressed)
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
-    pub fn vehicle_bump(&self, car: &CarState) -> bool {
+    /// The stock speed bump may slow the car (its distance aside).
+    pub fn vehicle_bump_enabled(&self) -> bool {
         !self.speed.external_active
             && self.settings.vehicle_can_control != 0
             && self.settings.control_mode >= 2
-            && self.bump_active(car.speed_bump_distance)
     }
     pub fn vehicle_school(&mut self, car: &CarState) -> bool {
         if !car.school_zone_active {
@@ -193,6 +193,7 @@ impl CarrotServ {
             self.speed.gas_override = 0.;
             self.speed.school_override_since = None;
             self.speed.school_suppressed = false;
+            self.speed.bump_hold.clear();
         }
         changed
     }
@@ -383,7 +384,7 @@ mod vehicle_curve_tests {
             assert!(!s.update_external());
             // connected without an external hazard: stock data still excluded
             assert!(!s.vehicle_camera(&car));
-            assert!(!s.vehicle_bump(&car));
+            assert!(!s.vehicle_bump_enabled());
             assert!(!s.vehicle_school(&car));
             assert!(!s.vehicle_section(&car));
             assert_eq!(s.vehicle_display(Some(&car)), (false, 0, false));
@@ -412,7 +413,7 @@ mod vehicle_curve_tests {
                 (100, 100, 0., 0., 0.)
             );
             assert!(s.vehicle_camera(&car));
-            assert!(s.vehicle_bump(&car));
+            assert!(s.vehicle_bump_enabled() && s.bump_active(car.speed_bump_distance));
             assert!(s.vehicle_school(&car));
             assert!(s.vehicle_section(&car));
             assert_eq!(s.vehicle_display(Some(&car)), (true, 30, true));
