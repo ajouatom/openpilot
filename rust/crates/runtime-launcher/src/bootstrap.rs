@@ -132,8 +132,11 @@ fn ready(
         Command::new(paths.binary("openpilot-manager"))
     };
     Manifest::bind_descendant(&mut manager, &paths.repository, &package_digest)?;
+    // launch_chffrplus.sh exports CARROT_STARTUP_RECOVERY=1: a failed manager
+    // start skips its text window and returns here, to error_screen's recovery.
     manager
         .env_remove("CARROT_BIG_MODEL_STARTUP_FAILED")
+        .env("CARROT_STARTUP_RECOVERY", "1")
         .arg("--root")
         .arg(&paths.repository)
         .current_dir(&paths.repository);

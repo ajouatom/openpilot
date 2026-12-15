@@ -136,10 +136,15 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
         {
             ui.stop(openpilot_process_supervision::StopOptions::default())?;
         }
-        let mut window = TextWindow::new(windows, &format!("Manager failed to start\n\n{error}"));
-        window
-            .wait_for_exit()
-            .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+        // carrot 27286f991: under the launcher its recovery screen (log, Git
+        // update) follows the failed start; this window's only button reboots.
+        if std::env::var("CARROT_STARTUP_RECOVERY").as_deref() != Ok("1") {
+            let mut window =
+                TextWindow::new(windows, &format!("Manager failed to start\n\n{error}"));
+            window
+                .wait_for_exit()
+                .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+        }
         return Err(error);
     }
     let environment = Environment::capture();

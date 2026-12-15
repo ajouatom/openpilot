@@ -89,6 +89,12 @@ fn read_text(file: &mut File) -> Result<String, Error> {
 
 pub const UNREGISTERED_DONGLE_ID: &str = "UnregisteredDevice";
 
+/// common/api.py `comma_connect_enabled` (carrot 76345a830): comma's device
+/// cloud (registration, Athena) is opt-in with COMMA_CONNECT_ENABLED=1.
+pub fn comma_connect_enabled() -> bool {
+    std::env::var("COMMA_CONNECT_ENABLED").is_ok_and(|value| value == "1")
+}
+
 pub trait Hardware {
     fn serial(&mut self) -> Result<String, Error>;
     /// JSON null means unavailable; every other value ends IMEI polling.
@@ -152,6 +158,8 @@ pub struct Registration<'a> {
     pub api_host: &'a str,
     pub source_root: &'a Path,
     pub logger: &'a mut Logger,
+    /// [`comma_connect_enabled`]; off, only a saved identity is used.
+    pub comma_connect: bool,
 }
 impl Registration<'_> {
     pub fn is_registered_device(&mut self) -> Result<bool, Error> {
@@ -175,6 +183,15 @@ impl Registration<'_> {
                 read_text(&mut File::open(fallback)?)?
                     .trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')),
             ));
+        }
+        if !self.comma_connect {
+            // carrot 76345a830: keep the real identity for local logs; never
+            // register (modem wait, pilotauth retries) or replace it offline.
+            let Some(identity) = identity.filter(truthy) else {
+                return Ok(JsonValue::text(UNREGISTERED_DONGLE_ID));
+            };
+            self.store(&identity)?;
+            return Ok(identity);
         }
         let pair = get_key_pair(self.persist)?;
         if pair.as_ref().is_none_or(|pair| pair.public.is_empty()) {
@@ -274,14 +291,17 @@ impl Registration<'_> {
         }
         let identity = identity.ok_or(Error::Contract("registration identity unavailable"))?;
         if truthy(&identity) {
-            let text = identity.to_utf8().ok_or(Error::IdentityType)?;
-            // The Cython STRING conversion can raise, but it ignores Params::put's I/O status.
-            match self.params.put("DongleId", text.as_bytes()) {
-                Ok(()) | Err(openpilot_params::Error::Io(_)) => {}
-                Err(error) => return Err(error.into()),
-            }
+            self.store(&identity)?;
         }
         Ok(identity)
+    }
+    fn store(&self, identity: &JsonValue) -> Result<(), Error> {
+        let text = identity.to_utf8().ok_or(Error::IdentityType)?;
+        // The Cython STRING conversion can raise, but it ignores Params::put's I/O status.
+        match self.params.put("DongleId", text.as_bytes()) {
+            Ok(()) | Err(openpilot_params::Error::Io(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
     fn exception(&mut self, text: &str, error: &Error) -> Result<(), Error> {
         self.logger.emit(
@@ -323,5 +343,80 @@ fn fallback_is_file(path: &Path) -> Result<bool, Error> {
         Ok(metadata) => Ok(metadata.is_file()),
         Err(error) if matches!(error.raw_os_error(), Some(2 | 20 | 9 | 40)) => Ok(false),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoModem;
+    impl Hardware for NoModem {
+        fn serial(&mut self) -> Result<String, Error> {
+            panic!("offline registration read the modem")
+        }
+        fn imei(&mut self, _slot: usize) -> Result<JsonValue, Error> {
+            panic!("offline registration read the modem")
+        }
+    }
+    struct NoClock;
+    impl Clock for NoClock {
+        fn monotonic(&mut self) -> f64 {
+            0.
+        }
+        fn unix_seconds(&mut self) -> Result<i64, Error> {
+            panic!("offline registration signed a token")
+        }
+        fn sleep(&mut self, _duration: Duration) -> Result<(), Error> {
+            panic!("offline registration retried")
+        }
+    }
+
+    /// comma Connect off, on a device with a key pair (which the online path
+    /// would send to the server) and maybe a factory dongle_id file.
+    fn offline(dongle_file: Option<&str>) -> (tempfile::TempDir, Params, JsonValue) {
+        let root = tempfile::tempdir().unwrap();
+        let persist = root.path().join("persist");
+        std::fs::create_dir_all(persist.join("comma")).unwrap();
+        std::fs::write(persist.join("comma/id_rsa"), "private").unwrap();
+        std::fs::write(persist.join("comma/id_rsa.pub"), "public").unwrap();
+        if let Some(id) = dongle_file {
+            std::fs::write(persist.join("comma/dongle_id"), id).unwrap();
+        }
+        let params = Params::open(&root.path().join("params"), "d").unwrap();
+        let mut logger = openpilot_logging::producer::Factory::new(format!(
+            "ipc://{}",
+            root.path().join("log.sock").display()
+        ))
+        .unwrap()
+        .logger();
+        let identity = Registration {
+            params: &params,
+            persist: &persist,
+            api_host: "http://127.0.0.1:9",
+            source_root: root.path(),
+            logger: &mut logger,
+            comma_connect: false,
+        }
+        .register(&mut NoModem, &mut NoClock, None)
+        .unwrap();
+        (root, params, identity)
+    }
+
+    #[test]
+    fn offline_registration_keeps_the_saved_identity_without_the_server() {
+        let (_root, params, identity) = offline(Some("0123456789abcdef\n"));
+        assert_eq!(identity.to_utf8().as_deref(), Some("0123456789abcdef"));
+        assert_eq!(
+            params.get("DongleId").unwrap().as_deref(),
+            Some(&b"0123456789abcdef"[..])
+        );
+    }
+
+    #[test]
+    fn offline_device_without_identity_starts_unregistered_and_stores_nothing() {
+        let (_root, params, identity) = offline(None);
+        assert_eq!(identity.to_utf8().as_deref(), Some(UNREGISTERED_DONGLE_ID));
+        assert_eq!(params.get("DongleId").unwrap(), None);
     }
 }

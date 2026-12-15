@@ -25,6 +25,11 @@ fn run(supervise: bool) -> Result<(), Error> {
     if !args.is_empty() {
         return Err(Error::Contract("unexpected argument"));
     }
+    // carrot 76345a830: manage_athenad and athenad return at once unless
+    // comma Connect is enabled, also when started by hand.
+    if !openpilot_registration::comma_connect_enabled() {
+        return Ok(());
+    }
     let stop = Stop::default();
     signal_hook::flag::register(signal_hook::consts::SIGINT, stop.signal_flag())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.signal_flag())?;

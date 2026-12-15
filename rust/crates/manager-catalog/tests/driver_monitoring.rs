@@ -34,6 +34,7 @@ fn driver_monitoring_setting_stops_the_model_and_session_disable_keeps_it() {
         carrot_web_external: false,
         darwin: false,
         bodyteleop_available: false,
+        comma_connect: false,
     });
     let runs = |name: &str, started: bool, on: &'static [&'static str]| {
         let entry = entries

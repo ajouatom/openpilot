@@ -36,6 +36,7 @@ pub fn initialize(
     ] {
         params.clear(flags)?;
     }
+    crate::parameters::clear_session_destination(crate::parameters::MEMORY_PARAMS)?;
     if metadata.release_channel() {
         params.clear(openpilot_params::DEVELOPMENT_ONLY)?;
     }

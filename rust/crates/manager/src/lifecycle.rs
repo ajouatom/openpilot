@@ -1,5 +1,5 @@
 use crate::{
-    parameters::{write_onroad, Parameters},
+    parameters::{clear_session_destination, write_onroad, Parameters, MEMORY_PARAMS},
     Error,
 };
 use openpilot_process_supervision::ProcessState;
@@ -79,11 +79,10 @@ pub fn ignore_list(params: &impl Parameters, env: &Environment) -> Result<Vec<St
             .map(str::to_owned),
     );
     if params.boolean("HardwareC3xLite")? {
-        // C3X Lite has no microphone or speaker. carrot also leaves loggerd
-        // out here, which left Lite drives without rlog/qlog for problem
-        // reports; loggerd itself records no audio on Lite (it never waits
-        // for audio that cannot come), so it runs.
-        ignore.extend(["micd".into(), "soundd".into()]);
+        // C3X Lite has no microphone or speaker. joongyu01/carrot-wip-dev
+        // (manager.py:194-196) leaves loggerd out too, so Lite drives keep no
+        // rlog/qlog (pin had kept it running).
+        ignore.extend(["micd".into(), "soundd".into(), "loggerd".into()]);
         params.put_bool("RecordAudio", false)?;
     }
     Ok(ignore)
@@ -107,6 +106,7 @@ pub fn manager_thread(
             params.clear(openpilot_params::CLEAR_ON_ONROAD_TRANSITION)?;
         } else if !input.started && started_prev {
             params.clear(openpilot_params::CLEAR_ON_OFFROAD_TRANSITION)?;
+            clear_session_destination(MEMORY_PARAMS)?;
         }
         if input.ignition && !ignition_prev {
             // Drain the old monitor's asynchronous session-disable writes first.
