@@ -172,6 +172,14 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
   install_update_helper
   start_ui
 fi
+# The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
+# firmware (DEV-d48f6455ef1d-DEBUG) and overwrites the newer one tracked in Git,
+# which blocks blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
+# Restore outside the assets-stamp check so devices already unpacked by earlier
+# builds recover on update too; untracked bootstub files stay intact.
+if ! git diff --quiet -- panda/board/obj; then
+  git checkout -q -- panda/board/obj || true
+fi
 # Downloaded eGPU weights share the installed camera kernels and firmware.
 cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'
