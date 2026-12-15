@@ -232,7 +232,7 @@ Panda/SPAS also supports the ECAN 0x417 (8-byte) lever input identified in Carni
 
 ### Bluetooth remote lane change
 
-A remote button mapped to `laneLeft/laneRight` (lane change left/right) asks for a lane change that way (`blinkerLeft/Right` only lights the indicator and changes no lane). It is taken with active lateral control at 10 km/h or above; slower, or without lateral control, the press is dropped silently. Below 30 km/h it is always a lane change, never a turn, and starts only when the model sees that lane and BSD and the side are clear (the same rule as a navigation turn pocket); otherwise the request ends without starting. Cars with an indicator output (Panda/SPAS, Kick, USB2CAN, BLE with `AutoBlinkerControl=1` or `2`) light that side's indicator when the change starts.
+A remote button mapped to `laneLeft/laneRight` (lane change left/right) asks for a lane change that way (`blinkerLeft/Right` only lights the indicator and changes no lane). It is taken only with active lateral control at 30 km/h or above; slower, or without lateral control, the press is dropped silently. The request lasts about 0.2 s: the change starts if it passes the existing lane-change checks (lane lines, BSD, side vehicles, `LaneChangeNeedTorque`) within that time, otherwise the request ends without starting. A remote request raises no ATC automatic indicator request (`autoTurnSignal`). On a `CanfdBlinkerKick` car in a Kick model mode (`CanfdBlinkerKickModelMode` other than 1) that side's lamp lights when the change starts.
 
 ## What these settings do not change
 
