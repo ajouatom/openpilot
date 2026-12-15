@@ -6,7 +6,7 @@ pub const NAMES: [&str; 3] = ["radar_long", "camera_long", "stock"];
 const PARAMS: [&str; 7] = [
     "HyundaiCameraSCC",
     "SpeedFromPCM",
-    "DisableDM",
+    "DriverMonitoringMode",
     "EnableRadarTracks",
     "EnableCornerRadar",
     "AutoCruiseControl",
