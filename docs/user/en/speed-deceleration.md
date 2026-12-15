@@ -377,11 +377,15 @@ In mode 2, route-turn speed enters only when turn distance is roughly between -5
 > [!IMPORTANT]
 > Mode `0` does not disable every model-derived speed function. `ApplyModelSpeed` changes cruise set speed separately.
 
-Route-based deceleration uses the actual path up to 300m ahead of the current position projected onto the route. A first map segment longer than 300m is clipped within that horizon; the following segment is not extended backwards. This route-clipping correction does not change the curve-speed floor, ATC target or accelerator-override settings.
-
-The route speed comes from the curvature of that path resampled every 2m with its heading smoothed over about 6m, so a sharp vertex of the route line is treated as the arc a car actually drives. Each point allows `√(1.8m/s² ÷ curvature)`, and the limit at the current position lets the car reach it after about 2 seconds of response at the `AutoNaviSpeedDecelRate` deceleration (the planner brakes only once the ceiling falls below the speed, so it trails the ramp). For example, a 560m-radius curve allows about 114km/h and a 10m-radius intersection turn about 15km/h.
-
 ### `MapTurnSpeedFactor`
+
+Route-turn braking uses the remaining distance and the difference between current and target speed. Large speed reductions allow up to two extra seconds beyond the original two seconds. This extra lead tapers near the bend to keep the low-speed hold from extending upstream. The allowance drops to zero at the target speed. It no longer copies a low speed from a fixed five-second lookahead, and there is no separate time setting. This calculation applies only to route-turn candidates, not camera, bump or stock CAN curve calculations.
+
+Compact sharp turns also use a shorter geometry window to avoid flattening them into broad curves. For route turns, holding the accelerator overrides the limit; releasing it resumes the current route ceiling. Road-limit, camera and bump pedal-override policies remain unchanged.
+
+Small isolated kinks are checked against heading changes over a wider section to reduce excessive slowing. Sustained curves, S-bends and U-turns are distinguished separately; this cannot identify every map error. Braking uses the remaining distance to the curve and `AutoNaviSpeedDecelRate`, with a speed-dependent forward horizon bounded to 300–800 m.
+
+Once the curve is behind the vehicle on a straight, its old limit is not retained. With no further curve or other slowing constraint, the vehicle can accelerate toward the set speed through the existing longitudinal controller.
 
     route-turn candidate = route speed × factor / 100
 
