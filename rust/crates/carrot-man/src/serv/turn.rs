@@ -42,8 +42,10 @@ fn interpolate(x: f64, bp: &[f64], values: &[f64]) -> f64 {
     }
     values[values.len() - 1]
 }
-/// Metres before a U-turn where ATC announces it with the turn chime.
-const UTURN_NOTICE: f64 = 150.;
+/// carrot_serv: a U-turn or the destination slows to this (km/h) ...
+const STOP_KPH: f64 = 1.;
+/// ... this far (m) before it.
+const STOP_DIST_M: f64 = 5.;
 
 /// Seconds of travel per lane to cross before a turn when AtcLaneChangeTime is
 /// unset (the setting defaults to 8 s: room to wait for a gap in traffic).
@@ -118,8 +120,26 @@ impl CarrotServ {
         check: bool,
     ) -> TurnResult {
         let (turn_info, distance) = turn;
-        let turn_speed = self.settings.auto_turn_speed;
-        let fork_speed = self.nav.road_limit;
+        let fallback = CarState::default();
+        let cs = car.unwrap_or(&fallback);
+        let v_ego_kph = car.map_or(0., |c| c.v_ego * 3.6);
+        let road_speed = self.nav.road_limit;
+        let (highway, controlled_access) = self.speed.atc_road;
+        let controlled_access = controlled_access || highway;
+        let mut turn_speed = self.settings.auto_turn_speed;
+        let mut fork_speed = road_speed;
+        // carrot_serv update_auto_turn: on a controlled-access road a turn or a
+        // fork keeps most of its approach speed; a ramp's 40 km/h sign no
+        // longer sets the fork target (68-79 -> 40-50 km/h at nearly straight
+        // forks: 00000380, 0000039c, 000003a2).
+        if controlled_access && matches!(turn_info, 1..=4) {
+            let (approach, main_limit) = self
+                .speed
+                .atc_approach
+                .update(turn_info, distance, v_ego_kph, road_speed, check);
+            turn_speed = road_speed.max(super::atc::adaptive_speed(approach, main_limit));
+            fork_speed = turn_speed;
+        }
         let fork_start = interpolate(self.nav.road_limit, &[30., 50., 100.], &[160., 200., 350.]);
         let turn_start = interpolate(
             num_traits::ToPrimitive::to_f64(&self.nav.next_road_width).unwrap_or(0.),
@@ -165,55 +185,52 @@ impl CarrotServ {
         // whatever the lanes to cross: three changes at 100 km/h in 350 m.
         let fork_lane_start =
             lane_changes_start(self.nav.road_limit.max(30.) / 3.6 * FORK_FINISH_S);
+        let turn_end = self.settings.auto_turn_end;
+        // UseHiPass: no forced slowdown at a tollgate.
+        let tollgate_speed = if self.settings.use_hipass {
+            0.
+        } else {
+            road_speed
+        };
         let (kind, speed, end, start) = match turn_info {
             1 => (
                 "turn left",
                 turn_speed,
-                self.settings.auto_turn_end * turn_speed / 3.6,
+                turn_end * turn_speed / 3.6,
                 turn_lane_start,
             ),
             2 => (
                 "turn right",
                 turn_speed,
-                self.settings.auto_turn_end * turn_speed / 3.6,
+                turn_end * turn_speed / 3.6,
                 turn_lane_start,
             ),
             5 => (
                 "straight",
                 turn_speed,
-                self.settings.auto_turn_end * turn_speed / 3.6,
+                turn_end * turn_speed / 3.6,
                 turn_start,
             ),
             3 => (
                 "fork left",
                 fork_speed,
-                self.settings.auto_turn_end * fork_speed / 3.6,
+                turn_end * fork_speed / 3.6,
                 fork_lane_start,
             ),
             4 => (
                 "fork right",
                 fork_speed,
-                self.settings.auto_turn_end * fork_speed / 3.6,
+                turn_end * fork_speed / 3.6,
                 fork_lane_start,
             ),
             6 => (
                 "straight",
-                fork_speed,
-                self.settings.auto_turn_end * fork_speed / 3.6,
+                tollgate_speed,
+                turn_end * tollgate_speed / 3.6,
                 fork_start,
             ),
-            // U-turn: openpilot cannot steer one; the driver turns. carrot slowed
-            // to 1 km/h, a crawl in the middle of the lane; ATC now slows to the
-            // turn speed and chimes UTURN_NOTICE m before (kind "uturn").
-            7 => (
-                "uturn",
-                turn_speed,
-                self.settings.auto_turn_end * turn_speed / 3.6,
-                fork_start,
-            ),
-            // Arrival: no slowdown. The destination may be mid-lane or inside a
-            // car park; the navigation announces it and the driver stops.
-            8 => ("none", 0., 0., 1000.),
+            // U-turn and destination: down to STOP_KPH, STOP_DIST_M before it.
+            7 | 8 => ("straight", STOP_KPH, STOP_DIST_M, 1000.),
             _ => ("none", 0., 0., 1000.),
         };
         let mut kind = kind.to_owned();
@@ -225,10 +242,6 @@ impl CarrotServ {
         } else {
             if check {
                 self.speed.atc_activate_count = (self.speed.atc_activate_count + 1).max(0);
-            }
-            // The chime plays on a change into a "turn" kind from one without it.
-            if kind == "uturn" && distance > UTURN_NOTICE.max(turn_start) {
-                kind = "straight".into();
             }
             if matches!(kind.as_str(), "turn left" | "turn right") && distance > turn_start {
                 kind = if kind == "turn left" {
@@ -260,24 +273,29 @@ impl CarrotServ {
                 _ => {}
             }
         }
+        let mut paused = false;
         if check {
             let armed = distance >= 0.
                 && distance < start
                 && matches!(kind.as_str(), "fork left" | "fork right");
-            let (pressed, torque) = car.map_or((false, 0.), |car| {
-                (car.steering_pressed, car.steering_torque)
-            });
-            if self.speed.fork_cancel.update(
+            paused = self.speed.fork_cancel.update(
                 self.speed.tick_now,
                 armed,
                 kind == "fork left",
-                pressed,
-                torque,
-            ) {
+                cs.steering_pressed,
+                cs.steering_torque,
+            );
+            if paused {
                 kind.push_str(" canceled");
             }
         }
-        let desired = if speed > 0. && distance > 0. {
+        let keep_mainline = check
+            && self
+                .speed
+                .keep_mainline
+                .update(cs, turn_info, distance, highway);
+        // A cancelled fork and a fork left that stays on the main line do not slow.
+        let desired = if speed > 0. && distance > 0. && !paused && !keep_mainline {
             250_f64.min(super::speed::current_speed(
                 distance - end,
                 (speed, 2.),
@@ -311,7 +329,7 @@ mod lane_start_tests {
 
 #[cfg(test)]
 mod uturn_arrive_tests {
-    use crate::serv::{settings::Settings, CarrotServ};
+    use crate::serv::{settings::Settings, CarState, CarrotServ};
 
     fn serv() -> CarrotServ {
         let mut settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":0.,"bump_time":0.,"bump_end_distance":0.,"control_end":0.,"rear_hold_distance":0.,"control_mode":0,"vehicle_can_control":0,"school_control":false,"camera_control_mode":0,"safety_factor":0.,"deceleration":1.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":20.,"auto_turn_map_change":0,"auto_turn_control":2,"auto_turn_end":3.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
@@ -348,28 +366,179 @@ mod uturn_arrive_tests {
         );
     }
 
+    /// carrot_serv test_carrot_serv_vehicle_navi_atc_gating_and_priority: a
+    /// U-turn is "straight" with the stop speed (no left-turn steering), and the
+    /// destination slows the same way.
     #[test]
-    fn a_uturn_chimes_near_and_slows_only_to_the_turn_speed() {
+    fn a_uturn_or_the_destination_slows_to_the_stop_speed() {
         let mut s = serv();
-        assert_eq!(s.auto_turn((7, 400.), None, false).kind, "uturn prepare");
-        assert_eq!(s.auto_turn((7, 180.), None, false).kind, "straight");
-        let near = s.auto_turn((7, 100.), None, false);
-        assert_eq!(near.kind, "uturn");
-        let at = s.auto_turn((7, 1.), None, false);
+        let car = CarState {
+            v_ego: 50. / 3.6,
+            ..CarState::default()
+        };
+        for turn_info in [7, 8] {
+            let near = s.auto_turn((turn_info, 35.), Some(&car), true);
+            assert_eq!(near.kind, "straight");
+            assert!(near.desired < 45., "{}", near.desired);
+            assert_eq!((near.speed, near.distance), (1., 5.));
+            let far = s.auto_turn((turn_info, 1200.), Some(&car), true);
+            assert_eq!(far.kind, "straight prepare");
+        }
+    }
+
+    /// test_canceled_fork_releases_atc_deceleration (000003bc s33)
+    #[test]
+    fn a_cancelled_fork_releases_its_slowdown() {
+        let mut s = serv();
+        s.nav.road_limit = 40.;
+        s.settings.auto_turn_end = 5.;
+        s.settings.deceleration = 1.5;
+        let mut car = CarState {
+            v_ego: 60. / 3.6,
+            ..CarState::default()
+        };
+        let before = s.auto_turn((4, 80.), Some(&car), true);
+        assert_eq!(before.kind, "fork right");
+        assert!(before.desired < 60.);
+        // steering left, away from the fork right: cancelled at once
+        car.steering_pressed = true;
+        car.steering_torque = 1.5;
+        let after = s.auto_turn((4, 75.), Some(&car), true);
+        assert_eq!(after.kind, "fork right canceled");
+        assert_eq!(after.desired, 250.);
+        // held to the fork, released once it is no longer ahead
+        car.steering_pressed = false;
+        assert_eq!(
+            s.auto_turn((4, 40.), Some(&car), true).kind,
+            "fork right canceled"
+        );
+        assert_eq!(s.auto_turn((4, -1.), Some(&car), true).kind, "fork right");
+    }
+
+    /// test_use_hipass_skips_tollgate_atc_deceleration_and_preserves_legacy_when_off
+    #[test]
+    fn use_hipass_skips_the_tollgate_slowdown() {
+        let mut s = serv();
+        s.nav.road_limit = 40.;
+        s.settings.auto_turn_end = 5.;
+        s.settings.deceleration = 1.5;
+        let car = CarState {
+            v_ego: 70. / 3.6,
+            ..CarState::default()
+        };
+        let off = s.auto_turn((6, 60.), Some(&car), true);
+        assert_eq!(
+            (off.kind.as_str(), off.speed, off.desired),
+            ("straight", 40., 40.)
+        );
+        s.settings.use_hipass = true;
+        let on = s.auto_turn((6, 60.), Some(&car), true);
+        assert_eq!(
+            (on.kind.as_str(), on.speed, on.desired),
+            ("straight", 0., 250.)
+        );
+        s.speed.atc_road = (true, true);
         assert!(
-            at.desired >= 19.,
-            "turn speed, not a 1 km/h crawl: {}",
-            at.desired
+            s.auto_turn((4, 120.), Some(&car), true).speed > 0.,
+            "forks unaffected"
         );
     }
 
+    /// test_adaptive_highway_fork_speed_keeps_approach_speed
     #[test]
-    fn arrival_neither_slows_nor_signals() {
-        let mut s = serv();
-        for distance in [300., 50., 5.] {
-            let result = s.auto_turn((8, distance), None, false);
-            assert!(result.kind.starts_with("none"), "{}", result.kind);
-            assert_eq!(result.desired, 250.);
+    fn a_controlled_access_fork_keeps_most_of_its_approach_speed() {
+        for (approach, road, expected) in [
+            (79., 40., 63.2),
+            (68., 40., 54.4),
+            (76., 40., 60.8),
+            (55., 40., 50.),
+            (104., 100., 100.),
+        ] {
+            let mut s = serv();
+            s.nav.road_limit = road;
+            s.speed.atc_road = (false, true);
+            let at = |kph: f64| CarState {
+                v_ego: kph / 3.6,
+                ..CarState::default()
+            };
+            s.auto_turn((4, 600.), Some(&at(approach)), true);
+            let speed = s.auto_turn((4, 380.), Some(&at(approach)), true).speed;
+            assert!((speed - expected).abs() < 1e-6, "{approach}: {speed}");
+            // frozen inside 400 m: the car's own braking does not lower it
+            let braking = s.auto_turn((4, 120.), Some(&at(45.)), true).speed;
+            assert!((braking - expected).abs() < 1e-6, "{approach}: {braking}");
+            // a new maneuver measures again
+            let next = s.auto_turn((3, 900.), Some(&at(45.)), true).speed;
+            assert!((next - road.max(50.)).abs() < 1e-6, "{next}");
+        }
+    }
+
+    /// test_adaptive_fork_floor_is_higher_on_expressways
+    #[test]
+    fn the_adaptive_floor_follows_the_main_road_limit() {
+        for (main_limit, approach, expected) in [
+            (110., 70., 66.),
+            (100., 70., 60.),
+            (80., 70., 56.),
+            (100., 100., 80.),
+            (80., 80., 64.),
+        ] {
+            let mut s = serv();
+            s.speed.atc_road = (false, true);
+            s.nav.road_limit = main_limit;
+            let at = |kph: f64| CarState {
+                v_ego: kph / 3.6,
+                ..CarState::default()
+            };
+            s.auto_turn((4, 700.), Some(&at(approach)), true);
+            // the ramp's sign appears as the car reaches the fork
+            s.nav.road_limit = 40.;
+            let speed = s.auto_turn((4, 300.), Some(&at(approach)), true).speed;
+            assert!((speed - expected).abs() < 1e-6, "{main_limit}: {speed}");
+            let near = s.auto_turn((4, 80.), Some(&at(45.)), true).speed;
+            assert!((near - expected).abs() < 1e-6, "{main_limit}: {near}");
+        }
+    }
+
+    /// test_freeway_fork_left_staying_on_mainline_does_not_slow (000003c7,
+    /// 000003d0): a freeway fork left whose diverging road is on the right.
+    #[test]
+    fn a_fork_left_that_stays_on_the_main_line_does_not_slow() {
+        for (turn, side, taper, ramp, mainline, slows) in [
+            (3, 2, 249., false, true, false),
+            (3, 1, 249., false, true, true),
+            (3, 2, 249., true, true, true),
+            (3, 2, 20., false, true, true),
+            (3, 2, 249., false, false, true),
+            (4, 2, 249., false, true, true),
+            (4, 1, 249., false, true, true),
+        ] {
+            let mut s = serv();
+            s.settings.auto_turn_end = 5.;
+            s.speed.atc_road = (mainline, true);
+            let mut car = CarState {
+                v_ego: 103. / 3.6,
+                can_valid: true,
+                vehicle_navi_curve_road_allowed: true,
+                vehicle_navi_controlled_access_road: mainline,
+                vehicle_navi_junction_type: 1,
+                vehicle_navi_junction_side: side,
+                vehicle_navi_junction_distance: taper,
+                vehicle_navi_curve_is_ramp: ramp,
+                ..CarState::default()
+            };
+            let first = s.auto_turn((turn, 408.), Some(&car), true);
+            assert!(first.kind.contains("fork"));
+            assert_eq!(
+                first.desired < 250.,
+                slows,
+                "{turn} {side} {taper} {ramp} {mainline}"
+            );
+            // the latch survives the junction side going unknown near the gore
+            car.vehicle_navi_junction_side = 0;
+            car.vehicle_navi_junction_distance = 500.;
+            let near = s.auto_turn((turn, 60.), Some(&car), true);
+            assert_eq!(near.desired < 250., slows, "{turn} {side} near");
         }
     }
 

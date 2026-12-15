@@ -167,8 +167,8 @@ The original ATC starts its lane changes for a turn 160-350 m ahead by road limi
 
 | Value | Behavior |
 |---:|---|
-| `0` | The original distance |
-| `1` (default) | On a road of three or more lanes, each lane beyond two adds `AtcLaneChangeTime` s of travel at the road limit (up to 1000 m): four lanes at 50 km/h with 5 s, 200 m → 339 m |
+| `0` (default) | The original distance |
+| `1` | On a road of three or more lanes, each lane beyond two adds `AtcLaneChangeTime` s of travel at the road limit (up to 1000 m): four lanes at 50 km/h with 5 s, 200 m → 339 m |
 
 The node-link file (about 32 MB for the country) is not in the repository: after an update carrot-man downloads it once from the GitHub release `nodelink-20261128` when `/data/navigation/nodelink/nodelink_kr.nlk` is missing or its hash differs. Until then, or if the download fails, `1` behaves as the original; a failed download is retried after an hour. The file is built with `tools/navigation/nodelink_nlk.py` from `MOCT_LINK.shp` of the ITS National Transport Information Center. Once a second the lane counts are looked up on the link matching the heading where the car is and 30 m before the turn, and logged in `carrotMan.atcLanes` as `here,before the turn`.
 
@@ -178,7 +178,7 @@ Seconds of travel (at the road limit) allowed per lane to cross before a turn or
 
 ### `AtcTurnPointShift` — ATC turn point shift
 
-TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With the default `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. `0` uses TMAP's point, as the original did.
+TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. The default `0` uses TMAP's point, as the original did.
 ### `AtcGapSeek` — ATC ease off when blocked
 
 When the lane toward a turn is queued, a car keeps sitting in that side's blind spot and the ATC lane change never starts. On a Seoul round-trip log (TURN-070-23) the right blind spot was lit for 30 s from 337 m before a right turn (24-36 km/h); the car never changed lanes and missed the turn. A driver eases off, lets that car go and slots in behind it.
