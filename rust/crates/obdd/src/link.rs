@@ -2,8 +2,9 @@
 //!
 //! Proven on the car 12-08 with an infocar180 by the Python original: LE GATT service FFF0, write FFF2 as
 //! write-without-response ('command'), replies on notify FFF1 through an AcquireNotify socket (MTU 23).
-//! Classic (PIN) dongles (SPP over RFCOMM) are not ported: a paired dongle is refused, never sent down the BLE
-//! path.
+//! Classic (PIN) dongles (user 12-10): a dongle paired on the Carrot Web Bluetooth page with its PIN that offers
+//! SPP gets an RFCOMM stream instead (`open_classic`); same cmd()/close(), so Elm and obdd do not change. Not tried
+//! on a car yet, like the original.
 use crate::elm327::{Error, Link};
 use dbus::arg::{AppendAll, PropMap, ReadAll, RefArg, Variant};
 use openpilot_bluetooth::bluez::{self, Bluez};
@@ -55,6 +56,9 @@ pub struct Output {
 /// Runs `sudo -n args` for at most the given seconds; the flag, when given, aborts the wait once it is set.
 pub type Sudo = Box<dyn FnMut(&[&str], f64, Option<&AtomicBool>) -> Result<Output, Error>>;
 
+/// Opens the RFCOMM stream of the classic dongle with this MAC; the flag aborts the channel lookup.
+pub type Rfcomm = Box<dyn FnMut(&str, &AtomicBool) -> Result<OwnedFd, Error>>;
+
 fn sudo(args: &[&str], timeout: f64, stop: Option<&AtomicBool>) -> Result<Output, Error> {
     let mut command = Command::new("sudo");
     command.arg("-n").args(args);
@@ -99,6 +103,50 @@ fn run(
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
+}
+
+/// The RFCOMM channel of the dongle's SPP record in `sdptool search` output; 1, the channel ELM327 clones use,
+/// when it names none.
+fn spp_channel(output: &str) -> u8 {
+    // re.search(r'Channel:\s*(\d+)')
+    let numbers = output.split("Channel:").skip(1).map(|rest| {
+        let digits = rest.trim_start();
+        let end = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
+        &digits[..end]
+    });
+    numbers
+        .filter(|digits| !digits.is_empty())
+        .find_map(|digits| digits.parse().ok())
+        .unwrap_or(1)
+}
+
+/// `spp_channel` (sdptool, on the device since AGNOS), then the RFCOMM connect with the original's 15 s timeout.
+fn rfcomm(mac: &str, stop: &AtomicBool) -> Result<OwnedFd, Error> {
+    let mut lookup = Command::new("sdptool");
+    lookup.args(["search", "--bdaddr", mac, "SP"]);
+    let channel = match run(lookup, "sdptool", 10.0, Some(stop)) {
+        Ok(output) => spp_channel(&output.stdout),
+        Err(Error::Stopped) => return Err(Error::Stopped),
+        Err(_) => 1,
+    };
+    let connected =
+        openpilot_bluetooth::rfcomm_kernel::connect(mac, channel, Duration::from_secs(15));
+    connected.map_err(|error| Error::Link(error.to_string()))
+}
+
+/// The whole line on a classic dongle's stream (`sock.sendall`).
+fn send_all(fd: &OwnedFd, mut data: &[u8]) -> Result<(), Error> {
+    while !data.is_empty() {
+        match rustix::io::write(fd, data) {
+            Ok(0) => return Err(Error::Link("dongle disconnected".into())),
+            Ok(size) => data = &data[size..],
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(Error::Link(format!("dongle socket: {error}"))),
+        }
+    }
+    Ok(())
 }
 
 fn text(props: &PropMap, key: &str) -> Option<String> {
@@ -252,6 +300,7 @@ pub struct BleLink {
     /// clones advertise many names). Re-read on every open() so a new pick applies on the next retry.
     target: Box<dyn FnMut() -> String>,
     runner: Sudo,
+    rfcomm: Rfcomm,
     stop: Arc<AtomicBool>,
     runtime: tokio::runtime::Runtime,
     mac: String,
@@ -261,6 +310,8 @@ pub struct BleLink {
     dev: Option<String>,
     write: Option<String>,
     fd: Option<OwnedFd>,
+    /// `fd` is a classic dongle's RFCOMM stream, written directly; otherwise the BLE notify socket.
+    classic: bool,
     radio_changed: bool,
     /// Set while BR/EDR is off because of us.
     bredr_index: Option<String>,
@@ -280,6 +331,7 @@ impl BleLink {
         Ok(Self {
             target,
             runner: sudo,
+            rfcomm: Box::new(rfcomm),
             stop,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -290,6 +342,7 @@ impl BleLink {
             dev: None,
             write: None,
             fd: None,
+            classic: false,
             radio_changed: false,
             bredr_index: None,
         })
@@ -464,6 +517,28 @@ impl BleLink {
         )))
     }
 
+    /// A classic (PIN) dongle: an RFCOMM stream to its serial port, paired on the Carrot Web Bluetooth page.
+    fn open_classic(
+        &mut self,
+        objects: &Objects,
+        status: &mut dyn FnMut(&'static str),
+    ) -> Result<(), Error> {
+        // an earlier BLE try may have switched BR/EDR off; RFCOMM needs it
+        self.bredr_back()?;
+        let mut devices = objects
+            .iter()
+            .filter_map(|(_, interfaces)| interfaces.get(DEVICE));
+        let props = devices.find(|props| address(props) == self.mac);
+        self.name = props
+            .and_then(|props| text(props, "Alias"))
+            .unwrap_or_default();
+        status("connecting");
+        let mac = self.mac.clone();
+        self.fd = Some((self.rfcomm)(&mac, &self.stop)?);
+        self.classic = true;
+        Ok(())
+    }
+
     /// Undo only the global changes this process made: BR/EDR off, and the radio if it was off before.
     fn undo(&mut self) -> Result<(), Error> {
         self.bredr_back()?;
@@ -498,11 +573,9 @@ impl Link for BleLink {
             }
         }
         let adapter = self.adapter()?;
-        if classic(&self.objects()?, &self.mac)? {
-            let mac = &self.mac;
-            return Err(Error::Link(format!(
-                "{mac} is a classic (PIN) dongle: not supported yet, use a BLE one"
-            )));
+        let objects = self.objects()?;
+        if classic(&objects, &self.mac)? {
+            return self.open_classic(&objects, status);
         }
         self.le_only(&adapter)?;
         let dev = match find(&self.objects()?, &self.mac, true) {
@@ -539,20 +612,27 @@ impl Link for BleLink {
     }
 
     fn cmd(&mut self, text: &str, wait: f64) -> Result<String, Error> {
-        let (Some(fd), Some(write)) = (self.fd.as_ref(), self.write.clone()) else {
+        let Some(fd) = self.fd.as_ref() else {
             return Err(Error::Link("dongle not connected".into()));
         };
         // drop a late reply to an earlier command
         while readable(fd, &self.stop, Duration::ZERO)? {
             receive(fd)?;
         }
-        let mut options = PropMap::new();
-        options.insert(
-            "type".into(),
-            Variant(Box::new("command".to_owned()) as Box<dyn RefArg>),
-        );
         let line = format!("{text}\r").into_bytes();
-        self.call::<_, ()>(&write, GATT, "WriteValue", 3, (line, options))?;
+        if self.classic {
+            send_all(fd, &line)?;
+        } else {
+            let Some(write) = self.write.clone() else {
+                return Err(Error::Link("dongle not connected".into()));
+            };
+            let mut options = PropMap::new();
+            options.insert(
+                "type".into(),
+                Variant(Box::new("command".to_owned()) as Box<dyn RefArg>),
+            );
+            self.call::<_, ()>(&write, GATT, "WriteValue", 3, (line, options))?;
+        }
         let Some(fd) = self.fd.as_ref() else {
             return Err(Error::Link("dongle not connected".into()));
         };
@@ -573,8 +653,9 @@ impl Link for BleLink {
     }
 
     fn close(&mut self) {
-        self.fd = None; // closes the notify socket
+        self.fd = None; // closes the notify socket or the RFCOMM stream
         self.write = None;
+        self.classic = false;
         let dev = self.dev.take();
         if let Some(mut bluez) = self.bluez.take() {
             if let Some(dev) = dev {
@@ -848,6 +929,68 @@ mod tests {
             ],
         )];
         assert_eq!(classic(&paired, mac), Ok(true));
+    }
+
+    #[test]
+    fn classic_pin_dongle_connects_over_rfcomm_and_talks_elm() {
+        use std::io::{Read, Write};
+        let mac = "11:99:17:42:C7:0D";
+        let (mut link, calls) = fake(mac, &Rc::new(RefCell::new("")));
+        link.mac = mac.into();
+        link.bredr_index = Some("0".into()); // an earlier BLE try switched BR/EDR off: RFCOMM needs it back
+        let (ours, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut ours = Some(OwnedFd::from(ours));
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&asked);
+        link.rfcomm = Box::new(move |mac, _stop| {
+            seen.borrow_mut().push(mac.to_owned());
+            ours.take()
+                .ok_or_else(|| Error::Link("one stream only".into()))
+        });
+        let spp = Box::new(vec![SPP_UUID.to_owned()]) as Box<dyn RefArg>;
+        let props = vec![
+            ("Address", word(mac)),
+            ("Paired", yes(true)),
+            ("UUIDs", spp),
+            ("Alias", word("OBDII")),
+        ];
+        let objects = vec![device("/org/bluez/hci0/dev_11", props)];
+        assert_eq!(classic(&objects, mac), Ok(true));
+        let mut states = Vec::new();
+        link.open_classic(&objects, &mut |state| states.push(state))
+            .unwrap();
+        assert!(states == ["connecting"] && link.name == "OBDII" && *asked.borrow() == [mac]);
+        let back = [
+            btmgmt("power", "off"),
+            btmgmt("bredr", "on"),
+            btmgmt("power", "on"),
+        ];
+        assert_eq!(*calls.borrow(), back);
+        assert!(link.bredr_index.is_none());
+        let answer = std::thread::spawn(move || {
+            let mut line = [0_u8; 64];
+            let size = peer.read(&mut line).unwrap();
+            peer.write_all(b"OK\r\r>").unwrap();
+            (line[..size].to_vec(), peer)
+        });
+        assert_eq!(link.cmd("ATE0", 2.0).unwrap(), "OK");
+        let (line, _peer) = answer.join().unwrap();
+        assert_eq!(line, b"ATE0\r");
+        assert_eq!(link.dongle(), ("OBDII".to_owned(), String::new())); // no BLE device path
+        link.close();
+        assert!(link.fd.is_none() && !link.classic && link.dev.is_none());
+    }
+
+    #[test]
+    fn spp_channel_from_sdptool() {
+        let found = "Searching for SP on 11:99:17:42:C7:0D ...\nService Name: SPP Dev\n  Protocol Descriptor List:\n    \"RFCOMM\" (0x0003)\n      Channel: 2\n";
+        assert_eq!(spp_channel(found), 2);
+        assert_eq!(spp_channel("Channel: x\nChannel:\t7"), 7);
+        assert_eq!(
+            spp_channel("Failed to connect to SDP server on 11:99:17:42:C7:0D: Host is down"),
+            1
+        );
+        assert_eq!(spp_channel("Channel:"), 1);
     }
 
     #[test]
