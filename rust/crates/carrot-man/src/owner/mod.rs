@@ -26,10 +26,7 @@ impl Owner {
         Self {
             navigation: NavigationRuntime::default(),
             serv: CarrotServ::new(settings),
-            route: RouteState {
-                sequence: -1,
-                ..RouteState::default()
-            },
+            route: RouteState::default(),
             peers: PeerState::default(),
             events: events::EventState::default(),
             legacy_timestamps: Vec::new(),
