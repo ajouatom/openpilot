@@ -336,6 +336,8 @@ impl Widget for Hud {
         self.overlay = overlay;
         result?;
         self.animate(draw)?;
+        // The automatic-indicator badge, above the cached layer like on C3.
+        crate::indicator_display::draw_hud(draw, (self.context.now_monotonic)(), self.state.rect)?;
         Ok(RenderResult::None)
     }
 }

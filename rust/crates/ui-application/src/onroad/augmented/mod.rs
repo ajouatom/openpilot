@@ -194,11 +194,12 @@ impl Road {
                 .map_err(|error| Error::Io(std::io::Error::other(error)))?,
             border_params: crate::cache::TimedCache::new(border::Parameters::default()),
             nav_map: onroad::nav_map::NavMap::new(),
-            diagnostics: if big {
-                Some(crate::render_diagnostics::RenderDiagnostics::new("ui")?)
+            // augmented_road_view.py: C3 "ui", C4 "uiC4" (model time only).
+            diagnostics: Some(crate::render_diagnostics::RenderDiagnostics::new(if big {
+                "ui"
             } else {
-                None
-            },
+                "uiC4"
+            })?),
         })
     }
     pub fn set_cluster_hud_connected(&mut self, connected: bool, show_camera: bool) {
@@ -347,18 +348,20 @@ impl Widget for Road {
             height: content.height.trunc(),
         }))?;
         let mode = if big { 0 } else { self.road_view_mode()? };
+        // C4: whether an alert shows, for the DM eyes drawn after the scissor.
+        let mut compact_alert = None;
         let mut values = [0.0; 6];
         let mut measure =
             |index: usize, run: &mut dyn FnMut() -> Result<(), Error>| -> Result<(), Error> {
                 let start = std::time::Instant::now();
                 let result = match &mut timing {
-                    Some(timing) => timing
+                    Some(timing) if big || index == 1 => timing
                         .call(
                             ["camera", "model", "driver_state", "hud", "alert", "border"][index],
                             || run().map_err(crate::Error::from),
                         )
                         .map_err(Error::from),
-                    None => run(),
+                    _ => run(),
                 };
                 values[index] += start.elapsed().as_secs_f64() * 1000.0;
                 result
@@ -450,11 +453,7 @@ impl Widget for Road {
                 Alerts::Compact(alerts) => alerts.will_render()?,
                 Alerts::Big(_) => return Err(Error::Contract("compact alert renderer")),
             };
-            measure(2, &mut || {
-                self.driver
-                    .draw_onroad(rect, alert.is_some(), frame.monotonic, draw)?;
-                Ok(())
-            })?;
+            compact_alert = Some(alert.is_some());
             if let Hud::Compact(hud) = &mut self.hud {
                 hud.set_can_draw_top_icons(alert.is_none());
                 hud.set_wheel_critical_icon(
@@ -488,6 +487,13 @@ impl Widget for Road {
             })?;
         }
         draw.scissor(None)?;
+        if let Some(alert) = compact_alert {
+            measure(2, &mut || {
+                self.driver
+                    .draw_onroad(rect, alert, frame.monotonic, draw)?;
+                Ok(())
+            })?;
+        }
         measure(5, &mut || {
             if big {
                 self.border(draw, rect)?;

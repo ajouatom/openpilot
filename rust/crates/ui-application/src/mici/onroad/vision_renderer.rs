@@ -3,7 +3,7 @@ use crate::{
     paint::{self, color, Text},
     render_diagnostics::{Clock, SystemClock},
     state::messages,
-    vision_status::{DisplayState, Packet, Status},
+    vision_status::{blindspot, DisplayState, Packet, Status},
 };
 use openpilot_ui_framework::{
     draw::Draw,
@@ -17,6 +17,28 @@ use std::rc::Rc;
 const GRAY: u32 = color(160, 168, 177, 255);
 const CYAN: u32 = color(100, 220, 255, 255);
 const AMBER: u32 = color(255, 215, 0, 255);
+const BLUE: u32 = color(64, 156, 255, 255);
+const LIGHT_RED: u32 = color(255, 128, 128, 255);
+
+/// One side's BSD bar colour by source: OEM and vision light red, vision only
+/// blue, OEM only amber.
+fn source_color((oem, vision): (bool, bool)) -> u32 {
+    if oem && vision {
+        LIGHT_RED
+    } else if vision {
+        BLUE
+    } else {
+        AMBER
+    }
+}
+
+/// "DETECTED" takes the strongest colour of the active bars.
+fn detected_color(bars: &[u32]) -> u32 {
+    [LIGHT_RED, BLUE]
+        .into_iter()
+        .find(|color| bars.contains(color))
+        .unwrap_or(AMBER)
+}
 
 pub struct VisionRenderer {
     state: WidgetState,
@@ -148,8 +170,21 @@ impl Widget for VisionRenderer {
         let left = fresh && car.get_left_blindspot();
         let right = fresh && car.get_right_blindspot();
         let rect = self.state.rect;
-        for (active, is_left) in [(left, true), (right, false)] {
+        // Merged warning per side; its source (OEM radar, vision) only picks the colour.
+        let sources = if left || right {
+            blindspot::sides(
+                car,
+                blindspot::packet(&messages.state, (self.now_nanos)()).as_ref(),
+            )
+        } else {
+            [(false, false); 2]
+        };
+        let mut bars = Vec::with_capacity(2);
+        for ((active, is_left), sources) in [(left, true), (right, false)].into_iter().zip(sources)
+        {
             if active {
+                let tint = source_color(sources);
+                bars.push(tint);
                 let x = if is_left {
                     f64::from(rect.x) + 6.0
                 } else {
@@ -164,7 +199,7 @@ impl Widget for VisionRenderer {
                     },
                     0.8,
                     6,
-                    AMBER,
+                    tint,
                     false,
                 )?;
                 let x = if is_left {
@@ -172,16 +207,17 @@ impl Widget for VisionRenderer {
                 } else {
                     f64::from(rect.x) + f64::from(rect.width) - 45.0
                 };
-                Self::text(draw, "BSD", x, f64::from(rect.y) + 84.0, AMBER, 12.0, 110.0)?;
+                Self::text(draw, "BSD", x, f64::from(rect.y) + 84.0, tint, 12.0, 110.0)?;
             }
         }
         if !ui.slow.share_data {
             return Ok(RenderResult::None);
         }
         let state = self.display_state();
+        // Above the DM eyes, below the eGPU badge, beside the right BSD bar.
         let card = Rect {
-            x: float(f64::from(rect.x) + f64::from(rect.width) - 98.0),
-            y: float(f64::from(rect.y) + f64::from(rect.height) - 96.0),
+            x: float(f64::from(rect.x) + f64::from(rect.width) - 94.0),
+            y: float(f64::from(rect.y) + f64::from(rect.height) - 184.0),
             width: 84.0,
             height: 78.0,
         };
@@ -223,7 +259,7 @@ impl Widget for VisionRenderer {
                     "R"
                 },
                 "DETECTED",
-                AMBER,
+                detected_color(&bars),
             )
         } else if fresh && !state.clear_side.is_empty() {
             (
@@ -253,5 +289,22 @@ impl Widget for VisionRenderer {
             72.0,
         )?;
         Ok(RenderResult::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bsd_colours_follow_the_source() {
+        assert_eq!(source_color((true, true)), LIGHT_RED);
+        assert_eq!(source_color((false, true)), BLUE);
+        assert_eq!(source_color((true, false)), AMBER);
+        // A merged warning without a source (no packet) stays amber.
+        assert_eq!(source_color((false, false)), AMBER);
+        assert_eq!(detected_color(&[AMBER, BLUE]), BLUE);
+        assert_eq!(detected_color(&[BLUE, LIGHT_RED]), LIGHT_RED);
+        assert_eq!(detected_color(&[AMBER]), AMBER);
     }
 }

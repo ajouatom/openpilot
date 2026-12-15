@@ -84,7 +84,8 @@ impl Widget for Egpu {
         self.scroller.show(frame);
     }
     fn update(&mut self, _: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
-        let status = self.backend.status(&self.context.ui.borrow().slow)?;
+        let status =
+            crate::services::egpu::status(self.backend.as_ref(), &self.context.ui.borrow().slow)?;
         self.text(0, status)?;
         self.text(1, self.backend.link()?)?;
         match self.check.poll() {

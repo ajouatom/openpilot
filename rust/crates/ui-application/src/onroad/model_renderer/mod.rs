@@ -89,7 +89,16 @@ impl ModelRenderer {
             timing.finish()
         })();
         self.diagnostics = Some(timing);
-        result
+        result?;
+        let started_frame = context.ui.borrow().started_frame;
+        if crate::onroad::stop_object::visible(
+            input.messages,
+            (context.now_monotonic)(),
+            started_frame,
+        )? {
+            crate::onroad::stop_object::draw(draw, &self.common, self.widget.rect)?;
+        }
+        Ok(())
     }
 }
 impl Widget for ModelRenderer {

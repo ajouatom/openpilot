@@ -11,3 +11,4 @@ pub mod model_renderer;
 pub mod nav_map;
 pub mod path_geometry;
 pub mod road_markings;
+pub mod stop_object;

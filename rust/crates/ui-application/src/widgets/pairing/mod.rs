@@ -1,7 +1,7 @@
 //! Original big-display pairing dialog; token failures retain the empty-token URL.
 mod render;
 use crate::{
-    api,
+    api::{self, comma_connect_enabled},
     context::Context,
     paint,
     params::Read,
@@ -45,13 +45,14 @@ impl Widget for Pairing {
         &mut self.state
     }
     fn update(&mut self, frame: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
-        if self.context.prime.is_paired() {
+        if comma_connect_enabled() && self.context.prime.is_paired() {
             frame.navigation.push(NavigationRequest::Pop(None));
         }
         Ok(())
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
-        if frame.monotonic - self.last_generation >= 300.0 {
+        // Without comma Connect there is no pairing token, so no QR (pairing_dialog.py).
+        if comma_connect_enabled() && frame.monotonic - self.last_generation >= 300.0 {
             let url = (self.url)();
             self.qr.destroy();
             self.qr.set_data(Some(&url), draw)?;

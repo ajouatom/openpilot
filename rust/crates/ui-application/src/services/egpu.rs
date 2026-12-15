@@ -16,6 +16,15 @@ pub trait Backend: Send + Sync {
     fn remove_compiled_manifest(&self) -> Result<(), crate::Error>;
 }
 
+/// usbgpu.py `_status`: while the eGPU is not active, its recovery badge
+/// text replaces the status.
+pub fn status(backend: &dyn Backend, state: &SlowParams) -> Result<String, crate::Error> {
+    match &state.recovery_badge {
+        Some(badge) if !state.usbgpu_active => Ok(badge.text.clone()),
+        _ => backend.status(state),
+    }
+}
+
 pub struct Check {
     backend: Arc<dyn Backend>,
     worker: Option<JoinHandle<Result<Option<String>, crate::Error>>>,
@@ -72,5 +81,43 @@ impl Drop for Check {
                 Err(_) => eprintln!("eGPU check worker panicked during shutdown"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixed;
+    impl Backend for Fixed {
+        fn status(&self, _: &SlowParams) -> Result<String, crate::Error> {
+            Ok("ready".into())
+        }
+        fn link(&self) -> Result<String, crate::Error> {
+            Ok(String::new())
+        }
+        fn check(&self, _: &AtomicBool) -> Result<Option<String>, crate::Error> {
+            Ok(None)
+        }
+        fn remove_compiled_manifest(&self) -> Result<(), crate::Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn recovery_badge_replaces_status_until_active() -> Result<(), crate::Error> {
+        let mut state = SlowParams::default();
+        assert_eq!(status(&Fixed, &state)?, "ready");
+        state.recovery_badge = Some(
+            openpilot_jetlink::status::Badge {
+                text: "eGPU 복구 중".into(),
+                style: "loading".into(),
+            }
+            .into(),
+        );
+        assert_eq!(status(&Fixed, &state)?, "eGPU 복구 중");
+        state.usbgpu_active = true;
+        assert_eq!(status(&Fixed, &state)?, "ready");
+        Ok(())
     }
 }

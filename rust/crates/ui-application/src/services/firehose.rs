@@ -47,6 +47,9 @@ impl Firehose {
         })
     }
     pub fn fetch(&mut self) -> Result<(), Error> {
+        if !crate::api::comma_connect_enabled() {
+            return Ok(());
+        }
         use crate::params::Read;
         let identity = self.params.string("DongleId")?;
         if identity.is_empty() || identity == openpilot_registration::UNREGISTERED_DONGLE_ID {

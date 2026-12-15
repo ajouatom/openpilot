@@ -53,7 +53,9 @@ impl Widget for Info {
         &mut self.state
     }
     fn update(&mut self, _: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
-        self.labels[1].text = self.backend.status(&self.context.ui.borrow().slow)?.into();
+        self.labels[1].text =
+            crate::services::egpu::status(self.backend.as_ref(), &self.context.ui.borrow().slow)?
+                .into();
         self.labels[3].text = self.backend.link()?.into();
         Ok(())
     }

@@ -226,6 +226,21 @@ pub fn draw(
     Ok(())
 }
 
+/// The HUD placement C3 and C4 share (hud_renderer.py `_render`): top centre,
+/// 62 % of the width up to 500 px, at 16 % of the height.
+pub fn draw_hud(draw: &mut dyn Draw, now: f64, rect: Rect) -> Result<(), Error> {
+    let (x, width) = (f64::from(rect.x), f64::from(rect.width));
+    let badge = (width * 0.62).min(500.);
+    self::draw(
+        draw,
+        now,
+        x + (width - badge) / 2.,
+        f64::from(rect.y) + f64::from(rect.height) * 0.16,
+        badge,
+        if width > 1200. { 26. } else { 19. },
+    )
+}
+
 const B1_ENROLLED: &str = "/data/carrot/b1-monitor.json";
 const B1_STATUS: &str = "/dev/shm/carrot-b1-link.json";
 
