@@ -96,6 +96,14 @@ impl Navigation {
             self.curve
                 .consume_stub_batch(input.stub_batch, curve_reset, self.total_distance);
         }
+        let (link_class, _, hda_fresh) =
+            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        self.tbt.update(
+            input.tbt,
+            (link_class, self.ev4, self.total_distance, input.v_ego),
+            &mut output.tbt,
+            &mut output.available,
+        );
         output.curve = self.curve.update_outputs(
             self.total_distance,
             input.hda,
@@ -112,8 +120,6 @@ impl Navigation {
         if let Some(road) = self.road_horizon.sync(self.total_distance) {
             self.road_class = road;
         }
-        let (link_class, _, hda_fresh) =
-            super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
         let segment_age = i128::from(input.last_update) - i128::from(self.segment_timestamp);
         output.controlled_access_road = hda_fresh
             && (link_class == 1
