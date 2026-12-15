@@ -46,6 +46,6 @@ impl<T: Transport> Client<T> {
             }
         }
         // A gate cannot serve inference. Require a fresh runtime HELLO even after ready.
-        Err(Error::Closed)
+        Err(Error::Peer(super::RUNTIME_HANDOFF.into()))
     }
 }

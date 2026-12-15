@@ -60,8 +60,19 @@ pub fn read_json(path: &Path) -> Value {
 /// concurrent atomic replacement can carry a timestamp up to that read later
 /// than `now` (carrot d3268a253); such a report is fresh, not stale. Status
 /// files live in /dev/shm, so no earlier boot's clock can appear here.
+/// A link still connecting (carrot `_fresh(..., handshake=True)`) outlives a
+/// blocking HELLO and the reconnect pause (8 s), or a bounded root setup of
+/// the gadget or the NCM network (22 s).
 pub fn fresh(value: &Value, now: f64) -> bool {
-    numeric(&value["updated"]).is_some_and(|updated| (-1. ..3.).contains(&(now - updated)))
+    let limit = match (
+        value["state"].as_str(),
+        value["preparation"]["stage"].as_str(),
+    ) {
+        (Some("connecting"), Some("usb-setup" | "network-setup")) => 22.,
+        (Some("connecting"), _) => 8.,
+        _ => 3.,
+    };
+    numeric(&value["updated"]).is_some_and(|updated| (-1. ..limit).contains(&(now - updated)))
 }
 pub fn read_fresh(path: &Path, now: f64) -> Value {
     let value = read_json(path);
@@ -175,6 +186,45 @@ pub fn model_name(sha256: &str) -> String {
     }
 }
 
+/// carrot's `preparation_text`: what a host that is not driving yet is doing.
+pub fn preparation_text(link: &Value, model: &Value) -> &'static str {
+    if truth(&model["active"]) {
+        return "";
+    }
+    let preparation = &link["preparation"];
+    match (link["state"].as_str(), preparation["stage"].as_str()) {
+        (Some("connecting"), stage) => match stage {
+            Some("usb-setup") => "USB 연결 준비 중",
+            Some("network-setup") => "USB 통신 준비 중",
+            Some("runtime-handoff") => "실행 프로그램 시작 중",
+            Some("waiting-host") => "응답 대기 중",
+            Some("usb-probe") => "응답 확인 중",
+            Some("transport-selection") => "연결 장치 확인 중",
+            _ => "연결 대기",
+        },
+        (Some("loading"), Some("resident-wait")) => "시동 끄고 모델 준비 필요",
+        (Some("loading"), Some("waiting")) => {
+            if text(&preparation["message"])
+                .to_lowercase()
+                .contains("ignition off")
+            {
+                "시동 끄고 모델 준비 필요"
+            } else {
+                "모델 준비 보류"
+            }
+        }
+        (Some("loading"), _) => "모델 준비 중",
+        (Some("ready"), _) if truth(model) => {
+            if truth(&model["warp_preparing"]) {
+                "콤마 영상 준비 중"
+            } else {
+                "모델 전환 대기"
+            }
+        }
+        _ => "",
+    }
+}
+
 pub fn host_label(value: &Value, mode: &str) -> &'static str {
     if !value.is_object() {
         return "Jetlink";
@@ -240,7 +290,7 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
         label: host_label(&saved["peer"], saved["transport"].as_str().unwrap_or("usb")).into(),
         state: link["state"].as_str().unwrap_or("disconnected").into(),
         severity: "unknown".into(),
-        reason: String::new(),
+        reason: preparation_text(link, model).into(),
         addresses: Vec::new(),
         temp_c: None,
         active: truth(&model["active"]),
@@ -260,6 +310,19 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
             Value::Null
         },
     };
+    let preparation = &link["preparation"];
+    if link["state"] == "loading"
+        && matches!(
+            preparation["stage"].as_str(),
+            Some("waiting" | "resident-wait")
+        )
+    {
+        let message = preparation.get("message").map_or_else(String::new, text);
+        let message: String = message.chars().take(160).collect();
+        result.reason = format!("{} · {message}", result.reason)
+            .trim_end_matches([' ', '·'])
+            .to_owned();
+    }
     if link["state"] == "updating" && result.label == "jetSON" {
         let badge = update_badge(&link["host_update"]);
         result.severity = if badge.style == "error" {
@@ -342,6 +405,11 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
     if !error.is_empty() {
         result.severity = "error".into();
         result.reason = error;
+    } else if result.severity == "ok" && !result.active {
+        let progress = preparation_text(link, model);
+        if !progress.is_empty() {
+            result.reason = progress.into();
+        }
     }
     Some(result)
 }
@@ -370,11 +438,19 @@ pub fn badge(saved: &Value, link: &Value, model: &Value, now: f64) -> Option<Bad
         }
     }
     if truth(&model["active"]) {
-        return Some(Badge::new(label, "active"));
+        return Some(if label == "jetSON" {
+            Badge::new(format!("{label} 사용 중"), "active")
+        } else {
+            Badge::new(label, "active")
+        });
+    }
+    // Connecting and loading always have a progress text.
+    let progress = preparation_text(link, model);
+    if !progress.is_empty() {
+        return Some(Badge::new(format!("{label} {progress}"), "loading"));
     }
     Some(match link["state"].as_str()? {
         "ready" => Badge::new(format!("{label} READY"), "ready"),
-        "connecting" | "loading" => Badge::new(format!("{label} WAIT"), "loading"),
         "retrying" => Badge::new(format!("{label} RETRY"), "error"),
         _ => return None,
     })
@@ -399,5 +475,155 @@ mod freshness_tests {
         assert!(!fresh(&json!({"updated": 100.}), 103.));
         assert!(!fresh(&json!({"updated": 105.}), 100.));
         assert!(!fresh(&json!({}), 100.));
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    //! tools/jetlink/test_connection_startup.py (badge part).
+    use super::*;
+    use serde_json::json;
+
+    fn link(state: &str, stage: &str) -> Value {
+        json!({"updated": 20., "state": state, "peer": {"carrot_host": "jetson"},
+               "error": "", "preparation": {"stage": stage}})
+    }
+    fn shown(link: &Value, model: &Value, now: f64) -> Option<(String, String)> {
+        let fresh_link = if fresh(link, now) { link } else { &Value::Null };
+        let model = if fresh(model, now) {
+            model
+        } else {
+            &Value::Null
+        };
+        badge(link, fresh_link, model, now).map(|b| (b.text, b.style))
+    }
+    fn pair(text: &str, style: &str) -> Option<(String, String)> {
+        Some((text.into(), style.into()))
+    }
+    fn idle() -> Value {
+        json!({"updated": 20., "active": false, "error": ""})
+    }
+
+    #[test]
+    fn wait_and_model_preparation_are_progress_not_red() {
+        let mut waiting = link("connecting", "waiting-host");
+        waiting["error"] = json!("last unanswered initial HELLO");
+        assert_eq!(
+            shown(&waiting, &idle(), 20.),
+            pair("jetSON 응답 대기 중", "loading")
+        );
+        assert_eq!(
+            shown(&link("loading", "hello"), &idle(), 20.),
+            pair("jetSON 모델 준비 중", "loading")
+        );
+    }
+
+    #[test]
+    fn deferred_and_resident_waits_explain_ignition_off() {
+        for (message, text) in [
+            (
+                "Jetlink model setup requires ignition off",
+                "시동 끄고 모델 준비 필요",
+            ),
+            ("Jetson disconnected", "모델 준비 보류"),
+        ] {
+            let mut value = link("loading", "waiting");
+            value["preparation"]["message"] = json!(message);
+            assert_eq!(
+                shown(&value, &idle(), 20.),
+                pair(&format!("jetSON {text}"), "loading")
+            );
+            let health = diagnostics(&value, &value, &idle(), 20.).unwrap();
+            assert!(health.reason.contains(message));
+        }
+        assert_eq!(
+            shown(&link("loading", "resident-wait"), &idle(), 20.),
+            pair("jetSON 시동 끄고 모델 준비 필요", "loading")
+        );
+    }
+
+    #[test]
+    fn a_blocking_hello_does_not_expire_as_an_error_but_a_stall_does() {
+        let value = link("connecting", "waiting-host");
+        for age in [3., 5., 7.9] {
+            assert_eq!(
+                shown(&value, &idle(), 20. + age),
+                pair("jetSON 응답 대기 중", "loading")
+            );
+        }
+        let model = json!({"updated": 28., "active": false, "error": ""});
+        assert_eq!(shown(&value, &model, 28.), pair("jetSON ERROR", "error"));
+        for state in ["ready", "loading", "retrying", "blocked"] {
+            let model = json!({"updated": 23., "active": false, "error": ""});
+            assert_eq!(
+                shown(&link(state, "x"), &model, 23.),
+                pair("jetSON ERROR", "error")
+            );
+        }
+    }
+
+    #[test]
+    fn setup_lease_covers_the_bounded_helper_without_hiding_failure() {
+        for (stage, text) in [
+            ("usb-setup", "USB 연결 준비 중"),
+            ("network-setup", "USB 통신 준비 중"),
+        ] {
+            let value = link("connecting", stage);
+            let model = |now: f64| json!({"updated": now, "active": false, "error": ""});
+            assert_eq!(
+                shown(&value, &model(40.), 40.),
+                pair(&format!("jetSON {text}"), "loading")
+            );
+            assert_eq!(
+                shown(&value, &model(42.), 42.),
+                pair("jetSON ERROR", "error")
+            );
+            let mut blocked = value.clone();
+            blocked["state"] = json!("blocked");
+            blocked["error"] = json!("unsafe cleanup");
+            assert_eq!(shown(&blocked, &idle(), 20.), pair("jetSON ERROR", "error"));
+        }
+    }
+
+    #[test]
+    fn a_real_error_overrides_startup_progress() {
+        for (state, model_error) in [
+            ("blocked", ""),
+            ("retrying", ""),
+            ("connecting", "inference failed"),
+            ("loading", "warp validation failed"),
+        ] {
+            let mut value = link(state, "waiting-host");
+            value["error"] = json!("failed");
+            let model = json!({"updated": 20., "active": false, "error": model_error});
+            assert_eq!(shown(&value, &model, 20.), pair("jetSON ERROR", "error"));
+        }
+    }
+
+    #[test]
+    fn a_ready_host_explains_the_warp_then_says_it_is_used() {
+        let mut value = link("ready", "ready");
+        value["telemetry_updated"] = json!(20.);
+        value["telemetry"] = json!({"carrot_health": {"age_s": 0., "severity": "ok"}});
+        let mut model =
+            json!({"updated": 20., "active": false, "error": "", "warp_preparing": true});
+        assert_eq!(
+            shown(&value, &model, 20.),
+            pair("jetSON 콤마 영상 준비 중", "loading")
+        );
+        assert_eq!(
+            diagnostics(&value, &value, &model, 20.).unwrap().reason,
+            "콤마 영상 준비 중"
+        );
+        model["warp_preparing"] = json!(false);
+        assert_eq!(
+            shown(&value, &model, 20.),
+            pair("jetSON 모델 전환 대기", "loading")
+        );
+        model["active"] = json!(true);
+        assert_eq!(shown(&value, &model, 20.), pair("jetSON 사용 중", "active"));
+        // Other hosts keep their bare label while driving.
+        value["peer"] = json!({"carrot_host": "mac"});
+        assert_eq!(shown(&value, &model, 20.), pair("MAC", "active"));
     }
 }

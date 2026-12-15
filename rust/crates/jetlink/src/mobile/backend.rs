@@ -101,6 +101,18 @@ impl MobileBackend {
             .cable
             .as_ref()
             .ok_or(Error::Contract("composite listener missing"))?;
+        if self.admission_mode == Mode::Auto {
+            self.stage(
+                "transport-selection",
+                if self.mode == Mode::Ios {
+                    "NCM selected; waiting for the App to redial, without USB probing"
+                } else if self.grace > Duration::from_secs(5) {
+                    "Waiting for NCM TCP before the next USB retry"
+                } else {
+                    "Auto pending: TCP gets a 5-second grace period before bounded USB HELLO discovery"
+                },
+            );
+        }
         let grace = Instant::now() + self.grace;
         loop {
             if self.cancel.stopped.load(Ordering::Acquire) || !self.owner.bound()? {
@@ -121,11 +133,24 @@ impl MobileBackend {
                 Err(error) => return Err(error),
             }
             if self.mode == Mode::Auto && Instant::now() >= grace && self.owner.configured()? {
+                self.stage(
+                    "usb-probe",
+                    "Bounded USB HELLO probe (3 seconds); failure re-enumerates NCM",
+                );
                 return Ok(Box::new(FfsTransport::with_version(
                     Arc::clone(&self.owner),
                     self.version,
                 )));
             }
+        }
+    }
+}
+impl MobileBackend {
+    /// carrot's daemon `publish('connecting', preparation=...)`.
+    fn stage(&self, stage: &str, message: &str) {
+        if let Ok(mut status) = self.status.lock() {
+            status["state"] = serde_json::json!("connecting");
+            status["preparation"] = serde_json::json!({"stage": stage, "message": message});
         }
     }
 }

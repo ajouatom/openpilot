@@ -13,6 +13,8 @@ mod boot;
 mod model_cache;
 mod upload;
 
+/// The boot gate handed its cable to the selected runtime (`RuntimeHandoff`).
+pub const RUNTIME_HANDOFF: &str = "Jetson boot gate ended; reconnecting to runtime";
 pub struct Message {
     pub header: Header,
     pub payload: Vec<u8>,
@@ -1707,7 +1709,9 @@ mod tests {
         client.app.as_mut().unwrap().catalog =
             crate::jetson_model::repository_library(storage.path());
         // The gate hands the cable to the runtime, which is greeted afresh.
-        assert!(matches!(client.connect(), Err(Error::Closed)));
+        assert!(
+            matches!(client.connect(), Err(Error::Peer(message)) if message == RUNTIME_HANDOFF)
+        );
         let sent = sent_packets(&client, wire::Version::V2);
         assert_eq!(sent[1].0, 0x4003);
         assert_eq!(

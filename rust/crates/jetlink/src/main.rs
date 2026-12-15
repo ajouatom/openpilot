@@ -192,6 +192,7 @@ fn publish_link(
     configured: TransportMode,
     state: &str,
     detail: &str,
+    stage: Option<&str>,
 ) -> Result<(), Error> {
     let mut value = link
         .and_then(|link| link.status.lock().ok().map(|value| value.clone()))
@@ -232,6 +233,9 @@ fn publish_link(
     value["transport"] = serde_json::json!(transport);
     value["configured_transport"] = serde_json::json!(configured);
     value["error"] = serde_json::json!(detail);
+    if let Some(stage) = stage {
+        value["preparation"] = serde_json::json!({ "stage": stage });
+    }
     if !matches!(state, "connecting" | "loading" | "updating") {
         value
             .as_object_mut()
@@ -386,6 +390,10 @@ fn run() -> Result<(), EntryError> {
     let mut usb_probes = 0usize;
     // daemon.py usb_mode: a USB HELLO answered on this attachment (auto).
     let mut usb_mode = false;
+    // carrot's ConnectionStartup, and the last session's error with the
+    // stage it is shown as until the next attempt.
+    let mut startup = openpilot_jetlink::startup::ConnectionStartup::default();
+    let mut ended: Option<(String, Option<&str>)> = None;
     let mut grace = Duration::from_secs(5);
     let mut failed = false;
     let mut failure_detail = String::new();
@@ -406,6 +414,13 @@ fn run() -> Result<(), EntryError> {
             failed = false;
         }
         let attached = openpilot_jetlink::physical::device_attached(transport_mode);
+        if !attached {
+            startup.absent(
+                params.get_bool("IsOffroad").unwrap_or(false),
+                params.get_bool("IsOnroad").unwrap_or(false),
+            );
+            ended = None;
+        }
         let lost = link
             .as_ref()
             .and_then(|link| link.server.as_ref())
@@ -416,6 +431,26 @@ fn run() -> Result<(), EntryError> {
                 .ok_or(Error::Contract("owned Jetlink session missing"))?;
             let selected_tcp = current.tcp.load(Ordering::Acquire);
             let hello_failed = !current.hello.load(Ordering::Acquire);
+            let error = current
+                .server
+                .as_ref()
+                .and_then(|server| server.error.lock().ok().map(|error| error.clone()))
+                .unwrap_or_default();
+            if attached && !error.is_empty() {
+                let now = openpilot_jetlink::now_ns() as f64 / 1e9;
+                let stage = if error.ends_with(openpilot_jetlink::client::RUNTIME_HANDOFF) {
+                    Some("runtime-handoff")
+                } else if startup.waiting(
+                    openpilot_jetlink::startup::unanswered(&error),
+                    now,
+                    !hello_failed,
+                ) {
+                    Some("waiting-host")
+                } else {
+                    None
+                };
+                ended = Some((error, stage));
+            }
             // Later sessions greet over USB at once: no TCP grace, no 3 s probe.
             if transport_mode == TransportMode::Auto && !hello_failed && !selected_tcp {
                 usb_mode = true;
@@ -461,6 +496,8 @@ fn run() -> Result<(), EntryError> {
         // daemon.py MobileLinkError: the optional NCM part failed to start.
         let mobile_failed = std::cell::Cell::new(false);
         let result = if attached && !failed && Instant::now() >= reconnect_at {
+            startup.begin(openpilot_jetlink::now_ns() as f64 / 1e9);
+            ended = None;
             if owner.enabled() {
                 if let Some(link) = &mut link {
                     if link.server.is_none() {
@@ -484,6 +521,14 @@ fn run() -> Result<(), EntryError> {
                 }
             } else {
                 owner.enable(false, || {
+                    publish_link(
+                        &socket,
+                        None,
+                        transport_mode,
+                        "connecting",
+                        "",
+                        Some("usb-setup"),
+                    )?;
                     setup_gadget(effective_transport)
                         .inspect_err(|_| mobile_failed.set(effective_transport.composite()))?;
                     let session = Session::open(
@@ -502,6 +547,14 @@ fn run() -> Result<(), EntryError> {
                     };
                     let prepared = (|| {
                         if effective_transport.composite() {
+                            publish_link(
+                                &socket,
+                                None,
+                                transport_mode,
+                                "connecting",
+                                "",
+                                Some("network-setup"),
+                            )?;
                             candidate.cable = Some(
                                 MobileCable::start(
                                     Arc::clone(&candidate.session),
@@ -579,6 +632,7 @@ fn run() -> Result<(), EntryError> {
                 transport_mode,
                 if failed { "blocked" } else { "retrying" },
                 &failure_detail,
+                None,
             )?;
         }
         if !failed && !attempt_error {
@@ -592,6 +646,7 @@ fn run() -> Result<(), EntryError> {
                 })
                 .unwrap_or_default();
             let ready = server.is_some_and(|s| s.ready.load(Ordering::Acquire));
+            startup.ready_once |= ready;
             let phase = if !owner.enabled() {
                 "OFF"
             } else if ready {
@@ -602,17 +657,23 @@ fn run() -> Result<(), EntryError> {
                 "PREPARING"
             };
             params.put("JetlinkStatus",&serde_json::to_vec(&serde_json::json!({"phase":phase,"detail":detail,"generation":server.as_ref().map(|s|openpilot_jetlink::rpc::encode_generation(s.generation)).unwrap_or_default()}))?)?;
+            // carrot's daemon reports an ended session as 'retrying' with its
+            // error, or as startup progress, until the next attempt.
+            let (state, detail, stage) = match (phase, &ended) {
+                ("OFF", Some((error, None))) => ("retrying", error.clone(), None),
+                ("OFF", Some((error, stage))) => ("connecting", error.clone(), *stage),
+                ("OFF", None) => ("waiting", detail, None),
+                ("READY", _) => ("ready", detail, None),
+                ("LOST", _) => ("retrying", detail, None),
+                _ => ("connecting", detail, None),
+            };
             publish_link(
                 &socket,
                 link.as_ref(),
                 transport_mode,
-                match phase {
-                    "OFF" => "waiting",
-                    "READY" => "ready",
-                    "LOST" => "retrying",
-                    _ => "connecting",
-                },
+                state,
                 &detail,
+                stage,
             )?;
         }
         if failed && !attempt_error {
@@ -622,6 +683,7 @@ fn run() -> Result<(), EntryError> {
                 transport_mode,
                 "blocked",
                 &failure_detail,
+                None,
             )?;
         }
         count += 1;
