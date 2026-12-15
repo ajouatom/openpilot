@@ -61,33 +61,56 @@ impl Remote for Source {
 }
 
 /// Why the route map was or was not drawn, summarised every 30 s while
-/// something wants the map: a `mapsdStatus` event in the rlog and a line on
-/// the console. Without it a drive cannot tell a black map from a real one.
+/// something wants the map or stock navigation is active: a `mapsdStatus`
+/// event in the rlog and a line on the console. Without it a drive cannot
+/// tell a black map from a real one.
 #[derive(Default)]
 struct Status {
     since: f64,
     counts: Vec<(&'static str, i128)>,
+    /// carrot's `synth_failure`: why the stock-navi route was not drawn
+    /// (`route_match` alone hides whether the car, the turn or the pose failed).
+    synth_failures: Vec<(&'static str, i128)>,
+}
+
+fn bump(counts: &mut Vec<(&'static str, i128)>, name: &'static str) {
+    match counts.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, n)) => *n += 1,
+        None => counts.push((name, 1)),
+    }
 }
 
 impl Status {
     const INTERVAL: f64 = 30.;
 
-    fn count(&mut self, reason: &'static str, tiles: &str, now: f64, logger: Option<&mut Logger>) {
+    fn count(
+        &mut self,
+        reason: &'static str,
+        synth_failure: Option<&'static str>,
+        tiles: &str,
+        now: f64,
+        logger: Option<&mut Logger>,
+    ) {
         if self.counts.is_empty() {
             self.since = now;
         }
-        match self.counts.iter_mut().find(|(name, _)| *name == reason) {
-            Some((_, n)) => *n += 1,
-            None => self.counts.push((reason, 1)),
+        bump(&mut self.counts, reason);
+        if let Some(failure) = synth_failure {
+            bump(&mut self.synth_failures, failure);
         }
         if now - self.since < Self::INTERVAL {
             return;
         }
-        let summary: Vec<String> = self
+        let mut summary: Vec<String> = self
             .counts
             .iter()
             .map(|(name, n)| format!("{name}={n}"))
             .collect();
+        summary.extend(
+            self.synth_failures
+                .iter()
+                .map(|(name, n)| format!("synth_failure.{name}={n}")),
+        );
         eprintln!(
             "mapsd: maps in the last {:.0} s (tiles from {tiles}): {}",
             now - self.since,
@@ -98,6 +121,13 @@ impl Status {
             for (name, n) in &self.counts {
                 fields.insert((*name).to_owned(), Value::Integer(*n));
             }
+            if !self.synth_failures.is_empty() {
+                let mut failures = Fields::default();
+                for (name, n) in &self.synth_failures {
+                    failures.insert((*name).to_owned(), Value::Integer(*n));
+                }
+                fields.insert("synth_failure".to_owned(), Value::Object(failures));
+            }
             fields.insert("seconds".to_owned(), Value::Float(now - self.since));
             fields.insert("tiles".to_owned(), Value::Text(tiles.to_owned()));
             // Evidence only: a logging failure must not stop the map.
@@ -106,6 +136,7 @@ impl Status {
             }
         }
         self.counts.clear();
+        self.synth_failures.clear();
     }
 }
 
@@ -714,8 +745,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 interval.max(1.)
             };
-        if wanted {
-            status.count(reason, config.label(), finished, logger.as_mut());
+        if wanted || stock {
+            let failure = synthesizer.last_failure.filter(|_| stock);
+            status.count(reason, failure, config.label(), finished, logger.as_mut());
         }
         if wanted || ready {
             if let Err(error) = output::write(out, &map) {
