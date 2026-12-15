@@ -12,6 +12,7 @@ pub struct Road {
     pub detail: String,
     pub tunnel: bool,
     pub bridge: bool,
+    pub oneway: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -254,6 +255,10 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
                 let bridge = text("is_bridge") == Some(&Value::Bool(true));
                 (kind, detail, tunnel, bridge)
             };
+            // Mapbox `oneway`, Protomaps also `is_oneway` (carrot vector_tile.py).
+            let yes =
+                text("oneway") == Some(&Value::Bool(true)) || string(text("oneway")) == "true";
+            let oneway = yes || (name != b"road" && text("is_oneway") == Some(&Value::Bool(true)));
             for points in decode_lines(&geometry)? {
                 roads.push(Road {
                     points,
@@ -262,6 +267,7 @@ pub fn decode_roads(data: &[u8]) -> Result<Vec<Road>, Error> {
                     detail: detail.to_string(),
                     tunnel,
                     bridge,
+                    oneway,
                 });
             }
         }

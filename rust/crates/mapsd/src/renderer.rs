@@ -9,7 +9,7 @@ pub const SIZE: usize = 256;
 pub const ZOOM: u8 = 15;
 const METERS_PER_PIXEL: f64 = 1.0;
 const FORWARD_OFFSET: f64 = 64.0;
-const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_49;
+pub(crate) const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_49;
 const ROAD_INTENSITY: u8 = 255;
 const ROUTE_INTENSITY: u8 = 128;
 const ROUTE_WIDTH: f64 = 5.0;
@@ -17,6 +17,8 @@ const CUT_WIDTH: f64 = 3.0;
 const MAX_ROAD_DISTANCE: f64 = 100.0;
 const ARROW: [[f64; 2]; 4] = [[0., -9.], [7., 7.], [0., 3.], [-7., 7.]];
 const ARROW_OUTLINE: f64 = 2.0;
+/// Tiles of decoded roads kept for `view_roads` (the few around the car).
+const DECODED_TILES: usize = 16;
 
 fn interpolate_width(zoom: f64, stops: &[f64]) -> f64 {
     let mut pairs = stops.chunks_exact(2);
@@ -232,10 +234,13 @@ impl RenderResult {
     }
 }
 
-/// Decoded segments per tile; a small LRU.
+/// Decoded segments per tile; a small LRU. The decoded roads of the few
+/// tiles around the car are kept apart for `view_roads`.
 pub struct MapRenderer {
     cache: HashMap<(u64, u64), Option<Vec<Segment>>>,
     order: VecDeque<(u64, u64)>,
+    decoded: HashMap<(u64, u64), Option<Vec<Road>>>,
+    decoded_order: VecDeque<(u64, u64)>,
 }
 
 impl Default for MapRenderer {
@@ -243,6 +248,8 @@ impl Default for MapRenderer {
         Self {
             cache: HashMap::new(),
             order: VecDeque::new(),
+            decoded: HashMap::new(),
+            decoded_order: VecDeque::new(),
         }
     }
 }
@@ -334,6 +341,63 @@ impl MapRenderer {
         let expected = ((high[0] - low[0] + 1) * (high[1] - low[1] + 1)) as usize;
         let complete = tiles.len() == expected;
         (tiles, complete)
+    }
+
+    /// The visible roads for the view at a point, decoded (normalized Web
+    /// Mercator polylines with their road), and whether every tile of the view
+    /// exists: carrot `view_roads`, the stock-navi route graph.
+    pub fn view_roads(
+        &mut self,
+        source: &mut dyn TileSource,
+        longitude: f64,
+        latitude: f64,
+    ) -> Result<(Vec<(Vec<[f64; 2]>, &Road)>, bool), Error> {
+        let (wanted, mut complete) = Self::view_tiles(longitude, latitude);
+        for &key in &wanted {
+            if let Some(index) = self.decoded_order.iter().position(|&tile| tile == key) {
+                self.decoded_order.remove(index);
+            } else {
+                let roads = match source.tile(ZOOM, key.0, key.1)? {
+                    None => None,
+                    Some(data) => Some(
+                        crate::vector_tile::decode_roads(&data)?
+                            .into_iter()
+                            .filter(|road| road_style(road).is_some())
+                            .collect(),
+                    ),
+                };
+                if self.decoded_order.len() >= DECODED_TILES {
+                    if let Some(old) = self.decoded_order.pop_front() {
+                        self.decoded.remove(&old);
+                    }
+                }
+                self.decoded.insert(key, roads);
+            }
+            self.decoded_order.push_back(key);
+        }
+        let scale = (1u64 << ZOOM) as f64;
+        let mut roads = Vec::new();
+        for (x, y) in wanted {
+            let Some(Some(decoded)) = self.decoded.get(&(x, y)) else {
+                complete = false;
+                continue;
+            };
+            for road in decoded {
+                let extent = f64::from(road.extent);
+                let points = road
+                    .points
+                    .iter()
+                    .map(|p| {
+                        [
+                            (p[0] / extent + x as f64) / scale,
+                            (p[1] / extent + y as f64) / scale,
+                        ]
+                    })
+                    .collect();
+                roads.push((points, road));
+            }
+        }
+        Ok((roads, complete))
     }
 
     pub fn render(
