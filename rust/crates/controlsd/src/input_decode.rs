@@ -449,4 +449,25 @@ mod tests {
         state.update(1., &[bytes]).unwrap();
         assert!(decode(&state, 1.).unwrap().car.paddle_pause);
     }
+
+    #[test]
+    fn both_vehicle_controller_faults_block_the_controls() {
+        // carrot test_vehicle_faults.py: inhibit_faulted_controls stops on
+        // pandaCanFault and stockSccFault, not on an unrelated event.
+        use openpilot_cereal::log_capnp::onroad_event::EventName;
+        for (name, fault) in [
+            (EventName::PandaCanFault, true),
+            (EventName::StockSccFault, true),
+            (EventName::GasPressedOverride, false),
+        ] {
+            let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder>();
+            event.set_valid(true);
+            event.init_onroad_events(1).get(0).set_name(name);
+            let bytes = capnp::serialize::write_message_to_words(&message);
+            state.update(1., &[bytes]).unwrap();
+            assert_eq!(decode(&state, 1.).unwrap().vehicle_fault, fault, "{name:?}");
+        }
+    }
 }
