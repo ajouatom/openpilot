@@ -3,6 +3,7 @@ pub mod curve;
 mod events;
 mod limits;
 mod merge_guard;
+mod navi_turn;
 pub mod policy;
 mod profile;
 mod pv5;
@@ -65,6 +66,10 @@ pub struct Input<'a> {
     pub stub_batch: &'a [(u64, Values)],
     /// Last stock TBT frame of the optional 0x2A3 receiver.
     pub tbt: Option<&'a tbt::Frame>,
+    /// Every SEGMENT frame accepted in this CAN update (ADASIS turns).
+    pub segment_batch: &'a [(u64, Values)],
+    /// The SEGMENT and STUB bursts pair with their receipts.
+    pub turn_aligned: bool,
     pub v_ego: f64,
     pub yaw_rate: f64,
     pub profile_timestamp: u64,
@@ -131,6 +136,7 @@ pub struct Navigation {
     pub pv5_completed_speed: f64,
     pub curve: curve::CurveState,
     pub tbt: tbt::Tbt,
+    navi_turn: navi_turn::NaviTurn,
     next_event: u64,
 }
 
@@ -187,6 +193,7 @@ impl Navigation {
             pv5_completed_speed: 0.,
             curve: curve::CurveState::default(),
             tbt: tbt::Tbt::default(),
+            navi_turn: navi_turn::NaviTurn::default(),
             next_event: 0,
         }
     }
@@ -274,6 +281,33 @@ impl Navigation {
         self.section_avg_control = settings.get_bool("VehicleNaviSectionAvgControl")?;
         Ok(changed)
     }
+
+    /// joongyu01 `_update_vehicle_navi_events`: after the section/bump/ramp decisions (which
+    /// need the explicit TBT), selected-route ADASIS turns become an ATC input (source 2).
+    pub fn update_turn(&mut self, input: &Input<'_>, output: &mut Output) {
+        let (link_class, _, hda_fresh) =
+            curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        let turn = self.navi_turn.update(&navi_turn::TurnInput {
+            now: input.last_update,
+            distance: self.total_distance,
+            hda_fresh,
+            link_class,
+            tbt_present: output.tbt.source == 1,
+            position: input
+                .position
+                .map(|values| (input.position_timestamp, values)),
+            aligned: input.turn_aligned,
+            segments: input.segment_batch,
+            stubs: input.stub_batch,
+        });
+        if output.tbt.source == 0 {
+            output.tbt.source = 2;
+            if let Some((side, distance)) = turn {
+                output.tbt.turn_info = i8::try_from(side).unwrap_or(0);
+                output.tbt.distance = distance;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -296,6 +330,8 @@ mod ev4_tests {
             stub: None,
             stub_batch: &[],
             tbt: None,
+            segment_batch: &[],
+            turn_aligned: true,
             v_ego: 0.,
             yaw_rate: 0.,
             profile_timestamp: 0,

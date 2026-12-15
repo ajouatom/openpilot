@@ -23,6 +23,8 @@ pub struct NavigationData {
     stub: Option<Values>,
     stub_batch: Vec<(u64, Values)>,
     tbt: Option<super::navigation::tbt::Frame>,
+    segment_batch: Vec<(u64, Values)>,
+    turn_aligned: bool,
     v_ego: f64,
     yaw_rate: f64,
     profile_timestamp: u64,
@@ -64,6 +66,8 @@ impl NavigationData {
             stub: self.stub.as_ref(),
             stub_batch: &self.stub_batch,
             tbt: self.tbt.as_ref(),
+            segment_batch: &self.segment_batch,
+            turn_aligned: self.turn_aligned,
             v_ego: self.v_ego,
             yaw_rate: self.yaw_rate,
             profile_timestamp: self.profile_timestamp,
@@ -92,6 +96,12 @@ impl NavigationData {
 
 pub fn data(state: &State) -> Result<NavigationData, Error> {
     let wrapped_or_ev4 = state.navigation.wrapped || state.navigation.ev4;
+    let (segment_name, stub_name) = if wrapped_or_ev4 {
+        ("CANFD_NAVI_SEGMENT_099", "CANFD_NAVI_STUB_09A")
+    } else {
+        ("NEW_MSG_4B9", "NEW_MSG_4BF")
+    };
+    let pt = &state.inputs.pt;
     Ok(NavigationData {
         hda: state.inputs.captured("hda_info_4a3")?,
         position: state.inputs.captured("navi_position_4b4")?,
@@ -106,26 +116,20 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         ramp: state.inputs.captured("navi_ramp_098")?,
         ramp_4b0: state.inputs.captured("navi_ramp_4b0")?,
         stub: state.inputs.captured("navi_stub_09a")?,
-        stub_batch: if wrapped_or_ev4 {
-            super::navigation::burst::accepted(
-                &state.inputs.pt,
-                "CANFD_NAVI_STUB_09A",
-                "STUB_OFFSET",
-                Some(24),
-            )
-        } else {
-            super::navigation::burst::accepted(
-                &state.inputs.pt,
-                "NEW_MSG_4BF",
-                "STUB_OFFSET",
-                Some(8),
-            )
-        },
+        stub_batch: super::navigation::burst::accepted(
+            pt,
+            stub_name,
+            "STUB_OFFSET",
+            Some(if wrapped_or_ev4 { 24 } else { 8 }),
+        ),
         tbt: state
             .inputs
             .navi_tbt
             .as_ref()
             .and_then(super::navigation::tbt::Frame::read),
+        segment_batch: super::navigation::burst::accepted(pt, segment_name, "BYTE_1", None),
+        turn_aligned: super::navigation::burst::aligned(pt, segment_name, "BYTE_1")
+            && super::navigation::burst::aligned(pt, stub_name, "STUB_OFFSET"),
         v_ego: 0.,
         yaw_rate: 0.,
         profile_timestamp: timestamp(
@@ -252,10 +256,12 @@ pub fn update(
     };
     let warning = (camera, output.speed_limit);
     let camera = if canfd {
-        state
+        let camera = state
             .navigation
             .update_events(&input, &mut output, camera)?
-            || camera
+            || camera;
+        state.navigation.update_turn(&input, &mut output);
+        camera
     } else {
         camera
     };
