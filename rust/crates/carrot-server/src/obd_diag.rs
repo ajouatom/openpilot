@@ -10,7 +10,10 @@ use crate::{
 use http_body_util::BodyExt;
 use hyper::{header, Method, Request, Response, StatusCode};
 use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
-use openpilot_messaging::{runtime::SubMaster, state::Options};
+use openpilot_messaging::{
+    runtime::SubMaster,
+    state::{Options, Topic},
+};
 use openpilot_obdd::{
     diag::{self, CLEAR, ECUS, NO_CLEAR},
     diag_decode::{self, dids, DIAG_DIR, IDENT_DIDS, MODE01_ECU, QUICK_DIDS},
@@ -232,7 +235,7 @@ impl Service {
         )
     }
 
-    /// `parked_now`: a carState from the last second says P and standstill.
+    /// `parked_now`: a carState sent after the check, within a second, says P and standstill.
     async fn parked_now(&self) -> bool {
         let (ask, answer) = tokio::sync::oneshot::channel();
         let sent = self
@@ -261,8 +264,11 @@ fn car_reader() -> mpsc::Sender<Ask> {
     sender
 }
 
-/// A carState arriving within a second, valid, in P and at standstill (diag.is_parked).
+/// A carState sent after this call and within a second, valid, in P and at standstill (diag.is_parked).
 fn parked(sm: &mut SubMaster) -> bool {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let since = u64::try_from(now.tv_sec).unwrap_or(0) * 1_000_000_000
+        + u64::try_from(now.tv_nsec).unwrap_or(0);
     let end = Instant::now() + Duration::from_secs(1);
     loop {
         if sm.update(Duration::from_millis(100)).is_err() {
@@ -271,19 +277,31 @@ fn parked(sm: &mut SubMaster) -> bool {
         let Ok(topic) = sm.state.topic("carState") else {
             return false;
         };
-        if topic.updated {
-            let car = match topic.event().ok().and_then(|event| event.which().ok()) {
-                Some(event::CarState(Ok(car))) => car,
-                _ => return false,
-            };
-            return topic.valid
-                && car.get_standstill()
-                && car.get_gear_shifter() == Ok(car_state::GearShifter::Park);
+        if let Some(parked) = parked_since(topic, since) {
+            return parked;
         }
         if Instant::now() >= end {
             return false;
         }
     }
+}
+
+/// The verdict on a carState stamped at or after `since` (ns of CLOCK_MONOTONIC, card's logMonoTime clock), None
+/// until one arrives. The original opened a fresh SubMaster per clear, which never sees an older message; this reader
+/// stays open, so a P and standstill still queued from before the check (card stopped there) is skipped.
+fn parked_since(topic: &Topic, since: u64) -> Option<bool> {
+    if !topic.updated || topic.log_mono_time < since {
+        return None;
+    }
+    let car = match topic.event().ok().and_then(|event| event.which().ok()) {
+        Some(event::CarState(Ok(car))) => car,
+        _ => return Some(false),
+    };
+    Some(
+        topic.valid
+            && car.get_standstill()
+            && car.get_gear_shifter() == Ok(car_state::GearShifter::Park),
+    )
 }
 
 /// diag.check with the original's handling of a missing or unknown ECU.
@@ -435,8 +453,9 @@ pub async fn handle(request: Request<RequestBody>, service: &Service) -> Respons
 
 #[cfg(test)]
 mod tests {
-    //! server/features/obd_diag.py behaviour that needs no obdd and no carState.
+    //! server/features/obd_diag.py behaviour, with no obdd or card running.
     use super::*;
+    use openpilot_messaging::state::State;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("obd-diag-{}-{name}", std::process::id()));
@@ -585,5 +604,35 @@ mod tests {
         assert_eq!(refused, conflict("P단 정차 상태에서만 지울 수 있습니다"));
         assert!(queue::oldest(&dir).is_none() && !dir.join("backup").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn car(stamp: u64, valid: bool, gear: car_state::GearShifter) -> Vec<u8> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_valid(valid);
+        root.set_log_mono_time(stamp);
+        let mut car = root.init_car_state();
+        car.set_standstill(true);
+        car.set_gear_shifter(gear);
+        capnp::serialize::write_message_to_words(&message)
+    }
+
+    #[test]
+    fn the_park_check_takes_only_a_car_state_sent_after_it() {
+        use car_state::GearShifter::{Drive, Park};
+        let since = 5_000_000_000;
+        let mut state = State::new(&["carState"], Options::default()).unwrap();
+        let mut now = 1.;
+        let mut verdict = |messages: &[Vec<u8>]| {
+            now += 0.01; // the frequency tracker refuses two updates at one time
+            state.update(now, messages).unwrap();
+            parked_since(state.topic("carState").unwrap(), since)
+        };
+        // P and standstill still queued from before the check (card stopped there): wait for a newer one
+        assert_eq!(verdict(&[car(since - 1, true, Park)]), None);
+        assert_eq!(verdict(&[]), None);
+        assert_eq!(verdict(&[car(since, true, Park)]), Some(true));
+        assert_eq!(verdict(&[car(since + 1, false, Park)]), Some(false));
+        assert_eq!(verdict(&[car(since + 2, true, Drive)]), Some(false));
     }
 }
