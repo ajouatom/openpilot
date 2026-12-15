@@ -13,26 +13,7 @@ impl Navigation {
         output.active = false;
         output.section_active = false;
         output.speed = 0.;
-        if self.wrapped {
-            self.pv5_section(input)?;
-        }
-        let hda = self.ev4 && input.hda_timestamp > 0;
-        self.available = self.available
-            || input.profile_timestamp > 0
-            || input.profile_4b8_timestamp > 0
-            || hda
-            || self.speed_zone_active;
-        output.available = self.available;
-        self.camera_target = None;
-        let camera_speed = if camera { output.speed_limit } else { 0. };
-        if camera_speed != self.camera_speed {
-            self.camera_status_target = if camera_speed > 0. {
-                Some(self.total_distance + camera_speed * self.distance_time)
-            } else {
-                None
-            };
-            self.camera_speed = camera_speed;
-        }
+        // joongyu01 order: the merge state first, so a PV5 section edge sees this frame's merge.
         let (link_class, _, hda_fresh) =
             super::curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
         let hda_value = |key: &str| {
@@ -63,6 +44,26 @@ impl Navigation {
             input.last_update,
             self.total_distance,
         );
+        if self.wrapped {
+            self.pv5_section(input)?;
+        }
+        let hda = self.ev4 && input.hda_timestamp > 0;
+        self.available = self.available
+            || input.profile_timestamp > 0
+            || input.profile_4b8_timestamp > 0
+            || hda
+            || self.speed_zone_active;
+        output.available = self.available;
+        self.camera_target = None;
+        let camera_speed = if camera { output.speed_limit } else { 0. };
+        if camera_speed != self.camera_speed {
+            self.camera_status_target = if camera_speed > 0. {
+                Some(self.total_distance + camera_speed * self.distance_time)
+            } else {
+                None
+            };
+            self.camera_speed = camera_speed;
+        }
         let position_seen = input.position_timestamp > 0;
         let position_age = i128::from(input.last_update) - i128::from(input.position_timestamp);
         let recent = position_seen && (0..=1_000_000_000).contains(&position_age);
