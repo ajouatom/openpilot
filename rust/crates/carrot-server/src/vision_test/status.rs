@@ -73,10 +73,14 @@ pub fn get(config: &Config) -> Result<Value, Error> {
     )?;
     let device = match config.params() {
         Ok(params) => {
-            let bytes = params.get("DisableDM").ok().flatten().unwrap_or_default();
-            let disable = match openpilot_beepd::integer(&bytes) {
+            let bytes = params
+                .get("CarrotVisionEnabled")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let enabled = match openpilot_beepd::integer(&bytes) {
                 Ok(value) => value,
-                Err(error) => crate::param_native::fatal("DisableDM", &error),
+                Err(error) => crate::param_native::fatal("CarrotVisionEnabled", &error),
             };
             let boolean = |name| {
                 params
@@ -86,13 +90,13 @@ pub fn get(config: &Config) -> Result<Value, Error> {
                     .is_some_and(|bytes| bytes == b"1")
             };
             Value::object([
-                ("disable_dm", Value::integer(disable)),
+                ("carrot_vision_enabled", Value::integer(enabled)),
                 ("is_offroad", Value::Bool(boolean("IsOffroad"))),
                 ("is_onroad", Value::Bool(boolean("IsOnroad"))),
             ])
         }
         Err(_) => Value::object([
-            ("disable_dm", Value::Null),
+            ("carrot_vision_enabled", Value::Null),
             ("is_offroad", Value::Null),
             ("is_onroad", Value::Null),
         ]),
