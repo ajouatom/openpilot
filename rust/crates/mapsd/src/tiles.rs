@@ -204,8 +204,11 @@ impl<R: Remote> TileSource for HybridTiles<R> {
         let fresh = match (&local, &remote_version) {
             (None, _) => false,
             (Some(_), None) => true, // offline or no remote: the stored copy is what we have
-            (Some((dir, _, age)), Some(version)) => {
-                *dir == sanitize(version) && (version != "unversioned" || *age < MAX_AGE)
+            // Mapbox (version-less) answers a 404 as an empty tile now; a gap
+            // Rust kept for it before 12-15 is fetched again, not kept 30 days.
+            (Some((dir, tile, age)), Some(version)) => {
+                *dir == sanitize(version)
+                    && (version != "unversioned" || (*age < MAX_AGE && tile.is_some()))
             }
         };
         if fresh {
@@ -323,5 +326,25 @@ mod tests {
         assert!(tiles.path("v3", 15, 6, 6).is_file());
         assert!(!tiles.path("v2", 15, 6, 6).exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_gap_kept_for_a_version_less_source_is_fetched_again() -> Result<(), Error> {
+        let root = std::env::temp_dir().join(format!("mapsd-gap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let fetches = Arc::new(Mutex::new(0));
+        let fake = Fake {
+            version: Arc::new(Mutex::new(None)),
+            online: Arc::new(Mutex::new(true)),
+            fetches: fetches.clone(),
+        };
+        let mut tiles = HybridTiles::new(&root, Some(fake), Box::new(|| 0.))?;
+        // Rust before 12-15 kept a Mapbox 404 as this zero-byte gap.
+        tiles.store("unversioned", 15, 1, 2, None)?;
+        assert_eq!(tiles.tile(15, 1, 2)?, Some(Vec::new()));
+        assert_eq!(tiles.tile(15, 1, 2)?, Some(Vec::new()));
+        assert_eq!(*fetches.lock().unwrap(), 1, "the empty tile is kept");
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 }
