@@ -525,11 +525,11 @@ impl CruiseCarrot {
                         0 => {
                             self.s._lat_enabled = !self.s._lat_enabled;
                             // carrot's `"Lateral " + "enabled" if ... else "disabled"`
-                            // dropped the prefix by precedence.
+                            // drops the prefix by precedence; my branch shows that.
                             self.add_log(if self.s._lat_enabled {
                                 "Lateral enabled"
                             } else {
-                                "Lateral disabled"
+                                "disabled"
                             });
                         }
                         2 => self.s.carrot_cruise_active = true,
@@ -541,7 +541,7 @@ impl CruiseCarrot {
                     self.s._paddle_decel_active = false;
                     if self.s._cancel_button_mode == 1 {
                         self.s._lat_enabled = false;
-                        self.add_log("Lateral disabled");
+                        self.add_log("disabled");
                     }
                     self.s._cruise_cancel_state = true;
                 }
@@ -581,7 +581,7 @@ impl CruiseCarrot {
                     self.s._cruise_cancel_state = true;
                     self.s._lat_enabled = false;
                     self.s._paddle_decel_active = false;
-                    self.add_log("Lateral disabled");
+                    self.add_log("disabled");
                 }
                 Button::Unknown
                 | Button::LeftBlinker
@@ -692,6 +692,38 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{arg:?}: {e:?}"));
             assert_eq!(speed.value, expected, "{arg:?}");
         }
+    }
+
+    /// One short press (pressed and released in one frame) while engaged;
+    /// returns the log line it left.
+    fn press(c: &mut super::CruiseCarrot, button: Button) -> String {
+        let mut message = capnp::message::Builder::new_default();
+        let mut events = message
+            .init_root::<super::car_state::Builder<'_>>()
+            .init_button_events(2);
+        for (index, pressed) in [(0, true), (1, false)] {
+            let mut event = events.reborrow().get(index);
+            event.set_type(button);
+            event.set_pressed(pressed);
+        }
+        let cs = message
+            .get_root_as_reader::<super::car_state::Reader<'_>>()
+            .unwrap();
+        c.update_buttons(cs, true, Number::int(80.), 1.).unwrap();
+        c.s.log.clone()
+    }
+
+    /// joongyu01 cruise.py `"Lateral " + "enabled" if ... else "disabled"`:
+    /// by precedence a switch-off logs "disabled" alone.
+    #[test]
+    fn a_lateral_switch_off_logs_disabled_as_on_my_branch() {
+        let mut c = super::super::pedals::tests::cruise();
+        c.s._lat_enabled = true;
+        assert_eq!(press(&mut c, Button::LfaButton), "disabled");
+        assert_eq!(press(&mut c, Button::LfaButton), "Lateral enabled");
+        c.s._cancel_button_mode = 1;
+        assert_eq!(press(&mut c, Button::Cancel), "disabled");
+        assert!(!c.s._lat_enabled);
     }
 
     #[test]
