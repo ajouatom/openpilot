@@ -261,7 +261,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 `TrafficLightDetectMode`는 `0` 미사용, `1` 정지만 감지, `2` 정지와 출발을 모두 감지합니다. 모델 판단에 의존하므로 운전자가 항상 직접 확인해야 합니다.
 
 <a id="vehicle-navi-curve"></a>
-`VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 도로 등급이 고속도로·IC/JC(1·2)일 때만 동작하고, 목표 속도는 반경에서 계산한 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~200%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않습니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 600m 이내 진출 분기에서 진출 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣습니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
+`VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 링크 등급이 고속도로·IC·JC(1~3)일 때만 동작하고, 목표 속도는 외부 내비와 같은 커브 표에서 반경으로 찾은 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~300%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않고 커브 끝까지 유지합니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 순정 TBT 안내가 그 출구를 가리키거나, 다른 안내가 없을 때 600m 이내 출구 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣고, 6초 동안과 출구 진입 뒤 경로 리셋 때도 유지합니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
 
 ### 크루즈·차간 — 전체 33개, 현대·기아·제네시스 30개
 
