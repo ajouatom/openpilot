@@ -343,6 +343,14 @@ def needs_asset(root, commit, stage_root, key):
     # and can make it stop at the first 1024 bytes of an incoming model.
     if git(root, f"--work-tree={stage_root}", "hash-object", f"--path={key}", str(staged)).stdout.strip() != oid:
         raise PackageError(f"Git LFS clean filter unavailable for {key}")
+    # Git can keep the tiny pointer's cached stat even after --refresh, so
+    # status reports a phantom modification despite a clean content diff.
+    # Invalidate just that stat by reusing the identical staged mode and oid.
+    # Never stage a working file, touch user edits, or hide future changes.
+    expected_entry = b"H 100644 " + oid + b" 0\t" + key.encode() + b"\0"
+    if git(root, "ls-files", "-v", "--stage", "-z", "--", key).stdout != expected_entry:
+        raise PackageError(f"unexpected index entry for LFS asset: {key}")
+    git(root, "update-index", "--cacheinfo", f"100644,{oid.decode()},{key}")
     return True
 
 

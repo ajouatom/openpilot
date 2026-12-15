@@ -175,11 +175,22 @@ class TUNAReleaseTest(unittest.TestCase):
         new = self.workspace / "new"
         (new / key).parent.mkdir(parents=True)
         (new / key).write_bytes(body)
+        before = self.git("write-tree")
         self.assertTrue(installer.needs_asset(self.root, self.head(), new, key))
         self.assertEqual((self.root / key).read_text(), pointer)
+        self.put(key, body)
+        self.git("update-index", "-q", "--refresh")
+        self.assertEqual(self.git("status", "--porcelain", "--", key), b"")
+        self.assertEqual(self.git("write-tree"), before)
         self.put(key, b"local model")
         with self.assertRaisesRegex(package.PackageError, "locally changed"):
             installer.needs_asset(self.root, self.head(), new, key)
+        self.git("add", "--", key)
+        saved = self.git("write-tree")
+        self.put(key, pointer.encode())
+        with self.assertRaisesRegex(package.PackageError, "index entry"):
+            installer.needs_asset(self.root, self.head(), new, key)
+        self.assertEqual(self.git("write-tree"), saved)
 
     def test_reproducible_and_exact_package(self):
         repeat = self.workspace / "repeat"
