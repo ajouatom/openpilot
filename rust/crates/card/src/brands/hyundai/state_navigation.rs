@@ -300,15 +300,10 @@ pub fn update(
         changed,
     );
     if canfd {
-        state.navigation_long_press = state.navigation_policy.decel_long_press(
-            state.cruise_buttons.back().copied().unwrap_or(0),
-            &state.navigation_config,
-        );
         state.navigation_policy.section(
             &state.navigation,
             &mut output,
             context,
-            state.navigation_long_press,
             &state.navigation_config,
         );
         state.speedcam_gas_tok_consumed = state.navigation_policy.gas_consumed;

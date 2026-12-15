@@ -2,6 +2,7 @@ pub mod burst;
 pub mod curve;
 mod events;
 mod limits;
+mod merge_guard;
 pub mod policy;
 mod profile;
 mod pv5;
@@ -117,6 +118,12 @@ pub struct Navigation {
     pub camera_status_target: Option<f64>,
     pub speed_zone_active: bool,
     pub speed_zone_speed: f64,
+    /// VehicleNaviSectionAvgControl: 0 holds the section cap through the zone.
+    pub section_avg_control: bool,
+    pub merge: merge_guard::MergeGuard,
+    /// The 0x4B4 section started right after a merge without a start camera.
+    pub section_merge_ignored: bool,
+    pub prev_range_active: bool,
     pub school_active: bool,
     pub school_start_distance: f64,
     pub school_uses_status: bool,
@@ -138,6 +145,7 @@ impl Navigation {
             settings.get_bool("VehicleNaviSchoolZoneControl")?,
         );
         nav.curve.config = curve::CurveConfig::read(settings)?;
+        nav.section_avg_control = settings.get_bool("VehicleNaviSectionAvgControl")?;
         Ok(nav)
     }
 
@@ -168,6 +176,10 @@ impl Navigation {
             camera_status_target: None,
             speed_zone_active: false,
             speed_zone_speed: 0.,
+            section_avg_control: false,
+            merge: merge_guard::MergeGuard::default(),
+            section_merge_ignored: false,
+            prev_range_active: false,
             school_active: false,
             school_start_distance: 0.,
             school_uses_status: false,
@@ -202,6 +214,7 @@ impl Navigation {
     pub fn clear_speed_zone(&mut self) {
         self.speed_zone_active = false;
         self.speed_zone_speed = 0.;
+        self.section_merge_ignored = false;
     }
     pub fn clear_route_filtered(&mut self) {
         if self.mode < 2 {
@@ -258,6 +271,7 @@ impl Navigation {
             }
         }
         self.curve.config = curve::CurveConfig::read(settings)?;
+        self.section_avg_control = settings.get_bool("VehicleNaviSectionAvgControl")?;
         Ok(changed)
     }
 }
@@ -541,6 +555,122 @@ mod ev4_tests {
             .update_events(&old_route, &mut output, false)
             .expect("old route");
         assert!(!output.controlled_access_road);
+    }
+
+    const S: u64 = 1_000_000_000;
+
+    fn section_step<'a>(position: &'a Values, at: u64) -> Input<'a> {
+        let mut step = input(None, 0, at);
+        step.position = Some(position);
+        step.position_timestamp = at;
+        step
+    }
+
+    /// One CAN-FD cycle as state_navigation runs it: events, then the speed-limit distance.
+    fn cycle(navigation: &mut Navigation, step: &Input<'_>, limit: f64, camera: bool) -> Output {
+        let mut output = Output {
+            speed_limit: limit,
+            ..Output::default()
+        };
+        let camera = navigation
+            .update_events(step, &mut output, camera)
+            .expect("events")
+            || camera;
+        navigation.speed_limit(&mut output, step, camera, 30., false);
+        output
+    }
+
+    // joongyu01 test_section_control_off_holds_section_but_clears_cam_after_entry_pass (0x4B4).
+    #[test]
+    fn section_off_holds_the_cap_without_the_virtual_camera_distance() {
+        let outside = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 115.0)]);
+        let mut navigation = Navigation::with(false, false, 6., 1, false);
+        let approach = cycle(&mut navigation, &section_step(&outside, S), 110., true);
+        assert!(!approach.section_active);
+        assert!(approach.speed_limit_distance > 600.);
+        navigation.total_distance = 700.;
+        let entered = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert!(navigation.speed_zone_active);
+        assert!(entered.section_active && entered.active);
+        assert_eq!(entered.speed, 110.);
+        assert_eq!(entered.speed_limit_distance, 0.);
+    }
+
+    // joongyu01 test_section_control_off_holds_section_and_decelerates_only_for_upcoming_camera.
+    #[test]
+    fn section_off_decelerates_only_for_a_real_camera_ahead() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 110.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 5000.;
+        navigation.add_event(EventType::Camera, 110., 1, 300);
+        let ahead = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(ahead.section_active && ahead.active);
+        assert!((ahead.speed_limit_distance - 299.7).abs() < 1e-9);
+        navigation.total_distance = 5305.;
+        let passed = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert!(passed.section_active && passed.active);
+        assert_eq!(passed.speed_limit_distance, 0.);
+    }
+
+    // joongyu01 test_section_control_toggle_mid_section_keeps_section_hold.
+    #[test]
+    fn section_average_toggle_mid_section_keeps_the_cap() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 115.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.section_avg_control = true;
+        let on = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(on.section_active);
+        assert_eq!(on.speed, 110.);
+        navigation.section_avg_control = false;
+        let off = cycle(
+            &mut navigation,
+            &section_step(&inside, S + 10_000_000),
+            110.,
+            true,
+        );
+        assert!(off.section_active && off.active);
+        assert_eq!(off.speed, 110.);
+        assert_eq!(off.speed_limit_distance, 0.);
+        navigation.section_avg_control = true;
+        let again = cycle(
+            &mut navigation,
+            &section_step(&inside, S + 20_000_000),
+            110.,
+            true,
+        );
+        assert!(again.section_active);
+        assert_eq!(again.speed, 110.);
+    }
+
+    #[test]
+    fn section_joined_after_a_merge_without_a_start_camera_is_not_averaged() {
+        let ramp = values(&[("LinkClass", 2.0)]);
+        let freeway = values(&[("LinkClass", 1.0)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 100.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.section_avg_control = true;
+        let mut on_ramp = input(None, 0, S);
+        on_ramp.hda = Some(&ramp);
+        cycle(&mut navigation, &on_ramp, 0., false);
+        navigation.total_distance = 100.;
+        let mut merged = input(None, 0, 2 * S);
+        merged.hda = Some(&freeway);
+        cycle(&mut navigation, &merged, 0., false);
+        assert!(navigation.merge.pending);
+        // 200 m later the section average appears without a start-camera warning.
+        navigation.total_distance = 300.;
+        let mut joined = section_step(&inside, 3 * S);
+        joined.hda = Some(&freeway);
+        let output = cycle(&mut navigation, &joined, 100., false);
+        assert!(navigation.section_merge_ignored);
+        assert!(navigation.speed_zone_active);
+        assert!(!output.section_active);
+        // With the average control off the cap is held as before.
+        navigation.section_avg_control = false;
+        let mut held = section_step(&inside, 4 * S);
+        held.hda = Some(&freeway);
+        assert!(cycle(&mut navigation, &held, 100., false).section_active);
     }
 
     #[test]

@@ -369,9 +369,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         .iter()
         .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);
     super::state_navigation::update(state, ret.reborrow(), camera, true, accel_rising)?;
-    let events = state
-        .navigation_policy
-        .filter_buttons(events, state.navigation_long_press);
+    let events = state.navigation_policy.filter_buttons(events);
     state_fields::button_list(ret, &events)
 }
 
