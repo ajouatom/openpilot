@@ -138,6 +138,14 @@ impl ModelRenderer {
         if context.ui.borrow().slow.show_radar_info > 0 {
             self.draw_radar(draw)?;
         }
+        let started_frame = context.ui.borrow().started_frame;
+        if crate::onroad::stop_object::visible(
+            input.messages,
+            (context.now_monotonic)(),
+            started_frame,
+        )? {
+            crate::onroad::stop_object::draw(draw, &self.common, self.widget.rect)?;
+        }
         Ok(())
     }
 }
