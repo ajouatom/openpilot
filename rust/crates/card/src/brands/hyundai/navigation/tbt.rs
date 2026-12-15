@@ -459,6 +459,97 @@ mod tests {
         assert_eq!(decoded.next_dist_m, 0.0);
     }
 
+    // joongyu01 test_ev4_2a3_tbt_decode_mapping, the CarPlay 0x41/0x42/0x93/0x95 tests and
+    // the CarPlay (0x44/0x45/0x66) and stock (0x60/0x69) roundabout branches.
+    #[test]
+    fn display_type_table() {
+        // (display, direction, bar level, link class, side street, turn info)
+        for (display, direction, bar, link, side, expected) in [
+            (0x46, 0x00, 0, 5, 0, Some(1)),
+            (0x47, 0x00, 0, 5, 0, Some(1)),
+            (0x47, 0x00, 0, 1, 0, Some(3)),
+            (0x43, 0x00, 0, 5, 0, Some(2)),
+            (0x41, 0x00, 0, 1, 0, Some(3)),
+            (0x42, 0x00, 0, 1, 0, Some(4)),
+            (0xA1, 0x00, 0, 2, 0, Some(4)),
+            (0xA4, 0x00, 0, 1, 0, Some(4)),
+            (0x11, 0x00, 0, 1, 0, Some(4)),
+            (0x0D, 0x00, 0, 1, 0, Some(3)),
+            (0x0D, 0x00, 3, 1, 0, Some(3)),
+            (0x0D, 0x2D, 3, 1, 0, Some(3)),
+            (0x0D, 0x2D, 0, 2, 0, Some(3)),
+            (0x0D, 0x2A, 0, 0, 0, Some(1)),
+            (0x0D, 0x03, 1, 1, 0, Some(4)),
+            (0x0D, 0x03, 3, 1, 0, Some(4)),
+            (0x0D, 0x01, 0, 1, 0, Some(9)),
+            (0x0D, 0x01, 3, 1, 0, Some(9)),
+            (0xB2, 0x00, 0, 1, 0, Some(6)),
+            (0x30, 0x00, 0, 1, 0, Some(6)),
+            (0x48, 0x00, 0, 5, 0, Some(7)),
+            (0x48, 0x00, 0, 2, 0, Some(9)),
+            (0x48, 0x00, 0, 1, 0, Some(9)),
+            (0x70, 0x00, 0, 5, 0, Some(8)),
+            (0x72, 0x00, 0, 5, 0, Some(8)),
+            (0x2C, 0x00, 0, 5, 0, Some(9)),
+            (0x2E, 0x00, 0, 5, 0, Some(9)),
+            (0x4C, 0x00, 0, 5, 0, Some(9)),
+            (0x54, 0x00, 0, 5, 0, Some(9)),
+            (0x58, 0x00, 0, 1, 0, Some(9)),
+            (0x5B, 0x00, 0, 5, 0, Some(9)),
+            (0x73, 0x00, 0, 5, 0, Some(9)),
+            (0x77, 0x00, 0, 5, 0, Some(9)),
+            (0xB7, 0x00, 0, 1, 0, Some(9)),
+            (0x08, 0x00, 0, 5, 0, None),
+            (0x09, 0x00, 0, 5, 0, None),
+            (0x03, 0x00, 0, 5, 0, None),
+            (0x02, 0x00, 0, 5, 0, None),
+            (0x99, 0x00, 0, 5, 0, None),
+            // CarPlay TMap: 0x41 is straight on, 0x93/0x95 right ramps, 0x42 a slight right
+            // off controlled-access roads.
+            (0x41, 0x00, 0, 0, 0xFFFF, Some(9)),
+            (0x93, 0x00, 0, 0, 0xFFFF, Some(4)),
+            (0x95, 0x00, 0, 0, 0xFFFF, Some(4)),
+            (0x42, 0x00, 0, 0, 0xFFFF, Some(2)),
+            (0x42, 0x00, 0, 1, 0xFFFF, Some(4)),
+            (0x42, 0x00, 0, 2, 0xFFFF, Some(4)),
+            (0x42, 0x00, 0, 0, 0, Some(4)),
+            (0x44, 0x00, 0, 5, 0xFFFF, Some(10)),
+            (0x45, 0x00, 0, 5, 0xFFFF, Some(10)),
+            (0x66, 0x00, 0, 5, 0xFFFF, Some(10)),
+            (0x44, 0x00, 0, 5, 0, None),
+            (0x66, 0x00, 0, 5, 0, None),
+            (0x60, 0x00, 0, 5, 0, Some(10)),
+            (0x69, 0x00, 0, 5, 0, Some(10)),
+            (0x60, 0x00, 0, 5, 0xFFFF, None),
+        ] {
+            let decoded = decode(
+                &values(&[
+                    ("TBT_DISPLAY_TYPE", f64::from(display)),
+                    ("TBT_DIRECTION", f64::from(direction)),
+                    ("TBT_BAR_GRAPH_LEVEL", f64::from(bar)),
+                    ("TBT_SIDE_STREET", f64::from(side)),
+                    ("TBT_DISTANCE_TURN_POINT", 180.0),
+                    ("TBT_SCALE", 0.0),
+                    ("TBT_DIST_DECIMAL", 0.0),
+                    ("TBT_NEXT_DISTANCE", 2.0),
+                    ("TBT_NEXT_SCALE", 1.0),
+                    ("TBT_NEXT_DIST_DECIMAL", 4.0),
+                ]),
+                link,
+            );
+            let case = format!("{display:#x} {direction:#x} bar {bar} link {link} side {side:#x}");
+            assert_eq!(decoded.map(|d| d.turn_info), expected, "{case}");
+            if let Some(decoded) = decoded {
+                let step = if side == 0xFFFF { 5.0 } else { 10.0 };
+                assert_eq!(
+                    (decoded.dist_m, decoded.step_m, decoded.next_dist_m),
+                    (180.0, step, 2400.0),
+                    "{case}"
+                );
+            }
+        }
+    }
+
     fn step(
         tbt: &mut Tbt,
         timestamp: u64,
