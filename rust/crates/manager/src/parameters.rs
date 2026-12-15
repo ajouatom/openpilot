@@ -1,5 +1,6 @@
 use crate::Error;
 use openpilot_params::{KeyInfo, Params, KEYS};
+use std::path::Path;
 
 pub trait Parameters {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Error>;
@@ -189,6 +190,21 @@ pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error
     params.put_bool("IsOffroad", !started)
 }
 
+/// RAM Params, where Carrot Web keeps a destination for one drive.
+pub const MEMORY_PARAMS: &str = "/dev/shm/params";
+
+/// carrot 8d6793589: manager start and the offroad transition remove Carrot
+/// Web's `NavDestinationTemporary`. The CLEAR_ON_* flags only reach the
+/// persistent store, and navd would route the next drive to the old target.
+pub fn clear_session_destination(memory_root: impl AsRef<Path>) -> Result<(), Error> {
+    match Params::for_runtime_at(memory_root.as_ref()) {
+        Ok(memory) => Parameters::remove(&memory, "NavDestinationTemporary"),
+        // As Parameters::remove: an unusable RAM store does not stop the manager.
+        Err(openpilot_params::Error::Io(_)) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn integer_bytes(bytes: &[u8]) -> bool {
     let value = bytes.trim_ascii();
     let value = match value.first() {
@@ -340,5 +356,20 @@ mod tests {
         let new = Store::with(&[]);
         migrate_nav_model_command(&new).unwrap();
         assert_eq!(new.value("NavModelCommand"), None);
+    }
+
+    #[test]
+    fn session_destination_leaves_ram_params_and_a_missing_one_is_fine() {
+        let root = tempfile::tempdir().unwrap();
+        let memory = Params::for_runtime_at(root.path()).unwrap();
+        memory
+            .put("NavDestinationTemporary", br#"{"latitude":37.5}"#)
+            .unwrap();
+        memory.put("LastGPSPosition", b"{}").unwrap();
+        clear_session_destination(root.path()).unwrap();
+        assert_eq!(memory.get("NavDestinationTemporary").unwrap(), None);
+        assert!(memory.get("LastGPSPosition").unwrap().is_some());
+        // nothing left to remove at the next transition
+        clear_session_destination(root.path()).unwrap();
     }
 }

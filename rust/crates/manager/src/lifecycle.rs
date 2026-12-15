@@ -1,5 +1,5 @@
 use crate::{
-    parameters::{write_onroad, Parameters},
+    parameters::{clear_session_destination, write_onroad, Parameters, MEMORY_PARAMS},
     Error,
 };
 use openpilot_process_supervision::ProcessState;
@@ -107,6 +107,7 @@ pub fn manager_thread(
             params.clear(openpilot_params::CLEAR_ON_ONROAD_TRANSITION)?;
         } else if !input.started && started_prev {
             params.clear(openpilot_params::CLEAR_ON_OFFROAD_TRANSITION)?;
+            clear_session_destination(MEMORY_PARAMS)?;
         }
         if input.ignition && !ignition_prev {
             // Drain the old monitor's asynchronous session-disable writes first.
