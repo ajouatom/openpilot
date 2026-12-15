@@ -468,7 +468,27 @@ mod tests {
         assert!(inputs
             .capture((Channel::Pt, "HDA_INFO_4A3", "hda_info_4a3"), false, 0)
             .unwrap());
-        assert!(inputs.captured("hda_info_4a3").unwrap().is_some());
+        let empty = inputs.captured("hda_info_4a3").unwrap().unwrap();
+        // Its values start at 0 (CountryCode 0 is UTC): only a received frame names the zone.
+        let zone = super::super::state_canfd::hda_zone;
+        assert_eq!(zone(&inputs, &empty).unwrap(), None);
+        let mut packer = openpilot_can::packer::Packer::new(Arc::clone(&inputs.pt.dbc));
+        let data = packer
+            .pack("HDA_INFO_4A3", &[("CountryCode", 410.)], None)
+            .unwrap();
+        let frame = openpilot_can::Frame {
+            address: 0x4A3,
+            bus: 0,
+            data,
+        };
+        inputs
+            .update(&[Packet {
+                mono_time: 1_000_000_000,
+                frames: vec![frame],
+            }])
+            .unwrap();
+        let received = inputs.captured("hda_info_4a3").unwrap().unwrap();
+        assert_eq!(zone(&inputs, &received).unwrap(), Some("Asia/Seoul"));
     }
 
     // joongyu01 test_canfd_tbt_variant / test_common_navi_tbt: checksum and the 24-byte layout.

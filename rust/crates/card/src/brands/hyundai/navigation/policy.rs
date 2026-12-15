@@ -328,6 +328,87 @@ mod tests {
         assert_eq!(output.speed, 80.);
     }
 
+    // joongyu01 test_section_allowance_targets_safety_factored_cluster_average.
+    #[test]
+    fn section_target_is_the_safety_factored_cluster_average() {
+        let mut policy = Policy::default();
+        let mut nav = Navigation::with(false, false, 3., 1, false);
+        policy.section(&nav, &mut section_output(), context(130.), &config());
+        // Steady driving right at 88 cluster km/h (88 x 0.968 in vEgo) banks nothing.
+        let v_ego = 80. * 1.10 * 0.968 / 3.6;
+        policy.time += 60. - 0.01;
+        nav.total_distance += v_ego * 60.;
+        let mut output = section_output();
+        let steady = Context {
+            v_ego,
+            ..context(130.)
+        };
+        policy.section(&nav, &mut output, steady, &config());
+        assert_eq!(output.speed, 80.);
+    }
+
+    /// One 0.1 s step at `v_cluster` km/h on the cluster: the published section speed and the
+    /// allowance (vEgo km/h) it came from.
+    fn drive(policy: &mut Policy, nav: &mut Navigation, v_cluster: f64) -> (f64, f64) {
+        let v_ego = v_cluster * 0.968 / 3.6;
+        let mut output = Output {
+            speed_limit: 0.,
+            speed_limit_distance: 0.,
+            ..section_output()
+        };
+        let c = Context {
+            v_ego,
+            ..context(120.)
+        };
+        policy.time += 0.1 - 0.01;
+        policy.section(nav, &mut output, c, &config());
+        let allowance = policy
+            .section
+            .allowance_kph(policy.time, nav.total_distance, None);
+        nav.total_distance += v_ego * 0.1;
+        (output.speed, allowance)
+    }
+
+    // joongyu01 test_section_cluster_average_stays_at_or_below_safety_factored_limit_end_to_end.
+    #[test]
+    fn section_cluster_average_never_exceeds_the_safety_factored_limit() {
+        let mut policy = Policy::default();
+        let mut nav = Navigation::with(false, false, 3., 1, false);
+        let mut cluster = 0.;
+        // Two minutes of congestion at half the 88 km/h target.
+        for _ in 0..1200 {
+            drive(&mut policy, &mut nav, 44.);
+            cluster += 44. / 3.6 * 0.1;
+        }
+        assert!(policy.section.unlocked);
+        let (mut steps, mut peak) = (0_u32, 0_f64);
+        loop {
+            let allowance = policy
+                .section
+                .allowance_kph(policy.time, nav.total_distance, None);
+            if allowance == 0. {
+                break;
+            }
+            let v_cluster = (allowance / 0.968).min(120.);
+            let (speed, used) = drive(&mut policy, &mut nav, v_cluster);
+            cluster += v_cluster / 3.6 * 0.1;
+            // The vEgo allowance goes back to the cluster, capped by the set speed, over the factor.
+            if used > 0. {
+                let expected = ((used / 0.968).min(120.) / 1.10).max(80.);
+                assert!((speed - expected).abs() < 1e-9, "{speed} {expected}");
+            }
+            peak = peak.max(speed * 1.10);
+            let elapsed = policy.time - policy.section.start_time;
+            assert!(cluster / elapsed * 3.6 <= 88. + 0.15);
+            steps += 1;
+            assert!(steps < 12_000);
+        }
+        assert!((peak - 120.).abs() < 1e-6);
+        assert!(f64::from(steps) * 0.1 > 100.);
+        let elapsed = policy.time - policy.section.start_time;
+        assert!(cluster / elapsed * 3.6 <= 88. + 0.15);
+    }
+
     // joongyu01 test_section_minus_buttons_always_pass_through_to_cruise.
     #[test]
     fn cruise_minus_always_passes_and_a_spent_plus_is_swallowed() {

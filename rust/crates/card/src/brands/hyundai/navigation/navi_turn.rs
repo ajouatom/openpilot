@@ -373,4 +373,48 @@ mod tests {
         assert_eq!(step(&mut receiver, 5 * S, 30., &recalc, &[]), None);
         assert_eq!(step(&mut receiver, 7 * S, 40., &[], &[]), None);
     }
+
+    #[test]
+    fn a_stub_off_the_route_drops_it_until_a_new_segment() {
+        let mut receiver = NaviTurn::default();
+        let route = [(S, segment(1, 8))];
+        let left = [(S + 1, turn(300., -90.))];
+        step(&mut receiver, S + 1, 0., &route, &left);
+        // STUB_ROAD_ATTR bit 3 clear on the selected path: the route ended.
+        let mut off_route = turn(400., 90.);
+        off_route.insert("STUB_ROAD_ATTR".into(), 0.);
+        step(&mut receiver, S + 2, 0., &[], &[(S + 2, off_route)]);
+        let right = [(S + 3, turn(500., 90.))];
+        step(&mut receiver, S + 3, 0., &[], &right);
+        assert_eq!(step(&mut receiver, 3 * S, 10., &[], &[]), None);
+        // A new selected-route SEGMENT arms turns again.
+        let route = [(3 * S + 1, segment(1, 8))];
+        let right = [(3 * S + 2, turn(500., 90.))];
+        step(&mut receiver, 3 * S + 2, 10., &route, &right);
+        assert_eq!(step(&mut receiver, 5 * S, 20., &[], &[]), Some((2, 490.)));
+    }
+
+    #[test]
+    fn an_unpaired_burst_resets_the_turns() {
+        let mut receiver = NaviTurn::default();
+        let route = [(S, segment(1, 8))];
+        let left = [(S + 1, turn(300., -90.))];
+        step(&mut receiver, S + 1, 0., &route, &left);
+        // A burst that cannot be paired with its receipts may hide a reset.
+        let position = position();
+        let lost = TurnInput {
+            now: 3 * S,
+            distance: 10.,
+            hda_fresh: true,
+            link_class: 5,
+            tbt_present: false,
+            position: Some((3 * S, &position)),
+            aligned: false,
+            segments: &route,
+            stubs: &left,
+        };
+        assert_eq!(receiver.update(&lost), None);
+        // The same receipts paired again were already consumed: the old turn stays gone.
+        assert_eq!(step(&mut receiver, 4 * S, 20., &route, &left), None);
+    }
 }

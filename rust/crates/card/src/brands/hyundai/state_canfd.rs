@@ -1,9 +1,9 @@
 use super::{
     flags as f,
-    parser_inputs::Channel,
+    parser_inputs::{Channel, Inputs},
     state::State,
     state_fields::{self, float32, int16},
-    wire::get,
+    wire::{get, Values},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -260,13 +260,11 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         }
         ret.set_speed_limit(float32(if limit < 255. { limit } else { 0. })?);
         camera = get(&data, "MapSource")?.trunc() == 2.;
-        // Registered from startup: only a received frame names the country (values start at 0).
-        if state.time_zone.is_none() && state.inputs.captured_stamp("hda_info_4a3") > 0 {
-            let zone = super::local_time::country_zone(
-                get(&data, "CountryCode")?.to_i32().ok_or(Error::Numeric)?,
-            );
-            state.time_zone = Some(zone);
-            state.zone = Some(super::local_time::Zone::load(zone)?);
+        if state.time_zone.is_none() {
+            if let Some(zone) = hda_zone(&state.inputs, &data)? {
+                state.time_zone = Some(zone);
+                state.zone = Some(super::local_time::Zone::load(zone)?);
+            }
         }
     }
     if state.config.candidate == super::parser_inputs::GV80_PE
@@ -372,6 +370,15 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     super::state_navigation::update(state, ret.reborrow(), camera, true, accel_rising)?;
     let events = state.navigation_policy.filter_buttons(events);
     state_fields::button_list(ret, &events)
+}
+
+/// Registered from startup: only a received HDA frame names the country (values start at 0).
+pub(super) fn hda_zone(inputs: &Inputs, data: &Values) -> Result<Option<&'static str>, Error> {
+    if inputs.captured_stamp("hda_info_4a3") == 0 {
+        return Ok(None);
+    }
+    let country = get(data, "CountryCode")?.to_i32().ok_or(Error::Numeric)?;
+    Ok(Some(super::local_time::country_zone(country)))
 }
 
 #[cfg(test)]
