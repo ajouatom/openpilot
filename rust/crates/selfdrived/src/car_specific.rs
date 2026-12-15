@@ -109,24 +109,19 @@ impl CarSpecificEvents {
         let cs = &input.current;
         match &self.cp.brand {
             Brand::Tesla => {
-                let pressed = cs
-                    .button_events
-                    .iter()
-                    .any(|button| button.kind == ButtonType::Lkas && button.pressed);
-                if pressed
-                    && !self.tesla_lkas_button_prev
-                    && params
-                        .get_bool("ExperimentalModeConfirmed")
-                        .map_err(Error::Parameter)?
-                {
-                    let value = !params
-                        .get_bool("ExperimentalMode")
-                        .map_err(Error::Parameter)?;
-                    params
-                        .put_bool("ExperimentalMode", value)
-                        .map_err(Error::Parameter)?;
+                // carrot-wip d40c8d247: the 3-finger infotainment press toggles AlwaysLateral.
+                for button in &cs.button_events {
+                    if button.kind != ButtonType::Lkas {
+                        continue;
+                    }
+                    if button.pressed && !self.tesla_lkas_button_prev {
+                        let value = !params.get_bool("AlwaysLateral").map_err(Error::Parameter)?;
+                        params
+                            .put_bool("AlwaysLateral", value)
+                            .map_err(Error::Parameter)?;
+                    }
+                    self.tesla_lkas_button_prev = button.pressed;
                 }
-                self.tesla_lkas_button_prev = pressed;
             }
             Brand::Body
             | Brand::Mock
@@ -161,5 +156,76 @@ impl CarSpecificEvents {
             self.mute_door = params.get_bool("MuteDoor").map_err(Error::Parameter)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::car_capnp::car_state;
+    use std::collections::BTreeMap;
+
+    struct Values(BTreeMap<String, bool>);
+    impl CarSpecificParams for Values {
+        type Error = std::convert::Infallible;
+        fn get_bool(&mut self, key: &str) -> Result<bool, Self::Error> {
+            Ok(self.0.get(key).copied().unwrap_or(false))
+        }
+        fn put_bool(&mut self, key: &str, value: bool) -> Result<(), Self::Error> {
+            self.0.insert(key.to_owned(), value);
+            Ok(())
+        }
+    }
+
+    fn lkas(pressed: Option<bool>) -> CarInputs {
+        let mut message = capnp::message::Builder::new_default();
+        let cs = message.init_root::<car_state::Builder<'_>>();
+        if let Some(pressed) = pressed {
+            let mut button = cs.init_button_events(1).get(0);
+            button.set_type(ButtonType::Lkas);
+            button.set_pressed(pressed);
+        }
+        let state = CarState::read(
+            message
+                .get_root_as_reader::<car_state::Reader<'_>>()
+                .unwrap(),
+        )
+        .unwrap();
+        CarInputs {
+            current: state.clone(),
+            previous: state,
+            control: CarControl {
+                enabled: false,
+                accel: 0.,
+            },
+        }
+    }
+
+    /// carrot-wip d40c8d247 car_specific.py: one toggle per press; the last
+    /// LKAS event, not the frame, decides when the press has ended.
+    #[test]
+    fn a_tesla_three_finger_press_toggles_always_lateral() {
+        let mut events = CarSpecificEvents::new(CarParams {
+            brand: Brand::Tesla,
+            min_steer_speed: 0.,
+            min_enable_speed: 0.,
+            pcm_cruise: true,
+            openpilot_longitudinal_control: true,
+            network_location: NetworkLocation::FwdCamera,
+        });
+        let catalog = Catalog::load(false).unwrap();
+        let mut params = Values(BTreeMap::new());
+        for (press, expected) in [
+            (Some(true), true),
+            (None, true),
+            (Some(true), true),
+            (Some(false), true),
+            (Some(true), false),
+        ] {
+            events.update(&lkas(press), &mut params, &catalog).unwrap();
+            let value = params.0.get("AlwaysLateral").copied();
+            assert_eq!(value, Some(expected), "{press:?}");
+        }
+        assert!(!params.0.contains_key("ExperimentalMode"));
     }
 }
