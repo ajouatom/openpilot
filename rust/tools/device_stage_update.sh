@@ -33,11 +33,15 @@ if [[ -n $branch ]]; then
 elif [[ $mode == detach ]]; then
   git switch --detach "$target"
 elif [[ $mode == ff && $shallow == true ]] && ! git merge-base --is-ancestor HEAD "$target" &&
-  [[ $(git rev-list --count --max-count=2 HEAD) == 1 ]] && current=$(git symbolic-ref -q --short HEAD); then
+  current=$(git symbolic-ref -q --short HEAD) &&
+  remote=$(git config "branch.$current.remote" || echo origin) && [[ $remote != . ]] &&
+  git fetch -q --no-tags --depth=1 "$remote" "$(git rev-parse HEAD)"; then
   # A pull on a shallow clone fetched the update at depth 1, so no history links
-  # it to HEAD and a fast-forward cannot be shown. HEAD at the cut (no parent
-  # here) carries no local commit: its branch moves onto the update, and local
-  # edits stay or stop it as they would a merge.
+  # it to HEAD and a fast-forward cannot be shown. A HEAD its server has (the
+  # fetch above, which also cuts HEAD's history here) carries no local commit:
+  # its branch moves onto the update, and local edits stay or stop it as they
+  # would a merge. A local commit is refused below, also one at the cut
+  # (device_cleanup.sh cuts at HEAD when a stash is kept).
   git switch -C "$current" "$target"
 else
   git merge --ff-only "$target"

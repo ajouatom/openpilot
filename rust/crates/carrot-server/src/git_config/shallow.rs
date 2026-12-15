@@ -938,7 +938,9 @@ mod tests {
         pulled(device);
         let kept = fs::read_to_string(device.join("cut.txt")).unwrap();
         assert_eq!(kept, "local edit\n");
-        // A local commit is never dropped: no fast-forward shown, so refused.
+        // A local commit is never dropped: the server does not have it, so
+        // refused, also once the history is cut at it (device_cleanup.sh cuts
+        // at HEAD when a stash is kept).
         git(device, &["commit", "-qam", "local commit"]);
         let local = git(device, &["rev-parse", "HEAD"]);
         push_commit(&repos.seed, &repos.remote, "next");
@@ -948,6 +950,31 @@ mod tests {
         );
         assert!(!pull(device).status.success());
         assert_eq!(git(device, &["rev-parse", "HEAD"]), local);
+        let cuts = device.join(".git/shallow");
+        let cut = fs::read_to_string(&cuts).unwrap();
+        fs::write(&cuts, format!("{cut}{local}\n")).unwrap();
+        assert!(!pull(device).status.success());
+        assert_eq!(git(device, &["rev-parse", "HEAD"]), local);
+        assert_eq!(fs::read_to_string(device.join("cut.txt")).unwrap(), kept);
+    }
+
+    #[test]
+    fn a_pull_on_a_shallow_clone_whose_head_has_history_here() {
+        // Review 12-15: an earlier fetch without depth (the old pull, a shell
+        // `git pull`, 6999) linked HEAD to its parent, and the pull refused the
+        // depth-1 tip although the server has HEAD.
+        let repos = checkout();
+        let device = &repos.device;
+        git(device, &["pull", "-q", "--ff-only"]);
+        assert_eq!(git(device, &["rev-list", "--count", "HEAD"]), "2");
+        push_commit(&repos.seed, &repos.remote, "next");
+        run_steps(
+            device,
+            fetch_all_steps(&mut plan(device), &FETCH_ALL).unwrap(),
+        );
+        pulled(device);
+        let tip = git(&repos.seed, &["rev-parse", "carrot-wip"]);
+        assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
     }
 
     #[test]

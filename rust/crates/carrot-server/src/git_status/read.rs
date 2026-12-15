@@ -103,7 +103,7 @@ impl Context<'_> {
                 // Shallow clone: without depth a tip that merged another line
                 // brings its whole history (12-15: past this timeout every
                 // minute, each try leaving a partial pack behind).
-                // shortcut: the tip is not looked up first, so one already here is cut to depth 1 as well; fine while device_cleanup.sh cuts there anyway, ask the server first (ls-remote) if a deeper clone needs that history.
+                // shortcut: the tip is not looked up first, so one already here is cut to depth 1 as well (older history hidden; a pull does not need it, device_stage_update.sh asks the server for HEAD); look it up first (ls-remote) if a deeper clone must keep that history.
                 let shallow = self.text(&["rev-parse", "--is-shallow-repository"]).await? == "true";
                 let mut fetch = vec!["fetch", "--quiet"];
                 if shallow {

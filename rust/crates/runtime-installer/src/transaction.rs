@@ -144,10 +144,18 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 fn shallow(root: &Path) -> Result<bool> {
     Ok(git(root, &["rev-parse", "--is-shallow-repository"])?.trim() == "true")
 }
-/// `commit` is where a shallow clone's history stops (no parent here).
-fn shallow_cut(root: &Path, commit: &str) -> Result<bool> {
-    Ok(shallow(root)?
-        && git(root, &["rev-list", "--count", "--max-count=2", commit])?.trim() == "1")
+/// The server HEAD's branch tracks has `commit` (a depth-1 fetch of it
+/// succeeds, which also cuts its history here): no local commit is lost when
+/// the branch leaves it. Never on a detached HEAD, as device_stage_update.sh.
+fn on_server(root: &Path, commit: &str) -> bool {
+    let Ok(branch) = git(root, &["symbolic-ref", "-q", "--short", "HEAD"]) else {
+        return false;
+    };
+    let key = format!("branch.{}.remote", branch.trim());
+    let remote = git(root, &["config", &key]).unwrap_or_else(|_| "origin".into());
+    let remote = remote.trim();
+    let fetch = ["fetch", "-q", "--no-tags", "--depth=1", remote, commit];
+    remote != "." && git(root, &fetch).is_ok()
 }
 // Read user transport/tracking metadata without copying clone-specific core paths.
 fn config_values(root: &Path, pattern: &str) -> Result<Vec<(String, String)>> {
@@ -367,11 +375,14 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
     if !identity::hex(&target, 40) {
         return Err(invalid("target is not an exact source commit"));
     }
-    // A pull on a shallow clone fetches its target at depth 1, so no history
-    // links the active commit to it. One at the cut (no parent here) carries no
-    // local commit and may be replaced without that proof.
-    if options.ff_only && !shallow_cut(&root, &previous)? {
-        git(&root, &["merge-base", "--is-ancestor", &previous, &target])?;
+    if options.ff_only {
+        let proven = git(&root, &["merge-base", "--is-ancestor", &previous, &target]);
+        // A pull on a shallow clone fetches its target at depth 1, so no history
+        // may link the active commit to it. One the server has carries no local
+        // commit and may be replaced without that proof.
+        if proven.is_err() && !(shallow(&root)? && on_server(&root, &previous)) {
+            proven?;
+        }
     }
     let remotes = config_values(&root, "^(remote|url)\\.")?;
     let branch = if options.detach {
@@ -971,10 +982,16 @@ mod tests {
         let change = ["--target", "refs/remotes/origin/main", "--branch", "main"];
         assert_eq!(stage(&device, &change), "offline test");
 
-        // A local commit on the cut is no proven fast-forward: refused.
+        // A local commit is not on the server: refused, also once the history
+        // is cut at it (device_cleanup.sh cuts at HEAD when a stash is kept).
         fs::write(device.join("local"), "local").unwrap();
         run(&device, &["add", "local"]);
         run(&device, &["commit", "-qm", "local"]);
+        assert_ne!(stage(&device, &pull), "offline test");
+        let local = run(&device, &["rev-parse", "HEAD"]);
+        let cuts = device.join(".git/shallow");
+        let cut = fs::read_to_string(&cuts).unwrap();
+        fs::write(&cuts, format!("{cut}{local}\n")).unwrap();
         assert_ne!(stage(&device, &pull), "offline test");
     }
 }
