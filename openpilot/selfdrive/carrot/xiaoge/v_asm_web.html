@@ -492,6 +492,35 @@ function redrawVasm(){
 function redrawLane(){
   if(!imageLane)return;
   ctxLane.drawImage(imageLane,0,0,canvasLane.width,canvasLane.height);
+  drawRecognizer();
+}
+
+// Carrot recognizer (Jetlink App): the road snapshot is the 960x540 colour view it reads.
+const obstacleNames=["","동물","사람","봉투","공사표지","라바콘","상자","돌","포트홀","메운포트홀","맨홀","승용차","대형차","이륜차"];
+function drawRecognizer(){
+  const r=lastStatus&&lastStatus.recognizer&&lastStatus.recognizer.lastResult;
+  if(!r||canvasLane.width!==960)return;
+  const c=ctxLane;
+  c.lineWidth=3;c.font="18px sans-serif";
+  for(const [list,colour] of [[r.vehicles,"#0a84ff"],[r.obstacles,"#ff3b30"]]){
+    for(const o of list||[]){
+      const [x0,y0,x1,y1]=o.bbox;
+      c.strokeStyle=colour;c.strokeRect(x0,y0,x1-x0,y1-y0);
+      c.fillStyle=colour;c.fillText((obstacleNames[o.class]||o.class)+" "+o.score.toFixed(2),x0+2,Math.max(46,y0-4));
+    }
+  }
+  if(r.stopLine){
+    c.strokeStyle="#ffffff";c.setLineDash([12,8]);c.beginPath();c.moveTo(240,r.stopLineY);c.lineTo(720,r.stopLineY);c.stroke();c.setLineDash([]);
+    c.fillStyle="#ffffff";c.fillText("정지선",726,r.stopLineY+6);
+  }
+  if(r.crosswalk){c.fillStyle="#34c759";c.fillText("횡단보도",726,r.crosswalkY+6)}
+  const lr=lastStatus.lane&&lastStatus.lane.result;
+  if(lr){
+    const colour=["?","흰","노랑","파랑"],kind=t=>t===1?"실선":t===0?"점선":"없음";
+    c.fillStyle="rgba(0,0,0,.6)";c.fillRect(0,0,960,30);c.fillStyle="#ffffff";
+    c.fillText("왼쪽 "+(colour[lr.leftColor]||"?")+" "+kind(lr.leftLine)+" · 오른쪽 "+(colour[lr.rightColor]||"?")+" "+kind(lr.rightLine)
+      +" · "+r.runMs+" ms"+(r.device?" "+r.device:"")+(r.valid?"":" · 결과 없음"),8,22);
+  }
 }
 
 function refreshSnapshot(stream){
@@ -746,6 +775,7 @@ async function poll(){
 
     updateDebugUI(s);
     loadInitialSnapshots(s);
+    if(s.recognizer&&!document.hidden&&imageLane&&!snapshotState.road.loading)refreshSnapshot("road");
   }catch(e){
     showConnectionError(e);
   }finally{

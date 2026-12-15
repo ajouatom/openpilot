@@ -134,6 +134,27 @@ impl ReceivedFrame<'_> {
         Ok(Frame::new(self.bytes, self.layout)?)
     }
 
+    /// The carrot recognizer's view: the centre 16:9 at 960x540 in colour.
+    pub fn snapshot_recognizer(&self) -> Result<Arc<[u8]>, Error> {
+        let (width, height) = (960usize, 540usize);
+        let planes = self.frame()?.rgb_planes_16x9(width, height)?;
+        let plane = width * height;
+        let mut rgb = Vec::with_capacity(plane * 3);
+        for index in 0..plane {
+            rgb.extend([
+                planes[index],
+                planes[plane + index],
+                planes[2 * plane + index],
+            ]);
+        }
+        Ok(openpilot_jpeg::encode_with(
+            &rgb,
+            JpegLayout::new(width as u32, height as u32, Color::Rgb)?,
+            Options::new(Quality::new(80)?),
+        )?
+        .into())
+    }
+
     pub fn snapshot(&self) -> Result<Arc<[u8]>, Error> {
         let stream = self.stream;
         let layout = self.layout;

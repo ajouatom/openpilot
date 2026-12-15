@@ -19,6 +19,7 @@ mod readiness;
 pub mod sanitize;
 pub mod suspend;
 pub mod torque_neural;
+pub mod turn_gain;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

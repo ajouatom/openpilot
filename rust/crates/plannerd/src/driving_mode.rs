@@ -85,7 +85,8 @@ pub struct DrivingModeDetector {
 }
 
 impl DrivingModeDetector {
-    fn reset_evidence(&mut self) {
+    pub(crate) fn reset_evidence(&mut self) {
+        self.lead_key = None;
         self.stop_time = 0.;
         self.slow_time = 0.;
         self.recovery_time = 0.;
@@ -98,7 +99,6 @@ impl DrivingModeDetector {
         let dt = input.dt;
         if !input.valid || !dt.is_finite() || dt <= 0. || dt > 0.2 || !input.ego_speed.is_finite() {
             self.reset_evidence();
-            self.lead_key = None;
             return;
         }
         let ego = maximum(0., input.ego_speed);
@@ -124,7 +124,6 @@ impl DrivingModeDetector {
             || lead.d_rel <= 0.
         {
             self.reset_evidence();
-            self.lead_key = None;
             return;
         }
         self.clear_time = 0.;

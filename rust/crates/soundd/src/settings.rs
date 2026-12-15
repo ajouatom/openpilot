@@ -3,12 +3,7 @@ use openpilot_logging::producer::Logger;
 use openpilot_params::{metadata, Params};
 
 pub fn integer(params: &Params, key: &str) -> Result<i32, Error> {
-    let bytes = match params.get(key) {
-        Ok(value) => value.unwrap_or_default(),
-        Err(openpilot_params::Error::Io(_)) => Vec::new(),
-        Err(error) => return Err(error.into()),
-    };
-    Ok(openpilot_beepd::integer(&bytes)?)
+    Ok(openpilot_beepd::volume_setting(params, key)?)
 }
 fn string(params: &Params, key: &str, logger: &mut Logger) -> Result<String, Error> {
     Ok(

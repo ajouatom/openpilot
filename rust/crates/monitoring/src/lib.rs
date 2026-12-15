@@ -166,7 +166,7 @@ impl DriverMonitoring {
             input
         };
         self.update_camera(input)?;
-        self.update_events(input);
+        self.update_events(input.into());
         Ok(())
     }
     fn update_camera(&mut self, input: &Input) -> Result<(), InputError> {

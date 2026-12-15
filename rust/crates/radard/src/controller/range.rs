@@ -230,53 +230,59 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 if !continuous {
                     self._vision_transition_since_s = time;
                 }
-                self._vision_transition_previous = Some((time, current.clone()));
+                self._vision_transition_previous = Some((time, *current));
             }
         }
-        let mut point = None;
-        if let Some((previous_s, previous)) = self._vision_transition_radar.take() {
-            let dt = time - previous_s;
-            let speed_jump = if previous.v_lead.abs() <= STATIONARY_MAX_ABS_VLEAD_MPS {
-                STATIONARY_FRONT_ANCHOR_MAX_SPEED_JUMP_MPS
-            } else {
-                MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS
-            };
-            point = points
-                .iter()
-                .find(|candidate| {
-                    candidate.source == previous.source && candidate.track_id == previous.track_id
+        if matched.is_some() || vision_lead.is_none() || self.enable_radar_tracks <= 0 {
+            self._vision_transition_radar = matched
+                .as_ref()
+                .filter(|found| {
+                    self.enable_radar_tracks > 0
+                        && found.point.source == "frontRadar"
+                        && found.point.measured
+                        && found.d_path.abs() <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
                 })
-                .filter(|candidate| {
-                    candidate.measured
-                        && (0. ..=RADAR_MOTION_MAX_TIME_SKEW_S).contains(&dt)
-                        && 0.5 < candidate.d_rel
-                        && candidate.d_rel < 180.
-                        && (candidate.d_rel - (previous.d_rel + previous.v_rel * dt)).abs()
-                            <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
-                        && (candidate.y_rel - (previous.y_rel + previous.yv_rel * dt)).abs()
-                            <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
-                        && (candidate.v_lead - previous.v_lead).abs() <= speed_jump
-                        && (candidate.v_lead > STATIONARY_MAX_ABS_VLEAD_MPS
-                            || self.primary_matcher.stationary_identity.as_ref()
-                                == Some(&candidate.identity()))
-                        && path.project(candidate.d_rel, candidate.y_rel).d_path.abs()
-                            <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
-                });
-        }
-        let Some(point) = point
-            .filter(|_| matched.is_none() && vision_lead.is_some() && self.enable_radar_tracks > 0)
-            .cloned()
-        else {
-            if let Some(found) = matched.as_ref().filter(|found| {
-                self.enable_radar_tracks > 0
-                    && found.point.source == "frontRadar"
-                    && found.point.measured
-                    && found.d_path.abs() <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
-            }) {
-                self._vision_transition_radar = Some((time, found.point.clone()));
-            }
+                .map(|found| (time, found.point.clone()));
             return matched;
+        }
+        let (previous_s, previous) = self._vision_transition_radar.take()?;
+        let dt = time - previous_s;
+        if !(0. ..=RADAR_MOTION_MAX_TIME_SKEW_S).contains(&dt) {
+            return None;
+        }
+        let speed_jump = if previous.v_lead.abs() <= STATIONARY_MAX_ABS_VLEAD_MPS {
+            STATIONARY_FRONT_ANCHOR_MAX_SPEED_JUMP_MPS
+        } else {
+            MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS
         };
+        let mut candidates = points
+            .iter()
+            .filter(|p| p.source == previous.source && p.track_id == previous.track_id);
+        let point = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let continuous = point.measured
+            && 0.5 < point.d_rel
+            && point.d_rel < 180.
+            && (point.d_rel - (previous.d_rel + previous.v_rel * dt)).abs()
+                <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
+            && (point.y_rel - (previous.y_rel + previous.yv_rel * dt)).abs()
+                <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
+            && (point.v_lead - previous.v_lead).abs() <= speed_jump
+            && (point.v_lead > STATIONARY_MAX_ABS_VLEAD_MPS
+                || self
+                    .primary_matcher
+                    .stationary_identity
+                    .as_ref()
+                    .is_some_and(|id| point.has_identity(id)));
+        if !continuous {
+            return None;
+        }
+        let d_path = path.project(point.d_rel, point.y_rel).d_path;
+        if !d_path.is_finite() || d_path.abs() > RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M {
+            return None;
+        }
         // Both histories are current. A visual jump restarts confirmation while
         // the retained radar supplies its latest measured distance and kinematics.
         if time - self._vision_transition_since_s >= VISION_TRANSITION_CONFIRM_S - 1e-6 {
@@ -284,13 +290,85 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             self._vision_transition_since_s = 0.;
             return None;
         }
-        let d_path = path.project(point.d_rel, point.y_rel).d_path;
         self._vision_transition_radar = Some((time, point.clone()));
         Some(VisionMatch {
-            point,
+            point: point.clone(),
             probability: 0.,
             score: 0.,
             d_path,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Controller, Lead, Path, Point, VisionMatch};
+    use crate::{controller::Options, point::TrackId};
+
+    #[test]
+    fn a_vision_transition_requires_the_same_current_measured_front_track() {
+        let path = Path::new(&[[0., 0.], [100., 0.]]).unwrap();
+        let radar = Point {
+            source: "frontRadar".into(),
+            track_id: TrackId(3),
+            measured: true,
+            d_rel: 20.,
+            v_lead: 10.,
+            ..Point::default()
+        };
+        let camera = Lead {
+            d_rel: 20.,
+            v_lead: 10.,
+            status: true,
+            ..Lead::default()
+        };
+        let start = || {
+            let mut controller: Controller = Controller::new(Options::default());
+            let found = VisionMatch {
+                point: radar.clone(),
+                probability: 1.,
+                score: 1.,
+                d_path: 0.,
+            };
+            assert!(controller
+                .confirm_vision_transition(Some(found), Some(&camera), &[], &path, 1.)
+                .is_some());
+            controller
+        };
+        let mut controller = start();
+        let mut points = [radar.clone()];
+        points[0].d_rel = 20.3;
+        let held = controller
+            .confirm_vision_transition(None, Some(&camera), &points, &path, 1.1)
+            .unwrap();
+        assert_eq!(held.point.d_rel, 20.3);
+        assert!(controller
+            .confirm_vision_transition(None, Some(&camera), &points, &path, 1.2)
+            .is_none());
+        let mut controller = start();
+        let duplicates = [radar.clone(), points[0].clone()];
+        assert!(controller
+            .confirm_vision_transition(None, Some(&camera), &duplicates, &path, 1.1)
+            .is_none());
+        assert!(controller._vision_transition_radar.is_none());
+
+        for (time, measured, id, lateral) in [
+            (1.16, true, 3, 0.),
+            (1.1, false, 3, 0.),
+            (1.1, true, 4, 0.),
+            (1.1, true, 3, 2.),
+        ] {
+            let mut controller = start();
+            let point = Point {
+                measured,
+                track_id: TrackId(id),
+                y_rel: lateral,
+                ..radar.clone()
+            };
+            assert!(controller
+                .confirm_vision_transition(None, Some(&camera), &[point], &path, time)
+                .is_none());
+            assert!(controller._vision_transition_radar.is_none());
+        }
     }
 }

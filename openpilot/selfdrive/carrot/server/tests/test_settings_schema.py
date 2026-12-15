@@ -106,7 +106,12 @@ def test_onnx_vision_toggle_uses_existing_runtime_flag_and_first_steering_sectio
     "OnnxLaneThreshold", "OnnxLaneIntervalMs", "OnnxBsdThreshold",
     "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs",
   ]
-  assert onnx["params"] == ["ShareData", *detail_names]
+  assert onnx["params"] == ["ShareData", "OnnxComputeMode", "OnnxBsdEnabled", *detail_names]
+  compute = by_name["OnnxComputeMode"]
+  assert (compute["control"], compute["min"], compute["max"], compute["default"]) == ("select", 0, 3, 0)
+  assert compute["detail_parent"] == "ShareData"
+  assert all(len(options) == 4 for options in compute["options"].values())
+  assert '{"OnnxComputeMode", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert "ShareData" not in lane_change["params"]
   for name in detail_names:
     assert by_name[name]["detail_parent"] == "ShareData"

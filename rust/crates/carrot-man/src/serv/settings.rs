@@ -53,6 +53,15 @@ pub struct Settings {
     /// (left turns start before it, right turns after it); see turn.rs.
     #[serde(default)]
     pub atc_turn_point_shift: bool,
+    /// AtcLaneChangeTime (s per lane, default 8): travel allowed per ATC lane
+    /// change before a turn or fork at the road limit; 0 when unset in tests
+    /// means turn::LANE_CHANGE_S.
+    #[serde(default)]
+    pub atc_lane_change_time: f64,
+    /// AtcGapSeek (default off): ease off while a blind-spot car blocks an
+    /// ATC lane change toward a turn; see gap.rs.
+    #[serde(default)]
+    pub atc_gap_seek: bool,
     /// AtcMerge (default on): one ATC lane change from an on-ramp into the
     /// main line where the node-link's ramp meets it; see merge.rs.
     #[serde(default)]
@@ -155,6 +164,13 @@ impl Settings {
             atc_lane_count: params.get("AtcLaneCount")?.is_none() || integer("AtcLaneCount")? == 1,
             atc_turn_point_shift: params.get("AtcTurnPointShift")?.is_none()
                 || integer("AtcTurnPointShift")? == 1,
+            atc_lane_change_time: params
+                .get("AtcLaneChangeTime")?
+                .and_then(|v| std::str::from_utf8(&v).ok()?.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(8.)
+                .clamp(3., 15.),
+            atc_gap_seek: params.get("AtcGapSeek")?.is_some() && integer("AtcGapSeek")? == 1,
             atc_merge: params.get("AtcMerge")?.is_none() || integer("AtcMerge")? == 1,
             curve_lower_limit: num_traits::ToPrimitive::to_f64(&curve_lower)
                 .ok_or(crate::Error::Contract("curve lower limit conversion"))?,

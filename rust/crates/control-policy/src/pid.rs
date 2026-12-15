@@ -129,10 +129,83 @@ impl Pid {
             let control = clip(self.p + self.d + self.f, self.low, self.high);
             self.i = clip(self.i, self.low - control, self.high - control);
         }
-        self.control = clip(self.p + self.i + self.d + self.f, self.low, self.high);
+        let output = clip(self.p + self.i + self.d + self.f, self.low, self.high);
+        if !output.is_finite() {
+            // Keep this frame visible to the actuator sanitizer. An invalid
+            // accumulator would otherwise poison every subsequent command.
+            self.reset();
+            if let Some(unwind) = &mut self.multiplicative {
+                unwind.previous_override = false;
+                unwind.factor = 1.;
+            }
+            return Ok(output);
+        }
+        self.control = output;
         if let Some(unwind) = &mut self.multiplicative {
             unwind.previous_override = input.driver_override;
         }
         Ok(self.control)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn controller() -> Pid {
+        Pid::new(Gains::constants(0.5, 0.25, 1.), [-1., 1.])
+    }
+
+    #[test]
+    fn a_bad_frame_is_reported_once_without_poisoning_the_next_step() -> Result<(), Error> {
+        let good = Step::new(0.2, 12., 0.1);
+        let expected = controller().update(good)?;
+        let cases = [
+            Step {
+                error: f64::NAN,
+                ..good
+            },
+            Step {
+                feedforward: f64::NAN,
+                ..good
+            },
+            Step {
+                error_rate: f64::NAN,
+                ..good
+            },
+        ];
+        for bad in cases {
+            let mut pid = controller();
+            assert_eq!(pid.update(good)?, expected);
+            assert!(pid.i > 0.);
+            assert!(pid.update(bad)?.is_nan());
+            assert_eq!((pid.i, pid.control), (0., 0.));
+            assert_eq!(pid.update(good)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_override_cannot_leave_the_unwind_latched() -> Result<(), Error> {
+        let mut pid = controller();
+        pid.multiplicative = Some(Multiplicative {
+            previous_override: false,
+            factor: 1.,
+            min_command: 1e-10,
+            reduction_time: 1.,
+        });
+        let good = Step::new(-0.25, 12., 0.);
+        pid.update(good)?;
+        let bad = Step {
+            driver_override: true,
+            feedforward: f64::NAN,
+            ..good
+        };
+        assert!(pid.update(bad)?.is_nan());
+        let unwind = pid.multiplicative.as_ref().unwrap();
+        assert!(!unwind.previous_override);
+        assert_eq!(unwind.factor, 1.);
+        assert_eq!(pid.update(good)?, controller().update(good)?);
+        Ok(())
     }
 }

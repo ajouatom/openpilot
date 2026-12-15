@@ -16,6 +16,7 @@ pub struct NavigationRuntime {
     legacy_pending: Vec<(String, legacy::Auxiliary)>,
     v2_session: String,
     v2_sequence: u64,
+    v2_lane: Option<(f64, v2::Lane)>,
     v2_items: BTreeMap<&'static str, (u64, f64)>,
     projector: projection::Projector,
 }

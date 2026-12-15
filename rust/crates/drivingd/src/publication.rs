@@ -36,7 +36,14 @@ pub struct Sources<'a> {
     pub navigation: carrot_man::Reader<'a>,
     /// TMAP lane guidance, when a navigation app sends it.
     pub lane: Option<crate::bus::NavLane>,
+    /// The Carrot recognizer's stop line ahead, metres (md).
+    pub stop_line: Option<f64>,
     pub radar: radar_state::Reader<'a>,
+    /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
+    pub noo_line_block: [bool; 2],
+    /// NOO aux head: left yellow centre line, right solid edge (turn desire hold),
+    /// None without the head.
+    pub noo_turn_lines: Option<[bool; 2]>,
     pub lateral_active: bool,
     pub live_lateral_delay: f64,
     /// Freshness-only observer inputs; `valid` is joined with modelV2 here.
@@ -85,11 +92,14 @@ impl Publication {
                 v_ego_stopping: state.settings.v_ego_stopping,
             },
         );
-        state.complete_action(action, sources.live_lateral_delay);
+        let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {
                 prediction: output.prediction,
-                timing: output.timing,
+                timing: ModelTiming {
+                    valid: output.timing.valid && action_valid,
+                    ..output.timing
+                },
                 action,
                 raw_predictions: output.raw_predictions,
             },
@@ -103,7 +113,7 @@ impl Publication {
         let model_valid = event.get_valid();
         indicator.valid &= model_valid;
         indicator.assistant_valid &= model_valid;
-        let input = wire::desire_input(
+        let mut input = wire::desire_input(
             sources.car,
             data?,
             sources.navigation,
@@ -112,6 +122,9 @@ impl Publication {
             sources.lateral_active,
             indicator,
         )?;
+        input.navigation.stop_line_m = sources.stop_line;
+        input.navigation.noo_line_block = sources.noo_line_block;
+        input.navigation.noo_turn_lines = sources.noo_turn_lines;
         self.desire.update(&input, config, command)?;
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));

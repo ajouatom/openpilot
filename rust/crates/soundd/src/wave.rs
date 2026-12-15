@@ -61,32 +61,33 @@ pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
         return Err(Error::Contract("sound requires mono/stereo PCM16 WAV"));
     }
     let data = data.ok_or(Error::Contract("missing WAV data"))?;
+    decode(data, channels, rate, volume)
+}
+
+fn decode(data: &[u8], channels: u16, rate: u32, volume: f64) -> Result<Vec<f32>, Error> {
     let width = usize::from(channels) * 2;
     if data.len() % width != 0 {
         return Err(Error::Contract("partial WAV frame"));
     }
-    let samples: Vec<f64> = data
-        .chunks_exact(width)
-        .map(|frame| {
-            let left = f64::from(i16::from_le_bytes([frame[0], frame[1]]));
-            if channels == 2 {
-                left / 2. + f64::from(i16::from_le_bytes([frame[2], frame[3]])) / 2.
-            } else {
-                left
-            }
-        })
-        .collect();
+    let samples = data.chunks_exact(width).map(|frame| {
+        let left = f64::from(i16::from_le_bytes([frame[0], frame[1]]));
+        if channels == 2 {
+            left / 2. + f64::from(i16::from_le_bytes([frame[2], frame[3]])) / 2.
+        } else {
+            left
+        }
+    });
     if rate == 48000 {
-        return samples
-            .into_iter()
-            .map(|sample| {
-                Ok((sample * volume)
-                    .to_f32()
-                    .ok_or(Error::Contract("sample conversion"))?
-                    / 32768.)
-            })
-            .collect();
+        let mut output = Vec::with_capacity(samples.len());
+        for sample in samples {
+            let scaled = (sample * volume)
+                .to_f32()
+                .ok_or(Error::Contract("sample conversion"))?;
+            output.push(scaled / 32768.);
+        }
+        return Ok(output);
     }
+    let samples: Vec<_> = samples.collect();
     let factor = 48000. / f64::from(rate);
     let count = (samples
         .len()
@@ -101,10 +102,14 @@ pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
         let original = index.to_f64().ok_or(Error::Contract("sample index"))? / factor;
         let lower = original.to_usize().ok_or(Error::Contract("sample index"))?;
         let upper = (lower + 1).min(samples.len() - 1);
-        let sample = samples[lower]
-            * (upper.to_f64().ok_or(Error::Contract("sample index"))? - original)
-            + samples[upper]
-                * (original - lower.to_f64().ok_or(Error::Contract("sample index"))?);
+        let sample = if lower == upper {
+            // The last frame has no right neighbour. Hold it through its interval.
+            samples[lower]
+        } else {
+            samples[lower] * (upper.to_f64().ok_or(Error::Contract("sample index"))? - original)
+                + samples[upper]
+                    * (original - lower.to_f64().ok_or(Error::Contract("sample index"))?)
+        };
         output.push(
             sample
                 .to_f32()
@@ -114,4 +119,29 @@ pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
         );
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    #[test]
+    fn resampling_preserves_the_last_frame_including_single_frame_clips() {
+        let data = [0, 0, 0, 64];
+        let mono = decode(&data, 1, 24_000, 1.).unwrap();
+        assert_eq!(mono, [0., 0.25, 0.5, 0.5]);
+        let single = decode(&data[2..], 1, 16_000, 0.5).unwrap();
+        assert_eq!(single, [0.25; 3]);
+        assert!(decode(&[], 1, 24_000, 1.).unwrap().is_empty());
+    }
+
+    #[test]
+    fn native_rate_scales_mono_and_mixes_stereo_before_rounding() {
+        let data = [0, 128, 255, 127, 0, 0, 1, 0];
+        let mono = decode(&data, 1, 48_000, 0.5).unwrap();
+        assert_eq!(mono, [-0.5, 32767. / 65536., 0., 1. / 65536.]);
+        let stereo = decode(&data, 2, 48_000, 0.5).unwrap();
+        assert_eq!(stereo, [-0.25 / 32768., 0.25 / 32768.]);
+        assert!(decode(&data[..3], 2, 48_000, 1.).is_err());
+    }
 }

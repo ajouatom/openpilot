@@ -43,9 +43,9 @@ impl Motion {
             }
             Input::Calibration { rpy, valid } => self.calibrator.feed(rpy, valid),
             Input::Pose { pose, valid } => {
-                let calibrated = self.calibrator.pose(pose);
-                self.yaw_rate = calibrated.angular_velocity.xyz[2];
-                self.yaw_rate_std = calibrated.angular_velocity.std[2];
+                let angular = self.calibrator.transform(pose.angular_velocity);
+                self.yaw_rate = angular.xyz[2];
+                self.yaw_rate_std = angular.std[2];
                 self.pose_valid = valid;
             }
         }

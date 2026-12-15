@@ -29,6 +29,17 @@ pub fn ray_pedal_control(config: &Config) -> bool {
         && config.flags & REQUIRED == REQUIRED
 }
 
+fn apply_tuning(gains: &mut Gains, kp: f64, ki: f64, kf: f64) {
+    // strtof accepts NaN and infinity. Keep the previous tuning as a set.
+    if [kp, ki, kf].into_iter().all(f64::is_finite) {
+        gains.p.y.clear();
+        gains.p.y.push(kp);
+        gains.i.y.clear();
+        gains.i.y.push(ki);
+        gains.f = kf;
+    }
+}
+
 impl Longitudinal {
     fn refresh_tuning(
         &mut self,
@@ -36,28 +47,34 @@ impl Longitudinal {
         params: &mut impl Parameters,
     ) -> Result<(), Error> {
         if config.brand == "hyundai" && !ray_pedal_control(config) {
-            self.pid.gains = Gains::constants(1., 0., 1.);
-        } else if config.long_gains.p.x.len() == 1 && config.long_gains.i.x.len() == 1 {
-            self.pid.gains.p.y = vec![params.float("LongTuningKpV")? * 0.01];
-            self.pid.gains.i.y = vec![params.float("LongTuningKiV")? * 0.001];
-            self.pid.gains.f = params.float("LongTuningKf")? * 0.01;
+            return Ok(());
+        }
+        if config.long_gains.p.x.len() == 1 && config.long_gains.i.x.len() == 1 {
+            let kp = params.float("LongTuningKpV")? * 0.01;
+            let ki = params.float("LongTuningKiV")? * 0.001;
+            let kf = params.float("LongTuningKf")? * 0.01;
+            apply_tuning(&mut self.pid.gains, kp, ki, kf);
         }
         Ok(())
     }
 
     pub fn new(config: &Config, params: &mut impl Parameters) -> Result<Self, Error> {
+        let ray = ray_pedal_control(config);
+        let gains = if config.brand == "hyundai" && !ray {
+            Gains::constants(1., 0., 1.)
+        } else {
+            config.long_gains.clone()
+        };
         let mut out = Self {
             state: State::Off,
-            pid: Pid::new(config.long_gains.clone(), [-1e308, 1e308]),
+            pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
             stopping_accel: 0.,
             reads: 0,
         };
         out.refresh_stop(params)?;
-        if config.brand == "hyundai" && !ray_pedal_control(config) {
-            out.pid.gains = Gains::constants(1., 0., 1.);
-        } else if ray_pedal_control(config) {
+        if ray {
             out.refresh_tuning(config, params)?;
         }
         Ok(out)
@@ -147,7 +164,7 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = eligible_relief(config, input, limits[1]);
+                let relief = eligible_relief(config.openpilot_long, input, limits[1]);
                 if relief == 0. {
                     self.correction = 0.;
                 }
@@ -172,8 +189,8 @@ impl Longitudinal {
                 output
             }
         };
-        self.last = clip(output, limits[0], limits[1]);
-        Ok([self.last, plan.acceleration, plan.jerk])
+        let accel = limit_accel(output, limits, &mut self.last);
+        Ok([accel, plan.acceleration, plan.jerk])
     }
 }
 /// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
@@ -185,14 +202,30 @@ impl Longitudinal {
 pub fn active(long_active: bool, car: &crate::inputs::CarState) -> bool {
     long_active && !car.paddle_pause
 }
-fn eligible_relief(config: &Config, input: &Inputs, upper: f64) -> f64 {
+
+fn limit_accel(output: f64, limits: [f64; 2], last: &mut f64) -> f64 {
+    let accel = clip(output, limits[0], limits[1]);
+    // Keep the offending value for sanitize::apply, but seed Stopping
+    // with the zero that the sanitizer actually sends on a bad frame.
+    let valid = (accel as f32).is_finite();
+    *last = if valid { accel } else { 0. };
+    accel
+}
+
+fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
     let p = &input.longitudinal;
     let cs = &input.car;
     let radar = &input.radar;
     if p.coast_target > 0.
         && p.coast_percent > 0
-        && config.openpilot_long
+        && openpilot_long
+        && input.stop_object_inputs
+        && input.model_checks
+        && cs.can_valid
+        && !cs.can_timeout
+        && !input.vehicle_fault
         && (0. ..=0.2).contains(&input.plan_age)
+        && !p.has_lead
         && p.cruise_source
         && !p.fcw
         && !p.stop
@@ -293,5 +326,63 @@ mod tests {
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
         assert!(!active(false, &input.car), "never on without longActive");
+    }
+
+    #[test]
+    fn stopping_history_tracks_the_sanitized_command() {
+        let limits = [-2., 1.];
+        let mut last = 0.;
+        assert_eq!(limit_accel(2., limits, &mut last), 1.);
+        assert_eq!(last, 1.);
+        assert!(limit_accel(f64::NAN, limits, &mut last).is_nan());
+        assert_eq!(last, 0.);
+        assert_eq!(limit_accel(-3., limits, &mut last), -2.);
+        assert_eq!(last, -2.);
+    }
+
+    #[test]
+    fn tuning_reuses_buffers_and_keeps_the_previous_set_on_a_bad_value() {
+        let mut gains = Gains::constants(1., 0., 1.);
+        let buffers = (gains.p.y.as_ptr(), gains.i.y.as_ptr());
+        apply_tuning(&mut gains, 2., 0.1, 0.9);
+        assert_eq!(buffers, (gains.p.y.as_ptr(), gains.i.y.as_ptr()));
+        for [p, i, f] in [
+            [f64::NAN, 1., 0.],
+            [3., f64::INFINITY, 0.],
+            [3., 1., f64::NEG_INFINITY],
+        ] {
+            apply_tuning(&mut gains, p, i, f);
+            assert_eq!(gains.p.y, [2.]);
+            assert_eq!(gains.i.y, [0.1]);
+            assert_eq!(gains.f, 0.9);
+        }
+    }
+
+    #[test]
+    fn coasting_needs_current_clear_radar_and_a_matching_plan() {
+        let mut input = Inputs::default();
+        input.stop_object_inputs = true;
+        input.model_checks = true;
+        input.car.can_valid = true;
+        input.car.speed = 21.;
+        input.car.cruise = 72.;
+        input.longitudinal.cruise_target = 72.;
+        input.longitudinal.cruise_source = true;
+        input.longitudinal.coast_target = 20.;
+        input.longitudinal.coast_percent = 10;
+        assert!(eligible_relief(true, &input, 1.) > 0.);
+        input.stop_object_inputs = false;
+        assert_eq!(eligible_relief(true, &input, 1.), 0.);
+        input.stop_object_inputs = true;
+        input.longitudinal.has_lead = true;
+        assert_eq!(eligible_relief(true, &input, 1.), 0.);
+        input.longitudinal.has_lead = false;
+        input.car.can_timeout = true;
+        assert_eq!(eligible_relief(true, &input, 1.), 0.);
+        input.car.can_timeout = false;
+        input.model_checks = false;
+        assert_eq!(eligible_relief(true, &input, 1.), 0.);
+        input.model_checks = true;
+        assert!(eligible_relief(true, &input, 1.) > 0.);
     }
 }

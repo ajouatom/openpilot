@@ -20,12 +20,25 @@ pub(super) mod ffi {
 
     pub fn params_float(bytes: &[u8]) -> FloatResult {
         if bytes.is_empty() {
-            return FloatResult { value: 0.0, valid: true };
+            return FloatResult {
+                value: 0.0,
+                valid: true,
+            };
         }
         // std::string keeps embedded NULs, but strtof stops at the first.
-        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        let mut text = bytes[..end].to_vec();
-        text.push(0);
+        let mut short = [0; 65];
+        let mut large;
+        let text: &[u8] = if bytes.len() < short.len() {
+            short[..bytes.len()].copy_from_slice(bytes);
+            &short
+        } else if bytes.contains(&0) {
+            bytes
+        } else {
+            large = Vec::with_capacity(bytes.len() + 1);
+            large.extend_from_slice(bytes);
+            large.push(0);
+            &large
+        };
         let mut rest: *mut libc::c_char = std::ptr::null_mut();
         // SAFETY: `text` is NUL-terminated and outlives the call; errno is
         // this thread's.
@@ -36,7 +49,10 @@ pub(super) mod ffi {
         // SAFETY: as above.
         let range = unsafe { *errno() } == libc::ERANGE;
         if rest.cast_const() == text.as_ptr().cast() || range {
-            return FloatResult { value: 0.0, valid: false };
+            return FloatResult {
+                value: 0.0,
+                valid: false,
+            };
         }
         FloatResult { value, valid: true }
     }
@@ -44,6 +60,21 @@ pub(super) mod ffi {
     #[cfg(test)]
     mod tests {
         use super::params_float;
+
+        #[test]
+        fn handles_the_inline_boundary_and_embedded_nul() {
+            for len in [64, 65, 128] {
+                let mut bytes = vec![b' '; len - 1];
+                bytes.push(b'7');
+                let result = params_float(&bytes);
+                assert!(result.valid);
+                assert_eq!(result.value, 7.0);
+                bytes.extend_from_slice(b"\0.5");
+                assert_eq!(params_float(&bytes).value, 7.0);
+                bytes[0] = 0;
+                assert!(!params_float(&bytes).valid);
+            }
+        }
 
         #[test]
         fn matches_stof() {

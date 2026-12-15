@@ -121,7 +121,10 @@ impl AtPort {
             match port.read(&mut buffer) {
                 Ok(n) => text.push_str(&String::from_utf8_lossy(&buffer[..n])),
                 Err(error)
-                    if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
                 Err(error) => return Err(error.into()),
             }
             if text
@@ -139,7 +142,12 @@ impl AtPort {
     pub fn upload(&self, name: &str, data: &[u8], stop: &AtomicBool) -> Result<(), Error> {
         let (_lock, mut port) = self.open(stop)?;
         port.write_all(format!("AT+QFUPL=\"UFS:{name}\",{},60\r", data.len()).as_bytes())?;
-        let reply = Self::read_until(&mut port, &["CONNECT", "ERROR", "+CME ERROR"], Duration::from_secs(5), stop)?;
+        let reply = Self::read_until(
+            &mut port,
+            &["CONNECT", "ERROR", "+CME ERROR"],
+            Duration::from_secs(5),
+            stop,
+        )?;
         if !reply.contains("CONNECT") {
             return Err(Error::Protocol("modem refused the XTRA upload"));
         }
@@ -147,8 +155,15 @@ impl AtPort {
             port.write_all(chunk)?;
         }
         port.flush()?;
-        let reply = Self::read_until(&mut port, &["OK", "ERROR", "+CME ERROR"], Duration::from_secs(20), stop)?;
-        if !reply.contains(&format!("+QFUPL: {},", data.len())) || !reply.lines().any(|l| l.trim() == "OK") {
+        let reply = Self::read_until(
+            &mut port,
+            &["OK", "ERROR", "+CME ERROR"],
+            Duration::from_secs(20),
+            stop,
+        )?;
+        if !reply.contains(&format!("+QFUPL: {},", data.len()))
+            || !reply.lines().any(|l| l.trim() == "OK")
+        {
             return Err(Error::Protocol("XTRA upload incomplete"));
         }
         Ok(())

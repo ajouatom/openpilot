@@ -52,9 +52,18 @@ struct Latch {
     distance_m: f64,
 }
 
+fn recent_turn(snapshot: &Snapshot, now: f64) -> bool {
+    let received = snapshot
+        .control
+        .current
+        .received_mono_s
+        .unwrap_or(snapshot.received_mono_s);
+    (0. ..HOLD_MAX_S).contains(&(now - received))
+}
+
 impl GuidanceHold {
     pub fn set_odometer(&mut self, odometer: Option<f64>) {
-        self.odometer = odometer.filter(|o| o.is_finite());
+        self.odometer = odometer.filter(|o| o.is_finite() && *o >= 0.);
     }
 
     /// Whether what was received at `receipt` is still valid by distance.
@@ -64,7 +73,7 @@ impl GuidanceHold {
         let (Some(receipt), Some(odometer)) = (receipt, self.odometer) else {
             return false;
         };
-        if !receipt.is_finite() || super::age(now, receipt) >= HOLD_MAX_S {
+        if !(0. ..HOLD_MAX_S).contains(&(now - receipt)) {
             return false;
         }
         let key = receipt.to_bits();
@@ -78,7 +87,7 @@ impl GuidanceHold {
                 odometer
             }
         };
-        (odometer - at).abs() < HOLD_M
+        (0. ..HOLD_M).contains(&(odometer - at))
     }
 
     fn odometer_at(&self, receipt: Option<f64>) -> Option<f64> {
@@ -99,14 +108,24 @@ impl GuidanceHold {
             self.latch = None;
             return;
         };
+        // An explicit reroute is different from a missing periodic update.
+        // Never restore the previous instruction over an off-route indication.
+        if candidate.control.off_route {
+            self.latch = None;
+            return;
+        }
         if self.latch.as_ref().is_some_and(|l| {
             l.kept.source != candidate.source
                 || l.kept.session_id != candidate.session_id
                 || candidate.lifecycle != Lifecycle::Guiding
+                || odometer < l.odometer
                 || odometer - l.odometer > l.distance_m + PASS_M
-                || super::age(now, l.kept.received_mono_s) >= HOLD_MAX_S
+                || !recent_turn(&l.kept, now)
         }) {
+            // The previous snapshot may be our own held copy, stamped again
+            // for display. Never latch that copy as a new turn on expiry.
             self.latch = None;
+            return;
         }
         if self.latch.is_none() {
             let Some(prev) = previous.filter(|p| {
@@ -114,13 +133,18 @@ impl GuidanceHold {
                     && p.session_id == candidate.session_id
                     && p.lifecycle == Lifecycle::Guiding
                     && candidate.lifecycle == Lifecycle::Guiding
+                    && !p.control.off_route
                     && p.control.current.present
+                    && recent_turn(p, now)
             }) else {
                 return;
             };
             let at = self
                 .odometer_at(prev.control.current.received_mono_s)
                 .unwrap_or(odometer);
+            if odometer < at {
+                return;
+            }
             let remaining = prev.control.current.distance_m - (odometer - at);
             let same = candidate.control.current.present
                 && candidate.control.current.turn_type == prev.control.current.turn_type;
@@ -161,7 +185,6 @@ impl GuidanceHold {
             c.route_points = k.route_points.clone();
             c.remaining_distance_m = k.remaining_distance_m;
             c.remaining_time_s = k.remaining_time_s;
-            c.off_route = k.off_route;
         }
         if k.position_present {
             c.position_present = true;
@@ -208,6 +231,34 @@ mod tests {
             owner_received_mono_s: None,
             original_json: None,
         }
+    }
+
+    #[test]
+    fn off_route_cancels_a_held_turn_and_prevents_relatching() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(1000.));
+        let before = snap(1, 0., Some((12, 29.)), 37.3038);
+        assert!(hold.holds(0., Some(0.)));
+        let mut waiting = snap(2, 1., None, 37.3037);
+        hold.keep_near_turn(1., Some(&before), &mut waiting);
+        assert!(waiting.control.current.present);
+
+        let mut away = snap(3, 2., None, 37.3040);
+        away.control.off_route = true;
+        hold.keep_near_turn(2., Some(&waiting), &mut away);
+        assert!(away.control.off_route);
+        assert!(!away.control.current.present);
+        assert_eq!(away.control.route_revision, Some(3));
+        assert_eq!(away.control.position_latitude, 37.3040);
+        assert!(hold.latch.is_none());
+
+        let mut next = snap(4, 3., None, 37.3041);
+        hold.keep_near_turn(3., Some(&away), &mut next);
+        assert!(!next.control.current.present);
+        let mut away = snap(5, 4., None, 37.3042);
+        away.control.off_route = true;
+        hold.keep_near_turn(4., Some(&before), &mut away);
+        assert!(!away.control.current.present);
     }
 
     /// 00000cff: left turn (12) 29 m ahead, the phone's position jumps at
@@ -260,6 +311,44 @@ mod tests {
             ),
             (7, 6300.)
         );
+    }
+
+    #[test]
+    fn a_republished_turn_expires_at_the_original_receipt() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(10.));
+        let mut before = snap(1, 20., Some((12, 29.)), 37.);
+        before.control.current.received_mono_s = Some(0.);
+        let mut first = snap(2, 72., None, 37.);
+        hold.keep_near_turn(72., Some(&before), &mut first);
+        assert!(first.control.current.present);
+        let mut again = snap(3, HOLD_MAX_S - 1., None, 37.);
+        hold.keep_near_turn(HOLD_MAX_S - 1., Some(&first), &mut again);
+        assert!(again.control.current.present);
+        let mut expired = snap(4, HOLD_MAX_S, None, 37.);
+        hold.keep_near_turn(HOLD_MAX_S, Some(&again), &mut expired);
+        assert!(!expired.control.current.present);
+        assert_eq!(expired.control.route_revision, Some(4));
+        let mut stale = snap(5, HOLD_MAX_S + 1., None, 37.);
+        hold.keep_near_turn(HOLD_MAX_S + 1., Some(&before), &mut stale);
+        assert!(!stale.control.current.present);
+    }
+
+    #[test]
+    fn a_clock_or_odometer_reset_must_not_extend_a_turn() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(20.));
+        assert!(!hold.holds(1., Some(2.)));
+        assert!(hold.holds(2., Some(2.)));
+        let before = snap(1, 2., Some((12, 29.)), 37.);
+        let mut jumped = snap(2, 3., None, 37.);
+        hold.keep_near_turn(3., Some(&before), &mut jumped);
+        assert!(jumped.control.current.present);
+        hold.set_odometer(Some(0.));
+        assert!(!hold.holds(4., Some(2.)));
+        let mut reset = snap(3, 4., None, 37.);
+        hold.keep_near_turn(4., Some(&jumped), &mut reset);
+        assert!(!reset.control.current.present);
     }
 
     #[test]

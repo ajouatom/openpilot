@@ -41,6 +41,9 @@ impl Point {
     pub fn identity(&self) -> Identity {
         Identity(self.source.clone(), self.track_id)
     }
+    pub(crate) fn has_identity(&self, identity: &Identity) -> bool {
+        self.track_id == identity.1 && self.source == identity.0
+    }
     pub fn corner(&self) -> bool {
         self.source.starts_with("corner")
     }

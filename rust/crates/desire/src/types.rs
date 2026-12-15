@@ -34,6 +34,10 @@ pub struct Config {
     /// BlinkerLatchedTurn in m/s, 0 = off.
     pub latched_turn: f64,
     pub lever_wait: bool,
+    /// NooLaneLineGuard: 0 off, 1 automatic lane changes wait for a dashed line
+    /// on the NOO aux head's side, 2 the driver's too.
+    #[serde(default)]
+    pub noo_line_guard: i32,
 }
 
 /// Physical-indicator observer switches, read every 20 frames on supported
@@ -84,6 +88,8 @@ pub struct Car {
     pub stalk_counts: [u8; 2],
     /// `gearShifter == drive`.
     pub drive: bool,
+    /// Any forward gear, including sport, manual and regen modes.
+    pub driving_gear: bool,
     pub steer_fault_temporary: bool,
     pub steer_fault_permanent: bool,
     /// OEM lane type observation time (ns); zero means unknown.
@@ -124,6 +130,7 @@ impl Default for Car {
             blinker_lamp: 0,
             stalk_counts: [0, 0],
             drive: true,
+            driving_gear: true,
             steer_fault_temporary: false,
             steer_fault_permanent: false,
             lane_line_info_mono_time: 0,
@@ -222,6 +229,9 @@ pub struct Navigation {
     pub argument: String,
     pub x_turn_info: i32,
     pub x_dist_to_turn: f64,
+    /// The Carrot recognizer's stop line ahead, metres (md; None when not seen
+    /// or stale).
+    pub stop_line_m: Option<f64>,
     /// TMAP lane guidance (carrotNavi.laneCurrent) while fresh and visible:
     /// the lane count, the car's lane from the left (1-based), the lanes that
     /// keep to the route (`available` non-zero) and the distance to the guided
@@ -231,6 +241,15 @@ pub struct Navigation {
     pub current_lane: i64,
     pub lanes_on_route: Vec<i64>,
     pub lane_distance: f64,
+    /// The NOO aux head sees a solid or yellow line on the left, right side
+    /// (drivingd `noo_aux`, smoothed); false without the head.
+    pub noo_line_block: [bool; 2],
+    /// The NOO aux head sees the line a turn must not cross yet (smoothed
+    /// probability 0.5): left = the yellow centre line, right = a solid white
+    /// or yellow edge; None without the head. The turn's desire waits while it
+    /// is there: the centre line ends at the stop line, the right edge at the
+    /// junction, and a slip lane's island edge runs along the whole curve.
+    pub noo_turn_lines: Option<[bool; 2]>,
 }
 
 /// Metres between TMAP's guided point and the navigation turn for the lane
@@ -245,10 +264,22 @@ impl Navigation {
     /// The lane guidance is about the turn ATC is working toward.
     pub fn lane_guides_turn(&self) -> bool {
         self.lane_known()
-            && !self.lanes_on_route.is_empty()
+            && self.lane_distance >= 0.
+            && self
+                .lanes_on_route
+                .iter()
+                .any(|lane| (1..=self.lane_count).contains(lane))
             && (self.lane_distance - self.x_dist_to_turn).abs() <= LANE_GUIDANCE_MATCH_M
     }
 
+    /// For automatic left changes, a route lane must actually be to our left.
+    pub fn route_lane_left(&self) -> bool {
+        self.lane_guides_turn()
+            && self
+                .lanes_on_route
+                .iter()
+                .any(|lane| (1..self.current_lane).contains(lane))
+    }
     /// Already in a lane that keeps to the route: no ATC lane change needed.
     pub fn in_route_lane(&self) -> bool {
         self.lane_guides_turn() && self.lanes_on_route.contains(&self.current_lane)

@@ -134,6 +134,14 @@ impl State {
                 ]),
             ),
         ]);
+        if !self.recognition_status.is_null() {
+            let mut recognizer =
+                Value::from_json(self.recognition_status.clone()).unwrap_or(Value::Null);
+            if let Value::Object(fields) = &mut recognizer {
+                fields.insert("lastResult".into(), self.recognition_value(nanos));
+            }
+            status.insert("recognizer".into(), recognizer);
+        }
         // Preserve the original default CPU status shape. GPU status is additive.
         if self.compute_mode != crate::compute::ComputeMode::Cpu {
             status.insert(
@@ -214,6 +222,14 @@ impl State {
                 "rightLine",
                 Value::Integer(i128::from(self.lane.right_line)),
             ),
+            (
+                "leftColor",
+                Value::Integer(i128::from(self.lane.left_color)),
+            ),
+            (
+                "rightColor",
+                Value::Integer(i128::from(self.lane.right_color)),
+            ),
             ("leftConf", Value::Float(self.lane.left_conf)),
             ("rightConf", Value::Float(self.lane.right_conf)),
             (
@@ -239,6 +255,7 @@ impl State {
             .side
             .filter(|side| valid_sides.contains(side))
             .or_else(|| valid_sides.first().copied());
+        let recognition = self.recognition_value(nanos);
         Ok(fields([
             ("type", Value::Text("xiaogeVision".to_owned())),
             ("version", Value::Integer(1)),
@@ -249,6 +266,15 @@ impl State {
                     (
                         "rightLine",
                         Value::Integer(i128::from(self.lane.right_line)),
+                    ),
+                    // 0 unknown, 1 white, 2 yellow, 3 blue (recognizer only).
+                    (
+                        "leftColor",
+                        Value::Integer(i128::from(self.lane.left_color)),
+                    ),
+                    (
+                        "rightColor",
+                        Value::Integer(i128::from(self.lane.right_color)),
                     ),
                     ("valid", Value::Bool(self.lane_fresh(now, nanos))),
                     (
@@ -314,6 +340,27 @@ impl State {
                     ),
                 ]),
             ),
+            ("recog", recognition),
         ]))
     }
+
+    /// The carrot recognizer's last result: stop line, crosswalk, obstacles
+    /// (report only), valid while under 1.5 s old.
+    fn recognition_value(&self, nanos: u64) -> Value {
+        let fresh = crate::vision::fresh(self.recognition_updated, nanos, RECOGNITION_TIMEOUT_NS);
+        let mut value = serde_json::to_value(&self.recognition)
+            .ok()
+            .and_then(|value| Value::from_json(value).ok())
+            .unwrap_or(Value::Null);
+        if let Value::Object(fields) = &mut value {
+            fields.insert("valid".into(), Value::Bool(fresh));
+            fields.insert(
+                "receivedMonoTimeNanos".into(),
+                Value::Integer(i128::from(self.recognition_updated)),
+            );
+        }
+        value
+    }
 }
+
+const RECOGNITION_TIMEOUT_NS: u64 = 1_500_000_000;

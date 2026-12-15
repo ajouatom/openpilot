@@ -198,13 +198,21 @@ impl Driver for Linux {
         };
         self.ioctl(abi::MAP_USER_MEM, &mut map)?;
         if map.gpuaddr == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "KGSL user map address"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "KGSL user map address",
+            ));
         }
         Ok(map.gpuaddr)
     }
 
     fn unmap_user(&mut self, gpu: u64) -> io::Result<()> {
-        self.ioctl(abi::SHAREDMEM_FREE, &mut abi::SharedmemFree { gpuaddr: gpu & !0xfff })
+        self.ioctl(
+            abi::SHAREDMEM_FREE,
+            &mut abi::SharedmemFree {
+                gpuaddr: gpu & !0xfff,
+            },
+        )
     }
 
     fn submit(&mut self, address: u64, size: usize) -> io::Result<u32> {

@@ -36,6 +36,7 @@ pub struct Controller {
     settings_due: bool,
     frame: u32,
     traffic: TrafficContext,
+    objects: Vec<ObjectObservation>,
     inputs: InteractionEdges,
     cancel: CancelPressSequence,
     automatic: AutomaticCancelFilter,
@@ -67,6 +68,10 @@ fn setting(params: &Params, key: &str) -> Result<i64, Error> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0))
 }
+fn clear_lane_pair(left: f32, right: f32) -> bool {
+    [left, right].into_iter().all(|p| p > 0.8 && p <= 1.)
+}
+
 fn fresh(now: f64, time: f64) -> bool {
     time.is_finite() && (0. ..0.25).contains(&(now - time))
 }
@@ -193,6 +198,7 @@ impl Controller {
             settings_due: false,
             frame: 0,
             traffic: TrafficContext::default(),
+            objects: Vec::new(),
             inputs: InteractionEdges::default(),
             cancel: CancelPressSequence::default(),
             automatic: AutomaticCancelFilter::default(),
@@ -367,12 +373,15 @@ impl Controller {
             self.response_pending = true;
         }
         let response = std::mem::take(&mut self.response_pending);
+        let mut current = false;
         let mut paused = false;
         let mut parked = false;
         if state.topic("carState")?.seen && state.topic("selfdriveState")?.seen {
             let cs = read!(state, "carState", CarState);
             let sd = read!(state, "selfdriveState", SelfdriveState);
-            let current = valid
+            current = valid
+                && !cs.get_can_timeout()
+                && !cs.get_vehicle_sensors_invalid()
                 && ["carState", "selfdriveState"].iter().all(|name| {
                     state
                         .topic(name)
@@ -391,7 +400,7 @@ impl Controller {
                 && cs.get_v_ego_raw().is_finite()
                 && cs.get_v_ego().abs() < 0.1
                 && cs.get_v_ego_raw().abs() < 0.1;
-            paused = paused || (!self.demo && valid && stationary_pause(state, now, &cs, &sd)?);
+            paused = paused || (!self.demo && current && stationary_pause(state, now, &cs, &sd)?);
             parked = !self.demo
                 && current
                 && cs.get_gear_shifter() == Ok(GearShifter::Park)
@@ -409,7 +418,10 @@ impl Controller {
                 now,
                 wire::camera_usable(
                     state,
-                    self.monitoring.monitor.wheel_on_right,
+                    self.monitoring
+                        .monitor
+                        .wheel_on_right_last
+                        .unwrap_or(self.monitoring.monitor.wheel_on_right_default),
                     self.demo,
                     now,
                 )?,
@@ -417,7 +429,7 @@ impl Controller {
         };
         self.last_camera_ok = camera_ok;
         if self.enabled && !paused {
-            let (strict, clear) = self.road_context(state, now)?;
+            let (strict, clear) = self.road_context(state, now, current)?;
             self.monitoring
                 .configure_context(now, camera_ok, strict, clear);
             if valid {
@@ -462,19 +474,21 @@ impl Controller {
             }
             self.monitoring.update_parked_reset(now, parked);
         } else if paused {
+            self.interrupt_road_context();
             self.monitoring.update_parked_reset(now, false);
         } else if self.demo && camera_ok && state.topic("driverStateV2")?.updated {
             self.monitoring
                 .run_step(&wire::input(state, wire::driver(state)?, true)?)?;
         }
         let disabled = !self.enabled || paused;
-        let mut blank = DriverMonitoring2::new(self.rhd_saved, false, self.monitoring.experimental);
-        blank.monitor.active_policy = openpilot_monitoring::Policy::Wheeltouch;
-        blank.monitor.wheel_on_right = blank.monitor.wheel_on_right_default;
-        let packet_monitor = if !(self.enabled || self.demo && camera_ok) {
-            &blank
-        } else {
+        let mut blank;
+        let packet_monitor = if self.enabled || self.demo && camera_ok {
             &self.monitoring
+        } else {
+            blank = DriverMonitoring2::new(self.rhd_saved, false, self.monitoring.experimental);
+            blank.monitor.active_policy = openpilot_monitoring::Policy::Wheeltouch;
+            blank.monitor.wheel_on_right = blank.monitor.wheel_on_right_default;
+            &blank
         };
         let bytes = packet_monitor.state_packet(
             if !self.enabled {
@@ -497,17 +511,27 @@ impl Controller {
         self.frame = self.frame.wrapping_add(1);
         Ok(Some(Publication { bytes, frame_id }))
     }
-    fn road_context(&mut self, state: &State, now: f64) -> Result<(bool, bool), Error> {
-        if !state.all_checks(&["modelV2", "radarState"])?
+    fn interrupt_road_context(&mut self) {
+        self.strict = true;
+        self.clear = false;
+        self.traffic.interrupt_clear();
+    }
+
+    fn road_context(
+        &mut self,
+        state: &State,
+        now: f64,
+        vehicle_current: bool,
+    ) -> Result<(bool, bool), Error> {
+        if !vehicle_current
+            || !state.all_checks(&["modelV2", "radarState"])?
             || !replay_fresh(state, &["modelV2", "radarState"], now)
             || !state.topic("radarState")?.seen
             || !state.topic("modelV2")?.seen
             || !state.topic("carState")?.seen
         {
-            self.strict = true;
-            self.clear = false;
-            self.traffic.update(now, &[], false, false, self.covered);
-            return Ok((true, false));
+            self.interrupt_road_context();
+            return Ok((self.strict, self.clear));
         }
         let radar = read!(state, "radarState", RadarState);
         let errors = radar.get_radar_errors()?;
@@ -515,10 +539,32 @@ impl Controller {
             || errors.get_radar_fault()
             || errors.get_wrong_config()
             || errors.get_radar_unavailable_temporary());
-        if healthy && !state.topic("radarState")?.updated {
+        if !healthy {
+            self.interrupt_road_context();
             return Ok((self.strict, self.clear));
         }
-        let mut objects = Vec::new();
+        let cs = read!(state, "carState", CarState);
+        let model = read!(state, "modelV2", ModelV2);
+        let z = model.get_orientation_rate()?.get_z()?;
+        let probs = model.get_lane_line_probs()?;
+        let straight = cs.get_steering_angle_deg().abs() < 5.
+            && cs.get_a_ego().abs() < 0.5
+            && z.len() >= 10
+            && z.iter().take(10).all(|v| v.abs() < 0.01)
+            && probs.len() == 4
+            && clear_lane_pair(probs.get(1), probs.get(2))
+            && !cs.get_left_blinker()
+            && !cs.get_right_blinker();
+        if !state.topic("radarState")?.updated {
+            // Steering and blinkers can change between two radar messages.
+            if !straight || !self.covered {
+                self.clear = false;
+                self.traffic.interrupt_clear();
+            }
+            return Ok((self.strict, self.clear));
+        }
+        let objects = &mut self.objects;
+        objects.clear();
         let mut add = |p: openpilot_cereal::log_capnp::radar_state::lead_data::Reader<'_>| {
             if p.get_status() {
                 objects.push(ObjectObservation {
@@ -545,21 +591,9 @@ impl Controller {
                 add(lead);
             }
         }
-        let cs = read!(state, "carState", CarState);
-        let model = read!(state, "modelV2", ModelV2);
-        let z = model.get_orientation_rate()?.get_z()?;
-        let probs = model.get_lane_line_probs()?;
-        let straight = cs.get_steering_angle_deg().abs() < 5.
-            && cs.get_a_ego().abs() < 0.5
-            && z.len() >= 10
-            && z.iter().take(10).all(|v| v.abs() < 0.01)
-            && probs.len() == 4
-            && probs.get(1).min(probs.get(2)) > 0.8
-            && !cs.get_left_blinker()
-            && !cs.get_right_blinker();
         let result = self
             .traffic
-            .update(now, &objects, healthy, straight, self.covered);
+            .update(now, objects, healthy, straight, self.covered);
         self.strict = result.0;
         self.clear = result.1;
         Ok(result)
@@ -615,4 +649,18 @@ fn replay_fresh(state: &State, names: &[&str], now: f64) -> bool {
                 age >= 0. && age < 10. / t.service.frequency
             })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_lane_probabilities_must_support_a_straight_road() {
+        assert!(clear_lane_pair(0.9, 1.));
+        for bad in [0.8, f32::NAN, f32::INFINITY, 1.01] {
+            assert!(!clear_lane_pair(bad, 0.95));
+            assert!(!clear_lane_pair(0.95, bad));
+        }
+    }
 }

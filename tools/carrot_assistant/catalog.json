@@ -999,17 +999,17 @@
     {
       "group": "조향튜닝",
       "name": "SteerActuatorDelay",
-      "title": "SteerActuatorDelay(30)",
+      "title": "SteerActuatorDelay(0)",
       "descr": "조향 반응 지연 보상: 30=0.30초, 0=자동 학습(LiveDelay). 높을수록 미리 조향합니다.\n커브 진입은 무게중심 비율의 영향도 받습니다. 비교할 때 SAD·SR은 유지하세요.",
       "egroup": "LAT",
-      "etitle": "SteerActuatorDelay(30)",
+      "etitle": "SteerActuatorDelay(0)",
       "edescr": "Steering response delay compensation: 30=0.30s, 0=LiveDelay. Higher values compensate earlier.\nCenter of gravity ratio also affects corner entry. Keep SAD and SR unchanged when comparing that ratio.",
       "cgroup": "转向",
-      "ctitle": "转向执行器延迟(30)",
+      "ctitle": "转向执行器延迟(0)",
       "cdescr": "转向响应延迟补偿：30=0.30秒，0=LiveDelay。数值越大，提前补偿越多。\n重心比例也会影响入弯，比较时保持SAD和SR不变。",
       "min": 0,
       "max": 300,
-      "default": 30,
+      "default": 0,
       "unit": 1
     },
     {

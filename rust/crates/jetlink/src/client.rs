@@ -559,16 +559,28 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
     fn send(&mut self, kind: u16, payload: &[u8], deadline: Deadline) -> Result<u32, Error> {
+        self.send_with(kind, payload.len(), deadline, |bytes| {
+            bytes.extend_from_slice(payload);
+        })
+    }
+    fn send_with(
+        &mut self,
+        kind: u16,
+        payload_len: usize,
+        deadline: Deadline,
+        append: impl FnOnce(&mut Vec<u8>),
+    ) -> Result<u32, Error> {
         self.sequence = self
             .sequence
             .checked_add(1)
             .ok_or(Error::Contract("sequence exhausted"))?;
-        let bytes = wire::frame_version(
+        let bytes = wire::frame_with(
             kind,
             self.sequence,
-            payload,
+            payload_len,
             self.transport.gadget(),
             self.transport.version(),
+            append,
         )?;
         self.transport.send(&bytes, deadline)?;
         Ok(self.sequence)
@@ -1021,8 +1033,6 @@ impl<T: Transport> Client<T> {
         if self.sequence >= 0xffff_fffe {
             return Err(Error::Contract("sequence exhausted; reconnect"));
         }
-        let mut payload = Vec::with_capacity(8 + warped.len() + packed.len() * 4);
-        payload.extend(frame.to_le_bytes());
         let want_state = self.app.is_some() && crate::now_ns() >= self.telemetry_at;
         if want_state {
             self.telemetry_at = crate::now_ns().saturating_add(1_000_000_000);
@@ -1051,22 +1061,27 @@ impl<T: Transport> Client<T> {
             }
             | if want_state { 2 } else { 0 }
             | if map.is_some() { NAV_MAP_FLAG } else { 0 };
-        payload.extend(flags.to_le_bytes());
-        payload.extend(warped);
-        if let (true, Some(image)) = (v2_map, &map) {
-            // The v2 codec expects compact map pixels before the navigation vector.
-            let (controls, navigation) = packed.split_at(12);
-            payload.extend(controls.iter().flat_map(|value| value.to_le_bytes()));
-            payload.extend_from_slice(image);
-            payload.extend(navigation.iter().flat_map(|value| value.to_le_bytes()));
+        let map_sent = map.is_some();
+        let image = map.as_deref().unwrap_or_default();
+        // The v2 codec expects compact map pixels before the navigation vector.
+        let (controls, navigation) = if v2_map && map_sent {
+            packed.split_at(12)
         } else {
-            payload.extend(packed.iter().flat_map(|value| value.to_le_bytes()));
-            if let Some(image) = map {
-                payload.extend_from_slice(&image);
+            (packed, &packed[..0])
+        };
+        let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
+        let seq = self.send_with(8, size, deadline, |bytes| {
+            bytes.extend(frame.to_le_bytes());
+            bytes.extend(flags.to_le_bytes());
+            bytes.extend_from_slice(warped);
+            for value in controls {
+                bytes.extend(value.to_le_bytes());
             }
-        }
-        let map_sent = flags & NAV_MAP_FLAG != 0;
-        let seq = self.send(8, &payload, deadline)?;
+            bytes.extend_from_slice(image);
+            for value in navigation {
+                bytes.extend(value.to_le_bytes());
+            }
+        })?;
         let sent_at = std::time::Instant::now();
         if self.phase_enabled {
             self.phase.sent(self.source_sof);
@@ -1134,17 +1149,14 @@ impl<T: Transport> Client<T> {
             crate::selection::check_loaded(&self.session_contract().spec, &state)?;
             self.report("ready", "ready", None, Some(&state));
         }
-        let output = rpc::decode_floats(&response.payload[20..end])?;
-        let output = match omitted {
-            Some([start, stop]) => {
-                let mut whole = Vec::with_capacity(full);
-                whole.extend_from_slice(&output[..start]);
-                whole.resize(stop, 0.);
-                whole.extend_from_slice(&output[start..]);
-                whole
-            }
-            None => output,
-        };
+        // Decode into the final model layout, including the omitted state span.
+        let mut values = rpc::float_values(&response.payload[20..end])?;
+        let mut output = Vec::with_capacity(full);
+        if let Some([start, stop]) = omitted {
+            output.extend(values.by_ref().take(start));
+            output.resize(stop, 0.);
+        }
+        output.extend(values);
         self.session_contract().check_output(&output)?;
         deadline.remaining()?;
         self.last_frame = Some(frame);
@@ -1389,6 +1401,36 @@ mod tests {
             self.closed = true;
         }
     }
+    #[test]
+    fn v3_preserves_outputs_on_both_sides_of_the_omitted_state() -> Result<(), Error> {
+        use crate::session_contract::SessionContract;
+
+        let session = SessionContract::parse(contract::contract()?, wire::Version::V3)?;
+        let [start, stop] = session.spec.range("hidden_state")?;
+        let count = session.spec.output_count()?;
+        let mut values = vec![0.; count - (stop - start)];
+        values[start - 1] = -1.25;
+        values[start] = 0.5;
+        *values.last_mut().unwrap() = 3.25;
+        let mut client = Client::new(AppWire {
+            version: wire::Version::V3,
+            replies: vec![reply(1, 42, 0, &values)].into(),
+            sent: Vec::new(),
+            closed: false,
+        });
+        client.session = Some(session);
+        client.ready = true;
+        let camera = vec![0; contract::WARPED_BYTES];
+        let deadline = Deadline::after(Duration::from_secs(1))?;
+        let output = client.infer(42, &camera, &[0.; 12], deadline, true)?;
+        assert_eq!(output.len(), count);
+        assert_eq!(output[..start], values[..start]);
+        assert!(output[start..stop].iter().all(|&v| v == 0.));
+        assert_eq!(output[stop..], values[start..]);
+        let flags = wire::word(&client.transport.sent[0], wire::HEADER_SIZE + 4);
+        assert_eq!(flags & 4, 0);
+        Ok(())
+    }
     fn json_reply(kind: u16, sequence: u32, value: Value) -> Message {
         let payload = serde_json::to_vec(&value).unwrap();
         Message {
@@ -1469,15 +1511,12 @@ mod tests {
             .collect();
         assert_eq!(hellos.len(), 2);
         assert_eq!(hellos[0]["client"]["nonce"], hellos[1]["client"]["nonce"]);
-        let output = client
-            .infer(
-                7,
-                &vec![0; contract::WARPED_BYTES],
-                &[0.; 12],
-                Deadline::after(Duration::from_millis(50)).unwrap(),
-                true,
-            )
-            .unwrap();
+        let camera = vec![0xab; contract::WARPED_BYTES];
+        let mut packed = [0.; 12];
+        packed[3] = 1.;
+        packed[11] = -0.25;
+        let deadline = Deadline::after(Duration::from_millis(50)).unwrap();
+        let output = client.infer(7, &camera, &packed, deadline, true).unwrap();
         assert_eq!(output.len(), count);
         let bytes = &client.transport.sent[14];
         let header =
@@ -1485,6 +1524,12 @@ mod tests {
         assert_eq!(header.kind, 8);
         assert_eq!(wire::word(bytes, 36), 7);
         assert_eq!(header.length as usize, 8 + contract::WARPED_BYTES + 12 * 4);
+        let start = wire::HEADER_SIZE + 8;
+        let end = start + camera.len();
+        assert_eq!(&bytes[start..end], camera.as_slice());
+        for (i, value) in packed.iter().enumerate() {
+            assert_eq!(wire::word(bytes, end + i * 4), value.to_bits());
+        }
         assert_eq!(
             crate::selection::approved(cache.path())
                 .unwrap()

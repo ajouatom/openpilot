@@ -2,6 +2,7 @@
 //! rendered on the route, centred on the ego's projection and headed along
 //! the route's +-50 m chord, as the training renderer did.
 pub const MAX_LATITUDE: f64 = 85.051_128_78;
+pub const MAX_ROUTE_POINTS: usize = 4096;
 const WINDOW: (f64, f64) = (-30., 100.);
 const HEADING_HALF_WINDOW: f64 = 50.;
 /// `MapCarHeading` 2 keeps this much of the route (m behind, ahead of the map centre).
@@ -11,13 +12,37 @@ pub const ALIGN_AHEAD: f64 = 10.;
 /// Metres per degree on the renderer's sphere (`renderer::EARTH_CIRCUMFERENCE` / 360).
 const METERS_PER_DEGREE: f64 = 40_075_016.685_578_49 / 360.;
 
+fn longitude_delta(degrees: f64) -> f64 {
+    if degrees > 180. {
+        degrees - 360.
+    } else if degrees < -180. {
+        degrees + 360.
+    } else {
+        degrees
+    }
+}
+
+fn in_bounds(lon: f64, lat: f64) -> bool {
+    (-180.0..=180.0).contains(&lon) && (-MAX_LATITUDE..=MAX_LATITUDE).contains(&lat)
+}
+
+fn usable_route(route: &[[f64; 2]]) -> bool {
+    (2..=MAX_ROUTE_POINTS).contains(&route.len())
+        && route.iter().all(|p| in_bounds(p[0], p[1]))
+        && route
+            .iter()
+            .any(|p| p[1] != route[0][1] || longitude_delta(p[0] - route[0][0]) != 0.)
+}
+
 pub fn cumulative_distance(route: &[[f64; 2]]) -> Vec<f64> {
     let mut out = vec![0.; route.len()];
     for i in 1..route.len() {
-        let (lon1, lat1) = (route[i - 1][0].to_radians(), route[i - 1][1].to_radians());
-        let (lon2, lat2) = (route[i][0].to_radians(), route[i][1].to_radians());
+        let lat1 = route[i - 1][1].to_radians();
+        let lat2 = route[i][1].to_radians();
+        let delta = longitude_delta(route[i][0] - route[i - 1][0]).to_radians();
         let h = ((lat2 - lat1) / 2.).sin().powi(2)
-            + lat1.cos() * lat2.cos() * ((lon2 - lon1) / 2.).sin().powi(2);
+            + lat1.cos() * lat2.cos() * (delta / 2.).sin().powi(2);
+        let h = h.clamp(0., 1.);
         out[i] = out[i - 1] + 2. * 6_371_008.8 * h.sqrt().atan2((1. - h).sqrt());
     }
     out
@@ -33,19 +58,36 @@ pub struct RouteTracker {
 impl RouteTracker {
     /// `route`: (longitude, latitude) rows, at least two.
     pub fn new(route: Vec<[f64; 2]>) -> Option<Self> {
-        (route.len() >= 2 && route.len() <= 4096 && route.iter().flatten().all(|v| v.is_finite()))
-            .then(|| Self {
-                distance: cumulative_distance(&route),
-                route,
-                progress: f64::NEG_INFINITY,
-                center: 0.,
-            })
+        if !usable_route(&route) {
+            return None;
+        }
+        let distance = cumulative_distance(&route);
+        let end = *distance.last()?;
+        // A zero-length window has no interior slice or usable heading.
+        if !end.is_finite() || end <= 0. {
+            return None;
+        }
+        Some(Self {
+            distance,
+            route,
+            progress: f64::NEG_INFINITY,
+            center: 0.,
+        })
+    }
+
+    pub fn route(&self) -> &[[f64; 2]] {
+        &self.route
     }
 
     fn project(&self, longitude: f64, latitude: f64, segments: std::ops::Range<usize>) -> f64 {
         let origin = self.route[0];
         let scale = [111_320. * origin[1].to_radians().cos(), 110_540.];
-        let to = |p: [f64; 2]| [(p[0] - origin[0]) * scale[0], (p[1] - origin[1]) * scale[1]];
+        let to = |p: [f64; 2]| {
+            [
+                longitude_delta(p[0] - origin[0]) * scale[0],
+                (p[1] - origin[1]) * scale[1],
+            ]
+        };
         let point = to([longitude, latitude]);
         let mut best = (f64::INFINITY, segments.start, 0.);
         for i in segments {
@@ -83,9 +125,12 @@ impl RouteTracker {
         let left = right - 1;
         let fraction =
             (distance - self.distance[left]) / (self.distance[right] - self.distance[left]);
-        std::array::from_fn(|axis| {
-            self.route[left][axis] + fraction * (self.route[right][axis] - self.route[left][axis])
-        })
+        let [lon, lat] = self.route[left];
+        let delta = longitude_delta(self.route[right][0] - lon);
+        [
+            longitude_delta(lon + fraction * delta),
+            lat + fraction * (self.route[right][1] - lat),
+        ]
     }
 
     /// Route distance (m) of the map centre of the last committed pose.
@@ -108,16 +153,17 @@ impl RouteTracker {
             (center + ALIGN_WINDOW.0).max(0.),
             (center + ALIGN_WINDOW.1).min(end),
         );
-        let mut points = vec![self.point_at(from)];
         let inside = self.distance.partition_point(|&d| d <= from)
             ..self.distance.partition_point(|&d| d < to);
+        let mut points = Vec::with_capacity(inside.len() + 2);
+        points.push(self.point_at(from));
         points.extend_from_slice(&self.route[inside]);
         points.push(self.point_at(to));
         let origin = self.point_at(center);
         let east_scale = METERS_PER_DEGREE * origin[1].to_radians().cos();
         let local = |p: [f64; 2]| {
             [
-                (p[0] - origin[0]) * east_scale,
+                longitude_delta(p[0] - origin[0]) * east_scale,
                 (p[1] - origin[1]) * METERS_PER_DEGREE,
             ]
         };
@@ -134,7 +180,7 @@ impl RouteTracker {
                 let [east, north] = local(p);
                 let (east, north) = (east * cos + north * sin, -east * sin + north * cos);
                 [
-                    origin[0] + east / east_scale,
+                    longitude_delta(origin[0] + east / east_scale),
                     origin[1] + north / METERS_PER_DEGREE,
                 ]
             })
@@ -149,7 +195,8 @@ impl RouteTracker {
             progress + HEADING_HALF_WINDOW,
         ]
         .map(|distance| self.point_at(distance));
-        let bearing = ((ahead[0] - behind[0]) * behind[1].to_radians().cos())
+        let east = longitude_delta(ahead[0] - behind[0]) * behind[1].to_radians().cos();
+        let bearing = east
             .atan2(ahead[1] - behind[1])
             .to_degrees()
             .rem_euclid(360.);
@@ -164,7 +211,7 @@ impl RouteTracker {
         advance: f64,
         max_distance: f64,
     ) -> Option<(f64, f64, f64)> {
-        if !longitude.is_finite() || !latitude.is_finite() || !advance.is_finite() {
+        if !in_bounds(longitude, latitude) || !advance.is_finite() || !max_distance.is_finite() {
             return None;
         }
         let end = self.route.len() - 1;
@@ -179,8 +226,9 @@ impl RouteTracker {
             }
             let progress = self.project(longitude, latitude, segments);
             let pose = self.pose(progress + advance);
-            let distance = ((pose.0 - longitude) * 111_320. * pose.1.to_radians().cos())
-                .hypot((pose.1 - latitude) * 110_540.);
+            let lon = longitude_delta(pose.0 - longitude);
+            let east = lon * 111_320. * pose.1.to_radians().cos();
+            let distance = east.hypot((pose.1 - latitude) * 110_540.);
             if distance <= max_distance {
                 self.progress = progress;
                 self.center = (progress + advance).clamp(0., self.end());
@@ -212,9 +260,8 @@ pub fn car_pose(
     speed: f64,
     advance: f64,
 ) -> (f64, f64, f64) {
-    if speed.is_nan()
-        || speed < CAR_HEADING_MIN_SPEED
-        || ![longitude, latitude, bearing, advance]
+    if speed < CAR_HEADING_MIN_SPEED
+        || ![longitude, latitude, bearing, speed, advance]
             .iter()
             .all(|v| v.is_finite())
     {
@@ -237,6 +284,7 @@ pub fn car_pose(
 pub struct RouteSelection {
     id: u64,
     stamped: bool,
+    has_route: bool,
 }
 
 impl RouteSelection {
@@ -246,23 +294,32 @@ impl RouteSelection {
         carrot_route_id: u64,
         route: &[[f64; 2]],
     ) -> Option<(u64, Vec<[f64; 2]>)> {
-        if carrot_route_id != 0 {
-            self.stamped = true;
-            if carrot_route_id == self.id {
-                return None;
-            }
-            self.id = carrot_route_id;
-            return Some((carrot_route_id, route.to_vec()));
-        }
-        if self.stamped || route.is_empty() {
+        let stamped = carrot_route_id != 0;
+        if !stamped && (self.stamped || route.is_empty()) {
             return None;
         }
-        let id = geometry_id(route);
-        if id == self.id {
+        let has_route = usable_route(route);
+        let id = if stamped {
+            carrot_route_id
+        } else if has_route {
+            geometry_id(route)
+        } else {
+            0
+        };
+        // A stamped route can be cleared and subsequently restored under the
+        // same id. A zero-id empty heartbeat, handled above, is not a clear.
+        if stamped == self.stamped && id == self.id && has_route == self.has_route {
             return None;
         }
         self.id = id;
-        Some((id, route.to_vec()))
+        self.stamped = stamped;
+        self.has_route = has_route;
+        let selected = if has_route {
+            route.to_vec()
+        } else {
+            Vec::new()
+        };
+        Some((id, selected))
     }
 }
 
@@ -321,6 +378,44 @@ mod tests {
         assert!(selection.update(8, &[]).unwrap().1.is_empty());
         // Once stamped, unstamped messages do not take over.
         assert!(selection.update(0, &a).is_none());
+    }
+
+    #[test]
+    fn a_stamped_route_can_clear_and_recover_with_the_same_id() {
+        let a = [[127., 37.], [127., 37.01]];
+        let mut selection = RouteSelection::default();
+        assert_eq!(selection.update(7, &a).unwrap().1, a);
+        assert!(selection.update(7, &[]).unwrap().1.is_empty());
+        assert!(selection.update(7, &[]).is_none());
+        assert!(selection.update(0, &a).is_none());
+        assert_eq!(selection.update(7, &a).unwrap().1, a);
+        assert!(selection.update(7, &[a[0], a[0]]).unwrap().1.is_empty());
+        assert_eq!(selection.update(7, &a).unwrap().1, a);
+    }
+
+    #[test]
+    fn invalid_or_stationary_geometry_has_no_alignment_window() {
+        assert!(RouteTracker::new(vec![[127., 37.]; 3]).is_none());
+        assert!(RouteTracker::new(vec![[180., 1.], [-180., 1.]]).is_none());
+        for bad in [[127., 90.], [127., f64::NAN], [181., 38.]] {
+            assert!(RouteTracker::new(vec![[127., 37.], bad]).is_none());
+        }
+        let route = vec![[127., 37.], [127., 37.], [127., 37.01]];
+        let tracker = RouteTracker::new(route).unwrap();
+        assert!(tracker.aligned_window(0., 0.).len() >= 2);
+    }
+
+    #[test]
+    fn the_short_way_across_the_dateline_keeps_the_vehicle_on_the_route() {
+        let route = vec![[179.999, 0.], [-179.999, 0.]];
+        let mut tracker = RouteTracker::new(route).unwrap();
+        let (lon, _, bearing) = tracker.update_pose(-180., 0., 0., 50.).unwrap();
+        assert!((lon.abs() - 180.).abs() < 1e-8);
+        assert!((bearing - 90.).abs() < 1e-6);
+        let window = tracker.aligned_window(tracker.center(), bearing);
+        assert!(window.iter().all(|p| p[0].abs() > 179.99));
+        assert!(tracker.update_pose(-179.9995, 0., 0., 50.).is_some());
+        assert!(tracker.update_pose(0., 0., 0., 50.).is_none());
     }
 
     #[test]

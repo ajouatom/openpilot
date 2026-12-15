@@ -32,6 +32,7 @@ pub mod model;
 pub mod model_decode;
 #[cfg(feature = "native-skip-miri")]
 pub mod native_parameters;
+pub mod noo_signal_stop;
 pub mod number;
 pub mod parameters;
 pub mod path_geometry;

@@ -66,9 +66,11 @@ pub fn lead(lead: &Lead, ego_speed: f64) -> ([[f64; 2]; 13], f64) {
 }
 
 pub(super) fn numpy_min(values: &[f64]) -> f64 {
+    numpy_min_iter(values.iter().copied())
+}
+
+pub(super) fn numpy_min_iter(values: impl Iterator<Item = f64>) -> f64 {
     values
-        .iter()
-        .copied()
         .reduce(|left, right| {
             if left.is_nan() || right.is_nan() {
                 f64::NAN
@@ -104,6 +106,17 @@ pub(super) fn argmin(values: &[f64]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn streamed_margins_keep_nan_and_signed_zero_semantics() {
+        use super::numpy_min_iter;
+
+        assert_eq!(numpy_min_iter(std::iter::empty()), f64::INFINITY);
+        assert_eq!(numpy_min_iter([3., -2., 4.].into_iter()), -2.);
+        assert!(numpy_min_iter([4., f64::NAN, 3.].into_iter()).is_nan());
+        let zero = numpy_min_iter([0., -0.].into_iter());
+        assert_eq!(zero.to_bits(), (-0.0_f64).to_bits());
+    }
+
     #[test]
     fn scalar_following_distance_retains_numpy_power_rounding() {
         // Exact source comfort replay frame129: scalar **2 differs from the

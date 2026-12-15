@@ -73,15 +73,41 @@ impl BlockAverage {
             }
         }
         let (valid_mean, valid_std) = statistics(&valid)?;
-        if self.idx > 0 {
+        let (current_mean, current_std) = if self.idx > 0 {
             valid.push(self.values[self.block_idx]);
-        }
-        let (current_mean, current_std) = statistics(&valid)?;
+            statistics(&valid)?
+        } else {
+            (valid_mean, valid_std)
+        };
         Ok(Statistics {
             valid_mean,
             valid_std,
             current_mean,
             current_std,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BlockAverage, Error};
+
+    #[test]
+    fn current_statistics_include_only_a_started_partial_block() -> Result<(), Error> {
+        let mut blocks = BlockAverage::new(3, 2, (0.25, 1))?;
+        let initial = blocks.statistics()?;
+        assert_eq!(initial.valid_mean, initial.current_mean);
+        assert_eq!(initial.valid_std, initial.current_std);
+        blocks.update(0.75)?;
+        let partial = blocks.statistics()?;
+        assert_eq!(partial.valid_mean, 0.25);
+        assert_eq!(partial.current_mean, 0.5);
+        blocks.update(0.75)?;
+        let full = blocks.statistics()?;
+        assert_eq!(full.current_mean, 0.5);
+        assert_eq!(full.current_std, 0.25);
+        assert_eq!(full.valid_mean, full.current_mean);
+        assert_eq!(full.valid_std, full.current_std);
+        Ok(())
     }
 }

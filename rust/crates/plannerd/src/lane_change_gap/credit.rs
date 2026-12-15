@@ -18,9 +18,24 @@ impl Plan {
         horizons: &[f64],
         input: CreditInput,
     ) -> Result<Vec<f64>, Error> {
-        let empty = || vec![0.; horizons.len()];
+        let mut output = vec![0.; horizons.len()];
+        self.fill_credit(primary, horizons, input, &mut output)?;
+        Ok(output)
+    }
+
+    pub(crate) fn fill_credit(
+        &self,
+        primary: Option<&Lead>,
+        horizons: &[f64],
+        input: CreditInput,
+        output: &mut [f64],
+    ) -> Result<(), Error> {
+        if output.len() != horizons.len() {
+            return Err(Error::Contract("lane-change credit dimensions"));
+        }
+        output.fill(0.);
         let Some(lead) = GapLead::read(primary) else {
-            return Ok(empty());
+            return Ok(());
         };
         let CreditInput {
             speed,
@@ -46,7 +61,7 @@ impl Plan {
             || follow < 0.8
             || !(0. < ratio && ratio < 1.)
         {
-            return Ok(empty());
+            return Ok(());
         }
         let accel = maximum(0., max_accel);
         for (index, obstacle) in std::iter::once(&lead)
@@ -74,7 +89,7 @@ impl Plan {
                     gap <= minimum
                 };
                 if blocked {
-                    return Ok(empty());
+                    return Ok(());
                 }
             }
         }
@@ -82,9 +97,57 @@ impl Plan {
             minimum(4., 0.25 * speed),
             (1. - maximum(0.8, ratio)) * follow * speed,
         ) * self.confidence;
-        horizons
-            .iter()
-            .map(|time| Ok(amount * clip((time - self.clearance - 0.35) / 0.5, 0., 1.)))
-            .collect()
+        for (value, time) in output.iter_mut().zip(horizons) {
+            *value = amount * clip((time - self.clearance - 0.35) / 0.5, 0., 1.);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reused_mpc_output_is_cleared_on_rejection() -> Result<(), Error> {
+        let primary = Lead {
+            status: true,
+            radar: true,
+            radar_track_id: 4,
+            d_rel: 25.,
+            v_lead: 20.,
+            ..Lead::default()
+        };
+        let target = Lead {
+            radar_track_id: 5,
+            d_rel: 80.,
+            ..primary
+        };
+        let plan = Plan {
+            active: true,
+            primary_id: 4,
+            targets: vec![GapLead::read(Some(&target)).unwrap()],
+            confidence: 1.,
+            clearance: 1.,
+            ..Plan::default()
+        };
+        let input = CreditInput {
+            speed: 10.,
+            max_accel: 0.,
+            follow: 1.5,
+            stop_distance: 5.,
+            ratio: 0.9,
+        };
+        let times = [0., 1., 2.];
+        let mut output = [0.; 3];
+        plan.fill_credit(Some(&primary), &times, input, &mut output)?;
+        assert_eq!(output[0], 0.);
+        assert_eq!(output[1], 0.);
+        assert!((output[2] - 1.5).abs() < 1e-12);
+        assert_eq!(plan.credit(Some(&primary), &times, input)?, output);
+        plan.fill_credit(None, &times, input, &mut output)?;
+        assert_eq!(output, [0.; 3]);
+        assert!(plan.fill_credit(None, &times, input, &mut []).is_err());
+        Ok(())
     }
 }

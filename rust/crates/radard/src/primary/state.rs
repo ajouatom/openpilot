@@ -14,6 +14,8 @@ impl Matcher {
         self.reset_rejected_moving();
         self._vision_fallback = None;
         self._vision_fallback_hold_frames = 0;
+        self._observed_since_s.clear();
+        self._observed_last_s.clear();
         self._stationary_front_evidence.clear();
         self._moving_vision_evidence.clear();
     }
@@ -37,6 +39,9 @@ impl Matcher {
         self._stationary_weak_pair_identity = None;
         self._stationary_weak_pair_last_vision_time_s = None;
         self._stationary_pending_weak_pair_supported = false;
+        self.reset_stationary_handoffs();
+    }
+    pub(super) fn reset_stationary_handoffs(&mut self) {
         self._close_xyv_previous = None;
         self._close_xyv_since_s = None;
         self.reset_stationary_challenger();

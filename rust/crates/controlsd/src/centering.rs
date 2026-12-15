@@ -135,6 +135,10 @@ pub struct Centering {
 impl Centering {
     /// The curvature to add to the model's this step.
     pub fn update(&mut self, sample: &Sample<'_>) -> f64 {
+        if !sample.strength.is_finite() || !sample.speed.is_finite() || sample.speed < 0. {
+            *self = Self::default();
+            return 0.;
+        }
         let car = car_offset(sample);
         if let (Some(now), Some(before)) = (car, self.last_car) {
             if (now - before).abs() > LANE_JUMP {
@@ -202,9 +206,9 @@ fn offsets(sample: &Sample<'_>) -> Option<(f64, f64)> {
     };
     if !sample.allowed
         || sample.speed < MIN_SPEED
-        || sample.model_curvature.abs() > curvature_max
-        || sample.left_prob < LINE_PROB_MIN
-        || sample.right_prob < LINE_PROB_MIN
+        || !(-curvature_max..=curvature_max).contains(&sample.model_curvature)
+        || !(LINE_PROB_MIN..=1.).contains(&sample.left_prob)
+        || !(LINE_PROB_MIN..=1.).contains(&sample.right_prob)
     {
         return None;
     }
@@ -249,12 +253,15 @@ pub(crate) fn at(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
     if xs.len() < 2 || xs.len() != ys.len() || !x.is_finite() {
         return None;
     }
-    if x < xs[0] || x > xs[xs.len() - 1] {
+    if !(xs[0]..=xs[xs.len() - 1]).contains(&x) {
         return None;
     }
     let index = xs.windows(2).position(|w| x <= w[1])?;
     let (x0, x1) = (xs[index], xs[index + 1]);
-    let t = if x1 > x0 { (x - x0) / (x1 - x0) } else { 0. };
+    if !x0.is_finite() || !x1.is_finite() || x1 <= x0 || x < x0 {
+        return None;
+    }
+    let t = (x - x0) / (x1 - x0);
     let value = ys[index] + t * (ys[index + 1] - ys[index]);
     value.is_finite().then_some(value)
 }
@@ -434,6 +441,38 @@ mod tests {
         let lines = straight(-0.8, 0.);
         let mut c = Centering::default();
         assert_eq!(settle(&mut c, &sample(70. / 3.6, &lines), 300), 0.);
+    }
+
+    #[test]
+    fn invalid_geometry_cannot_supply_a_lane_point() {
+        let ys = [2., 3., 4.];
+        assert_eq!(super::at(&[0., 1., 2.], &ys, 0.), Some(2.));
+        assert_eq!(super::at(&[0., 1., 2.], &ys, 2.), Some(4.));
+        assert_eq!(super::at(&[0., 0., 2.], &ys, 0.), None);
+        assert_eq!(super::at(&[0., f64::NAN, 2.], &ys, 1.), None);
+        assert_eq!(super::at(&[0., 1., f64::INFINITY], &ys, 1.5), None);
+    }
+
+    #[test]
+    fn invalid_samples_do_not_build_a_correction_or_replay_it_after_a_bad_speed() {
+        let lines = straight(-0.19, 0.);
+        let mut s = sample(20., &lines);
+        let mut c = Centering::default();
+        s.left_prob = f64::NAN;
+        assert_eq!(settle(&mut c, &s, 100), 0.);
+        s.left_prob = 0.9;
+        s.right_prob = 1.1;
+        assert_eq!(settle(&mut c, &s, 100), 0.);
+        s.right_prob = 0.9;
+        s.model_curvature = f64::NAN;
+        assert_eq!(settle(&mut c, &s, 100), 0.);
+        s.model_curvature = 0.;
+        assert!(settle(&mut c, &s, 100) < 0.);
+        s.speed = f64::NAN;
+        assert_eq!(c.update(&s), 0.);
+        s.speed = 20.;
+        s.allowed = false;
+        assert_eq!(c.update(&s), 0.);
     }
 
     #[test]

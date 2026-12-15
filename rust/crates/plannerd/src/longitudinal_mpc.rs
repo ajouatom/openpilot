@@ -129,6 +129,13 @@ impl LongitudinalMpc {
     }
 
     pub fn reset(&mut self) -> Result<(), Error> {
+        self.last_warning = 0.;
+        self.solution_status = 0;
+        self.times = [0.; 4];
+        self.reset_solver()
+    }
+
+    fn reset_solver(&mut self) -> Result<(), Error> {
         self.cost_key = None;
         self.comfort_states =
             std::array::from_fn(|_| crate::braking_gap::LeadComfortState::default());
@@ -150,11 +157,9 @@ impl LongitudinalMpc {
         for stage in 0..13 {
             self.solver.set(stage, Field::State, &[0.; 3])?;
         }
-        self.last_warning = 0.;
         self.status = false;
         self.crash_count = 0;
         self.predicted_danger_margin = 1000.;
-        self.solution_status = 0;
         self.response_active = false;
         self.response_level = 0;
         self.response_state = LeadResponseState::default();
@@ -162,7 +167,6 @@ impl LongitudinalMpc {
         self.gap_margins = [[0.; 2]; 13];
         // joongyu01 long_mpc.reset: the close-brake extra restarts with the solver.
         self.close_extra = 0.;
-        self.times = [0.; 4];
         self.initial = [0.; 3];
         self.set_weights(Weights::default())
     }

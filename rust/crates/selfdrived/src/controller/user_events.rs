@@ -52,19 +52,15 @@ impl Controller {
         }
         self.cutin_events(cs, state, effects)?;
         self.radar_warning_event(cs, state, effects)?;
-        let resume = cs
-            .get_button_events()?
-            .iter()
-            .map(|button| button.get_type())
-            .collect::<Result<Vec<_>, _>>()?
-            .iter()
-            .any(|kind| {
-                matches!(
-                    kind,
-                    car_state::button_event::Type::AccelCruise
-                        | car_state::button_event::Type::ResumeCruise
-                )
-            });
+        let mut resume = false;
+        for button in cs.get_button_events()?.iter() {
+            // Validate every enum, even after the first resume button.
+            resume |= matches!(
+                button.get_type()?,
+                car_state::button_event::Type::AccelCruise
+                    | car_state::button_event::Type::ResumeCruise
+            );
+        }
         if !self.config.car.pcm_cruise && cs.get_v_cruise() > 250.0 && resume {
             self.events.add(E::ResumeBlocked, false);
         }
@@ -73,9 +69,10 @@ impl Controller {
             self.events.add(event.get_name()?, false);
         }
         if cs.get_can_valid() {
+            let previous = self.previous.state()?;
             let inputs = CarInputs {
                 current: CarState::read(cs)?,
-                previous: CarState::read(self.previous.state()?)?,
+                previous: CarState::read(previous)?,
                 control: CarControl::read(views.control()?)?,
             };
             for event in self
@@ -87,7 +84,6 @@ impl Controller {
             if self.config.not_car && state.frame() > 200 && self.initialized {
                 self.events.add(E::PcmEnable, false);
             }
-            let previous = self.previous.state()?;
             if (cs.get_gas_pressed()
                 && !previous.get_gas_pressed()
                 && effects.boolean("DisengageOnAccelerator")?)
@@ -131,9 +127,19 @@ impl Controller {
         state: &State,
         effects: &mut impl Effects,
     ) -> Result<(), Error> {
-        let enabled = self.enabled
-            && state.topic("radarState")?.valid
-            && f64::from(cs.get_v_ego()) >= cutin::MIN_V_EGO;
+        let topic = state.topic("radarState")?;
+        // joongyu01 selfdrived.py: enabled and radarState valid and vEgo >= 15 km/h (no alive term).
+        let enabled = self.enabled && topic.valid && f64::from(cs.get_v_ego()) >= cutin::MIN_V_EGO;
+        let now = if self.mode.replay {
+            self.car_state_time_s
+        } else {
+            effects.monotonic()
+        };
+        if !enabled {
+            // joongyu01 selfdrived.py: the per-track memory survives disabled frames.
+            self.cutin_tracker.update(&[], false, Some(now));
+            return Ok(());
+        }
         let radar = (Views { state }).radar()?;
         let candidate = |lead: log_capnp::radar_state::lead_data::Reader<'_>| Candidate {
             track_id: lead.get_radar_track_id(),
@@ -142,26 +148,11 @@ impl Controller {
             v_rel: f64::from(lead.get_v_rel()),
             v_lat: f64::from(lead.get_v_lat()),
         };
-        let candidates = if enabled {
-            radar.get_leads_cut_in()?.iter().map(candidate).collect()
-        } else {
-            Vec::new()
-        };
         let lead_two = radar.get_lead_two()?;
-        let promoted = if enabled && lead_two.get_status() {
-            Some(candidate(lead_two))
-        } else {
-            None
-        };
-        let now = if self.mode.replay {
-            self.car_state_time_s
-        } else {
-            effects.monotonic()
-        };
-        if self
-            .cutin_tracker
-            .update(&cutin::promoted(&candidates, promoted), enabled, Some(now))
-        {
+        let promoted = lead_two.get_status().then(|| candidate(lead_two));
+        let candidates = radar.get_leads_cut_in()?;
+        let matched = cutin::promoted_iter(candidates.iter().map(candidate), promoted);
+        if self.cutin_tracker.update(&matched, true, Some(now)) {
             self.events.add(E::RadarCutin, false);
         }
         Ok(())

@@ -34,10 +34,13 @@ fn interface_address(name: &[u8]) -> std::io::Result<String> {
     }
     // SAFETY: SIOCGIFADDR filled ifru_addr; sa_data[2..6] holds the IPv4 address.
     let data = unsafe { request.ifr_ifru.ifru_addr.sa_data };
-    Ok(std::net::Ipv4Addr::new(data[2] as u8, data[3] as u8, data[4] as u8, data[5] as u8).to_string())
+    Ok(
+        std::net::Ipv4Addr::new(data[2] as u8, data[3] as u8, data[4] as u8, data[5] as u8)
+            .to_string(),
+    )
 }
 pub fn interface_ipv4(name: &str) -> String {
-    let name: String = name.chars().take(15).collect();
+    // interface_address already bounds the bytes copied to ifr_name.
     interface_address(name.as_bytes())
         .map(|value| helpers::usable_ip(&value))
         .unwrap_or_default()

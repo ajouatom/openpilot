@@ -147,23 +147,31 @@ fn receipt(meta: &Meta, previous: Option<&(u64, f64)>, now: f64) -> f64 {
 }
 
 impl NavigationRuntime {
+    /// Use the lane item's receipt, not the time of the last app heartbeat.
+    pub fn lane_for(&self, view: &super::Projected, now: f64) -> Option<&Lane> {
+        let owner = view.selection.snapshot.as_ref()?;
+        let (received, lane) = self.v2_lane.as_ref()?;
+        (owner.source == Source::CarrotNaviV2
+            && owner.session_id == self.v2_session
+            && !owner.control.off_route
+            && (0. ..=3.).contains(&(now - received)))
+        .then_some(lane)
+    }
+
     pub fn v2_transport_lost(&mut self, now: f64) -> bool {
+        self.v2_lane = None;
         self.store
             .record_transport_loss(Source::CarrotNaviV2, &self.v2_session, now)
     }
 
     pub fn accept_v2(&mut self, payload: Payload, now: f64) -> bool {
+        self.v2_lane = None;
         if payload.schema_version != 1 || !payload.connected || payload.session_id.is_empty() {
             self.v2_transport_lost(now);
             return false;
         }
-        if self.v2_session != payload.session_id {
-            self.v2_items.clear();
-        }
-        self.v2_session = payload.session_id.clone();
-        self.v2_sequence += 1;
-        let mut times = [0.; 8];
-        for (index, (name, meta)) in [
+        let same_session = self.v2_session == payload.session_id;
+        let items = [
             ("speed", &payload.speed.meta),
             ("guidanceCurrent", &payload.guidance_current.meta),
             ("guidanceNext", &payload.guidance_next.meta),
@@ -172,18 +180,17 @@ impl NavigationRuntime {
             ("trafficSignal", &payload.traffic_signal.meta),
             ("laneCurrent", &payload.lane_current.meta),
             ("navigationStatus", &payload.navigation_status.meta),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            times[index] = receipt(meta, self.v2_items.get(name), now);
-            if meta.received_mono_time_nanos == 0 {
-                self.v2_items.insert(name, (meta.sequence, times[index]));
-            }
-        }
-        if times.iter().any(|t| !t.is_finite() || *t > now) {
+        ];
+        let times = items.map(|(name, meta)| {
+            let previous = self.v2_items.get(name).filter(|_| same_session);
+            receipt(meta, previous, now)
+        });
+        if !now.is_finite() || times.iter().any(|t| !t.is_finite() || *t > now) {
             return false;
         }
+        let session = (!same_session).then(|| payload.session_id.clone());
+        let revisions = items.map(|(name, meta)| (name, meta.sequence));
+        let sequence = self.v2_sequence + 1;
         let off_route =
             payload.navigation_status.meta.present && payload.navigation_status.off_route;
         let guidance_active =
@@ -398,10 +405,10 @@ impl NavigationRuntime {
             || c.current.present
             || c.next.present
             || c.route_present;
-        self.accept(Snapshot {
+        if !self.accept(Snapshot {
             source: Source::CarrotNaviV2,
             session_id: payload.session_id,
-            sequence: self.v2_sequence,
+            sequence,
             lifecycle: if guiding {
                 Lifecycle::Guiding
             } else {
@@ -412,6 +419,120 @@ impl NavigationRuntime {
             control: c,
             owner_received_mono_s: None,
             original_json: None,
-        })
+        }) {
+            return false;
+        }
+        // Only an accepted snapshot may establish the receipt of an item.
+        if let Some(session) = session {
+            self.v2_items.clear();
+            self.v2_session = session;
+        }
+        for ((name, revision), time) in revisions.into_iter().zip(times) {
+            self.v2_items.insert(name, (revision, time));
+        }
+        self.v2_sequence = sequence;
+        if !off_route && payload.lane_current.meta.present {
+            self.v2_lane = Some((times[6], payload.lane_current));
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NavigationRuntime, Payload};
+
+    fn guiding() -> Payload {
+        let mut p = Payload {
+            schema_version: 1,
+            connected: true,
+            session_id: "first".into(),
+            ..Payload::default()
+        };
+        p.navigation_status.meta.present = true;
+        p.navigation_status.guidance_active = true;
+        p.lane_current.meta.present = true;
+        p.lane_current.meta.sequence = 1;
+        p.lane_current.visible = true;
+        p
+    }
+
+    #[test]
+    fn a_heartbeat_cannot_refresh_the_lane_or_restore_it_after_disconnect() {
+        let mut nav = NavigationRuntime::default();
+        let mut p = guiding();
+        assert!(nav.accept_v2(p.clone(), 10.));
+        let view = nav.select(10., None).unwrap();
+        assert!(nav.lane_for(&view, 10.).is_some());
+        assert!(nav.accept_v2(p.clone(), 14.));
+        let view = nav.select(14., None).unwrap();
+        assert!(nav.lane_for(&view, 14.).is_none());
+        p.lane_current.meta.sequence += 1;
+        assert!(nav.accept_v2(p.clone(), 15.));
+        let view = nav.select(15., None).unwrap();
+        assert!(nav.lane_for(&view, 15.).is_some());
+        p.connected = false;
+        assert!(!nav.accept_v2(p, 15.1));
+        assert!(nav.lane_for(&view, 15.1).is_none());
+    }
+
+    #[test]
+    fn rejected_session_cannot_refresh_the_original_lane() {
+        let mut nav = NavigationRuntime::default();
+        let p = guiding();
+        assert!(nav.accept_v2(p.clone(), 10.));
+        let mut old = p.clone();
+        old.session_id = "older".into();
+        assert!(!nav.accept_v2(old, 9.));
+        assert!(nav.accept_v2(p, 14.));
+        let view = nav.select(14., None).unwrap();
+        assert!(view.selection.snapshot.is_some());
+        assert!(nav.lane_for(&view, 14.).is_none());
+    }
+
+    #[test]
+    fn route_sequence_tracks_the_coordinates_even_if_the_revision_is_reused() {
+        use super::Coordinate;
+
+        let mut nav = NavigationRuntime::default();
+        let mut p = guiding();
+        p.route.meta.present = true;
+        p.route.meta.sequence = 9;
+        p.route.polyline = vec![
+            Coordinate {
+                latitude: 37.,
+                longitude: 127.,
+            },
+            Coordinate {
+                latitude: 37.001,
+                longitude: 127.,
+            },
+        ];
+        assert!(nav.accept_v2(p.clone(), 10.));
+        let first = nav.select(10., None).unwrap().sequences[4];
+        assert!(nav.accept_v2(p.clone(), 10.5));
+        assert_eq!(nav.select(10.5, None).unwrap().sequences[4], first);
+        p.route.polyline[1].longitude = 127.001;
+        assert!(nav.accept_v2(p, 11.));
+        assert_eq!(nav.select(11., None).unwrap().sequences[4], first + 1);
+    }
+
+    #[test]
+    fn stale_future_and_cross_session_lanes_are_unavailable() {
+        let mut nav = NavigationRuntime::default();
+        let mut p = guiding();
+        p.lane_current.meta.received_mono_time_nanos = 1_000_000_000;
+        assert!(nav.accept_v2(p.clone(), 10.));
+        let first = nav.select(10., None).unwrap();
+        assert!(nav.lane_for(&first, 10.).is_none());
+        p.lane_current.meta.received_mono_time_nanos = 99_000_000_000;
+        assert!(!nav.accept_v2(p.clone(), 11.));
+        assert!(nav.lane_for(&first, 11.).is_none());
+        p.session_id = "second".into();
+        p.lane_current.meta.received_mono_time_nanos = 0;
+        assert!(nav.accept_v2(p, 12.));
+        let second = nav.select(12., None).unwrap();
+        assert!(nav.lane_for(&first, 12.).is_none());
+        assert!(nav.lane_for(&second, 12.).is_some());
     }
 }

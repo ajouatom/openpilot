@@ -157,6 +157,15 @@ fn boottime_ns() -> u64 {
         .saturating_add(now.tv_nsec as u64)
 }
 
+// locationd stamps livePose with CLOCK_MONOTONIC. CLOCK_BOOTTIME also
+// includes suspend time and is only used for the vehicle-side signals below.
+fn pose_age_ns(now: f64, stamp: u64) -> Option<u64> {
+    if stamp == 0 || !now.is_finite() || now < 0. {
+        return None;
+    }
+    ((now * 1e9).round() as u64).checked_sub(stamp)
+}
+
 fn yaw_rate(state: &State, now: f64) -> Result<Option<f64>, Error> {
     if !fresh(state, "livePose", now, 0.2)? {
         return Ok(None);
@@ -167,13 +176,17 @@ fn yaw_rate(state: &State, now: f64) -> Result<Option<f64>, Error> {
     };
     let pose = pose?;
     let angular = pose.get_angular_velocity_device()?;
-    let age = boottime_ns().saturating_sub(reader.get_log_mono_time());
-    Ok((pose.get_inputs_o_k()
-        && pose.get_sensors_o_k()
-        && age < 200_000_000
-        && pose.get_posenet_o_k()
-        && angular.get_valid())
-    .then(|| f64::from(angular.get_z())))
+    let stamp = reader.get_log_mono_time();
+    let rate = f64::from(angular.get_z());
+    Ok(
+        (pose_age_ns(now, stamp).is_some_and(|age| age < 200_000_000)
+            && pose.get_inputs_o_k()
+            && pose.get_sensors_o_k()
+            && pose.get_posenet_o_k()
+            && angular.get_valid()
+            && rate.is_finite())
+        .then_some(rate),
+    )
 }
 
 /// carrot `turn_signal_context` (Tesla only): whether a stopped turn may
@@ -182,7 +195,6 @@ fn turn_signal_context(
     state: &State,
     car: openpilot_cereal::car_capnp::car_state::Reader<'_>,
     now: f64,
-    boot: u64,
     always_lateral: bool,
 ) -> Result<(bool, Option<(u64, f64)>), Error> {
     let heading = if fresh(state, "livePose", now, 0.35)? {
@@ -193,9 +205,7 @@ fn turn_signal_context(
                 let pose = pose?;
                 let o = pose.get_orientation_n_e_d()?;
                 let z = f64::from(o.get_z());
-                (0 < stamp
-                    && stamp <= boot
-                    && boot - stamp <= 350_000_000
+                (pose_age_ns(now, stamp).is_some_and(|age| age <= 350_000_000)
                     && pose.get_inputs_o_k()
                     && pose.get_sensors_o_k()
                     && pose.get_posenet_o_k()
@@ -243,7 +253,7 @@ pub fn inputs(
             Some(car) => {
                 let always = !control.get_lat_active()
                     && params.get("AlwaysLateral")?.is_some_and(|v| v == b"1");
-                let (allowed, pose) = turn_signal_context(state, car, now, boot, always)?;
+                let (allowed, pose) = turn_signal_context(state, car, now, always)?;
                 (allowed && valid, pose)
             }
             None => (false, None),
@@ -324,6 +334,49 @@ mod kick_support_tests {
         let no_lever = support(CANFD_BLINKER_KICK, HYUNDAI_EXT_KICK_NO_LEVER);
         assert!(!no_lever.kick && no_lever.kick_no_lever && no_lever.external);
         let none = support(0, HYUNDAI_EXT_KICK_NO_LEVER);
-        assert!(!none.kick && !none.kick_no_lever, "the ext flag alone means nothing");
+        assert!(
+            !none.kick && !none.kick_no_lever,
+            "the ext flag alone means nothing"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pose_age_uses_the_monotonic_publication_clock() {
+        assert_eq!(pose_age_ns(2.1, 2_000_000_000), Some(100_000_000));
+        assert_eq!(pose_age_ns(2., 2_000_000_001), None);
+        assert_eq!(pose_age_ns(0.01, 0), None);
+        assert_eq!(pose_age_ns(f64::NAN, 1), None);
+    }
+
+    #[test]
+    fn yaw_requires_both_a_current_sample_and_a_finite_measurement() -> Result<(), Error> {
+        for (stamp, rate, expected) in [
+            (1_000_000_000, 0.125, Some(0.125)),
+            (800_000_001, 0.125, Some(0.125)),
+            (800_000_000, 0.125, None),
+            (1_000_000_001, 0.125, None),
+            (1_000_000_000, f32::NAN, None),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(stamp);
+            root.set_valid(true);
+            let mut pose = root.init_live_pose();
+            pose.set_inputs_o_k(true);
+            pose.set_sensors_o_k(true);
+            pose.set_posenet_o_k(true);
+            let mut angular = pose.init_angular_velocity_device();
+            angular.set_valid(true);
+            angular.set_z(rate);
+            let mut state = State::new(&["livePose"], Default::default())?;
+            state.update(1., &[capnp::serialize::write_message_to_words(&message)])?;
+            assert_eq!(yaw_rate(&state, 1.)?, expected);
+        }
+        Ok(())
     }
 }

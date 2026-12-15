@@ -32,6 +32,7 @@ impl FastRadarOverlay {
             return Ok((false, FastReason::TrackUnmeasured));
         }
         if ![
+            input.ego_speed,
             point.d_rel,
             point.v_rel,
             point.a_lead,

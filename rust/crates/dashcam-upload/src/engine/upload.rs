@@ -2,7 +2,19 @@ use super::{catalog, lock, source_error, worker, Context, Error, Progress};
 use crate::{catalog::SourceFile, worker::Event};
 use openpilot_web_upload::{FolderUpload, Observer};
 use serde_json::{json, Value};
-use std::sync::atomic::Ordering;
+use std::{collections::HashMap, sync::atomic::Ordering};
+
+fn logical_increment(
+    by_file: &mut HashMap<&str, u64>,
+    event: openpilot_web_upload::Progress<'_>,
+) -> Result<u64, Error> {
+    let previous = by_file
+        .get_mut(event.filename)
+        .ok_or_else(|| Error::Runtime("unexpected upload filename".into()))?;
+    let delta = event.sent.min(event.size).saturating_sub(*previous);
+    *previous += delta;
+    Ok(delta)
+}
 
 pub(super) fn upload_one(
     context: &Context,
@@ -32,15 +44,18 @@ pub(super) fn upload_one(
             }
             context.canceled.load(Ordering::Acquire)
         };
+        // One worker owns this segment through all retries. Borrow its filenames
+        // and keep high-water marks out of the shared transfer lock.
+        let mut by_file = files
+            .iter()
+            .map(|file| (file.name.as_str(), 0))
+            .collect::<HashMap<_, _>>();
         let mut progress =
             |event: openpilot_web_upload::Progress<'_>| -> Result<(), openpilot_web_upload::Error> {
-                let update = || -> Result<(), Error> {
+                let mut update = || -> Result<(), Error> {
+                    let delta = logical_increment(&mut by_file, event)?;
                     let mut transfer = lock(&context.transfer)?;
-                    let key = (index, event.filename.to_owned());
-                    let previous = transfer.by_file.get(&key).copied().unwrap_or(0);
-                    let current = previous.max(event.sent.min(event.size));
-                    transfer.by_file.insert(key, current);
-                    transfer.logical += current - previous;
+                    transfer.logical += delta;
                     transfer.transmitted += event.chunk as u64;
                     let now = worker::clock().monotonic;
                     let sent = transfer.transmitted;
@@ -170,4 +185,32 @@ pub(super) fn upload_one(
         phase_total: Some(if bytes > 0 { bytes } else { total as u64 } as i64),
         ..Progress::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{logical_increment, HashMap};
+    use openpilot_web_upload::Progress;
+
+    #[test]
+    fn retries_count_only_new_bytes_for_each_file_and_segment() {
+        let mut first = HashMap::from([("rlog", 0), ("qcamera.ts", 0)]);
+        let mut second = HashMap::from([("rlog", 0)]);
+        let event = |sent| Progress {
+            filename: "rlog",
+            sent,
+            size: 10,
+            chunk: 0,
+        };
+        for (sent, delta) in [(0, 0), (6, 6), (0, 0), (5, 0), (8, 2), (13, 2), (10, 0)] {
+            assert_eq!(logical_increment(&mut first, event(sent)).unwrap(), delta);
+        }
+        let video = Progress {
+            filename: "qcamera.ts",
+            ..event(4)
+        };
+        assert_eq!(logical_increment(&mut first, video).unwrap(), 4);
+        assert_eq!(logical_increment(&mut second, event(6)).unwrap(), 6);
+        assert_eq!(first["rlog"], 10);
+    }
 }

@@ -7,6 +7,16 @@ use crate::{
 };
 use openpilot_control_policy::math::{interp, minimum};
 
+// The acceleration calculation divides by this horizon. Keep it within
+// the same interval as preview::clip_offset, including for corrupt Params.
+fn action_horizon(delay_cs: f64) -> f64 {
+    if delay_cs.is_finite() && delay_cs >= 0. {
+        (delay_cs * 0.01 + 0.05).min(TIMES[16])
+    } else {
+        0.05
+    }
+}
+
 impl LongitudinalPlanner {
     pub(super) fn targets(
         &mut self,
@@ -31,9 +41,8 @@ impl LongitudinalPlanner {
         self.set_speed_filter(
             self.desired_speed.value() + self.dt * (self.desired_acceleration + previous) / 2.,
         );
-        let delay = parameters.float("LongActuatorDelay")? * 0.01;
+        let action_time = action_horizon(parameters.float("LongActuatorDelay")?);
         let stopping_speed = parameters.stopping_speed()?;
-        let action_time = delay + 0.05;
         let (base, should_stop, speed) =
             self.acceleration_from_plan(action_time, stopping_speed)?;
         let lead = if self.mpc.source == MpcSource::Lead1 {
@@ -41,8 +50,9 @@ impl LongitudinalPlanner {
         } else {
             &input.carrot.radar.lead_one
         };
-        let tesla_active = self.tesla_decision.as_ref().is_some_and(|d| d.active);
+        let tesla_active = self.stop_line_decision.as_ref().is_some_and(|d| d.active);
         let preview_enabled = self.mpc.mode == PlannerMode::Acc
+            && self.mpc.solution_status == 0
             && !reset
             && !car.gas_pressed
             && !car.brake_pressed
@@ -62,9 +72,9 @@ impl LongitudinalPlanner {
             self.preview_acceleration = 0.;
             self.preview_action_time = action_time;
         }
-        let (previewed, _, _) =
-            self.acceleration_from_plan(self.preview_action_time, stopping_speed)?;
-        let acceleration = if preview_enabled {
+        let acceleration = if self.preview_action_time != action_time {
+            let (previewed, _, _) =
+                self.acceleration_from_plan(self.preview_action_time, stopping_speed)?;
             preview::apply_target(base, previewed, carrot.driving_mode)
         } else {
             base
@@ -99,5 +109,21 @@ impl LongitudinalPlanner {
             target < stopping_speed && after < stopping_speed,
             now,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::action_horizon;
+
+    #[test]
+    fn actuator_delay_cannot_create_a_zero_or_nonfinite_horizon() {
+        assert_eq!(action_horizon(0.), 0.05);
+        assert_eq!(action_horizon(20.), 0.25);
+        assert_eq!(action_horizon(245.), 2.5);
+        assert_eq!(action_horizon(f64::MAX), 2.5);
+        for bad in [-5., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(action_horizon(bad), 0.05);
+        }
     }
 }

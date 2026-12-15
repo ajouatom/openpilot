@@ -21,12 +21,15 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-fn read_body(response: &mut ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>, Error> {
+fn read_body(
+    response: &mut ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     response
         .body_mut()
         .as_reader()
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|e| Error::Remote(e.kind().to_string()))?;
     if out.len() as u64 > limit {
@@ -42,7 +45,10 @@ pub struct Mapbox {
 
 impl Mapbox {
     pub fn new(token: String) -> Self {
-        Self { token: token.trim().to_owned(), agent: agent(Duration::from_secs(8)) }
+        Self {
+            token: token.trim().to_owned(),
+            agent: agent(Duration::from_secs(8)),
+        }
     }
 }
 
@@ -90,43 +96,87 @@ pub struct HttpRange {
     url: String,
     size: u64,
     etag: String,
+    header: Option<Vec<u8>>,
     agent: ureq::Agent,
+}
+
+// A 206 with the right body length can still cover a different part of the map.
+fn range_total(value: &str, first: u64, last: u64) -> Option<u64> {
+    let (unit, range) = value.trim().split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (span, size) = range.trim().split_once('/')?;
+    let (start, end) = span.split_once('-')?;
+    let size = size.parse::<u64>().ok()?;
+    if start.parse::<u64>().ok()? != first || end.parse::<u64>().ok()? != last {
+        return None;
+    }
+    (first <= last && last < size).then_some(size)
 }
 
 impl HttpRange {
     pub fn open(url: &str) -> Result<Self, Error> {
-        let mut source = Self { url: url.to_owned(), size: 0, etag: String::new(), agent: agent(Duration::from_secs(10)) };
-        source.range(0, 127)?;
+        let mut source = Self {
+            url: url.to_owned(),
+            size: 0,
+            etag: String::new(),
+            header: None,
+            agent: agent(Duration::from_secs(10)),
+        };
+        // PmTiles::open reads this same header immediately after learning the size.
+        source.header = Some(source.range(0, 127)?);
         Ok(source)
     }
 
     fn range(&mut self, offset: u64, length: u64) -> Result<Vec<u8>, Error> {
+        let last = length
+            .checked_sub(1)
+            .and_then(|n| offset.checked_add(n))
+            .ok_or(Error::Format("invalid map archive range"))?;
+        if self.size != 0 && last >= self.size {
+            return Err(Error::Format("range outside map archive"));
+        }
         let mut request = self
             .agent
             .get(&self.url)
-            .header("Range", &format!("bytes={offset}-{}", offset + length - 1))
+            .header("Range", &format!("bytes={offset}-{last}"))
             .header("Accept-Encoding", "identity");
         if !self.etag.is_empty() {
             request = request.header("If-Match", &self.etag);
         }
-        let mut response = request.call().map_err(|_| Error::Remote("map archive unavailable".into()))?;
-        if response.status().as_u16() != 206 {
-            return Err(Error::Remote(format!("map archive range answered {}", response.status().as_u16())));
+        let mut response = request
+            .call()
+            .map_err(|_| Error::Remote("map archive unavailable".into()))?;
+        let status = response.status().as_u16();
+        if status != 206 {
+            return Err(Error::Remote(format!(
+                "map archive range answered {status}"
+            )));
         }
-        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-        let total = header("Content-Range")
-            .and_then(|v| v.rsplit('/').next().and_then(|t| t.parse::<u64>().ok()))
-            .ok_or(Error::Remote("map archive range without a size".into()))?;
-        let etag = header("ETag").unwrap_or_default();
-        if (self.size != 0 && total != self.size) || (!self.etag.is_empty() && etag != self.etag) {
+        let total = response
+            .headers()
+            .get("Content-Range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| range_total(v, offset, last))
+            .ok_or_else(|| Error::Remote("invalid map archive range".into()))?;
+        let etag = response
+            .headers()
+            .get("ETag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        let resized = self.size != 0 && total != self.size;
+        if resized || (!self.etag.is_empty() && etag != self.etag.as_str()) {
             return Err(Error::Remote("map archive changed during read".into()));
         }
-        self.size = total;
-        self.etag = etag;
+        if self.etag.is_empty() {
+            etag.clone_into(&mut self.etag);
+        }
         let data = read_body(&mut response, length)?;
         if data.len() as u64 != length {
             return Err(Error::Remote("truncated map archive range".into()));
         }
+        self.size = total;
         Ok(data)
     }
 }
@@ -138,6 +188,11 @@ impl Source for HttpRange {
     fn read(&mut self, offset: u64, length: u64) -> Result<Vec<u8>, Error> {
         if length == 0 {
             return Ok(Vec::new());
+        }
+        if let Some(header) = self.header.take() {
+            if offset == 0 && length == header.len() as u64 {
+                return Ok(header);
+            }
         }
         self.range(offset, length)
     }
@@ -179,6 +234,46 @@ impl Remote for Archive {
 
 impl HttpRange {
     fn etag_or_size(&self) -> String {
-        if self.etag.is_empty() { format!("size{}", self.size) } else { self.etag.clone() }
+        if self.etag.is_empty() {
+            format!("size{}", self.size)
+        } else {
+            self.etag.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_requested_archive_bytes_can_be_used() {
+        assert_eq!(range_total("bytes 0-126/500", 0, 126), Some(500));
+        assert_eq!(range_total("Bytes 127-499/500", 127, 499), Some(500));
+        for value in [
+            "bytes 1-127/500",
+            "bytes 0-125/500",
+            "bytes 0-126/126",
+            "bytes 0-126/*",
+            "bytes */500",
+            "items 0-126/500",
+        ] {
+            assert_eq!(range_total(value, 0, 126), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn opening_an_archive_reuses_the_header_read_for_its_size() {
+        let mut source = HttpRange {
+            url: String::new(),
+            size: 200,
+            etag: "map".into(),
+            header: Some(vec![42; 127]),
+            agent: agent(Duration::from_secs(1)),
+        };
+        assert_eq!(source.read(0, 127).unwrap(), vec![42; 127]);
+        assert!(source.header.is_none());
+        assert!(source.read(199, 2).is_err());
+        assert!(source.read(u64::MAX, 2).is_err());
     }
 }

@@ -114,25 +114,16 @@ fn run(args: Arguments) -> Result<(), Error> {
             break;
         }
         let actions = loop_state::step(&mut estimator, &subscriber.state)?;
-        if actions.publish {
-            publisher.send(
-                "liveTorqueParameters",
-                &wire::encode(
-                    &estimator.message(&mut fit, debug)?,
-                    platform::timestamp()?,
-                    actions.valid,
-                )?,
-            )?;
+        let send = |bytes: &[u8]| {
+            publisher.send("liveTorqueParameters", bytes)?;
             if let Some(count) = &mut remaining {
                 *count -= 1;
             }
-        }
-        if actions.persist {
-            writer.put(wire::encode(
-                &estimator.message(&mut fit, true)?,
-                platform::timestamp()?,
-                actions.valid,
-            )?)?;
+            Ok(())
+        };
+        let save = actions.emit(&mut estimator, &mut fit, debug, platform::timestamp, send)?;
+        if let Some(bytes) = save {
+            writer.put(bytes)?;
         }
         if remaining == Some(0) {
             break;

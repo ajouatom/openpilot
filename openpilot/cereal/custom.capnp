@@ -244,13 +244,76 @@ struct CarrotNaviMedia @0xf35cc4560bbf6ec2 {
 	payload @14 :Data;
 }
 
-struct CustomReserved3 @0xda96579883444c35 {
+# NOO input v0 (drivingd `noo.rs`): the 47 navigation floats a NOO model gets
+# with NavModelCommand 2, logged at 5 Hz while navigation or the recognizer is
+# alive so the device vector can be checked against the offline builder.
+struct NooInput @0xda96579883444c35 {
+	version @0 :UInt8;
+	navModelCommand @1 :Int8;
+	vector @2 :List(Float32);
+	naviPresent @3 :Bool;
+	recogPresent @4 :Bool;
 }
 
-struct CustomReserved4 @0x80ae746ee2596b11 {
+# NOO auxiliary outputs (drivingd `noo_aux.rs`) from a model with the
+# `noo_aux` output slice: the 17 raw values, the light and a stop line
+# distance dead-reckoned between sightings, every model frame.
+struct NooAux @0x80ae746ee2596b11 {
+	version @0 :UInt8;
+	frameId @1 :UInt32;
+	raw @2 :List(Float32);
+	# CLOCK_BOOTTIME ns, the clock of the stop-line constraint.
+	sampleBootTime @3 :UInt64;
+	# 0 none, 1 red, 2 green, 3 yellow, after route turn rules.
+	light @4 :UInt8;
+	modelLight @5 :UInt8;
+	lightProb @6 :Float32;
+	redProb @7 :Float32;
+	greenProb @8 :Float32;
+	yellowProb @9 :Float32;
+	leftArrowProb @10 :Float32;
+	stopLineProb @11 :Float32;
+	stopLineModel @12 :Float32;
+	# Filtered stop line distance (m), NaN when none.
+	stopLineDistance @13 :Float32;
+	stopLineAge @14 :Float32;
+	crosswalkProb @15 :Float32;
+	crosswalkDistance @16 :Float32;
+	turn @17 :Int8;
+	# Lane lines from the aux head, smoothed (~0.7 s): 0 unknown, 1 dashed, 2 solid, 3 yellow.
+	leftLine @18 :UInt8;
+	rightLine @19 :UInt8;
+	# A solid or yellow line on that side: automatic lane changes toward it wait (NooLaneLineGuard).
+	leftBlock @20 :Bool;
+	rightBlock @21 :Bool;
+	# Smoothed probabilities: left solid, left dashed, right solid, right dashed, left yellow, right yellow, blue.
+	lineProbs @22 :List(Float32);
+	# Estimated lane from the left (1-based, 0 unknown): yellow line on the left = 1, right edge = TMAP count,
+	# then counted lane changes.  Logged only.
+	laneIndex @23 :Int8;
+	# 0 none, 1 left yellow, 2 right edge, 3 counted lane change.
+	laneIndexSource @24 :UInt8;
+	laneIndexAge @25 :Float32;
+	# TMAP lane count and lane (carrotNavi.laneCurrent), 0 unknown.
+	mapLaneCount @26 :Int8;
+	mapLane @27 :Int8;
+	# Lane changes completed this drive (left negative), as counted by drivingd.
+	laneChanges @28 :Int16;
 }
 
-struct CustomReserved5 @0xa5cd762cd951a455 {
+# plannerd stop-line decision from `nooAux` (NooSignalStop 1).
+struct NooStop @0xa5cd762cd951a455 {
+	enabled @0 :Bool;
+	active @1 :Bool;
+	hold @2 :Bool;
+	warn @3 :Bool;
+	fault @4 :Bool;
+	distance @5 :Float32;
+	requiredDecel @6 :Float32;
+	reason @7 :Text;
+	light @8 :UInt8;
+	stopLineDistance @9 :Float32;
+	vEgo @10 :Float32;
 }
 
 struct CustomReserved6 @0xf98d843bfd7004a3 {

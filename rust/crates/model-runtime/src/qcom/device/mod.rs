@@ -93,7 +93,12 @@ impl<D: Driver> Device<D> {
     /// GPU address of external CPU memory, mapped once per range. The caller
     /// keeps the memory mapped for this device's lifetime (VisionIPC buffers
     /// live until the camera generation ends, which restarts the process).
-    pub(super) fn external(&mut self, host: u64, size: usize) -> Result<u64, Error> {
+    pub(super) fn external(
+        &mut self,
+        host: u64,
+        size: usize,
+        bound: &[Option<u64>],
+    ) -> Result<u64, Error> {
         self.active()?;
         if host == 0 || size == 0 {
             return Err(Error::Contract("QCOM external range"));
@@ -105,16 +110,34 @@ impl<D: Driver> Device<D> {
         {
             return Ok(gpu);
         }
-        if self.externals.len() >= 64 {
-            for (_, _, gpu) in self.externals.drain(..) {
-                if let Err(error) = self.driver.unmap_user(gpu) {
-                    eprintln!("QCOM external unmap failed: {error}");
-                }
-            }
-        }
         let aligned = host & !0xfff;
-        let length = (size + (host - aligned) as usize + 0xfff) & !0xfff;
-        let gpu = self.driver.map_user(aligned, length)? + (host - aligned);
+        let offset = host - aligned;
+        let length = size
+            .checked_add(offset as usize)
+            .and_then(|length| length.checked_add(0xfff))
+            .map(|length| length & !0xfff)
+            .ok_or(Error::Limit("QCOM external length"))?;
+        if aligned.checked_add(length as u64).is_none() {
+            return Err(Error::Limit("QCOM host address"));
+        }
+        if self.externals.len() >= 64 {
+            // Other inputs, including the old binding during a replacement,
+            // can still be referenced by a previously encoded kernel.
+            let index = self
+                .externals
+                .iter()
+                .position(|&(_, _, gpu)| !bound.contains(&Some(gpu)))
+                .ok_or(Error::Limit("QCOM external mappings in use"))?;
+            let (host, _, gpu) = self.externals[index];
+            self.driver.unmap_user(gpu - (host & 0xfff))?;
+            self.externals.remove(index);
+        }
+        let base = self.driver.map_user(aligned, length)?;
+        if base.checked_add(length as u64).is_none() {
+            self.driver.unmap_user(base)?;
+            return Err(Error::Limit("QCOM GPU address"));
+        }
+        let gpu = base + offset;
         self.externals.push((host, size, gpu));
         Ok(gpu)
     }

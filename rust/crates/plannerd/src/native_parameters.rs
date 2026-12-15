@@ -44,10 +44,14 @@ impl Parameters for RuntimeParameters {
     // A stored value that is not a number reads as 0, like a missing one:
     // a single corrupt setting must not fail every planning cycle.
     fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
-        Ok(integer(&self.raw(key)?).unwrap_or(0))
+        self.0
+            .get_scalar_or_default(key, |bytes| integer(bytes).unwrap_or(0))
+            .map_err(Error::from)
     }
     fn float(&mut self, key: &'static str) -> Result<f64, Error> {
-        Ok(float(&self.raw(key)?).unwrap_or(0.))
+        self.0
+            .get_scalar_or_default(key, |bytes| float(bytes).unwrap_or(0.))
+            .map_err(Error::from)
     }
 }
 
@@ -84,6 +88,25 @@ fn stopping_repairs() -> &'static std::sync::mpsc::SyncSender<StoppingRepair> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_numeric_settings_keep_prefixes_defaults_and_recent_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = RuntimeParameters(Params::open(root.path(), "d").unwrap());
+        let key = "LongActuatorDelay";
+        assert_eq!(settings.integer(key).unwrap(), 0);
+        settings.0.put(key, b"  +22.5ms").unwrap();
+        assert_eq!(settings.integer(key).unwrap(), 22);
+        assert_eq!(settings.float(key).unwrap(), 22.5);
+        let long = format!("{}32.5", " ".repeat(100));
+        settings.0.put(key, long.as_bytes()).unwrap();
+        assert_eq!(settings.integer(key).unwrap(), 32);
+        assert_eq!(settings.float(key).unwrap(), 32.5);
+        settings.0.put(key, b"corrupt").unwrap();
+        assert_eq!(settings.integer(key).unwrap(), 0);
+        assert_eq!(settings.float(key).unwrap(), 0.);
+        assert!(settings.float("../LongActuatorDelay").is_err());
+    }
 
     #[test]
     fn queued_repair_preserves_a_newer_valid_external_write() {

@@ -25,6 +25,14 @@ fn lane(value: &str, field: &'static str) -> Result<i16, Error> {
         _ => Err(Error::Field(field)),
     }
 }
+/// Optional (older xiaoge sends none): 0 unknown, 1 white, 2 yellow, 3 blue.
+fn color(object: &Object, name: &'static str) -> Result<i16, Error> {
+    match object.get(name).map(|value| value.get().parse::<i16>()) {
+        None => Ok(0),
+        Some(Ok(value @ 0..=3)) => Ok(value),
+        Some(_) => Err(Error::Field(name)),
+    }
+}
 fn boolean(value: &str, field: &'static str) -> Result<bool, Error> {
     match value {
         "true" => Ok(true),
@@ -75,6 +83,8 @@ pub fn parse(bytes: &[u8]) -> Result<VisionResult, Error> {
     Ok(VisionResult {
         left_lane: lane(field(&left, "leftLine")?, "lane.leftLine")?,
         right_lane: lane(field(&left, "rightLine")?, "lane.rightLine")?,
+        left_color: color(&left, "leftColor")?,
+        right_color: color(&left, "rightColor")?,
         lane_valid: boolean(field(&left, "valid")?, "lane.valid")?,
         lane_received: timestamp(
             field(&left, "receivedMonoTimeNanos")?,

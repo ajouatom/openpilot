@@ -125,7 +125,8 @@ pub struct SpasSignals {
 }
 
 /// The direction the model is signalling, from a fresh modelV2: a lane
-/// change under way (pre, starting or finishing) or a turn desire.
+/// change under way (pre, starting or finishing), a turn desire, or an ATC
+/// turn's lamp while its desire waits for the turn point.
 fn signal_direction(subscribers: &Subscribers, now: f64) -> Option<Direction> {
     use openpilot_cereal::log_capnp::{Desire, LaneChangeDirection, LaneChangeState};
     if !fresh(subscribers, "modelV2", now, 0.35) {
@@ -140,6 +141,14 @@ fn signal_direction(subscribers: &Subscribers, now: f64) -> Option<Direction> {
         Ok(Desire::TurnLeft) => return Some(Direction::Left),
         Ok(Desire::TurnRight) => return Some(Direction::Right),
         _ => {}
+    }
+    // An ATC turn waiting for its turn point: the lamp now, the desire later.
+    if !meta.get_auto_turn_signal_lane_change() {
+        match meta.get_auto_turn_signal() {
+            Ok(LaneChangeDirection::Left) => return Some(Direction::Left),
+            Ok(LaneChangeDirection::Right) => return Some(Direction::Right),
+            _ => {}
+        }
     }
     match meta.get_lane_change_state().ok()? {
         LaneChangeState::PreLaneChange

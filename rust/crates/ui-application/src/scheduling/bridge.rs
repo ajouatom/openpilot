@@ -12,13 +12,19 @@ pub(super) mod ffi {
     pub fn get_policy(tid: i32) -> SchedulerResult {
         // SAFETY: scalar syscall; retains no memory.
         let value = unsafe { libc::sched_getscheduler(tid) };
-        SchedulerResult { value, error: if value < 0 { errno() } else { 0 } }
+        SchedulerResult {
+            value,
+            error: if value < 0 { errno() } else { 0 },
+        }
     }
 
     pub fn set_other(tid: i32) -> SchedulerResult {
         let param = libc::sched_param { sched_priority: 0 };
         // SAFETY: `param` is a live, initialized struct for this call only.
         let value = unsafe { libc::sched_setscheduler(tid, libc::SCHED_OTHER, &param) };
-        SchedulerResult { value, error: if value < 0 { errno() } else { 0 } }
+        SchedulerResult {
+            value,
+            error: if value < 0 { errno() } else { 0 },
+        }
     }
 }

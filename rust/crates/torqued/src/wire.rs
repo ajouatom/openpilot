@@ -47,7 +47,6 @@ pub fn restore(
     previous: Option<&[u8]>,
     saved: Option<&[u8]>,
 ) -> Result<Option<Error>, Error> {
-    let mut values = std::array::from_fn(|i| estimator.filters[i].value());
     let result = (|| -> Result<(), Error> {
         if let (Some(previous), Some(saved)) = (previous, saved) {
             let reader = serialize::read_message(Cursor::new(saved), ReaderOptions::new())?;
@@ -59,16 +58,27 @@ pub fn restore(
             let message = message?;
             let old = car(previous)?;
             if old.identity == estimator.car.identity && message.get_version() == 1 {
-                if message.get_live_valid() {
-                    values = [
+                let values = if message.get_live_valid() {
+                    [
                         message.get_lat_accel_factor_filtered(),
                         message.get_lat_accel_offset_filtered(),
                         message.get_friction_coefficient_filtered(),
                     ]
-                    .map(f64::from);
+                    .map(f64::from)
+                } else {
+                    std::array::from_fn(|i| estimator.filters[i].value())
+                };
+                let decay = f64::from(message.get_decay());
+                if !decay.is_finite() || decay < 0. || !values.iter().all(|v| v.is_finite()) {
+                    return Err(Error::Contract("invalid cached torque filter"));
                 }
                 let points = message.get_points()?;
-                estimator.decay = f64::from(message.get_decay());
+                if points.len() as usize > crate::buckets::MAX_POINTS {
+                    return Err(Error::Contract("too many cached torque points"));
+                }
+                // Decode into a temporary set. A corrupt tail must not leave
+                // the first rows or a different decay in the live estimator.
+                let mut buckets = estimator.buckets.clone();
                 for point in points.iter() {
                     let point = point?;
                     if point.len() != 2 {
@@ -76,19 +86,20 @@ pub fn restore(
                             "cached torque point must contain two entries",
                         ));
                     }
-                    estimator
-                        .buckets
-                        .add(f64::from(point.get(0)), f64::from(point.get(1)));
+                    let x = f64::from(point.get(0));
+                    let y = f64::from(point.get(1));
+                    if !x.is_finite() || !y.is_finite() || y.abs() > 1. {
+                        return Err(Error::Contract("invalid cached torque point"));
+                    }
+                    buckets.add(x, y);
                 }
+                estimator.buckets = buckets;
+                estimator.decay = decay;
+                estimator.filters = values.map(|v| FirstOrderFilter::new(v, decay, 0.05, true));
             }
         }
         Ok(())
     })();
-    if estimator.decay + 0.05 == 0. {
-        return Err(Error::Contract("cached filter decay divides by zero"));
-    }
-    estimator.filters =
-        values.map(|value| FirstOrderFilter::new(value, estimator.decay, 0.05, true));
     Ok(result.err())
 }
 pub fn input(event: event::Reader<'_>) -> Result<Input, Error> {
@@ -110,7 +121,18 @@ pub fn input(event: event::Reader<'_>) -> Result<Input, Error> {
                 pressed: value.get_steering_pressed(),
             }
         }
-        event::LiveDelay(value) => Input::Delay(f64::from(value?.get_lateral_delay())),
+        event::LiveDelay(value) => {
+            let value = value?;
+            let delay = f64::from(value.get_lateral_delay());
+            // carOutput torque comes after controlsd's laneless smoothing, which
+            // the delay now includes (lagd measures from before it).
+            let adjust = delay.is_finite() && delay >= 0. && value.get_from_controls_target();
+            Input::Delay(if adjust {
+                (delay - crate::CONTROLS_LATERAL_SMOOTH_S).max(0.)
+            } else {
+                delay
+            })
+        }
         event::LiveCalibration(value) => {
             Input::Calibration(value?.get_rpy_calib()?.iter().map(f64::from).collect())
         }
@@ -163,4 +185,52 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
         }
     }
     Ok(serialize::write_message_to_words(&builder))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::random::RandomState;
+
+    #[test]
+    fn a_bad_cache_restores_neither_filters_nor_partial_points() -> Result<(), Error> {
+        let mut cp = Builder::new_default();
+        let _ = cp.init_root::<car_params::Builder>();
+        let previous = serialize::write_message_to_words(&cp);
+        let rng = RandomState::seeded(3);
+        let mut estimator = Estimator::new(car(&previous)?, (false, false), rng);
+        let mut packet = Packet {
+            raw: [0.; 3],
+            filtered: [2., -0.125, 0.25],
+            live_valid: true,
+            use_params: true,
+            points: Some(vec![[0.1, 1., 0.2], [0.2, 1., f64::NAN]]),
+            count: 2,
+            percent: 0,
+            decay: 100.,
+            resets: 1.,
+        };
+        let mut apply = |packet: &Packet| {
+            let bytes = encode(packet, 123, true)?;
+            restore(&mut estimator, Some(&previous), Some(&bytes))
+        };
+        assert!(apply(&packet)?.is_some());
+        packet.points.as_mut().unwrap()[1][2] = 0.3;
+        packet.decay = f64::NAN;
+        assert!(apply(&packet)?.is_some());
+        packet.decay = 100.;
+        packet.filtered[1] = f64::INFINITY;
+        assert!(apply(&packet)?.is_some());
+        assert!(estimator.buckets.is_empty());
+        assert_eq!(estimator.decay, 50.);
+        assert_eq!(estimator.filters[1].value(), 0.);
+        packet.filtered[1] = -0.125;
+        let bytes = encode(&packet, 456, true)?;
+        let error = restore(&mut estimator, Some(&previous), Some(&bytes))?;
+        assert!(error.is_none());
+        assert_eq!(estimator.buckets.len(), 2);
+        assert_eq!(estimator.decay, 100.);
+        assert_eq!(estimator.filters[1].value(), -0.125);
+        Ok(())
+    }
 }

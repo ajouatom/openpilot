@@ -8,7 +8,7 @@ use crate::{
     graph::{Binding, View},
     Error,
 };
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 #[cfg(test)]
 mod tests;
@@ -18,11 +18,9 @@ enum Step {
     Copy { source: usize, destination: usize },
 }
 
-/// A kernel call's argument block, kept so an input can be rebound.
+/// The immutable graph owns the views and scalars of this call.
 struct KernelArgs {
-    kernel: usize,
-    views: Vec<usize>,
-    scalars: Vec<u32>,
+    call: usize,
     buffer: usize,
 }
 
@@ -32,7 +30,8 @@ struct Model<D: Driver> {
     allocations: Vec<usize>,
     steps: Vec<Step>,
     entries: Vec<Vec<Step>>,
-    kernel_args: Vec<KernelArgs>,
+    /// Only graph inputs used exclusively by kernels can be rebound.
+    input_kernels: HashMap<usize, Vec<KernelArgs>>,
     /// Graph allocation -> GPU address of the external memory bound to it.
     external: Vec<Option<u64>>,
 }
@@ -73,7 +72,12 @@ impl QcomModel {
     /// `address..address + len` must stay mapped, at the same address, for
     /// this model's lifetime; the GPU reads it during every later run that
     /// uses `name`.
-    pub unsafe fn bind_input(&mut self, name: &str, address: usize, len: usize) -> Result<(), Error> {
+    pub unsafe fn bind_input(
+        &mut self,
+        name: &str,
+        address: usize,
+        len: usize,
+    ) -> Result<(), Error> {
         self.0.bind_input(name, address as u64, len)
     }
     pub fn run(&mut self) -> Result<(), Error> {
@@ -121,14 +125,23 @@ impl<D: Driver> Model<D> {
             program_addresses.push(device.address(buffer, 0, program.image().len())?);
         }
         let mut calls = Vec::with_capacity(bundle.graph.calls.len());
-        let mut kernel_args = Vec::new();
+        let mut input_kernels: HashMap<usize, Vec<KernelArgs>> = bundle
+            .graph
+            .inputs
+            .iter()
+            .map(|input| (bundle.graph.views[input.view].allocation, Vec::new()))
+            .collect();
+        let mut arguments = Vec::new();
         let mut command_words = 0_usize;
-        for call in &bundle.graph.calls {
+        for (index, call) in bundle.graph.calls.iter().enumerate() {
             match call {
                 Call::Copy {
                     source,
                     destination,
                 } => {
+                    // Host copies always refer to the internal storage.
+                    input_kernels.remove(&bundle.graph.views[*source].allocation);
+                    input_kernels.remove(&bundle.graph.views[*destination].allocation);
                     calls.push(Step::Copy {
                         source: *source,
                         destination: *destination,
@@ -142,7 +155,7 @@ impl<D: Driver> Model<D> {
                     local,
                 } => {
                     let program = &bundle.programs[*kernel];
-                    let mut arguments = Vec::new();
+                    arguments.clear();
                     for (view, specs) in views.iter().zip(&bundle.graph.kernels[*kernel].arguments)
                     {
                         let view = &bundle.graph.views[*view];
@@ -157,12 +170,18 @@ impl<D: Driver> Model<D> {
                     let buffer = device.allocate(bytes.len())?;
                     device.write(buffer, 0, &bytes)?;
                     let args = device.address(buffer, 0, bytes.len())?;
-                    kernel_args.push(KernelArgs {
-                        kernel: *kernel,
-                        views: views.clone(),
-                        scalars: scalars.clone(),
-                        buffer,
-                    });
+                    for &view in views {
+                        let allocation = bundle.graph.views[view].allocation;
+                        if let Some(users) = input_kernels.get_mut(&allocation) {
+                            // Several views of one allocation can feed the same call.
+                            if users.last().is_none_or(|user| user.call != index) {
+                                users.push(KernelArgs {
+                                    call: index,
+                                    buffer,
+                                });
+                            }
+                        }
+                    }
                     let mut commands = ProgramImage::memory_barrier(dummy);
                     commands.extend(program.dispatch(&Dispatch {
                         program: program_addresses[*kernel],
@@ -207,7 +226,7 @@ impl<D: Driver> Model<D> {
             allocations,
             steps,
             entries,
-            kernel_args,
+            input_kernels,
             external,
         })
     }
@@ -248,18 +267,35 @@ impl<D: Driver> Model<D> {
             return Ok(());
         }
         let graph = &self.bundle.graph;
-        for call in &self.kernel_args {
-            if !call.views.iter().any(|&v| graph.views[v].allocation == allocation) {
-                continue;
-            }
-            let mut arguments = Vec::new();
-            for (&view, specs) in call.views.iter().zip(&graph.kernels[call.kernel].arguments) {
+        let users = self
+            .input_kernels
+            .get(&allocation)
+            .ok_or(Error::Contract("QCOM input cannot be bound externally"))?;
+        let mut arguments = Vec::new();
+        let mut pending = Vec::with_capacity(users.len());
+        for user in users {
+            let Call::Kernel {
+                kernel,
+                views,
+                scalars,
+                ..
+            } = &graph.calls[user.call]
+            else {
+                return Err(Error::Contract("expected a QCOM kernel"));
+            };
+            arguments.clear();
+            for (&view, specs) in views.iter().zip(&graph.kernels[*kernel].arguments) {
                 let view = &graph.views[view];
-                let base = match (view.allocation == allocation, address) {
-                    (true, Some(external)) => external
+                let binding = if view.allocation == allocation {
+                    address
+                } else {
+                    self.external[view.allocation]
+                };
+                let base = match binding {
+                    Some(external) => external
                         .checked_add(view.offset as u64)
                         .ok_or(Error::Limit("QCOM address"))?,
-                    _ => self.device.address(
+                    None => self.device.address(
                         self.allocations[view.allocation],
                         view.offset,
                         view.bytes,
@@ -267,8 +303,12 @@ impl<D: Driver> Model<D> {
                 };
                 arguments.extend(specs.iter().map(|spec| spec.bind(base)));
             }
-            let bytes = self.bundle.programs[call.kernel].arguments(&arguments, &call.scalars)?;
-            self.device.write(call.buffer, 0, &bytes)?;
+            let bytes = self.bundle.programs[*kernel].arguments(&arguments, scalars)?;
+            pending.push((user.buffer, bytes));
+        }
+        // Preserve the old bindings if a later kernel cannot encode its arguments.
+        for (buffer, bytes) in pending {
+            self.device.write(buffer, 0, &bytes)?;
         }
         self.external[allocation] = address;
         Ok(())
@@ -277,26 +317,20 @@ impl<D: Driver> Model<D> {
     fn bind_input(&mut self, name: &str, address: u64, len: usize) -> Result<(), Error> {
         let view = self.binding(&self.bundle.graph.inputs, name)?;
         let allocation = view.allocation;
-        // Only a whole, kernel-only input: a host-side copy step or another
-        // view at an offset would still use the internal buffer.
+        let memory = &self.bundle.graph.allocations[allocation];
         if view.offset != 0
             || len != view.bytes
-            || self.bundle.graph.allocations[allocation].bytes != view.bytes
-            || self.bundle.graph.allocations[allocation].weight_offset.is_some()
-            || self.bundle.graph.calls.iter().any(|call| matches!(call,
-                Call::Copy { source, destination }
-                    if self.bundle.graph.views[*source].allocation == allocation
-                        || self.bundle.graph.views[*destination].allocation == allocation))
+            || memory.bytes != view.bytes
+            || memory.weight_offset.is_some()
+            || !self.input_kernels.contains_key(&allocation)
         {
             return Err(Error::Contract("QCOM input cannot be bound externally"));
         }
-        let address = self.device.external(address, len)?;
+        let address = self.device.external(address, len, &self.external)?;
         self.rebind(allocation, Some(address))
     }
 
     fn write_input(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
-        let allocation = self.binding(&self.bundle.graph.inputs, name)?.allocation;
-        self.rebind(allocation, None)?;
         let view = self.binding(&self.bundle.graph.inputs, name)?;
         if bytes.len() != view.bytes {
             return Err(Error::Size {
@@ -304,8 +338,10 @@ impl<D: Driver> Model<D> {
                 actual: bytes.len(),
             });
         }
+        let (allocation, offset) = (view.allocation, view.offset);
         self.device
-            .write(self.allocations[view.allocation], view.offset, bytes)
+            .write(self.allocations[allocation], offset, bytes)?;
+        self.rebind(allocation, None)
     }
 
     fn read_output(&self, name: &str) -> Result<&[u8], Error> {

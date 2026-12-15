@@ -75,14 +75,16 @@ impl Matcher {
             return true;
         }
         let continuing = moving.zip(time).is_some_and(|(moving, now)| {
-            self._stationary_closer_challenger_identity.as_ref() == Some(&moving.point.identity())
+            self._stationary_closer_challenger_identity
+                .as_ref()
+                .is_some_and(|id| moving.point.has_identity(id))
                 && self._stationary_closer_challenger_since_s.is_some()
                 && self
                     ._stationary_closer_challenger_last_point
                     .as_ref()
                     .zip(self._stationary_closer_challenger_last_time_s)
                     .is_some_and(|(previous, time)| {
-                        position_continuous(previous, time, &moving.point, now)
+                        time < now && position_continuous(previous, time, &moving.point, now)
                     })
         });
         let mut gain = STATIONARY_CLOSER_HANDOFF_MIN_COST_GAIN;
@@ -142,7 +144,7 @@ impl Matcher {
             |(((stationary, moving), vision), now)| {
                 vision.probability >= STATIONARY_CLOSER_HANDOFF_MIN_VISION_PROB
                     && now.is_finite()
-                    && stationary.point.identity() != moving.point.identity()
+                    && stationary.point.track_id != moving.point.track_id
                     && stationary.point.source == "frontRadar"
                     && moving.point.source == stationary.point.source
                     && stationary.point.measured
@@ -193,7 +195,7 @@ impl Matcher {
             .unwrap_or_else(|| maximum(0., 1. - matched.score));
         self._stationary_path_outlier_since_s = None;
         self._stationary_front_departure_since_s = None;
-        self.reset_stationary_challenger();
+        self.reset_stationary_handoffs();
     }
 }
 
@@ -256,6 +258,9 @@ mod tests {
                 } else {
                     0.
                 };
+            if interruption == "adopt" && i == 3 {
+                matcher.adopt_closer_handoff(&moving, vision, stamp);
+            }
             let observation = (!(interruption == "vision" && i == 2)).then_some(vision);
             matcher.closer_handoff_ready(Some(&stationary), Some(&moving), observation, Some(stamp))
         })
@@ -268,6 +273,7 @@ mod tests {
                 ("none", Some(4)),
                 ("id", Some(7)),
                 ("gap", Some(7)),
+                ("adopt", Some(7)),
                 ("vision", Some(7)),
                 ("parallel", None),
             ] {

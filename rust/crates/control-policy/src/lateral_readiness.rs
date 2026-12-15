@@ -85,6 +85,17 @@ pub struct Lane<'a> {
     pub curvatures: &'a [f64],
     pub distances: &'a [f64],
 }
+impl Lane<'_> {
+    // The startup gate latches. Each later plan still needs its own check.
+    pub fn ready(self, service: Service) -> bool {
+        service.ready()
+            && self.solution_valid
+            && [self.psis, self.curvatures, self.distances]
+                .into_iter()
+                .all(|values| values.len() == 17 && values.iter().all(|value| value.is_finite()))
+    }
+}
+
 pub struct Inputs<'a> {
     pub state: &'a State,
     pub live: &'a LiveParameters,
@@ -115,14 +126,7 @@ impl Inputs<'_> {
         {
             return false;
         }
-        !self.lane.use_lane_lines
-            || (services.lane.ready()
-                && self.lane.solution_valid
-                && [self.lane.psis, self.lane.curvatures, self.lane.distances]
-                    .into_iter()
-                    .all(|values| {
-                        values.len() == 17 && values.iter().all(|value| value.is_finite())
-                    }))
+        !self.lane.use_lane_lines || self.lane.ready(services.lane)
     }
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -135,5 +139,50 @@ impl Gate {
             self.ready = inputs.state.services.boundary.ready() && inputs.ready();
         }
         self.ready
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_solution_requires_delivery_and_three_complete_finite_horizons() {
+        let service = Service {
+            seen: true,
+            alive: true,
+            valid: true,
+            checks: true,
+        };
+        let samples = [0.; 17];
+        let mut lane = Lane {
+            use_lane_lines: true,
+            solution_valid: true,
+            psis: &samples,
+            curvatures: &samples,
+            distances: &samples,
+        };
+        assert!(lane.ready(service));
+        assert!(!lane.ready(Service::default()));
+        let stale = Service {
+            checks: false,
+            ..service
+        };
+        assert!(!lane.ready(stale));
+        lane.solution_valid = false;
+        assert!(!lane.ready(service));
+        lane.solution_valid = true;
+        lane.distances = &samples[..16];
+        assert!(!lane.ready(service));
+        lane.distances = &samples;
+        let mut broken = samples;
+        broken[16] = f64::NAN;
+        lane.curvatures = &broken;
+        assert!(!lane.ready(service));
+        lane.curvatures = &samples;
+        lane.psis = &[];
+        assert!(!lane.ready(service));
+        lane.psis = &samples;
+        assert!(lane.ready(service));
     }
 }

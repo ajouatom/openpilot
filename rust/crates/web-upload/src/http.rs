@@ -4,15 +4,28 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    io::{Cursor, Read, Seek},
+    io::{self, Cursor, Read, Seek},
     time::{Duration, Instant},
 };
 use ureq::RequestExt;
 
+pub(crate) trait Replayable: Read {
+    fn restart(&mut self) -> io::Result<()>;
+}
+
 pub(crate) enum Body<'a> {
     Empty,
     Bytes(Cursor<Vec<u8>>),
-    Stream(&'a mut dyn Read),
+    Stream(&'a mut dyn Replayable),
+}
+impl Body<'_> {
+    pub(crate) fn restart(&mut self) -> io::Result<()> {
+        match self {
+            Self::Empty => Ok(()),
+            Self::Bytes(cursor) => cursor.rewind(),
+            Self::Stream(stream) => stream.restart(),
+        }
+    }
 }
 impl Read for Body<'_> {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
@@ -113,9 +126,7 @@ impl Client {
                         ) =>
                 {
                     retry_connection = false;
-                    if let Body::Bytes(cursor) = &mut body {
-                        cursor.rewind()?;
-                    }
+                    body.restart()?;
                     continue;
                 }
                 Err(error) => return Err(error.into()),
@@ -134,7 +145,8 @@ impl Client {
                     return Err(Error::Source(format!("exceeded {limit} redirects")));
                 }
                 let next = url.join(location)?;
-                if url.origin() != next.origin() {
+                let cross_origin = url.origin() != next.origin();
+                if cross_origin {
                     headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
                 }
                 let switch = status == 303
@@ -146,8 +158,12 @@ impl Client {
                     if self.requests {
                         headers.retain(|name, _| !name.eq_ignore_ascii_case("content-type"));
                     }
-                } else if let Body::Bytes(cursor) = &mut body {
-                    cursor.rewind()?;
+                } else {
+                    // Never forward a route file to a different origin on redirect.
+                    if cross_origin && matches!(body, Body::Stream(_)) {
+                        return Err(Error::Source("cross-origin upload redirect".into()));
+                    }
+                    body.restart()?;
                 }
                 count += 1;
                 url = next;

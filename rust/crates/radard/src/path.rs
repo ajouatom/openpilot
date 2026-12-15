@@ -14,9 +14,11 @@ pub struct Projection {
     pub d_path: f64,
 }
 
+type PathKey = std::sync::Arc<[[f64; 2]]>;
+
 #[derive(Clone, Debug)]
 pub struct Path {
-    key: Vec<[f64; 2]>,
+    key: PathKey,
 }
 
 impl Path {
@@ -30,9 +32,7 @@ impl Path {
                 "model path is required for dPath prediction",
             ));
         }
-        Ok(Self {
-            key: input.to_vec(),
-        })
+        Ok(Self { key: input.into() })
     }
 
     pub fn project(&self, x: f64, y: f64) -> Projection {

@@ -41,6 +41,19 @@ impl Driver for FakeDriver {
             events: self.events.clone(),
         })
     }
+    fn map_user(&mut self, address: u64, size: usize) -> io::Result<u64> {
+        assert_eq!((address & 0xfff, size & 0xfff), (0, 0));
+        self.events.borrow_mut().push("map_user");
+        if self.fail == Some("map_range") {
+            return Ok(u64::MAX - 4095);
+        }
+        Ok(address)
+    }
+    fn unmap_user(&mut self, gpu: u64) -> io::Result<()> {
+        assert_eq!(gpu & 0xfff, 0);
+        self.events.borrow_mut().push("unmap_user");
+        Ok(())
+    }
     fn submit(&mut self, _address: u64, _size: usize) -> io::Result<u32> {
         self.events.borrow_mut().push("submit");
         if self.fail == Some("submit") {
@@ -74,6 +87,40 @@ fn device(fail: Option<&'static str>) -> (Device<FakeDriver>, Rc<RefCell<Vec<&'s
         }),
         events,
     )
+}
+
+#[test]
+fn external_cache_rollover_preserves_every_bound_input() {
+    let (mut device, events) = device(None);
+    let mut active = Vec::new();
+    for page in 1..=64 {
+        let host = page * 4096 + 8;
+        let gpu = device.external(host, 32, &active).unwrap();
+        assert_eq!(gpu, host);
+        active.push(Some(gpu));
+    }
+    assert!(device.external(65 * 4096, 32, &active).is_err());
+    assert_eq!(events.borrow().len(), 64);
+    active[1] = None;
+    assert_eq!(device.external(65 * 4096, 32, &active).unwrap(), 65 * 4096);
+    assert_eq!(device.externals.len(), 64);
+    assert!(device.externals.iter().all(|entry| entry.2 != 2 * 4096 + 8));
+    for &gpu in active.iter().flatten() {
+        assert_eq!(device.external(gpu, 32, &active).unwrap(), gpu);
+    }
+    assert_eq!(&events.borrow()[64..], &["unmap_user", "map_user"]);
+}
+
+#[test]
+fn overflowing_page_ranges_never_enter_the_cache() {
+    let (mut invalid, events) = device(None);
+    assert!(invalid.external(0x1001, usize::MAX, &[]).is_err());
+    assert!(invalid.external(u64::MAX - 2, 8, &[]).is_err());
+    assert!(events.borrow().is_empty());
+    let (mut overflow, events) = device(Some("map_range"));
+    assert!(overflow.external(0x1000, 4096, &[]).is_err());
+    assert!(overflow.externals.is_empty());
+    assert_eq!(&*events.borrow(), &["map_user", "unmap_user"]);
 }
 
 #[test]

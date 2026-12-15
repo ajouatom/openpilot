@@ -271,13 +271,18 @@ mod navigation_tests {
     fn carrot_n16_is_a_valid_navigation_graph_with_59_packed_floats() {
         let spec = ModelSpec::parse(include_bytes!("../data/n16.json")).unwrap();
         assert!(spec.stateful() && spec.navigation());
-        assert_eq!(spec.packed_count(Version::V3).unwrap(), 12 + NAVIGATION_FLOATS);
+        assert_eq!(
+            spec.packed_count(Version::V3).unwrap(),
+            12 + NAVIGATION_FLOATS
+        );
         // Half a navigation contract, or the wrong map shape, is refused.
         let mut half = spec.clone();
         half.input_shapes.remove("nav_map");
         assert!(half.validate().is_err());
         let mut wrong = spec.clone();
-        wrong.input_shapes.insert("nav_map".into(), vec![1, 1, 128, 128]);
+        wrong
+            .input_shapes
+            .insert("nav_map".into(), vec![1, 1, 128, 128]);
         assert!(wrong.validate().is_err());
         let legacy = ModelSpec::parse(LEGACY_JSON.as_bytes()).unwrap();
         assert!(!legacy.navigation());

@@ -8,13 +8,14 @@ use crate::{
     curve::{curve_speed, CurveInput, VisionCurveSpeed},
     geos::Geos,
     owner::Owner,
-    route::{RouteInput, RouteUpdate},
+    route::{RouteInput, RouteRef},
     serv::{merge::Place, TickInput},
     Error,
 };
 use openpilot_messaging::runtime::{PubMaster, SubMaster};
 use openpilot_params::Params;
 use std::{
+    fmt::Write as _,
     sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     time::Duration,
 };
@@ -26,8 +27,6 @@ const PARAMS_EVERY: u32 = 20;
 static PARAMS_TICK: AtomicU32 = AtomicU32::new(0);
 static CURVE_FACTOR_BITS: AtomicU64 = AtomicU64::new(0);
 static ONROAD: AtomicBool = AtomicBool::new(false);
-/// When the last carrotNavi lane record arrived; older than 3 s is dropped.
-static LANE_GUIDE_AT: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Tick<'a> {
     pub owner: &'a mut Owner,
     pub sub: &'a mut SubMaster,
@@ -70,7 +69,7 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         );
     }
     let onroad = ONROAD.load(Ordering::Relaxed);
-    let inputs = bus::read(&sub.state, gps)?;
+    let mut inputs = bus::read(&sub.state, gps)?;
     let mono = clock::monotonic();
     network_connected.store(inputs.network_connected, Ordering::Relaxed);
     let navd_updated = inputs.navd_route.is_some();
@@ -81,47 +80,47 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
             &crate::wire::route(&coordinates, clock::timestamp()?)?,
         )?;
     }
-    if let Some(payload) = inputs.v2.clone() {
-        let lane = &payload.lane_current;
-        owner.serv.nav.lane_guide = lane
-            .meta
-            .present
-            .then(|| {
-                crate::serv::types::LaneGuide::from_tmap(
-                    lane.visible,
-                    lane.count,
-                    lane.current_lane,
-                    lane.distance_m,
-                    &lane.available,
-                )
-            })
-            .flatten();
-        LANE_GUIDE_AT.store(mono.to_bits(), Ordering::Relaxed);
+    if let Some(payload) = inputs.v2.take() {
         owner.navigation.accept_v2(payload, mono);
     } else if !inputs.v2_alive {
         owner.navigation.v2_transport_lost(mono);
-    }
-    if mono - f64::from_bits(LANE_GUIDE_AT.load(Ordering::Relaxed)) > 3. {
-        owner.serv.nav.lane_guide = None;
     }
     let odometer = inputs.selfdrive_alive.then_some(inputs.distance_traveled);
     let projected = owner
         .navigation
         .select(mono, odometer)
         .map_err(Error::Contract)?;
-    let action = owner.serv.project(projected.clone());
+    let guide = owner
+        .navigation
+        .lane_for(&projected, mono)
+        .and_then(|lane| {
+            crate::serv::types::LaneGuide::from_tmap(
+                lane.visible,
+                lane.count,
+                lane.current_lane,
+                lane.distance_m,
+                &lane.available,
+            )
+        });
+    let action = owner.serv.project(projected);
+    owner.serv.nav.lane_guide = guide;
     if let Some(action) = action {
         writes.send(Write::Traffic(action))?;
     }
-    let route_update = projected.selection.snapshot.as_ref().map(|s| RouteUpdate {
-        session_id: projected.session_id.clone(),
-        sequence: i64::try_from(projected.sequences[4]).unwrap_or(i64::MAX),
-        present: s.control.route_present,
-        polyline: s.control.route_points.clone(),
-        force: navd_updated,
-        onroad,
+    let route_update = owner.serv.projected.as_ref().and_then(|p| {
+        let control = &p.selection.snapshot.as_ref()?.control;
+        Some(RouteRef {
+            session_id: &p.session_id,
+            sequence: i64::try_from(p.sequences[4]).unwrap_or(i64::MAX),
+            points: if control.route_present {
+                &control.route_points
+            } else {
+                &[]
+            },
+            onroad,
+        })
     });
-    if let Some(coordinates) = owner.route.update(route_update, navd_updated)? {
+    if let Some(coordinates) = owner.route.update_borrowed(route_update, navd_updated)? {
         publisher.send(
             "navRoute",
             &crate::wire::route(&coordinates, clock::timestamp()?)?,
@@ -170,13 +169,13 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         },
         geos,
     )?;
-    let paths = preview
-        .points
-        .iter()
-        .zip(&preview.distances)
-        .map(|(p, d)| format!("{:.2},{:.2},{d:.2}", p.0, p.1))
-        .collect::<Vec<_>>()
-        .join(";");
+    let mut paths = String::with_capacity(preview.points.len() * 24);
+    for (p, d) in preview.points.iter().zip(&preview.distances) {
+        if !paths.is_empty() {
+            paths.push(';');
+        }
+        let _ = write!(paths, "{:.2},{:.2},{d:.2}", p.0, p.1);
+    }
     if refresh {
         owner.serv.settings = crate::serv::settings::Settings::read(params)?;
         let need_links = owner.serv.settings.atc_lane_count || owner.serv.settings.atc_merge;
@@ -188,11 +187,12 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         } else {
             None
         };
-        owner.serv.nav.merge_ahead = if owner.serv.settings.atc_merge {
-            merge_ahead(owner)
-        } else {
-            None
-        };
+    }
+    if !owner.route.active || !owner.serv.settings.atc_merge || owner.serv.off_route {
+        owner.serv.merge = Default::default();
+        owner.serv.nav.merge_ahead = None;
+    } else if refresh {
+        owner.serv.nav.merge_ahead = merge_ahead(owner);
     }
     let decision = owner.serv.tick(TickInput {
         now: mono,
@@ -202,7 +202,8 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         vision_speed: vturn,
         route_speed: preview.speed,
         gps: inputs.gps.clone(),
-        nav_instruction: inputs.instruction.clone(),
+        nav_instruction: inputs.instruction.take(),
+        lane_change_wait: inputs.lane_change_wait,
     });
     let remote = owner
         .peers

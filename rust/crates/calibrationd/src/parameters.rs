@@ -14,8 +14,17 @@ pub fn parse_float(bytes: &[u8]) -> Result<f64, Error> {
     if bytes.is_empty() {
         return Ok(0.0);
     }
-    let mut terminated = bytes.to_vec();
-    terminated.push(0);
+    let mut small = [0; 65];
+    let mut large;
+    let terminated: &[u8] = if bytes.len() < small.len() {
+        small[..bytes.len()].copy_from_slice(bytes);
+        &small
+    } else {
+        large = Vec::with_capacity(bytes.len() + 1);
+        large.extend_from_slice(bytes);
+        large.push(0);
+        &large
+    };
     let start = terminated.as_ptr().cast();
     let mut end = std::ptr::null_mut();
     // SAFETY: the NUL-terminated buffer and writable end pointer outlive strtof; errno is thread-local.
@@ -90,5 +99,26 @@ impl Drop for PendingWrites {
         {
             eprintln!("calibrationd: Params writer panicked");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_float;
+
+    #[test]
+    fn short_and_long_values_keep_strtof_prefix_and_range_semantics() {
+        for length in [6, 63, 64, 65, 128] {
+            let mut value = vec![b' '; length - 6];
+            value.extend_from_slice(b"-1.25x");
+            assert_eq!(parse_float(&value).unwrap(), -1.25);
+            value.truncate(length - 6);
+            value.extend_from_slice(b"1e9999");
+            assert!(parse_float(&value).is_err());
+        }
+        assert_eq!(parse_float(b"").unwrap(), 0.);
+        assert_eq!(parse_float(b"12\0.5").unwrap(), 12.);
+        assert!(parse_float(b"NaN").unwrap().is_nan());
+        assert!(parse_float(b"invalid").is_err());
     }
 }

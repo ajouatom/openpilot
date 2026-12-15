@@ -283,6 +283,11 @@ model such as N16 directly. NOO therefore works from a destination chosen on the
 position is the phone's while it is fresh, otherwise the freshest GPS fix, and the last position is kept while
 the car stands in P.
 
+While a navigation model drives, a `NOO` badge shows beside the model badge on the device's driving screen (C3 and
+C4) and beside the temperature at the bottom left of Carrot Vision. **Green** means the route map reaches the model,
+**white text** that it waits without a destination, and **orange text** that guidance is running but no route map
+reaches the model. It stays hidden while the internal model drives and while Carrot Vision plays a replay.
+
 The left panel shows the black-and-white route map the navigation model receives. It is rendered only while
 this page is open, Cluster HUD mode is `7`, or a navigation model or eGPU uses it. Without a destination, a
 position or guidance, the page shows why.

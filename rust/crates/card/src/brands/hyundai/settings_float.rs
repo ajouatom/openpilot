@@ -23,7 +23,10 @@ fn parse(bytes: &[u8], key: &str) -> Result<f64, Error> {
     }
     let start = end;
     for name in ["infinity", "inf", "nan"] {
-        if value[start..].to_ascii_lowercase().starts_with(name) {
+        if value
+            .get(start..start + name.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+        {
             let sign = if bytes.first() == Some(&b'-') {
                 0x8000_0000
             } else {
@@ -79,13 +82,35 @@ fn parse(bytes: &[u8], key: &str) -> Result<f64, Error> {
 mod corrupt_tests {
     #[test]
     fn a_corrupt_setting_reads_as_zero_instead_of_failing_card() {
-        let root = std::env::temp_dir().join(format!("card-settings-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let params = openpilot_params::Params::open(&root, "d").unwrap();
-        for (raw, int, float) in [("12", 12, 12.), ("1.5", 1, 1.5), ("True", 0, 0.), ("\u{ff}x", 0, 0.), ("", 0, 0.)] {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for (raw, int, float) in [
+            ("12", 12, 12.),
+            ("1.5", 1, 1.5),
+            ("True", 0, 0.),
+            ("\u{ff}x", 0, 0.),
+            ("", 0, 0.),
+        ] {
             params.put("CruiseSpeed2", raw.as_bytes()).unwrap();
-            assert_eq!(super::super::parameters::setting_int(&params, "CruiseSpeed2").unwrap(), int, "{raw:?}");
-            assert_eq!(super::read(&params, "CruiseSpeed2").unwrap(), float, "{raw:?}");
+            assert_eq!(
+                super::super::parameters::setting_int(&params, "CruiseSpeed2").unwrap(),
+                int,
+                "{raw:?}"
+            );
+            assert_eq!(
+                super::read(&params, "CruiseSpeed2").unwrap(),
+                float,
+                "{raw:?}"
+            );
         }
+    }
+
+    #[test]
+    fn special_prefixes_are_ascii_case_insensitive() {
+        let parse = |raw: &[u8]| super::parse(raw, "CruiseSpeed2").unwrap();
+        assert_eq!(parse(b" +InFiNiTy"), f64::INFINITY);
+        assert_eq!(parse(b"-iNf"), f64::NEG_INFINITY);
+        assert!(parse(b"NaN(3)").is_nan());
+        assert_eq!(parse("1.25배".as_bytes()), 1.25);
     }
 }

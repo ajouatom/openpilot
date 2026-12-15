@@ -26,7 +26,7 @@ pub struct TrafficStopModelLeadMatcher {
 }
 
 impl TrafficStopModelLeadMatcher {
-    fn clear_pending(&mut self) {
+    pub(crate) fn clear_pending(&mut self) {
         self.distances.clear();
         self.velocities.clear();
         self.match_count = 0;
@@ -38,6 +38,14 @@ impl TrafficStopModelLeadMatcher {
     }
 
     pub fn update(&mut self, input: &ModelLeadInput) -> Result<f64, Error> {
+        self.update_frame(input, true)
+    }
+
+    pub(crate) fn update_frame(
+        &mut self,
+        input: &ModelLeadInput,
+        model_updated: bool,
+    ) -> Result<f64, Error> {
         if !input.stop_active || input.active_lead {
             self.reset();
             return Ok(0.);
@@ -59,6 +67,9 @@ impl TrafficStopModelLeadMatcher {
             .all(|value| value.is_finite())
         {
             self.clear_pending();
+            return Ok(0.);
+        }
+        if !model_updated {
             return Ok(0.);
         }
         self.distances.push(input.lead_distance);
@@ -105,5 +116,38 @@ pub fn obstacle_distance(stop: f64, cruise: f64, adjustment: f64) -> Result<f64,
         Ok(cruise + release * (signal - cruise))
     } else {
         Ok(signal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_match_needs_five_camera_observations_and_a_live_lead_cancels_it() -> Result<(), Error> {
+        let mut matcher = TrafficStopModelLeadMatcher::default();
+        let mut input = ModelLeadInput {
+            stop_active: true,
+            allow_confirmation: true,
+            active_lead: false,
+            stop_distance: 10.,
+            lead_probability: 0.95,
+            lead_distance: 11.,
+            lead_velocity: 0.,
+            lead_x_std: 0.5,
+            lead_y_std: 0.1,
+            lead_v_std: 0.1,
+        };
+        for _ in 0..4 {
+            assert_eq!(matcher.update_frame(&input, true)?, 0.);
+            assert_eq!(matcher.update_frame(&input, false)?, 0.);
+        }
+        assert_eq!(matcher.update_frame(&input, true)?, 2.);
+        assert_eq!(matcher.update_frame(&input, false)?, 2.);
+        input.active_lead = true;
+        assert_eq!(matcher.update_frame(&input, false)?, 0.);
+        input.active_lead = false;
+        assert_eq!(matcher.update_frame(&input, true)?, 0.);
+        Ok(())
     }
 }

@@ -5,19 +5,23 @@ use openpilot_control_policy::math::{interp, maximum, minimum};
 impl Tracker {
     pub(super) fn check_path(
         &mut self,
-        input: &Input,
+        input: &Input<impl AsRef<[f64]>>,
         lead: GapLead,
         base: Plan,
+        repeated: bool,
     ) -> Result<Plan, Error> {
-        let front_y =
-            self.ego_y + lead.distance * self.heading.sin() - lead.lateral * self.heading.cos();
-        self.history.push_back((input.now, self.ego_y, front_y));
-        while self
-            .history
-            .front()
-            .is_some_and(|sample| input.now - sample.0 > 0.5)
-        {
-            self.history.pop_front();
+        let sin = self.heading.sin();
+        let cos = self.heading.cos();
+        let front_y = self.ego_y + lead.distance * sin - lead.lateral * cos;
+        if !repeated {
+            self.history.push_back((input.now, self.ego_y, front_y));
+            while self
+                .history
+                .front()
+                .is_some_and(|sample| input.now - sample.0 > 0.5)
+            {
+                self.history.pop_front();
+            }
         }
         let Some(&(old_t, old_y, old_front_y)) = self.history.front() else {
             return Err(Error::Contract("missing lane-change history"));
@@ -41,14 +45,16 @@ impl Tracker {
                 ..base
             });
         }
-        let times = &input.path_t;
+        let times = input.path_t.as_ref();
+        let path_x = input.path_x.as_ref();
+        let path_y = input.path_y.as_ref();
         if times.len() < 6
-            || times.len() != input.path_x.len()
-            || times.len() != input.path_y.len()
+            || times.len() != path_x.len()
+            || times.len() != path_y.len()
             || !times
                 .iter()
-                .chain(&input.path_x)
-                .chain(&input.path_y)
+                .chain(path_x)
+                .chain(path_y)
                 .all(|v| v.is_finite())
             || times.windows(2).any(|pair| pair[1] <= pair[0])
             || times[0] > 0.1
@@ -65,9 +71,9 @@ impl Tracker {
         let mut previous_y = None;
         for sample in 0..61 {
             let time = check_time(sample);
-            let x = interp(time, times, &input.path_x)?;
-            let y = interp(time, times, &input.path_y)?;
-            let predicted = self.ego_y + x * self.heading.sin() + y * self.heading.cos();
+            let x = interp(time, times, path_x)?;
+            let y = interp(time, times, path_y)?;
+            let predicted = self.ego_y + x * sin + y * cos;
             let separation = minimum(
                 direction * (predicted - front_y),
                 direction * (self.ego_y - front_y) + rate * time,

@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -19,7 +19,6 @@ pub(super) struct Transfer {
     pub(super) completed: usize,
     pub(super) logical: u64,
     pub(super) transmitted: u64,
-    pub(super) by_file: HashMap<(usize, String), u64>,
     pub(super) samples: VecDeque<(f64, u64)>,
     pub(super) results: Vec<Option<Value>>,
 }

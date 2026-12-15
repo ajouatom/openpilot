@@ -40,35 +40,25 @@ impl Playback {
         if self.alert != new_alert && (new_alert != 0 || played) {
             self.alert = new_alert;
             self.frame = 0;
-            self.alert_type = alert_type.to_owned();
-        } else if self.alert == new_alert {
-            self.alert_type = alert_type.to_owned();
+        }
+        if self.alert == new_alert && self.alert_type != alert_type {
+            alert_type.clone_into(&mut self.alert_type);
         }
         unsupported.then_some(alert)
     }
     pub fn render(&mut self, output: &mut [f32]) -> Result<(), Error> {
         output.fill(0.);
-        if self.alert != 0 {
-            let sound = self
-                .sounds
-                .iter()
-                .find(|sound| sound.alert == self.alert)
-                .ok_or(Error::Contract("active sound disappeared"))?;
-            if sound.samples.is_empty() {
-                return Err(Error::Contract("empty active sound"));
-            }
-            let offset = self.frame % sound.samples.len();
-            let loops = self.frame / sound.samples.len();
-            // Source deliberately keeps callback-local offset and loops unchanged.
-            if sound.loops.is_none_or(|limit| loops < limit) {
-                for chunk in output.chunks_mut(sound.samples.len() - offset) {
-                    chunk.copy_from_slice(&sound.samples[offset..offset + chunk.len()]);
-                    self.frame = self
-                        .frame
-                        .checked_add(chunk.len())
-                        .ok_or(Error::Contract("sample counter overflow"))?;
-                }
-            }
+        if self.alert == 0 {
+            return Ok(());
+        }
+        let sound = self
+            .sounds
+            .iter()
+            .find(|sound| sound.alert == self.alert)
+            .ok_or(Error::Contract("active sound disappeared"))?;
+        let len = sound.samples.len();
+        if len == 0 {
+            return Err(Error::Contract("empty active sound"));
         }
         // NumPy multiplies the float32 array by its scalar cast to float32.
         let gain = match (self.alert, self.alert_type.as_str()) {
@@ -79,8 +69,25 @@ impl Playback {
             _ => self.volume,
         };
         let volume = gain.to_f32().ok_or(Error::Contract("volume conversion"))?;
-        for sample in output {
-            *sample *= volume;
+        // A callback can contain the end of one pass and the start of the next.
+        // Only advance the playhead for real samples. The unused tail stays silent.
+        let mut written = 0;
+        while written < output.len() {
+            if sound.loops.is_some_and(|limit| self.frame / len >= limit) {
+                break;
+            }
+            let offset = self.frame % len;
+            let count = (len - offset).min(output.len() - written);
+            let next = self
+                .frame
+                .checked_add(count)
+                .ok_or(Error::Contract("sample counter overflow"))?;
+            let chunk = &mut output[written..written + count];
+            for (dst, &src) in chunk.iter_mut().zip(&sound.samples[offset..]) {
+                *dst = src * volume;
+            }
+            self.frame = next;
+            written += count;
         }
         Ok(())
     }
@@ -231,5 +238,67 @@ mod tests {
         assert_eq!(step(1.0, vec![true]), 0);
         assert_eq!(step(1.9, Vec::new()), 0);
         assert_eq!(step(2.0, Vec::new()), 6);
+    }
+
+    fn playback(loops: Option<usize>) -> Playback {
+        let mut player = Playback::new(vec![Sound {
+            alert: 1,
+            samples: vec![1., 2., 3., 4.],
+            loops,
+        }]);
+        player.volume = 1.;
+        assert_eq!(player.update_alert(1), None);
+        player
+    }
+
+    #[test]
+    fn callback_respects_each_clip_boundary() {
+        for (loops, expected, frame) in [
+            (Some(0), [0., 0., 0., 0., 0., 0., 0.], 2),
+            (Some(1), [3., 4., 0., 0., 0., 0., 0.], 4),
+            (Some(2), [3., 4., 1., 2., 3., 4., 0.], 8),
+            (None, [3., 4., 1., 2., 3., 4., 1.], 9),
+        ] {
+            let mut player = playback(loops);
+            player.frame = 2;
+            let mut output = [99.; 7];
+            player.render(&mut output).unwrap();
+            assert_eq!(output, expected);
+            assert_eq!(player.frame, frame);
+        }
+    }
+
+    #[test]
+    fn one_shot_stays_silent_after_the_last_partial_block() {
+        let mut player = playback(Some(1));
+        player.sounds[0].samples = vec![1.; 24_000];
+        player.volume = 0.25;
+        let mut block = [0.; 4096];
+        for _ in 0..6 {
+            player.render(&mut block).unwrap();
+        }
+        assert_eq!(player.frame, 24_000);
+        assert!(block[..3520].iter().all(|&v| v == 0.25));
+        assert!(block[3520..].iter().all(|&v| v == 0.));
+        player.render(&mut block).unwrap();
+        assert_eq!(player.frame, 24_000);
+        assert!(block.iter().all(|&v| v == 0.));
+    }
+
+    #[test]
+    fn driver_alert_gain_is_preserved_across_wraps() {
+        for (id, kind, gain) in [
+            (8, "driverDistracted2/permanent", 0.7_f32),
+            (5, "driverUnresponsive3/permanent", 1.),
+        ] {
+            let mut player = playback(None);
+            player.sounds[0].alert = id;
+            assert_eq!(player.update_alert_with_type(id, kind), None);
+            player.volume = 0.1;
+            player.frame = 3;
+            let mut output = [0.; 3];
+            player.render(&mut output).unwrap();
+            assert_eq!(output, [4. * gain, gain, 2. * gain]);
+        }
     }
 }

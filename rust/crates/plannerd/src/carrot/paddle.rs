@@ -178,14 +178,14 @@ mod tests {
             cruise_kph: f64,
             frames: usize,
         ) {
-            let input = Input {
+            let mut input = Input {
                 car: &self.car,
                 model: &self.model,
                 radar: &self.radar,
                 personality: Personality::Standard,
                 navigation: None,
                 navigation_receive_time: None,
-                mode_checks: false,
+                mode_checks: true,
                 lane_valid: false,
                 model_ns: 0,
                 radar_ns: 0,
@@ -194,6 +194,9 @@ mod tests {
                 yaw_rate: 0.,
             };
             for _ in 0..frames {
+                // Every step is a new camera frame with a current radar observation.
+                input.model_ns = planner.last_model_ns.unwrap_or(0) + 50_000_000;
+                input.radar_ns = input.model_ns;
                 planner
                     .update(
                         &input,
@@ -276,6 +279,20 @@ mod tests {
         scene.run(&mut p, &mut s, 80., 5);
         assert_eq!(p.x_state, XState::E2eStop);
         assert!(p.stop_distance <= before);
+    }
+
+    #[test]
+    fn paddle_stop_refines_its_line_at_speed() {
+        // carrot_functions.py: a paddle stop_hold refines on every frame whose
+        // model plans the stop; the slow-roll refine (< 3 m/s, red) is not it.
+        let ((mut p, mut s), mut scene) = (planner(true), red_scene(Some(8.)));
+        scene.run(&mut p, &mut s, 0., 20);
+        assert_eq!(p.x_state, XState::E2eStop);
+        let before = p.actual_stop_distance;
+        scene.model.position.x = (0..33).map(|i| 20. * f64::from(i) / 32.).collect();
+        scene.run(&mut p, &mut s, 0., 1);
+        // dead reckoning alone would take 0.5 m off
+        assert!(p.actual_stop_distance < before - 1.);
     }
 
     #[test]

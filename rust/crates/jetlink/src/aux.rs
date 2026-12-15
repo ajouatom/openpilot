@@ -49,12 +49,15 @@ pub const MSG_REQ: u16 = 0x4013;
 pub const MSG_RESP: u16 = 0x4014;
 /// xiaoge's local socket.
 pub const SOCKET: &str = "/dev/shm/carrot-jetlink-aux.sock";
-/// Upload piece: one per driving frame, about 3 ms on USB 3.
-const CHUNK: usize = 1 << 20;
+/// Upload piece: one per driving frame. 1 MB pieces pushed the driving
+/// round trip from 30 to 45-57 ms on a Tab S9 Ultra (drive 00000d0e) and
+/// tripped commIssue; 128 KB keeps it near nothing (110 MB in ~45 s).
+const CHUNK: usize = 128 << 10;
 /// Largest local message (a 2 MB input or output and its JSON).
 const MAX_LOCAL: usize = 16 << 20;
-/// Largest model uploaded.
-const MAX_MODEL: u64 = 64 << 20;
+/// Largest model uploaded: the carrot recognizer (lane colour/type, stop line,
+/// obstacles) is ~110 MB with fp16 weights.
+const MAX_MODEL: u64 = 256 << 20;
 /// Longest a local caller may wait for one job.
 const MAX_WAIT: Duration = Duration::from_secs(2);
 /// Only models in xiaoge's asset directory leave the comma.

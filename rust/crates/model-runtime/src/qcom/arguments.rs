@@ -12,19 +12,14 @@ fn write(bytes: &mut [u8], offset: u32, data: &[u8]) -> Result<(), Error> {
 
 impl ProgramImage {
     pub fn arguments(&self, arguments: &[Argument], scalars: &[u32]) -> Result<Vec<u8>, Error> {
-        let buffers: Vec<_> = arguments
-            .iter()
-            .filter_map(|arg| match arg {
-                Argument::Buffer { address } => Some(*address),
-                _ => None,
-            })
-            .collect();
-        let images: Vec<_> = arguments
-            .iter()
-            .filter(|arg| matches!(arg, Argument::Image { .. }))
-            .collect();
-        if buffers.len() + scalars.len() != self.buf_offs.len()
-            || images.len() != (self.ibo_cnt + self.tex_cnt) as usize
+        let buffers = arguments.iter().filter_map(|arg| match arg {
+            Argument::Buffer { address } => Some(*address),
+            _ => None,
+        });
+        let buffer_count = buffers.clone().count();
+        let image_count = arguments.len() - buffer_count;
+        if buffer_count + scalars.len() != self.buf_offs.len()
+            || image_count != (self.ibo_cnt + self.tex_cnt) as usize
         {
             return Err(invalid());
         }
@@ -39,24 +34,27 @@ impl ProgramImage {
                 &value.to_le_bytes(),
             )?;
         }
-        for (index, address) in buffers.iter().enumerate() {
+        for (index, address) in buffers.enumerate() {
             write(&mut bytes, self.buf_offs[index], &address.to_le_bytes())?;
         }
         for (index, value) in scalars.iter().enumerate() {
             write(
                 &mut bytes,
-                self.buf_offs[buffers.len() + index],
+                self.buf_offs[buffer_count + index],
                 &value.to_le_bytes(),
             )?;
         }
-        for (index, image) in images.iter().enumerate() {
+        let images = arguments
+            .iter()
+            .filter(|arg| matches!(arg, Argument::Image { .. }));
+        for (index, image) in images.enumerate() {
             let Argument::Image {
                 address,
                 width,
                 height,
                 pitch,
                 element_bytes,
-            } = **image
+            } = *image
             else {
                 unreachable!()
             };

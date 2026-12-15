@@ -16,6 +16,91 @@ use openpilot_control_policy::{
     vehicle::VehicleModel,
 };
 
+/// The laneless smoothing of the model's curvature in controlsd (carrot c4-v1).
+/// lagd measures the lateral delay from the curvature before this filter
+/// (`desiredCurvatureTarget`), so `liveDelay` includes it; places that need
+/// the actuator alone subtract it. Same value as
+/// `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
+pub const LANELESS_SMOOTH_S: f64 = drive::LANELESS_CURVATURE_SMOOTH_TAU;
+
+/// The model's left/right turn and lane change probabilities (desire indices 1..=4).
+fn keeping_lane(desire: &[f64]) -> bool {
+    desire.get(1..5).is_some_and(|moves| {
+        moves.iter().all(|p| (0.0..=1.0).contains(p)) && moves.iter().sum::<f64>() < 0.2
+    })
+}
+
+// The rate limiter and smoothing must use the same starting point.
+fn curvature_seed(previous: f64, measured: f64, starting: bool) -> f64 {
+    if starting || !previous.is_finite() {
+        measured
+    } else {
+        previous
+    }
+}
+
+fn current_model(input: &Inputs) -> bool {
+    let model = &input.model;
+    input.model_checks && !model.jetlink_latched && model.desired_curvature.is_finite()
+}
+
+// Both the indicator and the optional steering boost consume the cached
+// model. An external adapter may own the lamp on a valid maneuver.
+fn directed_lane_change(input: &Inputs) -> bool {
+    let model = &input.model;
+    input.selfdrive.current
+        && current_model(input)
+        && input.car.can_valid
+        && !input.car.can_timeout
+        && input.car.driving_gear
+        && !input.vehicle_fault
+        && model.lane_change
+        && model.lane_left != model.lane_right
+        && (model.assistant_route != "native" || !model.assistant_id.is_empty())
+}
+
+fn boost_starting(input: &Inputs) -> bool {
+    input.model.lane_change_starting && !input.car.steering_pressed && directed_lane_change(input)
+}
+
+fn lane_signals(input: &Inputs, lateral: bool, reboot: bool) -> (bool, bool, &str) {
+    let model = &input.model;
+    let off = (false, false, "");
+    if reboot || !directed_lane_change(input) {
+        return off;
+    }
+    let id = match model.assistant_route.as_str() {
+        "" | "ordinary" => "",
+        "native" if lateral => model.assistant_id.as_str(),
+        _ => return off,
+    };
+    (model.lane_left, model.lane_right, id)
+}
+
+// liveDelay includes laneless smoothing. The lane path has its own time
+// constant. The nominal actuator delay already excludes that filter.
+fn lane_timing(smooth: f64, setting: f64, live: f64, nominal: f64, meb: bool) -> (f64, f64) {
+    let tau = if smooth.is_finite() && smooth > 0. {
+        smooth * 0.01
+    } else {
+        0.
+    };
+    let delay = if setting.is_finite() && setting > 0. {
+        setting * 0.01
+    } else if !live.is_finite() || live < 0. {
+        if nominal.is_finite() {
+            maximum(nominal, 0.)
+        } else {
+            0.
+        }
+    } else if meb {
+        live
+    } else {
+        maximum(live - LANELESS_SMOOTH_S, 0.)
+    };
+    (delay, tau)
+}
+
 pub struct Command {
     pub enabled: bool,
     pub lateral: bool,
@@ -43,6 +128,9 @@ pub struct Controls {
     pub meb: Option<Pid>,
     pub curvature: f64,
     pub desired: f64,
+    /// The curvature aimed at before controlsd's own smoothing
+    /// (`controlsState.desiredCurvatureTarget`, lagd's input).
+    pub target: f64,
     pub safety_limited: bool,
     pub lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
     pub lateral_started: bool,
@@ -106,6 +194,7 @@ impl Controls {
             meb,
             curvature: 0.,
             desired: 0.,
+            target: 0.,
             safety_limited: false,
             lateral_startup: Default::default(),
             lateral_started: false,
@@ -127,7 +216,9 @@ impl Controls {
     ) -> Result<Command, Error> {
         self.update_pose(input);
         let cs = &input.car;
-        let lateral_ready = self.lateral_startup.update(input.startup_inputs());
+        let startup = input.startup_inputs();
+        let lane = startup.lane;
+        let lateral_ready = self.lateral_startup.update(startup);
         let live = if lateral_ready {
             input.live
         } else {
@@ -180,10 +271,9 @@ impl Controls {
         if !lateral {
             self.lateral.reset();
         }
-        if lateral && !self.lateral_started {
-            self.desired = self.curvature;
-            self.lateral_started = true;
-        }
+        let starting = lateral && !self.lateral_started;
+        self.desired = curvature_seed(self.desired, self.curvature, starting);
+        self.lateral_started |= lateral;
         // joongyu01 controlsd.py: LoC runs as off under a held paddle
         // (carState.paddlePause); CC.longActive itself is unchanged.
         let loc_active = crate::longitudinal::active(longitudinal, cs);
@@ -198,44 +288,53 @@ impl Controls {
         let [accel, target, jerk] =
             self.longitudinal
                 .update(&self.config, params, loc_active, input, limits)?;
-        self.lane_lines = input.lateral.lane_lines
+        let finite_target = input.model.desired_curvature.is_finite();
+        let model_current = current_model(input);
+        let service = input.startup.services.lane;
+        let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
+        let requested = lane.use_lane_lines
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
-        let tau = params.float("LatSmoothSec")? * 0.01;
-        let delay = params.float("SteerActuatorDelay")? * 0.01;
-        let delay = if delay == 0. { input.delay } else { delay };
-        let lag = || {
-            drive::lag_adjusted(
+        self.lane_lines = requested && lane_ready;
+        let meb = self.config.meb();
+        // (aim, smoothing time constant applied to it)
+        let (aim, filter) = if !lateral || !finite_target {
+            (self.curvature, None)
+        } else if lane_ready && (meb || requested) {
+            let (delay, tau) = lane_timing(
+                params.float("LatSmoothSec")?,
+                params.float("SteerActuatorDelay")?,
+                input.delay,
+                self.config.steer_delay,
+                meb,
+            );
+            let aim = drive::lag_adjusted(
                 cs.speed,
                 delay + tau,
                 Plan {
-                    psis: &input.lateral.psis,
-                    curvatures: &input.lateral.curvatures,
-                    distances: &input.lateral.distances,
+                    psis: lane.psis,
+                    curvatures: lane.curvatures,
+                    distances: lane.distances,
                 },
-            )
-        };
-        let new = if !lateral {
-            self.curvature
-        } else if self.config.meb() {
-            if input.lateral.lane_lines && !input.lateral.curvatures.is_empty() {
-                smooth(lag()?, self.desired, tau)
-            } else {
-                input.model.desired_curvature
-            }
-        } else if self.lane_lines {
-            if input.lateral.curvatures.is_empty() {
-                self.curvature
-            } else {
-                smooth(lag()?, self.desired, tau)
-            }
+            )?;
+            (aim, Some(tau))
+        } else if meb {
+            (input.model.desired_curvature, None)
+        } else if requested {
+            (self.curvature, None)
+        } else if !model_current {
+            // Do not amplify a stale request or learn lane geometry from it.
+            (input.model.desired_curvature, Some(LANELESS_SMOOTH_S))
         } else {
             let model = &input.model;
-            let turn_or_lane = model.desire.iter().skip(1).take(4).sum::<f64>() >= 0.2;
             let atc = input.carrot.turn_type.as_str();
             let atc_idle = matches!(atc, "" | "none" | "straight") || atc.ends_with(" prepare");
+            let lane_keeping = !model.lane_change
+                && !cs.steering_pressed
+                && atc_idle
+                && keeping_lane(&model.desire);
             let correction = self.centering.update(&Sample {
                 strength: f64::from(params.integer("LanelessCentering")?) * 0.01,
-                allowed: !model.lane_change && !turn_or_lane && atc_idle && !cs.steering_pressed,
+                allowed: lane_keeping,
                 speed: cs.speed,
                 model_curvature: model.desired_curvature,
                 lane_x: &model.lane_x,
@@ -252,7 +351,7 @@ impl Controls {
                     gain: f64::from(params.integer("JetlinkLaneChangeBoost")?) * 0.01,
                     speed: cs.speed,
                     jetlink: model.jetlink,
-                    starting: model.lane_change_starting && !cs.steering_pressed,
+                    starting: boost_starting(input),
                     model_curvature: model.desired_curvature,
                     lane_x: &model.lane_x,
                     left_y: &model.left_y,
@@ -262,14 +361,11 @@ impl Controls {
                 });
             let pocket = self.pocket_hold.update(&crate::pocket_hold::Sample {
                 strength: f64::from(params.integer("PocketLaneHold")?) * 0.01,
-                allowed: !model.lane_change
-                    && !turn_or_lane
-                    && atc_idle
+                allowed: lane_keeping
                     // the pocket is where navigation wants the car
                     && !atc.contains("left")
                     && !atc.starts_with("uturn")
-                    && !cs.blinker
-                    && !cs.steering_pressed,
+                    && !cs.blinker,
                 speed: cs.speed,
                 model_curvature: model.desired_curvature,
                 lane_x: &model.lane_x,
@@ -282,11 +378,25 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
-            let target = model.desired_curvature + correction + boost + pocket;
+            let turn = if model.lane_change {
+                model.desired_curvature
+            } else {
+                crate::turn_gain::apply(
+                    model.desired_curvature,
+                    cs.speed,
+                    f64::from(params.integer("TurnCurvGain")?) * 0.01,
+                )
+            };
+            let target = turn + correction + boost + pocket;
             let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
-            smooth(target, self.desired, tau)
+            (target, Some(tau))
         };
-        if !lateral || self.lane_lines || self.config.meb() {
+        self.target = aim;
+        let new = match filter {
+            Some(tau) => smooth(aim, self.desired, tau),
+            None => aim,
+        };
+        if !lateral || requested || meb || !model_current {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
@@ -331,24 +441,14 @@ impl Controls {
                 curvature_limited,
             },
         )?;
-        let route = input.model.assistant_route.as_str();
-        let native_voice = route == "native" && !input.model.assistant_id.is_empty() && lateral;
-        let lane_lamps = input.selfdrive.current
-            && input.model.lane_change
-            && (matches!(route, "" | "ordinary") || native_voice);
+        let (left, right, assistant_id) = lane_signals(input, lateral, impact_reboot);
         let mut command = Command {
             enabled: input.selfdrive.enabled && !impact_reboot,
             lateral,
             longitudinal,
-            // carrot voice_indicator.set_lane_change_blinkers: only ordinary or
-            // admitted native voice maneuvers drive the lane-change lamps.
-            left: lane_lamps && input.model.lane_left,
-            right: lane_lamps && input.model.lane_right,
-            assistant_id: if native_voice {
-                input.model.assistant_id.clone()
-            } else {
-                String::new()
-            },
+            left,
+            right,
+            assistant_id: assistant_id.to_owned(),
             accel: accel as f32,
             target: target as f32,
             jerk: jerk as f32,
@@ -360,5 +460,124 @@ impl Controls {
         };
         crate::sanitize::apply(&mut command, self.longitudinal.state)?;
         Ok(command)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{curvature_seed, keeping_lane, lane_signals, lane_timing, Inputs};
+    use openpilot_control_policy::{drive::clip_curvature, math::smooth};
+
+    #[test]
+    fn invalid_curvature_history_recovers_from_measurement_under_the_rate_limit() {
+        let actual = 0.005;
+        for previous in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let seed = curvature_seed(previous, actual, false);
+            assert_eq!(seed, actual);
+            let request = smooth(0.02, seed, 0.1);
+            let (next, limited) = clip_curvature(20., seed, request, 0.).unwrap();
+            assert!(limited);
+            assert!(next > actual && next < request);
+            assert_eq!(curvature_seed(next, actual, false), next);
+            assert_eq!(curvature_seed(next, actual, true), actual);
+        }
+    }
+
+    #[test]
+    fn boost_requires_a_directed_maneuver_even_with_an_external_indicator() {
+        use super::boost_starting;
+
+        let mut input = Inputs::default();
+        input.selfdrive.current = true;
+        input.car.can_valid = true;
+        input.car.driving_gear = true;
+        input.model_checks = true;
+        input.model.jetlink = true;
+        input.model.lane_change = true;
+        input.model.lane_change_starting = true;
+        input.model.assistant_route = "external".into();
+        assert!(!boost_starting(&input));
+        input.model.lane_left = true;
+        assert!(boost_starting(&input));
+        assert_eq!(lane_signals(&input, true, false), (false, false, ""));
+        input.model.lane_right = true;
+        assert!(!boost_starting(&input));
+        input.model.lane_left = false;
+        input.car.steering_pressed = true;
+        assert!(!boost_starting(&input));
+        input.car.steering_pressed = false;
+        input.car.can_timeout = true;
+        assert!(!boost_starting(&input));
+        input.car.can_timeout = false;
+        input.model.assistant_route = "native".into();
+        assert!(!boost_starting(&input));
+        input.model.assistant_id = "request".into();
+        assert!(boost_starting(&input));
+        input.model.lane_change_starting = false;
+        assert!(!boost_starting(&input));
+    }
+
+    #[test]
+    fn a_cached_signal_and_its_request_expire_together() {
+        let mut input = Inputs::default();
+        input.selfdrive.current = true;
+        input.car.can_valid = true;
+        input.model_checks = true;
+        input.model.lane_change = true;
+        input.model.lane_left = true;
+        let off = (false, false, "");
+        let left = (true, false, "");
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.car.driving_gear = true;
+        assert_eq!(lane_signals(&input, true, false), left);
+        input.model.lane_right = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.lane_left = false;
+        input.model.assistant_route = "ordinary".into();
+        let ordinary = (false, true, "");
+        assert_eq!(lane_signals(&input, true, false), ordinary);
+        input.model.assistant_route = "native".into();
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.assistant_id = "request".into();
+        let right = (false, true, "request");
+        assert_eq!(lane_signals(&input, true, false), right);
+        assert_eq!(lane_signals(&input, false, false), off);
+        assert_eq!(lane_signals(&input, true, true), off);
+        input.model_checks = false;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model_checks = true;
+        input.model.jetlink_latched = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.model.jetlink_latched = false;
+        input.car.can_timeout = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.car.can_timeout = false;
+        assert_eq!(lane_signals(&input, true, false), right);
+        input.vehicle_fault = true;
+        assert_eq!(lane_signals(&input, true, false), off);
+        input.vehicle_fault = false;
+        input.model.desired_curvature = f64::NAN;
+        assert_eq!(lane_signals(&input, true, false), off);
+    }
+
+    #[test]
+    fn lane_timing_uses_actuator_units_and_ignores_bad_overrides() {
+        let live = 0.25;
+        let nominal = 0.16;
+        assert_eq!(lane_timing(15., 30., live, nominal, false), (0.3, 0.15));
+        assert_eq!(lane_timing(0., 0., live, nominal, true), (0.25, 0.));
+        let normal = lane_timing(0., f64::NAN, live, nominal, false);
+        assert_eq!(normal, (0.15, 0.));
+        let missing = lane_timing(f64::INFINITY, -2., f64::NAN, nominal, false);
+        assert_eq!(missing, (nominal, 0.));
+    }
+
+    #[test]
+    fn lane_corrections_require_a_complete_quiet_maneuver_prediction() {
+        assert!(keeping_lane(&[0.9, 0.05, 0.05, 0., 0.]));
+        assert!(!keeping_lane(&[0.8, 0., 0.1, 0., 0.1]));
+        assert!(!keeping_lane(&[1., 0., 0., 0.]));
+        assert!(!keeping_lane(&[1., f64::NAN, 0., 0., 0.]));
+        assert!(!keeping_lane(&[1., -0.2, 0.3, 0., 0.]));
     }
 }

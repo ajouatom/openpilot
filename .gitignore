@@ -111,3 +111,6 @@ Pipfile
 .history
 .ionide
 .vs
+
+# Unpacked by rust/tools/device_build.sh from device-inputs/recog.tar.zst.*
+openpilot/selfdrive/carrot/xiaoge/assets/recog/

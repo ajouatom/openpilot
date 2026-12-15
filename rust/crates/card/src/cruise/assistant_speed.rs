@@ -97,15 +97,14 @@ impl AssistantSpeed {
         let id = command
             .get("id")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if !command.is_object() || !identity(&id) || self.seen.contains(&id) {
+            .unwrap_or_default();
+        if !identity(id) || self.seen.iter().rev().any(|seen| seen == id) {
             return None;
         }
         if self.seen.len() == 128 {
             self.seen.pop_front();
         }
-        self.seen.push_back(id.clone());
+        self.seen.push_back(id.to_owned());
         let action = command
             .get("action")
             .and_then(Value::as_str)
@@ -113,18 +112,23 @@ impl AssistantSpeed {
             .to_owned();
         let stamp = command.get("time").and_then(Value::as_f64);
         self.active = Some(Active {
-            id: id.clone(),
+            id: id.to_owned(),
             action: action.clone(),
             previous: current,
             target: None,
             time: stamp.unwrap_or(now),
         });
         let cancelled = read_json(&self.root.join("cancel.json"));
-        if cancelled.get("id").and_then(Value::as_str) == Some(id.as_str()) {
+        if cancelled.get("id").and_then(Value::as_str) == Some(id) {
             self.publish(now, "cancelled", "permission_revoked", None);
         } else if !stamp.is_some_and(|s| self.started <= s && s <= now && now - s <= 1.) {
             self.publish(now, "expired", "request_expired", None);
-        } else if !allowed {
+        } else if !allowed
+            || !current.is_finite()
+            || !minimum.is_finite()
+            || !maximum.is_finite()
+            || !(minimum..=maximum).contains(&current)
+        {
             self.publish(now, "rejected", "cruise_inactive_or_driver_override", None);
         } else if matches!(action.as_str(), "gap_set" | "gap_min" | "gap_max") {
             let Some((gap_current, gap_maximum)) =
@@ -219,6 +223,10 @@ impl AssistantSpeed {
         let Some(active) = &self.active else {
             return;
         };
+        if !current.is_finite() || !active.previous.is_finite() {
+            self.publish(now, "unverified", "speed_unavailable", None);
+            return;
+        }
         if active.target.is_some_and(|t| (current - t).abs() > 0.01)
             || (active.action == "speed_up" && current < active.previous)
         {
@@ -296,5 +304,62 @@ mod tests {
         assert!(s.read(10.6, true, 80., 30., 160., None).is_none());
         assert_eq!(result(&s)["reason"], "gap_unavailable");
         let _ = std::fs::remove_dir_all(&s.root);
+    }
+
+    fn speed_request(dir: &tempfile::TempDir) -> AssistantSpeed {
+        let mut reader = AssistantSpeed::new(10.);
+        reader.root = dir.path().to_owned();
+        let command = json!({
+            "id": "a".repeat(43), "time": 11., "action": "speed_set", "value": 60
+        });
+        std::fs::write(dir.path().join("request.json"), command.to_string()).unwrap();
+        reader
+    }
+
+    #[test]
+    fn missing_feedback_never_reports_applied_or_retries_the_speed_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = speed_request(&dir);
+        let intent = reader.read(11., true, 70., 30., 145., None).unwrap();
+        assert_eq!(intent.target, Some(60.));
+        reader.finish(11., f64::NAN, None);
+        let result = read_json(&dir.path().join("result.json"));
+        assert_eq!(result["status"], "unverified");
+        assert!(result.get("current").is_none());
+        assert!(!reader.active());
+        assert!(reader.read(11.1, true, 70., 30., 145., None).is_none());
+    }
+
+    #[test]
+    fn invalid_input_or_driver_override_consumes_the_intent() {
+        for (now, allowed, current) in [
+            (10.9, true, 70.),
+            (12.1, true, 70.),
+            (11., true, f64::INFINITY),
+            (11., true, f64::NAN),
+            (11., false, 70.),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut reader = speed_request(&dir);
+            assert!(reader
+                .read(now, allowed, current, 30., 145., None)
+                .is_none());
+            assert!(reader.read(11.1, true, 70., 30., 145., None).is_none());
+            assert!(!reader.active());
+        }
+    }
+
+    #[test]
+    fn verified_target_and_override_have_distinct_results() {
+        for (current, expected) in [(60., "applied"), (62., "unverified")] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut reader = speed_request(&dir);
+            assert!(reader.read(11., true, 70., 30., 145., None).is_some());
+            reader.finish(11., current, None);
+            let result = read_json(&dir.path().join("result.json"));
+            assert_eq!(result["status"], expected);
+            assert_eq!(result["previous"], 70.);
+            assert_eq!(result["current"], current);
+        }
     }
 }

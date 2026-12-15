@@ -43,9 +43,11 @@ type OverlayKey = (
     Option<TrafficInfo>,
     bool,
     bool,
+    Option<openpilot_mapsd::noo::State>,
 );
 pub struct Hud {
     jetson: crate::onroad::hud::jetson::JetsonHud,
+    noo: crate::onroad::hud::noo::NooHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
     overlay_state: Option<crate::overlay_state::Shared>,
     traffic: Option<TrafficInfo>,
@@ -91,6 +93,7 @@ impl Hud {
     pub fn new(context: Context, canvas: &mut Canvas, fps: f64) -> Result<Self, Error> {
         Ok(Self {
             jetson: Default::default(),
+            noo: Default::default(),
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(1),
             overlay_state: None,
             traffic: None,
@@ -287,6 +290,7 @@ impl Widget for Hud {
         Ok(())
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
+        self.noo.refresh(&self.context);
         let state = self
             .overlay_state
             .as_ref()
@@ -297,6 +301,7 @@ impl Widget for Hud {
             self.traffic.clone(),
             self.top_icons,
             self.critical,
+            self.noo.state,
         );
         let mut overlay = std::mem::replace(
             &mut self.overlay,
@@ -321,12 +326,11 @@ impl Widget for Hud {
                     f64::from(badge.y) + f64::from(badge.height)
                 });
                 let calib = self.speed_calib_badge(draw, bottom)?;
-                self.badges_left = [egpu, can, calib]
-                    .into_iter()
-                    .flatten()
-                    .map(|badge| f64::from(badge.x))
-                    .fold(f64::INFINITY, f64::min);
-                Ok(())
+                let column = common::around(&[egpu, can, calib]);
+                self.badges_left = column.map_or(f64::INFINITY, |badges| f64::from(badges.x));
+                // NOO under the whole column, not on the CAN or calibration
+                // badge (or in the top corner when the column starts lower).
+                self.noo.paint(draw, rect, column, self.context.big)
             },
         );
         self.overlay = overlay;
