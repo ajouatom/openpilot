@@ -180,7 +180,9 @@ pub fn run(
                 None
             },
         )
-        .with_kick(support.kick)
+        // joongyu01/carrot-wip-dev modeld.py passes no kick_supported: its Kick
+        // has its own path, so the lamp is read like any car's.
+        .with_kick(false)
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)
         .with_assistant(&fingerprint, native_voice),
     );
