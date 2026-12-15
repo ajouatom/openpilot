@@ -31,6 +31,10 @@ pub trait Link {
     fn close(&mut self);
     /// Undo the global changes this process made, once, when the feature stops.
     fn restore(&mut self);
+    /// The dongle's name and MAC for the web tool (live.json); empty when not known.
+    fn dongle(&self) -> (String, String) {
+        (String::new(), String::new())
+    }
 }
 
 /// ELM327 reply text -> bytes after the 62 xx xx echo, empty when absent.

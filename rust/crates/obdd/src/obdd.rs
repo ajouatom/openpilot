@@ -5,9 +5,13 @@
 //! (param off, process stop) so the phone app can connect again.
 use crate::{
     decode::{decode_all, tires, Key, Values, ENGINE_ECU, PID_BASE, TIRES},
+    diag::{self, CLEAR},
+    diag_decode::hex,
     elm327::{Elm, Error, Link},
+    queue::{self, Stats, EXTRA_PER_CYCLE},
 };
-use std::collections::BTreeMap;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// (period s, ecu, did); 0 = every cycle (~1 s).
 type Entry = (f64, u16, u16);
@@ -120,6 +124,10 @@ pub trait Host {
     /// Which read set the car needs; None until card has written CarParams.
     fn profile(&mut self) -> Option<Profile>;
     fn send(&mut self, snapshot: &Snapshot);
+    /// carState says P and standstill (diag.is_parked): the only state a web DTC clear is sent in.
+    fn parked(&mut self) -> bool {
+        false
+    }
 }
 
 /// Everything but the link, so the link can report its progress while it is being opened.
@@ -138,6 +146,17 @@ pub struct Core<H: Host> {
     pub next_try: f64,
     last_ok: f64,
     next_pub: f64,
+    /// The Carrot Web OBD tool's file queue (queue.rs); None: no web tool.
+    pub qdir: Option<PathBuf>,
+    /// Watched-tab DIDs -> when they were last asked for.
+    extra_t: BTreeMap<Key, f64>,
+    /// Requests sent, and the (count, mono s) the rate is measured from.
+    nq: u64,
+    q_mark: (u64, f64),
+    qps: f64,
+    last_error: String,
+    /// The link's (name, MAC) for the web tool.
+    dongle: (String, String),
 }
 
 impl<H: Host> Core<H> {
@@ -171,7 +190,27 @@ impl<H: Host> Core<H> {
             self.next_pub = (self.next_pub + PUBLISH_S).max(now + PUBLISH_S / 2.0);
             let snapshot = self.snapshot(now);
             self.host.send(&snapshot);
+            if let Some(dir) = self.qdir.clone() {
+                let live = self.live(&snapshot, now);
+                if let Err(error) = queue::write(&dir, "live.json", &live) {
+                    eprintln!("obdd: live.json failed: {error}");
+                }
+            }
         }
+    }
+
+    fn live(&mut self, snapshot: &Snapshot, now: f64) -> Value {
+        let (n0, t0) = self.q_mark;
+        if now - t0 >= 5.0 {
+            self.qps = (self.nq - n0) as f64 / (now - t0);
+            self.q_mark = (self.nq, now);
+        }
+        let stats = Stats {
+            qps: self.qps,
+            last_error: &self.last_error,
+            dongle: &self.dongle,
+        };
+        queue::live(snapshot, &self.latest, now, &stats)
     }
 }
 
@@ -181,7 +220,8 @@ pub struct Obdd<L: Link, H: Host> {
 }
 
 impl<L: Link, H: Host> Obdd<L, H> {
-    pub fn new(link: L, host: H) -> Self {
+    pub fn new(link: L, mut host: H) -> Self {
+        let started = host.clock();
         let core = Core {
             host,
             elm: None,
@@ -196,6 +236,13 @@ impl<L: Link, H: Host> Obdd<L, H> {
             next_try: 0.0,
             last_ok: 0.0,
             next_pub: f64::NEG_INFINITY,
+            qdir: None,
+            extra_t: BTreeMap::new(),
+            nq: 0,
+            q_mark: (0, started),
+            qps: 0.0,
+            last_error: String::new(),
+            dongle: (String::new(), String::new()),
         };
         Self { link, core }
     }
@@ -203,6 +250,7 @@ impl<L: Link, H: Host> Obdd<L, H> {
     fn release(&mut self) {
         self.core.elm = None;
         self.link.close();
+        self.core.dongle = self.link.dongle();
     }
 
     /// Release the dongle, back off, publish why.
@@ -216,6 +264,7 @@ impl<L: Link, H: Host> Obdd<L, H> {
         core.failures += 1;
         let why: String = error.to_string().chars().take(80).collect();
         core.state = format!("error:{why}");
+        core.last_error = why;
         eprintln!("obdd: {}", core.state);
         core.publish(true);
     }
@@ -237,12 +286,15 @@ impl<L: Link, H: Host> Obdd<L, H> {
             }
             return;
         }
-        let (link, core) = (&mut self.link, &mut self.core);
-        if now < core.next_try {
+        if now < self.core.next_try {
+            // answer web requests with "not connected" instead of letting them time out
+            let _not_connected = self.serve();
+            let core = &mut self.core;
             core.publish(false);
             core.host.sleep((core.next_try - now).min(1.0));
             return;
         }
+        let (link, core) = (&mut self.link, &mut self.core);
         let Some(kind) = core.host.profile() else {
             // CarParams not written yet (card writes it as the drive starts): re-check in 1 s, radio untouched
             // and the BLE backoff not spent (failures counts link errors only).
@@ -256,6 +308,7 @@ impl<L: Link, H: Host> Obdd<L, H> {
             Ok(()) => Elm::init(link),
             Err(error) => Err(error),
         };
+        core.dongle = link.dongle();
         match opened {
             Ok(elm) => {
                 core.kind = Some(kind);
@@ -278,7 +331,23 @@ impl<L: Link, H: Host> Obdd<L, H> {
             }
             self.core.due.insert((ecu, did), now + period);
             self.read(ecu, did)?;
+            self.serve()?;
         }
+        // the open ECU-data tab's DIDs, oldest first
+        let mut watched = self
+            .core
+            .qdir
+            .as_deref()
+            .map(queue::watched)
+            .unwrap_or_default();
+        let asked = |key: &Key| self.core.extra_t.get(key).copied().unwrap_or(0.0);
+        watched.sort_by(|a, b| asked(a).total_cmp(&asked(b)));
+        for (ecu, did) in watched.into_iter().take(EXTRA_PER_CYCLE) {
+            let now = self.core.host.clock();
+            self.core.extra_t.insert((ecu, did), now);
+            self.read(ecu, did)?;
+        }
+        self.serve()?;
         if self.core.host.clock() - self.core.last_ok > NO_REPLY_S {
             return Err(Error::Link("no ECU reply".into()));
         }
@@ -298,6 +367,7 @@ impl<L: Link, H: Host> Obdd<L, H> {
             Some(pid) if ecu == ENGINE_ECU && pid <= 0xFF => elm.read_pid(link, ecu, pid, 2.0)?,
             _ => elm.read(link, ecu, &format!("22{did:04X}"), 2.0)?,
         };
+        core.nq += 1;
         let now = core.host.clock();
         if !data.is_empty() {
             let mono_time = (now * 1e9) as u64;
@@ -318,6 +388,76 @@ impl<L: Link, H: Host> Obdd<L, H> {
         Ok(())
     }
 
+    /// Answer one Carrot Web request (obd/obdd.py serve). A malformed or refused request becomes its result; a
+    /// link error is written as the result too and then ends the poll, so obdd reconnects.
+    fn serve(&mut self) -> Result<(), Error> {
+        let Some(dir) = self.core.qdir.clone() else {
+            return Ok(());
+        };
+        let Some(name) = queue::oldest(&dir) else {
+            return Ok(());
+        };
+        let path = dir.join(&name);
+        let id = &name[4..name.len() - 5];
+        let request = std::fs::read_to_string(&path).map_err(|error| error.to_string());
+        let _ = std::fs::remove_file(&path);
+        let request = request.and_then(|text| {
+            serde_json::from_str::<Value>(&text).map_err(|error| error.to_string())
+        });
+        let mut failure = None;
+        let fields = match request {
+            Err(error) => json!({"error": error}),
+            Ok(_) if self.core.elm.is_none() => {
+                json!({"error": format!("동글 연결 안 됨 ({})", self.core.state)})
+            }
+            Ok(request) => {
+                let asked = queue::fields(&request)
+                    .map_err(Error::Refused)
+                    .and_then(|(ecu, req)| self.ask(ecu, &req));
+                match asked {
+                    Ok(fields) => fields,
+                    Err(error) => {
+                        let why = error.to_string();
+                        if !matches!(error, Error::Refused(_)) {
+                            failure = Some(error);
+                        }
+                        json!({"error": why})
+                    }
+                }
+            }
+        };
+        let mut result = json!({"id": id, "ok": false});
+        if let (Some(result), Value::Object(fields)) = (result.as_object_mut(), fields) {
+            result.extend(fields);
+        }
+        if let Err(error) = queue::write(&dir, &format!("res_{id}.json"), &result) {
+            eprintln!("obdd: result write failed: {error}");
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// One web request on the link: ok, the raw reply, and the payload hex or why the ECU refused.
+    fn ask(&mut self, ecu: u16, req: &str) -> Result<Value, Error> {
+        let (link, core) = (&mut self.link, &mut self.core);
+        let parked = req == CLEAR && core.host.parked();
+        let Some(elm) = core.elm.as_mut() else {
+            return Err(Error::Link("not connected".into()));
+        };
+        let mut raw = elm.request(link, ecu, req, 2.5, parked)?;
+        core.nq += 1;
+        let mut parsed = diag::parse(&raw, req);
+        if req != CLEAR && parsed.as_ref().is_err_and(|why| why.starts_with("거부 78")) {
+            // response pending: ask a read again, never a clear
+            raw = elm.request(link, ecu, req, 5.0, false)?;
+            core.nq += 1;
+            parsed = diag::parse(&raw, req);
+        }
+        Ok(match parsed {
+            Ok(data) => json!({"ok": true, "raw": raw, "hex": hex(&data)}),
+            Err(why) => json!({"ok": false, "raw": raw, "error": why}),
+        })
+    }
+
     /// Release the dongle and undo what the link changed on the radio.
     pub fn shutdown(&mut self) {
         self.release();
@@ -334,13 +474,19 @@ mod tests {
         fake::{ice_replies, FakeLink},
         fixtures::{r0924, Replies},
     };
-    use std::{cell::Cell, collections::BTreeSet, rc::Rc};
+    use std::{
+        cell::Cell,
+        collections::BTreeSet,
+        path::{Path, PathBuf},
+        rc::Rc,
+    };
 
     struct FakeHost {
         clock: Rc<Cell<f64>>,
         on: bool,
         kind: Option<Profile>,
         out: Vec<Snapshot>,
+        parked: bool,
     }
 
     impl Host for FakeHost {
@@ -359,6 +505,9 @@ mod tests {
         fn send(&mut self, snapshot: &Snapshot) {
             self.out.push(snapshot.clone());
         }
+        fn parked(&mut self) -> bool {
+            self.parked
+        }
     }
 
     type Daemon = Obdd<FakeLink, FakeHost>;
@@ -370,6 +519,7 @@ mod tests {
             on: true,
             kind,
             out: Vec::new(),
+            parked: false,
         };
         Obdd::new(link, host)
     }
@@ -599,6 +749,100 @@ mod tests {
         let reqs = requests(&d);
         assert!(!reqs.is_empty() && reqs.iter().all(|c| is_did_read(c)));
         assert!(last(&d).profile == "ev" && !last(&d).values.numbers.contains_key("engineRpm"));
+    }
+
+    // --- Carrot Web OBD tool, the file queue: obd/tests/test_diag.py ---
+
+    const DTC_REPLY: &str = "00B 0:5902FFC10100 1:2FD18A0108AAAA";
+
+    /// A daemon that serves the web queue in its own scratch folder.
+    fn queue(name: &str, replies: Replies) -> (Daemon, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("obdd-queue-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = make(replies, Some(Profile::Ev));
+        d.core.qdir = Some(dir.clone());
+        (d, dir)
+    }
+
+    fn read(path: &Path) -> Option<serde_json::Value> {
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    }
+
+    fn ask(
+        d: &mut Daemon,
+        dir: &Path,
+        id: &str,
+        request: (u16, &str),
+        steps: usize,
+    ) -> serde_json::Value {
+        let body = serde_json::json!({"ecu": request.0, "req": request.1});
+        std::fs::write(dir.join(format!("req_{id}.json")), body.to_string()).unwrap();
+        for _ in 0..steps {
+            d.step();
+            if let Some(result) = read(&dir.join(format!("res_{id}.json"))) {
+                return result;
+            }
+        }
+        panic!("no result for {id}");
+    }
+
+    #[test]
+    fn queue_round_trip_and_clear_gate() {
+        let replies = [("1902FF", DTC_REPLY), (CLEAR, "54"), ("220101", "NO DATA")];
+        let replies = replies.map(|(req, reply)| ((0x7E4, req.to_owned()), reply.to_owned()));
+        let (mut d, dir) = queue("round-trip", replies.to_vec());
+        let res = ask(&mut d, &dir, "01", (0x7E4, "1902FF"), 3);
+        assert!(res["ok"] == true && res["hex"].as_str().unwrap().starts_with("FFC10100"));
+        assert!(!dir.join("req_01.json").exists());
+        let res = ask(&mut d, &dir, "02", (0x7E4, CLEAR), 3);
+        // obdd re-checks park itself
+        assert!(res["ok"] == false && res["error"].as_str().unwrap().contains("P단"));
+        assert_eq!(count(&d, CLEAR), 0);
+        let res = ask(&mut d, &dir, "03", (0x7E4, "2E0101AA"), 3);
+        assert!(res["ok"] == false && count(&d, "2E0101AA") == 0);
+        d.core.host.parked = true;
+        let res = ask(&mut d, &dir, "04", (0x7E4, CLEAR), 3);
+        assert!(res["ok"] == true && count(&d, CLEAR) == 1);
+        let live = read(&dir.join("live.json")).unwrap();
+        assert!(
+            live["state"] == "polling" && live.get("time").is_some() && live.get("raw").is_none()
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn not_connected_answers_instead_of_timing_out() {
+        let (mut d, dir) = queue("offline", r0924());
+        d.link.fail_open = 1;
+        d.step(); // open fails -> backoff
+        let res = ask(&mut d, &dir, "01", (0x7E4, "1902FF"), 1);
+        assert!(res["ok"] == false && res["error"].as_str().unwrap().contains("연결 안 됨"));
+        let live = read(&dir.join("live.json")).unwrap();
+        assert_eq!(live["lastError"], "AA:BB:CC:DD:EE:FF not advertising");
+        let bad = ask(&mut d, &dir, "02", (0x7E4, "x"), 1);
+        assert!(bad["ok"] == false && bad.get("raw").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn watch_polls_only_that_ecu_and_expires() {
+        let (mut d, dir) = queue("watch", r0924());
+        std::fs::write(dir.join("watch.json"), r#"{"ecu": 2001}"#).unwrap(); // 0x7D1
+        for _ in 0..5 {
+            d.step();
+        }
+        let sent = |req: &str| d.link.sent.iter().any(|c| c == req);
+        assert!(sent("ATSH7D1") && sent("220100") && sent("220104"));
+        let live = read(&dir.join("live.json")).unwrap();
+        assert!(live["dids"].get("7E4:0101").is_some() && live["mac"] == "");
+        std::fs::remove_file(dir.join("watch.json")).unwrap();
+        let n = d.link.sent.len();
+        for _ in 0..5 {
+            d.step();
+        }
+        assert!(!d.link.sent[n..].iter().any(|c| c == "ATSH7D1"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

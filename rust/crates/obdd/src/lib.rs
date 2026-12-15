@@ -2,9 +2,11 @@
 //! Display and logging only: no control path reads obdData.
 pub mod decode;
 pub mod diag;
+pub mod diag_decode;
 pub mod elm327;
 pub mod link;
 pub mod obdd;
+pub mod queue;
 pub mod wire;
 
 #[cfg(test)]

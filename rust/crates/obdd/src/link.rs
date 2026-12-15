@@ -255,6 +255,8 @@ pub struct BleLink {
     stop: Arc<AtomicBool>,
     runtime: tokio::runtime::Runtime,
     mac: String,
+    /// The dongle's Alias, kept after a close like the original's.
+    name: String,
     bluez: Option<Bluez>,
     dev: Option<String>,
     write: Option<String>,
@@ -283,6 +285,7 @@ impl BleLink {
                 .enable_all()
                 .build()?,
             mac: String::new(),
+            name: String::new(),
             bluez: None,
             dev: None,
             write: None,
@@ -328,6 +331,16 @@ impl BleLink {
             Some(&*self.stop),
             bluez.managed_objects(),
         )?)
+    }
+
+    fn device_text(&mut self, dev: &str, name: &str) -> Result<String, Error> {
+        let (value,): (Variant<Box<dyn RefArg>>,) =
+            self.call(dev, PROPERTIES, "Get", 10, (DEVICE, name))?;
+        value
+            .0
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Link(format!("{name} is not text")))
     }
 
     fn device_flag(&mut self, dev: &str, name: &str) -> Result<bool, Error> {
@@ -497,6 +510,9 @@ impl Link for BleLink {
             None => self.discover(&adapter, status)?,
         };
         self.dev = Some(dev.clone());
+        if let Ok(name) = self.device_text(&dev, "Alias") {
+            self.name = name;
+        }
         status("connecting");
         if !self.device_flag(&dev, "Connected")? {
             self.call::<_, ()>(&dev, DEVICE, "Connect", 20, ())?;
@@ -577,6 +593,17 @@ impl Link for BleLink {
         if let Err(error) = self.undo() {
             eprintln!("obdd: restore failed: {error}");
         }
+    }
+
+    /// Alias, and the MAC from the device path (dev_AA_BB_.. -> AA:BB:..) while connected over BLE.
+    fn dongle(&self) -> (String, String) {
+        let mac = self.dev.as_deref().map_or_else(String::new, |dev| {
+            dev.rsplit("dev_")
+                .next()
+                .unwrap_or_default()
+                .replace('_', ":")
+        });
+        (self.name.clone(), mac)
     }
 }
 
