@@ -6,12 +6,15 @@ const LOST_ACK_NS: u64 = 2_000_000_000;
 
 #[derive(Default)]
 pub(super) struct Schedule {
-    pub(super) staged: Option<(u16, Vec<u8>)>,
     pub(super) deferred: Option<Message>,
     pub(super) last_send_us: Option<u64>,
     pub(super) primary_send: Option<(usize, Duration)>,
     in_flight: Option<(u64, u64)>,
     suspended: bool,
+    // Delay new work briefly after contention. Always let outstanding
+    // replies drain so a skipped slot cannot turn into an ACK timeout.
+    retry_after: u64,
+    last_bulk: Option<(u64, usize, Duration)>,
 }
 
 impl Schedule {
@@ -19,8 +22,30 @@ impl Schedule {
         deadline.filter(|until| until.remaining().is_ok_and(|slack| slack >= MIN_SLACK))
     }
 
+    pub(super) fn admit(&mut self, until: Option<Deadline>, now: u64) -> bool {
+        let Some(until) = until else {
+            return false;
+        };
+        if until.0 <= now {
+            self.retry_after = now.saturating_add(100_000_000);
+            return false;
+        }
+        now >= self.retry_after
+    }
+
+    pub(super) fn sent(&mut self, now: u64, until: Deadline, size: usize, duration: Duration) {
+        self.last_send_us = Some(duration.as_micros() as u64);
+        if size > 16 * 1024 {
+            self.last_bulk = Some((now, size, duration));
+        }
+        if now >= until.0 {
+            self.retry_after = now.saturating_add(500_000_000);
+        }
+    }
+
     pub(super) fn write_fits(&self, deadline: Deadline, bytes: usize) -> bool {
-        let needed = self
+        let now = crate::now_ns();
+        let mut needed = self
             .primary_send
             .map_or(MIN_SLACK, |(sample_bytes, sample_time)| {
                 // Reserve time for a framed USB write using this link's latest
@@ -31,6 +56,14 @@ impl Schedule {
         // A short cache hit on the primary write is not evidence that a
         // large CCNC payload will fit at the tail of this camera period.
         let floor = if bytes > 16 * 1024 {
+            // Budget for observed backpressure as well as primary throughput.
+            // Expire the sample so one slow transfer cannot starve the link.
+            if let Some((at, size, cost)) = self.last_bulk {
+                if now.saturating_sub(at) < 1_000_000_000 {
+                    let transfer = cost.mul_f64(bytes as f64 / size as f64);
+                    needed = needed.max(transfer + Duration::from_millis(3));
+                }
+            }
             Duration::from_millis(12)
         } else {
             MIN_SLACK
@@ -122,6 +155,20 @@ mod tests {
         assert_eq!(schedule.in_flight(), Some(8));
         assert!(schedule.received(&reply(8)));
         assert_eq!(schedule.in_flight(), None);
+    }
+
+    #[test]
+    fn primary_has_priority_after_a_missed_frame_or_slow_bsd_transfer() {
+        let mut plan = Schedule::default();
+        let now = crate::now_ns();
+        assert!(!plan.admit(Some(Deadline(now)), now));
+        assert!(!plan.admit(Some(Deadline(now + 110_000_000)), now + 99_999_999));
+        assert!(plan.admit(Some(Deadline(now + 120_000_000)), now + 100_000_000));
+        plan.sent(now, Deadline(now - 1), 196_746, Duration::from_millis(9));
+        assert!(!plan.admit(Some(Deadline(now + 520_000_000)), now + 499_999_999));
+        assert!(plan.admit(Some(Deadline(now + 520_000_000)), now + 500_000_000));
+        assert!(!plan.write_fits(Deadline::after(Duration::from_millis(15)).unwrap(), 371_900));
+        assert!(plan.write_fits(Deadline::after(Duration::from_millis(40)).unwrap(), 371_900));
     }
 
     #[test]

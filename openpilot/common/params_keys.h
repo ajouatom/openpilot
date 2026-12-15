@@ -474,6 +474,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShareData", {PERSISTENT, INT, "0"}},
     {"OnnxComputeMode", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
+    {"OnnxBsdComputeMode", {PERSISTENT, INT, "0"}},
+    {"OnnxBsdCpuFallback", {PERSISTENT, INT, "0"}},
     {"OnnxLaneThreshold", {PERSISTENT, INT, "25"}},
     {"OnnxLaneIntervalMs", {PERSISTENT, INT, "400"}},
     {"OnnxBsdThreshold", {PERSISTENT, INT, "94"}},

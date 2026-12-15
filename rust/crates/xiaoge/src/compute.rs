@@ -49,6 +49,92 @@ impl ComputeMode {
     }
 }
 
+/// Visual BSD is explicitly opted into independently of the front camera.
+/// Old installations may already have OnnxBsdEnabled=1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BsdMode {
+    #[default]
+    Off,
+    Jetson {
+        cpu_on_busy: bool,
+    },
+    Cpu,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BsdTarget {
+    Jetson { epoch: u64, cpu_on_busy: bool },
+    Cpu,
+}
+
+impl BsdMode {
+    pub fn read(mut get: impl FnMut(&str) -> Option<Vec<u8>>) -> Self {
+        let mut value = |key: &str| {
+            get(key).and_then(|v| std::str::from_utf8(&v).ok()?.trim().parse::<u8>().ok())
+        };
+        if value("OnnxBsdEnabled") != Some(1) {
+            return Self::Off;
+        }
+        match value("OnnxBsdComputeMode") {
+            Some(1) => Self::Jetson {
+                cpu_on_busy: value("OnnxBsdCpuFallback") == Some(1),
+            },
+            Some(2) => Self::Cpu,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn target(self, epoch: Option<u64>) -> Option<BsdTarget> {
+        match self {
+            Self::Off => None,
+            Self::Cpu => Some(BsdTarget::Cpu),
+            Self::Jetson { cpu_on_busy } => epoch
+                .filter(|e| *e != 0)
+                .map(|epoch| BsdTarget::Jetson { epoch, cpu_on_busy }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod bsd_tests {
+    use super::*;
+
+    #[test]
+    fn old_values_cannot_enable_vision_and_fallback_never_selects_cpu_without_a_peer() {
+        let mode = |enable: Option<&str>, device: Option<&str>, fallback: Option<&str>| {
+            BsdMode::read(|key| {
+                match key {
+                    "OnnxBsdEnabled" => enable,
+                    "OnnxBsdComputeMode" => device,
+                    "OnnxBsdCpuFallback" => fallback,
+                    other => panic!("unexpected key {other}"),
+                }
+                .map(|s: &str| s.as_bytes().to_vec())
+            })
+        };
+        for bad in [None, Some("0"), Some("3"), Some("-1"), Some("x")] {
+            assert_eq!(mode(Some("1"), bad, Some("1")), BsdMode::Off);
+            assert_eq!(mode(bad, Some("1"), Some("1")), BsdMode::Off);
+        }
+        for fallback in [None, Some("0"), Some("1"), Some("bad")] {
+            let setting = mode(Some("1"), Some("1"), fallback);
+            assert_eq!(setting.target(None), None);
+            assert_eq!(setting.target(Some(0)), None);
+            assert_eq!(
+                setting.target(Some(72)),
+                Some(BsdTarget::Jetson {
+                    epoch: 72,
+                    cpu_on_busy: fallback == Some("1")
+                })
+            );
+            assert_eq!(
+                mode(Some("1"), Some("2"), fallback).target(None),
+                Some(BsdTarget::Cpu)
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Selection {
     pub requested: ComputeMode,

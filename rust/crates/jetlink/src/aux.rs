@@ -13,8 +13,8 @@
 //!
 //! Only an App whose hello reply says [`CAPABILITY`] is sent these messages:
 //! any other answers an unknown type with an error, which ends the session.
-//! Without a live link every request fails at once and xiaoge runs the model
-//! on the comma's CPU, as before.
+//! Without a live link every request fails at once. The caller owns the
+//! fallback policy. Jetson BSD requests are tied to one negotiated session.
 use crate::Error;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -52,7 +52,7 @@ pub const SOCKET: &str = "/dev/shm/carrot-jetlink-aux.sock";
 /// Upload piece: one per driving frame. 1 MB pieces pushed the driving
 /// round trip from 30 to 45-57 ms on a Tab S9 Ultra (drive 00000d0e) and
 /// tripped commIssue; 128 KB keeps it near nothing (110 MB in ~45 s).
-const CHUNK: usize = 128 << 10;
+pub(crate) const CHUNK: usize = 128 << 10;
 /// Largest local message (a 2 MB input or output and its JSON).
 const MAX_LOCAL: usize = 16 << 20;
 /// Largest model uploaded: the carrot recognizer (lane colour/type, stop line,
@@ -123,6 +123,10 @@ struct Model {
     /// When `state` last changed.
     since: Instant,
     device: String,
+    // A scoped registration is only for the requesting Jetson session.
+    // Never offer it to an Android peer after a reconnect.
+    scoped: bool,
+    newest: u64,
 }
 
 /// What a job came to.
@@ -135,13 +139,94 @@ pub enum Outcome {
 struct Job {
     id: u64,
     sha256: String,
-    outputs: Vec<String>,
-    input: Vec<u8>,
+    payload: Vec<u8>,
+    budget: Budget,
+}
+
+#[derive(Clone, Copy)]
+struct JetsonRequest {
+    epoch: u64,
+    cpu_on_busy: bool,
+    expires_ns: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Budget {
+    deadline: u64,
+    primary: Option<u64>,
+}
+
+impl Budget {
+    fn valid(self, inner: &Inner, now: u64) -> bool {
+        now < self.deadline
+            && self
+                .primary
+                .is_none_or(|token| inner.token(now) == Some(token))
+    }
+}
+
+// A USB owner can survive several modeld connections and a switch to Native.
+// Only fresh, verified, active frames on the current connection authorize BSD.
+#[derive(Default)]
+struct Primary {
+    generation: String,
+    started: u64,
+    until: u64,
+    token: u64,
+}
+const ACTIVE_AGE: u64 = 150_000_000;
+
+impl Inner {
+    fn token(&self, now: u64) -> Option<u64> {
+        (self.live && self.compact && self.jetson && now < self.primary.until)
+            .then_some(self.primary.token)
+    }
+
+    fn discard_expired(&mut self, now: u64) {
+        let token = self.token(now);
+        let valid = |b: Budget| now < b.deadline && b.primary.is_none_or(|t| Some(t) == token);
+        let results = &mut self.results;
+        self.waiting.retain(|job| {
+            if valid(job.budget) {
+                return true;
+            }
+            results.insert(
+                job.id,
+                failed("expired", "frame or primary session expired"),
+            );
+            false
+        });
+        self.sent.retain(|&id, (_, budget)| {
+            if valid(*budget) {
+                return true;
+            }
+            results.insert(id, failed("expired", "frame or primary session expired"));
+            false
+        });
+    }
+
+    fn ready_job(&mut self, now: u64) -> Option<(u16, Vec<u8>)> {
+        let index = self.waiting.iter().position(|job| {
+            job.budget.valid(self, now)
+                && self
+                    .models
+                    .get(&job.sha256)
+                    .is_some_and(|m| m.state == State::Ready)
+        })?;
+        let job = self.waiting.remove(index)?;
+        self.sent.insert(job.id, (Instant::now(), job.budget));
+        self.prefer_ready = false;
+        Some((MSG_REQ, job.payload))
+    }
 }
 
 #[derive(Default)]
 struct Inner {
     live: bool,
+    // A local token, never controlled by the USB peer. The same model may
+    // be loaded again on a different device after reconnect.
+    epoch: u64,
+    jetson: bool,
     /// The App said [`CAPABILITY_V2`]: inputs go as uint8 where exact and
     /// outputs come back as float16.
     compact: bool,
@@ -149,7 +234,10 @@ struct Inner {
     /// (len, mtime) -> sha256 of a model file.
     hashes: HashMap<PathBuf, (u64, SystemTime, String)>,
     waiting: VecDeque<Job>,
-    sent: HashMap<u64, Instant>,
+    sent: HashMap<u64, (Instant, Budget)>,
+    primary: Primary,
+    prefer_ready: bool,
+    upload_cursor: usize,
     results: HashMap<u64, Outcome>,
     next_id: u64,
 }
@@ -229,18 +317,27 @@ impl Hub {
 
     /// `set_live`, with whether the App speaks [`CAPABILITY_V2`].
     pub fn set_link(&self, live: bool, compact: bool) {
+        self.set_peer(live, compact, false);
+    }
+
+    pub(crate) fn set_peer(&self, live: bool, compact: bool, jetson: bool) {
         let mut guard = self.lock();
         let inner = &mut *guard;
-        inner.compact = live && compact;
-        if inner.live == live {
+        if inner.live == live && (!live || (inner.compact == compact && inner.jetson == jetson)) {
             return;
         }
+        inner.compact = live && compact;
+        inner.jetson = live && jetson;
+        inner.epoch = crate::now_ns().max(inner.epoch.saturating_add(1));
         inner.live = live;
+        inner.primary.until = 0;
+        inner.prefer_ready = false;
+        inner.models.retain(|_, model| !model.scoped);
         for model in inner.models.values_mut() {
             model.state = State::Unknown;
             model.since = Instant::now();
         }
-        if !live {
+        if !inner.waiting.is_empty() || !inner.sent.is_empty() {
             let ids: Vec<u64> = inner
                 .waiting
                 .drain(..)
@@ -255,6 +352,118 @@ impl Hub {
         }
         drop(guard);
         self.changed.notify_all();
+    }
+
+    pub(crate) fn primary_started(&self, generation: [u8; 16]) {
+        let mut inner = self.lock();
+        let now = crate::now_ns();
+        inner.primary.generation = crate::rpc::encode_generation(generation);
+        inner.primary.started = now;
+        inner.primary.until = 0;
+        inner.discard_expired(now);
+        self.changed.notify_all();
+    }
+
+    fn refresh_primary(&self, generation: &str, sample: u64) {
+        let mut inner = self.lock();
+        let now = crate::now_ns();
+        let previous = inner.token(now);
+        let active = inner.live
+            && inner.compact
+            && inner.jetson
+            && !generation.is_empty()
+            && inner.primary.generation == generation
+            && sample >= inner.primary.started
+            && sample <= now
+            && now - sample < ACTIVE_AGE;
+        if active && previous.is_none() {
+            inner.primary.token = now.max(inner.primary.token.saturating_add(1));
+        }
+        inner.primary.until = if active {
+            sample.saturating_add(ACTIVE_AGE)
+        } else {
+            0
+        };
+        if previous != inner.token(now) || !active {
+            inner.discard_expired(now);
+            self.changed.notify_all();
+        }
+    }
+
+    // Recheck after packing and the USB admission estimate. Never submit an
+    // expired camera job even when its waiter has not had a chance to wake.
+    pub(crate) fn may_transmit(&self, kind: u16, payload: &[u8]) -> bool {
+        let Ok((head, _)) = decode(payload) else {
+            return false;
+        };
+        let inner = self.lock();
+        let now = crate::now_ns();
+        if !inner.live {
+            return false;
+        }
+        match kind {
+            MSG_REQ => head["id"]
+                .as_u64()
+                .and_then(|id| inner.sent.get(&id))
+                .is_some_and(|(_, budget)| budget.valid(&inner, now)),
+            MSG_LOAD | MSG_CHUNK => head["sha256"]
+                .as_str()
+                .and_then(|sha| inner.models.get(sha))
+                .is_some_and(|model| !model.scoped || inner.token(now).is_some()),
+            _ => false,
+        }
+    }
+
+    // The upload was prepared but never put on the wire. Allow ready work
+    // to use the next slot, and retry exactly the same offset later.
+    pub(crate) fn defer_upload(&self, kind: u16, payload: &[u8]) {
+        let Ok((head, _)) = decode(payload) else {
+            return;
+        };
+        let mut inner = self.lock();
+        let Some(model) = head["sha256"]
+            .as_str()
+            .and_then(|sha| inner.models.get_mut(sha))
+        else {
+            return;
+        };
+        match kind {
+            MSG_LOAD if model.state == State::Asked => model.state = State::Unknown,
+            MSG_CHUNK if matches!(model.state, State::Uploading(_) | State::Loading) => {
+                if let Some(offset) = head["offset"].as_u64() {
+                    model.state = State::Uploading(offset);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_test_job(&self, id: u64, payload: Vec<u8>) {
+        let mut inner = self.lock();
+        inner.live = true;
+        let sha256 = "mock".to_owned();
+        inner.models.insert(
+            sha256.clone(),
+            Model {
+                path: PathBuf::new(),
+                nbytes: 0,
+                state: State::Ready,
+                since: Instant::now(),
+                device: String::new(),
+                scoped: false,
+                newest: id,
+            },
+        );
+        inner.waiting.push_back(Job {
+            id,
+            sha256,
+            payload,
+            budget: Budget {
+                deadline: u64::MAX,
+                primary: None,
+            },
+        });
     }
 
     pub fn live(&self) -> bool {
@@ -307,6 +516,17 @@ impl Hub {
         input: Vec<u8>,
         timeout: Duration,
     ) -> Outcome {
+        self.run_scoped(model, outputs, input, timeout, None)
+    }
+
+    fn run_scoped(
+        &self,
+        model: &Path,
+        outputs: Vec<String>,
+        input: Vec<u8>,
+        timeout: Duration,
+        jetson: Option<JetsonRequest>,
+    ) -> Outcome {
         if !self.live() {
             return failed("unavailable", "no Jetlink App with auxiliary vision");
         }
@@ -323,10 +543,19 @@ impl Hub {
             Ok(found) => found,
             Err(outcome) => return outcome,
         };
-        let deadline = Instant::now() + timeout.min(MAX_WAIT);
         let mut inner = self.lock();
-        if !inner.live {
-            return failed("unavailable", "the App link closed");
+        let now = crate::now_ns();
+        let mut remaining = timeout.min(MAX_WAIT);
+        if let Some(j) = jetson {
+            remaining = remaining.min(Duration::from_nanos(j.expires_ns.saturating_sub(now)));
+        }
+        let deadline = Instant::now() + remaining;
+        let budget = Budget {
+            deadline: now.saturating_add(remaining.as_nanos() as u64),
+            primary: jetson.map(|j| j.epoch),
+        };
+        if !inner.live || !budget.valid(&inner, now) {
+            return failed("unavailable", "auxiliary session changed");
         }
         let model = inner.models.entry(sha.clone()).or_insert_with(|| Model {
             path,
@@ -334,13 +563,69 @@ impl Hub {
             state: State::Unknown,
             since: Instant::now(),
             device: String::new(),
+            scoped: jetson.is_some(),
+            newest: 0,
         });
         match &model.state {
             State::Failed(detail) => return failed("model_failed", detail.clone()),
             State::Ready => {}
             // Asked for, uploaded and loaded over the next driving frames;
-            // until then each frame runs on the comma.
+            // only legacy callers can choose to run locally while loading.
             _ => return failed("loading", "the App is getting the model"),
+        }
+        // Only a ready model with another recent inference in flight may
+        // request the opt-in local fallback. A held primary slot, an expired
+        // job, a loading model or a broken link must never request CPU work.
+        if jetson.is_some_and(|j| j.cpu_on_busy)
+            && inner
+                .sent
+                .values()
+                .any(|(at, b)| b.valid(&inner, now) && at.elapsed() < Duration::from_millis(100))
+        {
+            return failed("slot_busy", "auxiliary inference already in flight");
+        }
+
+        // Pack tensors on the requesting socket thread. In particular never
+        // scan 371,712 BSD pixels or allocate a full tensor on the driving
+        // reply thread while it is deciding whether there is USB slack.
+        inner.next_id += 1;
+        let id = inner.next_id;
+        if let Some(m) = inner.models.get_mut(&sha) {
+            m.newest = id;
+        }
+        let (epoch, compact) = (inner.epoch, inner.compact);
+        drop(inner);
+        let mut head = json!({"id":id, "sha256":sha, "outputs":outputs});
+        let bytes = compact.then(|| exact_u8(&input)).flatten();
+        if jetson.is_some() && bytes.is_none() {
+            return failed("bad_input", "BSD requires lossless compact input");
+        }
+        if compact {
+            head["outputs_dtype"] = json!("f16");
+        }
+        if bytes.is_some() {
+            head["input"] = json!("u8");
+        }
+        let payload = match encode(&head, &[bytes.as_deref().unwrap_or(&input)]) {
+            Ok(payload) => payload,
+            Err(error) => return failed("encode", error.to_string()),
+        };
+        let mut inner = self.lock();
+        if !inner.live
+            || inner.epoch != epoch
+            || !budget.valid(&inner, crate::now_ns())
+            || !inner
+                .models
+                .get(&sha)
+                .is_some_and(|m| m.state == State::Ready)
+        {
+            return failed("unavailable", "auxiliary session changed");
+        }
+        if Instant::now() >= deadline {
+            return failed("timeout", "input packing exceeded request deadline");
+        }
+        if inner.models.get(&sha).is_some_and(|m| m.newest != id) {
+            return failed("superseded", "a newer frame replaced it");
         }
         // One job per model: a newer frame replaces one not sent yet.
         let mut superseded = Vec::new();
@@ -356,17 +641,18 @@ impl Hub {
                 .results
                 .insert(id, failed("superseded", "a newer frame replaced it"));
         }
-        inner.next_id += 1;
-        let id = inner.next_id;
         inner.waiting.push_back(Job {
             id,
             sha256: sha,
-            outputs,
-            input,
+            payload,
+            budget,
         });
         self.changed.notify_all();
         loop {
             if let Some(outcome) = inner.results.remove(&id) {
+                if inner.epoch != epoch || !inner.live || !budget.valid(&inner, crate::now_ns()) {
+                    return failed("unavailable", "auxiliary session changed");
+                }
                 return outcome;
             }
             let now = Instant::now();
@@ -383,19 +669,37 @@ impl Hub {
         }
     }
 
-    /// The one message to send after this driving reply, if any: a model's
-    /// AUX_LOAD, the next upload piece, else the oldest job for a ready model.
+    /// Select at most one message. Round-robin model transfers share the
+    /// available slots with waiting inference requests.
     pub fn next_outbound(&self) -> Option<(u16, Vec<u8>)> {
+        self.next_for_slot(true)
+    }
+
+    pub(crate) fn next_for_slot(&self, bulk: bool) -> Option<(u16, Vec<u8>)> {
         let mut inner = self.lock();
         if !inner.live {
             return None;
         }
-        // A model asked for by a job, or one that never was.
-        let wanted: Vec<String> = inner.models.keys().cloned().collect();
-        for sha in wanted {
+        let now = crate::now_ns();
+        inner.discard_expired(now);
+        let scoped_allowed = inner.token(now).is_some();
+        // A continuous upload must not starve ready inference, or vice versa.
+        if inner.prefer_ready {
+            if let Some(job) = inner.ready_job(now) {
+                return Some(job);
+            }
+        }
+        inner.prefer_ready = true;
+        let mut wanted: Vec<String> = inner.models.keys().cloned().collect();
+        let len = wanted.len().max(1);
+        wanted.rotate_left(inner.upload_cursor % len);
+        for (index, sha) in wanted.into_iter().enumerate() {
             let Some(model) = inner.models.get_mut(&sha) else {
                 continue;
             };
+            if model.scoped && !scoped_allowed {
+                continue;
+            }
             if matches!(model.state, State::Asked | State::Loading)
                 && model.since.elapsed() >= STATE_PATIENCE
             {
@@ -406,9 +710,10 @@ impl Hub {
                     model.state = State::Asked;
                     model.since = Instant::now();
                     let head = json!({"sha256": sha, "nbytes": model.nbytes});
+                    inner.upload_cursor = (inner.upload_cursor + index + 1) % len;
                     return encode(&head, &[]).ok().map(|bytes| (MSG_LOAD, bytes));
                 }
-                State::Uploading(offset) => {
+                State::Uploading(offset) if bulk => {
                     let piece = (|| -> std::io::Result<Vec<u8>> {
                         let mut file = File::open(&model.path)?;
                         file.seek(SeekFrom::Start(offset))?;
@@ -427,6 +732,7 @@ impl Hub {
                             };
                             model.since = Instant::now();
                             let head = json!({"sha256": sha, "offset": offset});
+                            inner.upload_cursor = (inner.upload_cursor + index + 1) % len;
                             return encode(&head, &[&piece])
                                 .ok()
                                 .map(|bytes| (MSG_CHUNK, bytes));
@@ -439,42 +745,7 @@ impl Hub {
                 _ => {}
             }
         }
-        let ready = |inner: &Inner, sha: &str| {
-            inner
-                .models
-                .get(sha)
-                .is_some_and(|model| model.state == State::Ready)
-        };
-        let index = inner
-            .waiting
-            .iter()
-            .position(|job| ready(&inner, &job.sha256))?;
-        let job = inner.waiting.remove(index)?;
-        inner.sent.insert(job.id, Instant::now());
-        let mut head = json!({"id": job.id, "sha256": job.sha256, "outputs": job.outputs});
-        // xiaoge's inputs are bytes / 255 in float32: as uint8 they are a
-        // quarter of the bytes and the App rebuilds the same floats. Outputs
-        // in float16 halve the lane model's 2 MB reply; the App's GPU runs
-        // in float16 anyway.
-        let bytes = inner.compact.then(|| exact_u8(&job.input)).flatten();
-        if inner.compact {
-            head["outputs_dtype"] = json!("f16");
-        }
-        if bytes.is_some() {
-            head["input"] = json!("u8");
-        }
-        match encode(&head, &[bytes.as_deref().unwrap_or(&job.input)]) {
-            Ok(bytes) => Some((MSG_REQ, bytes)),
-            Err(error) => {
-                inner.sent.remove(&job.id);
-                inner
-                    .results
-                    .insert(job.id, failed("encode", error.to_string()));
-                drop(inner);
-                self.changed.notify_all();
-                None
-            }
-        }
+        inner.ready_job(crate::now_ns())
     }
 
     /// AUX_STATE or AUX_RESP from the App.
@@ -542,10 +813,12 @@ impl Hub {
                         },
                     }
                 } else {
-                    failed(
-                        head["error"].as_str().unwrap_or("failed"),
-                        head["detail"].as_str().unwrap_or_default(),
-                    )
+                    // Only the local scheduler may authorize a CPU fallback.
+                    let code = match head["error"].as_str() {
+                        Some("slot_busy") | None => "failed",
+                        Some(code) => code,
+                    };
+                    failed(code, head["detail"].as_str().unwrap_or_default())
                 };
                 inner.results.insert(id, outcome);
             }
@@ -593,8 +866,16 @@ fn write_local(stream: &mut UnixStream, bytes: &[u8]) -> std::io::Result<()> {
 /// `round_ms`) and the outputs' float32 bytes, or `{"ok": false, ...}`.
 fn answer(hub: &Hub, request: &[u8]) -> Result<Vec<u8>, Error> {
     let (head, input) = decode(request)?;
-    if head["op"] == "available" {
-        return encode(&json!({"live": hub.lock().live}), &[]);
+    if head["op"] == "available" || head["op"] == "bsd_primary" {
+        if head["op"] == "bsd_primary" {
+            hub.refresh_primary(
+                head["generation"].as_str().unwrap_or_default(),
+                head["sample_ns"].as_u64().unwrap_or(0),
+            );
+        }
+        let inner = hub.lock();
+        let epoch = inner.token(crate::now_ns());
+        return encode(&json!({"live": inner.live, "jetson_epoch": epoch}), &[]);
     }
     let model = PathBuf::from(head["model"].as_str().unwrap_or_default());
     let outputs = head["outputs"]
@@ -608,7 +889,12 @@ fn answer(hub: &Hub, request: &[u8]) -> Result<Vec<u8>, Error> {
         .unwrap_or_default();
     let timeout = Duration::from_millis(head["timeout_ms"].as_u64().unwrap_or(300));
     let started = Instant::now();
-    match hub.run(&model, outputs, input.to_vec(), timeout) {
+    let jetson = head.get("jetson_epoch").map(|epoch| JetsonRequest {
+        epoch: epoch.as_u64().unwrap_or(0),
+        cpu_on_busy: head["cpu_on_busy"] == true,
+        expires_ns: head["expires_ns"].as_u64().unwrap_or(0),
+    });
+    match hub.run_scoped(&model, outputs, input.to_vec(), timeout, jetson) {
         Outcome::Done { mut head, blob } => {
             head["round_ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
             encode(&head, &[&blob])
@@ -709,6 +995,153 @@ mod tests {
             1.0f32.to_le_bytes()
         );
     }
+    #[test]
+    fn bsd_requires_the_same_live_compact_jetson_even_for_local_fallback() {
+        let hub = Hub::default();
+        let (_dir, path) = model();
+        let probe = || {
+            let query = encode(&json!({"op":"available"}), &[]).unwrap();
+            decode(&answer(&hub, &query).unwrap()).unwrap().0["jetson_epoch"].as_u64()
+        };
+        let request = |epoch, cpu, input: &[u8]| {
+            let query = encode(
+                &json!({"model":path, "outputs":["output0"],
+                "jetson_epoch":epoch, "cpu_on_busy":cpu,"timeout_ms":5,
+                "expires_ns":crate::now_ns()+400_000_000}),
+                &[input],
+            )
+            .unwrap();
+            decode(&answer(&hub, &query).unwrap()).unwrap().0["error"].clone()
+        };
+        hub.set_link(true, true);
+        assert_eq!(probe(), None);
+        hub.set_peer(true, false, true);
+        assert_eq!(probe(), None);
+        assert_eq!(request(1u64, true, &[0; 4]), "unavailable");
+        hub.set_peer(true, true, true);
+        assert!(probe().is_none());
+        hub.primary_started([7; 16]);
+        let generation = crate::rpc::encode_generation([7; 16]);
+        hub.refresh_primary(&generation, crate::now_ns());
+        let first = probe().unwrap();
+        assert_eq!(request(first, true, &[0; 4]), "loading");
+        let (_, payload) = hub.next_outbound().unwrap();
+        let sha = decode(&payload).unwrap().0["sha256"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        hub.deliver(MSG_STATE, &state(&sha, "ready"));
+        assert_eq!(request(first, true, &[1; 4]), "bad_input");
+        hub.lock().sent.insert(
+            99,
+            (
+                Instant::now(),
+                Budget {
+                    deadline: u64::MAX,
+                    primary: None,
+                },
+            ),
+        );
+        assert_eq!(request(first, true, &[0; 4]), "slot_busy");
+        assert_eq!(request(first, false, &[0; 4]), "timeout");
+        hub.set_live(false);
+        assert_eq!(probe(), None);
+        assert_eq!(request(first, true, &[0; 4]), "unavailable");
+        hub.set_peer(true, true, true);
+        hub.refresh_primary(&generation, crate::now_ns());
+        assert_ne!(probe(), Some(first));
+        assert_eq!(request(first, true, &[0; 4]), "unavailable");
+        assert!(hub.next_outbound().is_none());
+        hub.set_link(true, true);
+        assert!(hub.next_outbound().is_none());
+    }
+
+    #[test]
+    fn usb_error_cannot_authorize_a_local_bsd_forward() {
+        let hub = Hub::default();
+        hub.set_peer(true, true, true);
+        hub.lock().sent.insert(
+            8,
+            (
+                Instant::now(),
+                Budget {
+                    deadline: u64::MAX,
+                    primary: None,
+                },
+            ),
+        );
+        let reply = encode(&json!({"id":8,"ok":false,"error":"slot_busy"}), &[]).unwrap();
+        hub.deliver(MSG_RESP, &reply);
+        assert!(
+            matches!(hub.lock().results.remove(&8), Some(Outcome::Failed{code,..}) if code == "failed")
+        );
+    }
+
+    #[test]
+    fn late_jobs_and_a_primary_switch_are_rejected_even_with_a_live_usb_link() {
+        let hub = Hub::default();
+        hub.set_peer(true, true, true);
+        let gen = crate::rpc::encode_generation([3; 16]);
+        hub.primary_started([3; 16]);
+        hub.refresh_primary("wrong", crate::now_ns());
+        assert!(hub.lock().token(crate::now_ns()).is_none());
+        hub.refresh_primary(&gen, crate::now_ns());
+        let token = hub.lock().token(crate::now_ns()).unwrap();
+        let enqueue = |id, deadline| {
+            hub.queue_test_job(id, encode(&json!({"id":id}), &[]).unwrap());
+            hub.lock().waiting.back_mut().unwrap().budget = Budget {
+                deadline,
+                primary: Some(token),
+            };
+        };
+        enqueue(1, crate::now_ns());
+        assert!(hub.next_outbound().is_none());
+        enqueue(2, u64::MAX);
+        let (kind, payload) = hub.next_outbound().unwrap();
+        assert!(hub.may_transmit(kind, &payload));
+        hub.lock().sent.get_mut(&2).unwrap().1.deadline = crate::now_ns();
+        assert!(!hub.may_transmit(kind, &payload));
+        enqueue(3, u64::MAX);
+        let (kind, payload) = hub.next_outbound().unwrap();
+        enqueue(4, u64::MAX);
+        hub.refresh_primary("", 0);
+        assert!(hub.live());
+        assert!(!hub.may_transmit(kind, &payload));
+        assert!(hub.next_outbound().is_none());
+        hub.refresh_primary(&gen, crate::now_ns());
+        assert_ne!(hub.lock().token(crate::now_ns()), Some(token));
+        hub.primary_started([3; 16]);
+        assert!(hub.lock().token(crate::now_ns()).is_none());
+    }
+
+    #[test]
+    fn ready_inferences_alternate_with_uploads_and_deferred_offsets_are_retried() {
+        let hub = Hub::default();
+        hub.set_live(true);
+        let (_dir, path) = model();
+        let _ = hub.run(&path, vec![], vec![], Duration::from_millis(50));
+        let (kind, load) = hub.next_outbound().unwrap();
+        assert_eq!(kind, MSG_LOAD);
+        let head = decode(&load).unwrap().0;
+        hub.deliver(
+            MSG_STATE,
+            &state(head["sha256"].as_str().unwrap(), "need_upload"),
+        );
+        assert!(hub.next_for_slot(false).is_none());
+        hub.queue_test_job(1, vec![1]);
+        assert_eq!(hub.next_outbound().unwrap(), (MSG_REQ, vec![1]));
+        hub.queue_test_job(2, vec![2]);
+        let (kind, first) = hub.next_outbound().unwrap();
+        assert_eq!(kind, MSG_CHUNK);
+        hub.defer_upload(kind, &first);
+        assert_eq!(hub.next_outbound().unwrap(), (MSG_REQ, vec![2]));
+        assert_eq!(hub.next_outbound().unwrap(), (MSG_CHUNK, first));
+        hub.queue_test_job(3, vec![3]);
+        assert_eq!(hub.next_outbound().unwrap(), (MSG_REQ, vec![3]));
+        let (_, last) = hub.next_outbound().unwrap();
+        assert_eq!(decode(&last).unwrap().0["offset"], CHUNK);
+    }
+
     #[test]
     fn payload_round_trips() {
         let bytes = encode(&json!({"a": 1}), &[b"xy", b"z"]).unwrap();

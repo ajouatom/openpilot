@@ -146,3 +146,47 @@ mod lane_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod bsd_tests {
+    use super::*;
+
+    #[test]
+    fn a_cleared_lost_or_expired_vision_result_never_clears_oem_bsd() {
+        let now = 5_000_000_000;
+        let mut vision = VisionResult {
+            left_lane: -1,
+            right_lane: -1,
+            left_color: 0,
+            right_color: 0,
+            lane_valid: false,
+            lane_received: None,
+            left_blindspot: true,
+            right_blindspot: false,
+            blindspot_valid: true,
+            blindspot_received: Some(now),
+            blindspot_received_by_side: [Some(now), Some(now)],
+        };
+        for (valid, age, missing, active) in [
+            (true, 0, false, true),
+            (false, 0, false, false),
+            (true, 1_500_000_001, false, false),
+            (true, 0, true, false),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut state = message.init_root::<car_state::Builder>();
+            state.set_right_blindspot(true);
+            vision.blindspot_valid = valid;
+            let sample = (!missing).then_some(&vision);
+            assert_eq!(
+                record_sources(state.reborrow(), sample, now + age),
+                [false, true, active, false]
+            );
+            apply(state.reborrow(), sample, now + age);
+            let raw = state.reborrow_as_reader();
+            assert_eq!(raw.get_left_blindspot(), active);
+            assert!(raw.get_right_blindspot() && raw.get_right_blindspot_oem());
+            assert!(!raw.get_right_blindspot_onnx());
+        }
+    }
+}

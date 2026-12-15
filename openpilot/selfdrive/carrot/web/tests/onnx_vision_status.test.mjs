@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { BSD_SETTING_NAMES } from "../src/features/settings/extensions/onnx_vision/panel.js";
 
 import {
   ONNX_VISION_STATE,
   normalizeOnnxVisionStatus,
 } from "../src/features/settings/extensions/onnx_vision/model.js";
+
+test("advanced BSD rows follow the catalogue and exclude the legacy compute selector", () => {
+  const catalogue = JSON.parse(readFileSync(new URL("../../../carrot_settings.json", import.meta.url), "utf8"));
+  const names = catalogue.params.filter((item) => item.detail_parent === "ShareData" && item.detail_section === "bsd")
+    .map((item) => item.name);
+  assert.deepEqual(BSD_SETTING_NAMES, names);
+  assert.deepEqual(names.slice(0, 3), ["OnnxBsdEnabled", "OnnxBsdComputeMode", "OnnxBsdCpuFallback"]);
+  assert.ok(!names.includes("OnnxComputeMode"));
+});
 
 test("ONNX status stays quiet while the existing ShareData toggle is off", () => {
   const status = normalizeOnnxVisionStatus({ model: { loaded: true } }, { enabled: false });

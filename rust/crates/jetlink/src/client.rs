@@ -355,6 +355,7 @@ impl<T: Transport> Client<T> {
                 hub.set_live(false);
             }
         }
+        let may_send = self.aux_schedule.admit(until, crate::now_ns());
         let Some(until) = aux_schedule::Schedule::permits(until) else {
             return Ok(());
         };
@@ -367,34 +368,50 @@ impl<T: Transport> Client<T> {
                 return Ok(());
             }
         }
-        if self.aux_schedule.in_flight().is_some() {
+        if !may_send || self.aux_schedule.in_flight().is_some() {
             return Ok(());
         }
-        let prepared = self
-            .aux_schedule
-            .staged
-            .take()
-            .or_else(|| self.aux.as_ref().and_then(|hub| hub.next_outbound()));
-        let Some((kind, payload)) = prepared else {
+        let Some(hub) = self.aux.as_ref() else {
+            return Ok(());
+        };
+        let bulk = self.aux_schedule.write_fits(until, crate::aux::CHUNK + 256);
+        let Some((kind, payload)) = hub.next_for_slot(bulk) else {
             return Ok(());
         };
         // Preprocessing may have used the slot. Preserve upload ordering,
         // but fail a stale camera job locally instead of clogging the wire.
         trace.aux_tx = Some((kind, payload.len()));
-        if !self.aux_schedule.write_fits(until, payload.len()) {
+        let frame = if self.aux_schedule.write_fits(until, payload.len()) {
+            let sequence = self
+                .sequence
+                .checked_add(1)
+                .ok_or(Error::Contract("sequence exhausted"))?;
+            let bytes = wire::frame_version(
+                kind,
+                sequence,
+                &payload,
+                self.transport.gadget(),
+                self.transport.version(),
+            )?;
+            // A context switch or allocating the USB frame can exhaust either
+            // time budget. Do not consume a sequence number while deferring.
+            (hub.may_transmit(kind, &payload) && self.aux_schedule.write_fits(until, bytes.len()))
+                .then_some((sequence, bytes))
+        } else {
+            None
+        };
+        let Some((sequence, bytes)) = frame else {
             if let Some(id) = aux_schedule::id(kind, crate::aux::MSG_REQ, &payload) {
                 let response =
                     crate::aux::encode(&json!({"id":id,"ok":false,"error":"primary_busy"}), &[])?;
-                if let Some(hub) = &self.aux {
-                    hub.deliver(crate::aux::MSG_RESP, &response);
-                }
+                hub.deliver(crate::aux::MSG_RESP, &response);
             } else {
-                self.aux_schedule.staged = Some((kind, payload));
+                hub.defer_upload(kind, &payload);
             }
             trace.stage("aux_deferred");
             trace.aux_deferred = true;
             return Ok(());
-        }
+        };
         trace.stage("aux_usb_send");
         let started = Instant::now();
         // A timed-out framed write may be partial. The owner must close the
@@ -402,12 +419,16 @@ impl<T: Transport> Client<T> {
         // The camera slot is an admission test, not the FunctionFS write
         // watchdog. Once started, keep the transport's original allowance:
         // aborting a partial write also disconnects the primary USB link.
-        let result = self.send(kind, &payload, Deadline::after(Duration::from_millis(250))?);
-        let sent_us = started.elapsed().as_micros() as u64;
-        trace.aux_last_tx_us = Some(sent_us);
+        self.sequence = sequence;
+        let result = self
+            .transport
+            .send(&bytes, Deadline::after(Duration::from_millis(250))?);
+        let elapsed = started.elapsed();
+        trace.aux_last_tx_us = Some(elapsed.as_micros() as u64);
         trace.stage("aux_usb_send_end");
         result?;
-        self.aux_schedule.last_send_us = Some(sent_us);
+        self.aux_schedule
+            .sent(crate::now_ns(), until, payload.len(), elapsed);
         self.aux_schedule.issued(kind, &payload, crate::now_ns());
         Ok(())
     }
@@ -418,7 +439,7 @@ impl<T: Transport> Client<T> {
         if let Some(hub) = &self.aux {
             hub.deliver(message.header.kind, &message.payload);
             if self.aux_schedule.received(message) {
-                hub.set_link(true, self.aux_compact);
+                hub.set_peer(true, self.aux_compact, self.jetson_peer);
             }
         }
         true
@@ -1147,7 +1168,7 @@ impl<T: Transport> Client<T> {
         self.app_request_pending = follows_app;
         if aux_offered {
             if let Some(hub) = &self.aux {
-                hub.set_link(true, aux_compact);
+                hub.set_peer(true, aux_compact, self.jetson_peer);
                 self.aux_live = true;
                 self.aux_compact = aux_compact;
             }
@@ -1431,7 +1452,10 @@ impl<T: Transport> Backend for Client<T> {
     fn idle(&mut self) -> Result<(), Error> {
         Client::idle(self)
     }
-    fn session_start(&mut self) -> Result<(), Error> {
+    fn session_start(&mut self, generation: [u8; 16]) -> Result<(), Error> {
+        if let Some(hub) = &self.aux {
+            hub.primary_started(generation);
+        }
         Client::session_start(self)
     }
     fn source_sof(&mut self, source_sof: u64) {
@@ -1758,7 +1782,11 @@ mod tests {
         let mut trace = FrameTrace::new(12860);
         let deadline = || Deadline::after(Duration::from_millis(50)).map(Some);
 
-        client.aux_schedule.staged = Some((MSG_REQ, ccnc_message(MSG_REQ, 0, 17, &[]).payload));
+        client
+            .aux
+            .as_ref()
+            .unwrap()
+            .queue_test_job(17, ccnc_message(MSG_REQ, 0, 17, &[]).payload);
         client
             .transport
             .replies
@@ -1776,7 +1804,11 @@ mod tests {
         client.after_primary(deadline()?, &mut trace)?;
         assert_eq!(client.aux_schedule.in_flight(), Some(17));
 
-        client.aux_schedule.staged = Some((MSG_REQ, ccnc_message(MSG_REQ, 0, 18, &[]).payload));
+        client
+            .aux
+            .as_ref()
+            .unwrap()
+            .queue_test_job(18, ccnc_message(MSG_REQ, 0, 18, &[]).payload);
         client.after_primary(deadline()?, &mut trace)?;
         assert_eq!(
             client.transport.sent.len(),

@@ -109,6 +109,10 @@ pub struct Blindspot {
 }
 
 impl Blindspot {
+    pub fn clear_side(&mut self, side: Side) {
+        self.sides[side.index()] = Detection::default();
+    }
+
     pub fn side(&self, side: Side) -> &Detection {
         &self.sides[side.index()]
     }
