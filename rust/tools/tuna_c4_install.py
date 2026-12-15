@@ -172,6 +172,18 @@ def install_record(commit, data, manifest):
     }
 
 
+def download_release(archive, size, url):
+    # The first legacy update runs before Wi-Fi and DNS necessarily come up.
+    # A failed transfer is retried, but a bad digest is never accepted.
+    subprocess.run([
+        "curl", "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https",
+        "--retry", "12", "--retry-all-errors", "--retry-delay", "4", "--retry-max-time", "55",
+        "--connect-timeout", "20", "--max-time", "600",
+        "--max-filesize", str(size), "--output", str(archive), url,
+    ], check=True, timeout=680)
+
+
 def prepare(root, store, commit, data):
     advance_clock(root, commit)
     manifest = check_manifest(root, commit, data, fetch_source=True)
@@ -190,12 +202,8 @@ def prepare(root, store, commit, data):
             raise PackageError(f"insufficient space for the runtime archive and executables ({needed} bytes)")
         print(f"TUNA C4: downloading the release for {commit[:12]}", flush=True)
         archive = download / ARCHIVE
-        subprocess.run([
-            "curl", "--fail", "--silent", "--show-error", "--location",
-            "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "20", "--max-time", "600",
-            "--max-filesize", str(size), "--output", str(archive), manifest["url"],
-        ], check=True)
+        download_release(archive, size, manifest["url"])
+        print("TUNA C4: verifying the ARM64 package", flush=True)
         stage = download / "bin"
         stage.mkdir()
         unpack_package(archive, manifest, stage)
@@ -307,6 +315,34 @@ def check_launcher(directory):
     subprocess.run([str(directory / "openpilot-launch"), "--help"], env=env, check=True, timeout=20)
 
 
+def needs_asset(root, commit, staged, key):
+    """Never downgrade tracked firmware. Only materialize exact Git LFS content."""
+    target = checked_path(root, key)
+    entry = git(root, "ls-tree", "-z", commit, "--", key).stdout
+    if not entry:
+        if key.startswith("panda/") and exists(target):
+            return False
+        return True
+    oid = entry.split(b"\t", 1)[0].split()[2]
+    source = blob(root, commit, key)
+    if not source.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+        # The assets archive includes older signed panda binaries. The
+        # checkout is authoritative, even when the archive has a newer stamp.
+        return False
+    incoming = describe(staged)
+    expected = f'oid sha256:{incoming["sha256"]}\nsize {incoming["size"]}\n'.encode()
+    if source.split(b"\n", 1)[1] != expected:
+        raise PackageError(f"asset does not match the source LFS pointer: {key}")
+    if exists(target):
+        if describe(target) == incoming:
+            return False
+        if target.stat().st_size != len(source) or target.read_bytes() != source:
+            raise PackageError(f"refusing to replace a locally changed asset: {key}")
+    if git(root, "hash-object", f"--path={key}", str(staged)).stdout.strip() != oid:
+        raise PackageError(f"Git LFS clean filter unavailable for {key}")
+    return True
+
+
 def built_commit(root):
     try:
         return (root / STAMP).read_text().strip()
@@ -350,6 +386,7 @@ def install(root, store, transaction, commit, data):
             external.extend(
                 str(path.relative_to(new)) for path in subtree.rglob("*")
                 if path.is_file() and not path.is_relative_to(new / RECOG)
+                and needs_asset(root, commit, path, str(path.relative_to(new)))
             )
     if (new / RECOG).is_dir():
         external.append(RECOG)
@@ -377,6 +414,12 @@ def install(root, store, transaction, commit, data):
             destination.unlink()
         os.link(pending / name, destination)
     write_file(staged / "openpilot-runtime-install", blob(root, commit, HELPER), 0o755)
+    # Keep the installed helper usable when another branch is checked out.
+    tools = staged / ".tuna-tools"
+    remove(tools)
+    tools.mkdir()
+    for name in ("tuna_c4_package.py", "tuna_c4_install.py"):
+        write_file(tools / name, blob(root, commit, f"rust/tools/{name}"))
     write_json(staged / RECEIPT, wanted)
     if not same_generation(staged, wanted):
         raise PackageError("staged runtime does not match its release manifest")

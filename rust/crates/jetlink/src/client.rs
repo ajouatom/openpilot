@@ -396,7 +396,10 @@ impl<T: Transport> Client<T> {
         let started = Instant::now();
         // A timed-out framed write may be partial. The owner must close the
         // session to resynchronize the stream before its next primary frame.
-        let result = self.send(kind, &payload, until);
+        // The camera slot is an admission test, not the FunctionFS write
+        // watchdog. Once started, keep the transport's original allowance:
+        // aborting a partial write also disconnects the primary USB link.
+        let result = self.send(kind, &payload, Deadline::after(Duration::from_millis(250))?);
         let sent_us = started.elapsed().as_micros() as u64;
         trace.aux_last_tx_us = Some(sent_us);
         trace.stage("aux_usb_send_end");
@@ -1630,7 +1633,11 @@ mod tests {
         fn version(&self) -> wire::Version {
             self.version
         }
-        fn send(&mut self, bytes: &[u8], _: Deadline) -> Result<(), Error> {
+        fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+            let kind = Header::decode_version(bytes[..32].try_into().unwrap(), self.version)?.kind;
+            if kind == crate::aux::MSG_REQ {
+                assert!(deadline.remaining()? > Duration::from_millis(150));
+            }
             self.sent.push(bytes.to_vec());
             Ok(())
         }
@@ -1727,7 +1734,7 @@ mod tests {
         let controls = vec![0.; inputs];
         let values = vec![0.; outputs];
         let mut trace = FrameTrace::new(12860);
-        let deadline = || Deadline::after(Duration::from_secs(1)).map(Some);
+        let deadline = || Deadline::after(Duration::from_millis(50)).map(Some);
 
         client.aux_schedule.staged = Some((MSG_REQ, ccnc_message(MSG_REQ, 0, 17, &[]).payload));
         client

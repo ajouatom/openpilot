@@ -64,6 +64,9 @@ class TUNAReleaseTest(unittest.TestCase):
         self.legacy = self.head()
         self.put("launch_openpilot.sh", b"packaged launcher\n")
         self.put(package.HELPER, (TOOLS / "device_stage_update.sh").read_bytes())
+        for name in ("tuna_c4_package.py", "tuna_c4_install.py"):
+            self.put(f"rust/tools/{name}", (TOOLS / name).read_bytes())
+        self.put("panda/board/obj/panda.bin.signed", b"checkout firmware")
         self.put(package.BUILD_ARGS, json.dumps([
             "build", "--release", "--target", package.TARGET, "--bin",
             "openpilot-launch", "--bin", "openpilot-runtime-install", "--bin", "openpilot-card",
@@ -141,6 +144,24 @@ class TUNAReleaseTest(unittest.TestCase):
         self.assertEqual(package.git(checkout, "rev-parse", "HEAD").stdout.strip().decode(), self.release)
         self.assertEqual(package.git(checkout, "rev-parse", "--abbrev-ref", "@{upstream}").stdout.strip(), b"tuna/TUNA-RUST")
 
+    def test_release_download_waits_for_early_network(self):
+        with mock.patch.object(installer.subprocess, "run") as run:
+            installer.download_release(self.workspace / "sample", 123, self.manifest["url"])
+        args = run.call_args.args[0]
+        self.assertIn("--retry-all-errors", args)
+        self.assertGreater(int(args[args.index("--retry") + 1]), 1)
+        self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+        self.assertLess(run.call_args.kwargs["timeout"], 900)
+
+    def test_unrelated_assets_cannot_replace_a_tracked_lfs_pointer(self):
+        key = "openpilot/selfdrive/carrot/web/assets/test.svg"
+        self.put(key, b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a"*64 + b"\nsize 3\n")
+        self.commit("tracked LFS pointer")
+        candidate = self.workspace / "candidate"
+        candidate.write_bytes(b"bad")
+        with self.assertRaisesRegex(package.PackageError, "LFS pointer"):
+            installer.needs_asset(self.root, self.head(), candidate, key)
+
     def test_reproducible_and_exact_package(self):
         repeat = self.workspace / "repeat"
         package.pack(self.root, self.source, self.build, repeat)
@@ -189,7 +210,9 @@ class TUNAReleaseTest(unittest.TestCase):
         self.assertEqual((self.live / "driving-models-cheddar/model").read_bytes(), b"optional model")
         self.assertEqual((self.live / "lib/libfixture.so").read_bytes(), b"runtime library")
         self.assertEqual((self.live / "usbgpu-assets/models/model/manifest.json").read_bytes(), b'{"test":true}')
-        self.assertEqual((self.root / "panda/board/obj/panda.bin.signed").read_bytes(), b"firmware")
+        self.assertEqual((self.root / "panda/board/obj/panda.bin.signed").read_bytes(), b"checkout firmware")
+        self.assertEqual((self.live / ".tuna-tools/tuna_c4_install.py").read_bytes(),
+                         (TOOLS / "tuna_c4_install.py").read_bytes())
         self.assertEqual((self.root / installer.RECOG / "carrot_lane_v2.onnx").read_bytes(), b"recognizer lane model")
         self.assertTrue(os.access(self.live / "openpilot-runtime-install", os.X_OK))
         self.assertEqual(installer.built_commit(self.root), self.release)

@@ -28,7 +28,16 @@ impl Schedule {
                 let estimate = sample_time.mul_f64(bytes as f64 / sample_bytes.max(1) as f64);
                 MIN_SLACK.max(estimate + Duration::from_millis(2))
             });
-        deadline.remaining().is_ok_and(|slack| slack >= needed)
+        // A short cache hit on the primary write is not evidence that a
+        // large CCNC payload will fit at the tail of this camera period.
+        let floor = if bytes > 16 * 1024 {
+            Duration::from_millis(12)
+        } else {
+            MIN_SLACK
+        };
+        deadline
+            .remaining()
+            .is_ok_and(|slack| slack >= needed.max(floor))
     }
 
     pub(super) fn in_flight(&self) -> Option<u64> {
@@ -44,7 +53,10 @@ impl Schedule {
     /// One missing reply cannot grow a remote queue. Local callers fall back
     /// immediately until this reply arrives or the USB session is replaced.
     pub(super) fn suspend(&mut self, now: u64) -> bool {
-        if self.suspended
+        // Large matching replies have already arrived on the wire. Dispatch
+        // may be deferred across several late camera frames.
+        if self.deferred.is_some()
+            || self.suspended
             || self
                 .in_flight
                 .is_none_or(|(_, sent)| now.saturating_sub(sent) < LOST_ACK_NS)
@@ -101,6 +113,9 @@ mod tests {
         };
         schedule.issued(aux::MSG_REQ, &payload(8), 10);
         assert!(!schedule.suspend(LOST_ACK_NS));
+        schedule.deferred = Some(reply(8));
+        assert!(!schedule.suspend(LOST_ACK_NS + 10));
+        schedule.deferred.take();
         assert!(schedule.suspend(LOST_ACK_NS + 10));
         assert!(!schedule.suspend(LOST_ACK_NS + 11));
         assert!(!schedule.received(&reply(7)));
@@ -111,6 +126,8 @@ mod tests {
 
     #[test]
     fn a_large_ccnc_tensor_is_not_started_in_a_small_usb_slot() {
+        let tail = Deadline::after(Duration::from_millis(9)).unwrap();
+        assert!(!Schedule::default().write_fits(tail, 128 * 1024));
         let plan = Schedule {
             primary_send: Some((512 * 1024, Duration::from_millis(25))),
             ..Schedule::default()

@@ -15,6 +15,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n $root && -n $target ]] || { echo 'update needs --root and --target' >&2; exit 2; }
+helper_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$root"
 root=$(pwd -P)
 prepare_comma4() {
@@ -24,8 +25,11 @@ prepare_comma4() {
   [[ $model == 'comma mici' || $model == mici ]] || return 0
   if git --no-replace-objects cat-file -e "$commit:$manifest" 2>/dev/null; then
     [[ $(git rev-parse HEAD) != "$commit" ]] || return 0
-    python3 -I -B "$root/rust/tools/tuna_c4_install.py" prepare --root "$root" --target "$commit"
-  elif [[ $mode == --ff-only ]] && git --no-replace-objects cat-file -e "HEAD:$manifest" 2>/dev/null; then
+    local installer=$helper_dir/.tuna-tools/tuna_c4_install.py
+    [[ -f $installer ]] || installer=$root/rust/tools/tuna_c4_install.py
+    python3 -I -B "$installer" prepare --root "$root" --target "$commit"
+  elif git --no-replace-objects cat-file -e "$commit:rust/tools/tuna_c4_install.py" 2>/dev/null ||
+       { [[ $mode == --ff-only ]] && git --no-replace-objects cat-file -e "HEAD:$manifest" 2>/dev/null; }; then
     echo 'The selected commit has no comma 4 release manifest; source was left unchanged.' >&2
     return 1
   fi

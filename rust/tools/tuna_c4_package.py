@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 
 MANIFEST = "rust/tuna-c4-manifest.json"
@@ -33,10 +34,10 @@ class PackageError(ValueError):
     pass
 
 
-def git(root, *args, check=True):
+def git(root, *args, check=True, timeout=None):
     return subprocess.run(
         ["git", "--no-replace-objects", "-C", str(root), *args],
-        stdout=subprocess.PIPE, check=check,
+        stdout=subprocess.PIPE, check=check, timeout=timeout,
     )
 
 
@@ -144,7 +145,16 @@ def check_manifest(root, commit, data, fetch_source=False):
     if shallow and fetch_source and git(root, "cat-file", "-e", f"{source}^{{commit}}", check=False).returncode:
         # A depth-one branch switch may have only the manifest commit. The
         # original upstream can still be named origin on a TUNA installation.
-        git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--depth=1", SOURCE_REPOSITORY, source)
+        end = time.monotonic() + 48
+        while True:
+            try:
+                git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--depth=1",
+                    SOURCE_REPOSITORY, source, timeout=60)
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(4)
     diff = git(root, "diff-tree", "--no-commit-id", "-r", "--name-only", "-z", source, commit).stdout
     if diff != MANIFEST.encode() + b"\0":
         raise PackageError("the release commit must change only the package manifest")
