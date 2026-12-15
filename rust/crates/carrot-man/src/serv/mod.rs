@@ -1,8 +1,11 @@
+mod atc;
+mod bump_hold;
 mod detection;
 pub mod fork_cancel;
 mod gap;
 mod gas;
 mod gps;
+pub mod map_status;
 pub mod merge;
 mod projection;
 pub mod settings;
@@ -10,9 +13,11 @@ mod speed;
 mod tick;
 mod turn;
 pub mod types;
+pub mod vehicle_tbt;
 pub use projection::TrafficAction;
 pub use tick::Decision;
 pub use turn::turn_mapping;
+pub use vehicle_tbt::maneuver as vehicle_tbt_maneuver;
 mod description;
 use crate::navigation::Projected;
 use serde::Serialize;
@@ -48,14 +53,23 @@ pub struct CarrotServ {
     /// Monotonic time until which the turn floor applies (see curve_floor).
     #[serde(skip)]
     pub turn_floor_until: f64,
-    /// Largest wheel angle of the corner being driven (0 on the straight).
-    pub corner_peak: f64,
     /// AtcGapSeek state (gap.rs).
     #[serde(skip)]
     pub gap: gap::GapSeek,
     /// On-ramp merge state (merge.rs).
     #[serde(skip)]
     pub merge: merge::Merge,
+    /// Stock-navigation TBT (VehicleNaviRouteDrive, vehicle_tbt.rs).
+    #[serde(skip)]
+    pub vehicle_tbt: vehicle_tbt::VehicleTbt,
+    /// mapsd's Mapbox ramp curves and city-turn angle (map_status.rs).
+    #[serde(skip)]
+    pub map_ramp: map_status::MapRamp,
+    #[serde(skip)]
+    pub turn_angle: map_status::TurnAngle,
+    /// `_atc_ramp_fork_speed` latch: turn, distance, fork speed.
+    #[serde(skip)]
+    pub ramp_fork: Option<(i64, f64, Option<f64>)>,
 }
 
 /// How long the turn floor outlives ATC's last "turn left/right": the
@@ -66,9 +80,12 @@ pub const TURN_FLOOR_HOLD_S: f64 = 8.;
 impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
-            corner_peak: 0.,
             gap: gap::GapSeek::default(),
             merge: merge::Merge::default(),
+            vehicle_tbt: Default::default(),
+            map_ramp: Default::default(),
+            turn_angle: Default::default(),
+            ramp_fork: None,
             nav: NavigationState::default(),
             speed: SpeedState::default(),
             gps: GpsState {

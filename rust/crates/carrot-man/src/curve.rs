@@ -3,8 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub const NO_LIMIT_KPH: f64 = 250.;
-/// Fastest descent (m/s2) of the published curve target.
-pub const FALL_RATE: f64 = 1.5;
+/// curve_speed.py RESPONSE_TIME (s), APPROACH_DECEL (m/s2), APPROACH_JERK (m/s3).
+const RESPONSE_TIME: f64 = 1.;
+const APPROACH_DECEL: f64 = 1.;
+const APPROACH_JERK: f64 = 0.8;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ModelPath {
@@ -106,12 +108,10 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
         })
         .collect();
     let max_distance = 180_f64.min(30_f64.max(v_ego * 6.));
-    // carrot reserved 1.6-2.4 s of travel (v * (1 + (a + 1) / 1.6)) before
-    // the 1 m/s2 approach: at 76 km/h it ignored the first ~36 m of a curve
-    // it already saw and left the rest to a late, steep drop. One second
-    // covers the planner's response.
-    let _ = a_ego;
-    let response_distance = v_ego;
+    // Time to unwind acceleration and build gentle braking, plus the
+    // controller's response (1.6-2.4 s); the planner still enforces jerk.
+    let response_time = RESPONSE_TIME + (a_ego.max(0.) + APPROACH_DECEL) / (2. * APPROACH_JERK);
+    let response_distance = v_ego * response_time;
     let floor = lower_limit_kph.max(5.) * ratio / 3.6;
     let lateral_budget = 1.9 / sensitivity.clamp(0.5, 3.);
     let mut best = CurveSpeed::default();
@@ -132,7 +132,8 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
             continue;
         }
         let curve_ms = floor.max((lateral_budget / curve.abs()).sqrt());
-        let approach = (curve_ms.powi(2) + 2. * (distance[i] - response_distance).max(0.)).sqrt();
+        let braking = (distance[i] - response_distance).max(0.);
+        let approach = (curve_ms.powi(2) + 2. * APPROACH_DECEL * braking).sqrt();
         let approach_kph = NO_LIMIT_KPH.min(approach * 3.6 / ratio);
         if approach_kph < best.approach_kph {
             best = CurveSpeed {
@@ -154,11 +155,6 @@ pub struct VisionCurveSpeed {
     pub release_since: Option<f64>,
     pub geometry: VecDeque<(f64, f64)>,
     pub last_model_time: Option<f64>,
-    /// Published target after the fall-rate limit.
-    pub output: f64,
-    /// Current speed (km/h) the limited target descends from; None skips it.
-    #[serde(skip)]
-    pub ego_kph: Option<f64>,
     #[serde(skip)]
     last_model_nanos: Option<u64>,
 }
@@ -172,8 +168,6 @@ impl Default for VisionCurveSpeed {
             release_since: None,
             geometry: VecDeque::new(),
             last_model_time: None,
-            output: NO_LIMIT_KPH,
-            ego_kph: None,
             last_model_nanos: None,
         }
     }
@@ -188,7 +182,7 @@ impl VisionCurveSpeed {
         if fresh && now.is_finite() && result.is_some_and(|r| r.approach_kph.is_finite()) {
             self.last_model_time = Some(stamp);
         }
-        self.update_frame(result, now, fresh)
+        self.target_frame(result, now, fresh)
     }
     pub fn update_nanos(
         &mut self,
@@ -197,7 +191,7 @@ impl VisionCurveSpeed {
         model_time: Option<u64>,
     ) -> f64 {
         let Some(stamp) = model_time else {
-            return self.update_frame(result, now, true);
+            return self.target_frame(result, now, true);
         };
         let fresh = self
             .last_model_nanos
@@ -205,32 +199,11 @@ impl VisionCurveSpeed {
         if fresh && now.is_finite() && result.is_some_and(|r| r.approach_kph.is_finite()) {
             self.last_model_nanos = Some(stamp);
         }
-        self.update_frame(result, now, fresh)
-    }
-    /// The model sees a far curve as gentler than it is and sharpens it as the
-    /// car closes in, so the raw target fell in steps of 7-10 m/s2 just before
-    /// the curve (route 00000cb1), which the planner followed as a hard, late
-    /// brake. The published target descends from the current speed at most
-    /// FALL_RATE; it still rises at once.
-    fn update_frame(&mut self, result: Option<CurveSpeed>, now: f64, fresh: bool) -> f64 {
-        let previous = self.last_time;
-        self.target_frame(result, now, fresh);
-        let target = self.speed;
-        let dt = previous.map_or(0., |p| (now - p).clamp(0., 0.2));
-        self.output = match self.ego_kph.filter(|v| v.is_finite()) {
-            Some(ego) if now.is_finite() => {
-                let from = self.output.min(ego + 3.);
-                if target >= from {
-                    target
-                } else {
-                    target.max(from - FALL_RATE * 3.6 * dt)
-                }
-            }
-            _ => target,
-        };
-        self.output * self.direction
+        self.target_frame(result, now, fresh)
     }
 
+    /// Tighten immediately; release against a short history of fresh
+    /// geometry (curve_speed.py VisionCurveSpeed.update).
     fn target_frame(&mut self, result: Option<CurveSpeed>, now: f64, fresh: bool) -> f64 {
         if !now.is_finite() {
             return self.speed * self.direction;
@@ -293,41 +266,238 @@ impl VisionCurveSpeed {
 
 #[cfg(test)]
 mod tests {
-    use super::{CurveSpeed, VisionCurveSpeed, FALL_RATE, NO_LIMIT_KPH};
+    //! Scenarios from carrot tests/test_curve_speed.py.
+    use super::{curve_speed, CurveInput, CurveSpeed, ModelPath, VisionCurveSpeed, NO_LIMIT_KPH};
 
-    fn curve(kph: f64) -> Option<CurveSpeed> {
+    const N: usize = 33;
+
+    /// test_curve_speed.model: constant speed, `curvature` from `start` m.
+    fn model(speed: f64, curvature: f64, start: f64) -> ModelPath {
+        let x: Vec<f64> = (0..N)
+            .map(|i| 10. * (i as f64 / 32.).powi(2) * speed)
+            .collect();
+        let yaw_rate = x
+            .iter()
+            .map(|d| if *d >= start { curvature * speed } else { 0. })
+            .collect();
+        ModelPath {
+            x,
+            y: vec![0.; N],
+            z: vec![0.; N],
+            velocity: vec![speed; N],
+            yaw_rate,
+        }
+    }
+
+    fn input(v_ego: f64) -> CurveInput {
+        CurveInput {
+            v_ego,
+            sensitivity: 1.,
+            lower_limit_kph: 30.,
+            speed_ratio: 1.,
+            a_ego: 0.,
+        }
+    }
+
+    fn cs(approach_kph: f64, curve_kph: f64, distance: f64, direction: f64) -> Option<CurveSpeed> {
         Some(CurveSpeed {
-            approach_kph: kph,
-            curve_kph: kph,
-            distance: 50.,
-            direction: 1.,
+            approach_kph,
+            curve_kph,
+            distance,
+            direction,
         })
     }
 
     #[test]
-    fn the_published_target_descends_from_the_current_speed_at_the_fall_rate() {
-        let mut vision = VisionCurveSpeed {
-            ego_kph: Some(76.),
-            ..Default::default()
-        };
-        // A step from no limit to 60 km/h starts at the current speed (+3).
-        let first = vision.update_nanos(curve(60.), 0.0, Some(1));
-        assert!((first - 79.).abs() < 1e-9, "{first}");
-        let second = vision.update_nanos(curve(60.), 0.05, Some(2));
-        assert!(
-            (second - (79. - FALL_RATE * 3.6 * 0.05)).abs() < 1e-9,
-            "{second}"
-        );
-        // It never falls below the raw target and rises again at once.
-        for i in 3..200 {
-            vision.update_nanos(curve(60.), f64::from(i) * 0.05, Some(i as u64));
+    fn the_same_curve_has_the_same_target_at_any_model_or_vehicle_speed() {
+        let expected = 190_f64.sqrt() * 3.6;
+        for direction in [-1., 1.] {
+            for prediction in [25., 50., 75.] {
+                for ego in [0., 25., 50., 75.] {
+                    let r = curve_speed(
+                        &model(prediction / 3.6, direction * 0.01, 0.),
+                        input(ego / 3.6),
+                    )
+                    .unwrap();
+                    assert!((r.curve_kph - expected).abs() < 1e-9);
+                    assert!((r.approach_kph - expected).abs() < 1e-9);
+                    assert_eq!(r.direction, direction);
+                }
+            }
         }
-        assert!((vision.output - 60.).abs() < 1e-9);
-        let up = vision.update_nanos(None, 10.0, Some(300));
-        assert!(up >= 60.);
-        // Without a current speed the raw target is published unchanged.
-        let mut raw = VisionCurveSpeed::default();
-        assert_eq!(raw.update_nanos(curve(60.), 0.0, Some(1)), 60.);
-        assert_eq!(VisionCurveSpeed::default().output, NO_LIMIT_KPH);
+    }
+
+    #[test]
+    fn remaining_distance_relaxes_the_approach_but_not_the_curve_target() {
+        let results: Vec<CurveSpeed> = [0., 40., 80.]
+            .iter()
+            .map(|start| curve_speed(&model(20., 0.025, *start), input(60. / 3.6)).unwrap())
+            .collect();
+        assert!(results[0].approach_kph < results[1].approach_kph);
+        assert!(results[1].approach_kph < results[2].approach_kph);
+        assert!(results.iter().all(|r| r.curve_kph == results[0].curve_kph));
+        for r in &results {
+            let required = ((r.approach_kph / 3.6).powi(2) - (r.curve_kph / 3.6).powi(2))
+                / (2. * r.distance.max(0.001));
+            assert!(required <= 1. + 1e-9, "{required}");
+        }
+    }
+
+    #[test]
+    fn the_response_allowance_tightens_while_accelerating() {
+        let path = model(20., 0.025, 80.);
+        let coast = curve_speed(&path, input(60. / 3.6)).unwrap();
+        let accelerating = curve_speed(
+            &path,
+            CurveInput {
+                a_ego: 1.5,
+                ..input(60. / 3.6)
+            },
+        )
+        .unwrap();
+        assert!(accelerating.approach_kph < coast.approach_kph);
+        assert_eq!(accelerating.curve_kph, coast.curve_kph);
+    }
+
+    #[test]
+    fn sensitivity_and_the_cluster_ratio_scale_the_target() {
+        let path = model(15., 0.01, 0.);
+        let normal = curve_speed(&path, input(15.)).unwrap();
+        let soft = curve_speed(
+            &path,
+            CurveInput {
+                sensitivity: 0.5,
+                ..input(15.)
+            },
+        )
+        .unwrap();
+        let hard = curve_speed(
+            &path,
+            CurveInput {
+                sensitivity: 2.,
+                ..input(15.)
+            },
+        )
+        .unwrap();
+        assert!((soft.curve_kph - normal.curve_kph * 2_f64.sqrt()).abs() < 1e-9);
+        assert!((hard.curve_kph - normal.curve_kph / 2_f64.sqrt()).abs() < 1e-9);
+        let scaled = curve_speed(
+            &path,
+            CurveInput {
+                speed_ratio: 0.9,
+                ..input(15.)
+            },
+        )
+        .unwrap();
+        assert!((scaled.approach_kph * 0.9 - normal.approach_kph).abs() < 1e-9);
+        let floor = CurveInput {
+            lower_limit_kph: 35.,
+            speed_ratio: 0.9,
+            ..input(15.)
+        };
+        let tight = curve_speed(&model(15., 0.2, 0.), floor).unwrap();
+        assert!((tight.curve_kph - 35.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_isolated_yaw_spike_is_no_curve_and_bad_input_is_none() {
+        for index in [0, 1, 8, 17, 23] {
+            let mut path = model(15., 0., 0.);
+            path.yaw_rate[index] = 3.;
+            assert_eq!(
+                curve_speed(&path, input(15.)).unwrap().approach_kph,
+                NO_LIMIT_KPH
+            );
+        }
+        assert!(curve_speed(&model(0.5, 0.5, 0.), input(15.)).is_none());
+        let mut broken = model(15., 0.01, 0.);
+        broken.x.clear();
+        assert!(curve_speed(&broken, input(15.)).is_none());
+        assert!(curve_speed(&model(15., 0.01, 0.), input(f64::NAN)).is_none());
+        for sensitivity in [f64::NAN, 0.] {
+            assert!(curve_speed(
+                &model(15., 0.01, 0.),
+                CurveInput {
+                    sensitivity,
+                    ..input(15.)
+                }
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn a_tighter_curve_is_immediate_and_a_brief_release_does_not_jump() {
+        let mut state = VisionCurveSpeed::default();
+        assert_eq!(state.update(None, 0., None), NO_LIMIT_KPH);
+        assert_eq!(state.update(cs(40., 35., 20., -1.), 0.05, None), -40.);
+        for t in [0.1, 0.15, 0.2, 0.25] {
+            assert_eq!(state.update(Some(CurveSpeed::default()), t, None), -40.);
+        }
+        assert_eq!(state.update(cs(40., 35., 20., -1.), 0.3, None), -40.);
+        assert_eq!(state.update(cs(30., 30., 0., 1.), 0.35, None), 30.);
+    }
+
+    #[test]
+    fn a_sustained_release_or_model_loss_recovers_at_a_bounded_rate() {
+        let mut state = VisionCurveSpeed::default();
+        state.update(cs(40., NO_LIMIT_KPH, 0., 1.), 0., None);
+        let outputs: Vec<f64> = (1..=20)
+            .map(|i| state.update(None, f64::from(i) * 0.05, None))
+            .collect();
+        assert_eq!(outputs[0], 40.);
+        assert!(40. < outputs[19] && outputs[19] < 46., "{}", outputs[19]);
+        assert!(outputs.windows(2).all(|w| w[1] - w[0] <= 0.360001));
+        let before = state.speed;
+        assert!(state.update(None, 100., None) <= before + 1.440001);
+    }
+
+    #[test]
+    fn a_confirmed_exit_follows_recent_geometry_and_repeats_do_not_confirm() {
+        let mut state = VisionCurveSpeed::default();
+        state.update(cs(30., NO_LIMIT_KPH, 0., 1.), 0., Some(1.));
+        for i in 1..7 {
+            let value = state.update(
+                cs(80., NO_LIMIT_KPH, 0., 1.),
+                f64::from(i) * 0.05,
+                Some(f64::from(i + 1)),
+            );
+            assert_eq!(value, if i <= 5 { 30. } else { 80. }, "{i}");
+        }
+        assert_eq!(
+            state.update(cs(25., NO_LIMIT_KPH, 0., 1.), 0.35, Some(8.)),
+            25.
+        );
+        let mut repeated = VisionCurveSpeed::default();
+        repeated.update(cs(30., NO_LIMIT_KPH, 0., 1.), 0., Some(1.));
+        for i in 1..20 {
+            assert_eq!(
+                repeated.update(
+                    cs(100., NO_LIMIT_KPH, 0., 1.),
+                    f64::from(i) * 0.05,
+                    Some(2.)
+                ),
+                30.
+            );
+        }
+        assert_eq!(
+            repeated.update(cs(100., NO_LIMIT_KPH, 0., 1.), 10., Some(3.)),
+            30.
+        );
+        assert_eq!(
+            repeated.update(cs(100., NO_LIMIT_KPH, 0., 1.), 10.05, Some(4.)),
+            30.
+        );
+        assert_eq!(
+            repeated.update(cs(25., NO_LIMIT_KPH, 0., 1.), 10.1, Some(4.)),
+            25.
+        );
+        let mut lost = VisionCurveSpeed::default();
+        lost.update(cs(30., NO_LIMIT_KPH, 0., 1.), 0., None);
+        for t in [0.05, 0.1, 0.15] {
+            lost.update(cs(100., NO_LIMIT_KPH, 0., 1.), t, None);
+        }
+        assert_eq!(lost.update(None, 0.2, None), 30.);
+        assert_eq!(lost.update(cs(100., NO_LIMIT_KPH, 0., 1.), 0.25, None), 30.);
     }
 }

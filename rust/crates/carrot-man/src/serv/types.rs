@@ -11,6 +11,8 @@ pub struct CarState {
     pub v_cruise_cluster: f64,
     pub cruise_enabled: bool,
     pub cruise_speed: f64,
+    /// cruiseState.speedCluster (m/s).
+    pub cruise_speed_cluster: f64,
     pub log_carrot: String,
     pub speed_limit: f64,
     pub speed_limit_distance: f64,
@@ -33,6 +35,16 @@ pub struct CarState {
     pub vehicle_navi_junction_distance: f64,
     pub vehicle_navi_junction_lane: u8,
     pub vehicle_navi_frw_info: u8,
+    /// Stock guidance (0x2A3/ADASIS): -1 inactive, 1..8 xTurnInfo, 9 straight,
+    /// 10 roundabout guidance; distance m, raw display type, source (2 ADASIS).
+    pub vehicle_navi_turn_info: i64,
+    pub vehicle_navi_turn_distance: f64,
+    pub vehicle_navi_turn_display_type: u8,
+    pub vehicle_navi_turn_source: u8,
+    pub vehicle_navi_current_lane: u8,
+    pub vehicle_navi_lane_count: u8,
+    pub vehicle_navi_controlled_access_road: bool,
+    pub navi_motorway: bool,
     pub gas_pressed: bool,
     pub brake_pressed: bool,
     pub steering_pressed: bool,
@@ -246,9 +258,17 @@ pub struct SpeedState {
     pub carrot_left_seconds: i64,
     pub sdi_inform: bool,
     pub fork_cancel: super::fork_cancel::ForkCancel,
+    /// ATC approach speed latch (atc.rs).
+    pub atc_approach: super::atc::Approach,
+    /// ATC freeway fork left that stays on the main line (atc.rs).
+    pub keep_mainline: super::atc::KeepMainline,
+    /// (highway, controlled access) for this tick's ATC (atc::highway).
+    pub atc_road: (bool, bool),
     /// Monotonic time of the current tick (s), for the fork cancel.
     pub tick_now: f64,
     pub atc_activate_count: i64,
+    /// The stock speed bump held through a CAN gap (bump_hold.rs).
+    pub bump_hold: super::bump_hold::BumpHold,
 }
 impl Default for SpeedState {
     fn default() -> Self {
@@ -271,8 +291,12 @@ impl Default for SpeedState {
             carrot_left_seconds: 100,
             sdi_inform: false,
             fork_cancel: Default::default(),
+            atc_approach: Default::default(),
+            keep_mainline: Default::default(),
+            atc_road: (false, false),
             tick_now: 0.,
             atc_activate_count: 0,
+            bump_hold: Default::default(),
         }
     }
 }

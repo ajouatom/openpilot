@@ -54,6 +54,7 @@ pub struct Status {
 pub struct Lane {
     pub meta: Meta,
     pub road_category: i64,
+    pub road_category_valid: bool,
     /// TMAP lane guidance: visible, lane count, the car's lane from the left
     /// (1-based, -1 unknown), distance to the guided point and per-lane
     /// `available` flags (non-zero = the lane keeps to the route).
@@ -332,6 +333,8 @@ impl NavigationRuntime {
                 .meta
                 .present
                 .then_some(payload.lane_current.road_category),
+            road_category_valid: payload.lane_current.meta.present
+                && payload.lane_current.road_category_valid,
             road_category_received_mono_s: payload.lane_current.meta.present.then_some(times[6]),
             route_present: payload.route.meta.present,
             route_revision: Some(payload.route.meta.sequence),
