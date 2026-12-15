@@ -185,7 +185,13 @@ pub fn instruction(
     let mut event = output.init_root::<event::Builder>();
     event.set_log_mono_time(timestamp);
     event.set_valid(false);
-    if state.nav.active_carrot > 1 && state.nav.active_kisa_count <= 0 {
+    // carrot_serv: TMAP's own guidance only while an external navigation is
+    // connected; a stock bump/curve/section (activeCarrot 4-6) alone must not
+    // publish an empty instruction over the navd (Mapbox) one.
+    if state.speed.external_active
+        && state.nav.active_carrot > 1
+        && state.nav.active_kisa_count <= 0
+    {
         event.set_valid(true);
         let mut instruction = event.init_nav_instruction_carrot();
         instruction.set_distance_remaining(float(state.nav.goal_distance)?);

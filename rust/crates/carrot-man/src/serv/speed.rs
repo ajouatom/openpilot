@@ -52,8 +52,11 @@ impl CarrotServ {
     pub fn bump_active(&self, distance: f64) -> bool {
         distance > self.settings.bump_end_distance
     }
+    /// carrot_serv `_vehicle_speed_camera_enabled`. Stock (HDA) sources stay off
+    /// while an external navigation is connected, whether or not it has a
+    /// hazard ahead (`_external_navigation_connected`).
     pub fn vehicle_camera(&self, car: &CarState) -> bool {
-        !self.external_safety()
+        !self.speed.external_active
             && self.settings.camera_control_mode > 0
             && car.speed_limit > 0.
             && car.speed_limit_distance > 0.
@@ -61,7 +64,7 @@ impl CarrotServ {
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
     pub fn vehicle_bump(&self, car: &CarState) -> bool {
-        !self.external_safety()
+        !self.speed.external_active
             && self.settings.vehicle_can_control != 0
             && self.settings.control_mode >= 2
             && self.bump_active(car.speed_bump_distance)
@@ -72,14 +75,14 @@ impl CarrotServ {
             self.speed.school_suppressed = false;
             return false;
         }
-        !self.external_safety()
+        !self.speed.external_active
             && self.settings.school_control
             && self.settings.camera_control_mode > 0
             && !self.speed.school_suppressed
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
     pub fn vehicle_section(&self, car: &CarState) -> bool {
-        !self.external_safety()
+        !self.speed.external_active
             && self.settings.vehicle_can_control != 0
             && self.settings.camera_control_mode > 0
             && car.vehicle_navi_section_active
@@ -158,7 +161,7 @@ impl CarrotServ {
         let Some(car) = car else {
             return (false, 0, false);
         };
-        if self.external_safety()
+        if self.speed.external_active
             || self.settings.vehicle_can_control == 0
             || !car.vehicle_navi_active
         {
@@ -249,7 +252,7 @@ impl CarrotServ {
             distance = self.nav.speed_distance;
         }
         if let Some(car) = car.filter(|c| {
-            !self.external_safety()
+            !self.speed.external_active
                 && self.settings.vehicle_can_control != 0
                 && c.vehicle_navi_active
         }) {
@@ -347,6 +350,78 @@ mod vehicle_curve_tests {
         let mut ext = serv(true, true, true);
         ext.speed.external_active = true;
         assert_eq!(ext.vehicle_curve_speed(&car_route), 250.);
+    }
+
+    /// carrot_serv test_external_connection_excludes_all_stock_navigation_until_disconnect
+    #[test]
+    fn an_external_connection_excludes_all_stock_navigation_until_disconnect() {
+        let car = CarState {
+            v_ego: 20.,
+            speed_limit: 50.,
+            speed_limit_distance: 30.,
+            speed_bump_distance: 20.,
+            school_zone_active: true,
+            vehicle_navi_active: true,
+            vehicle_navi_section_active: true,
+            vehicle_navi_speed: 50.,
+            ..CarState::default()
+        };
+        for connection in 0..3 {
+            let mut s = serv(false, true, true);
+            s.settings.camera_control_mode = 1;
+            s.settings.vehicle_can_control = 1;
+            s.settings.school_control = true;
+            s.settings.control_mode = 2;
+            s.settings.countdown_mode = 2;
+            s.settings.bump_end_distance = 2.;
+            match connection {
+                0 => s.nav.active_count = 1,
+                1 => s.nav.active_kisa_count = 1,
+                _ => s.navi_active = true,
+            }
+            assert!(s.update_external());
+            assert!(!s.update_external());
+            // connected without an external hazard: stock data still excluded
+            assert!(!s.vehicle_camera(&car));
+            assert!(!s.vehicle_bump(&car));
+            assert!(!s.vehicle_school(&car));
+            assert!(!s.vehicle_section(&car));
+            assert_eq!(s.vehicle_display(Some(&car)), (false, 0, false));
+            assert_eq!(s.countdown_distance(Some(&car)), 0.);
+            (s.nav.speed_type, s.nav.speed_distance) = (22, 13.);
+            assert_eq!(s.countdown_distance(Some(&car)), 13.);
+            s.settings.countdown_mode = 1;
+            assert_eq!(s.countdown_distance(Some(&car)), 0.);
+            s.settings.countdown_mode = 2;
+            s.speed.left_speed_seconds = 0;
+            s.speed.left_turn_seconds = 0;
+            s.speed.speed_countdown_distance = 13.;
+            s.speed.turn_countdown_distance = 13.;
+            s.speed.gas_override = 80.;
+            s.speed.school_suppressed = true;
+            (s.nav.active_count, s.nav.active_kisa_count, s.navi_active) = (0, 0, false);
+            assert!(s.update_external());
+            assert_eq!(
+                (
+                    s.speed.left_speed_seconds,
+                    s.speed.left_turn_seconds,
+                    s.speed.speed_countdown_distance,
+                    s.speed.turn_countdown_distance,
+                    s.speed.gas_override
+                ),
+                (100, 100, 0., 0., 0.)
+            );
+            assert!(s.vehicle_camera(&car));
+            assert!(s.vehicle_bump(&car));
+            assert!(s.vehicle_school(&car));
+            assert!(s.vehicle_section(&car));
+            assert_eq!(s.vehicle_display(Some(&car)), (true, 30, true));
+            assert_eq!(
+                s.countdown_distance(Some(&car)),
+                20.,
+                "stale external distance ignored"
+            );
+        }
     }
 
     #[test]
