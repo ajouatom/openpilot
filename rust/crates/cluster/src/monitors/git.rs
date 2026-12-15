@@ -418,4 +418,55 @@ mod tests {
         assert_eq!(status.detail, "git pull 가능 +6");
         assert_eq!(here(&full), [true, true]);
     }
+
+    /// seed/ with `commits` on carrot-wip and its bare copy origin.git, as a
+    /// file:// URL (a local path would ignore --depth).
+    fn origin(root: &Path, commits: &[&str]) -> String {
+        let seed = root.join("seed");
+        fs::create_dir(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "carrot-wip"]);
+        for name in commits {
+            commit(&seed, name);
+        }
+        git(root, &["clone", "-q", "--bare", "seed", "origin.git"]);
+        format!("file://{}", root.join("origin.git").display())
+    }
+
+    #[test]
+    fn an_up_to_date_shallow_clone_keeps_its_history() {
+        // The tip is here, so it is fetched without depth: --depth=1 would
+        // cut the clone to that one commit.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let url = origin(root, &["one", "two", "three"]);
+        git(root, &["clone", "-q", "--depth=2", &url, "clone"]);
+        let clone = root.join("clone");
+        let status = read_git_status(Some(&clone), &mut Isolated, Duration::from_secs(4));
+        assert_eq!(status.state, State::Ok, "{}", status.detail);
+        assert_eq!(git(&clone, &["rev-list", "--count", "HEAD"]), "2");
+    }
+
+    #[test]
+    fn a_fetch_cut_at_the_time_limit_leaves_no_shallow_lock() {
+        // A --depth=1 fetch holds .git/shallow.lock until its pack is in;
+        // killed there by SIGKILL, it left the lock and every later depth-1
+        // fetch failed on it.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let url = origin(root, &["one", "two"]);
+        git(root, &["clone", "-q", "--depth=1", &url, "clone"]);
+        commit(&root.join("seed"), "three");
+        git(&root.join("seed"), &["push", "-q", &url, "carrot-wip"]);
+        // The server sends the new shallow boundary, then stalls before the pack.
+        let clone = root.join("clone");
+        let stall = "git -c 'uploadpack.packObjectsHook=sleep 30;' upload-pack";
+        git(&clone, &["config", "remote.origin.uploadpack", stall]);
+        let timeout = Duration::from_secs(2);
+        let started = std::time::Instant::now();
+        let mut commands = crate::monitors::NativeGitCommands::new(Arc::default());
+        let status = read_git_status(Some(&clone), &mut commands, timeout);
+        assert_eq!(status.detail, "pull 확인 실패");
+        assert!(started.elapsed() >= timeout, "the fetch ended early");
+        assert!(!clone.join(".git/shallow.lock").exists());
+    }
 }
