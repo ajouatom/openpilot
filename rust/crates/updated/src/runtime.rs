@@ -99,8 +99,7 @@ impl LoopState {
             self.failed_count = 0;
             Ok(false)
         })();
-        // Retrying every 5 min would fetch again just to meet the same full disk.
-        let storage_short = matches!(attempt, Err(Error::Storage { .. }));
+        let wait_seconds = wait_seconds(self.failed_count, &attempt);
         let failure = match attempt {
             Ok(true) => {
                 return Ok(Cycle {
@@ -162,14 +161,27 @@ impl LoopState {
         }
         wake.clear_request()?;
         Ok(Cycle {
-            wait_seconds: if self.failed_count > 0 && !storage_short {
-                300
-            } else {
-                5400
-            },
+            wait_seconds,
             warmup: false,
             failed_count: self.failed_count,
         })
+    }
+}
+/// Seconds to the next cycle: 5 min after a failure, but retrying that soon
+/// would fetch again just to meet the same full disk or fetch time limit.
+fn wait_seconds(failed_count: u64, attempt: &Result<bool, Error>) -> u64 {
+    let wait_long = matches!(
+        attempt,
+        Err(Error::Storage { .. }
+            | Error::Command {
+                code: crate::updater::FETCH_TIMED_OUT,
+                ..
+            })
+    );
+    if failed_count > 0 && !wait_long {
+        300
+    } else {
+        5400
     }
 }
 fn python_arguments(args: &[String]) -> String {
@@ -264,4 +276,30 @@ pub fn run(updater: &mut Updater<'_>, wake: &Wake, cycles: Option<u64>) -> Resul
         wake.sleep(Duration::from_secs(cycle.wait_seconds))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::updater::FETCH_TIMED_OUT;
+
+    #[test]
+    fn a_fetch_stopped_at_its_limit_waits_the_full_interval() {
+        let failed = |code| {
+            Err(Error::Command {
+                command: Vec::new(),
+                code,
+                output: String::new(),
+            })
+        };
+        assert_eq!(wait_seconds(1, &failed(FETCH_TIMED_OUT)), 5400);
+        assert_eq!(wait_seconds(1, &failed(128)), 300);
+        let full = Err(Error::Storage {
+            needed_mb: 1,
+            available_mb: 0,
+            floor_mb: 0,
+        });
+        assert_eq!(wait_seconds(1, &full), 5400);
+        assert_eq!(wait_seconds(0, &Ok(false)), 5400);
+    }
 }

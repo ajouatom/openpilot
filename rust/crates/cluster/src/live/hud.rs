@@ -82,12 +82,12 @@ impl Input {
             .filter(|_| state.cruise_display_state != CruiseDisplayState::Off)
         {
             let source = man.field("desiredSource").text().unwrap_or_default();
-            let provider = man.field("decelProvider").text().unwrap_or_default();
             let result = presentation::SetSpeed {
                 cruise_target: Data(plan.data()?).field("cruiseTarget").float(),
                 desired_speed: man.field("desiredSpeed").float(),
                 source: &source,
-                provider: &provider,
+                // carrot cluster_live.py labels the reason alone ("cam", not "HDA cam").
+                provider: "",
                 set_speed_kph: cruise.to_f64().ok_or(Error::Clock)?,
                 max_label: "",
                 vehicle_navi_active: state.vehicle_navi_available && !state.external_nav_active,
