@@ -61,7 +61,8 @@ fn round_half_up(value: f64) -> f64 {
 
 /// The environment a setting edit runs in.
 pub trait Device {
-    fn catalog(&self) -> Result<Map<String, Value>, Fault>;
+    /// The catalog entry of one setting (`catalog().get(name)`).
+    fn setting(&self, name: &str) -> Result<Option<Value>, Fault>;
     fn read(&self, name: &str) -> Result<Option<i64>, Fault>;
     fn write(&self, name: &str, value: i64) -> Result<(), Fault>;
     fn record(&self, name: &str, before: i64, after: i64);
@@ -89,10 +90,15 @@ impl Settings {
         Ok(())
     }
 
+    /// Drop one owner's pending work after its grant moved to a new address.
+    pub fn forget(&mut self, owner: &str) {
+        self.proposals.retain(|_, v| v["owner"] != json!(owner));
+        self.results.retain(|k, _| k.0 != owner);
+    }
+
     fn snapshot(device: &dyn Device, name: &str) -> Result<Value, Fault> {
-        let catalog = device.catalog()?;
-        let meta = catalog
-            .get(name)
+        let meta = device
+            .setting(name)?
             .filter(|_| !DENIED.contains(&name))
             .ok_or_else(|| invalid("This setting is not available for voice access"))?;
         let low = number(meta.get("min"))?;
@@ -266,12 +272,15 @@ impl Settings {
     }
 }
 
-const ACTIONS: [&str; 5] = [
+const ACTIONS: [&str; 8] = [
     "lane_left",
     "lane_right",
     "speed_up",
     "speed_down",
     "speed_set",
+    "gap_set",
+    "gap_min",
+    "gap_max",
 ];
 
 pub struct Drive {
@@ -324,6 +333,10 @@ impl Drive {
         let owner = self.permissions.revoke(token, origin)?;
         Self::cancel_owned(&self.root, &owner);
         Ok(())
+    }
+
+    pub fn cancel(&self, owner: &str) {
+        Self::cancel_owned(&self.root, owner);
     }
 
     /// A server restart loses the in-memory request map, but the vehicle
@@ -396,6 +409,12 @@ impl Drive {
                     "An explicit integer speed or decrease from 1 to 199 km/h is required",
                 ));
             }
+        } else if action == "gap_set" {
+            if !value.as_i64().is_some_and(|v| (1..=4).contains(&v)) {
+                return Err(invalid(
+                    "An explicit integer gap level from 1 to 4 is required",
+                ));
+            }
         } else if !value.is_null() {
             return Err(invalid("This action does not accept a speed"));
         }
@@ -426,7 +445,15 @@ impl Drive {
         let time = request["time"].as_f64().unwrap_or(0.);
         if feedback_status(request, &result, now).is_some() {
             let mut out = Map::new();
-            for key in ["id", "status", "direction", "reason", "previous", "current"] {
+            for key in [
+                "id",
+                "status",
+                "direction",
+                "reason",
+                "previous",
+                "current",
+                "unit",
+            ] {
                 if let Some(v) = result.get(key) {
                     out.insert(key.into(), v.clone());
                 }
@@ -521,6 +548,12 @@ impl Tools {
         Ok(())
     }
 
+    /// Drop one owner's pending work after its grant moved to a new address.
+    pub fn forget(&mut self, owner: &str) {
+        self.proposals.retain(|_, v| v["owner"] != json!(owner));
+        self.results.retain(|k, _| k.0 != owner);
+    }
+
     fn guard(
         &self,
         token: &str,
@@ -584,7 +617,8 @@ impl Tools {
                 json!({"status": "open_requested", "action": action})
             }
             "prepare" => {
-                if job(&action).is_none() && record.is_none() {
+                // No voice path to `server_tmux_log`: this port does not widen diagnostic uploads.
+                if (job(&action).is_none() && record.is_none()) || action == "server_tmux_log" {
                     return Err(invalid("Unsupported Tools action; choose a listed action"));
                 }
                 self.guard(token, origin, &action, stationary)?;
@@ -816,6 +850,70 @@ pub fn move_grants(
 #[cfg(test)]
 mod tests {
     use super::{atomic_json, feedback_status, json, read_json, Drive, Fault};
+
+    #[test]
+    fn invalid_gap_request_is_not_published() -> Result<(), Fault> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut drive = Drive::new(&dir.path().join("grants.json"))?;
+        drive.root = dir.path().join("requests");
+        let token = drive.permissions.enable("first", true)?;
+        for (action, value) in [
+            ("gap_set", json!(0)),
+            ("gap_set", json!(5)),
+            ("gap_set", json!(true)),
+            ("gap_set", json!(1.5)),
+            ("gap_set", json!(null)),
+            ("gap_max", json!(3)),
+            ("gap_min", json!(1)),
+        ] {
+            let command = json!({"id": "x".repeat(43), "operation": "execute", "action": action, "value": value});
+            assert!(
+                drive.execute(&token, "first", &command).is_err(),
+                "{action} {value}"
+            );
+        }
+        assert!(!drive.root.join("speed/request.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn gap_requests_go_to_the_speed_consumer_and_report_their_unit() -> Result<(), Fault> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut drive = Drive::new(&dir.path().join("grants.json"))?;
+        drive.root = dir.path().join("requests");
+        let token = drive.permissions.enable("first", true)?;
+        let id = "g".repeat(43);
+        let command = json!({"id": id, "operation": "execute", "action": "gap_set", "value": 2});
+        assert_eq!(
+            drive.execute(&token, "first", &command)?["status"],
+            "waiting"
+        );
+        let sent = read_json(&drive.root.join("speed/request.json"));
+        assert_eq!(
+            (&sent["action"], &sent["value"]),
+            (&json!("gap_set"), &json!(2))
+        );
+        assert!(sent["direction"].is_null());
+        atomic_json(
+            &drive.root.join("speed/result.json"),
+            &json!({"id": id, "time": sent["time"], "status": "applied", "previous": 1, "current": 2, "unit": "gap_level"}),
+        )?;
+        let status = json!({"id": id, "operation": "status"});
+        let result = drive.execute(&token, "first", &status)?;
+        assert_eq!(result["status"], "applied");
+        assert_eq!(result["unit"], "gap_level");
+        assert_eq!(
+            (&result["previous"], &result["current"]),
+            (&json!(1), &json!(2))
+        );
+        let minimum = json!({"id": "h".repeat(43), "operation": "execute", "action": "gap_min"});
+        drive.execute(&token, "first", &minimum)?;
+        assert_eq!(
+            read_json(&drive.root.join("speed/request.json"))["action"],
+            "gap_min"
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_terminal_result_must_belong_to_the_current_publication() {

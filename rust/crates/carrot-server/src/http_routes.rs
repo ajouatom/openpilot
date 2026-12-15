@@ -95,6 +95,9 @@ pub(crate) async fn dispatch(
         let service = Arc::clone(&app.bluetooth_http);
         return Ok(crate::bluetooth_http::handle(request, service).await);
     }
+    if crate::assistant::http::matches(&path) {
+        return Ok(crate::assistant::http::handle(request, app, &path).await);
+    }
     if crate::screenrecord::matches(request.uri().path()) {
         let service = Arc::clone(&app.screenrecord);
         return Ok(crate::screenrecord::handle(request, service).await);

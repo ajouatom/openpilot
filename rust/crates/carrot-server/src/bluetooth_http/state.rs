@@ -35,6 +35,12 @@ impl Service {
         Ok(state)
     }
 
+    /// Fresh stationary and disengaged state (`runtime()['stationary']`).
+    pub(crate) fn stationary(&self) -> bool {
+        self.runtime()
+            .is_ok_and(|state| state.get("stationary").truth())
+    }
+
     pub(super) fn settings(&self) -> Config {
         std::fs::read_to_string(&self.config)
             .ok()
