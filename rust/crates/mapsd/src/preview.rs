@@ -104,6 +104,10 @@ pub fn draw_turn_label(image: &mut [u8], size: usize, label: &str) {
             b'8' => [14, 17, 17, 14, 17, 17, 14],
             b'9' => [14, 17, 17, 15, 1, 2, 12],
             b'M' => [17, 27, 21, 21, 17, 17, 17],
+            b'L' => [16, 16, 16, 16, 16, 16, 31],
+            b'A' => [14, 17, 17, 31, 17, 17, 17],
+            b'S' => [15, 16, 16, 14, 1, 1, 30],
+            b'F' => [31, 16, 16, 30, 16, 16, 16],
             b'K' => [17, 18, 20, 24, 20, 18, 17],
             b'E' => [31, 16, 16, 30, 16, 16, 31],
             b'X' => [17, 17, 10, 4, 10, 17, 17],
@@ -112,6 +116,8 @@ pub fn draw_turn_label(image: &mut [u8], size: usize, label: &str) {
             b'U' => [17, 17, 17, 17, 17, 17, 14],
             b'R' => [30, 17, 17, 30, 20, 18, 17],
             b'N' => [17, 25, 21, 19, 17, 17, 17],
+            b'P' => [30, 17, 17, 30, 16, 16, 16],
+            b'G' => [14, 17, 16, 23, 17, 17, 14],
             b'<' => [1, 2, 4, 8, 4, 2, 1],
             b'>' => [16, 8, 4, 2, 4, 8, 16],
             b'?' => [14, 17, 1, 2, 4, 0, 4],
@@ -138,6 +144,19 @@ pub fn write_stock_web(path: &Path, reason: &str, png: &[u8]) -> std::io::Result
     bytes.push(b'\n');
     bytes.extend_from_slice(png);
     replace(path, &bytes)
+}
+
+/// Split the optional follow layers without copying the background. The image
+/// returned to ordinary map.png clients always ends at the original PNG.
+pub fn follow_layers(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let body = bytes.strip_suffix(b"FOL1")?;
+    let (body, lens) = body.split_at_checked(body.len().checked_sub(8)?)?;
+    let first = u32::from_le_bytes(lens[..4].try_into().ok()?) as usize;
+    let next = u32::from_le_bytes(lens[4..].try_into().ok()?) as usize;
+    let (png, extra) = body.split_at_checked(first)?;
+    let (background, metadata) = extra.split_at_checked(next)?;
+    (!png.is_empty() && !background.is_empty() && !metadata.is_empty())
+        .then_some((png, background, metadata))
 }
 
 /// `write_preview`: the image, then its reason, each replaced atomically.

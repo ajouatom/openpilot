@@ -425,7 +425,7 @@ async def popular_value_upload_once(session: ClientSession) -> bool:
   return False
 
 
-async def refresh_popular_values_once(session: ClientSession, *, upload: bool = True) -> dict[str, Any]:
+async def refresh_popular_values_once(session: ClientSession, *, upload: bool = False) -> dict[str, Any]:
   uploaded = False
   if upload:
     uploaded = await popular_value_upload_once(session)
@@ -436,11 +436,11 @@ async def refresh_popular_values_once(session: ClientSession, *, upload: bool = 
   return cache
 
 
-def start_popular_value_upload(app: Any) -> asyncio.Task | None:
+def start_popular_value_refresh(app: Any) -> asyncio.Task | None:
   session = app.get("http")
   if session is None:
     return None
-  return asyncio.create_task(refresh_popular_values_once(session, upload=True))
+  return asyncio.create_task(refresh_popular_values_once(session))
 
 
 _popular_refresh_last_at = 0.0
@@ -452,7 +452,7 @@ def schedule_popular_value_refresh(app: Any, min_interval: float | None = None) 
 
   Non-blocking and single-flight: called on each settings read so the web
   reflects fleet changes within ~min_interval, without polling or websockets.
-  Does NOT re-upload (that only happens once at boot)."""
+  Refreshes cached popular values on demand."""
   global _popular_refresh_last_at, _popular_refresh_task
   session = app.get("http")
   if session is None:

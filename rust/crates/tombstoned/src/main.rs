@@ -19,6 +19,7 @@ fn run(options: Options) -> Result<(), Error> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+    let local_capture = options.local_dsn.is_some();
     let sdk = match &options.local_dsn {
         Some(dsn) => NativeSdk::local_capture(dsn)?,
         None => NativeSdk::default(),
@@ -55,7 +56,10 @@ fn run(options: Options) -> Result<(), Error> {
         },
         WallClock,
     )?;
-    eprintln!("tombstoned: ready reporting={}", daemon.should_report());
+    eprintln!(
+        "tombstoned: ready reporting={}",
+        local_capture && daemon.should_report()
+    );
     let mut remaining = options.cycles.map(std::num::NonZeroU64::get);
     while !stop.load(Ordering::Relaxed) {
         match daemon.cycle() {
@@ -80,34 +84,6 @@ fn run(options: Options) -> Result<(), Error> {
     Ok(())
 }
 fn main() -> ExitCode {
-    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    if arguments
-        .first()
-        .is_some_and(|value| value == "--process-crash-upload")
-    {
-        let result = match arguments.as_slice() {
-            [_, target, path] => target
-                .to_str()
-                .ok_or_else(|| std::io::Error::other("invalid destination"))
-                .and_then(|target| {
-                    openpilot_tombstoned::process_crash::native::upload_child(
-                        target,
-                        std::path::Path::new(path),
-                    )
-                }),
-            _ => Err(std::io::Error::other(
-                "expected upload destination and saved report",
-            )),
-        };
-        return match result {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::FAILURE,
-            Err(error) => {
-                eprintln!("[process_crash] upload: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     match openpilot_managed_entry::runtime("openpilot.system.tombstoned", "tombstoned", || {
         Options::parse(std::env::args_os().skip(1))
             .and_then(|options| options.map_or(Ok(()), run))

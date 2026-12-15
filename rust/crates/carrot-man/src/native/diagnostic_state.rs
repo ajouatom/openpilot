@@ -1,6 +1,6 @@
 use super::super::{
     parameters::{self, Writes},
-    upload::{self, Upload},
+    upload::Upload,
 };
 use super::queue_exception;
 use crate::Error;
@@ -11,11 +11,10 @@ use std::time::Duration;
 
 pub(super) struct State {
     start: Option<f64>,
-    sent: bool,
     captured: bool,
     next_onroad: f64,
-    pending: Option<String>,
     next_pending: f64,
+    next_manual: f64,
     can_at: Option<f64>,
     can_requested: bool,
     car_seen: bool,
@@ -25,16 +24,20 @@ impl Default for State {
     fn default() -> Self {
         Self {
             start: None,
-            sent: false,
             captured: false,
             next_onroad: 0.,
-            pending: None,
             next_pending: 0.,
+            next_manual: 0.,
             can_at: None,
             can_requested: false,
             car_seen: false,
             radar_seen: false,
         }
+    }
+}
+impl State {
+    fn manual_upload_due(&self, params: &Params, now: f64, network: bool) -> Result<bool, Error> {
+        Ok(network && now >= self.next_manual && params.get_bool("CarrotManualTmuxSend")?)
     }
 }
 fn can_error(sub: &SubMaster, params: &Params, state: &State) -> Result<bool, Error> {
@@ -82,11 +85,11 @@ pub(super) fn idle(
     let onroad = upload.params.get_bool("IsOnroad")?;
     if onroad {
         if state.start.is_none() {
-            let pending = state.pending.take();
             let next_pending = state.next_pending;
+            let next_manual = state.next_manual;
             *state = State::default();
-            state.pending = pending;
             state.next_pending = next_pending;
+            state.next_manual = next_manual;
             state.start = Some(now);
         } else {
             state.car_seen |= sub.state.topic("carState")?.updated;
@@ -94,7 +97,6 @@ pub(super) fn idle(
         }
     } else {
         state.start = None;
-        state.sent = false;
         state.captured = false;
         state.next_onroad = 0.;
         state.can_at = None;
@@ -110,9 +112,9 @@ pub(super) fn idle(
             state.can_requested = queue_exception(upload.params, writes, "can_error");
         }
     }
-    if policy.automatic && !state.sent {
+    if policy.automatic && !state.captured {
         if let Some(start) = state.start {
-            if !state.captured && now - start >= policy.onroad_delay && now >= state.next_onroad {
+            if now - start >= policy.onroad_delay && now >= state.next_onroad {
                 if upload.capture() {
                     state.captured = true;
                     state.next_onroad = 0.;
@@ -120,63 +122,58 @@ pub(super) fn idle(
                     state.next_onroad = now + 60.;
                 }
             }
-            if state.captured && network && now >= state.next_onroad {
-                let web = upload.web("onroad", true);
-                let logs = upload.carrot_logs("onroad", true);
-                if upload::ok(web.as_ref()) || upload::ok(logs.as_ref()) {
-                    state.sent = true;
-                } else {
-                    state.next_onroad = now + 60.;
-                }
-            }
         }
     }
-    let mut exception = parameters::text(upload.params, "CarrotException");
-    if !onroad && (exception == "can_error" || state.pending.as_deref() == Some("can_error")) {
-        if exception == "can_error" {
-            upload.params.put("CarrotException", b"")?;
-        }
-        state.pending = None;
+    let exception = parameters::text(upload.params, "CarrotException");
+    if !onroad && exception == "can_error" {
+        upload.params.put("CarrotException", b"")?;
         state.next_pending = 0.;
-        exception.clear();
-    }
-    if [
-        "exception",
-        "log",
-        "tmux_send",
-        "can_error",
-        "spi_error",
-        "egpu_error",
-    ]
-    .contains(&exception.as_str())
-        && state.pending.is_none()
-        && now >= state.next_pending
-    {
+    } else if captures_locally(&exception) && now >= state.next_pending {
         if upload.capture() {
-            state.pending = Some(exception);
+            if exception == "exception" {
+                upload.params.put_bool("CarrotExceptionCaptured", true)?;
+            }
+            upload.params.put("CarrotException", b"")?;
             state.next_pending = 0.;
         } else {
             state.next_pending = now + 60.;
         }
     }
-    if let Some(reason) = state.pending.clone() {
-        if network && now >= state.next_pending {
-            let web = upload.web(&reason, false);
-            let web_ok = upload::ok(web.as_ref());
-            let logs = upload.carrot_logs(&reason, false);
-            let logs_ok = upload::ok(logs.as_ref());
-            let discord_ok = upload.discord(&reason, web_ok, web.as_ref(), false);
-            if web_ok || logs_ok || discord_ok {
-                if reason == "exception" {
-                    upload.params.put_bool("CarrotExceptionSent", true)?;
-                }
-                upload.params.put("CarrotException", b"")?;
-                state.pending = None;
-                state.next_pending = 0.;
-            } else {
-                state.next_pending = now + 60.;
-            }
+    if state.manual_upload_due(upload.params, now, network)? {
+        upload.params.put_bool("CarrotManualTmuxSend", false)?;
+        let (web_ok, logs_ok, discord_ok) = upload.send_tmux();
+        if web_ok || logs_ok || discord_ok {
+            state.next_manual = 0.;
+        } else {
+            upload.params.put_bool("CarrotManualTmuxSend", true)?;
+            state.next_manual = now + 60.;
         }
     }
     Ok(())
+}
+
+fn captures_locally(reason: &str) -> bool {
+    matches!(
+        reason,
+        "exception" | "log" | "tmux_send" | "can_error" | "spi_error" | "egpu_error"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_exception_queue_never_authorizes_upload() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        let state = State::default();
+        params.put("CarrotException", b"tmux_send").unwrap();
+        assert!(captures_locally("tmux_send"));
+        assert!(!state.manual_upload_due(&params, 0., true).unwrap());
+
+        params.put_bool("CarrotManualTmuxSend", true).unwrap();
+        assert!(!state.manual_upload_due(&params, 0., false).unwrap());
+        assert!(state.manual_upload_due(&params, 0., true).unwrap());
+    }
 }

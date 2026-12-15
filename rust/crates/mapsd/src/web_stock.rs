@@ -1,10 +1,11 @@
 //! Shared stock display producer. Vector tiles and PNG work run off the model loop.
+mod follow;
 use super::{monotonic, store_root, Source};
 use openpilot_mapsd::{
     display::{RouteFrame, TurnNotice, DEFAULT_VIEW_METERS},
     preview::{self, STOCK_WEB_PATH},
-    renderer::{MapRenderer, SIZE},
-    stock_display::{Motion, Preview, StockDisplay, TurnCandidate},
+    renderer::{LocationMarker, MapRenderer, Position, SIZE},
+    stock_display::{MergeNotice, Motion, Preview, StockDisplay, TurnCandidate},
     stock_route::DisplayRequest,
     tiles::HybridTiles,
 };
@@ -35,6 +36,12 @@ pub enum Target {
         epoch: u64,
         reason: &'static str,
     },
+    Area {
+        epoch: u64,
+        pose: Position,
+        view: f64,
+        marker: LocationMarker,
+    },
     Hold {
         epoch: u64,
         motion: Motion,
@@ -43,6 +50,7 @@ pub enum Target {
         continuity_lost: bool,
     },
     Active {
+        merge: Option<MergeNotice>,
         epoch: u64,
         motion: Motion,
         turn: Option<Guidance>,
@@ -56,9 +64,10 @@ impl Target {
     fn epoch(self) -> u64 {
         match self {
             Self::Off => 0,
-            Self::Status { epoch, .. } | Self::Hold { epoch, .. } | Self::Active { epoch, .. } => {
-                epoch
-            }
+            Self::Status { epoch, .. }
+            | Self::Area { epoch, .. }
+            | Self::Hold { epoch, .. }
+            | Self::Active { epoch, .. } => epoch,
         }
     }
 
@@ -69,11 +78,23 @@ impl Target {
         }
     }
 
+    pub(super) fn pose(self) -> Option<Position> {
+        match self {
+            Self::Area { pose, .. } => Some(pose),
+            Self::Active { motion, .. } | Self::Hold { motion, .. } => Some(motion.pose),
+            _ => None,
+        }
+    }
+
     fn key(self) -> (u64, &'static str, Option<(u64, u8, bool, bool)>) {
-        let status = if self.active() {
-            "active"
-        } else {
-            self.reason()
+        let status = match self {
+            Self::Area {
+                marker: LocationMarker::Last,
+                ..
+            } => "last",
+            Self::Area { .. } => "location",
+            Self::Active { .. } | Self::Hold { .. } => "active",
+            _ => self.reason(),
         };
         (
             self.epoch(),
@@ -103,7 +124,7 @@ impl Target {
 
     fn view(self) -> f64 {
         match self {
-            Self::Active { view, .. } | Self::Hold { view, .. } => view,
+            Self::Active { view, .. } | Self::Hold { view, .. } | Self::Area { view, .. } => view,
             _ => DEFAULT_VIEW_METERS,
         }
     }
@@ -112,13 +133,16 @@ impl Target {
         match self {
             Self::Off => "",
             Self::Status { reason, .. } => reason,
-            Self::Hold { .. } => "position",
+            Self::Hold { .. } | Self::Area { .. } => "position",
             Self::Active { .. } => "route_match",
         }
     }
 
     fn active(self) -> bool {
-        matches!(self, Self::Hold { .. } | Self::Active { .. })
+        matches!(
+            self,
+            Self::Hold { .. } | Self::Active { .. } | Self::Area { .. }
+        )
     }
 }
 
@@ -134,6 +158,8 @@ struct Request {
     web: bool,
     published: Option<(&'static str, f64)>,
     frame: Option<RouteFrame>,
+    location: Option<(Position, f64)>,
+    hold_redraw: bool,
     png: Vec<u8>,
 }
 
@@ -143,16 +169,26 @@ impl Request {
         self.revision += 1;
         self.published = None;
         self.frame = None;
+        self.location = None;
+        self.hold_redraw = false;
         self.png.clear();
     }
 
     fn set_target(&mut self, target: Target, panel: bool, web: bool, now: f64) {
         let web = web && target != Target::Off;
+        // A stationary position can extend a route, never old ramp evidence.
+        let expired_phase = matches!(target, Target::Hold { .. })
+            && self
+                .frame
+                .as_ref()
+                .is_some_and(|f| f.turn.is_some_and(|t| t.phase.is_some()) && now >= f.valid_until);
         let jumped = self
             .target
             .turn()
             .zip(target.turn())
             .is_some_and(|(old, new)| (old.notice.distance - new.notice.distance).abs() > 25.);
+        // A brief position dropout invalidates the PNG, but keep the
+        // same-epoch passed-turn and deviation guards for recovery.
         if self.target.epoch() != target.epoch()
             || (self.target.reason() != target.reason()
                 && matches!(
@@ -166,7 +202,8 @@ impl Request {
         {
             self.lifetime += 1;
         }
-        if self.target.key() != target.key()
+        if expired_phase
+            || self.target.key() != target.key()
             || self.target.continuity_lost() != target.continuity_lost()
             || jumped
         {
@@ -175,6 +212,22 @@ impl Request {
             != matches!(target, Target::Hold { .. })
         {
             // Keep the last frame at a stop, but reject work from before it.
+            self.generation += 1;
+            if matches!(target, Target::Hold { .. }) {
+                if let Some((still, _, _)) = preview::follow_layers(&self.png) {
+                    self.png.truncate(still.len());
+                    self.published = None;
+                }
+            }
+        }
+        if matches!(target, Target::Hold { .. })
+            && self.target.turn().zip(target.turn()).is_some_and(|(a, b)| {
+                (a.notice.distance / 10.).ceil() != (b.notice.distance / 10.).ceil()
+            })
+        {
+            // Keep the previous still available until the worker has rendered
+            // the next distance label for this same turn.
+            self.hold_redraw = true;
             self.generation += 1;
         }
         if self.web != web {
@@ -199,10 +252,33 @@ impl Request {
             && now - started < 0.5
     }
 
+    fn set_location(
+        &mut self,
+        generation: u64,
+        started: f64,
+        now: f64,
+        pose: Position,
+        png: Vec<u8>,
+    ) -> bool {
+        if !self.web
+            || self.generation != generation
+            || now - self.updated >= 1.
+            || now - started >= 0.5
+            || !matches!(self.target, Target::Area { pose: current, .. } if current == pose)
+        {
+            return false;
+        }
+        self.location = Some((pose, now));
+        self.png = png;
+        true
+    }
+
     fn visible_frame(&self, now: f64) -> Option<&RouteFrame> {
-        self.frame
-            .as_ref()
-            .filter(|frame| now < frame.valid_until || matches!(self.target, Target::Hold { .. }))
+        self.frame.as_ref().filter(|frame| {
+            now < frame.valid_until
+                || (matches!(self.target, Target::Hold { .. })
+                    && frame.turn.is_none_or(|t| t.phase.is_none()))
+        })
     }
 
     fn frame_for(&self, now: f64) -> RouteFrame {
@@ -210,6 +286,7 @@ impl Request {
             .visible_frame(now)
             .cloned()
             .unwrap_or_else(|| RouteFrame {
+                camera: None,
                 epoch: self.target.epoch(),
                 revision: self.revision,
                 observed_at: self.updated,
@@ -219,8 +296,31 @@ impl Request {
                 turn: self.target.turn().map(|turn| turn.notice),
                 points: Vec::new(),
             });
+        frame.camera = self
+            .target
+            .pose()
+            .map(|p| [p.longitude, p.latitude, p.bearing]);
+        if let Target::Area { marker, .. } = self.target {
+            frame.status = if marker == LocationMarker::Last {
+                "last_fix"
+            } else {
+                "location"
+            }
+            .into();
+            frame.valid_until = now + 1.;
+        }
         if matches!(self.target, Target::Hold { .. }) {
-            frame.valid_until = now + FRAME_LIFETIME;
+            if frame.turn.is_none_or(|notice| notice.phase.is_none()) {
+                frame.valid_until = now + FRAME_LIFETIME;
+            }
+            if let (Some(old), Some(latest)) = (frame.turn, self.target.turn()) {
+                if old.phase.is_none() && frame.status != "route_position" {
+                    frame.turn = Some(TurnNotice {
+                        confirmed: old.confirmed,
+                        ..latest.notice
+                    });
+                }
+            }
         }
         frame
     }
@@ -228,6 +328,13 @@ impl Request {
     fn reason(&self, now: f64) -> &'static str {
         if !self.web {
             return "";
+        }
+        if matches!(self.target, Target::Area { .. }) {
+            return match self.location {
+                Some((_, at)) if now - at < FRAME_LIFETIME && !self.png.is_empty() => "ready",
+                Some(_) => "tiles",
+                None => "position",
+            };
         }
         match self.visible_frame(now).map(|frame| frame.status.as_str()) {
             Some("route_position") => "route_position",
@@ -316,7 +423,7 @@ impl WebStock {
 
     pub fn panel_frame(&self, now: f64) -> Option<RouteFrame> {
         let request = self.shared.lock().ok()?;
-        if !request.panel || request.target == Target::Off {
+        if !request.panel || matches!(request.target, Target::Off) {
             return None;
         }
         Some(request.frame_for(now))
@@ -329,6 +436,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
     let mut tiles = None;
     let mut renderer = MapRenderer::default();
     let mut display = StockDisplay::default();
+    let mut backdrop = None;
     while !stop.load(Ordering::Relaxed) {
         let started = monotonic();
         let (target, generation, lifetime, source, web, hold) = {
@@ -350,22 +458,38 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
             } else {
                 None
             };
-            let hold =
-                (matches!(target, Target::Hold { .. }) && request.web && request.png.is_empty())
-                    .then(|| request.frame_for(started))
-                    .filter(|frame| !frame.points.is_empty() || frame.turn.is_some());
+            let hold = match target {
+                Target::Hold { motion, .. }
+                    if request.web
+                        && (request.hold_redraw
+                            || request.png.is_empty()
+                            || motion.speed >= 0.1) =>
+                {
+                    Some(request.frame_for(started))
+                }
+                _ => None,
+            };
+            // Refresh a stationary locator once a second. Missing tiles
+            // and a new position still get the full worker cadence.
+            let cached = matches!(target, Target::Area { pose, .. }
+                if !request.png.is_empty() && request.location.is_some_and(|(old, at)|
+                    old == pose && started - at < 1.));
             (
                 target,
                 request.generation,
                 request.lifetime,
                 source,
-                request.web,
+                request.web && !cached,
                 hold,
             )
         };
         if current_lifetime != Some(lifetime) {
             current_lifetime = Some(lifetime);
             display = StockDisplay::default();
+            backdrop = None;
+        }
+        if !web || !matches!(target, Target::Active { .. } | Target::Hold { .. }) {
+            backdrop = None;
         }
         if let Some(source) = source {
             renderer = MapRenderer::default();
@@ -374,7 +498,11 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 .ok();
         }
 
+        if let Some(tiles) = tiles.as_mut() {
+            tiles.begin_display_frame();
+        }
         if let Target::Active {
+            merge,
             epoch,
             motion,
             turn,
@@ -391,10 +519,8 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 connectable: turn.is_some_and(|turn| turn.connectable),
                 stop_at_junction: continuity_lost,
             };
-            if let Some(tiles) = tiles.as_mut() {
-                tiles.begin_display_frame();
-            }
-            let result = next_display.update_guidance(
+            next_display.set_merge(merge);
+            let result = next_display.update_guidance_with_match(
                 epoch,
                 started,
                 motion,
@@ -405,7 +531,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                     let tiles = tiles.as_mut().ok_or_else(|| {
                         openpilot_mapsd::Error::Remote("stock display cache unavailable".into())
                     })?;
-                    renderer.stock_guidance_path(tiles, pose, query)
+                    renderer.stock_guidance_match(tiles, pose, query)
                 },
             );
             let (status, points) = match result {
@@ -420,10 +546,39 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                     confirmed: next_display.connected(),
                     ..turn.notice
                 });
+            let turn = if status == "ready" {
+                next_display.ramp_notice().or(turn)
+            } else {
+                turn
+            };
+            let valid_until = match (turn.and_then(|t| t.phase), merge) {
+                (Some(openpilot_mapsd::display::RampPhase::Merge), Some(evidence)) => {
+                    (evidence.observed_at as f64 / 1e9 + FRAME_LIFETIME)
+                        .min(started + FRAME_LIFETIME)
+                }
+                _ => started + FRAME_LIFETIME,
+            };
             let png = if web && status != "route_position" {
                 draw(&mut renderer, tiles.as_mut(), motion, view, &points, turn)
             } else {
                 Vec::new()
+            };
+            let png = if !png.is_empty() {
+                follow::pack(
+                    &mut backdrop,
+                    &mut renderer,
+                    motion.pose,
+                    view,
+                    &points,
+                    turn,
+                    next_display.match_failure().map(|f| f.reason()),
+                    lifetime,
+                    started,
+                    valid_until,
+                    png,
+                )
+            } else {
+                png
             };
             let Some(shared) = shared.upgrade() else {
                 return;
@@ -432,14 +587,15 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 return;
             };
             let now = monotonic();
-            if request.accepts(generation, started, now) {
+            if request.accepts(generation, started, now) && now < valid_until {
                 display = next_display;
                 request.revision += 1;
                 request.frame = Some(RouteFrame {
+                    camera: None,
                     epoch,
                     revision: request.revision,
                     observed_at: started,
-                    valid_until: now + FRAME_LIFETIME,
+                    valid_until,
                     view_meters: view,
                     status: status.into(),
                     turn,
@@ -448,6 +604,21 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 request.png = png;
                 if request.web {
                     request.publish(now, true);
+                }
+            }
+        } else if let Target::Area {
+            pose, view, marker, ..
+        } = target
+        {
+            if web {
+                let png = location(&mut renderer, tiles.as_mut(), pose, view, marker);
+                if let Some(shared) = shared.upgrade() {
+                    if let Ok(mut request) = shared.lock() {
+                        let now = monotonic();
+                        if request.set_location(generation, started, now, pose, png) {
+                            request.publish(now, true);
+                        }
+                    }
                 }
             }
         } else if let (Target::Hold { motion, .. }, Some(frame)) = (target, hold) {
@@ -466,7 +637,11 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                         && request.generation == generation
                         && matches!(request.target, Target::Hold { .. })
                         && now - request.updated < 1.
+                        && now < frame.valid_until
+                        && !png.is_empty()
                     {
+                        // A redraw never extends the observation time of a merge.
+                        request.hold_redraw = false;
                         request.frame = Some(frame);
                         request.png = png;
                         request.publish(now, true);
@@ -487,6 +662,27 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
     }
 }
 
+fn location(
+    renderer: &mut MapRenderer,
+    tiles: Option<&mut HybridTiles<Source>>,
+    pose: Position,
+    view: f64,
+    marker: LocationMarker,
+) -> Vec<u8> {
+    let Some(mut image) = tiles.and_then(|tiles| {
+        renderer
+            .render_location(tiles, pose, view, marker)
+            .ok()
+            .flatten()
+    }) else {
+        return Vec::new();
+    };
+    if marker == LocationMarker::Last {
+        preview::draw_turn_label(&mut image, SIZE, "LAST FIX");
+    }
+    encode_notice(image, None)
+}
+
 fn draw(
     renderer: &mut MapRenderer,
     tiles: Option<&mut HybridTiles<Source>>,
@@ -495,6 +691,9 @@ fn draw(
     points: &[[f64; 2]],
     turn: Option<TurnNotice>,
 ) -> Vec<u8> {
+    if points.is_empty() && turn.is_none() {
+        return location(renderer, tiles, motion.pose, view, LocationMarker::Arrow);
+    }
     let image = match tiles.and_then(|tiles| {
         renderer
             .render_guidance(tiles, motion.pose, points, view)
@@ -522,6 +721,44 @@ mod tests {
     use openpilot_mapsd::{renderer::Position, stock_route::Exit};
 
     #[test]
+    fn switching_to_last_fix_discards_dot_and_blocks_late_png() {
+        let mut request = Request::default();
+        let area = |marker| Target::Area {
+            epoch: 7,
+            pose: Position {
+                latitude: 37.,
+                longitude: 127.,
+                bearing: 0.,
+            },
+            view: 300.,
+            marker,
+        };
+        request.set_target(area(LocationMarker::Dot), false, true, 1.);
+        let old = request.generation;
+        let lifetime = request.lifetime;
+        let Target::Area { pose, .. } = request.target else {
+            unreachable!()
+        };
+        assert!(request.set_location(old, 1., 1., pose, vec![1]));
+        assert_eq!(request.reason(1.), "ready");
+        request.set_target(area(LocationMarker::Last), false, true, 1.1);
+        assert_eq!(request.lifetime, lifetime);
+        assert!(!request.set_location(old, 1., 1.1, pose, vec![1]));
+        assert!(request.generation > old && request.png.is_empty() && request.frame.is_none());
+        assert_eq!(request.reason(1.1), "position");
+        let frame = request.frame_for(1.1);
+        assert!(frame.points.is_empty() && frame.turn.is_none());
+        assert_eq!(frame.status, "last_fix");
+        assert_eq!(frame.camera, Some([pose.longitude, pose.latitude, 0.]));
+        assert!(request.set_location(request.generation, 1.1, 1.1, pose, vec![2]));
+        assert_eq!(request.reason(1.1), "ready");
+        assert_eq!(request.reason(3.1), "tiles");
+        request.set_target(Target::Off, false, true, 1.2);
+        assert!(request.png.is_empty() && request.frame.is_none());
+        assert_eq!(request.reason(1.2), "");
+    }
+
+    #[test]
     fn new_turn_epoch_and_position_loss_invalidate_inflight_output() {
         let mut request = Request::default();
         let motion = Motion {
@@ -539,6 +776,7 @@ mod tests {
             },
             notice: TurnNotice {
                 side: 2,
+                phase: None,
                 distance: 777.,
                 city: true,
                 confirmed: false,
@@ -547,6 +785,7 @@ mod tests {
             connectable: false,
         };
         let active = |epoch, turn| Target::Active {
+            merge: None,
             epoch,
             motion,
             turn,
@@ -595,6 +834,7 @@ mod tests {
                     stamp: side as u64,
                 },
                 notice: TurnNotice {
+                    phase: None,
                     side,
                     distance: 100.,
                     city: true,
@@ -618,6 +858,7 @@ mod tests {
         };
         request.set_target(
             Target::Active {
+                merge: None,
                 epoch,
                 motion,
                 turn,
@@ -638,6 +879,23 @@ mod tests {
         assert_ne!(request.generation, active_generation);
         assert_eq!(request.frame_for(1.1).points.len(), 2);
         assert_eq!(request.png, [1]);
+        let mut updated = hold(1);
+        if let Target::Hold { turn: Some(t), .. } = &mut updated {
+            t.notice.distance = 89.;
+        }
+        request.set_target(updated, true, true, 1.2);
+        assert!(request.hold_redraw);
+        assert_eq!(request.png, [1]);
+        assert_eq!(request.reason(1.2), "ready");
+        assert_eq!(request.frame_for(1.2).turn.unwrap().distance, 89.);
+        let mut phase = request.frame_for(1.2);
+        phase.turn.as_mut().unwrap().phase = Some(openpilot_mapsd::display::RampPhase::Merge);
+        phase.valid_until = 1.5;
+        request.frame = Some(phase);
+        assert_eq!(request.frame_for(1.3).valid_until, 1.5);
+        request.set_target(updated, true, true, 1.5);
+        assert!(request.frame.is_none());
+        assert!(!request.hold_redraw);
         request.set_target(hold(2), true, true, 2.);
         let current = request.frame_for(2.);
         assert!(current.points.is_empty());

@@ -277,13 +277,13 @@ impl Service {
         self.schedule(app, self.timestamp.unwrap_or_else(timestamp), None)
     }
 
-    pub fn start_upload(self: &Arc<Self>, app: Arc<Application>) -> Option<JoinHandle<()>> {
+    pub fn start_refresh(self: &Arc<Self>, app: Arc<Application>) -> Option<JoinHandle<()>> {
         if !self.enabled {
             return None;
         }
         let service = Arc::clone(self);
         Some(tokio::spawn(async move {
-            if let Err(error) = service.refresh(&app, true).await {
+            if let Err(error) = service.refresh(&app, false).await {
                 eprintln!("popular boot refresh: {error}");
             }
         }))

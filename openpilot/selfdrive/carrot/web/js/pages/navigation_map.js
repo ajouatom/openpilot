@@ -42,16 +42,23 @@
   $("clear").addEventListener("click", async () => { try { current(await api("destination", {method:"DELETE"})); $("status").textContent = ""; } catch (error) { $("status").textContent = error.message; } });
   api("destination").then(current).catch((error) => { $("status").textContent = error.message; });
   let imageUrl;
+  const follow = globalThis.CarrotMapFollow?.create($("map"),
+    () => waiting(tr("현재 위치를 다시 확인합니다.", "Checking position.")));
+  let generation = 0;
   function waiting(message) {
+    follow?.clear();
     $("map").hidden = true; $("map").removeAttribute("src");
     if (imageUrl) URL.revokeObjectURL(imageUrl); imageUrl = undefined;
     $("mapStatus").hidden = false; $("mapStatus").textContent = message;
   }
   waiting(tr("현재 위치와 목적지를 확인하고 있습니다.", "Checking position and destination."));
   async function refresh() {
+    const current = generation;
     if (!document.hidden) {
       try {
-        const response = await fetch("/api/navigation/map.png", {cache:"no-store"});
+        const started = follow ? performance.now() : 0;
+        const response = await fetch(follow?.url() || "/api/navigation/map.png", {cache:"no-store"});
+        if (current !== generation) return;
         if (response.status !== 200 && response.status !== 204) throw new Error("waiting");
         const reasons = {
           route_recalculating: tr("경로 계산 중", "Recalculating route"),
@@ -67,16 +74,33 @@
           slow: tr("지도 로딩 중입니다. 잠시 기다려 주세요.", "Loading map data. Please wait."),
         };
         const reason = response.headers.get("X-Nav-Map-Status");
-        if (response.status === 200 && reason === "ready") {
+        if (response.status === 200 && reason === "ready" && follow &&
+            response.headers.get("Content-Type")?.includes("application/json")) {
+          if (await follow.show(await response.json(), started, () => current === generation)) {
+            $("map").hidden = $("mapStatus").hidden = true;
+            if (imageUrl) URL.revokeObjectURL(imageUrl);
+            imageUrl = undefined;
+          }
+        } else if (response.status === 200 && reason === "ready") {
           const next = URL.createObjectURL(await response.blob());
+          if (current !== generation) { URL.revokeObjectURL(next); return; }
+          follow?.clear();
           $("map").src = next; if (imageUrl) URL.revokeObjectURL(imageUrl); imageUrl = next;
           $("map").hidden = false; $("mapStatus").hidden = true;
-        } else {
+        } else if (!(reason === "route_match" && follow?.roadsOnly())) {
           waiting(reasons[reason] || reasons.waiting);
         }
-      } catch (_) { waiting(tr("지도 상태를 받지 못했습니다. 차량과의 연결을 확인하세요.", "Unable to read map status. Check your connection to the vehicle.")); }
+      } catch (_) { if (current === generation) waiting(tr("지도 상태를 받지 못했습니다. 차량과의 연결을 확인하세요.", "Unable to read map status. Check your connection to the vehicle.")); }
     }
-    setTimeout(refresh, 500);
+    if (current !== generation) return;
+    timer = setTimeout(refresh, follow?.active() ? 160 : 500);
   }
+  let timer;
+  document.addEventListener?.("visibilitychange", () => {
+    generation++;
+    clearTimeout(timer);
+    waiting(tr("현재 위치를 다시 확인합니다.", "Checking position."));
+    if (!document.hidden) refresh();
+  });
   refresh();
 })();

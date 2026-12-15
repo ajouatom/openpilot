@@ -42,11 +42,10 @@ pub const STEP_RECTS: [Rect; 19] = [
     rect(1835.0, 0.0, 2159.0, 1080.0),
     rect(87.0, 795.0, 1187.0, 186.0),
 ];
-const RECORD_YES: Rect = rect(695.0, 794.0, 558.0, 187.0);
+const UPLOAD_CONSENT_STEP: usize = 9;
 const RESTART: Rect = rect(87.0, 795.0, 472.0, 186.0);
 pub struct Training {
     pub state: WidgetState,
-    context: Context,
     pub step: usize,
     textures: Vec<Box<dyn TextureResource>>,
     receiver: Option<Receiver<Result<DecodedImage, String>>>,
@@ -105,7 +104,6 @@ impl Training {
             })?;
         Ok(Self {
             state: WidgetState::default(),
-            context,
             step: 0,
             textures: vec![first],
             receiver: Some(receiver),
@@ -162,15 +160,13 @@ impl Widget for Training {
         _: &mut dyn Draw,
     ) -> Result<(), Error> {
         if STEP_RECTS[self.step].contains(position) {
-            if self.step == 9 {
-                self.context
-                    .params
-                    .put_bool("RecordFront", RECORD_YES.contains(position))?;
-            }
             if self.step == STEP_RECTS.len() - 1 && RESTART.contains(position) {
                 self.step = 0;
             } else {
                 self.step += 1;
+                if self.step == UPLOAD_CONSENT_STEP {
+                    self.step += 1;
+                }
             }
             if self.step >= STEP_RECTS.len() {
                 self.step = 0;
@@ -183,7 +179,10 @@ impl Widget for Training {
         Ok(())
     }
     fn paint(&mut self, _: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
-        let step = self.step.min(self.textures.len() - 1);
+        let mut step = self.step.min(self.textures.len() - 1);
+        if step == UPLOAD_CONSENT_STEP {
+            step -= 1;
+        }
         let texture = &self.textures[step];
         let (width, height) = texture.dimensions();
         let image = rect(0.0, 0.0, float(f64::from(width)), float(f64::from(height)));

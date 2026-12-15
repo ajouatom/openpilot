@@ -26,8 +26,8 @@ const DEFINITIONS: &[(&str, &str, bool)] = &[
     ("IsMetric", "use metric units", false),
     ("IsLdwEnabled", "lane departure warnings", false),
     ("AlwaysOnDM", "always-on driver monitor", false),
-    ("RecordFront", "record & upload driver camera", true),
-    ("RecordAudio", "record & upload mic audio", true),
+    ("RecordFront", "record driver camera locally", true),
+    ("RecordAudio", "record mic audio locally", true),
     ("OpenpilotEnabledToggle", "enable openpilot", true),
 ];
 impl Toggles {

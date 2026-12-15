@@ -6,8 +6,8 @@ pub const DEFINITIONS:&[Definition]=&[
     Definition{key:"DisengageOnAccelerator",title:"Disengage on Accelerator Pedal",description:"When enabled, pressing the accelerator pedal will disengage openpilot.",icon:"disengage_on_accelerator.png",restart:false},
     Definition{key:"IsLdwEnabled",title:"Enable Lane Departure Warnings",description:"Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line without a turn signal activated while driving over 31 mph (50 km/h).",icon:"warning.png",restart:false},
     Definition{key:"AlwaysOnDM",title:"Always-On Driver Monitoring",description:"Enable driver monitoring even when openpilot is not engaged.",icon:"monitoring.png",restart:false},
-    Definition{key:"RecordFront",title:"Record and Upload Driver Camera",description:"Upload data from the driver facing camera and help improve the driver monitoring algorithm.",icon:"monitoring.png",restart:true},
-    Definition{key:"RecordAudio",title:"Record and Upload Microphone Audio",description:"Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect.",icon:"microphone.png",restart:true},
+    Definition{key:"RecordFront",title:"Record Driver Camera Locally",description:"Save driver-facing camera video in driving logs on this device.",icon:"monitoring.png",restart:true},
+    Definition{key:"RecordAudio",title:"Record Microphone Audio Locally",description:"Save microphone audio in driving logs on this device.",icon:"microphone.png",restart:true},
     Definition{key:"IsMetric",title:"Use Metric System",description:"Display speed in km/h instead of mph.",icon:"metric.png",restart:false},
 ];
 pub const PERSONALITY:&str="Standard is recommended. In aggressive mode, openpilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode openpilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.";

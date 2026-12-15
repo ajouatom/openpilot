@@ -703,7 +703,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
     if action == "server_tmux_log":
       jobs.progress(job, message="send tmux", current=1, total=1)
       params = Params()
-      params.put_nonblocking("CarrotException", "tmux_send")
+      params.put_bool("CarrotManualTmuxSend", True)
       jobs.finish(job, ok=True, result={"ok": True, "out": "tmux send triggered"})
       return
 
@@ -1156,7 +1156,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
 
     if action == "server_tmux_log":
       params = Params()
-      params.put_nonblocking("CarrotException", "tmux_send")
+      params.put_bool("CarrotManualTmuxSend", True)
       return web.json_response({"ok": True, "out": "tmux send triggered"})
 
     if action == "backup_settings":

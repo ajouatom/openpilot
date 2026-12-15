@@ -15,6 +15,7 @@ from openpilot.common.api import Api
 from openpilot.common.utils import get_upload_stream
 from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
+from openpilot.system.hardware import PC
 from openpilot.system.hardware.hw import Paths
 from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
 from openpilot.common.swaglog import cloudlog
@@ -229,6 +230,9 @@ class Uploader:
 
 
 def main(exit_event: threading.Event | None = None) -> None:
+  if not PC:
+    raise RuntimeError("automatic log upload is disabled")
+
   if exit_event is None:
     exit_event = threading.Event()
 

@@ -446,7 +446,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MuteSeatbelt", {PERSISTENT, INT, "0"}},
 
     {"CarrotException", {CLEAR_ON_MANAGER_START, STRING}},
+    {"CarrotManualTmuxSend", {CLEAR_ON_MANAGER_START | DONT_LOG, BOOL}},
     {"CarrotExceptionSent", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"CarrotExceptionCaptured", {CLEAR_ON_MANAGER_START, BOOL}},
     {"CarrotExceptionDiscordWebhookUrl", {PERSISTENT, STRING}},
     {"CwebPushRecoveryBoot", {PERSISTENT, BOOL, "0"}},
 

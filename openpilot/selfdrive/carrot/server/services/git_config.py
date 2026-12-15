@@ -10,7 +10,8 @@ class GitConfigError(Exception):
   pass
 
 
-def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstream: bool = True) -> tuple[int, str]:
+def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstream: bool = True,
+                      _pull: bool = False) -> tuple[int, str]:
   """Verify remote heads, remove obsolete fetch refs, and reconnect missing upstreams.
 
   A valid differently named upstream is intentional and is preserved. A missing
@@ -19,14 +20,23 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
   """
   messages: list[str] = []
 
-  def git(*args: str, allowed: tuple[int, ...] = (0,), timeout: float = 15.0) -> str:
-    proc = subprocess.run(
+  def run(*args: str, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
       ["git", *args], cwd=repo_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **child_lock_kwargs(),
     )
+
+  def git(*args: str, allowed: tuple[int, ...] = (0,), timeout: float = 15.0) -> str:
+    proc = run(*args, timeout=timeout)
     output = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part.strip())
     if proc.returncode not in allowed:
       raise GitConfigError(output or f"git {args[0]} failed ({proc.returncode})")
     return output
+
+  def ancestor(before: str, after: str) -> bool:
+    proc = run("--no-replace-objects", "merge-base", "--is-ancestor", before, after)
+    if proc.returncode not in (0, 1):
+      raise GitConfigError(proc.stderr.strip() or "Unable to check Git ancestry.")
+    return proc.returncode == 0
 
   try:
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD", allowed=(0, 1))
@@ -74,6 +84,44 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
     key = f"remote.{selected_remote}.fetch"
     specs = git("config", "--get-all", key, allowed=(0, 1)).splitlines()
     local_specs = git("config", "--local", "--get-all", key, allowed=(0, 1)).splitlines()
+    if _pull and not target:
+      raise GitConfigError("Select a branch with an upstream before pulling.")
+    source_ref = f"refs/heads/{target}"
+    tracking_ref = f"refs/remotes/{selected_remote}/{target}"
+    shallow = git("rev-parse", "--is-shallow-repository") == "true"
+    if _pull:
+      for spec in specs:
+        if not spec.startswith("^"):
+          continue
+        prefix, star, suffix = spec[1:].partition("*")
+        if (not star and prefix == source_ref) or (star and source_ref.startswith(prefix) and source_ref.endswith(suffix)):
+          raise GitConfigError(f"Branch {source_ref} is excluded by the fetch configuration.")
+      expected = heads[target]
+
+      def fetch(*depth: str) -> None:
+        git("fetch", "--no-tags", "--no-prune", "--no-prune-tags", "--no-recurse-submodules", "--refmap=",
+            *depth, "--", selected_remote, source_ref, timeout=45.0 if depth else 180.0)
+        if git("rev-parse", "--verify", "FETCH_HEAD^{commit}") != expected:
+          raise GitConfigError(f"Remote branch {selected_remote}/{target} changed during fetch; retry.")
+
+      if run("cat-file", "-e", f"{expected}^{{commit}}").returncode:
+        if shallow:
+          fetch("--depth=1")
+        else:
+          fetch()
+      before = git("rev-parse", "--verify", "HEAD")
+      for increment in (1, 3, 12, 48):
+        if ancestor(before, expected) or ancestor(expected, before) or git("rev-parse", "--is-shallow-repository") != "true":
+          break
+        known_depth = int(git("rev-list", "--first-parent", "--count", "--max-count=65", expected))
+        deepen = min(increment, 65 - known_depth)
+        if deepen <= 0:
+          break
+        fetch(f"--deepen={deepen}")
+      if not ancestor(before, expected):
+        raise GitConfigError(f"Cannot fast-forward to {selected_remote}/{target}: local HEAD is ahead, has diverged, or is beyond the shallow history limit. Local HEAD was preserved.")
+      git("update-ref", tracking_ref, expected)
+
     obsolete = []
     for spec in specs:
       source = spec.removeprefix("+").split(":", 1)[0]
@@ -86,15 +134,19 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
       git("config", "--local", "--fixed-value", "--unset-all", key, spec)
       messages.append(f"Removed obsolete fetch ref: {spec}")
     wildcard = f"+refs/heads/*:refs/remotes/{selected_remote}/*"
-    if wildcard not in specs:
+    has_exact = any(spec.removeprefix("+") == f"{source_ref}:{tracking_ref}" for spec in specs)
+    if wildcard not in specs and not has_exact and (not shallow or target):
       # Keep tag mappings, negative refspecs, and other deliberate mappings.
       git("config", "--local", "--add", key, wildcard)
       messages.append(f"Enabled remote branch tracking for {selected_remote}.")
 
-    fetch_refs = [f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"] if target else []
-    output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
-    if output:
-      messages.append(output)
+    # A repair can precede a normal Git pull. Fetch the selected ref with
+    # ancestry intact, and never fetch every head from a shallow checkout.
+    if not _pull and (target or not shallow):
+      fetch_refs = [f"+{source_ref}:{tracking_ref}"] if target else []
+      output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
+      if output:
+        messages.append(output)
     if target:
       upstream = f"{selected_remote}/{target}"
       fetched_head = git("rev-parse", "--verify", f"refs/remotes/{upstream}")
@@ -121,7 +173,7 @@ def prepare_git_pull(repo_dir: str) -> tuple[int, str, str]:
   Callers merge this object ID, never FETCH_HEAD: unrelated fetches can rewrite
   FETCH_HEAD between Git commands, even when the selected branch is correct.
   """
-  rc, output = repair_git_config(repo_dir)
+  rc, output = repair_git_config(repo_dir, _pull=True)
   if rc:
     return rc, output, ""
   try:
@@ -131,7 +183,14 @@ def prepare_git_pull(repo_dir: str) -> tuple[int, str, str]:
     )
     if proc.returncode:
       return proc.returncode, output + "\n" + proc.stderr.strip(), ""
-    return 0, output, proc.stdout.strip()
+    target = proc.stdout.strip()
+    proof = subprocess.run(
+      ["git", "--no-replace-objects", "merge-base", "--is-ancestor", "HEAD", target], cwd=repo_dir,
+      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, **child_lock_kwargs(),
+    )
+    if proof.returncode:
+      return proof.returncode, output + "\n" + (proof.stderr.strip() or "Cannot fast-forward to the upstream commit."), ""
+    return 0, output, target
   except (OSError, subprocess.TimeoutExpired) as exc:
     return 1, output + "\n" + str(exc), ""
 
@@ -144,11 +203,10 @@ def main() -> int:
   print(output, flush=True)
   if rc:
     return rc
-  for args in (["reset", "--hard"], ["merge", "--ff-only", target]):
-    rc = subprocess.call(["git", *args], **child_lock_kwargs())
-    if rc:
-      return rc
-  return 0
+  return subprocess.call(
+    ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", target],
+    **child_lock_kwargs(),
+  )
 
 
 if __name__ == "__main__":

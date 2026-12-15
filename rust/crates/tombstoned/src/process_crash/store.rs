@@ -1,14 +1,12 @@
-//! Bounded persistent evidence; capture and network calls stay outside this lock.
+//! Bounded persistent process-crash evidence.
 use openpilot_logging::{Fields, Value};
 use std::{
-    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 pub const MAX_TEXT: usize = 256 * 1024;
 pub const MAX_REPORTS: usize = 20;
-pub const RETRY_SECONDS: f64 = 60.0;
 
 pub fn fields(bytes: &[u8]) -> io::Result<Fields> {
     match serde_json::from_slice::<Value>(bytes).map_err(io::Error::other)? {
@@ -146,16 +144,12 @@ impl Prepared {
 }
 pub struct Store {
     pub root: PathBuf,
-    pub retry_at: HashMap<String, f64>,
 }
 impl Store {
     pub fn new(root: PathBuf) -> Self {
-        Self {
-            root,
-            retry_at: HashMap::new(),
-        }
+        Self { root }
     }
-    pub fn record(&mut self, prepared: Prepared) -> io::Result<()> {
+    pub fn record(&self, prepared: Prepared) -> io::Result<()> {
         let id = text(&prepared.event, "id").ok_or_else(|| io::Error::other("missing crash id"))?;
         // Revalidate at the filesystem boundary, including public callers.
         validate(&prepared.event)?;
@@ -187,9 +181,6 @@ impl Store {
                 Err(e) => return Err(e),
             }
             fs::remove_file(&path)?;
-            if let Some(name) = path.file_name().and_then(|v| v.to_str()) {
-                self.retry_at.remove(name);
-            }
         }
         Ok(())
     }
@@ -203,48 +194,6 @@ impl Store {
             .map(|e| e.map(|e| e.path()))
             .filter(|p| !matches!(p,Ok(p)if p.extension().is_none_or(|x|x!="json")))
             .collect()
-    }
-    pub fn due(&self, now: f64) -> io::Result<Vec<PathBuf>> {
-        Ok(self
-            .paths()?
-            .into_iter()
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|v| v.to_str())
-                    .is_some_and(|name| now >= *self.retry_at.get(name).unwrap_or(&0.0))
-            })
-            .collect())
-    }
-    pub fn acknowledged(&self, path: &Path, target: &str) -> io::Result<bool> {
-        let report = fields(&fs::read(path)?)?;
-        match report.get("sent") {
-            Some(Value::Array(sent)) => {
-                Ok(sent.iter().any(|v| matches!(v,Value::Text(t)if t==target)))
-            }
-            _ => Err(io::Error::other("invalid sent destinations")),
-        }
-    }
-    pub fn acknowledge(&mut self, path: &Path, target: &str) -> io::Result<()> {
-        let bytes = match fs::read(path) {
-            Ok(v) => v,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        let mut report = fields(&bytes)?;
-        let Some(Value::Array(sent)) = report.get_mut("sent") else {
-            return Err(io::Error::other("invalid sent destinations"));
-        };
-        if !sent.iter().any(|v| matches!(v,Value::Text(t)if t==target)) {
-            sent.push(Value::Text(target.into()));
-        }
-        atomic(path, &report)
-    }
-    pub fn defer(&mut self, path: &Path, now: f64) {
-        if path.exists() {
-            if let Some(name) = path.file_name().and_then(|v| v.to_str()) {
-                self.retry_at.insert(name.into(), now + RETRY_SECONDS);
-            }
-        }
     }
 }
 fn atomic(path: &Path, value: &Fields) -> io::Result<()> {

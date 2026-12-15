@@ -2,7 +2,7 @@ use super::{
     clock,
     config::Config,
     parameters::{self, Write, Writes},
-    upload::{self, Upload},
+    upload::Upload,
 };
 use crate::Error;
 use openpilot_messaging::{runtime::SubMaster, state::Options};
@@ -169,21 +169,7 @@ fn run(
                         };
                         socket.send(serde_json::json!({"echo_cmd":command,"exitStatus":result.status.code().unwrap_or(-1),"result":stdout,"error":stderr}).to_string().as_bytes(),0)?;
                     } else if value.get("tmux_send").is_some() {
-                        let captured = upload.capture();
-                        let web = if captured {
-                            upload.web("tmux_send", false)
-                        } else {
-                            None
-                        };
-                        let logs = if captured {
-                            upload.carrot_logs("tmux_send", false)
-                        } else {
-                            None
-                        };
-                        let web_ok = upload::ok(web.as_ref());
-                        let logs_ok = upload::ok(logs.as_ref());
-                        let discord_ok =
-                            captured && upload.discord("tmux_send", web_ok, web.as_ref(), false);
+                        let (web_ok, logs_ok, discord_ok) = upload.send_tmux();
                         socket.send(serde_json::json!({"tmux_send":true,"result":if web_ok||logs_ok||discord_ok{"success"}else{"failed"},"web_ok":web_ok,"carrot_logs_ok":logs_ok,"discord_ok":discord_ok}).to_string().as_bytes(),0)?;
                     }
                 }

@@ -38,7 +38,9 @@ use std::{
     },
     time::Duration,
 };
+mod vehicle_display;
 mod web_stock;
+use vehicle_display::VehicleDisplay;
 use web_stock::{Guidance, Target, WebStock};
 
 fn monotonic() -> f64 {
@@ -180,8 +182,9 @@ fn store_root() -> PathBuf {
 
 /// What the shared parked-position fusion (`openpilot_navd::position`) reads,
 /// as mapsd.py's SubMaster gives it.
-fn sample(sub: &SubMaster, now: f64) -> Sample {
+fn sample(sub: &SubMaster, now: f64) -> (Sample, bool) {
     let state = &sub.state;
+    let mut vehicle_source = false;
     let mut sample = Sample {
         now,
         ..Sample::default()
@@ -192,15 +195,16 @@ fn sample(sub: &SubMaster, now: f64) -> Sample {
                 topic.event().ok().and_then(|e| e.which().ok())
             {
                 let c: carrot_man::Reader = c;
+                let source = c
+                    .get_position_source()
+                    .ok()
+                    .and_then(|s| s.to_str().ok())
+                    .unwrap_or("");
+                vehicle_source = source == "vehicle";
                 sample.carrot = Some(CarrotFix {
                     valid: topic.valid,
                     received: topic.receive_time,
-                    position_source_empty: c
-                        .get_position_source()
-                        .ok()
-                        .and_then(|s| s.to_str().ok())
-                        .unwrap_or("")
-                        .is_empty(),
+                    position_source_empty: source.is_empty(),
                     heading_valid: c.get_position_heading_valid(),
                     fix_mono_ns: c.get_position_fix_mono_time(),
                     position_mono_ns: c.get_position_mono_time(),
@@ -253,7 +257,7 @@ fn sample(sub: &SubMaster, now: f64) -> Sample {
             }
         }
     }
-    sample
+    (sample, vehicle_source)
 }
 
 fn fresh_instruction(topic: Option<&Topic>, now: f64) -> Option<&Topic> {
@@ -395,7 +399,8 @@ fn stock_display_target(
     sub: &SubMaster,
     now: f64,
     fix: Option<&NavigationPosition>,
-    scale: &mut display::ViewScale,
+    vehicle_source: bool,
+    display: &mut VehicleDisplay,
 ) -> Target {
     let car = sub
         .state
@@ -403,16 +408,20 @@ fn stock_display_target(
         .ok()
         .filter(|topic| topic.seen && (0. ..1.).contains(&(now - topic.receive_time)))
         .and_then(|topic| match topic.event().ok()?.which().ok()? {
-            event::CarState(Ok(car)) => Some((car, topic.valid)),
+            event::CarState(Ok(car)) => Some((
+                car,
+                topic.valid && topic.alive && now - topic.receive_time < 0.5,
+            )),
             _ => None,
         });
     let Some((car, valid)) = car else {
+        *display = VehicleDisplay::default();
         return Target::Status {
             epoch: 0,
             reason: "position",
         };
     };
-    display_target_from_car(car, valid, now, fix, scale)
+    display.target(car, valid, now, fix, vehicle_source)
 }
 
 fn display_target_from_car(
@@ -455,6 +464,7 @@ fn display_target_from_car(
                 distance,
                 city,
                 confirmed: false,
+                phase: None,
             },
             last_seen,
             connectable: nav.get_turn_connectable(),
@@ -484,7 +494,17 @@ fn display_target_from_car(
             continuity_lost,
         };
     }
+    let merge_stamp = nav.get_display_merge_mono_time();
+    let distance = f64::from(nav.get_display_merge_distance());
+    let merge = (merge_stamp >= epoch
+        && (0. ..2.).contains(&(now - merge_stamp as f64 / 1e9))
+        && (1. ..=500.).contains(&distance))
+    .then_some(openpilot_mapsd::stock_display::MergeNotice {
+        distance,
+        observed_at: merge_stamp,
+    });
     Target::Active {
+        merge,
         epoch,
         motion,
         turn,
@@ -605,7 +625,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock: Box<dyn FnMut() -> f64 + Send> = Box::new(monotonic);
     let mut tiles = HybridTiles::new(&store_root(), config.connect(), clock)?;
     let mut web_stock = WebStock::default();
-    let mut view_scale = display::ViewScale::default();
+    let mut vehicle_display = VehicleDisplay::default();
     let mut invalid_external_route = false;
     let mut coordinates = Vec::new();
     let mut route_id = 0u64;
@@ -647,6 +667,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Decoded roads and cached gaps belong to the previous source.
                 renderer = MapRenderer::default();
                 web_stock.set_source(|| config.connect());
+                vehicle_display = VehicleDisplay::default();
                 retry_at = 0.;
                 next_render = 0.;
                 control_path = None;
@@ -689,7 +710,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        let fix = position.update(&sample(&sub, now), 0.5);
+        let (inputs, vehicle_source) = sample(&sub, now);
+        let fix = position.update(&inputs, 0.5);
         let nav_instruction = fresh_instruction(sub.state.topic("navInstructionCarrot").ok(), now);
         let instruction = nav_instruction.is_some();
         if now >= demand_checked {
@@ -719,10 +741,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && !invalid_external_route
             && stock_available_for_web(true, tracker.as_ref(), nav_instruction)
             && !stock_external_source(&sub, now);
-        let display_target = if display_allowed {
-            stock_display_target(&sub, now, fix.as_ref(), &mut view_scale)
+        let display_target = if display_allowed && (web_wanted || panel_style.is_some()) {
+            // A held parking anchor is never evidence of a fresh vehicle position.
+            let live = fix.as_ref().filter(|_| !position.held);
+            let from_vehicle = vehicle_source
+                && inputs.carrot.as_ref().zip(live).is_some_and(|(c, f)| {
+                    c.position_mono_ns as f64 / 1e9 == f.time
+                        && c.fix_mono_ns as f64 / 1e9 == f.fix_time
+                });
+            stock_display_target(&sub, now, live, from_vehicle, &mut vehicle_display)
         } else {
-            view_scale = display::ViewScale::default();
+            vehicle_display = VehicleDisplay::default();
             if invalid_external_route && tracker.is_none() {
                 Target::Status {
                     epoch: 0,
@@ -766,7 +795,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Err(error) => eprintln!("mapsd: write panel route: {error}"),
                 }
             }
-            panel.aim(fix.as_ref().map(|f| (style, f.longitude, f.latitude, view)));
+            let center = match display_target {
+                Target::Off => fix.as_ref().map(|f| (f.longitude, f.latitude)),
+                _ => display_target.pose().map(|p| (p.longitude, p.latitude)),
+            };
+            panel.aim(center.map(|(lon, lat)| (style, lon, lat, view)));
         } else {
             panel_route = None;
             panel.aim(None);
@@ -945,14 +978,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             map.image.fill(0);
             reason = "slow";
         }
-        // At most 10 Hz, ~10% of one core (carrot render_interval).
-        let interval = (elapsed * 10.).max(if stock_active { 0.5 } else { 0.1 });
-        next_render = finished
-            + if map.valid {
-                interval
-            } else {
-                interval.max(1.)
-            };
+        next_render = render_deadline(started, finished, stock_active, map.valid);
         if wanted {
             let logged_reason = if stock_active && map.valid {
                 "stock_ready"
@@ -979,8 +1005,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// The model reader rejects frames aged 500 ms from render START. Schedule
+// valid stock renders from that same instant, leaving room for the next tick.
+// Back off expensive frames instead of changing the consumer's freshness gate.
+fn render_deadline(started: f64, finished: f64, stock: bool, valid: bool) -> f64 {
+    let cost = (finished - started).max(0.);
+    if !valid {
+        return finished + (cost * 10.).max(1.);
+    }
+    if stock {
+        started + (cost * 11.).max(0.25)
+    } else {
+        finished + (cost * 10.).max(0.1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stock_refresh_has_headroom_without_extending_frame_validity() {
+        use super::render_deadline;
+        assert_eq!(render_deadline(10., 10.015, true, true), 10.25);
+        assert!(render_deadline(10., 10.06, true, true) > 10.6);
+        assert!(render_deadline(10., 10.01, true, false) >= 11.);
+        assert_eq!(render_deadline(10., 10.005, false, true), 10.005 + 0.1);
+    }
     use super::*;
     use openpilot_cereal::log_capnp::nav_instruction;
     use openpilot_messaging::state::State;

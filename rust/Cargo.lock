@@ -4009,7 +4009,6 @@ dependencies = [
  "openpilot-params",
  "openpilot-process-supervision",
  "openpilot-runtime-version",
- "openpilot-web-upload",
  "rustix",
  "serde",
  "serde_json",

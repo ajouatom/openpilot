@@ -62,6 +62,9 @@ fn sleep(stop: &AtomicBool, seconds: f64) {
     }
 }
 pub fn run(cycles: Option<u64>) -> Result<(), Error> {
+    if Path::new("/TICI").is_file() || cycles.is_none() {
+        return Err(Error::Configuration("automatic log upload is disabled"));
+    }
     let allow_sleep = env::var("UPLOADER_SLEEP")
         .unwrap_or_else(|_| "1".into())
         .trim()

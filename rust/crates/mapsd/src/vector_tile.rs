@@ -15,6 +15,26 @@ pub struct Road {
     pub oneway: i8,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HighwayRoad {
+    #[default]
+    Other,
+    Mainline,
+    Connector,
+}
+
+impl Road {
+    pub(crate) fn highway_road(&self) -> HighwayRoad {
+        // Both providers preserve the OSM class in detail. Require a
+        // direction before treating it as evidence of a traversed ramp.
+        match (self.oneway, self.detail.as_str()) {
+            (1 | -1, "motorway" | "trunk") => HighwayRoad::Mainline,
+            (1 | -1, "motorway_link" | "trunk_link") => HighwayRoad::Connector,
+            _ => HighwayRoad::Other,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Value<'a> {
     Text(&'a [u8]),

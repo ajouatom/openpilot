@@ -1,5 +1,9 @@
 //! NX4 display-only route preview from the selected path's 4BF stubs.
-use super::{curve::STUB_EXIT_BRANCH_TYPE, display_route::Route, selected_turn::ROUTE_AGE};
+use super::{
+    curve::{STUB_EXIT_BRANCH_TYPE, STUB_MERGE_BRANCH_TYPE},
+    display_route::Route,
+    selected_turn::ROUTE_AGE,
+};
 use openpilot_can::Packet;
 use openpilot_cereal::car_capnp::car_state::vehicle_navi_display_route;
 
@@ -13,6 +17,9 @@ const RETAIN_PAST: f64 = 20.;
 const NEARBY_TURN: f64 = 60.;
 const MIN_LOOKAHEAD_GAP: f64 = 120.;
 const MAX_LOOKAHEAD_OFFSET: u16 = 250;
+const MAX_MERGE_OFFSET: u16 = 500;
+const MERGE_AGE: u64 = 2 * SECOND;
+const MERGE_AGREEMENT_METERS: f64 = 15.;
 
 #[derive(Clone, Copy)]
 struct Selection {
@@ -52,11 +59,18 @@ struct Turn {
     connectable: bool,
 }
 
+struct MergePoint {
+    target: f64,
+    first_seen: u64,
+    last_seen: u64,
+}
+
 pub(crate) struct Preview {
     status: u8,
     epoch: u64,
     turn: Option<Turn>,
     continuity_lost: bool,
+    merge: Option<(f64, u64)>,
 }
 
 impl Preview {
@@ -64,6 +78,10 @@ impl Preview {
         display.set_display_status(self.status);
         display.set_display_start_mono_time(self.epoch);
         display.set_display_continuity_lost(self.continuity_lost);
+        if let Some((distance, observed_at)) = self.merge {
+            display.set_display_merge_distance(distance as f32);
+            display.set_display_merge_mono_time(observed_at);
+        }
         if let Some(turn) = self.turn {
             display.set_display_turn_side(turn.side);
             display.set_display_turn_distance(turn.distance as f32);
@@ -89,6 +107,7 @@ pub(crate) struct DisplayTurns {
     invalid_stub: Option<u64>,
     passed_turn: Option<(Point, u64)>,
     points: Vec<Point>,
+    merges: Vec<MergePoint>,
 }
 
 fn fresh(now: u64, stamp: u64, limit: u64) -> bool {
@@ -134,11 +153,13 @@ impl DisplayTurns {
         }
         for packet in packets.iter().filter(|p| fresh(now, p.mono_time, MAX_GAP)) {
             self.expire(packet.mono_time);
-            for frame in packet
-                .frames
-                .iter()
-                .filter(|f| f.bus == bus && matches!(f.address, 0x4A3 | 0x4B4 | 0x4B9 | 0x4BF))
-            {
+            for frame in packet.frames.iter().filter(|f| {
+                f.bus == bus
+                    && matches!(
+                        f.address,
+                        0x4A3 | 0x4B4 | 0x4B9 | 0x4BF | 0x4B0 | 0x4B7 | 0x4BA | 0x4DC
+                    )
+            }) {
                 if let Ok(bytes) = <[u8; 8]>::try_from(frame.data.as_slice()) {
                     self.consume(frame.address, bytes, packet.mono_time);
                 }
@@ -152,13 +173,17 @@ impl DisplayTurns {
     fn reset_selection(&mut self) {
         self.selection = None;
         self.points.clear();
+        self.merges.clear();
         self.invalid_stub = None;
         self.passed_turn = None;
     }
 
     fn expire(&mut self, now: u64) {
+        self.merges
+            .retain(|p| fresh(now, p.last_seen, MERGE_AGE) && p.target >= self.odometer);
         if !self.live(now) {
             self.points.clear();
+            self.merges.clear();
             self.interrupted_path = None;
         }
         if self
@@ -203,6 +228,7 @@ impl DisplayTurns {
                 self.position = (offset != 8191 && (raw >> 21) & 511 < 510).then_some(stamp);
                 if self.position.is_none() {
                     self.points.clear();
+                    self.merges.clear();
                     self.interrupted_path = None;
                 }
             }
@@ -227,10 +253,43 @@ impl DisplayTurns {
                 }
                 _ => {}
             },
-            0x4BF if self.live(stamp) && self.selection.is_some_and(|s| s.path == path) => {
-                self.consume_stub(bytes, raw, offset, stamp);
+            0x4BF | 0x4B0 | 0x4B7 | 0x4BA | 0x4DC
+                if self.live(stamp) && self.selection.is_some_and(|s| s.path == path) =>
+            {
+                if (address == 0x4BF && u32::from(bytes[3]) == STUB_MERGE_BRANCH_TYPE)
+                    || (address != 0x4BF && (raw >> 53) & 31 == 16 && (raw >> 33) & 1023 == 2)
+                {
+                    self.observe_merge(offset, stamp);
+                } else if address == 0x4BF {
+                    self.consume_stub(bytes, raw, offset, stamp);
+                }
             }
             _ => {}
+        }
+    }
+
+    fn observe_merge(&mut self, offset: u16, stamp: u64) {
+        if !(1..=MAX_MERGE_OFFSET).contains(&offset)
+            || !self.road.is_some_and(|(class, _)| matches!(class, 1 | 2))
+        {
+            return;
+        }
+        let target = self.odometer + f64::from(offset);
+        if let Some(point) = self
+            .merges
+            .iter_mut()
+            .find(|p| (p.target - target).abs() <= MERGE_AGREEMENT_METERS)
+        {
+            if stamp > point.last_seen {
+                point.last_seen = stamp;
+                point.target = target;
+            }
+        } else if self.merges.len() < MAX_POINTS {
+            self.merges.push(MergePoint {
+                target,
+                first_seen: stamp,
+                last_seen: stamp,
+            });
         }
     }
 
@@ -317,6 +376,16 @@ impl DisplayTurns {
             epoch,
             turn,
             continuity_lost: status == 2 && self.interrupted_path.is_some(),
+            merge: match self.merges.as_slice() {
+                [point]
+                    if status == 2
+                        && self.road.is_some_and(|(class, _)| matches!(class, 1 | 2))
+                        && point.last_seen > point.first_seen =>
+                {
+                    Some((point.target - self.odometer, point.last_seen))
+                }
+                _ => None,
+            },
         }
     }
 
@@ -454,6 +523,29 @@ mod tests {
             }
             preview
         }
+    }
+
+    #[test]
+    fn merge_needs_two_fresh_agreeing_observations_on_the_selected_path() {
+        let mut driver = Driver::default();
+        let mut feed = |ms, extra: Vec<Frame>| {
+            let mut frames = vec![frame(0x4A3, 2), frame(0x4B4, 1), frame(0x4B9, ACTIVE)];
+            frames.extend(extra);
+            driver.feed(ms, 0., frames, true)
+        };
+        let proshort = |offset| frame(0x4DC, (16 << 53) | (2 << 33) | PATH | offset);
+        assert!(feed(1_000, vec![proshort(100)]).merge.is_none());
+        assert_eq!(
+            feed(1_250, vec![stub(0x01, 0, 97, false)]).merge,
+            Some((97., 1_250 * MS))
+        );
+        assert!(feed(1_500, vec![proshort(183)]).merge.is_none());
+        for now in (1_750..=4_000).step_by(250) {
+            assert!(feed(now, vec![]).merge.is_none());
+        }
+        assert!(feed(4_250, vec![proshort(35)]).merge.is_none());
+        let other_path = frame(0x4DC, (16 << 53) | (2 << 33) | (9 << 13) | 36);
+        assert!(feed(4_500, vec![other_path]).merge.is_none());
     }
 
     #[test]

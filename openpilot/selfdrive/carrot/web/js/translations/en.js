@@ -652,6 +652,7 @@ window.CarrotTranslations.register("en", {
     git_update_output: "Git output",
     git_update_up_to_date: "Already up to date",
     git_result_pull_done: "Update check complete",
+    git_result_native_staged: "Verified update staged. Reboot to apply.",
     git_result_sync_done: "Sync complete. No remote changes.",
     git_result_reset_done: "Reset complete: {mode} {target}",
     git_result_checkout_done: "Branch changed: {branch}",

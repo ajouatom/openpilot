@@ -33,16 +33,30 @@ const EARTH_CIRCUMFERENCE: f64 = 40_075_016.686;
 pub const EGO_FRACTION: f64 = 0.72;
 pub const DEFAULT_VIEW_METERS: f64 = 300.;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampPhase {
+    Ramp,
+    Merge,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct TurnNotice {
     pub side: u8,
     pub distance: f64,
     pub city: bool,
     pub confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<RampPhase>,
 }
 
 impl TurnNotice {
     pub fn label(self) -> String {
+        match self.phase {
+            Some(RampPhase::Ramp) => return "RAMP".into(),
+            Some(RampPhase::Merge) => return format!("MERGE {}", self.distance_label()),
+            None => {}
+        }
         let arrow = match self.side {
             1 => "<",
             2 => ">",
@@ -54,22 +68,23 @@ impl TurnNotice {
         } else {
             ""
         };
+        format!("{uncertainty}{maneuver} {arrow} {}", self.distance_label())
+    }
+
+    fn distance_label(self) -> String {
         if self.distance >= 1_000. {
-            format!(
-                "{uncertainty}{maneuver} {arrow} {:.1} KM",
-                self.distance / 1_000.
-            )
+            format!("{:.1} KM", self.distance / 1_000.)
         } else {
-            format!(
-                "{uncertainty}{maneuver} {arrow} {} M",
-                (self.distance / 10.).ceil() as u32 * 10
-            )
+            format!("{} M", (self.distance / 10.).ceil() as u32 * 10)
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct RouteFrame {
+    /// Display-only longitude, latitude, heading. Captured with the route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<[f64; 3]>,
     pub epoch: u64,
     pub revision: u64,
     pub observed_at: f64,
@@ -491,6 +506,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uncertainty_and_merge_use_live_rounded_up_distances() {
+        let notice = TurnNotice {
+            side: 2,
+            distance: 162.,
+            city: true,
+            confirmed: false,
+            phase: None,
+        };
+        assert_eq!(notice.label(), "? TURN > 170 M");
+        let near = TurnNotice {
+            distance: 58.,
+            ..notice
+        };
+        assert_eq!(near.label(), "? TURN > 60 M");
+        assert_eq!(
+            TurnNotice {
+                phase: Some(RampPhase::Ramp),
+                ..near
+            }
+            .label(),
+            "RAMP"
+        );
+        assert_eq!(
+            TurnNotice {
+                phase: Some(RampPhase::Merge),
+                ..near
+            }
+            .label(),
+            "MERGE 60 M"
+        );
+    }
+
+    #[test]
     fn modes() {
         assert_eq!(Style::from_mode(0), None);
         assert_eq!(Style::from_mode(1), Some(Style::Map));
@@ -589,6 +637,7 @@ mod tests {
                 distance: 60.,
                 city: true,
                 confirmed: false,
+                phase: None,
             }),
         );
         assert!(near < 301.);

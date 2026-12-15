@@ -85,6 +85,9 @@ impl StageOptions {
         if detach && branch.is_some() {
             return Err(invalid("--branch and --detach are mutually exclusive"));
         }
+        if ff_only && (detach || branch.is_some()) {
+            return Err(invalid("--ff-only updates the current branch"));
+        }
         let offline = match (archive, descriptor) {
             (Some(a), Some(d)) => Some((a, d)),
             (None, None) => None,
@@ -337,6 +340,109 @@ fn require_fresh_start(root: &Path) -> Result<()> {
     Ok(())
 }
 
+// The packaged updater exchanges whole checkouts. The previous checkout is
+// backed up, but unknown local work must not silently disappear from view.
+fn generated_file(path: &str) -> bool {
+    path.starts_with("pydeps/")
+        || path.starts_with("openpilot/cereal/gen/")
+        || (path.starts_with("openpilot/selfdrive/assets/fonts/")
+            && (path.ends_with(".fnt") || path.ends_with(".png")))
+        || (path.starts_with("openpilot/selfdrive/modeld/models/")
+            && (path.ends_with(".pkl")
+                || path.contains(".pkl.chunk")
+                || path.ends_with("/.build_stamp")
+                || path.ends_with("/tg_input_devices.json")))
+        || matches!(
+            path,
+            "opendbc_repo/opendbc/can/_can_native.cpp"
+                | "opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd_radar.dbc"
+                | "openpilot/cereal/messaging/bridge"
+                | "openpilot/cereal/services.h"
+                | "openpilot/selfdrive/carrot/radar_motion/_motion_native.cpp"
+                | "openpilot/selfdrive/carrot/xiaoge/assets/yolox_tiny.json"
+                | "openpilot/selfdrive/carrot/xiaoge/assets/yolox_tiny.onnx"
+                | "openpilot/selfdrive/navigation/_rasterizer.cpp"
+                | "openpilot/system/camerad/camerad"
+                | "openpilot/system/ui/lib/_draw_native.cpp"
+        )
+}
+
+fn installed_asset(root: &Path, name: &str) -> Result<bool> {
+    let path = root.join(name);
+    if !identity::source_asset(Path::new(name)) || !fs::symlink_metadata(&path)?.is_file() {
+        return Ok(false);
+    }
+    // Without a Git LFS clean filter, hydrated assets look like edits.
+    // Only accept the bytes actually pinned by the tracked pointer.
+    let blob = format!(":{name}");
+    if git(root, &["cat-file", "-s", &blob])?
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| invalid("invalid Git asset size"))?
+        > 1024
+    {
+        return Ok(false);
+    }
+    let pointer = git(root, &["cat-file", "blob", &blob])?;
+    let Some(expected) = pointer
+        .lines()
+        .find_map(|line| line.strip_prefix("oid sha256:"))
+    else {
+        return Ok(false);
+    };
+    Ok(identity::hex(expected, 64) && identity::digest(&path)? == expected)
+}
+
+fn require_clean_update(root: &Path, target: &str) -> Result<()> {
+    let status = git(
+        root,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ],
+    )?;
+    if status.is_empty() {
+        return Ok(());
+    }
+    let diff = git(
+        root,
+        &[
+            "--no-replace-objects",
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "HEAD",
+            target,
+            "--",
+        ],
+    )?;
+    let changes: Vec<_> = diff.split_terminator('\0').map(Path::new).collect();
+    for line in status.split_terminator('\0') {
+        if let Some(name) = line.strip_prefix("?? ") {
+            let path = Path::new(name);
+            if generated_file(name)
+                && !changes
+                    .iter()
+                    .any(|other| path.starts_with(other) || other.starts_with(path))
+            {
+                continue;
+            }
+        } else if let Some(name) = line.strip_prefix(" M ") {
+            if installed_asset(root, name)? {
+                continue;
+            }
+        }
+        return Err(invalid(
+            "local working tree changes must be saved before staging a fast-forward",
+        ));
+    }
+    Ok(())
+}
+
 /// Prepare an immutable source/package pair without changing active HEAD or bins.
 pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result<String> {
     let root = options.root.canonicalize()?;
@@ -360,8 +466,20 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
         return Err(invalid("target is not an exact source commit"));
     }
     if options.ff_only {
-        git(&root, &["merge-base", "--is-ancestor", &previous, &target])?;
+        git(&root, &["symbolic-ref", "--quiet", "HEAD"])?;
+        git(
+            &root,
+            &[
+                "--no-replace-objects",
+                "merge-base",
+                "--is-ancestor",
+                &previous,
+                &target,
+            ],
+        )?;
+        require_clean_update(&root, &target)?;
     }
+    let named_branch = options.branch.is_some();
     let remotes = config_values(&root, "^(remote|url)\\.")?;
     let branch = if options.detach {
         None
@@ -373,14 +491,50 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
                 .filter(|branch| !branch.is_empty())
         })
     };
+    let mut existing_branch = None;
+    if let Some(branch) = &branch {
+        git(&root, &["check-ref-format", "--branch", branch])?;
+        let reference = format!("refs/heads/{branch}^{{commit}}");
+        let existing = git_command(&root)
+            .args(["rev-parse", "--quiet", "--verify", &reference])
+            .output()?;
+        match existing.status.code() {
+            Some(0) => {
+                let commit = String::from_utf8_lossy(&existing.stdout).trim().to_owned();
+                if commit != target {
+                    if named_branch {
+                        return Err(invalid(format!(
+                            "Local branch {branch} has a different commit; switch to it and pull separately"
+                        )));
+                    }
+                    if !options.ff_only {
+                        git(
+                            &root,
+                            &[
+                                "--no-replace-objects",
+                                "merge-base",
+                                "--is-ancestor",
+                                &commit,
+                                &target,
+                            ],
+                        )?;
+                    }
+                }
+                existing_branch = Some(commit);
+            }
+            Some(1) => {}
+            _ => return Err(invalid("cannot verify the existing local branch")),
+        }
+    }
     let reference = options
         .target
         .strip_prefix("refs/remotes/")
         .unwrap_or(&options.target);
     let remote_target = reference.split_once('/').filter(|(remote, _)| {
-        remotes
-            .iter()
-            .any(|(key, _)| key == &format!("remote.{remote}.url"))
+        existing_branch.is_none()
+            && remotes
+                .iter()
+                .any(|(key, _)| key == &format!("remote.{remote}.url"))
     });
     let tracking = branch.as_ref().and_then(|branch| {
         let remote = remote_target
@@ -392,8 +546,7 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
                 )
                 .ok()
                 .map(|v| v.trim().to_owned())
-            })
-            .unwrap_or_else(|| "origin".into());
+            })?;
         if remote != "."
             && !remotes
                 .iter()
@@ -410,8 +563,7 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
                 )
                 .ok()
                 .map(|v| v.trim().to_owned())
-            })
-            .unwrap_or_else(|| format!("refs/heads/{branch}"));
+            })?;
         Some((remote, merge))
     });
     let staging = options
@@ -524,6 +676,24 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
     // upstream branch inventory used by maintenance/UI, so replace that namespace
     // with the source's actual fetched remote refs before selecting a branch.
     git(&candidate, &["remote", "remove", "origin"])?;
+    if git(&source, &["rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+        // Local shallow clones use upload-pack, which does not copy objects
+        // reachable only from refs/remotes. Fetch them from the local source
+        // before restoring its remote configuration and moving any heads.
+        output(
+            git_command(&candidate)
+                .args([
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--update-shallow",
+                    "--no-recurse-submodules",
+                    "--",
+                ])
+                .arg(&source)
+                .args(["+refs/remotes/*:refs/remotes/*", &target]),
+        )?;
+    }
     for (key, value) in &remotes {
         git(&candidate, &["config", "--local", "--add", key, value])?;
     }
@@ -583,8 +753,15 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
     writeln!(exclude, "\n/{READY}")?;
     drop(exclude);
     if let Some(branch) = &branch {
-        git(&candidate, &["check-ref-format", "--branch", branch])?;
-        git(&candidate, &["checkout", "-B", branch, &target])?;
+        if let Some(commit) = &existing_branch {
+            if commit != &target {
+                let reference = format!("refs/heads/{branch}");
+                git(&candidate, &["update-ref", &reference, &target, commit])?;
+            }
+            git(&candidate, &["checkout", branch])?;
+        } else {
+            git(&candidate, &["checkout", "-b", branch, &target])?;
+        }
         if let Some((remote, merge)) = &tracking {
             git(
                 &candidate,
@@ -851,6 +1028,130 @@ pub fn activate(root: &Path, staging: &Path, _params: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_forward_stages_the_target_and_keeps_user_branches_and_tracking() {
+        struct InspectCandidate<'a> {
+            previous: &'a str,
+            target: &'a str,
+        }
+        impl crate::Download for InspectCandidate<'_> {
+            fn download(&self, _url: &str, destination: &Path, _max_bytes: u64) -> Result<()> {
+                let candidate = destination.ancestors().nth(4).unwrap();
+                assert_eq!(checkout_sha(candidate)?, self.target);
+                assert_eq!(
+                    git(candidate, &["rev-parse", "@{upstream}"])?.trim(),
+                    self.target
+                );
+                git(
+                    candidate,
+                    &["merge-base", "--is-ancestor", self.previous, self.target],
+                )?;
+                assert_eq!(
+                    git(candidate, &["rev-parse", "parked"])?.trim(),
+                    self.previous
+                );
+                assert_eq!(
+                    git(candidate, &["config", "branch.main.remote"])?.trim(),
+                    "tuna"
+                );
+                assert_eq!(
+                    git(candidate, &["config", "branch.main.merge"])?.trim(),
+                    "refs/heads/release"
+                );
+                assert_eq!(fs::read_to_string(candidate.join("rust/source"))?, "new");
+                Err(invalid("test stopped before package download"))
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir_all(root.join("rust")).unwrap();
+        let run = |args: &[&str]| git(&root, args).unwrap().trim().to_owned();
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Stage test"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        let asset = "openpilot/selfdrive/carrot/web/assets/alert_camera.svg";
+        let file = root.join(asset);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "image").unwrap();
+        let digest = identity::digest(&file).unwrap();
+        fs::write(
+            &file,
+            format!("version https://git-lfs.github.com/spec/v1\noid sha256:{digest}\nsize 5\n"),
+        )
+        .unwrap();
+        run(&["add", asset]);
+        fs::write(root.join("rust/source"), "old").unwrap();
+        run(&["add", "rust/source"]);
+        run(&["commit", "-m", "previous"]);
+        let previous = run(&["rev-parse", "HEAD"]);
+        run(&["branch", "parked"]);
+        run(&["switch", "-c", "next"]);
+        fs::create_dir_all(root.join("pydeps")).unwrap();
+        fs::write(root.join("pydeps/added.py"), "incoming").unwrap();
+        run(&["add", "pydeps/added.py"]);
+        fs::write(root.join("rust/source"), "new").unwrap();
+        run(&["commit", "-am", "target"]);
+        let target = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "main"]);
+        run(&["remote", "add", "tuna", "/unused"]);
+        run(&["config", "branch.main.remote", "tuna"]);
+        run(&["config", "branch.main.merge", "refs/heads/release"]);
+        run(&["update-ref", "refs/remotes/tuna/release", &target]);
+        run(&["branch", "-D", "next"]);
+        let options = || StageOptions {
+            root: root.clone(),
+            source: None,
+            target: target.clone(),
+            staging: Some(temp.path().join("staging")),
+            _params: None,
+            branch: None,
+            detach: false,
+            ff_only: true,
+            offline: None,
+            reserve: 0,
+        };
+        let download = InspectCandidate {
+            previous: &previous,
+            target: &target,
+        };
+        fs::write(root.join("local-work"), "keep").unwrap();
+        assert!(prepare(options(), &download)
+            .unwrap_err()
+            .to_string()
+            .contains("local working tree changes"));
+        fs::remove_file(root.join("local-work")).unwrap();
+        fs::create_dir_all(root.join("pydeps")).unwrap();
+        fs::write(root.join("pydeps/added.py"), "local").unwrap();
+        assert!(require_clean_update(&root, &target).is_err());
+        fs::rename(
+            root.join("pydeps/added.py"),
+            root.join("pydeps/unchanged.py"),
+        )
+        .unwrap();
+        fs::write(&file, "altered image").unwrap();
+        assert!(require_clean_update(&root, &target).is_err());
+        fs::write(&file, "image").unwrap();
+        assert!(require_clean_update(&root, &target).is_ok());
+        assert_eq!(
+            prepare(options(), &download).unwrap_err().to_string(),
+            "test stopped before package download"
+        );
+        // The new commit is now reachable exclusively via the upstream ref.
+        fs::write(root.join(".git/shallow"), format!("{previous}\n")).unwrap();
+        assert_eq!(
+            prepare(options(), &download).unwrap_err().to_string(),
+            "test stopped before package download"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("pydeps/unchanged.py")).unwrap(),
+            "local"
+        );
+        assert_eq!(checkout_sha(&root).unwrap(), previous);
+        assert_eq!(fs::read_to_string(root.join("rust/source")).unwrap(), "old");
+    }
+
     #[test]
     fn changed_directory_identity_is_rejected_without_removing_either_checkout() {
         let temp = tempfile::tempdir().unwrap();

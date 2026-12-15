@@ -154,7 +154,7 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 - `capture tmux`: 현재 tmux 로그를 파일로 캡처해 브라우저로 다운로드합니다.
 - `send tmux`: 서버 로그 전송을 요청합니다.
 
-차량 CAN 통신 오류는 현재 온로드에서 새로 수신 중인 `carState` 또는 `radarState`가 실제 오류를 보고할 때만 tmux 진단 로그를 자동 전송합니다. 이전 주행 종료 때 남은 timeout은 사용하지 않으며, 오류 확인 후 5초를 기다려 후속 로그까지 캡처합니다. 자동 전송 로그의 `CarrotException can_error queued`는 오류 원인이 아니라 진단 로그 전송이 예약되었다는 표시이며, 바로 앞의 `current onroad CAN error detected from ...`에서 판정 소스를 확인할 수 있습니다.
+현재 주행에서 새로 수신한 `carState` 또는 `radarState`가 CAN 오류를 보고하면, 오류 감지 5초 후 tmux 진단 로그를 기기에 저장합니다. 진단 로그를 공유하려면 당근웹에서 로그 전송을 실행하세요.
 - `install required`: Carrot Web 부가기능에 필요한 패키지를 확인·설치합니다.
 - `delete all videos`: 화면녹화 파일을 삭제합니다.
 - `delete all logs`: 저장된 주행 로그를 삭제합니다.

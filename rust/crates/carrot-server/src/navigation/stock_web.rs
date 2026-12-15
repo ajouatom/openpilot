@@ -8,6 +8,34 @@ use std::{
 
 const MATCHING: &str = "route_match";
 
+/// Use the same monotonic clock as mapsd. Re-reading the same frame never
+/// gives it a new lease. Only send a background absent from this client.
+pub(super) fn camera(
+    meta: &[u8],
+    bg: &[u8],
+    cached: Option<&str>,
+    now: f64,
+) -> Option<serde_json::Value> {
+    use base64::Engine;
+    let mut value: serde_json::Value = serde_json::from_slice(meta).ok()?;
+    let age = now - value.get("at")?.as_f64()?;
+    if !(0. ..2.).contains(&age) {
+        return None;
+    }
+    if Some(value.get("id")?.as_str()?) != cached {
+        value["png"] = base64::engine::general_purpose::STANDARD.encode(bg).into();
+    }
+    let ttl = value
+        .get("until")
+        .and_then(|v| v.as_f64())
+        .map_or(2. - age, |end| (end - now).min(2. - age));
+    if ttl <= 0. {
+        return None;
+    }
+    value["ttl"] = ((ttl * 1000.) as u32).into();
+    Some(value)
+}
+
 pub(crate) fn read(path: &Path, max_age: Duration) -> Option<(String, Vec<u8>)> {
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -41,6 +69,28 @@ pub(crate) fn read(path: &Path, max_age: Duration) -> Option<(String, Vec<u8>)> 
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn atomic_layers_expire_and_reuse_only_the_identical_background() {
+        use openpilot_mapsd::preview::follow_layers;
+        let mut blob = br#"pngbg{"at":1.0,"id":"north"}"#.to_vec();
+        blob.extend_from_slice(b"\x03\0\0\0\x02\0\0\0FOL1");
+        let (still, bg, meta) = follow_layers(&blob).unwrap();
+        assert_eq!(still, b"png");
+        assert_eq!(bg, b"bg");
+        assert_eq!(camera(meta, bg, None, 1.).unwrap()["png"], "Ymc=");
+        let reuse = camera(meta, bg, Some("north"), 2.5).unwrap();
+        assert_eq!(reuse["ttl"], 500);
+        assert!(reuse.get("png").is_none());
+        assert!(camera(meta, bg, None, 3.).is_none());
+        assert!(camera(br#"{"id":"merge","at":1.0,"until":1.25}"#, bg, None, 1.3).is_none());
+        assert!(camera(meta, bg, None, 0.9).is_none());
+        assert!(follow_layers(b"FOL1").is_none());
+        assert!(camera(b"not json", bg, None, 1.).is_none());
+        let end = blob.len() - 8;
+        blob[end] = 0xff;
+        assert!(follow_layers(&blob).is_none());
+    }
 
     #[test]
     fn a_slow_stock_render_never_selects_the_model_image() {

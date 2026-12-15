@@ -7,18 +7,18 @@ const TIMEOUT: Duration = Duration::from_millis(3500);
 const PATH: &str = "/carrot/api_heartbeat.php";
 
 pub struct Online {
-    endpoint: String,
+    endpoint: Option<String>,
     agent: ureq::Agent,
 }
 
 impl Default for Online {
     fn default() -> Self {
-        Self::at(format!("https://shind0.synology.me{PATH}"))
+        Self::at(None)
     }
 }
 
 impl Online {
-    fn at(endpoint: String) -> Self {
+    fn at(endpoint: Option<String>) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -47,16 +47,19 @@ impl Online {
                 "heartbeat fixture peer must be loopback".into(),
             ));
         }
-        Ok(Self::at(format!(
+        Ok(Self::at(Some(format!(
             "{}://{peer}{PATH}",
             if tls { "https" } else { "http" }
-        )))
+        ))))
     }
 
     pub(super) fn post(&self, payload: &Value) -> Result<(bool, String), Error> {
+        let Some(endpoint) = &self.endpoint else {
+            return Ok((false, "Automatic heartbeat is disabled".into()));
+        };
         let body = payload.encode()?.into_bytes();
         let mut address =
-            url::Url::parse(&self.endpoint).map_err(|error| Error::Source(error.to_string()))?;
+            url::Url::parse(endpoint).map_err(|error| Error::Source(error.to_string()))?;
         let mut method = ureq::http::Method::POST;
         let mut visited: HashMap<String, usize> = HashMap::new();
         loop {

@@ -2,7 +2,11 @@
 //! `renderer.py`): 1 m per pixel, the ego three quarters down the frame,
 //! white roads whose casings widen the stroke, bridges cutting over the
 //! roads beneath, a grey route and a white ego arrow.
-use crate::{vector_tile::Road, Error};
+use crate::{
+    stock_route::{GuidanceMatch, MatchFailure},
+    vector_tile::{HighwayRoad, Road},
+    Error,
+};
 use std::collections::{HashMap, VecDeque};
 
 pub const SIZE: usize = 256;
@@ -81,6 +85,20 @@ pub struct Position {
     pub bearing: f64,
 }
 
+/// Web-only markers, never model inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocationMarker {
+    Dot,
+    Arrow,
+    Last,
+}
+
+enum RenderMode {
+    Model,
+    Display,
+    Background,
+}
+
 /// One road segment in normalized Web Mercator.
 #[derive(Clone, Copy)]
 struct Segment {
@@ -92,6 +110,7 @@ struct Segment {
     caps: [bool; 2],
     oneway: i8,
     mainline: bool,
+    highway: HighwayRoad,
 }
 
 pub fn mercator(longitude: f64, latitude: f64) -> [f64; 2] {
@@ -304,6 +323,7 @@ impl MapRenderer {
                                 caps: [i == 0, i == n - 1],
                                 oneway: road.oneway,
                                 mainline: matches!(road.detail.as_str(), "motorway" | "trunk"),
+                                highway: road.highway_road(),
                             });
                         }
                     }
@@ -415,8 +435,17 @@ impl MapRenderer {
         &mut self,
         source: &mut dyn TileSource,
         position: Position,
-        mut request: crate::stock_route::DisplayRequest,
+        request: crate::stock_route::DisplayRequest,
     ) -> Result<Option<crate::stock_route::DisplayPath>, Error> {
+        Ok(self.stock_guidance_match(source, position, request)?.path)
+    }
+
+    pub fn stock_guidance_match(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        mut request: crate::stock_route::DisplayRequest,
+    ) -> Result<GuidanceMatch, Error> {
         if request.horizon > 1_000. && !self.on_highway_mainline(source, position) {
             request.horizon = 1_000.;
         }
@@ -437,20 +466,24 @@ impl MapRenderer {
             };
             distance(x, y).total_cmp(&distance(u, v))
         });
-        Ok(self
-            .read_stock_edges(source, position, (tiles, complete), true, &critical)?
-            .and_then(|(roads, covered, all_covered)| {
-                let request = crate::stock_route::DisplayRequest {
-                    connectable: request.connectable && covered,
-                    ..request
-                };
-                crate::stock_route::synthesize_guidance(
-                    position,
-                    request,
-                    all_covered,
-                    roads.into_iter(),
-                )
-            }))
+        let Some((roads, covered, all_covered)) =
+            self.read_stock_edges(source, position, (tiles, complete), true, &critical)?
+        else {
+            return Ok(GuidanceMatch::failed(MatchFailure::TileCoverage));
+        };
+        let mut matched = crate::stock_route::synthesize_guidance(
+            position,
+            crate::stock_route::DisplayRequest {
+                connectable: request.connectable && covered,
+                ..request
+            },
+            all_covered,
+            roads.into_iter(),
+        );
+        if request.connectable && request.turn.is_some() && !covered {
+            matched.failure = Some(MatchFailure::TileCoverage);
+        }
+        Ok(matched)
     }
 
     fn on_highway_mainline(&mut self, source: &mut dyn TileSource, position: Position) -> bool {
@@ -530,6 +563,7 @@ impl MapRenderer {
                     level: s.level,
                     caps: s.caps,
                     oneway: s.oneway,
+                    highway: s.highway,
                 }
             }));
         }
@@ -548,7 +582,7 @@ impl MapRenderer {
             route,
             METERS_PER_PIXEL,
             FORWARD_OFFSET,
-            false,
+            RenderMode::Model,
         )
     }
 
@@ -564,7 +598,7 @@ impl MapRenderer {
             Some(route),
             DISPLAY_METERS_PER_PIXEL,
             FORWARD_OFFSET,
-            true,
+            RenderMode::Display,
         )
     }
 
@@ -581,8 +615,75 @@ impl MapRenderer {
             Some(route),
             view_meters / SIZE as f64,
             SIZE as f64 * (crate::display::EGO_FRACTION - 0.5),
-            true,
+            RenderMode::Display,
         )
+    }
+
+    /// North-up, unlabelled display background. Use only the display worker's
+    /// cached tiles, never acquire another network tile while preparing it.
+    pub fn follow_background(
+        &mut self,
+        center: Position,
+        width: f64,
+    ) -> Result<RenderResult, Error> {
+        struct CachedOnly;
+        impl TileSource for CachedOnly {
+            fn tile(&mut self, _: u8, _: u64, _: u64) -> Result<Option<Vec<u8>>, Error> {
+                // Do not insert a negative cache entry on a miss.
+                Err(Error::Remote("outside display cache".into()))
+            }
+        }
+        self.render_at_scale(
+            &mut CachedOnly,
+            Position {
+                bearing: 0.,
+                ..center
+            },
+            None,
+            width / SIZE as f64,
+            0.,
+            RenderMode::Background,
+        )
+    }
+
+    /// Road pixels must exist before drawing a locator. An arrow on an
+    /// empty tile would make the web client report a misleading ready map.
+    pub fn render_location(
+        &mut self,
+        source: &mut dyn TileSource,
+        position: Position,
+        view_meters: f64,
+        marker: LocationMarker,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let center = SIZE as f64 / 2.;
+        let offset = if marker == LocationMarker::Dot {
+            0.
+        } else {
+            SIZE as f64 * (crate::display::EGO_FRACTION - 0.5)
+        };
+        let mut image = self
+            .render_at_scale(
+                source,
+                position,
+                None,
+                view_meters / SIZE as f64,
+                offset,
+                RenderMode::Background,
+            )?
+            .image;
+        if !image.iter().any(|&byte| byte != 0) {
+            return Ok(None);
+        }
+        let ego = [center, center + offset];
+        match marker {
+            LocationMarker::Dot => {
+                draw_segment(&mut image, ego, ego, 7., 0, true, [true; 2]);
+                draw_segment(&mut image, ego, ego, 4., 255, true, [true; 2]);
+            }
+            LocationMarker::Arrow => draw_vehicle(&mut image, ego),
+            LocationMarker::Last => {}
+        }
+        Ok(Some(image))
     }
 
     fn render_at_scale(
@@ -592,8 +693,9 @@ impl MapRenderer {
         route: Option<&[[f64; 2]]>,
         meters_per_pixel: f64,
         forward_offset: f64,
-        partial: bool,
+        mode: RenderMode,
     ) -> Result<RenderResult, Error> {
+        let partial = !matches!(mode, RenderMode::Model);
         let mut image = vec![0u8; SIZE * SIZE];
         let (wanted, mut complete) =
             Self::tiles_at_scale(position.longitude, position.latitude, meters_per_pixel);
@@ -679,7 +781,9 @@ impl MapRenderer {
                 previous = next;
             }
         }
-        draw_vehicle(&mut image, ego);
+        if !matches!(mode, RenderMode::Background) {
+            draw_vehicle(&mut image, ego);
+        }
         Ok(RenderResult {
             image,
             complete,
@@ -734,6 +838,59 @@ mod tests {
         assert!(!renderer.cache.contains_key(&(1, 0)));
         assert_eq!(renderer.order.len(), 128);
         Ok(())
+    }
+
+    #[test]
+    fn locator_requires_roads_and_last_fix_has_no_vehicle_or_route() {
+        let mut renderer = MapRenderer::default();
+        let pose = Position {
+            latitude: 37.5,
+            longitude: 127.,
+            bearing: 0.,
+        };
+        let view = 300.;
+        assert!(renderer
+            .render_location(&mut Empty, pose, view, LocationMarker::Dot)
+            .unwrap()
+            .is_none());
+        let tile = renderer.order[0];
+        renderer.cache.insert(
+            tile,
+            Some(vec![Segment {
+                start: mercator(126.999, 37.5004),
+                end: mercator(127.001, 37.5004),
+                style: 1,
+                level: -1,
+                caps: [true, true],
+                oneway: 0,
+                mainline: true,
+                highway: HighwayRoad::Other,
+            }]),
+        );
+        let before = renderer.render(&mut Empty, pose, None).unwrap();
+        let mut background = |marker| {
+            renderer
+                .render_location(&mut Empty, pose, view, marker)
+                .unwrap()
+                .unwrap()
+        };
+        let dot = background(LocationMarker::Dot);
+        let arrow = background(LocationMarker::Arrow);
+        let last = background(LocationMarker::Last);
+        assert_eq!(dot[(SIZE / 2) * SIZE + SIZE / 2], 255);
+        assert_ne!(dot, arrow);
+        assert!(last.iter().any(|&x| x > 0));
+        let center = SIZE as f64 / 2.;
+        let ahead = SIZE as f64 * crate::display::EGO_FRACTION;
+        let ego = (ahead as usize) * SIZE + SIZE / 2;
+        assert_eq!(last[ego], 0);
+        assert_eq!(arrow[ego], 255);
+        let mut expected = last;
+        draw_vehicle(&mut expected, [center, ahead]);
+        assert_eq!(arrow, expected);
+        let after = renderer.render(&mut Empty, pose, None).unwrap();
+        assert!(!after.valid() && !after.route_present);
+        assert_eq!(before.image, after.image);
     }
 
     #[test]

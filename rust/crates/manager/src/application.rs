@@ -33,6 +33,19 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
             installation.binaries.join("usbgpu-assets"),
         );
     }
+    if Path::new("/TICI").is_file() {
+        // The old Athena supervisor may outlive a manager restart.
+        for name in [
+            "openpilot-manage-athenad",
+            "openpilot-athenad",
+            "openpilot-uploader",
+        ] {
+            let binary = installation.binaries.join(name);
+            if binary.is_file() {
+                openpilot_process_supervision::reconcile_native_service(&binary)?;
+            }
+        }
+    }
     let factory = Factory::for_runtime()?;
     factory.bind_global(
         [

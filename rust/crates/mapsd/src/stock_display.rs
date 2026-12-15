@@ -1,11 +1,16 @@
 //! Shared state for the onroad panel and web preview.
 use crate::{
+    display::{RampPhase, TurnNotice},
     renderer::Position,
     route::cumulative_distance,
-    stock_route::{DisplayPath, DisplayRequest, Exit, DISPLAY_MATCH_DEGREES, DISPLAY_MATCH_METERS},
+    stock_route::{
+        DisplayPath, DisplayRequest, Exit, GuidanceMatch, MatchFailure, RampGeometry,
+        DISPLAY_MATCH_DEGREES, DISPLAY_MATCH_METERS,
+    },
     Error,
 };
-use openpilot_navd::stock_turn::{Candidate, Turn, MIN_DISTANCE};
+use openpilot_navd::stock_turn::{Candidate, Turn, DISTANCE_TOLERANCE, MIN_DISTANCE};
+use std::sync::Arc;
 
 const HOLD_METERS: f64 = 45.;
 const HOLD_SECONDS: f64 = 12.;
@@ -21,6 +26,7 @@ const TURN_EXIT_DEGREES: f64 = 20.;
 const TURN_EXIT_SETTLE_SECONDS: f64 = 0.5;
 const STRAIGHT_REFRESH_METERS: f64 = 140.;
 const STRAIGHT_REFRESH_PROGRESS: f64 = 50.;
+const MERGE_MAX_AGE_NS: u64 = 2_000_000_000;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Motion {
@@ -32,6 +38,12 @@ pub struct Motion {
 pub struct TurnCandidate {
     pub exit: Exit,
     pub stamp: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MergeNotice {
+    pub distance: f64,
+    pub observed_at: u64,
 }
 
 impl TurnCandidate {
@@ -50,6 +62,9 @@ struct Path {
     turn_city: bool,
     passed_at: Option<f64>,
     exit_aligned_since: Option<f64>,
+    awaiting_since: Option<f64>,
+    distance_mismatch_since: Option<f64>,
+    ramp: Option<Arc<RampGeometry>>,
 }
 
 struct Projection {
@@ -86,6 +101,9 @@ impl Path {
             turn_city: turn.is_some_and(|turn| turn.exit.is_city()),
             passed_at: None,
             exit_aligned_since: None,
+            awaiting_since: None,
+            distance_mismatch_since: None,
+            ramp: None,
         };
         let projection = path.project(motion.pose)?;
         if projection.distance > DISPLAY_MATCH_METERS || projection.heading_disagrees(motion.speed)
@@ -94,6 +112,50 @@ impl Path {
         }
         path.initial_progress = projection.progress;
         Some(path)
+    }
+
+    fn uniquely_on_ramp(&self, pose: Position, projection: &Projection) -> bool {
+        let Some(ramp) = &self.ramp else {
+            return false;
+        };
+        !projection.past_end
+            && projection.distance <= DISPLAY_MATCH_METERS
+            && projection.heading_error <= TURN_EXIT_DEGREES
+            && !ramp.alternatives.iter().any(|segment| {
+                let local = local_projection(pose, segment);
+                local.is_some_and(|(distance, heading)| {
+                    distance <= DISPLAY_MATCH_METERS
+                        && heading <= DISPLAY_MATCH_DEGREES
+                        && distance + heading * 0.25
+                            <= projection.distance + projection.heading_error * 0.25 + 3.5
+                })
+            })
+    }
+
+    fn ramp_notice(&self, remaining: f64, now: f64, merge: Option<MergeNotice>) -> TurnNotice {
+        let merge = self.ramp.as_ref().is_some_and(|ramp| ramp.merge)
+            && merge.is_some_and(|merge| {
+                ((now * 1e9).round() as u64)
+                    .checked_sub(merge.observed_at)
+                    .is_some_and(|age| age <= MERGE_MAX_AGE_NS)
+                    && self
+                        .passed_at
+                        .is_some_and(|passed| merge.observed_at >= (passed * 1e9).round() as u64)
+                    && (1. ..=500.).contains(&merge.distance)
+                    && remaining >= 1.
+                    && (remaining - merge.distance).abs() <= DISTANCE_TOLERANCE
+            });
+        TurnNotice {
+            side: 0,
+            distance: if merge { remaining } else { 0. },
+            city: false,
+            confirmed: true,
+            phase: Some(if merge {
+                RampPhase::Merge
+            } else {
+                RampPhase::Ramp
+            }),
+        }
     }
 
     fn same_road(&self, next: &Self, pose: Position) -> bool {
@@ -211,6 +273,27 @@ impl Path {
     }
 }
 
+fn local_projection(pose: Position, [start, end]: &[[f64; 2]; 2]) -> Option<(f64, f64)> {
+    let x_scale = 111_195. * pose.latitude.to_radians().cos();
+    let local = |[lon, lat]: [f64; 2]| {
+        let lon = (lon - pose.longitude + 180.).rem_euclid(360.) - 180.;
+        [lon * x_scale, (lat - pose.latitude) * 111_195.]
+    };
+    let [x, y] = local(*start);
+    let [end_x, end_y] = local(*end);
+    let (dx, dy) = (end_x - x, end_y - y);
+    let length = dx.hypot(dy);
+    if length < 0.01 {
+        return None;
+    }
+    let along = -(x * dx + y * dy) / length.powi(2);
+    let fraction = along.clamp(0., 1.);
+    let distance = (x + fraction * dx).hypot(y + fraction * dy);
+    let heading = dx.atan2(dy).to_degrees();
+    let heading_error = ((heading - pose.bearing + 180.).rem_euclid(360.) - 180.).abs();
+    Some((distance, heading_error))
+}
+
 /// The control path is independently checked against the current motion.
 /// The web path can outlive a turn for display and is never used here.
 pub struct ControlPath {
@@ -255,6 +338,11 @@ pub struct StockDisplay {
     connected: bool,
     continuity_restored: bool,
     missed_guidance: bool,
+    last_offered: Option<(u64, u8)>,
+    rejected_turn: Option<(u64, u8)>,
+    match_failure: Option<MatchFailure>,
+    merge: Option<MergeNotice>,
+    ramp_notice: Option<TurnNotice>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -267,6 +355,18 @@ pub enum Preview<'a> {
 impl StockDisplay {
     pub fn connected(&self) -> bool {
         self.connected
+    }
+
+    pub fn set_merge(&mut self, merge: Option<MergeNotice>) {
+        self.merge = merge;
+    }
+
+    pub fn ramp_notice(&self) -> Option<TurnNotice> {
+        self.ramp_notice
+    }
+
+    pub fn match_failure(&self) -> Option<MatchFailure> {
+        self.match_failure
     }
 
     pub fn passed(&self, turn: TurnCandidate) -> bool {
@@ -291,7 +391,33 @@ impl StockDisplay {
         turn: Option<TurnCandidate>,
         last_seen: u64,
         request: DisplayRequest,
-        match_path: impl FnMut(Position, DisplayRequest) -> Result<Option<DisplayPath>, Error>,
+        mut match_path: impl FnMut(Position, DisplayRequest) -> Result<Option<DisplayPath>, Error>,
+    ) -> Result<Preview<'_>, Error> {
+        self.update_guidance_with_match(
+            epoch,
+            now,
+            motion,
+            turn,
+            last_seen,
+            request,
+            |pose, request| {
+                Ok(GuidanceMatch {
+                    path: match_path(pose, request)?,
+                    ..GuidanceMatch::default()
+                })
+            },
+        )
+    }
+
+    pub fn update_guidance_with_match(
+        &mut self,
+        epoch: u64,
+        now: f64,
+        motion: Motion,
+        turn: Option<TurnCandidate>,
+        last_seen: u64,
+        request: DisplayRequest,
+        match_path: impl FnMut(Position, DisplayRequest) -> Result<GuidanceMatch, Error>,
     ) -> Result<Preview<'_>, Error> {
         let buffered = request.connectable
             && epoch == self.epoch
@@ -318,7 +444,10 @@ impl StockDisplay {
         mut match_path: impl FnMut(Position, Option<Exit>) -> Result<Option<DisplayPath>, Error>,
     ) -> Result<Preview<'_>, Error> {
         self.update_inner(epoch, now, motion, turn, None, |pose, request| {
-            match_path(pose, request.turn)
+            Ok(GuidanceMatch {
+                path: match_path(pose, request.turn)?,
+                ..GuidanceMatch::default()
+            })
         })
     }
 
@@ -329,21 +458,38 @@ impl StockDisplay {
         motion: Motion,
         mut turn: Option<TurnCandidate>,
         request: Option<DisplayRequest>,
-        mut match_path: impl FnMut(Position, DisplayRequest) -> Result<Option<DisplayPath>, Error>,
+        mut match_path: impl FnMut(Position, DisplayRequest) -> Result<GuidanceMatch, Error>,
     ) -> Result<Preview<'_>, Error> {
         if self.epoch != epoch {
             *self = Self {
                 epoch,
+                merge: self.merge,
                 ..Self::default()
             };
         }
         let guided = request.is_some();
+        self.ramp_notice = None;
+        self.match_failure = None;
         let mut request = request.unwrap_or(DisplayRequest {
             horizon: 500.,
             turn: None,
             connectable: true,
             stop_at_junction: false,
         });
+        let offered = turn.map(TurnCandidate::identity);
+        if guided
+            && self.last_offered.is_some()
+            && self.last_offered != offered
+            && self.last_offered != self.passed_exit
+            && self.path.as_ref().is_none_or(|path| path.turn_at.is_none())
+        {
+            self.missed_guidance = true;
+            self.continuity_restored = false;
+        }
+        self.last_offered = offered;
+        if self.rejected_turn.is_some() && self.rejected_turn == offered {
+            request.connectable = false;
+        }
         if !request.stop_at_junction {
             self.continuity_restored = false;
         }
@@ -391,6 +537,7 @@ impl StockDisplay {
                     });
             let lost_turn =
                 path.turn_at.is_none() && path.turn_candidate.is_some() && identity.is_none();
+            let withdrawn_turn = path.turn_at.is_some() && identity.is_none() && !near_branch;
             let uncertain = path.turn_at.is_some()
                 && identity.is_some()
                 && !request.connectable
@@ -398,7 +545,7 @@ impl StockDisplay {
             // The CAN odometer can advance guidance while the car is still on
             // the approach. Keep the matched turn to verify its actual exit.
             let replaced_before_pass = different && !near_branch;
-            if replaced_before_pass && path.turn_at.is_some() {
+            if (replaced_before_pass && path.turn_at.is_some()) || withdrawn_turn {
                 // The card moved on before the mapped turn was observed.
                 self.missed_guidance = true;
                 self.continuity_restored = false;
@@ -406,6 +553,7 @@ impl StockDisplay {
             }
             if replaced_before_pass
                 || lost_turn
+                || withdrawn_turn
                 || uncertain
                 || (request.stop_at_junction && path.turn_at.is_none())
             {
@@ -421,14 +569,25 @@ impl StockDisplay {
                 && path.turn_at.is_some()
                 && path.passed_at.is_none()
                 && (turn.is_none() || next_turn || !request.connectable);
+            let consistent_distance = !guided
+                || (!awaiting_pass
+                    && turn.is_some_and(|candidate| {
+                        (candidate.exit.distance + since_turn).abs() <= DISTANCE_TOLERANCE
+                    }));
             let hold_expired = path
                 .passed_at
                 .is_some_and(|passed| since_turn >= HOLD_METERS || now - passed >= HOLD_SECONDS);
             let approach = guided.then(|| path.on_turn_approach(motion.pose)).flatten();
+            let has_ramp = guided && path.ramp.is_some();
+            let on_ramp = has_ramp && path.uniquely_on_ramp(motion.pose, &projection);
+            let leaving_ramp = has_ramp
+                && path.passed_at.is_some()
+                && (!on_ramp || sample_gap || request.stop_at_junction);
             let missed = approach.is_some_and(|(ahead, in_line)| in_line && ahead >= HOLD_METERS)
                 && path.passed_at.is_none();
             if (projection.deviating(motion.speed) || missed)
                 && !(path.passed_at.is_some() && next_turn)
+                && !leaving_ramp
             {
                 path.exit_aligned_since = None;
                 let since = *self.deviation_since.get_or_insert(now);
@@ -442,11 +601,17 @@ impl StockDisplay {
                     self.deviated_at = Some(now);
                     return Ok(Preview::Deviated);
                 }
-                return Ok(if hold_expired || awaiting_pass {
-                    Preview::NoMatch
-                } else {
-                    self.preview()
-                });
+                self.match_failure = Some(MatchFailure::RoadPosition);
+                return Ok(
+                    if hold_expired
+                        || awaiting_pass
+                        || (path.turn_at.is_some() && !consistent_distance)
+                    {
+                        Preview::NoMatch
+                    } else {
+                        self.preview()
+                    },
+                );
             }
             self.deviation_since = None;
             if path.turn_at.is_some() {
@@ -455,7 +620,10 @@ impl StockDisplay {
                         && approach.is_none_or(|(_, in_line)| !in_line)
                         && (!guided
                             || (projection.distance <= DISPLAY_MATCH_METERS
-                                && projection.heading_error <= TURN_EXIT_DEGREES));
+                                && projection.heading_error <= TURN_EXIT_DEGREES))
+                        && (consistent_distance
+                            || (awaiting_pass && path.distance_mismatch_since.is_none()))
+                        && (!has_ramp || on_ramp);
                     if sample_gap || !on_exit {
                         path.exit_aligned_since = None;
                     }
@@ -476,13 +644,21 @@ impl StockDisplay {
                     }
                 }
                 if path.passed_at.is_some() {
-                    if !next_turn && !hold_expired && since_turn < HOLD_METERS {
+                    if has_ramp && !leaving_ramp {
+                        self.passed_exit = path.turn_candidate;
+                        let remaining = path.distances.last().unwrap() - projection.progress;
+                        self.ramp_notice = Some(path.ramp_notice(remaining, now, self.merge));
+                        return Ok(self.preview());
+                    }
+                    if !leaving_ramp && !next_turn && !hold_expired && since_turn < HOLD_METERS {
                         self.connected = !guided || turn.is_some();
                         return Ok(self.preview());
                     }
-                    if guided
-                        && request.connectable
-                        && Self::is_buffered_followup(turn, self.last_passed_city_turn)
+                    if leaving_ramp
+                        || (guided
+                            && (path.turn_city || request.connectable)
+                            && (turn.is_none()
+                                || Self::is_buffered_followup(turn, self.last_passed_city_turn)))
                     {
                         request.stop_at_junction = true;
                         self.missed_guidance = true;
@@ -491,18 +667,33 @@ impl StockDisplay {
                     self.passed_exit = path.turn_candidate;
                     turn = turn.filter(|candidate| Some(candidate.identity()) != self.passed_exit);
                 } else if awaiting_pass {
-                    return Ok(Preview::NoMatch);
+                    self.match_failure = Some(MatchFailure::AwaitingPassage);
+                    if now - *path.awaiting_since.get_or_insert(now) < HOLD_SECONDS {
+                        return Ok(Preview::NoMatch);
+                    }
+                    self.missed_guidance = true;
+                    self.continuity_restored = false;
+                    request.stop_at_junction = true;
+                    self.rejected_turn = path.turn_candidate;
+                    request.connectable &= next_turn;
                 } else if turn.map(TurnCandidate::identity) == path.turn_candidate
                     || (turn.is_none() && since_turn >= -TURN_APPROACH_METERS)
                 {
-                    let consistent = !guided
-                        || turn.is_some_and(|candidate| {
-                            (candidate.exit.distance + since_turn).abs() <= 30.
-                        });
-                    if consistent {
+                    if consistent_distance {
+                        path.awaiting_since = None;
+                        path.distance_mismatch_since = None;
                         self.connected = true;
                         return Ok(self.preview());
                     }
+                    self.match_failure = Some(MatchFailure::DistanceMismatch);
+                    if now - *path.distance_mismatch_since.get_or_insert(now) < DEVIATION_SECONDS {
+                        return Ok(Preview::NoMatch);
+                    }
+                    self.rejected_turn = path.turn_candidate;
+                    self.missed_guidance = true;
+                    self.continuity_restored = false;
+                    request.stop_at_junction = true;
+                    request.connectable = false;
                 }
                 if guided || !next_turn {
                     self.path = None;
@@ -530,9 +721,14 @@ impl StockDisplay {
         }
         if motion.speed >= HEADING_MIN_SPEED {
             request.turn = turn.map(|candidate| candidate.exit);
-            if let Some(path) = match_path(motion.pose, request)?
-                .and_then(|geometry| Path::new(geometry, motion, turn))
-            {
+            let matched = match_path(motion.pose, request)?;
+            self.match_failure = self.match_failure.or(matched.failure);
+            if let Some(geometry) = matched.path {
+                let Some(mut path) = Path::new(geometry, motion, turn) else {
+                    self.match_failure = Some(MatchFailure::RoadPosition);
+                    return Ok(self.preview());
+                };
+                path.ramp = matched.ramp.map(Arc::new);
                 if self.path.as_ref().is_none_or(|old| {
                     turn.is_some() || old.turn_at.is_some() || old.same_road(&path, motion.pose)
                 }) {
@@ -595,6 +791,154 @@ mod tests {
                 turn: None,
             }
         }))
+    }
+
+    #[test]
+    fn the_mainline_cannot_inherit_a_ramp_and_merge_needs_a_fresh_matching_hint() {
+        let exit = TurnCandidate {
+            exit: Exit::display(2, 50., false).unwrap(),
+            stamp: 1_000_000_000,
+        };
+        let request = DisplayRequest {
+            horizon: 1_000.,
+            turn: None,
+            connectable: true,
+            stop_at_junction: false,
+        };
+        let branch = point(0., 50.);
+        let connector = || {
+            Ok(GuidanceMatch {
+                path: Some(DisplayPath {
+                    points: vec![
+                        point(0., -30.),
+                        branch,
+                        point(4., 75.),
+                        point(25., 130.),
+                        point(25., 240.),
+                    ],
+                    turn: Some(branch),
+                }),
+                ramp: Some(RampGeometry {
+                    merge: true,
+                    alternatives: vec![[branch, point(0., 300.)]],
+                }),
+                ..GuidanceMatch::default()
+            })
+        };
+
+        for takes_ramp in [false, true] {
+            let mut display = StockDisplay::default();
+            display
+                .update_guidance_with_match(
+                    1,
+                    1.,
+                    motion(0., 0., 0.),
+                    Some(exit),
+                    exit.stamp,
+                    request,
+                    |_, _| connector(),
+                )
+                .unwrap();
+            let (east, heading) = if takes_ramp { (18., 21.) } else { (0., 0.) };
+            let position = if takes_ramp {
+                motion(east, 112., heading)
+            } else {
+                motion(east, 68., heading)
+            };
+            for now in [1.25, 1.75] {
+                display
+                    .update_guidance_with_match(1, now, position, None, 0, request, |_, _| {
+                        Ok(GuidanceMatch::default())
+                    })
+                    .unwrap();
+            }
+            if !takes_ramp {
+                assert!(display.ramp_notice().is_none());
+                continue;
+            }
+            assert_eq!(display.ramp_notice().unwrap().phase, Some(RampPhase::Ramp));
+            assert!(display.passed(exit));
+            for (now, distance, observed_at, phase) in [
+                (2., 58., 2_000_000_000, RampPhase::Ramp),
+                (2.25, 123., 2_250_000_000, RampPhase::Merge),
+                (3., 123., 500_000_000, RampPhase::Ramp),
+            ] {
+                display.set_merge(Some(MergeNotice {
+                    distance,
+                    observed_at,
+                }));
+                display
+                    .update_guidance_with_match(1, now, position, None, 0, request, |_, _| {
+                        panic!("keep tracking the same connector")
+                    })
+                    .unwrap();
+                assert_eq!(display.ramp_notice().unwrap().phase, Some(phase));
+            }
+            display
+                .update_guidance_with_match(
+                    1,
+                    3.25,
+                    motion(0., 245., 0.),
+                    None,
+                    0,
+                    request,
+                    |_, query| {
+                        assert!(query.stop_at_junction);
+                        Ok(GuidanceMatch::default())
+                    },
+                )
+                .unwrap();
+            assert!(display.ramp_notice().is_none());
+        }
+    }
+
+    #[test]
+    fn a_distance_jump_hides_the_branch_and_cannot_move_the_same_candidate() {
+        let mut display = StockDisplay::default();
+        let initial = turn(2, 50., 1);
+        let jumped = turn(2, 110., 1);
+        let request = DisplayRequest {
+            horizon: 1_000.,
+            turn: None,
+            connectable: true,
+            stop_at_junction: false,
+        };
+        display
+            .update_guidance(
+                1,
+                1.,
+                motion(0., 0., 0.),
+                initial,
+                1_000_000_000,
+                request,
+                |pose, query| paths(pose, query.turn),
+            )
+            .unwrap();
+        for now in [1.5, 2.5, 3.5] {
+            assert_eq!(
+                display
+                    .update_guidance(
+                        1,
+                        now,
+                        motion(0., 0., 0.),
+                        jumped,
+                        1_000_000_000,
+                        request,
+                        |_, query| {
+                            assert!(query.stop_at_junction);
+                            assert!(!query.connectable);
+                            Ok(None)
+                        }
+                    )
+                    .unwrap(),
+                Preview::NoMatch
+            );
+            assert!(!display.connected());
+            assert_eq!(
+                display.match_failure(),
+                Some(MatchFailure::DistanceMismatch)
+            );
+        }
     }
 
     #[test]

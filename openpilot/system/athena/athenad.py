@@ -806,6 +806,9 @@ def backoff(retries: int) -> int:
 
 
 def main(exit_event: threading.Event | None = None):
+  if not PC:
+    raise RuntimeError("automatic Athena transfers are disabled")
+
   try:
     set_core_affinity([0, 1, 2, 3])
   except Exception:

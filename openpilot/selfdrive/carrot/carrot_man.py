@@ -1133,12 +1133,11 @@ class CarrotMan:
     socket, poller = setup_socket()
     can_sm = messaging.SubMaster(['carState', 'radarState'])
     isOnroadCount = 0
-    is_tmux_sent = False
     onroad_start_at = None
     onroad_tmux_captured = False
     onroad_tmux_next_attempt_at = 0.0
-    pending_tmux_reason = None
     pending_tmux_next_attempt_at = 0.0
+    manual_tmux_next_attempt_at = 0.0
     can_error_detected_at = None
     can_error_tmux_requested = False
     current_onroad_car_state_seen = False
@@ -1164,7 +1163,6 @@ class CarrotMan:
             if onroad_start_at is None:
               onroad_start_at = now
               isOnroadCount = 1
-              is_tmux_sent = False
               onroad_tmux_captured = False
               onroad_tmux_next_attempt_at = 0.0
               can_error_detected_at = None
@@ -1178,7 +1176,6 @@ class CarrotMan:
           else:
             isOnroadCount = 0
             onroad_start_at = None
-            is_tmux_sent = False
             onroad_tmux_captured = False
             onroad_tmux_next_attempt_at = 0.0
             can_error_detected_at = None
@@ -1211,62 +1208,45 @@ class CarrotMan:
                 "CAN error observed in current onroad state", reason="can_error",
               )
 
-          if AUTO_ONROAD_DIAGNOSTICS and onroad_start_at is not None and not is_tmux_sent:
+          if AUTO_ONROAD_DIAGNOSTICS and onroad_start_at is not None and not onroad_tmux_captured:
             onroad_elapsed = now - onroad_start_at
-            if not onroad_tmux_captured and onroad_elapsed >= AUTO_ONROAD_TMUX_DELAY_SECONDS and now >= onroad_tmux_next_attempt_at:
+            if onroad_elapsed >= AUTO_ONROAD_TMUX_DELAY_SECONDS and now >= onroad_tmux_next_attempt_at:
               if self.make_tmux_data():
                 onroad_tmux_captured = True
-                onroad_tmux_next_attempt_at = 0.0
-                print(f"[carrot_man] onroad tmux captured after {onroad_elapsed:.1f}s; waiting for network upload")
+                print(f"[carrot_man] onroad tmux saved locally after {onroad_elapsed:.1f}s")
               else:
                 onroad_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
 
-            if onroad_tmux_captured and networkConnected and now >= onroad_tmux_next_attempt_at:
-              web_response = self.send_tmux_web("onroad", send_settings = True)
-              web_ok = web_response is not None and getattr(web_response, "ok", False)
-              carrot_logs_response = self.send_tmux_carrot_logs("onroad", send_settings = True)
-              carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
-              if web_ok or carrot_logs_ok:
-                print(f"[carrot_man] onroad tmux upload complete: web_ok={web_ok}, carrot_logs_ok={carrot_logs_ok}")
-                is_tmux_sent = True
-              else:
-                onroad_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
           carrot_exception = self.params.get("CarrotException")
-          if not is_onroad and (carrot_exception == "can_error" or pending_tmux_reason == "can_error"):
-            if carrot_exception == "can_error":
-              self.params.put("CarrotException", "")
-            pending_tmux_reason = None
+          if not is_onroad and carrot_exception == "can_error":
+            self.params.put("CarrotException", "")
             pending_tmux_next_attempt_at = 0.0
             reset_carrot_exception_tmux_send_queue()
-            carrot_exception = None
-            print("[carrot_man] CAN error tmux canceled after going offroad")
-
-          if carrot_exception in CARROT_EXCEPTION_TMUX_REASONS \
-              and pending_tmux_reason is None and now >= pending_tmux_next_attempt_at:
+          elif carrot_exception in CARROT_EXCEPTION_TMUX_REASONS and now >= pending_tmux_next_attempt_at:
             if self.make_tmux_data():
-              pending_tmux_reason = carrot_exception
-              pending_tmux_next_attempt_at = 0.0
-              print(f"[carrot_man] tmux captured for {carrot_exception}; waiting for network upload")
-            else:
-              pending_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
-              reset_carrot_exception_tmux_send_queue()
-
-          if pending_tmux_reason is not None and networkConnected and now >= pending_tmux_next_attempt_at:
-            web_response = self.send_tmux_web(pending_tmux_reason, send_settings = False)
-            web_ok = web_response is not None and getattr(web_response, "ok", False)
-            carrot_logs_response = self.send_tmux_carrot_logs(pending_tmux_reason, send_settings = False)
-            carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
-            discord_ok = self.send_tmux_discord(pending_tmux_reason, web_ok, web_response)
-            if web_ok or carrot_logs_ok or discord_ok:
-              print(f"[carrot_man] tmux upload complete for {pending_tmux_reason}: web_ok={web_ok}, carrot_logs_ok={carrot_logs_ok}, discord_ok={discord_ok}")
-              if pending_tmux_reason == "exception":
-                self.params.put_bool("CarrotExceptionSent", True)
+              if carrot_exception == "exception":
+                self.params.put_bool("CarrotExceptionCaptured", True)
               self.params.put("CarrotException", "")
-              pending_tmux_reason = None
               pending_tmux_next_attempt_at = 0.0
-              reset_carrot_exception_tmux_send_queue()
             else:
               pending_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
+            reset_carrot_exception_tmux_send_queue()
+
+          if networkConnected and now >= manual_tmux_next_attempt_at and self.params.get_bool("CarrotManualTmuxSend"):
+            self.params.put_bool("CarrotManualTmuxSend", False)
+            sent = False
+            if self.make_tmux_data():
+              web_response = self.send_tmux_web("tmux_send")
+              web_ok = web_response is not None and getattr(web_response, "ok", False)
+              carrot_logs_response = self.send_tmux_carrot_logs("tmux_send")
+              carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
+              discord_ok = self.send_tmux_discord("tmux_send", web_ok, web_response)
+              sent = web_ok or carrot_logs_ok or discord_ok
+            if sent:
+              manual_tmux_next_attempt_at = 0.0
+            else:
+              self.params.put_bool("CarrotManualTmuxSend", True)
+              manual_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
         elif 'echo_cmd' in json_obj:
           try:
             result = subprocess.run(json_obj['echo_cmd'], shell=True, capture_output=True, text=False)

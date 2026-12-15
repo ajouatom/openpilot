@@ -23,7 +23,15 @@ pub struct Service {
 
 impl Service {
     pub fn new() -> Arc<Self> {
-        Self::with_dependencies(Online::default(), Environment::default())
+        Arc::new(Self {
+            last: Mutex::new(Value::object([
+                ("ok", Value::Bool(false)),
+                ("msg", Value::text("Automatic heartbeat is disabled")),
+                ("ts", Value::integer(0)),
+            ])),
+            online: Online::default(),
+            environment: Environment::default(),
+        })
     }
 
     pub fn with_dependencies(online: Online, environment: Environment) -> Arc<Self> {

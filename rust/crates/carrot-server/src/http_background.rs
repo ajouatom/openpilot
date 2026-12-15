@@ -3,15 +3,13 @@ use std::sync::Arc;
 use tokio::{sync::watch, task::JoinHandle};
 
 pub(crate) struct Background {
-    heartbeat_stop: watch::Sender<bool>,
-    heartbeat: Option<JoinHandle<Result<crate::heartbeat::LoopExit, Error>>>,
     git_stop: watch::Sender<bool>,
     git_status: Option<JoinHandle<Result<(), crate::git_status::Failure>>>,
     auto_stop: watch::Sender<bool>,
     auto_update: Option<JoinHandle<()>>,
     network_stop: watch::Sender<bool>,
     network: Option<JoinHandle<()>>,
-    popular_upload: Option<JoinHandle<()>>,
+    popular_refresh: Option<JoinHandle<()>>,
     warm: JoinHandle<()>,
     precompress: JoinHandle<Result<(), Error>>,
     trim_stop: watch::Sender<bool>,
@@ -20,12 +18,6 @@ pub(crate) struct Background {
 
 impl Background {
     pub fn start(app: &Arc<Application>) -> Self {
-        let (heartbeat_stop, heartbeat_stopped) = watch::channel(false);
-        let heartbeat = app.heartbeat_params.clone().map(|params| {
-            let service = Arc::clone(&app.heartbeat);
-            let backend = crate::params::Backend::native(params, app.config.state.clone());
-            tokio::spawn(async move { service.run_loop(backend, heartbeat_stopped).await })
-        });
         let (git_stop, git_stopped) = watch::channel(false);
         let git_status = app
             .git_status
@@ -43,7 +35,7 @@ impl Background {
             let target = Arc::clone(app);
             tokio::spawn(crate::system::background::run(target, network_stopped))
         });
-        let popular_upload = app.popular_values.start_upload(Arc::clone(app));
+        let popular_refresh = app.popular_values.start_refresh(Arc::clone(app));
         let warm_app = Arc::clone(app);
         let warm = tokio::task::spawn_blocking(move || {
             if let Err(error) = warm_app.settings_payload() {
@@ -51,15 +43,13 @@ impl Background {
             }
         });
         Self {
-            heartbeat_stop,
-            heartbeat,
             git_stop,
             git_status,
             auto_stop,
             auto_update,
             network_stop,
             network,
-            popular_upload,
+            popular_refresh,
             warm,
             precompress,
             trim_stop,
@@ -79,16 +69,6 @@ impl Background {
                 eprintln!("device network cleanup: {error}");
             }
         }
-        self.heartbeat_stop.send_replace(true);
-        if let Some(task) = self.heartbeat {
-            match task.await {
-                Ok(Ok(
-                    crate::heartbeat::LoopExit::Returned | crate::heartbeat::LoopExit::Cancelled,
-                )) => {}
-                Ok(Err(error)) => eprintln!("heartbeat cleanup: {error}"),
-                Err(error) => eprintln!("heartbeat task: {error}"),
-            }
-        }
         self.git_stop.send_replace(true);
         if let Some(task) = self.git_status {
             match task.await {
@@ -103,7 +83,7 @@ impl Background {
                 eprintln!("Auto update cleanup: {error}");
             }
         }
-        if let Some(task) = self.popular_upload {
+        if let Some(task) = self.popular_refresh {
             task.abort();
             match task.await {
                 Ok(()) => {}

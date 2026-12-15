@@ -23,9 +23,8 @@ from .config import SELFDRIVE_ASSETS_DIR, WEB_DIR, migrate_legacy_carrot_state
 from .live_runtime.broker import RealtimeBroker
 from .services.auto_update import auto_update_loop
 from .services.git_status import git_status_loop
-from .services.heartbeat import heartbeat_loop
 from .services.params import HAS_PARAMS, Params
-from .services.popular_values import start_popular_value_upload
+from .services.popular_values import start_popular_value_refresh
 from .services.settings import get_settings_cached
 from .services.static_assets import create_static_cache_middleware, start_precompress
 
@@ -89,7 +88,7 @@ async def _warm_settings_cache() -> None:
 async def on_startup(app: web.Application) -> None:
   app["http"] = ClientSession()
   app["params"] = Params() if HAS_PARAMS and Params is not None else None
-  app["hb_last"] = {"ok": None, "msg": "not yet", "ts": 0}
+  app["hb_last"] = {"ok": False, "msg": "Automatic heartbeat is disabled", "ts": 0}
   # Keep only route metadata plus the server-side engagement safety signal
   # outside the compact HUD/overlay relay.
   try:
@@ -112,11 +111,9 @@ async def on_startup(app: web.Application) -> None:
   app["realtime_broker_poll_lock"] = asyncio.Lock()
   app["realtime_camera_hub"] = CameraWsHub(messaging)
   app["realtime_raw_hub"] = RawWsHub(messaging)
-  if HAS_PARAMS:
-    app["hb_task"] = asyncio.create_task(heartbeat_loop(app))
   app["git_status_task"] = asyncio.create_task(git_status_loop())
   app["auto_update_task"] = asyncio.create_task(auto_update_loop())
-  app["popular_value_upload_task"] = start_popular_value_upload(app)
+  app["popular_value_refresh_task"] = start_popular_value_refresh(app)
   app["malloc_trim_task"] = asyncio.create_task(_malloc_trim_loop(app))
   app["settings_warm_task"] = asyncio.create_task(_warm_settings_cache())
   app["precompress_task"] = start_precompress(str(WEB_DIR))
@@ -167,16 +164,6 @@ async def on_cleanup(app: web.Application) -> None:
     except Exception:
       traceback.print_exc()
 
-  t = app.get("hb_task")
-  if t:
-    t.cancel()
-    try:
-      await t
-    except asyncio.CancelledError:
-      pass
-    except Exception:
-      pass
-
   git_status_task = app.get("git_status_task")
   if git_status_task:
     git_status_task.cancel()
@@ -197,11 +184,11 @@ async def on_cleanup(app: web.Application) -> None:
     except Exception:
       pass
 
-  popular_value_upload_task = app.get("popular_value_upload_task")
-  if popular_value_upload_task:
-    popular_value_upload_task.cancel()
+  popular_value_refresh_task = app.get("popular_value_refresh_task")
+  if popular_value_refresh_task:
+    popular_value_refresh_task.cancel()
     try:
-      await popular_value_upload_task
+      await popular_value_refresh_task
     except asyncio.CancelledError:
       pass
     except Exception:

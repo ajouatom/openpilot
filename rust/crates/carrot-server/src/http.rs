@@ -45,7 +45,6 @@ pub struct Application {
     pub git_status: Option<Arc<crate::git_status::Service>>,
     pub git_state: crate::git_state::Store,
     pub heartbeat: Arc<crate::heartbeat::Service>,
-    pub heartbeat_params: Option<openpilot_params::Params>,
     pub auto_update: Option<Arc<crate::auto_update_runtime::Runtime>>,
     pub live: Option<Arc<crate::live::Service>>,
     pub live_error: Option<String>,
@@ -79,14 +78,12 @@ impl Application {
         params: Backend,
         git_status: Arc<crate::git_status::Service>,
     ) -> Arc<Self> {
-        let heartbeat_params = params.native_params().cloned();
         let auto_update = crate::auto_update_runtime::Runtime::new(
             &config,
-            heartbeat_params.clone(),
+            params.native_params().cloned(),
             Arc::clone(&git_status),
         );
         let mut application = Self::initialize(config, params, Some(git_status));
-        application.heartbeat_params = heartbeat_params;
         application.auto_update = Some(auto_update);
         application.network_refresh = true;
         application.tools = Some(crate::tools::service::Service::new(
@@ -152,7 +149,6 @@ impl Application {
             git_status,
             git_state: crate::git_state::Store::new(config.state.clone()),
             heartbeat: crate::heartbeat::Service::new(),
-            heartbeat_params: None,
             auto_update: None,
             live,
             live_error,

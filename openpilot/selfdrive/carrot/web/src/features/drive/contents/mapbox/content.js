@@ -62,8 +62,10 @@ export function createMapboxContent({ target = globalThis, document = target.doc
   let refreshTimer;
   let imageUrl;
   let state = "waiting";
+  const follow = target.CarrotMapFollow?.create(image, () => wait("position"));
 
   function setImage(url) {
+    follow?.clear();
     if (imageUrl) target.URL.revokeObjectURL(imageUrl);
     imageUrl = url;
     if (url) image.src = url;
@@ -91,17 +93,32 @@ export function createMapboxContent({ target = globalThis, document = target.doc
     request = controller;
     const deadline = target.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const response = await target.fetch("/api/navigation/map.png", {
+      const started = follow ? target.performance.now() : 0;
+      const response = await target.fetch(follow?.url() || "/api/navigation/map.png", {
         cache: "no-store",
         signal: controller.signal,
       });
       const reason = response.headers.get("X-Nav-Map-Status");
       if (response.status === 200 && reason === "ready") {
+        if (follow && response.headers.get("Content-Type")?.includes("application/json")) {
+          if (await follow.show(await response.json(), started,
+              () => request === controller && !controller.signal.aborted && active)) {
+            image.hidden = status.hidden = true;
+            if (imageUrl) target.URL.revokeObjectURL(imageUrl);
+            imageUrl = undefined;
+            state = "ready";
+          }
+          return;
+        }
         const blob = await response.blob();
         if (request !== controller || controller.signal.aborted) return;
         state = "ready";
         setImage(target.URL.createObjectURL(blob));
       } else if (request === controller) {
+        if (response.ok && reason === "route_match" && follow?.roadsOnly()) {
+          state = reason;
+          return;
+        }
         wait(response.ok ? reason : "unavailable");
       }
     } catch (_) {
@@ -111,7 +128,7 @@ export function createMapboxContent({ target = globalThis, document = target.doc
       if (request === controller) {
         request = undefined;
         if (active && !document.hidden) {
-          refreshTimer = target.setTimeout(refresh, REFRESH_MS);
+          refreshTimer = target.setTimeout(refresh, follow?.active() ? 160 : REFRESH_MS);
         }
       }
     }

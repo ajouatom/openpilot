@@ -170,7 +170,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
                 pid_key: "AthenadPid",
             },
             Always,
-            true,
+            false,
             false,
         ),
         Descriptor::new(

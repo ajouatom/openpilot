@@ -58,17 +58,7 @@ impl Environment {
 }
 
 pub fn ignore_list(params: &impl Parameters, env: &Environment) -> Result<Vec<String>, Error> {
-    let mut ignore = Vec::new();
-    let dongle = params.get("DongleId")?;
-    if dongle
-        .as_deref()
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .is_none_or(|value| {
-            value == openpilot_registration::UNREGISTERED_DONGLE_ID || value.is_empty()
-        })
-    {
-        ignore.extend(["manage_athenad".into(), "uploader".into()]);
-    }
+    let mut ignore = vec!["manage_athenad".into(), "uploader".into()];
     if env.no_board {
         ignore.push("pandad".into());
     }

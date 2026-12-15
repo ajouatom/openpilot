@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 openpilot-process-supervision = { path = "../process-supervision" }
-openpilot-web-upload = { path = "../web-upload" }
 openpilot-params = { path = "../params" }
 serde_json = "1"
 openpilot-managed-entry = { path = "../managed-entry" }

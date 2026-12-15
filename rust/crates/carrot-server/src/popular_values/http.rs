@@ -47,7 +47,7 @@ pub async fn handle(
         return result;
     }
     let result: Result<Value, Error> = if refresh {
-        service.refresh(&app, true).await
+        service.refresh(&app, false).await
     } else if path.ends_with("/detail") {
         let name = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
             .find(|(key, _)| key == "name")

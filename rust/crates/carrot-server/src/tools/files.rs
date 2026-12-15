@@ -114,16 +114,9 @@ pub(super) fn send_tmux(context: &Context) -> Result<Reply, Failure> {
     context.progress("send tmux", 1, 1)?;
     let params = crate::system::fresh::reopen(context.config.params.as_ref())?
         .ok_or_else(|| Error::Source("Params unavailable".into()))?;
-    let state = context
-        .config
-        .paths
-        .history
-        .parent()
-        .unwrap_or(Path::new("."));
-    // Source's local Params destructor joins its queued write; the Cython put
-    // discards filesystem status. Reuse that already-converted put contract.
-    let mut backend = crate::params::Backend::native(params, state.into());
-    backend.put("CarrotException", &Value::text("tmux_send"), None)?;
+    params
+        .put_bool("CarrotManualTmuxSend", true)
+        .map_err(Error::from)?;
     Ok(Reply::ok(Value::object([
         ("ok", Value::Bool(true)),
         ("out", Value::text("tmux send triggered")),

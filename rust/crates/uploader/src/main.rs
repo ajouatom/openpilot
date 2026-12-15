@@ -5,7 +5,7 @@ fn run() -> Result<(), Error> {
     let cycles = match args.next().as_deref() {
         None => None,
         Some("--help") if args.next().is_none() => {
-            println!("openpilot-uploader [--cycles N]\n\nNative log uploader. Uses normal Params, deviceState, LOG_ROOT and API_HOST.\n--cycles bounds iterations for host validation.");
+            println!("openpilot-uploader --cycles N\n\nAutomatic log upload is disabled. This command is available for bounded host validation.");
             return Ok(());
         }
         Some("--cycles") => Some(

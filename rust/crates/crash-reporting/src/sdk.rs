@@ -17,7 +17,7 @@ pub struct NativeSdk {
     extra: Vec<(String, JsonValue)>,
 }
 impl NativeSdk {
-    /// Explicit local capture override; runtime initialization otherwise uses the source project DSN.
+    /// Opt into a loopback capture for host validation.
     pub fn local_capture(dsn: &str) -> Result<Self, Error> {
         let parsed: sentry::types::Dsn = dsn.parse().map_err(|error| Error::Sdk {
             operation: "dsn",
@@ -105,15 +105,13 @@ fn set<T>(fields: &mut Vec<(String, T)>, key: &str, value: T) {
 }
 impl Sdk for NativeSdk {
     fn init(&mut self, configuration: Configuration) -> Result<(), Error> {
-        let dsn = self
-            .dsn_override
-            .as_deref()
-            .unwrap_or(configuration.project.dsn())
-            .parse()
-            .map_err(|error| Error::Sdk {
-                operation: "dsn",
-                detail: format!("{error}"),
-            })?;
+        let Some(dsn) = &self.dsn_override else {
+            return Ok(());
+        };
+        let dsn = dsn.parse().map_err(|error| Error::Sdk {
+            operation: "dsn",
+            detail: format!("{error}"),
+        })?;
         let mut options = ClientOptions::new()
             .default_integrations(configuration.default_integrations)
             .traces_sample_rate(configuration.traces_sample_rate);
@@ -178,5 +176,28 @@ impl Sdk for NativeSdk {
             client.flush(None);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Project;
+
+    #[test]
+    fn default_sdk_does_not_open_external_transport() {
+        let mut sdk = NativeSdk::default();
+        sdk.init(Configuration {
+            project: Project::SelfdriveNative,
+            release: "test".into(),
+            environment: "release",
+            default_integrations: false,
+            threading_requested: false,
+            traces_sample_rate: 1.0,
+            max_value_length: 8192,
+        })
+        .unwrap();
+        assert!(sdk.client.is_none());
+        assert!(sdk.configuration.is_none());
     }
 }

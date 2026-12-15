@@ -565,6 +565,7 @@ window.CarrotTranslations.register("zh", {
     git_update_output: "Git 输出",
     git_update_up_to_date: "已是最新版本",
     git_result_pull_done: "更新检查完成",
+    git_result_native_staged: "已准备好经过验证的更新。重启后应用。",
     git_result_sync_done: "同步完成 · 没有新的远程更改",
     git_result_reset_done: "重置完成：{mode} {target}",
     git_result_checkout_done: "分支已切换：{branch}",

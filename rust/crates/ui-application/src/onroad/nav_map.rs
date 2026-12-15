@@ -81,6 +81,17 @@ struct Pose {
 }
 
 impl Pose {
+    fn blend(self, next: Self, t: f64) -> Self {
+        let t = t.clamp(0., 1.);
+        let delta = (next.bearing - self.bearing + 180.).rem_euclid(360.) - 180.;
+        Self {
+            longitude: self.longitude + (next.longitude - self.longitude) * t,
+            latitude: self.latitude + (next.latitude - self.latitude) * t,
+            bearing: (self.bearing + delta * t).rem_euclid(360.),
+            speed: 0.,
+        }
+    }
+
     /// `seconds` along the heading at the pose's speed.
     fn ahead(self, seconds: f64) -> Self {
         let distance = self.speed * seconds.clamp(0., EXTRAPOLATE);
@@ -137,6 +148,7 @@ pub struct NavMap {
     tiles: HashMap<Key, Tile>,
     decoder: Option<Decoder>,
     raw: Option<(Pose, f64)>,
+    follow: Option<(u64, Pose, Pose, f64)>,
     displayed_view: Option<f64>,
 }
 
@@ -155,6 +167,7 @@ impl NavMap {
             tiles: HashMap::new(),
             decoder: None,
             raw: None,
+            follow: None,
             displayed_view: None,
         }
     }
@@ -174,6 +187,7 @@ impl NavMap {
                 self.route.clear();
                 self.frame = None;
                 self.displayed_view = None;
+                self.follow = None;
             }
             self.has_token = context
                 .params
@@ -216,6 +230,45 @@ impl NavMap {
     /// carrot's own position (carrotMan), moved on along the heading between
     /// its updates so the map glides instead of stepping.
     fn pose(&mut self, context: &Context, now: f64) -> Option<Pose> {
+        if let Some(frame) = &self.frame {
+            self.raw = None;
+            let camera = frame.camera.filter(|&[lon, lat, bearing]| {
+                now < frame.valid_until
+                    && lon.abs() <= 180.
+                    && lat.abs() < 85.
+                    && bearing.is_finite()
+                    && (lon != 0. || lat != 0.)
+            });
+            let Some([longitude, latitude, bearing]) = camera else {
+                self.follow = None;
+                return None;
+            };
+            let to = Pose {
+                longitude,
+                latitude,
+                bearing,
+                speed: 0.,
+            };
+            if matches!(frame.status.as_str(), "location" | "last_fix") {
+                self.follow = None;
+                return Some(to);
+            }
+            let (epoch, from, previous, at) = self.follow.unwrap_or((frame.epoch, to, to, now));
+            let current = from.blend(previous, (now - at) / ROUTE_EVERY);
+            let meters = ((previous.longitude - longitude) * latitude.to_radians().cos())
+                .hypot(previous.latitude - latitude)
+                * 111_320.;
+            // Never interpolate across route changes, GPS jumps or stale frames.
+            if epoch != frame.epoch || !(0. ..0.75).contains(&(now - at)) || meters >= 45. {
+                self.follow = Some((frame.epoch, to, to, now));
+                return Some(to);
+            }
+            if self.follow.is_none() || to != previous {
+                self.follow = Some((frame.epoch, current, to, now));
+            }
+            return Some(current);
+        }
+        self.follow = None;
         {
             let messages = context.messages.borrow();
             let carrot = messages::carrot_man(&messages.state).ok()?;
@@ -348,7 +401,10 @@ impl NavMap {
         let view = frame.map_or(DEFAULT_VIEW_METERS, |frame| frame.view_meters);
         let draw_route = self.frame.is_none() || frame.is_some();
         let notice = frame.and_then(|frame| frame.turn);
+        let last_fix = frame.is_some_and(|f| f.status == "last_fix");
+        let point_only = last_fix || frame.is_some_and(|f| f.status == "location");
         let route_status = frame.and_then(|frame| match frame.status.as_str() {
+            "last_fix" => Some("LAST FIX"),
             "route_position" => Some("Route departure suspected"),
             "route_recalculating" => Some("Recalculating route"),
             "position" => Some("Waiting for position"),
@@ -421,17 +477,21 @@ impl NavMap {
                     }
                 }
             }
-            draw.line(
-                ego,
-                Point {
-                    x: ego.x,
-                    y: ego.y - 34.,
-                },
-                8.,
-                color(255, 255, 255, 255),
-            )?;
-            draw.circle(ego, 17., color(255, 255, 255, 255))?;
-            draw.circle(ego, 12., color(30, 120, 255, 255))?;
+            if !point_only {
+                draw.line(
+                    ego,
+                    Point {
+                        x: ego.x,
+                        y: ego.y - 34.,
+                    },
+                    8.,
+                    color(255, 255, 255, 255),
+                )?;
+            }
+            if !last_fix {
+                draw.circle(ego, 17., color(255, 255, 255, 255))?;
+                draw.circle(ego, 12., color(30, 120, 255, 255))?;
+            }
         }
         let status = if !self.has_token {
             Some("Mapbox token needed (Carrot Web)")
@@ -500,6 +560,25 @@ mod tests {
 
     fn close(point: Point, x: f32, y: f32) -> bool {
         (point.x - x).abs() < 1e-3 && (point.y - y).abs() < 1e-3
+    }
+
+    #[test]
+    fn panel_camera_takes_the_short_turn_and_stops_on_the_measurement() {
+        let from = Pose {
+            longitude: 127.,
+            latitude: 37.,
+            bearing: 359.,
+            speed: 0.,
+        };
+        let to = Pose {
+            bearing: 1.,
+            longitude: 127.0002,
+            ..from
+        };
+        let middle = from.blend(to, 0.5);
+        assert_eq!(middle.bearing, 0.);
+        assert!((middle.longitude - 127.0001).abs() < 1e-9);
+        assert_eq!(from.blend(to, 1.5), to);
     }
 
     #[test]

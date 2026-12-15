@@ -333,9 +333,29 @@ async fn read_body(request: Request<RequestBody>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn preview(app: &Application, head: bool) -> Response<Body> {
+fn preview(app: &Application, head: bool, query: &str) -> Response<Body> {
     let _ = std::fs::write(WEB_DEMAND_PATH, b"");
-    if let Some((reason, png)) = stock_preview(app) {
+    if let Some((reason, mut png)) = stock_preview(app) {
+        if let Some((legacy, bg, meta)) = openpilot_mapsd::preview::follow_layers(&png) {
+            let args = url::form_urlencoded::parse(query.as_bytes());
+            if args.clone().any(|(k, v)| k == "follow" && v == "1") {
+                let id = args.filter(|(k, _)| k == "bg").map(|(_, v)| v).next();
+                let Some(value) =
+                    stock_web::camera(meta, bg, id.as_deref(), crate::egpu_library::monotonic())
+                else {
+                    return preview_response("route_match", Vec::new(), head);
+                };
+                let mut response = json_reply(StatusCode::OK, &value, head, true);
+                response.headers_mut().insert(
+                    "X-Nav-Map-Status",
+                    header::HeaderValue::from_static("ready"),
+                );
+                return response;
+            }
+            png.truncate(legacy.len());
+        } else if png.ends_with(b"FOL1") {
+            return preview_response("route_match", Vec::new(), head);
+        }
         return preview_response(&reason, png, head);
     }
     let bytes = if fresh(PREVIEW_PATH) {
@@ -386,7 +406,7 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
             result
         }
         "/api/navigation/search" => search(&request, &app, head).await,
-        "/api/navigation/map.png" => preview(&app, head),
+        "/api/navigation/map.png" => preview(&app, head, request.uri().query().unwrap_or("")),
         "/api/navigation/noo" => {
             let state = noo_state(&app, request.uri().query().unwrap_or(""));
             json_reply(StatusCode::OK, &state, head, true)

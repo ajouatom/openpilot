@@ -691,6 +691,7 @@ window.CarrotTranslations.register("ko", {
     git_update_output: "Git 출력",
     git_update_up_to_date: "이미 최신 상태입니다",
     git_result_pull_done: "업데이트 확인 완료",
+    git_result_native_staged: "검증된 업데이트가 준비되었습니다. 적용하려면 재부팅하세요.",
     git_result_sync_done: "동기화 완료 · 새 원격 변경 없음",
     git_result_reset_done: "리셋 완료: {mode} {target}",
     git_result_checkout_done: "브랜치 변경 완료: {branch}",

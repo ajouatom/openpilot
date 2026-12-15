@@ -218,10 +218,6 @@ impl<S: Sdk, I: Inputs, C: Clock> Daemon<S, I, C> {
             if self.retrace.cancelled() {
                 return Err(Error::Cancelled);
             }
-            if !self.should_report {
-                if let Err(_ignored_by_source) = fs::remove_file(&entry.path) {}
-                continue;
-            }
             let result = (|| -> Result<(), Error> {
                 self.reporter.logger.emit(
                     log_site!(),

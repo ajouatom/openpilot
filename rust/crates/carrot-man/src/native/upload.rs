@@ -19,6 +19,17 @@ pub struct Upload<'a> {
     pub params: &'a Params,
 }
 impl Upload<'_> {
+    pub fn send_tmux(&self) -> (bool, bool, bool) {
+        if !self.capture() {
+            return (false, false, false);
+        }
+        let web = self.web("tmux_send", false);
+        let web_ok = ok(web.as_ref());
+        let logs_ok = ok(self.carrot_logs("tmux_send", false).as_ref());
+        let discord_ok = self.discord("tmux_send", web_ok, web.as_ref(), false);
+        (web_ok, logs_ok, discord_ok)
+    }
+
     pub fn capture(&self) -> bool {
         let result = (|| {
             let path = self.config.data_root.join("media/tmux.log");
