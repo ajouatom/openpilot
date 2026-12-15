@@ -106,8 +106,14 @@ def test_onnx_vision_toggle_uses_existing_runtime_flag_and_first_steering_sectio
     "OnnxLaneThreshold", "OnnxLaneIntervalMs", "OnnxBsdThreshold",
     "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs",
   ]
-  assert onnx["params"] == ["ShareData", "OnnxComputeMode", "OnnxBsdEnabled", "OnnxBsdComputeMode",
-                            "OnnxBsdCpuFallback", *detail_names]
+  assert onnx["params"] == ["ShareData", "OnnxComputeMode", "OnnxRoadEnabled", "OnnxObstacleEnabled",
+                            "OnnxBsdEnabled", "OnnxBsdComputeMode", "OnnxBsdCpuFallback", *detail_names]
+  for name in ("OnnxRoadEnabled", "OnnxObstacleEnabled"):
+    item = by_name[name]
+    assert (item["control"], item["min"], item["max"], item["default"]) == ("toggle", 0, 1, 0)
+    assert (item["detail_parent"], item["detail_section"]) == ("ShareData", "lane")
+    assert all(item[prefix + key] for prefix in ("", "e", "c") for key in ("title", "descr"))
+    assert f'{{"{name}", {{PERSISTENT, INT, "0"}}}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   for name, control, maximum in (("OnnxBsdEnabled", "toggle", 1), ("OnnxBsdComputeMode", "select", 2), ("OnnxBsdCpuFallback", "toggle", 1)):
     item = by_name[name]
     assert (item["control"], item["min"], item["max"], item["default"]) == (control, 0, maximum, 0)

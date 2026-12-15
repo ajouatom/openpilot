@@ -3,6 +3,8 @@ use openpilot_modeld::{parse::RawOutputs, prediction::DrivingPrediction};
 use std::collections::BTreeMap;
 
 pub struct Adapter {
+    audit_start: Option<usize>,
+    pub(crate) lane_audit: Option<[f32; 7]>,
     previous_desire: [f32; 8],
     reset_next: bool,
     slices: BTreeMap<String, [usize; 2]>,
@@ -28,14 +30,21 @@ impl Adapter {
             .collect::<Result<_, Error>>()?;
         // T6w5's auxiliary values stay on the wire until their control
         // semantics have been verified against the local NOO filter.
-        if spec.sha256 == crate::jetson_pick::T6W5_SHA {
-            slices.remove("noo_aux");
-        }
+        let audit_start = if spec.sha256 == crate::jetson_pick::T6W5_SHA {
+            slices
+                .remove("noo_aux")
+                .filter(|[a, b]| b.checked_sub(*a) == Some(17))
+                .map(|[a, _]| a + 10)
+        } else {
+            None
+        };
         // Original get_action consumes action[0,0:2]; retain all raw values on the wire.
         if let Some(section) = slices.get_mut("action") {
             section[1] = section[0] + 2;
         }
         Ok(Self {
+            audit_start,
+            lane_audit: None,
             hidden: if spec.stateful() {
                 None
             } else {
@@ -55,6 +64,7 @@ impl Adapter {
         })
     }
     pub fn reset(&mut self) {
+        self.lane_audit = None;
         self.previous_desire.fill(0.0);
         self.previous_features.fill(0.0);
         self.reset_next = true;
@@ -136,6 +146,7 @@ impl Adapter {
         output: &[f32],
         deadline: Deadline,
     ) -> Result<DrivingPrediction, Error> {
+        self.lane_audit = None;
         deadline.remaining()?;
         if output.len() != self.output_count || !output.iter().all(|v| v.is_finite()) {
             return Err(Error::Contract("selected model output shape/finite"));
@@ -155,6 +166,10 @@ impl Adapter {
         }
         self.reset_next = false;
         deadline.remaining()?;
+        // Keep these logits out of DrivingPrediction, even for accepted frames.
+        self.lane_audit = self
+            .audit_start
+            .and_then(|i| output.get(i..i + 7)?.try_into().ok());
         Ok(parsed)
     }
 }
@@ -174,6 +189,16 @@ mod n16_tests {
         assert!(adapter.parse(&output[..start], deadline).is_err());
         assert_eq!(adapter.parse(&output, deadline).unwrap().noo_aux, None);
 
+        assert_eq!(adapter.lane_audit, Some([1.; 7]));
+        output[start + 9] = 9.;
+        output[start + 10] = -2.;
+        output[end - 1] = 5.;
+        assert!(adapter.parse(&output, deadline).unwrap().noo_aux.is_none());
+        assert_eq!(adapter.lane_audit, Some([-2., 1., 1., 1., 1., 1., 5.]));
+        output[end - 1] = f32::NAN;
+        assert!(adapter.parse(&output, deadline).is_err());
+        assert_eq!(adapter.lane_audit, None);
+        output[start..end].fill(1.);
         let mut other = spec;
         other.sha256 = "a".repeat(64);
         let mut adapter = Adapter::for_spec(&other).unwrap();
@@ -181,6 +206,7 @@ mod n16_tests {
             adapter.parse(&output, deadline).unwrap().noo_aux,
             Some([1.; 17])
         );
+        assert_eq!(adapter.lane_audit, None);
     }
 
     #[test]

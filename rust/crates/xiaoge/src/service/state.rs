@@ -139,6 +139,10 @@ pub struct State {
     pub blindspot_updated: u64,
     pub blindspot_side_updated: [u64; 2],
     pub next_side: Side,
+    pub front: super::front::Front,
+    pub front_loaded: [bool; 2],
+    pub ccnc: super::front::Markings,
+    pub obstacle_updated: u64,
     pub lane: ResultData,
     pub lane_updated: u64,
     /// The carrot recognizer's last result (Jetlink App only), its time and
@@ -238,6 +242,10 @@ impl State {
             blindspot_updated: 0,
             blindspot_side_updated: [0; 2],
             next_side: Side::Left,
+            front: super::front::Front::default(),
+            front_loaded: [false; 2],
+            ccnc: [None; 2],
+            obstacle_updated: 0,
             lane: ResultData::failed(String::new()),
             lane_updated: 0,
             recognition: crate::lane::Recognition::default(),
@@ -261,9 +269,8 @@ impl State {
             .ok_or(crate::Error::Invalid("compute generation overflow"))?;
         self.compute_mode = mode;
         self.compute_status[1] = None;
-        self.lane = ResultData::failed("compute mode changed; waiting for a new result".into());
-        self.lane_updated = 0;
-        self.recognition_updated = 0;
+        self.reset_front();
+        self.lane.error = "compute mode changed; waiting for a new result".into();
 
         Ok(())
     }
@@ -279,10 +286,16 @@ impl State {
     }
 
     pub fn lane_fresh(&self, now: f64, nanos: u64) -> bool {
-        self.cameras[1].available(now)
-            && self.models[1].loaded
+        self.front.road
+            && !self.front.uses_ccnc()
+            && self.cameras[1].available(now)
+            && self.front_loaded[0]
             && self.lane.valid
-            && crate::vision::fresh(self.lane_updated, nanos, crate::vision::LANE_TIMEOUT_NS)
+            && crate::vision::fresh(
+                self.lane_updated,
+                nanos,
+                openpilot_carrot_state::lane_marking::MAX_AGE_NS,
+            )
     }
 
     pub fn side_valid(&self, side: Side, now: f64, nanos: u64) -> bool {

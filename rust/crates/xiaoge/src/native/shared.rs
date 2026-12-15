@@ -62,8 +62,15 @@ impl Shared {
             .and_then(|params| params.get("OnnxComputeMode").ok().flatten());
         let bsd_mode =
             crate::compute::BsdMode::read(|key| self.params.as_ref()?.get(key).ok().flatten());
+        let front = crate::service::front::Front::read(|key| {
+            self.params
+                .as_ref()
+                .and_then(|p| p.get(key).ok().flatten())
+                .is_some_and(|v| v.as_slice() == b"1")
+        });
         let mut state = self.state()?;
         state.settings = settings;
+        state.set_front(front);
         state.set_bsd_mode(bsd_mode);
         let prior = state.compute_mode;
         state.select_compute(ComputeMode::from_parameter(mode.as_deref()))?;

@@ -14,6 +14,7 @@ native-skip-miri = ["openpilot-opencv-runtime/native-skip-miri", "openpilot-mess
 workspace = true
 
 [dependencies]
+openpilot-carrot-state = { path = "../carrot-state" }
 openpilot-managed-entry = { path = "../managed-entry" }
 num-traits = "=0.2.19"
 capnp = "=0.27.2"

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { BSD_SETTING_NAMES } from "../src/features/settings/extensions/onnx_vision/panel.js";
+import { BSD_SETTING_NAMES, LANE_SETTING_NAMES, diagnosticsRows } from "../src/features/settings/extensions/onnx_vision/panel.js";
 
 import {
   ONNX_VISION_STATE,
@@ -112,4 +112,60 @@ test("lane-only operation ignores disabled BSD model and camera but preserves la
   payload.lane = { loaded: true, cameraAvailable: true };
   payload.bsdEnabled = true;
   assert.equal(normalizeOnnxVisionStatus(payload, { enabled: true }).state, ONNX_VISION_STATE.ATTENTION);
+});
+
+
+test("front toggles are opt-in and listed in the advanced panel", () => {
+  const catalogue = JSON.parse(readFileSync(new URL("../../../carrot_settings.json", import.meta.url), "utf8"));
+  const rows = catalogue.params.filter((item) => item.detail_parent === "ShareData" &&
+    item.detail_section === "lane" && item.name !== "OnnxComputeMode");
+  assert.deepEqual(LANE_SETTING_NAMES, rows.map((item) => item.name));
+  assert.deepEqual(LANE_SETTING_NAMES.slice(0, 2), ["OnnxRoadEnabled", "OnnxObstacleEnabled"]);
+  for (const row of rows.slice(0, 2)) {
+    assert.deepEqual([row.control, row.min, row.max, row.default], ["toggle", 0, 1, 0]);
+  }
+});
+
+test("CCNC, BSD and idle service do not require the disabled front recognizer", () => {
+  for (const ccncLane of [true, false]) {
+    for (const bsdEnabled of [true, false]) {
+      const payload = {
+        roadEnabled: false, obstacleEnabled: false, ccncLane, bsdEnabled,
+        model: { loaded: bsdEnabled }, camera: { available: bsdEnabled },
+        lane: { loaded: false, cameraAvailable: false, error: "inactive", cameraError: "inactive",
+          resultFresh: true, result: { leftLine: 1, leftConf: 0.85 } },
+      };
+      const status = normalizeOnnxVisionStatus(payload, { enabled: true });
+      assert.equal(status.state, ONNX_VISION_STATE.READY);
+      assert.equal(status.lane.left.line, ccncLane ? "solid" : "unknown");
+      assert.equal(status.lane.left.confidence, ccncLane ? 0.85 : 0);
+      const rows = Object.fromEntries(diagnosticsRows(status));
+      assert.equal(rows["Front model"], "Off");
+      assert.equal(rows["Road camera"], "Off");
+      assert.equal(rows["BSD model"], bsdEnabled ? "Ready" : "Off");
+      assert.equal(rows["Wide camera"], bsdEnabled ? "Ready" : "Off");
+      if (bsdEnabled) {
+        payload.camera.available = false;
+        assert.equal(normalizeOnnxVisionStatus(payload, { enabled: true }).state, ONNX_VISION_STATE.WAITING);
+        payload.model.loaded = false;
+        assert.equal(normalizeOnnxVisionStatus(payload, { enabled: true }).state, ONNX_VISION_STATE.ATTENTION);
+      }
+    }
+  }
+});
+
+test("each selected front feature requires front readiness even when CCNC provides lanes", () => {
+  for (const [roadEnabled, obstacleEnabled] of [[true, false], [false, true], [true, true]]) {
+    for (const ccncLane of [true, false]) {
+      const payload = { roadEnabled, obstacleEnabled, ccncLane, bsdEnabled: false, lane: {} };
+      const read = () => normalizeOnnxVisionStatus(payload, { enabled: true });
+      assert.equal(read().state, ONNX_VISION_STATE.ATTENTION);
+      payload.lane.loaded = true;
+      assert.equal(read().state, ONNX_VISION_STATE.WAITING);
+      payload.lane.cameraAvailable = true;
+      assert.equal(read().state, ONNX_VISION_STATE.READY);
+      assert.equal(read().lane.enabled, ccncLane || roadEnabled);
+      assert.equal(read().lane.fresh, false);
+    }
+  }
 });

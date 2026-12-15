@@ -52,7 +52,13 @@ impl State {
         } else {
             &disabled_gate
         };
+        let (lane, stamp) = self.displayed_lane(now, nanos);
         let mut status = fields([
+            ("roadEnabled", Value::Bool(self.front.road)),
+            ("roadModelLoaded", Value::Bool(self.front_loaded[0])),
+            ("obstacleModelLoaded", Value::Bool(self.front_loaded[1])),
+            ("obstacleEnabled", Value::Bool(self.front.obstacles)),
+            ("ccncLane", Value::Bool(self.front.uses_ccnc())),
             (
                 "bsdEnabled",
                 Value::Bool(self.bsd_mode != crate::compute::BsdMode::Off),
@@ -140,7 +146,10 @@ impl State {
             (
                 "lane",
                 object([
-                    ("enabled", Value::Bool(true)),
+                    (
+                        "enabled",
+                        Value::Bool(self.front.road || self.front.uses_ccnc()),
+                    ),
                     ("loaded", Value::Bool(self.models[1].loaded)),
                     ("error", Value::Text(self.models[1].error.clone())),
                     ("threshold", Value::Float(self.settings.lane_threshold)),
@@ -151,8 +160,8 @@ impl State {
                     ("cameraAvailable", Value::Bool(road.available(now))),
                     ("cameraError", Value::Text(road.error.clone())),
                     ("lastFrameAgeSeconds", age(now, road.last_frame)),
-                    ("resultFresh", Value::Bool(self.lane_fresh(now, nanos))),
-                    ("result", self.lane_status()),
+                    ("resultFresh", Value::Bool(lane.valid)),
+                    ("result", Self::lane_status(&lane, stamp)),
                     ("inference", Value::Object(self.inference_status(1, now)?)),
                 ]),
             ),
@@ -238,33 +247,21 @@ impl State {
         ]))
     }
 
-    fn lane_status(&self) -> Value {
+    fn lane_status(lane: &crate::lane::ResultData, stamp: u64) -> Value {
         object([
-            ("leftLine", Value::Integer(i128::from(self.lane.left_line))),
-            (
-                "rightLine",
-                Value::Integer(i128::from(self.lane.right_line)),
-            ),
-            (
-                "leftColor",
-                Value::Integer(i128::from(self.lane.left_color)),
-            ),
-            (
-                "rightColor",
-                Value::Integer(i128::from(self.lane.right_color)),
-            ),
-            ("leftConf", Value::Float(self.lane.left_conf)),
-            ("rightConf", Value::Float(self.lane.right_conf)),
+            ("leftLine", Value::Integer(i128::from(lane.left_line))),
+            ("rightLine", Value::Integer(i128::from(lane.right_line))),
+            ("leftColor", Value::Integer(i128::from(lane.left_color))),
+            ("rightColor", Value::Integer(i128::from(lane.right_color))),
+            ("leftConf", Value::Float(lane.left_conf)),
+            ("rightConf", Value::Float(lane.right_conf)),
             (
                 "candidatesCount",
-                Value::Integer(i128::from(self.lane.candidates_count)),
+                Value::Integer(i128::from(lane.candidates_count)),
             ),
-            ("valid", Value::Bool(self.lane.valid)),
-            ("error", Value::Text(self.lane.error.clone())),
-            (
-                "updatedMonoTimeNanos",
-                Value::Integer(i128::from(self.lane_updated)),
-            ),
+            ("valid", Value::Bool(lane.valid)),
+            ("error", Value::Text(lane.error.clone())),
+            ("updatedMonoTimeNanos", Value::Integer(i128::from(stamp))),
         ])
     }
 
@@ -278,6 +275,12 @@ impl State {
             .side
             .filter(|side| valid_sides.contains(side))
             .or_else(|| valid_sides.first().copied());
+        // Never copy shared display data into the lane control channel.
+        let lane = if self.lane_fresh(now, nanos) {
+            self.lane.clone()
+        } else {
+            crate::lane::ResultData::failed(String::new())
+        };
         let recognition = self.recognition_value(nanos);
         Ok(fields([
             ("type", Value::Text("xiaogeVision".to_owned())),
@@ -285,21 +288,12 @@ impl State {
             (
                 "lane",
                 object([
-                    ("leftLine", Value::Integer(i128::from(self.lane.left_line))),
-                    (
-                        "rightLine",
-                        Value::Integer(i128::from(self.lane.right_line)),
-                    ),
+                    ("leftLine", Value::Integer(i128::from(lane.left_line))),
+                    ("rightLine", Value::Integer(i128::from(lane.right_line))),
                     // 0 unknown, 1 white, 2 yellow, 3 blue (recognizer only).
-                    (
-                        "leftColor",
-                        Value::Integer(i128::from(self.lane.left_color)),
-                    ),
-                    (
-                        "rightColor",
-                        Value::Integer(i128::from(self.lane.right_color)),
-                    ),
-                    ("valid", Value::Bool(self.lane_fresh(now, nanos))),
+                    ("leftColor", Value::Integer(i128::from(lane.left_color))),
+                    ("rightColor", Value::Integer(i128::from(lane.right_color))),
+                    ("valid", Value::Bool(lane.valid)),
                     (
                         "latencyMs",
                         Value::Float(rounded(self.metrics[1].latency_ms, 1)?),
@@ -370,13 +364,36 @@ impl State {
     /// The carrot recognizer's last result: stop line, crosswalk, obstacles
     /// (report only), valid while under 1.5 s old.
     fn recognition_value(&self, nanos: u64) -> Value {
-        let fresh = crate::vision::fresh(self.recognition_updated, nanos, RECOGNITION_TIMEOUT_NS);
-        let mut value = serde_json::to_value(&self.recognition)
+        // Only a road observation can renew the stop line and crosswalk.
+        let fresh = self.front.road
+            && crate::vision::fresh(self.recognition_updated, nanos, super::front::ROAD_AGE);
+        let objects = self.front.obstacles
+            && crate::vision::fresh(self.obstacle_updated, nanos, super::front::OBSTACLE_AGE);
+        let mut result = if fresh {
+            self.recognition.clone()
+        } else {
+            crate::lane::Recognition::default()
+        };
+        if objects && !fresh {
+            result.obstacles = self.recognition.obstacles.clone();
+            result.vehicles = self.recognition.vehicles.clone();
+            result.obstacle_ms = self.recognition.obstacle_ms;
+        } else if !objects {
+            result.vehicles.clear();
+            result.obstacles.clear();
+            result.obstacle_ms = 0.;
+        }
+        let mut value = serde_json::to_value(&result)
             .ok()
             .and_then(|value| Value::from_json(value).ok())
             .unwrap_or(Value::Null);
         if let Value::Object(fields) = &mut value {
             fields.insert("valid".into(), Value::Bool(fresh));
+            fields.insert("obstaclesValid".into(), Value::Bool(objects));
+            fields.insert(
+                "obstacleMonoTimeNanos".into(),
+                Value::Integer(self.obstacle_updated.into()),
+            );
             fields.insert(
                 "receivedMonoTimeNanos".into(),
                 Value::Integer(i128::from(self.recognition_updated)),
@@ -385,5 +402,3 @@ impl State {
         value
     }
 }
-
-const RECOGNITION_TIMEOUT_NS: u64 = 1_500_000_000;

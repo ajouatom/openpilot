@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const LANE_TIMEOUT_NS: u64 = 4_000_000_000;
+pub const LANE_TIMEOUT_NS: u64 = openpilot_carrot_state::lane_marking::MAX_AGE_NS;
 pub const BLINDSPOT_TIMEOUT_NS: u64 = 1_500_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

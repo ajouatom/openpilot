@@ -94,8 +94,32 @@ pub fn publication(
         if !fresh {
             root.set_valid(false);
         }
+        let valid = root.reborrow_as_reader().get_valid();
         match root.which()? {
-            event::ModelV2(value) => fill(value?.init_jetlink(), status, handoff, standby_guard),
+            event::ModelV2(value) => {
+                let model = value?;
+                let same_frame = model.reborrow_as_reader().get_frame_id() == status.frame;
+                let mut link = model.init_jetlink();
+                fill(link.reborrow(), status, handoff, standby_guard);
+                if valid
+                    && fresh
+                    && same_frame
+                    && status.validated
+                    && !status.generation.is_empty()
+                    && status.decision.source == Source::Jetlink
+                    && status.decision.phase == Phase::Active
+                {
+                    if let Some(logits) = status
+                        .lane_audit
+                        .filter(|a| a.iter().all(|x| x.is_finite()))
+                    {
+                        let mut list = link.init_t6w5_lane_logits(7);
+                        for (index, value) in (0..7).zip(logits) {
+                            list.set(index, value);
+                        }
+                    }
+                }
+            }
             event::DrivingModelData(value) => {
                 fill(value?.init_jetlink(), status, handoff, standby_guard)
             }
@@ -199,6 +223,7 @@ mod tests {
             execution_ms: 48.,
             validated: false,
             link_warning: None,
+            lane_audit: None,
         };
         for (source, fresh, driving_frame, handoff, expected) in [
             (Source::Native, true, 42, Some(42), true),
@@ -234,6 +259,73 @@ mod tests {
                 assert_eq!(wire.get_frame_id(), if expected { 42 } else { 41 });
                 assert_eq!(wire.get_phase().unwrap(), "PREPARING");
             }
+        }
+    }
+
+    #[test]
+    fn lane_audit_is_scoped_to_accepted_model_frames() {
+        for (source, frame, fresh, validated, expected) in [
+            (Source::Jetlink, 42, true, true, 7),
+            (Source::Jetlink, 41, true, true, 0),
+            (Source::Jetlink, 42, false, true, 0),
+            (Source::Native, 42, true, true, 0),
+            (Source::Jetlink, 42, true, false, 0),
+        ] {
+            let mut m = messages(42);
+            let s = Status {
+                decision: Decision {
+                    source,
+                    phase: Phase::Active,
+                    loss_latched: false,
+                    reset_required: false,
+                },
+                handoff_mono_time: 0,
+                delay_mono_time: 0,
+                generation: "test".into(),
+                frame,
+                execution_ms: 35.,
+                validated,
+                link_warning: None,
+                lane_audit: Some([2.; 7]),
+            };
+            publication(&mut m, &s, fresh, None, false).unwrap();
+            let event::ModelV2(model) = m
+                .model
+                .get_root_as_reader::<event::Reader>()
+                .unwrap()
+                .which()
+                .unwrap()
+            else {
+                panic!()
+            };
+            let event::DrivingModelData(d) = m
+                .driving
+                .get_root_as_reader::<event::Reader>()
+                .unwrap()
+                .which()
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                model
+                    .unwrap()
+                    .get_jetlink()
+                    .unwrap()
+                    .get_t6w5_lane_logits()
+                    .unwrap()
+                    .len(),
+                expected
+            );
+            assert_eq!(
+                d.unwrap()
+                    .get_jetlink()
+                    .unwrap()
+                    .get_t6w5_lane_logits()
+                    .unwrap()
+                    .len(),
+                0
+            );
         }
     }
 }

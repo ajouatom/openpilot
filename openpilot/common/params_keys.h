@@ -473,6 +473,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HardwareC3xLite", {PERSISTENT, INT, "0"}},
     {"ShareData", {PERSISTENT, INT, "0"}},
     {"OnnxComputeMode", {PERSISTENT, INT, "0"}},
+    {"OnnxRoadEnabled", {PERSISTENT, INT, "0"}},
+    {"OnnxObstacleEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxBsdComputeMode", {PERSISTENT, INT, "0"}},
     {"OnnxBsdCpuFallback", {PERSISTENT, INT, "0"}},

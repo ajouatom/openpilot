@@ -1,3 +1,4 @@
+pub mod front;
 pub mod state;
 mod status;
 pub use state::{Camera, Metrics, Model, State, Stream};

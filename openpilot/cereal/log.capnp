@@ -1007,6 +1007,9 @@ struct JetlinkFrameStatus {
   delayMonoTime @9 :UInt64;
   # Start guarding a handoff only for an opted-in, compatible model pair.
   standbyGuard @10 :Bool;
+  # Diagnostic only. Raw T6w5 head indices 10..16 for this modelV2 frame.
+  # Empty on other models, shadow probes, stale frames and native handoffs.
+  t6w5LaneLogits @11 :List(Float32);
   enum Source {
     native @0;
     jetlink @1;

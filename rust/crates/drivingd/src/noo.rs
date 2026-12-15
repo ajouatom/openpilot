@@ -386,7 +386,7 @@ fn parse_items(
 ) -> Option<Recog> {
     let fresh = 0. ..=RECOG_MAX_AGE_S;
     let lane = json.get("lane").filter(|lane| {
-        lane_age.is_some_and(|age| fresh.contains(&age))
+        lane_age.is_some_and(|age| (0. ..=0.5).contains(&age))
             && lane.get("valid").and_then(serde_json::Value::as_bool) == Some(true)
     });
     let recog = json.get("recog").filter(|recog| {
@@ -756,6 +756,9 @@ mod tests {
         assert!((r.stop_m.unwrap() - 15.).abs() < 0.05, "{:?}", r.stop_m);
         assert_eq!((r.left_kind, r.left_color, r.right_kind), (1, 2, 0));
         assert!(parse_recog(&json, 2.0, Some([0.0; 3]), 10.).is_none());
+        let no_lane = parse_recog(&json, 0.501, Some([0.0; 3]), 10.).unwrap();
+        assert_eq!(no_lane.left_kind, -1);
+        assert!(no_lane.stop_m.is_some());
         // an older App without `recog`: line types only
         let old: serde_json::Value =
             serde_json::from_str(r#"{"lane":{"leftLine":1,"rightLine":1,"valid":true}}"#).unwrap();

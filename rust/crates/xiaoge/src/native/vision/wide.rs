@@ -82,7 +82,7 @@ const BSD_FRAME_AGE_NS: u64 = 400_000_000;
 
 // Camera SOF is CLOCK_BOOTTIME. Consumers use CLOCK_MONOTONIC, so only
 // carry the age across clock domains. Reject stale ring frames before work.
-fn frame_stamp(sof: u64, boot: u64, mono: u64) -> Option<u64> {
+pub(super) fn frame_stamp(sof: u64, boot: u64, mono: u64) -> Option<u64> {
     let age = boot.checked_sub(sof)?;
     if sof == 0 || age > 150_000_000 {
         return None;

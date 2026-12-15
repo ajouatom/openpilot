@@ -4346,6 +4346,7 @@ dependencies = [
  "num-traits",
  "openpilot-beepd",
  "openpilot-can",
+ "openpilot-carrot-state",
  "openpilot-cereal",
  "openpilot-jpeg",
  "openpilot-logging",

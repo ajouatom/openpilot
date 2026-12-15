@@ -4,7 +4,7 @@
 //! took 1.1 s a frame on a phone GPU (most replies timed out) and the GPU
 //! broke its top-300 selection (scores of 1.62); the obstacle model now
 //! returns every candidate and the comma picks them.
-//! On md it is the road camera's only model, whatever `OnnxComputeMode` says.
+//! Both tasks are opt-in; neither is required for visual BSD.
 //! A refused frame waits 1 s and nothing runs instead. Obstacles and vehicles
 //! are reported only, nothing acts on them.
 use super::remote::Remote;
@@ -41,8 +41,6 @@ const TIMEOUT: Duration = Duration::from_millis(1000);
 /// The obstacle model is the heavy one: one frame in this, with its own wait.
 const OBSTACLE_EVERY: Duration = Duration::from_secs(2);
 const OBSTACLE_TIMEOUT: Duration = Duration::from_millis(2500);
-/// Obstacles shown with the lane results until they are this old.
-const OBSTACLE_KEEP: Duration = Duration::from_secs(3);
 /// After a refused or failed frame (App busy, hot, shedding, old App).
 const RETRY: Duration = Duration::from_secs(1);
 const OBSTACLE_SCORE: f32 = 0.4;
@@ -228,7 +226,12 @@ pub fn decode_obstacles(outputs: &[Tensor]) -> Result<Vec<Obstacle>, String> {
 }
 
 /// The lane model's reply (obstacles come from the other model).
-pub fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
+#[cfg(test)]
+fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
+    decode_road(outputs, true)
+}
+
+fn decode_road(outputs: &[Tensor], classify: bool) -> Result<(ResultData, Recognition), String> {
     let lane = outputs
         .iter()
         .find(|t| t.view().shape() == [1, MAP_H as i32, MAP_W as i32])
@@ -245,8 +248,15 @@ pub fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
             }
         })
         .collect();
-    let (left_line, left_color, left_conf) = side(&map, true);
-    let (right_line, right_color, right_conf) = side(&map, false);
+    let boundary = |left| {
+        if classify {
+            side(&map, left)
+        } else {
+            (-1, 0, 0.)
+        }
+    };
+    let (left_line, left_color, left_conf) = boundary(true);
+    let (right_line, right_color, right_conf) = boundary(false);
     let stop = band(&map, STOP_LINE, 12);
     let crosswalk = band(&map, CROSSWALK, 20);
     let lane = ResultData {
@@ -256,7 +266,7 @@ pub fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
         right_color,
         left_conf: (left_conf * 1000.0).round() / 1000.0,
         right_conf: (right_conf * 1000.0).round() / 1000.0,
-        valid: true,
+        valid: classify,
         error: String::new(),
         candidates_count: 0,
     };
@@ -336,53 +346,114 @@ impl Colour {
     }
 }
 
+// The two sides can disappear independently. Track the last observation
+// supporting each held value. A blank frame or a conflicting dash must
+// never refresh an earlier solid, even if the other side is continuous.
+#[derive(Default, Clone, Copy)]
+struct Boundary {
+    kind: Kind,
+    paint: Colour,
+    line_at: u64,
+    paint_at: u64,
+}
+impl Boundary {
+    fn update(&mut self, line: &mut i8, paint: &mut i8, captured: u64, now: u64) -> u64 {
+        use crate::vision::{fresh, LANE_TIMEOUT_NS};
+        if !fresh(self.line_at, now, LANE_TIMEOUT_NS) {
+            self.kind = Kind::default();
+        }
+        if !fresh(self.paint_at, now, LANE_TIMEOUT_NS) {
+            self.paint = Colour::default();
+        }
+        let raw = (*line, *paint);
+        *paint = self.paint.update(raw.0, raw.1);
+        *line = self.kind.update(raw.0);
+        if raw.0 < 0 {
+            return captured;
+        }
+        if *line == raw.0 {
+            self.line_at = captured;
+        }
+        if *paint == raw.1 || *paint == 0 {
+            self.paint_at = captured;
+        }
+        self.line_at.min(self.paint_at)
+    }
+}
+
 pub struct Recognizer {
-    path: PathBuf,
+    path: Option<PathBuf>,
+    classify: bool,
     obstacle_path: Option<PathBuf>,
     remote: Remote,
     retry_at: Option<Instant>,
     obstacle_at: Instant,
-    /// The last obstacles and when they came.
-    obstacles: Option<(Instant, Vec<Obstacle>, f64)>,
-    colours: [Colour; 2],
-    kinds: [Kind; 2],
+    boundaries: [Boundary; 2],
     pub frames: u64,
 }
 
 impl Recognizer {
     /// `None` when the bundle is not installed.
-    pub fn find(lane_model: &Path) -> Option<Self> {
+    pub fn find(lane_model: &Path, options: crate::service::front::Front) -> Option<Self> {
         let assets = lane_model.parent()?;
-        let path = assets.join(FILE);
-        let obstacle_path = Some(assets.join(OBSTACLE_FILE)).filter(|p| p.is_file());
-        path.is_file().then(|| Self {
+        let path = options
+            .road
+            .then(|| assets.join(FILE))
+            .filter(|p| p.is_file());
+        let obstacle_path = options
+            .obstacles
+            .then(|| assets.join(OBSTACLE_FILE))
+            .filter(|p| p.is_file());
+        (path.is_some() || obstacle_path.is_some()).then(|| Self {
             path,
+            classify: !options.uses_ccnc(),
             obstacle_path,
             remote: Remote::default(),
             retry_at: None,
             obstacle_at: Instant::now(),
-            obstacles: None,
-            colours: [Colour::default(); 2],
-            kinds: [Kind::default(); 2],
+            boundaries: [Boundary::default(); 2],
             frames: 0,
         })
     }
 
-    /// Whether to send this frame: not while backing off from a refusal.
-    pub fn due(&self) -> bool {
-        self.retry_at.is_none_or(|at| Instant::now() >= at)
+    pub fn available(&self) -> [bool; 2] {
+        [self.path.is_some(), self.obstacle_path.is_some()]
     }
 
-    /// One frame to the obstacle model (every `OBSTACLE_EVERY`), else to the
-    /// lane model. `Ok(None)` after an obstacle frame: no new lane result.
-    pub fn run(&mut self, frame: &Frame<'_>) -> Result<Option<(ResultData, Recognition)>, String> {
+    /// xiaogeVision has a single lane stamp. Use the oldest evidence on
+    /// either side while leaving the stop-line observation time independent.
+    pub fn confirm_lane(&mut self, lane: &mut ResultData, captured: u64, now: u64) -> u64 {
+        if !self.classify
+            || !lane.valid
+            || !crate::vision::fresh(captured, now, crate::vision::LANE_TIMEOUT_NS)
+        {
+            lane.valid = false;
+            return 0;
+        }
+        let left =
+            self.boundaries[0].update(&mut lane.left_line, &mut lane.left_color, captured, now);
+        let right =
+            self.boundaries[1].update(&mut lane.right_line, &mut lane.right_color, captured, now);
+        if lane.left_line < 0 && lane.right_line < 0 {
+            lane.valid = false;
+        }
+        left.min(right)
+    }
+
+    pub fn due(&self) -> bool {
+        let now = Instant::now();
+        (self.path.is_some() && self.retry_at.is_none_or(|at| now >= at))
+            || (self.obstacle_path.is_some() && now >= self.obstacle_at)
+    }
+
+    /// A missing lane result identifies a separate obstacle observation.
+    pub fn run(&mut self, frame: &Frame<'_>) -> Result<(Option<ResultData>, Recognition), String> {
         let started = Instant::now();
         if let Some(path) = self
             .obstacle_path
             .clone()
             .filter(|_| started >= self.obstacle_at)
         {
-            self.obstacle_at = started + OBSTACLE_EVERY;
             let result = (|| {
                 let input = tensor(frame).map_err(|e| e.to_string())?;
                 let names = ["boxes".to_owned(), "scores".to_owned()];
@@ -392,10 +463,21 @@ impl Recognizer {
                 decode_obstacles(&outputs)
             })();
             let ms = (started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+            self.obstacle_at =
+                (started + OBSTACLE_EVERY).max(Instant::now() + Duration::from_millis(50));
             return match result {
                 Ok(found) => {
-                    self.obstacles = Some((Instant::now(), found, ms));
-                    Ok(None)
+                    let (vehicles, obstacles) =
+                        found.into_iter().partition(|o| is_vehicle(o.class));
+                    Ok((
+                        None,
+                        Recognition {
+                            vehicles,
+                            obstacles,
+                            obstacle_ms: ms,
+                            ..Recognition::default()
+                        },
+                    ))
                 }
                 Err(error) => Err(format!("obstacles: {error}")),
             };
@@ -403,21 +485,16 @@ impl Recognizer {
         let result = (|| {
             let input = tensor(frame).map_err(|e| e.to_string())?;
             let names = ["lane".to_owned()];
-            let outputs =
-                self.remote
-                    .run_with_timeout(&self.path, input.view(), &names, TIMEOUT)?;
-            decode(&outputs)
+            let outputs = self.remote.run_with_timeout(
+                self.path.as_deref().ok_or("road disabled")?,
+                input.view(),
+                &names,
+                TIMEOUT,
+            )?;
+            decode_road(&outputs, self.classify)
         })();
         match result {
-            Ok((mut lane, mut recognition)) => {
-                if let Some((at, found, ms)) = &self.obstacles {
-                    if at.elapsed() <= OBSTACLE_KEEP {
-                        let (vehicles, obstacles) = found.iter().partition(|o| is_vehicle(o.class));
-                        recognition.obstacles = obstacles;
-                        recognition.vehicles = vehicles;
-                        recognition.obstacle_ms = *ms;
-                    }
-                }
+            Ok((lane, mut recognition)) => {
                 let layout = frame.layout();
                 recognition.frame_width = layout.width as u32;
                 recognition.frame_height = layout.height as u32;
@@ -428,13 +505,9 @@ impl Recognizer {
                 };
                 self.retry_at = None;
                 self.frames += 1;
-                lane.left_color = self.colours[0].update(lane.left_line, lane.left_color);
-                lane.right_color = self.colours[1].update(lane.right_line, lane.right_color);
-                lane.left_line = self.kinds[0].update(lane.left_line);
-                lane.right_line = self.kinds[1].update(lane.right_line);
                 recognition.run_ms = (started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
                 recognition.device = self.remote.device().unwrap_or_default().to_owned();
-                Ok(Some((lane, recognition)))
+                Ok((Some(lane), recognition))
             }
             Err(error) => {
                 self.retry_at = Some(Instant::now() + RETRY);
@@ -445,7 +518,7 @@ impl Recognizer {
 
     pub fn status(&self) -> serde_json::Value {
         let mut status = self.remote.status();
-        status["model"] = serde_json::json!(self.path.to_string_lossy());
+        status["model"] = serde_json::json!(self.path.as_ref().map(|p| p.to_string_lossy()));
         status["obstacle_model"] = serde_json::json!(self
             .obstacle_path
             .as_ref()
@@ -500,6 +573,49 @@ mod tests {
         assert!(recognition.obstacles.is_empty());
     }
 
+    #[test]
+    fn ccnc_skips_the_boundary_heads_but_keeps_stop_and_crosswalk() {
+        let map = map_with(|row, x| match (row, x) {
+            (45..=49, 20..=155) => STOP_LINE,
+            (67..=73, 20..=155) => CROSSWALK,
+            (40..=106, 60) => 3,
+            (40..=106, 140) => 2,
+            _ => 0,
+        });
+        let (lane, r) = decode_road(&outputs(map, vec![]), false).unwrap();
+        assert!(r.stop_line && r.crosswalk);
+        assert!(!lane.valid);
+        assert_eq!((lane.left_line, lane.right_line), (-1, -1));
+    }
+    #[test]
+    fn front_models_are_independent_and_opt_in() {
+        use crate::service::front::Front;
+        let dir = std::env::temp_dir().join(format!("xiaoge-front-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("recog")).unwrap();
+        let model = dir.join("lane.onnx");
+        let mut options = Front::default();
+        std::fs::write(dir.join(OBSTACLE_FILE), b"x").unwrap();
+        assert!(Recognizer::find(&model, options).is_none());
+        options.obstacles = true;
+        let r = Recognizer::find(&model, options).unwrap();
+        assert!(r.due() && r.path.is_none() && r.obstacle_path.is_some());
+        std::fs::write(dir.join(FILE), b"x").unwrap();
+        options.road = true;
+        options.obstacles = false;
+        let r = Recognizer::find(&model, options).unwrap();
+        assert!(r.path.is_some() && r.obstacle_path.is_none() && r.classify);
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        std::fs::remove_file(dir.join(OBSTACLE_FILE)).unwrap();
+        options.obstacles = true;
+        std::fs::write(dir.join(FILE), b"x").unwrap();
+        assert_eq!(
+            Recognizer::find(&model, options).unwrap().available(),
+            [true, false]
+        );
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        std::fs::remove_dir(dir.join("recog")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn the_view_row_maps_into_the_full_frame() {
         // 1928x1208: the 16:9 crop is rows 62..1146
@@ -573,6 +689,23 @@ mod tests {
         assert!((recognition.stop_line_y - expected).abs() < 0.01);
     }
 
+    #[test]
+    fn missing_left_frames_do_not_renew_a_solid_or_reset_a_live_right_side() {
+        let mut sides = [Boundary::default(); 2];
+        let update = |side: &mut Boundary, mut line: i8, time: u64| {
+            let t = time * 1_000_000;
+            let support = side.update(&mut line, &mut 1, t, t);
+            (line, support / 1_000_000)
+        };
+        assert_eq!(update(&mut sides[0], 1, 100), (1, 100));
+        for ms in (200..=1100).step_by(100) {
+            assert_eq!(update(&mut sides[0], -1, ms).0, -1);
+            update(&mut sides[1], 1, ms);
+        }
+        assert_eq!(update(&mut sides[0], 0, 1200), (0, 1200));
+        assert_eq!(update(&mut sides[1], 0, 1200), (1, 1100));
+        assert_eq!(update(&mut sides[1], 0, 1601), (0, 1601));
+    }
     #[test]
     fn solid_shows_at_once_and_dashed_after_three_results() {
         let mut kind = Kind::default();

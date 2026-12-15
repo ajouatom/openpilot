@@ -136,6 +136,25 @@ pub enum Outcome {
     Failed { code: String, detail: String },
 }
 
+// Classify by the digest computed by the owner, never a client-supplied
+// filename or priority. The driving RPC is serviced ahead of this entire hub.
+const STRIP_V4: &str = "4a41cd4dcb8b4778264508c6924661cd449017243a5ee456a0d0232e91d840fb";
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum Rank {
+    Strip,
+    Bsd,
+    Other,
+}
+fn rank(sha: &str, scoped: bool) -> Rank {
+    if sha == STRIP_V4 {
+        Rank::Strip
+    } else if scoped {
+        Rank::Bsd
+    } else {
+        Rank::Other
+    }
+}
+
 struct Job {
     id: u64,
     sha256: String,
@@ -205,14 +224,25 @@ impl Inner {
         });
     }
 
+    // Preserve FIFO within a class. A model still uploading cannot block
+    // another model's ready input. Recheck live-session and capture deadlines.
+    fn next_ready(&self, now: u64) -> Option<(usize, Rank)> {
+        self.waiting
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| {
+                job.budget.valid(self, now)
+                    && self
+                        .models
+                        .get(&job.sha256)
+                        .is_some_and(|m| m.state == State::Ready)
+            })
+            .map(|(index, job)| (index, rank(&job.sha256, job.budget.primary.is_some())))
+            .min_by_key(|&(_, r)| r)
+    }
+
     fn ready_job(&mut self, now: u64) -> Option<(u16, Vec<u8>)> {
-        let index = self.waiting.iter().position(|job| {
-            job.budget.valid(self, now)
-                && self
-                    .models
-                    .get(&job.sha256)
-                    .is_some_and(|m| m.state == State::Ready)
-        })?;
+        let (index, _) = self.next_ready(now)?;
         let job = self.waiting.remove(index)?;
         self.sent.insert(job.id, (Instant::now(), job.budget));
         self.prefer_ready = false;
@@ -401,15 +431,26 @@ impl Hub {
         if !inner.live {
             return false;
         }
+        // A higher-priority frame may have arrived while the USB frame was
+        // being allocated. A started write must still complete atomically.
+        let waiting = inner.next_ready(now).map(|(_, r)| r);
+        let eligible = |sha: &str, scoped| waiting.is_none_or(|higher| rank(sha, scoped) <= higher);
         match kind {
             MSG_REQ => head["id"]
                 .as_u64()
                 .and_then(|id| inner.sent.get(&id))
-                .is_some_and(|(_, budget)| budget.valid(&inner, now)),
-            MSG_LOAD | MSG_CHUNK => head["sha256"]
-                .as_str()
-                .and_then(|sha| inner.models.get(sha))
-                .is_some_and(|model| !model.scoped || inner.token(now).is_some()),
+                .is_some_and(|(_, budget)| {
+                    budget.valid(&inner, now)
+                        && eligible(
+                            head["sha256"].as_str().unwrap_or(""),
+                            budget.primary.is_some(),
+                        )
+                }),
+            MSG_LOAD | MSG_CHUNK => head["sha256"].as_str().is_some_and(|sha| {
+                inner.models.get(sha).is_some_and(|model| {
+                    (!model.scoped || inner.token(now).is_some()) && eligible(sha, model.scoped)
+                })
+            }),
             _ => false,
         }
     }
@@ -683,8 +724,9 @@ impl Hub {
         let now = crate::now_ns();
         inner.discard_expired(now);
         let scoped_allowed = inner.token(now).is_some();
-        // A continuous upload must not starve ready inference, or vice versa.
-        if inner.prefer_ready {
+        // StripNet and scoped visual BSD outrank background model uploads.
+        // Keep alternating other ready work with uploads.
+        if inner.prefer_ready || inner.next_ready(now).is_some_and(|(_, r)| r < Rank::Other) {
             if let Some(job) = inner.ready_job(now) {
                 return Some(job);
             }
@@ -693,7 +735,9 @@ impl Hub {
         let mut wanted: Vec<String> = inner.models.keys().cloned().collect();
         let len = wanted.len().max(1);
         wanted.rotate_left(inner.upload_cursor % len);
-        for (index, sha) in wanted.into_iter().enumerate() {
+        let mut ordered: Vec<_> = wanted.into_iter().enumerate().collect();
+        ordered.sort_by_key(|(_, sha)| rank(sha, inner.models[sha].scoped));
+        for (index, sha) in ordered {
             let Some(model) = inner.models.get_mut(&sha) else {
                 continue;
             };
@@ -1112,6 +1156,76 @@ mod tests {
         assert_ne!(hub.lock().token(crate::now_ns()), Some(token));
         hub.primary_started([3; 16]);
         assert!(hub.lock().token(crate::now_ns()).is_none());
+    }
+
+    fn enqueue(hub: &Hub, id: u64, sha: &str, scoped: bool) {
+        let mut inner = hub.lock();
+        let budget = Budget {
+            deadline: u64::MAX,
+            primary: scoped.then_some(inner.primary.token),
+        };
+        inner.models.insert(
+            sha.to_string(),
+            Model {
+                path: PathBuf::new(),
+                nbytes: 8,
+                state: State::Ready,
+                since: Instant::now(),
+                device: String::new(),
+                scoped,
+                newest: id,
+            },
+        );
+        let payload = encode(&json!({"sha256":sha,"id":id}), &[]).unwrap();
+        inner.waiting.push_back(Job {
+            id,
+            sha256: sha.into(),
+            budget,
+            payload,
+        });
+    }
+    #[test]
+    fn strip_then_visual_bsd_then_front_and_fifo_even_with_uploads() {
+        let meta: Value = serde_json::from_str(include_str!(
+            "../../ccnc-lane-type/assets/lane_strip_v4.json"
+        ))
+        .unwrap();
+        assert_eq!(meta["model_sha256"], STRIP_V4);
+        let hub = Hub::default();
+        hub.set_peer(true, true, true);
+        hub.lock().primary.until = u64::MAX;
+        enqueue(&hub, 1, "lane_strip_v4.onnx", false); // an unverified name
+        enqueue(&hub, 2, "other", false);
+        enqueue(&hub, 3, "bsd", true);
+        enqueue(&hub, 4, STRIP_V4, false);
+        enqueue(&hub, 5, "loading", false);
+        hub.lock().models.get_mut("loading").unwrap().state = State::Unknown;
+        for expected in [4, 3, 0, 1, 2] {
+            let (kind, payload) = hub.next_outbound().unwrap();
+            assert!(hub.may_transmit(kind, &payload));
+            if expected == 0 {
+                assert_eq!(kind, MSG_LOAD);
+            } else {
+                assert_eq!(kind, MSG_REQ);
+                assert_eq!(decode(&payload).unwrap().0["id"], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn final_admission_yields_to_a_new_strip_request_but_not_expired_work() {
+        let hub = Hub::default();
+        hub.set_peer(true, true, true);
+        hub.lock().primary.until = u64::MAX;
+        enqueue(&hub, 1, "bsd", true);
+        let (kind, payload) = hub.next_outbound().unwrap();
+        assert!(hub.may_transmit(kind, &payload));
+        enqueue(&hub, 2, STRIP_V4, false);
+        assert!(!hub.may_transmit(kind, &payload));
+        hub.lock().waiting.front_mut().unwrap().budget.deadline = 0;
+        assert!(hub.may_transmit(kind, &payload));
+        hub.primary_started([9; 16]);
+        assert!(!hub.may_transmit(kind, &payload));
     }
 
     #[test]

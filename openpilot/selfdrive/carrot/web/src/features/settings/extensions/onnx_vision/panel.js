@@ -4,7 +4,9 @@ import { mountOnnxPolygonEditor } from "./components/polygon_editor.js";
 import { ONNX_VISION_STATE, normalizeOnnxVisionStatus } from "./model.js";
 
 const POLL_INTERVAL_MS = 1000;
-const LANE_SETTING_NAMES = Object.freeze(["OnnxLaneThreshold", "OnnxLaneIntervalMs"]);
+export const LANE_SETTING_NAMES = Object.freeze([
+  "OnnxRoadEnabled", "OnnxObstacleEnabled", "OnnxLaneThreshold", "OnnxLaneIntervalMs",
+]);
 export const BSD_SETTING_NAMES = Object.freeze([
   "OnnxBsdEnabled", "OnnxBsdComputeMode", "OnnxBsdCpuFallback",
   "OnnxBsdThreshold", "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs",
@@ -43,15 +45,22 @@ function stateText(state) {
 }
 
 function summaryText(status) {
-  if (status.state === ONNX_VISION_STATE.READY && status.bsd.enabled === false) {
-    return text("onnx_vision_summary_lane_only", "Lane detection is ready; vision BSD is off.");
+  if (status.state === ONNX_VISION_STATE.READY) {
+    const { legacy, ccncLane, roadEnabled, obstacleEnabled } = status.service;
+    const features = [
+      ccncLane && text("onnx_vision_ccnc", "CCNC lanes"),
+      legacy && text("onnx_vision_metric_lane", "Lane"),
+      !legacy && roadEnabled && text("onnx_vision_road", "Stop lines and crosswalks"),
+      obstacleEnabled && text("onnx_vision_obstacle", "Vehicles and obstacles"),
+      status.bsd.enabled && "V-ASM",
+    ].filter(Boolean);
+    return features.join(" · ") || text("onnx_vision_idle", "No vision features selected.");
   }
   const summaries = {
     [ONNX_VISION_STATE.DISABLED]: ["onnx_vision_summary_disabled", "Turn on ONNX lane and BSD detection to see live status."],
     [ONNX_VISION_STATE.STARTING]: ["onnx_vision_summary_starting", "Waiting for the ONNX service to start."],
     [ONNX_VISION_STATE.UNAVAILABLE]: ["onnx_vision_summary_unavailable", "The ONNX service is not responding."],
-    [ONNX_VISION_STATE.WAITING]: ["onnx_vision_summary_waiting", "Models are ready; waiting for road cameras."],
-    [ONNX_VISION_STATE.READY]: ["onnx_vision_summary_ready", "Lane and blindspot detection are ready."],
+    [ONNX_VISION_STATE.WAITING]: ["onnx_vision_summary_waiting", "Waiting for the selected camera."],
     [ONNX_VISION_STATE.ATTENTION]: ["onnx_vision_summary_attention", "Check the ONNX model or its configuration."],
   };
   const [key, fallback] = summaries[status.state] || summaries[ONNX_VISION_STATE.ATTENTION];
@@ -213,17 +222,30 @@ function createEditorSection(documentRoot) {
   return Object.freeze({ section, card, host });
 }
 
-function diagnosticsRows(status) {
-  const service = status.service || {};
+function cameraText(enabled, camera, diagnostics = false) {
+  if (!enabled) return stateText(ONNX_VISION_STATE.DISABLED);
+  if (camera.cameraReady) return text("ready", "Ready");
+  return (diagnostics && camera.cameraError) || text("onnx_vision_camera_wait", "Waiting");
+}
+
+export function diagnosticsRows(status) {
+  const { service, bsd, lane } = status;
+  const rows = [[text("onnx_vision_metric_service", "Service"), stateText(status.state)]];
+  if (!service) return rows;
+  const off = stateText(ONNX_VISION_STATE.DISABLED);
+  const modelText = (enabled, ready, error) => {
+    if (!enabled) return off;
+    return ready ? text("ready", "Ready") : error || text("onnx_vision_models_check", "Check needed");
+  };
   return [
-    [text("onnx_vision_metric_service", "Service"), stateText(status.state)],
-    [text("onnx_vision_bsd_model", "BSD model"), service.bsdModelReady ? text("ready", "Ready") : (service.bsdModelError || text("onnx_vision_models_check", "Check needed"))],
-    [text("onnx_vision_lane_model", "Lane model"), service.laneModelReady ? text("ready", "Ready") : (service.laneModelError || text("onnx_vision_models_check", "Check needed"))],
-    [text("onnx_vision_road_camera", "Road camera"), status.lane.cameraReady ? text("ready", "Ready") : (status.lane.cameraError || "—")],
-    [text("onnx_vision_wide_camera", "Wide camera"), status.bsd.cameraReady ? text("ready", "Ready") : (status.bsd.cameraError || "—")],
-    [text("onnx_vision_lane_count", "Lane inferences"), String(status.lane.count)],
-    [text("onnx_vision_bsd_count", "BSD inferences"), String(status.bsd.count)],
-    [text("onnx_vision_gate", "Inference condition"), status.bsd.gateReason || text("onnx_vision_gate_active", "Active")],
+    ...rows,
+    [text("onnx_vision_bsd_model", "BSD model"), modelText(bsd.enabled, service.bsdModelReady, service.bsdModelError)],
+    [text("onnx_vision_lane_model", "Front model"), modelText(service.frontEnabled, service.laneModelReady, service.laneModelError)],
+    [text("onnx_vision_road_camera", "Road camera"), cameraText(service.frontEnabled, lane, true)],
+    [text("onnx_vision_wide_camera", "Wide camera"), cameraText(bsd.enabled, bsd, true)],
+    [text("onnx_vision_lane_count", "Front inferences"), service.frontEnabled ? String(lane.count) : "—"],
+    [text("onnx_vision_bsd_count", "BSD inferences"), bsd.enabled ? String(bsd.count) : "—"],
+    [text("onnx_vision_gate", "Inference condition"), bsd.enabled ? bsd.gateReason || text("onnx_vision_gate_active", "Active") : off],
   ];
 }
 
@@ -257,19 +279,20 @@ function renderRuntime(view, status) {
       ? "warning"
       : status.state === ONNX_VISION_STATE.DISABLED ? "" : "info";
   setChip(card.querySelector('[data-role="state"]'), stateText(status.state), tone);
-  const modelsReady = status.service?.modelsReady;
-  card.querySelector('[data-role="models"]').textContent = status.state === ONNX_VISION_STATE.DISABLED
+  const service = status.service;
+  card.querySelector('[data-role="models"]').textContent = !service || !(service.frontEnabled || status.bsd.enabled)
     ? "—"
-    : modelsReady ? text("onnx_vision_models_ready", "Ready") : text("onnx_vision_models_check", "Check needed");
-  const cameras = status.state === ONNX_VISION_STATE.DISABLED
-    ? "—"
-    : `${text("onnx_vision_camera_road_short", "Road")} ${status.lane.cameraReady ? text("ready", "Ready") : text("onnx_vision_camera_wait", "Waiting")} · ${text("onnx_vision_camera_wide_short", "Wide")} ${status.bsd.enabled === false ? stateText(ONNX_VISION_STATE.DISABLED) : status.bsd.cameraReady ? text("ready", "Ready") : text("onnx_vision_camera_wait", "Waiting")}`;
+    : service.modelsReady ? text("onnx_vision_models_ready", "Ready") : text("onnx_vision_models_check", "Check needed");
+  const cameras = !service ? "—" : [
+    text("onnx_vision_camera_road_short", "Road") + " " + cameraText(service.frontEnabled, status.lane),
+    text("onnx_vision_camera_wide_short", "Wide") + " " + cameraText(status.bsd.enabled, status.bsd),
+  ].join(" · ");
   card.querySelector('[data-role="cameras"]').textContent = cameras;
   card.querySelector('[data-role="diagnostics"]').textContent = text("onnx_vision_open_diagnostics", "Open diagnostics");
 }
 
 function renderLane(view, status) {
-  if ([ONNX_VISION_STATE.DISABLED, ONNX_VISION_STATE.STARTING, ONNX_VISION_STATE.UNAVAILABLE].includes(status.state)) {
+  if (!status.service) {
     setChip(view.state, stateText(status.state), status.state === ONNX_VISION_STATE.UNAVAILABLE ? "warning" : "info");
     view.summary.textContent = status.error || summaryText(status);
     for (const sideView of [view.left, view.right]) {
@@ -285,19 +308,25 @@ function renderLane(view, status) {
     return;
   }
   const fresh = status.lane.fresh;
-  setChip(view.state, fresh ? text("onnx_vision_live", "Live") : text("onnx_vision_waiting_result", "Waiting"), fresh ? "success" : "info");
-  view.summary.textContent = status.lane.cameraError || text("onnx_vision_lane_summary", "Road-camera solid and dashed lane classification");
+  const laneState = !status.lane.enabled ? stateText(ONNX_VISION_STATE.DISABLED)
+    : fresh ? text("onnx_vision_live", "Live") : text("onnx_vision_waiting_result", "Waiting");
+  setChip(view.state, laneState, fresh ? "success" : "info");
+  view.summary.textContent = status.service.ccncLane
+    ? text("onnx_vision_ccnc", "CCNC lanes")
+    : !status.lane.enabled ? text("onnx_vision_lane_off", "Lane classification is off.")
+      : status.lane.cameraError || text("onnx_vision_lane_summary", "Road-camera solid and dashed lane classification");
   for (const [side, sideView] of [["left", view.left], ["right", view.right]]) {
     const result = status.lane[side];
     setChip(sideView.state, laneText(result.line), result.line === "unknown" ? "" : "info");
     sideView.meter.update({
       label: text("onnx_vision_confidence", "Confidence"),
       confidence: result.confidence,
-      valid: fresh,
+      // The CCNC display packet does not assign a score to a held marking.
+      valid: fresh && !status.service.ccncLane && result.line !== "unknown",
     });
   }
-  view.card.querySelector('[data-role="lane-candidates"]').textContent = String(status.lane.candidates);
-  view.card.querySelector('[data-role="lane-performance"]').textContent = performanceText(status.lane.fps, status.lane.latencyMs);
+  view.card.querySelector('[data-role="lane-candidates"]').textContent = status.lane.enabled && !status.service.ccncLane ? String(status.lane.candidates) : "—";
+  view.card.querySelector('[data-role="lane-performance"]').textContent = status.service.frontEnabled ? performanceText(status.lane.fps, status.lane.latencyMs) : "—";
 }
 
 function bsdSideLabel(result, configured) {
@@ -330,7 +359,7 @@ function renderBsd(view, status) {
     ? text("onnx_vision_bsd_monitoring", "Monitoring {side}", { side: sideText(status.bsd.side) })
     : status.bsd.configured ? text("onnx_vision_bsd_standby", "Standby") : text("onnx_vision_bsd_unconfigured", "Not configured");
   setChip(view.state, stateLabel, monitoring ? "info" : "");
-  view.summary.textContent = text("onnx_vision_bsd_summary", "Wide-camera blindspot detection runs only when lane-change conditions are met.");
+  view.summary.textContent = text("onnx_vision_bsd_summary", "V-ASM checks configured sides with estimated lane widths of at least 2 m.");
   for (const [side, sideView] of [["left", view.left], ["right", view.right]]) {
     const result = status.bsd[side];
     const configured = status.bsd.configuredSides.includes(side);
@@ -368,7 +397,7 @@ function createPanel(root) {
   const runtime = createRuntimeSection(documentRoot);
   const lane = createSection(
     documentRoot,
-    text("onnx_vision_lane_section", "Lane detection"),
+    text("onnx_vision_lane_section", "Front detection and lanes"),
     "lane",
     laneRows,
   );

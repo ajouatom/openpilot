@@ -92,7 +92,14 @@ export function normalizeOnnxVisionStatus(payload, options = {}) {
   const configuredSides = Array.isArray(status.configuredSides)
     ? status.configuredSides.map((side) => String(side)).filter((side) => side === "left" || side === "right")
     : [];
-  const laneFresh = lanePayload.resultFresh === true;
+  // Legacy services always ran the front recognizer and reported no feature flags.
+  const legacy = status.roadEnabled === undefined && status.obstacleEnabled === undefined && status.ccncLane === undefined;
+  const roadEnabled = legacy || status.roadEnabled === true;
+  const obstacleEnabled = status.obstacleEnabled === true;
+  const ccncLane = status.ccncLane === true;
+  const frontEnabled = roadEnabled || obstacleEnabled;
+  const laneEnabled = ccncLane || roadEnabled;
+  const laneFresh = laneEnabled && lanePayload.resultFresh === true;
   const laneModelReady = lanePayload.loaded === true;
   // Older services have no independent BSD switch.
   const bsdEnabled = status.bsdEnabled !== false;
@@ -101,8 +108,9 @@ export function normalizeOnnxVisionStatus(payload, options = {}) {
   const bsdCameraReady = camera.available === true;
 
   const lane = Object.freeze({
+    enabled: laneEnabled,
     cameraReady: laneCameraReady,
-    cameraError: String(lanePayload.cameraError || ""),
+    cameraError: frontEnabled ? String(lanePayload.cameraError || "") : "",
     cameraAgeSeconds: number(lanePayload.lastFrameAgeSeconds),
     left: Object.freeze({
       line: laneFresh ? laneLine(laneResult.leftLine) : "unknown",
@@ -149,10 +157,10 @@ export function normalizeOnnxVisionStatus(payload, options = {}) {
     lastAgeSeconds: number(bsdInference.lastAgeSeconds),
   });
 
-  const modelsReady = laneModelReady && (!bsdEnabled || bsdModelReady);
+  const modelsReady = (!frontEnabled || laneModelReady) && (!bsdEnabled || bsdModelReady);
   const state = !modelsReady
     ? ONNX_VISION_STATE.ATTENTION
-    : !(laneCameraReady && (!bsdEnabled || bsdCameraReady))
+    : (frontEnabled && !laneCameraReady) || (bsdEnabled && !bsdCameraReady)
       ? ONNX_VISION_STATE.WAITING
       : ONNX_VISION_STATE.READY;
 
@@ -162,11 +170,16 @@ export function normalizeOnnxVisionStatus(payload, options = {}) {
     raw: status,
     service: Object.freeze({
       modelsReady,
+      legacy,
+      frontEnabled,
+      roadEnabled,
+      obstacleEnabled,
+      ccncLane,
       bsdModelReady,
       laneModelReady,
       bsdModelPath: String(model.path || ""),
       bsdModelError: String(model.error || ""),
-      laneModelError: String(lanePayload.error || ""),
+      laneModelError: frontEnabled ? String(lanePayload.error || "") : "",
     }),
     lane,
     bsd,

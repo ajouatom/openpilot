@@ -44,7 +44,13 @@ fn fresh(received: Option<u64>, now: u64, timeout: u64) -> bool {
 /// The OEM colour wins; the recognizer's colour fills in where the car sends
 /// none (e.g. HDA1 without lane messages).
 pub fn merge_lane(current: i16, detected: i16, detected_color: i16) -> i16 {
-    if detected < 0 {
+    // Never combine the colour of one boundary with a contradictory
+    // classification from another, or downgrade a known OEM solid to dashed.
+    if detected < 0
+        || (current >= 10
+            && ((detected_color > 0 && current / 10 != detected_color)
+                || (current % 10 == 1 && detected == 0)))
+    {
         return current;
     }
     let color = if current >= 10 {
@@ -62,7 +68,7 @@ pub fn apply(mut state: car_state::Builder<'_>, result: Option<&VisionResult>, n
         return false;
     };
     let mut applied = false;
-    if result.lane_valid && fresh(result.lane_received, now, 4_000_000_000) {
+    if result.lane_valid && fresh(result.lane_received, now, 500_000_000) {
         if result.left_lane >= 0 {
             let previous = state.reborrow_as_reader().get_left_lane_line();
             state.set_left_lane_line(merge_lane(previous, result.left_lane, result.left_color));
@@ -135,7 +141,13 @@ mod lane_tests {
 
     #[test]
     fn oem_colour_wins_and_recognizer_colour_fills_in() {
-        assert_eq!(merge_lane(21, 0, 1), 20, "OEM yellow stays");
+        assert_eq!(
+            merge_lane(21, 0, 1),
+            21,
+            "a white dash cannot replace an OEM solid yellow"
+        );
+        assert_eq!(merge_lane(11, 0, 1), 11);
+        assert_eq!(merge_lane(10, 1, 1), 11);
         assert_eq!(merge_lane(0, 1, 2), 21, "no OEM colour: recognizer yellow");
         assert_eq!(merge_lane(0, 0, 0), 0);
         assert_eq!(merge_lane(-1, 1, 9), 1, "unknown colour codes are ignored");
@@ -151,6 +163,32 @@ mod lane_tests {
 mod bsd_tests {
     use super::*;
 
+    #[test]
+    fn do_not_extend_a_lane_if_the_publisher_stops() {
+        let vision = VisionResult {
+            left_lane: 1,
+            right_lane: -1,
+            left_color: 1,
+            right_color: 0,
+            lane_valid: true,
+            lane_received: Some(1_000_000_000),
+            left_blindspot: false,
+            right_blindspot: false,
+            blindspot_valid: false,
+            blindspot_received: None,
+            blindspot_received_by_side: [None; 2],
+        };
+        for (now, valid) in [
+            (999_999_999, false),
+            (1_500_000_000, true),
+            (1_500_000_001, false),
+        ] {
+            let mut m = capnp::message::Builder::new_default();
+            let mut state = m.init_root::<car_state::Builder>();
+            assert_eq!(apply(state.reborrow(), Some(&vision), now), valid);
+            assert_eq!(state.get_left_lane_line(), if valid { 11 } else { 0 });
+        }
+    }
     #[test]
     fn a_cleared_lost_or_expired_vision_result_never_clears_oem_bsd() {
         let now = 5_000_000_000;

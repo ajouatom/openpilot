@@ -100,6 +100,7 @@ pub struct Status {
     pub execution_ms: f64,
     pub validated: bool,
     pub link_warning: Option<LinkWarning>,
+    pub lane_audit: Option<[f32; 7]>,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct LinkWarning {
@@ -282,6 +283,7 @@ impl Runtime {
                 execution_ms: 0.0,
                 validated: false,
                 link_warning: None,
+                lane_audit: None,
             },
             detail: String::new(),
         })
@@ -303,6 +305,7 @@ impl Runtime {
         }
     }
     fn lost(&mut self, error: impl std::fmt::Display) {
+        self.status.lane_audit = None;
         let active = self.status.decision.source == Source::Jetlink;
         let active_frame = self
             .pending
@@ -460,6 +463,12 @@ impl Runtime {
                     eprintln!("{}", slow_frame_line(frame, &stages));
                 }
                 self.status.frame = frame;
+                self.status.lane_audit =
+                    if !discard && self.jetson_peer && sent_by == Source::Jetlink {
+                        model.adapter.lane_audit
+                    } else {
+                        None
+                    };
                 self.model = Some(model);
                 if discard {
                     None
@@ -493,6 +502,7 @@ impl Runtime {
         &self.selected_sha
     }
     pub fn begin(&mut self, input: FrameInput, warp: impl FnOnce() -> Result<Vec<u8>, Error>) {
+        self.status.lane_audit = None;
         let FrameInput {
             controls,
             frame,
