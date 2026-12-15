@@ -133,15 +133,14 @@ impl Navigation {
 
     pub fn update_route(&mut self, input: &Input<'_>) -> Result<(), Error> {
         if let Some(data) = input.segment {
-            // EV4 wraps padding after sparse route updates. Padding supplies no
-            // new route evidence and must not renew the existing route timeout.
-            let padding = self.ev4
-                && (1..=8).all(|index| {
-                    data.get(format!("BYTE_{index}").as_str())
-                        .copied()
-                        .unwrap_or(0.)
-                        == 255.
-                });
+            // Legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse route
+            // updates. It neither invalidates the route nor renews its timeout.
+            let padding = (1..=8).all(|index| {
+                data.get(format!("BYTE_{index}").as_str())
+                    .copied()
+                    .unwrap_or(0.)
+                    == 255.
+            });
             if input.segment_timestamp > self.segment_timestamp && !padding {
                 self.segment_timestamp = input.segment_timestamp;
                 let segment = Segment::decode(data)?;
