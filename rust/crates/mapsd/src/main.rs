@@ -285,6 +285,41 @@ fn external_guidance(instruction: Option<&Topic>) -> bool {
         || nav.get_all_maneuvers().is_ok_and(|list| !list.is_empty())
 }
 
+fn permits_stock_model(instruction: Option<&Topic>, external_route: bool) -> bool {
+    if external_route {
+        return false;
+    }
+    let Some(topic) = instruction else {
+        return true;
+    };
+    let Some(event::NavInstructionCarrot(Ok(nav))) =
+        topic.event().ok().and_then(|event| event.which().ok())
+    else {
+        return false;
+    };
+    let speed = nav.get_speed_limit();
+    // An otherwise empty message can be published while a speed event is
+    // active. Any unrecognized or nonempty guidance field keeps precedence.
+    speed.is_finite()
+        && speed > 0.
+        && nav.get_speed_limit_sign().is_ok()
+        && nav
+            .get_maneuver_type()
+            .is_ok_and(|kind| kind == "" || kind == "invalid")
+        && nav.get_maneuver_modifier().is_ok_and(|text| text == "")
+        && nav.get_maneuver_primary_text().is_ok_and(|text| text == "")
+        && nav
+            .get_maneuver_secondary_text()
+            .is_ok_and(|text| text == "")
+        && nav.get_maneuver_distance() == 0.
+        && nav.get_distance_remaining() == 0.
+        && nav.get_time_remaining() == 0.
+        && nav.get_time_remaining_typical() == 0.
+        && nav.get_all_maneuvers().is_ok_and(|list| list.is_empty())
+        && nav.get_lanes().is_ok_and(|list| list.is_empty())
+        && !nav.get_show_full()
+}
+
 fn route_claim_without_geometry(
     id: u64,
     valid: bool,
@@ -517,6 +552,7 @@ fn display_target_from_car(
         turn,
         view,
         continuity_lost,
+        selection_expired: false,
         horizon: if scale.highway() && !city {
             2_000.
         } else {
@@ -735,8 +771,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The onroad map panel: its route when that changed; its tiles come
         // from PanelTiles' own thread, so a slow download never delays the
         // model's map.
-        let stock_available =
-            (wanted || panel_style.is_some() || web_wanted) && tracker.is_none() && !instruction;
+        let external_source = stock_external_source(&sub, now);
+        let model_stock_available = permits_stock_model(
+            nav_instruction,
+            tracker.is_some() || invalid_external_route || external_source,
+        );
         let stock_allowed = stock_enabled
             && tracker.is_none()
             && text(&params, "NavDestination").is_empty()
@@ -748,7 +787,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let display_allowed = stock_allowed
             && !invalid_external_route
             && stock_available_for_web(true, tracker.as_ref(), nav_instruction)
-            && !stock_external_source(&sub, now);
+            && !external_source;
         let display_target = if display_allowed && (web_wanted || panel_style.is_some()) {
             // A held parking anchor is never evidence of a fresh vehicle position.
             let live = fix.as_ref().filter(|_| !position.held);
@@ -877,7 +916,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .as_ref()
             .zip(current)
             .filter(|(path, (motion, candidate))| {
-                if !stock_available || !(wanted || panel_style.is_some()) {
+                if !model_stock_available || !(wanted || panel_style.is_some()) {
                     return false;
                 }
                 // Retain the model's tighter pre-existing match window where it
@@ -1091,14 +1130,15 @@ mod tests {
     }
 
     #[test]
-    fn speed_limit_only_blocks_model_stock_but_allows_web_stock() {
+    fn speed_limit_only_allows_stock_model_without_an_external_route() {
         let state = instruction_state(true, |mut nav| {
             nav.set_maneuver_type("invalid");
             nav.set_speed_limit(13.89);
         });
         let instruction = fresh_instruction(state.topic("navInstructionCarrot").ok(), 1.5);
-        let model_instruction = instruction.is_some();
-        assert!(model_instruction);
+        assert!(instruction.is_some());
+        assert!(permits_stock_model(instruction, false));
+        assert!(!permits_stock_model(instruction, true));
         assert!(!external_guidance(instruction));
         assert!(stock_available_for_web(true, None, instruction));
         assert!(!stock_available_for_web(false, None, instruction));
@@ -1110,6 +1150,41 @@ mod tests {
             tracker.as_ref(),
             instruction
         ));
+    }
+
+    #[test]
+    fn stock_model_exception_requires_only_a_positive_speed_limit() {
+        for fill in [
+            (|mut nav: nav_instruction::Builder<'_>| nav.set_speed_limit(0.))
+                as fn(nav_instruction::Builder<'_>),
+            |mut nav| nav.set_speed_limit(f32::INFINITY),
+            |mut nav| nav.set_speed_limit(f32::NAN),
+            |mut nav| nav.set_maneuver_type("turn"),
+            |mut nav| nav.set_maneuver_modifier("left"),
+            |mut nav| nav.set_maneuver_primary_text("destination"),
+            |mut nav| nav.set_maneuver_secondary_text("keep right"),
+            |mut nav| nav.set_maneuver_distance(-1.),
+            |mut nav| nav.set_distance_remaining(f32::NAN),
+            |mut nav| nav.set_time_remaining(10.),
+            |mut nav| nav.set_time_remaining_typical(20.),
+            |mut nav| nav.set_show_full(true),
+            |nav| {
+                nav.init_all_maneuvers(1);
+            },
+            |nav| {
+                nav.init_lanes(1);
+            },
+        ] {
+            let state = instruction_state(true, |mut nav| {
+                nav.set_maneuver_type("invalid");
+                nav.set_speed_limit(8.333333);
+                fill(nav);
+            });
+            let instruction = fresh_instruction(state.topic("navInstructionCarrot").ok(), 1.5);
+            assert!(!permits_stock_model(instruction, false));
+        }
+        assert!(permits_stock_model(None, false));
+        assert!(!permits_stock_model(None, true));
     }
 
     #[test]

@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::path::Path;
 
 const RED: u32 = color(255, 65, 65, 255);
+const AMBER: u32 = color(255, 186, 65, 255);
 const GRAY: u32 = color(195, 195, 195, 230);
 const JETSON_TEMP_LIMIT: f64 = 70.0;
 const COMMA_TEMP_LIMIT: f64 = 65.0;
@@ -32,6 +33,7 @@ pub(crate) struct JetsonHud {
     pub badge: Option<Badge>,
     pub timing: Option<(String, u32)>,
     frame: Option<(String, u32)>,
+    link_warning: Option<&'static str>,
     jetson_temp: Option<f64>,
     comma_temp: Option<f64>,
     comma_cpu: Option<f64>,
@@ -71,6 +73,27 @@ fn timing(ms: Option<f32>) -> (String, u32) {
             (label, RED)
         }
         None => ("-- ms".into(), GRAY),
+    }
+}
+
+fn link_warning(link: &Value, model: &Value, sha: &str, now: f64) -> Option<&'static str> {
+    let generation = link["generation"].as_str()?;
+    if !status::fresh(model, now)
+        || model["sha256"].as_str()? != sha
+        || generation.is_empty()
+        || model["generation"].as_str()? != generation
+    {
+        return None;
+    }
+    let warning = &model["link_warning"];
+    let age = now - warning["observed_at"].as_f64()?;
+    if !(-0.1..openpilot_jetlink::runtime::LINK_WARNING_SECS).contains(&age) {
+        return None;
+    }
+    match warning["kind"].as_str()? {
+        "delay" => Some("Link delay"),
+        "unstable" => Some("Link unstable"),
+        _ => None,
     }
 }
 
@@ -133,6 +156,7 @@ impl JetsonHud {
         let model = status::read_fresh(Path::new(status::MODEL_STATUS), now);
         self.badge = status::badge(&saved, link, &model, now);
         self.timing = None;
+        self.link_warning = None;
         self.last_badge = None;
         let previous = self.frame.take();
         let Some(badge) = &mut self.badge else {
@@ -152,6 +176,7 @@ impl JetsonHud {
         };
         badge.text = connected_label(sha, context.big);
         badge.style = "active".into();
+        self.link_warning = link_warning(link, &model, sha, now);
         let mut elapsed = None;
         if let Some((generation, frame, ms)) = measurement(context, &model, sha) {
             if let Some((old_generation, old_frame)) = previous {
@@ -175,7 +200,11 @@ impl JetsonHud {
         delay: &str,
         delay_color: u32,
     ) -> Result<Rect, Error> {
-        let delay = format!("Latency {delay}");
+        let (delay, delay_color, outline) = match self.link_warning {
+            Some(warning) if delay == "-- ms" => (warning.into(), AMBER, AMBER),
+            Some(warning) => (format!("{warning} · {delay}"), AMBER, AMBER),
+            None => (format!("Latency {delay}"), delay_color, GREEN),
+        };
         let font = Font::SemiBold;
         let (jetson_temp, jetson_color) = metric(self.jetson_temp, JETSON_TEMP_LIMIT, "", "°C");
         let (comma_temp, comma_color) = metric(self.comma_temp, COMMA_TEMP_LIMIT, "COMMA ", "°C");
@@ -258,7 +287,7 @@ impl JetsonHud {
                 roundness: 0.18,
                 segments: 8,
                 thickness: 1.0,
-                color: GREEN,
+                color: outline,
             },
         )?;
         let mut y = f64::from(badge.y) + pad;
@@ -333,6 +362,33 @@ fn average(values: impl Iterator<Item = f64>) -> Option<f64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn jetlink_warning_requires_a_recent_observation_for_the_ready_model() {
+        let sha = jetson_pick::T6W5_SHA;
+        let link = json!({"generation":"live-session"});
+        let mut model = json!({"sha256":sha, "updated":20., "generation":"live-session",
+            "link_warning":{"kind":"delay", "observed_at":19.5, "frame_id":12860}});
+        assert_eq!(link_warning(&link, &model, sha, 20.0), Some("Link delay"));
+        model["link_warning"]["kind"] = json!("unstable");
+        assert_eq!(
+            link_warning(&link, &model, sha, 20.0),
+            Some("Link unstable")
+        );
+        assert_eq!(
+            link_warning(&link, &model, jetson_pick::N16_SHA, 20.0),
+            None
+        );
+        assert_eq!(link_warning(&link, &model, sha, 21.5), None);
+        model["updated"] = json!(10.0);
+        assert_eq!(link_warning(&link, &model, sha, 20.0), None);
+        model["updated"] = json!(20.0);
+        model["link_warning"]["observed_at"] = json!(21.0);
+        assert_eq!(link_warning(&link, &model, sha, 20.0), None);
+        model["link_warning"]["observed_at"] = json!(19.5);
+        model["generation"] = json!("old-session");
+        assert_eq!(link_warning(&link, &model, sha, 20.0), None);
+    }
 
     #[test]
     fn only_mici_t6w5_gets_the_short_connected_label() {
@@ -420,7 +476,11 @@ mod tests {
     fn jetson_temperature_reads_fresh_health_telemetry() {
         for (health, updated, expected) in [
             (json!({"temp_c": 64.25}), None, Some(64.25)),
-            (json!({"temp_c": 70.6, "age_s": 5.0}), Some(10.0), Some(70.6)),
+            (
+                json!({"temp_c": 70.6, "age_s": 5.0}),
+                Some(10.0),
+                Some(70.6),
+            ),
             (json!({"temp_c": 72.0, "age_s": 5.1}), None, None),
             (json!({"temp_c": 72.0, "age_s": 4.0}), Some(8.0), None),
             (json!({"temp_c": 72.0, "age_s": f64::NAN}), None, None),

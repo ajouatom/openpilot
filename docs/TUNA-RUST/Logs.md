@@ -65,3 +65,12 @@
 원본 로그, 영상, 위치, 판독 시각표와 결과 파일은 공개 저장소 밖에 보관하세요. 구간 다운로드는 Google Drive나 Road Viewer로 자동 업로드하지 않습니다.
 
 [구간 선택 코드](../../rust/crates/carrot-server/src/dashcam/download_range.rs) · [TAR 전송 코드](../../rust/crates/carrot-server/src/dashcam/download_stream.rs)
+
+## Jetlink 연결 지연 확인
+
+주차한 뒤 재부팅 전에 확인합니다. 콤마4의 임시 메모리에 다음 두 파일을 남깁니다.
+
+- `/dev/shm/carrot-jetlink-owner-diagnostics.jsonl`에는 USB 송수신 단계와 보조 응답 처리량이 남습니다.
+- `/dev/shm/carrot-jetlink-model-diagnostics.jsonl`에는 주행 모델에서 요청하고 결과를 받는 단계가 남습니다.
+
+프레임 번호와 부팅 후 단조 시각을 함께 대조하세요. 실패 시각, 수신이 멈춘 위치와 단계별 시간을 비교하면 지연 구간을 좁힐 수 있습니다. 두 파일은 각각 약 512KiB에서 교체하고 직전 파일을 하나 보관합니다. 대기열이 가득 차면 진단 일부가 빠질 수 있습니다. 이 기록에는 영상·위치·오류 응답 원문을 넣지 않으며 자동 전송하지 않습니다.

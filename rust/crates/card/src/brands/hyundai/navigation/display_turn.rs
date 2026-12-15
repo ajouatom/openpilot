@@ -17,6 +17,10 @@ const RETAIN_PAST: f64 = 20.;
 const NEARBY_TURN: f64 = 60.;
 const MIN_LOOKAHEAD_GAP: f64 = 120.;
 const MAX_LOOKAHEAD_OFFSET: u16 = 250;
+const MAX_LOOKAHEAD_INITIAL_OFFSET: u16 = 450;
+const MIN_EARLY_LOOKAHEAD_OBSERVATION: u64 = 50_000_000;
+const EARLY_LOOKAHEAD_PASS_AGE: u64 = 12 * SECOND;
+const EXPIRED_APPROACH_AGE: u64 = 12 * SECOND;
 const MAX_MERGE_OFFSET: u16 = 500;
 const MERGE_AGE: u64 = 2 * SECOND;
 const MERGE_AGREEMENT_METERS: f64 = 15.;
@@ -47,6 +51,14 @@ impl Point {
             && self.last_seen > self.first_seen
             && self.first_offset <= MAX_LOOKAHEAD_OFFSET
             && self.last_offset <= MAX_LOOKAHEAD_OFFSET
+    }
+
+    fn repeated_city_turn(&self) -> bool {
+        self.city
+            && self.side != 0
+            && self.first_offset <= MAX_LOOKAHEAD_INITIAL_OFFSET
+            && self.last_offset <= MAX_LOOKAHEAD_INITIAL_OFFSET
+            && self.last_seen.saturating_sub(self.first_seen) >= MIN_EARLY_LOOKAHEAD_OBSERVATION
     }
 }
 
@@ -101,9 +113,8 @@ pub(crate) struct DisplayTurns {
     road: Option<(u8, u64)>,
     position: Option<u64>,
     waiting_for_selection: bool,
-    // Remember only the selected path across a freshness expiry, so mapsd
-    // can hold a straight extension until it verifies fresh guidance.
-    interrupted_path: Option<u8>,
+    // Keep the identity and selection time. The expired points are discarded.
+    interrupted_selection: Option<Selection>,
     invalid_stub: Option<u64>,
     passed_turn: Option<(Point, u64)>,
     points: Vec<Point>,
@@ -184,7 +195,7 @@ impl DisplayTurns {
         if !self.live(now) {
             self.points.clear();
             self.merges.clear();
-            self.interrupted_path = None;
+            self.interrupted_selection = None;
         }
         if self
             .invalid_stub
@@ -196,13 +207,15 @@ impl DisplayTurns {
         if let Some(selection) = self.selection {
             match now.checked_sub(selection.stamp) {
                 Some(age) if age > ROUTE_AGE => {
-                    if self.points.iter().any(|point| !point.passed) {
-                        self.interrupted_path = Some(selection.path);
-                    }
+                    self.interrupted_selection = self
+                        .points
+                        .iter()
+                        .any(|point| !point.passed)
+                        .then_some(selection);
                     self.reset_selection();
                 }
                 None => {
-                    self.interrupted_path = None;
+                    self.interrupted_selection = None;
                     self.reset_selection();
                 }
                 _ => {}
@@ -229,20 +242,20 @@ impl DisplayTurns {
                 if self.position.is_none() {
                     self.points.clear();
                     self.merges.clear();
-                    self.interrupted_path = None;
+                    self.interrupted_selection = None;
                 }
             }
             0x4B9 => match (raw >> 22) & 3 {
                 0 | 2 => {
-                    self.interrupted_path = None;
+                    self.interrupted_selection = None;
                     self.reset_selection();
                 }
                 1 if !matches!(path, 0 | 63) && offset != 8191 => {
                     if self
-                        .interrupted_path
-                        .is_some_and(|previous| previous != path)
+                        .interrupted_selection
+                        .is_some_and(|previous| previous.path != path)
                     {
-                        self.interrupted_path = None;
+                        self.interrupted_selection = None;
                     }
                     if self.selection.is_none_or(|s| s.path != path) {
                         self.reset_selection();
@@ -360,13 +373,18 @@ impl DisplayTurns {
 
     pub(crate) fn preview(&self, route: Route, control_side: u8, control_distance: f32) -> Preview {
         let now = self.tick.unwrap_or_default();
+        let expired = self.interrupted_selection.filter(|s| {
+            self.selection.is_none()
+                && self.live(now)
+                && fresh(now, s.stamp, ROUTE_AGE + EXPIRED_APPROACH_AGE)
+        });
         let (status, epoch) = match (route, self.selection) {
             (Route::Recalculating(_), _) => (3, 0),
             (Route::Idle, _) => (1, 0),
             (Route::Active(_), Some(s)) if self.live(now) => (2, s.epoch),
             (Route::Active(_), Some(s)) => (4, s.epoch),
             (Route::Active(_), None) if self.waiting_for_selection => (4, 0),
-            (Route::Active(_), None) => (1, 0),
+            (Route::Active(_), None) => (1, expired.map_or(0, |s| s.epoch)),
         };
         let turn = (status == 2)
             .then(|| self.closest_turn(now, control_side, control_distance))
@@ -375,7 +393,8 @@ impl DisplayTurns {
             status,
             epoch,
             turn,
-            continuity_lost: status == 2 && self.interrupted_path.is_some(),
+            continuity_lost: (status == 1 && epoch != 0)
+                || (status == 2 && self.interrupted_selection.is_some()),
             merge: match self.merges.as_slice() {
                 [point]
                     if status == 2
@@ -420,6 +439,7 @@ impl DisplayTurns {
             distance <= 1000.
         };
         let confirmed_after_pass = self.passed_turn.is_none_or(|(passed, at)| {
+            let gap = point.target - passed.target;
             point.last_seen > at
                 // A distinct next junction can finish its A9 burst before the
                 // preceding junction is passed. Require both near turns to
@@ -427,7 +447,20 @@ impl DisplayTurns {
                 || (point.confirmed_near_city_turn()
                     && passed.confirmed_near_city_turn()
                     && point.first_seen > passed.first_seen
-                    && point.target - passed.target >= MIN_LOOKAHEAD_GAP)
+                    && gap >= MIN_LOOKAHEAD_GAP)
+                // A brief burst may record an opposite-direction turn well
+                // before the previous turn. Only offer it near that passage.
+                // mapsd also requires observed passage on the matched road
+                // and verifies the next turn at the first mapped junction.
+                || (point.repeated_city_turn()
+                    && passed.repeated_city_turn()
+                    && f64::from(passed.first_offset) >= NEARBY_TURN
+                    && point.side != passed.side
+                    && point.first_seen > passed.last_seen
+                    && gap >= NEARBY_TURN
+                    && (point.first_offset > MAX_LOOKAHEAD_OFFSET
+                        || passed.first_offset > MAX_LOOKAHEAD_OFFSET)
+                    && fresh(now, at, EARLY_LOOKAHEAD_PASS_AGE))
         });
         Some(Turn {
             first_seen: point.first_seen,
@@ -723,6 +756,31 @@ mod tests {
     }
 
     #[test]
+    fn early_opposite_city_bursts_are_eligible_only_around_the_preceding_pass() {
+        for (angle, offset, repeat, connectable) in [
+            (64, 340, true, true),
+            (-64, 340, true, false),
+            (64, 340, false, false),
+            (64, 451, true, false),
+            (64, 240, true, false),
+        ] {
+            let mut driver = Driver::default();
+            driver.tick(1_000, 0., vec![frame(0x4B9, ACTIVE), city(-64, 185)]);
+            driver.tick(1_100, 0., vec![city(-64, 185)]);
+            driver.tick(1_200, 0., vec![city(angle, offset)]);
+            if repeat {
+                driver.tick(1_300, 0., vec![city(angle, offset)]);
+            }
+            let before = driver.drive(12, 30.).turn.unwrap();
+            assert_eq!(before.first_seen, 1_000 * MS);
+            let after = driver.drive(1, 30.).turn.unwrap();
+            assert_eq!(after.first_seen, 1_200 * MS);
+            assert_eq!(after.connectable, connectable, "offset {offset}");
+            assert!(!driver.drive(25, 0.).turn.unwrap().connectable);
+        }
+    }
+
+    #[test]
     fn pre_pass_lookahead_does_not_override_ambiguity() {
         let mut driver = Driver::default();
         driver.tick(1000, 0., vec![frame(0x4B9, ACTIVE), city(-64, 25)]);
@@ -965,8 +1023,25 @@ mod tests {
         let expired = driver.tick(46_500, speed, vec![]);
         assert_eq!(expired.status, 1);
         assert!(expired.turn.is_none());
-        assert!(!expired.continuity_lost);
+        assert_eq!(expired.continuity_lost, speed == 0.);
+        assert_eq!(expired.epoch, if speed == 0. { 1_000 * MS } else { 0 });
         driver
+    }
+
+    #[test]
+    fn expired_approach_identity_has_a_fixed_deadline_and_no_turn() {
+        let mut driver = expired_selection(0.);
+        while driver.ms < 58_000 {
+            let preview = driver.tick(driver.ms + 500, 0., vec![city(64, 100)]);
+            assert_eq!(preview.epoch, 1_000 * MS);
+            assert!(preview.continuity_lost);
+            assert!(preview.turn.is_none());
+            assert!(preview.merge.is_none());
+        }
+        let preview = driver.tick(58_500, 0., vec![city(64, 100)]);
+        assert_eq!(preview.epoch, 0);
+        assert!(!preview.continuity_lost);
+        assert!(preview.turn.is_none());
     }
 
     #[test]

@@ -14,6 +14,9 @@ const SNAP: f64 = 2.5;
 const AHEAD: f64 = 192.;
 const DISPLAY_AHEAD: f64 = 500.;
 const DISPLAY_STRAIGHT_DEGREES: f64 = 20.;
+const DISPLAY_CITY_TURN_MIN: f64 = 35.;
+const SHALLOW_TURN_WINDOW: f64 = 15.;
+const SHALLOW_THROUGH_DEGREES: f64 = 15.;
 const DISPLAY_TURN_TAIL: f64 = 90.;
 const CITY_TURN_TAIL: f64 = 500.;
 const RAMP_TAIL: f64 = 1_000.;
@@ -486,7 +489,7 @@ impl Graph {
             let at_exit =
                 branch.is_none() && traveled >= 1. && (traveled - exit.distance).abs() <= window;
             let turn_range = if exit.city_turn {
-                45. ..=135.
+                (if guided { DISPLAY_CITY_TURN_MIN } else { 45. })..=135.
             } else {
                 16. ..=115.
             };
@@ -494,7 +497,7 @@ impl Graph {
                 .iter()
                 .filter(|(angle, _)| turn_range.contains(&(direction * angle)));
             let next = if at_exit && choices.len() >= 2 {
-                if let Some(&(_, next)) = side.next() {
+                if let Some(&(angle, next)) = side.next() {
                     let same_side_competitor = side.next().is_some();
                     if first_junction.is_some_and(|node| node != current)
                         || same_side_competitor
@@ -516,6 +519,21 @@ impl Graph {
                         .copied()
                         .filter(|&(angle, id)| id != next && angle.abs() <= 32.)
                         .collect::<Vec<_>>();
+                    if guided && exit.city_turn && angle.abs() < 45. {
+                        // A shallow city turn needs a distinct through road and
+                        // tighter distance agreement. A second shallow fork
+                        // can make this ambiguous even below the turn minimum.
+                        let shallow_competitor = choices.iter().any(|&(angle, id)| {
+                            id != next && direction * angle > SHALLOW_THROUGH_DEGREES
+                        });
+                        if through.len() != 1
+                            || through[0].0.abs() > SHALLOW_THROUGH_DEGREES
+                            || (traveled - exit.distance).abs() > SHALLOW_TURN_WINDOW
+                            || shallow_competitor
+                        {
+                            return None;
+                        }
+                    }
                     if through.len() > 1 {
                         if let Some(result) = guidance.as_deref_mut() {
                             result.failure = MatchFailure::CompetingJunction;
@@ -833,7 +851,7 @@ impl Graph {
         let mut traveled = distance(snapped, self.nodes[current].0);
         let direction = if exit.side == 1 { -1. } else { 1. };
         let angles = if exit.city_turn {
-            45. ..=135.
+            DISPLAY_CITY_TURN_MIN..=135.
         } else {
             16. ..=115.
         };
@@ -1120,6 +1138,40 @@ mod tests {
             g.edge(a, b, 0, 0);
         }
         g
+    }
+
+    #[test]
+    fn shallow_city_turns_require_a_unique_near_display_branch() {
+        for (sign, side) in [(-1., 1), (1., 2)] {
+            let mut graph = Graph::default();
+            for (a, b) in [
+                ([0., -30.], [0., 80.]),
+                ([0., 80.], [0., 300.]),
+                ([0., 80.], [sign * 80., 180.]),
+                ([sign * 80., 180.], [sign * 240., 380.]),
+            ] {
+                graph.edge(a, b, 0, 1);
+            }
+            let request = |distance, connectable| DisplayRequest {
+                horizon: 500.,
+                turn: Exit::display(side, distance, true),
+                connectable,
+                stop_at_junction: false,
+            };
+            let matched = |graph: &Graph, query| {
+                graph
+                    .trace_display(0., query, true)
+                    .and_then(|path| path.turn)
+            };
+            assert_eq!(matched(&graph, request(88., true)), Some([0., 80.]));
+            assert_eq!(matched(&graph, request(97., true)), None);
+            assert_eq!(matched(&graph, request(88., false)), None);
+            assert!(graph
+                .model_trace(0., Exit::city_turn(side, 88.).unwrap())
+                .is_none());
+            graph.edge([0., 80.], [sign * 66., 180.], 0, 1);
+            assert_eq!(matched(&graph, request(88., true)), None);
+        }
     }
 
     #[test]

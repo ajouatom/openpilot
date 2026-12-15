@@ -1,6 +1,8 @@
 //! The car's checked 0x374 feed can locate the web map even before it
 //! supplies a course. Nothing in this module feeds navd or the model.
-use super::{car_state, display, display_target_from_car, NavigationPosition, Position, Target};
+use super::{
+    car_state, display, display_target_from_car, Motion, NavigationPosition, Position, Target,
+};
 use car_state::GearShifter::{Drive, Park};
 use openpilot_mapsd::renderer::LocationMarker;
 use openpilot_navd::position::MAX_LATITUDE;
@@ -84,10 +86,12 @@ impl VehicleDisplay {
                 && (0. ..=90.).contains(&f.speed)
         });
         let active = !parked && status == 2 && epoch != 0;
-        if !active && vehicle.is_none() {
+        let expired = !parked && status == 1 && epoch != 0 && nav.get_display_continuity_lost();
+        let route_idle = !parked && status == 1 && fused.is_some();
+        if !active && !route_idle && !expired && vehicle.is_none() {
             return display_target_from_car(car, fresh, now, fused, &mut self.scale);
         }
-        let headed = fused.filter(|f| active && f.bearing.is_finite());
+        let headed = fused.filter(|f| (active || expired) && f.bearing.is_finite());
         let fix = headed.or(vehicle.as_ref()).or(fused);
         let Some(fix) = fix else {
             if let Some((old, stamp, pose, view)) = previous.filter(|(old, stamp, ..)| {
@@ -114,6 +118,30 @@ impl VehicleDisplay {
                 }
             }
             return target;
+        }
+        if expired
+            && !car.get_standstill()
+            && speed >= super::MIN_SPEED
+            && fix.speed >= super::MIN_SPEED
+            && fix.bearing.is_finite()
+        {
+            return Target::Active {
+                epoch,
+                motion: Motion {
+                    pose: Position {
+                        longitude: fix.longitude,
+                        latitude: fix.latitude,
+                        bearing: fix.bearing,
+                    },
+                    speed: fix.speed,
+                },
+                turn: None,
+                merge: None,
+                view: self.scale.update(now, speed, None),
+                horizon: 0.,
+                continuity_lost: true,
+                selection_expired: true,
+            };
         }
         // A north-up locator has no direction or inferred route, including
         // when the car has a position but guidance has not started yet.
@@ -254,6 +282,52 @@ mod tests {
                 if motion.pose.bearing == expected
                 && motion.pose.latitude == input.map_or(37., |f| f.latitude)));
         }
+    }
+
+    #[test]
+    fn expired_selection_uses_fresh_position_without_reusing_the_turn_or_heading() {
+        let mut message = sample();
+        let mut car = message.get_root::<car_state::Builder>().unwrap();
+        car.reborrow().get_vehicle_gps().unwrap().set_valid(false);
+        let mut nav = car.reborrow().get_vehicle_navi_display_route();
+        nav.set_display_status(1);
+        nav.set_display_continuity_lost(true);
+        nav.set_display_turn_side(2);
+        nav.set_display_turn_distance(300.);
+        let fused = NavigationPosition {
+            latitude: 37.,
+            longitude: 127.,
+            bearing: 93.,
+            time: 10.,
+            fix_time: 10.,
+            speed: 20.,
+        };
+        let mut display = VehicleDisplay::default();
+        let target = display.target(car.reborrow_as_reader(), true, 10.1, Some(&fused), false);
+        assert!(matches!(
+            target,
+            Target::Active {
+                epoch: 1,
+                selection_expired: true,
+                turn: None,
+                merge: None,
+                ..
+            }
+        ));
+        let mut nav = car.reborrow().get_vehicle_navi_display_route();
+        nav.set_display_start_mono_time(0);
+        nav.set_display_continuity_lost(false);
+        assert!(matches!(
+            display.target(car.reborrow_as_reader(), true, 10.2, Some(&fused), false),
+            Target::Area { marker: LocationMarker::Dot, pose, .. } if pose.bearing == 0.
+        ));
+        assert!(matches!(
+            display.target(car.into_reader(), true, 12., Some(&fused), false),
+            Target::Status {
+                reason: "route",
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -191,8 +191,21 @@ impl ProxyClient {
         deadline: Deadline,
         reset: bool,
     ) -> Result<Vec<f32>, Error> {
-        let result = self.infer_inner(frame, warped, packed, deadline, reset);
+        let mut trace = crate::fault::FrameTrace::new(frame);
+        self.infer_traced(frame, warped, packed, deadline, reset, &mut trace)
+    }
+    pub(crate) fn infer_traced(
+        &mut self,
+        frame: u32,
+        warped: &[u8],
+        packed: &[f32],
+        deadline: Deadline,
+        reset: bool,
+        trace: &mut crate::fault::FrameTrace,
+    ) -> Result<Vec<f32>, Error> {
+        let result = self.infer_inner(frame, warped, packed, deadline, reset, trace);
         if result.is_err() {
+            trace.mark_failed();
             self.close();
         }
         result
@@ -204,7 +217,9 @@ impl ProxyClient {
         packed: &[f32],
         deadline: Deadline,
         reset: bool,
+        trace: &mut crate::fault::FrameTrace,
     ) -> Result<Vec<f32>, Error> {
+        trace.stage("ipc_prepare");
         self.session.check_input(warped, packed)?;
         let stream = self.stream.as_mut().ok_or(Error::Closed)?;
         let request = if let Some(shared) = &mut self.shared {
@@ -218,8 +233,11 @@ impl ProxyClient {
             }
             request
         };
+        trace.stage("ipc_send");
         send_packet(stream, &request, deadline)?;
+        trace.stage("ipc_receive");
         let reply = recv_packet(stream, deadline)?;
+        trace.stage("ipc_validate");
         if reply.len() != 21 + self.session.spec.output_count()? * 4
             || reply[0] != b'R'
             || reply[1..17] != self.generation

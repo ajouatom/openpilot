@@ -3,6 +3,7 @@
 use crate::{
     adapter::Adapter,
     contract,
+    fault::{Diagnostics, FrameTrace},
     rpc::ProxyClient,
     transition::{ControlState, Decision, Outcome, Phase, Source, Transition},
     Deadline, Error,
@@ -33,6 +34,7 @@ enum Work {
         started: Instant,
         /// When the frame thread handed the warped frame to the worker.
         prepared: Instant,
+        trace: FrameTrace,
     },
 }
 /// Where one peer frame spent its time, in the order it happened: camera warp
@@ -78,7 +80,16 @@ pub struct Status {
     pub frame: u32,
     pub execution_ms: f64,
     pub validated: bool,
+    pub link_warning: Option<LinkWarning>,
 }
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct LinkWarning {
+    pub kind: &'static str,
+    pub observed_at: f64,
+    pub frame_id: u32,
+}
+
+pub const LINK_WARNING_SECS: f64 = 2.0;
 pub struct FrameInput {
     pub controls: ControlState,
     pub frame: u32,
@@ -168,6 +179,7 @@ pub struct Runtime {
     deadline: Deadline,
     started: Instant,
     slow_logged: Option<Instant>,
+    late_streak: u32,
     /// A shadow frame (sent while the internal model is published) answered
     /// within `PROBE_BUDGET` since the last loss. Joining waits for it, so a
     /// peer that stopped answering never blocks the frame thread.
@@ -180,6 +192,8 @@ pub struct Runtime {
     /// Stage times of the peer frame collected since the last `begin`.
     last_stages: Option<Stages>,
     frame: u32,
+    trace: FrameTrace,
+    diagnostics: Diagnostics,
     pub status: Status,
     pub detail: String,
 }
@@ -188,12 +202,14 @@ impl Runtime {
     pub fn new(path: &Path) -> Result<Self, Error> {
         let (work_tx, work_rx) = mpsc::sync_channel::<Work>(1);
         let (result_tx, results) = mpsc::sync_channel(1);
+        let diagnostics = Diagnostics::start(path, "carrot-jetlink-model-diagnostics.jsonl");
+        let worker_diagnostics = diagnostics.clone();
         let worker = thread::Builder::new()
             .name("jetlink-rpc".into())
             .spawn(move || {
                 crate::platform::frame_worker();
                 while let Ok(work) = work_rx.recv() {
-                    let result = execute(work);
+                    let result = execute(work, &worker_diagnostics);
                     if result_tx.send(result).is_err() {
                         break;
                     }
@@ -222,12 +238,15 @@ impl Runtime {
             deadline: Deadline(0),
             started: now,
             slow_logged: None,
+            late_streak: 0,
             probe_passed: false,
             shadow_streak: 0,
             navigation_model: false,
             speed: SpeedGate::default(),
             last_stages: None,
             frame: 0,
+            trace: FrameTrace::new(0),
+            diagnostics,
             status: Status {
                 decision: Decision {
                     source: Source::Native,
@@ -239,6 +258,7 @@ impl Runtime {
                 frame: 0,
                 execution_ms: 0.0,
                 validated: false,
+                link_warning: None,
             },
             detail: String::new(),
         })
@@ -261,6 +281,7 @@ impl Runtime {
     }
     fn lost(&mut self, error: impl std::fmt::Display) {
         if self.status.decision.source == Source::Jetlink {
+            self.warn_link("unstable", self.frame);
             let fault = self.path.with_file_name("carrot-jetlink-fault");
             if let Err(error) = crate::fault::write(&fault, crate::now_ns() as f64 * 1e-9) {
                 eprintln!("could not persist active Jetlink fault: {error}");
@@ -268,6 +289,7 @@ impl Runtime {
         }
         self.detail = error.to_string().chars().take(240).collect();
         self.probe_passed = false;
+        self.late_streak = 0;
         self.shadow_streak = 0;
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
@@ -276,6 +298,13 @@ impl Runtime {
         self.abandoned = true;
         self.retry_at = Instant::now() + Duration::from_secs(5);
         // A cancelled worker is drained before any new work is submitted.
+    }
+    fn warn_link(&mut self, kind: &'static str, frame_id: u32) {
+        self.status.link_warning = Some(LinkWarning {
+            kind,
+            observed_at: crate::now_ns() as f64 * 1e-9,
+            frame_id,
+        });
     }
     fn collect(&mut self, result: Result<Complete, Error>) -> Option<DrivingPrediction> {
         let was_connecting = self.connecting;
@@ -287,6 +316,7 @@ impl Runtime {
         }
         match result {
             Ok(Complete::Connected(model)) => {
+                self.status.link_warning = None;
                 self.status.generation = crate::rpc::encode_generation(model.client.generation);
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
@@ -331,6 +361,19 @@ impl Runtime {
                     eprintln!("{}", self.detail);
                 }
                 self.status.execution_ms = elapsed.as_secs_f64() * 1000.0;
+                if elapsed > WARM_FRAME && self.status.decision.source == Source::Jetlink {
+                    self.late_streak = self.late_streak.saturating_add(1);
+                    self.warn_link(
+                        if self.late_streak >= 2 {
+                            "unstable"
+                        } else {
+                            "delay"
+                        },
+                        frame,
+                    );
+                } else {
+                    self.late_streak = 0;
+                }
                 // As carrot's model.py: a frame over 50 ms is reported, at most
                 // once a second, and still used.
                 if elapsed > Duration::from_millis(50)
@@ -380,6 +423,7 @@ impl Runtime {
         self.last_stages = None;
         self.deadline = Deadline(crate::now_ns().saturating_add(FRAME_BUDGET_NS));
         self.frame = frame;
+        self.trace = FrameTrace::new(frame);
         self.controls = controls;
         if self.pending || self.connecting {
             match self.results.try_recv() {
@@ -443,7 +487,9 @@ impl Runtime {
         } else {
             navigation
         };
+        self.trace.stage("warp");
         let prepared = warp().and_then(|warped| {
+            self.trace.stage("pack");
             let packed = model.adapter.prepare_session(
                 &warped,
                 desire,
@@ -456,6 +502,7 @@ impl Runtime {
         });
         match prepared {
             Ok((warped, packed)) => {
+                self.trace.stage("rpc_handoff");
                 match self.send(Work::Infer {
                     model,
                     warped,
@@ -465,12 +512,13 @@ impl Runtime {
                     deadline: self.deadline,
                     started: self.started,
                     prepared: Instant::now(),
+                    trace: self.trace,
                 }) {
                     Ok(()) => self.pending = true,
-                    Err(error) => self.lost(error),
+                    Err(error) => self.frame_failed(error),
                 }
             }
-            Err(error) => self.lost(error),
+            Err(error) => self.frame_failed(error),
         }
     }
     /// Warp, hand-off, round trip and parse of this iteration's peer frame in
@@ -508,6 +556,8 @@ impl Runtime {
             return native;
         }
         if !self.pending {
+            self.trace.stage("no_external_frame");
+            self.diagnostics.record(self.trace, "primary_failed", None);
             self.lost("No external frame available");
             return native;
         }
@@ -523,27 +573,37 @@ impl Runtime {
                     return native;
                 }
                 if self.status.frame != self.frame || crate::now_ns() > self.deadline.0 {
-                    self.lost(Error::Deadline);
+                    self.trace.stage("frame_deadline_or_identity");
+                    self.frame_failed(Error::Deadline);
                     native
                 } else {
                     output
                 }
             }
             Err(error) => {
-                self.lost(error);
+                self.trace.stage("frame_thread_wait");
+                self.frame_failed(error);
                 native
             }
         }
     }
     pub fn valid_at_publish(&mut self) -> bool {
         if self.status.decision.source == Source::Jetlink && crate::now_ns() > self.deadline.0 {
+            self.trace.stage("publication_deadline");
+            self.diagnostics
+                .record(self.trace, "primary_failed", Some(&Error::Deadline));
             self.lost("Jetlink publication exceeded its frame budget");
             return false;
         }
         !(self.status.decision.loss_latched && crate::now_ns() > self.deadline.0)
     }
+    fn frame_failed(&mut self, error: Error) {
+        self.diagnostics
+            .record(self.trace, "primary_failed", Some(&error));
+        self.lost(error);
+    }
 }
-fn execute(work: Work) -> Result<Complete, Error> {
+fn execute(work: Work, diagnostics: &Diagnostics) -> Result<Complete, Error> {
     match work {
         Work::Connect(path) => {
             let client = ProxyClient::connect(&path)?;
@@ -559,18 +619,31 @@ fn execute(work: Work) -> Result<Complete, Error> {
             deadline,
             started,
             prepared,
+            mut trace,
         } => {
             let picked_up = Instant::now();
             model.client.set_source_sof(source_sof);
-            let values = model.client.infer(
-                frame,
-                &warped,
-                &packed,
-                deadline,
-                model.adapter.reset_next(),
-            )?;
-            let replied = Instant::now();
-            let output = Box::new(model.adapter.parse(&values, deadline)?);
+            let parsed = (|| {
+                let values = model.client.infer_traced(
+                    frame,
+                    &warped,
+                    &packed,
+                    deadline,
+                    model.adapter.reset_next(),
+                    &mut trace,
+                )?;
+                let replied = Instant::now();
+                trace.stage("parse");
+                let output = Box::new(model.adapter.parse(&values, deadline)?);
+                Ok::<_, Error>((output, replied))
+            })();
+            let (output, replied) = match parsed {
+                Ok(output) => output,
+                Err(error) => {
+                    diagnostics.record(trace, "primary_failed", Some(&error));
+                    return Err(error);
+                }
+            };
             Ok(Complete::Inferred {
                 model,
                 output,

@@ -26,6 +26,7 @@ const TURN_EXIT_DEGREES: f64 = 20.;
 const TURN_EXIT_SETTLE_SECONDS: f64 = 0.5;
 const STRAIGHT_REFRESH_METERS: f64 = 140.;
 const STRAIGHT_REFRESH_PROGRESS: f64 = 50.;
+const EXPIRED_APPROACH_METERS: f64 = 120.;
 const MERGE_MAX_AGE_NS: u64 = 2_000_000_000;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -331,7 +332,7 @@ pub struct StockDisplay {
     deviation_since: Option<f64>,
     last_sample: Option<f64>,
     deviated_at: Option<f64>,
-    turn_after: Option<(u64, Option<u64>)>,
+    turn_after: Option<u64>,
     passed_exit: Option<(u64, u8)>,
     passed_at_ns: u64,
     last_passed_city_turn: Option<u64>,
@@ -343,6 +344,7 @@ pub struct StockDisplay {
     match_failure: Option<MatchFailure>,
     merge: Option<MergeNotice>,
     ramp_notice: Option<TurnNotice>,
+    selection_expired: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -353,6 +355,97 @@ pub enum Preview<'a> {
 }
 
 impl StockDisplay {
+    pub fn expired_approach(
+        &mut self,
+        epoch: u64,
+        now: f64,
+        motion: Motion,
+        match_path: impl FnOnce(Position, DisplayRequest) -> Result<GuidanceMatch, Error>,
+    ) -> Vec<[f64; 2]> {
+        // Take the old route out of the normal guidance path immediately.
+        let old = self.path.take().filter(|path| {
+            self.epoch == epoch
+                && self.deviation_since.is_none()
+                && self.deviated_at.is_none()
+                && self
+                    .last_sample
+                    .is_some_and(|at| (0. ..=DEVIATION_MAX_SAMPLE_GAP).contains(&(now - at)))
+                && path.passed_at.is_none()
+                && path.awaiting_since.is_none()
+                && path.distance_mismatch_since.is_none()
+        });
+        let epoch = self.epoch;
+        *self = Self {
+            epoch,
+            selection_expired: true,
+            ..Self::default()
+        };
+        let Some(mut old) = old else {
+            return Vec::new();
+        };
+        if let Some(branch) = old.turn_at {
+            let cutoff = branch - DISTANCE_TOLERANCE;
+            let end = old.distances.partition_point(|&at| at <= cutoff);
+            if end == 0 {
+                return Vec::new();
+            }
+            let [lon, lat] = old.geometry.points[end - 1];
+            let [next_lon, next_lat] = old.geometry.points[end];
+            let fraction =
+                (cutoff - old.distances[end - 1]) / (old.distances[end] - old.distances[end - 1]);
+            let delta_lon = (next_lon - lon + 180.).rem_euclid(360.) - 180.;
+            old.geometry.points.truncate(end);
+            if fraction > 0. {
+                old.geometry.points.push([
+                    (lon + fraction * delta_lon + 180.).rem_euclid(360.) - 180.,
+                    lat + fraction * (next_lat - lat),
+                ]);
+            }
+            let Some(path) = Path::new(
+                DisplayPath {
+                    points: old.geometry.points,
+                    turn: None,
+                },
+                motion,
+                None,
+            ) else {
+                return Vec::new();
+            };
+            old = path;
+        }
+        let Some(projection) = old.project(motion.pose).filter(|p| {
+            !p.past_end && p.distance <= DISPLAY_MATCH_METERS && !p.heading_disagrees(motion.speed)
+        }) else {
+            return Vec::new();
+        };
+        let horizon = EXPIRED_APPROACH_METERS
+            .min(old.distances.last().copied().unwrap_or_default() - projection.progress);
+        if horizon < 25. {
+            return Vec::new();
+        }
+        let request = DisplayRequest {
+            horizon,
+            turn: None,
+            connectable: false,
+            stop_at_junction: true,
+        };
+        let Some(path) = match_path(motion.pose, request)
+            .ok()
+            .and_then(|matched| matched.path)
+            .filter(|geometry| geometry.turn.is_none())
+            .and_then(|geometry| Path::new(geometry, motion, None))
+            .filter(|path| old.same_road(path, motion.pose))
+        else {
+            return Vec::new();
+        };
+        // Retain only the pre-expiry approach as the bound for another tick.
+        old.turn_candidate = None;
+        old.turn_city = false;
+        self.path = Some(old);
+        self.last_sample = Some(now);
+        path.geometry.points
+    }
+
     pub fn connected(&self) -> bool {
         self.connected
     }
@@ -374,6 +467,12 @@ impl StockDisplay {
             || self.path.as_ref().is_some_and(|path| {
                 path.turn_candidate == Some(turn.identity()) && path.passed_at.is_some()
             })
+    }
+
+    pub fn show_turn(&self, turn: TurnCandidate) -> bool {
+        !self.selection_expired
+            && self.turn_after.is_none_or(|stamp| turn.stamp > stamp)
+            && !self.passed(turn)
     }
 
     // The card checks the separation and CAN observations before marking a
@@ -460,7 +559,7 @@ impl StockDisplay {
         request: Option<DisplayRequest>,
         mut match_path: impl FnMut(Position, DisplayRequest) -> Result<GuidanceMatch, Error>,
     ) -> Result<Preview<'_>, Error> {
-        if self.epoch != epoch {
+        if self.epoch != epoch || self.selection_expired {
             *self = Self {
                 epoch,
                 merge: self.merge,
@@ -498,14 +597,7 @@ impl StockDisplay {
         self.connected = false;
         // Keep the cutoff for the rest of this epoch, including after a timeout
         // or after a newer candidate releases the latch.
-        turn = turn.filter(|candidate| {
-            self.turn_after.is_none_or(|(at, departed_city_turn)| {
-                candidate.stamp > at
-                    || (guided
-                        && request.connectable
-                        && Self::is_buffered_followup(Some(*candidate), departed_city_turn))
-            })
-        });
+        turn = turn.filter(|candidate| self.turn_after.is_none_or(|at| candidate.stamp > at));
         if let Some(at) = self.deviated_at {
             if now - at < DEVIATION_RELEASE_SECONDS && turn.is_none() {
                 return Ok(Preview::Deviated);
@@ -596,7 +688,7 @@ impl StockDisplay {
                         self.missed_guidance = true;
                         self.continuity_restored = false;
                     }
-                    self.turn_after = Some(((now * 1e9).round() as u64, path.city_turn_stamp()));
+                    self.turn_after = Some((now * 1e9).round() as u64);
                     self.path = None;
                     self.deviated_at = Some(now);
                     return Ok(Preview::Deviated);
@@ -791,6 +883,58 @@ mod tests {
                 turn: None,
             }
         }))
+    }
+
+    #[test]
+    fn expired_approach_keeps_only_the_current_road_and_cannot_reappear_after_departure() {
+        let mut display = StockDisplay::default();
+        let candidate = turn(2, 180., 1);
+        display
+            .update_guidance(
+                1,
+                46.,
+                motion(0., 0., 0.),
+                candidate,
+                1_000_000_000,
+                DisplayRequest {
+                    horizon: 500.,
+                    turn: candidate.map(|c| c.exit),
+                    connectable: true,
+                    stop_at_junction: false,
+                },
+                |_, _| {
+                    Ok(Some(DisplayPath {
+                        points: vec![point(0., -25.), point(0., 180.), point(200., 180.)],
+                        turn: Some(point(0., 180.)),
+                    }))
+                },
+            )
+            .unwrap();
+        assert!(display.connected());
+
+        for (time, north, expected_horizon) in [(46.25, 10., 120.), (46.5, 55., 95.)] {
+            let line = display.expired_approach(1, time, motion(0., north, 0.), |_, query| {
+                assert!(query.stop_at_junction && !query.connectable && query.turn.is_none());
+                assert!((query.horizon - expected_horizon).abs() < 0.01);
+                Ok(GuidanceMatch {
+                    path: Some(DisplayPath {
+                        points: vec![point(0., north), point(0., north + query.horizon)],
+                        turn: None,
+                    }),
+                    ..GuidanceMatch::default()
+                })
+            });
+            assert_eq!(line.len(), 2);
+            assert!(!display.connected());
+            assert!(display.ramp_notice().is_none());
+            assert!(display.path.as_ref().unwrap().turn_candidate.is_none());
+        }
+        for (time, east) in [(46.75, 20.), (47., 0.)] {
+            let line = display.expired_approach(1, time, motion(east, 60., 0.), |_, _| {
+                panic!("the expired approach cannot be rebuilt after departure")
+            });
+            assert!(line.is_empty());
+        }
     }
 
     #[test]
@@ -1457,7 +1601,7 @@ mod tests {
     }
 
     #[test]
-    fn a_buffered_city_turn_can_release_deviation_but_must_match_the_first_fork() {
+    fn a_buffered_city_turn_cannot_recover_after_a_mapped_exit_is_missed() {
         let mut display = StockDisplay::default();
         let request = DisplayRequest {
             horizon: 1_000.,
@@ -1500,7 +1644,7 @@ mod tests {
                 Preview::Deviated
             );
         }
-        for (now, candidate) in [(7., later), (8., initial)] {
+        for (now, candidate) in [(7., later), (8., initial), (30., later)] {
             assert_eq!(
                 display
                     .update_guidance(
@@ -1512,17 +1656,16 @@ mod tests {
                         request,
                         |_, query| {
                             assert!(query.stop_at_junction);
-                            assert_eq!(
-                                query.turn,
-                                candidate
-                                    .filter(|_| candidate == later)
-                                    .map(|turn| turn.exit)
-                            );
+                            assert!(query.turn.is_none());
                             Ok(None)
                         },
                     )
                     .unwrap(),
-                Preview::NoMatch
+                if now < 24. {
+                    Preview::Deviated
+                } else {
+                    Preview::NoMatch
+                }
             );
         }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The next start compiles what changed, so an update is only the Git operation.
+# Manual update entry point. Prepare a comma 4 release before switching source.
 set -euo pipefail
 root= target= branch= mode=
 while [[ $# -gt 0 ]]; do
@@ -16,6 +16,21 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $root && -n $target ]] || { echo 'update needs --root and --target' >&2; exit 2; }
 cd "$root"
+root=$(pwd -P)
+prepare_comma4() {
+  [[ -f /AGNOS && $(uname -m) == aarch64 ]] || return 0
+  local model manifest=rust/tuna-c4-manifest.json
+  model=$(tr -d '\000\r\n' </sys/firmware/devicetree/base/model)
+  [[ $model == 'comma mici' || $model == mici ]] || return 0
+  if git --no-replace-objects cat-file -e "$commit:$manifest" 2>/dev/null; then
+    [[ $(git rev-parse HEAD) != "$commit" ]] || return 0
+    python3 -I -B "$root/rust/tools/tuna_c4_install.py" prepare --root "$root" --target "$commit"
+  elif [[ $mode == --ff-only ]] && git --no-replace-objects cat-file -e "HEAD:$manifest" 2>/dev/null; then
+    echo 'The selected commit has no comma 4 release manifest; source was left unchanged.' >&2
+    return 1
+  fi
+}
+
 if [[ $mode == --ff-only ]]; then
   [[ -z $branch ]] || { echo '--ff-only updates the current branch' >&2; exit 2; }
   git symbolic-ref --quiet HEAD >/dev/null ||
@@ -23,6 +38,7 @@ if [[ $mode == --ff-only ]]; then
   commit=$(git rev-parse --verify --end-of-options "$target^{commit}")
   git --no-replace-objects merge-base --is-ancestor HEAD "$commit" ||
     { echo 'Cannot fast-forward to the selected commit' >&2; exit 1; }
+  prepare_comma4
   exec git --no-replace-objects merge --ff-only --no-autostash -- "$commit"
 fi
 
@@ -32,15 +48,20 @@ if [[ -n $branch ]]; then
   if existing=$(git rev-parse -q --verify "refs/heads/$branch^{commit}"); then
     [[ $existing == "$commit" ]] ||
       { echo "Local branch $branch has a different commit; switch to it and pull separately" >&2; exit 1; }
+    prepare_comma4
     git switch -- "$branch"
   elif reference=$(git rev-parse --symbolic-full-name --verify --end-of-options "$target") &&
     [[ $reference == refs/remotes/* ]]; then
+    prepare_comma4
     git switch --track -c "$branch" -- "$reference"
   else
+    prepare_comma4
     git switch -c "$branch" -- "$commit"
   fi
 elif [[ $mode == --detach ]]; then
+  prepare_comma4
   git switch --detach -- "$commit"
 else
+  prepare_comma4
   git --no-replace-objects merge --ff-only --no-autostash -- "$commit"
 fi

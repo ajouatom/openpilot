@@ -387,6 +387,25 @@ impl Transport for FfsTransport {
         deadline.remaining()?;
         Ok(Message { header, payload })
     }
+    fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
+        if self.receive.is_empty() {
+            return None;
+        }
+        let header = if self.receive.len() >= 32 {
+            let mut bytes = [0; 32];
+            for (target, source) in bytes.iter_mut().zip(self.receive.iter()) {
+                *target = *source;
+            }
+            Header::decode_version(&bytes, self.version).ok()
+        } else {
+            None
+        };
+        Some((
+            header.as_ref().map(|h| h.kind),
+            self.receive.len(),
+            header.map(|h| h.length),
+        ))
+    }
     fn close(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.watch.stopped.store(true, Ordering::Release);

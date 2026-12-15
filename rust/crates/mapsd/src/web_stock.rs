@@ -58,6 +58,7 @@ pub enum Target {
         view: f64,
         horizon: f64,
         continuity_lost: bool,
+        selection_expired: bool,
     },
 }
 
@@ -94,6 +95,10 @@ impl Target {
                 ..
             } => "last",
             Self::Area { .. } => "location",
+            Self::Active {
+                selection_expired: true,
+                ..
+            } => "expired",
             Self::Active { .. } | Self::Hold { .. } => "active",
             _ => self.reason(),
         };
@@ -121,6 +126,16 @@ impl Target {
             } => continuity_lost,
             _ => false,
         }
+    }
+
+    fn selection_expired(self) -> bool {
+        matches!(
+            self,
+            Self::Active {
+                selection_expired: true,
+                ..
+            }
+        )
     }
 
     fn view(self) -> f64 {
@@ -191,6 +206,8 @@ impl Request {
         // A brief position dropout invalidates the PNG, but keep the
         // same-epoch passed-turn and deviation guards for recovery.
         if self.target.epoch() != target.epoch()
+            || (self.target.selection_expired() && !target.selection_expired())
+            || (target.selection_expired() && !matches!(self.target, Target::Active { .. }))
             || (self.target.reason() != target.reason()
                 && matches!(
                     target,
@@ -531,6 +548,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
             view,
             horizon,
             continuity_lost,
+            selection_expired,
         } = target
         {
             let mut next_display = display.clone();
@@ -542,28 +560,41 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 stop_at_junction: continuity_lost,
             };
             next_display.set_merge(merge);
-            let result = next_display.update_guidance_with_match(
-                epoch,
-                started,
-                motion,
-                candidate,
-                turn.map_or(0, |turn| turn.last_seen),
-                query,
-                |pose, query| {
-                    let tiles = tiles.as_mut().ok_or_else(|| {
-                        openpilot_mapsd::Error::Remote("stock display cache unavailable".into())
-                    })?;
-                    renderer.stock_guidance_match(tiles, pose, query)
-                },
-            );
-            let (status, points) = match result {
-                Ok(Preview::Path(points)) => ("ready", points.to_vec()),
-                Ok(Preview::Deviated) => ("route_position", Vec::new()),
-                Ok(Preview::NoMatch) => ("route_match", Vec::new()),
-                Err(_) => ("tiles", Vec::new()),
+            let match_path = |pose, query| {
+                let tiles = tiles.as_mut().ok_or_else(|| {
+                    openpilot_mapsd::Error::Remote("stock display cache unavailable".into())
+                })?;
+                renderer.stock_guidance_match(tiles, pose, query)
+            };
+            let (status, points) = if selection_expired {
+                let points = next_display.expired_approach(epoch, started, motion, match_path);
+                (
+                    if points.is_empty() {
+                        "location"
+                    } else {
+                        "ready"
+                    },
+                    points,
+                )
+            } else {
+                let result = next_display.update_guidance_with_match(
+                    epoch,
+                    started,
+                    motion,
+                    candidate,
+                    turn.map_or(0, |turn| turn.last_seen),
+                    query,
+                    match_path,
+                );
+                match result {
+                    Ok(Preview::Path(points)) => ("ready", points.to_vec()),
+                    Ok(Preview::Deviated) => ("route_position", Vec::new()),
+                    Ok(Preview::NoMatch) => ("route_match", Vec::new()),
+                    Err(_) => ("tiles", Vec::new()),
+                }
             };
             let turn = turn
-                .filter(|turn| status != "route_position" && !next_display.passed(turn.candidate))
+                .filter(|turn| status != "route_position" && next_display.show_turn(turn.candidate))
                 .map(|turn| TurnNotice {
                     confirmed: next_display.connected(),
                     ..turn.notice
@@ -580,12 +611,24 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 }
                 _ => started + FRAME_LIFETIME,
             };
-            let png = if web && status != "route_position" {
+            let png = if web && selection_expired && points.is_empty() {
+                let pose = Position {
+                    bearing: 0.,
+                    ..motion.pose
+                };
+                location(
+                    &mut renderer,
+                    tiles.as_mut(),
+                    pose,
+                    view,
+                    LocationMarker::Dot,
+                )
+            } else if web && status != "route_position" {
                 draw(&mut renderer, tiles.as_mut(), motion, view, &points, turn)
             } else {
                 Vec::new()
             };
-            let png = if !png.is_empty() {
+            let png = if !png.is_empty() && !selection_expired {
                 follow::pack(
                     &mut backdrop,
                     &mut renderer,
@@ -824,6 +867,7 @@ mod tests {
             view: 600.,
             horizon: 1_000.,
             continuity_lost: false,
+            selection_expired: false,
         };
         request.set_target(active(1, None), true, true, 1.);
         let generation = request.generation;
@@ -897,6 +941,7 @@ mod tests {
                 view,
                 horizon: 1_000.,
                 continuity_lost,
+                selection_expired: false,
             },
             true,
             true,

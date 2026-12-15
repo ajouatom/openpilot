@@ -2,13 +2,19 @@
 //! Wire peer ported from third_party/jetlink/client.py (MIT, Copyright (c) 2026 Zeph Leggett).
 use crate::{
     contract::{self, Identity},
+    fault::FrameTrace,
     owner::Backend,
     rpc,
     wire::{self, Header},
     Deadline, Error,
 };
 use serde_json::{json, Value};
-use std::{fs::File, io::Read, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    time::{Duration, Instant},
+};
+mod aux_schedule;
 mod boot;
 mod model_cache;
 mod upload;
@@ -26,6 +32,10 @@ pub trait Transport: Send + 'static {
     }
     fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error>;
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error>;
+    #[doc(hidden)]
+    fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
+        None
+    }
     fn close(&mut self);
 }
 impl<T: Transport + ?Sized> Transport for Box<T> {
@@ -40,6 +50,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
         (**self).receive(deadline)
+    }
+    fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
+        (**self).partial_receive()
     }
     fn close(&mut self) {
         (**self).close();
@@ -84,6 +97,8 @@ pub struct Client<T: Transport> {
     aux: Option<std::sync::Arc<crate::aux::Hub>>,
     /// The App said `carrot_aux_v1` and the session is up: the hub is live.
     aux_live: bool,
+    aux_compact: bool,
+    aux_schedule: aux_schedule::Schedule,
     /// When `after_reply` last looked for a pick made in P (ns).
     pick_checked_at: u64,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
@@ -179,6 +194,8 @@ impl<T: Transport> Client<T> {
             client_nonce: None,
             aux: None,
             aux_live: false,
+            aux_compact: false,
+            aux_schedule: aux_schedule::Schedule::default(),
             pick_checked_at: 0,
             status: std::sync::Arc::new(std::sync::Mutex::new(json!({}))),
             hello_complete: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -263,6 +280,9 @@ impl<T: Transport> Client<T> {
         result
     }
     fn idle_inner(&mut self) -> Result<(), Error> {
+        if let Some(message) = self.aux_schedule.deferred.take() {
+            self.deliver_aux(&message);
+        }
         self.provision_wifi(false)?;
         if self.ready {
             self.publish_hud(Deadline::after(Duration::from_secs(1))?)?;
@@ -318,27 +338,82 @@ impl<T: Transport> Client<T> {
     pub fn set_aux(&mut self, hub: std::sync::Arc<crate::aux::Hub>) {
         self.aux = Some(hub);
     }
-    /// One auxiliary message, right after a driving reply (`crate::aux`).
-    fn pump_aux(&mut self) -> Result<(), Error> {
+    /// One auxiliary message when the primary reply left enough time in the
+    /// camera period. Never place a second CCNC inference on the wire while
+    /// its predecessor can still be executing or sending its result.
+    fn pump_aux(&mut self, until: Option<Deadline>, trace: &mut FrameTrace) -> Result<(), Error> {
         if !self.aux_live {
             return Ok(());
         }
-        let Some(next) = self.aux.as_ref().and_then(|hub| hub.next_outbound()) else {
+        if self.aux_schedule.suspend(crate::now_ns()) {
+            trace.stage("aux_ack_timeout");
+            trace.aux_ack_timeout = true;
+            if let Some(hub) = &self.aux {
+                hub.set_live(false);
+            }
+        }
+        let Some(until) = aux_schedule::Schedule::permits(until) else {
             return Ok(());
         };
-        self.send(
-            next.0,
-            &next.1,
-            Deadline::after(Duration::from_millis(250))?,
-        )?;
+        if let Some(message) = self.aux_schedule.deferred.take() {
+            trace.stage("aux_deliver");
+            let started = Instant::now();
+            self.deliver_aux(&message);
+            trace.aux_dispatch_us += started.elapsed().as_micros() as u64;
+            if aux_schedule::Schedule::permits(Some(until)).is_none() {
+                return Ok(());
+            }
+        }
+        if self.aux_schedule.in_flight().is_some() {
+            return Ok(());
+        }
+        let prepared = self
+            .aux_schedule
+            .staged
+            .take()
+            .or_else(|| self.aux.as_ref().and_then(|hub| hub.next_outbound()));
+        let Some((kind, payload)) = prepared else {
+            return Ok(());
+        };
+        // Preprocessing may have used the slot. Preserve upload ordering,
+        // but fail a stale camera job locally instead of clogging the wire.
+        trace.aux_tx = Some((kind, payload.len()));
+        if !self.aux_schedule.write_fits(until, payload.len()) {
+            if let Some(id) = aux_schedule::id(kind, crate::aux::MSG_REQ, &payload) {
+                let response =
+                    crate::aux::encode(&json!({"id":id,"ok":false,"error":"primary_busy"}), &[])?;
+                if let Some(hub) = &self.aux {
+                    hub.deliver(crate::aux::MSG_RESP, &response);
+                }
+            } else {
+                self.aux_schedule.staged = Some((kind, payload));
+            }
+            trace.stage("aux_deferred");
+            trace.aux_deferred = true;
+            return Ok(());
+        }
+        trace.stage("aux_usb_send");
+        let started = Instant::now();
+        // A timed-out framed write may be partial. The owner must close the
+        // session to resynchronize the stream before its next primary frame.
+        let result = self.send(kind, &payload, until);
+        let sent_us = started.elapsed().as_micros() as u64;
+        trace.aux_last_tx_us = Some(sent_us);
+        trace.stage("aux_usb_send_end");
+        result?;
+        self.aux_schedule.last_send_us = Some(sent_us);
+        self.aux_schedule.issued(kind, &payload, crate::now_ns());
         Ok(())
     }
-    fn deliver_aux(&self, message: &Message) -> bool {
+    fn deliver_aux(&mut self, message: &Message) -> bool {
         if !crate::aux::is_aux(message.header.kind) {
             return false;
         }
         if let Some(hub) = &self.aux {
             hub.deliver(message.header.kind, &message.payload);
+            if self.aux_schedule.received(message) {
+                hub.set_link(true, self.aux_compact);
+            }
         }
         true
     }
@@ -598,13 +673,51 @@ impl<T: Transport> Client<T> {
         Ok(self.sequence)
     }
     fn expect(&mut self, kind: u16, sequence: u32, deadline: Deadline) -> Result<Message, Error> {
+        self.expect_traced(kind, sequence, deadline, None)
+    }
+    fn expect_traced(
+        &mut self,
+        kind: u16,
+        sequence: u32,
+        deadline: Deadline,
+        mut trace: Option<&mut FrameTrace>,
+    ) -> Result<Message, Error> {
         loop {
             deadline.remaining()?;
-            let message = self.transport.receive(deadline)?;
+            let message = match self.transport.receive(deadline) {
+                Ok(message) => message,
+                Err(error) => {
+                    if let Some(trace) = trace.as_deref_mut() {
+                        trace.partial_receive = self.transport.partial_receive();
+                    }
+                    return Err(error);
+                }
+            };
             if message.header.kind == kind && message.header.sequence == sequence {
                 return Ok(message);
             }
-            if self.deliver_aux(&message) {
+            if crate::aux::is_aux(message.header.kind) {
+                if let Some(trace) = trace.as_deref_mut() {
+                    trace.aux_received(message.payload.len());
+                    const INLINE_AUX_BYTES: usize = 16 * 1024;
+                    if message.header.kind == crate::aux::MSG_RESP
+                        && message.payload.len() > INLINE_AUX_BYTES
+                    {
+                        // Hand back the driving response before decoding or
+                        // expanding the CCNC result's tensor on this thread.
+                        if self.aux_schedule.deferred.is_none()
+                            && self.aux_schedule.matches(&message)
+                        {
+                            self.aux_schedule.deferred = Some(message);
+                        }
+                        continue;
+                    }
+                    let started = Instant::now();
+                    self.deliver_aux(&message);
+                    trace.aux_dispatch_us += started.elapsed().as_micros() as u64;
+                } else {
+                    self.deliver_aux(&message);
+                }
                 continue;
             }
             if message.header.kind == 13 {
@@ -1001,7 +1114,7 @@ impl<T: Transport> Client<T> {
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
         for frame in 0..10 {
-            self.infer_inner(
+            self.infer(
                 frame,
                 &warped,
                 &packed,
@@ -1015,6 +1128,7 @@ impl<T: Transport> Client<T> {
             if let Some(hub) = &self.aux {
                 hub.set_link(true, aux_compact);
                 self.aux_live = true;
+                self.aux_compact = aux_compact;
             }
         }
         self.last_frame = None;
@@ -1116,7 +1230,11 @@ impl<T: Transport> Client<T> {
         packed: &[f32],
         deadline: Deadline,
         reset: bool,
+        trace: &mut FrameTrace,
     ) -> Result<Vec<f32>, Error> {
+        trace.aux_in_flight = self.aux_schedule.in_flight();
+        trace.aux_last_tx_us = self.aux_schedule.last_send_us;
+        trace.stage("usb_prepare");
         if !self.ready || self.dead {
             return Err(Error::Closed);
         }
@@ -1165,6 +1283,8 @@ impl<T: Transport> Client<T> {
             (packed, &packed[..0])
         };
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
+        trace.stage("usb_send");
+        let send_started = Instant::now();
         let seq = self.send_with(8, size, deadline, |bytes| {
             bytes.extend(frame.to_le_bytes());
             bytes.extend(flags.to_le_bytes());
@@ -1177,7 +1297,9 @@ impl<T: Transport> Client<T> {
                 bytes.extend(value.to_le_bytes());
             }
         })?;
-        let sent_at = std::time::Instant::now();
+        let sent_at = Instant::now();
+        self.aux_schedule.primary_send = Some((size, sent_at.duration_since(send_started)));
+        trace.stage("usb_sideband");
         if self.phase_enabled {
             self.phase.sent(self.source_sof);
         }
@@ -1189,7 +1311,12 @@ impl<T: Transport> Client<T> {
                 }
             }
         }
-        let response = self.expect(9, seq, deadline)?;
+        trace.stage("usb_receive");
+        let response = self.expect_traced(9, seq, deadline, Some(trace))?;
+        trace.stage("usb_response_validation");
+        if response.payload.len() >= 20 {
+            trace.peer_us = Some([8, 12, 16].map(|offset| wire::word(&response.payload, offset)));
+        }
         let full = self.session_contract().spec.output_count()?;
         let omitted_len = omitted.map_or(0, |[start, stop]| stop - start);
         let end = 20 + (full - omitted_len) * 4;
@@ -1259,7 +1386,11 @@ impl<T: Transport> Client<T> {
     }
 }
 impl<T: Transport> Backend for Client<T> {
-    fn after_reply(&mut self) -> Result<(), Error> {
+    fn after_primary(
+        &mut self,
+        aux_until: Option<Deadline>,
+        trace: &mut FrameTrace,
+    ) -> Result<(), Error> {
         self.provision_wifi(false)?;
         self.hud_after_reply()?;
         // modeld keeps the link busy onroad, so idle() rarely runs there: a
@@ -1271,7 +1402,7 @@ impl<T: Transport> Backend for Client<T> {
                 return Err(Error::Contract("model picked on the comma"));
             }
         }
-        self.pump_aux()
+        self.pump_aux(aux_until, trace)
     }
     fn idle(&mut self) -> Result<(), Error> {
         Client::idle(self)
@@ -1312,8 +1443,21 @@ impl<T: Transport> Backend for Client<T> {
         deadline: Deadline,
         reset: bool,
     ) -> Result<Vec<f32>, Error> {
-        let result = self.infer_inner(frame, warped, packed, deadline, reset);
+        let mut trace = FrameTrace::new(frame);
+        self.infer_traced(frame, warped, packed, deadline, reset, &mut trace)
+    }
+    fn infer_traced(
+        &mut self,
+        frame: u32,
+        warped: &[u8],
+        packed: &[f32],
+        deadline: Deadline,
+        reset: bool,
+        trace: &mut FrameTrace,
+    ) -> Result<Vec<f32>, Error> {
+        let result = self.infer_inner(frame, warped, packed, deadline, reset, trace);
         if result.is_err() {
+            trace.mark_failed();
             self.close();
         }
         result
@@ -1322,6 +1466,7 @@ impl<T: Transport> Backend for Client<T> {
         self.dead
     }
     fn close(&mut self) {
+        self.aux_schedule = aux_schedule::Schedule::default();
         if self.aux_live {
             self.aux_live = false;
             if let Some(hub) = &self.aux {
@@ -1538,6 +1683,150 @@ mod tests {
             },
             payload,
         }
+    }
+
+    fn t6w5_ccnc_client() -> (Client<AppWire>, usize, usize) {
+        let spec = crate::jetson_pick::t6w5_spec().unwrap();
+        let count = spec.output_count().unwrap();
+        let session = crate::session_contract::SessionContract::parse(
+            serde_json::to_value(spec).unwrap(),
+            wire::Version::V3,
+        )
+        .unwrap();
+        let inputs = session.packed_count();
+        let mut client = Client::new(AppWire {
+            version: wire::Version::V3,
+            replies: VecDeque::new(),
+            sent: Vec::new(),
+            closed: false,
+        });
+        client.session = Some(session);
+        client.ready = true;
+        client.set_aux(std::sync::Arc::new(crate::aux::Hub::default()));
+        client.aux_live = true;
+        (client, inputs, count)
+    }
+
+    fn ccnc_message(kind: u16, seq: u32, job: u64, tensor: &[u8]) -> Message {
+        let mut message = json_reply(kind, seq, Value::Null);
+        message.payload = crate::aux::encode(&json!({"id":job,"ok":true}), &[tensor]).unwrap();
+        message.header.length = message.payload.len() as u32;
+        message
+    }
+
+    #[test]
+    fn t6w5_primary_keeps_precedence_over_queued_and_in_flight_ccnc_work() -> Result<(), Error> {
+        use crate::aux::{MSG_REQ, MSG_RESP};
+
+        let (mut client, inputs, outputs) = t6w5_ccnc_client();
+        assert_eq!(
+            client.session_contract().spec.sha256,
+            crate::jetson_pick::T6W5_SHA
+        );
+        let image = vec![0; contract::WARPED_BYTES];
+        let controls = vec![0.; inputs];
+        let values = vec![0.; outputs];
+        let mut trace = FrameTrace::new(12860);
+        let deadline = || Deadline::after(Duration::from_secs(1)).map(Some);
+
+        client.aux_schedule.staged = Some((MSG_REQ, ccnc_message(MSG_REQ, 0, 17, &[]).payload));
+        client
+            .transport
+            .replies
+            .push_back(reply(1, 12860, 0, &values));
+        assert_eq!(
+            client.infer(12860, &image, &controls, deadline()?.unwrap(), true)?,
+            values
+        );
+        client.after_primary(None, &mut trace)?;
+        assert_eq!(
+            client.transport.sent.len(),
+            1,
+            "no auxiliary slot after a late primary"
+        );
+        client.after_primary(deadline()?, &mut trace)?;
+        assert_eq!(client.aux_schedule.in_flight(), Some(17));
+
+        client.aux_schedule.staged = Some((MSG_REQ, ccnc_message(MSG_REQ, 0, 18, &[]).payload));
+        client.after_primary(deadline()?, &mut trace)?;
+        assert_eq!(
+            client.transport.sent.len(),
+            2,
+            "CCNC cannot put a second job on the wire"
+        );
+
+        let bulk = vec![0; 32 * 1024];
+        client.transport.replies.extend([
+            ccnc_message(MSG_RESP, 2, 999, &bulk),
+            ccnc_message(MSG_RESP, 2, 17, &bulk),
+            reply(3, 12861, 0, &values),
+        ]);
+        let mut trace = FrameTrace::new(12861);
+        let result = client.infer_traced(
+            12861,
+            &image,
+            &controls,
+            deadline()?.unwrap(),
+            false,
+            &mut trace,
+        )?;
+        assert_eq!(result, values);
+        assert_eq!(trace.aux_in_flight, Some(17));
+        assert_eq!(trace.aux_messages, 2);
+        assert!(trace.aux_bytes > 2 * bulk.len());
+        assert_eq!(
+            trace.aux_dispatch_us, 0,
+            "the primary path left bulk CCNC data queued"
+        );
+        assert!(client.aux_schedule.deferred.is_some());
+        client.after_primary(deadline()?, &mut trace)?;
+        assert_eq!(client.aux_schedule.in_flight(), Some(18));
+
+        let kinds: Vec<_> = client
+            .transport
+            .sent
+            .iter()
+            .map(|bytes| {
+                Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V3)
+                    .unwrap()
+                    .kind
+            })
+            .collect();
+        assert_eq!(kinds, [8, MSG_REQ, 8, MSG_REQ]);
+        Ok(())
+    }
+
+    #[test]
+    fn ccnc_replies_never_substitute_for_missing_t6w5_and_close_discards_aux_work(
+    ) -> Result<(), Error> {
+        use crate::aux::{MSG_REQ, MSG_RESP};
+
+        let (mut client, inputs, _) = t6w5_ccnc_client();
+        let mut trace = FrameTrace::new(12861);
+        client.aux_schedule.issued(
+            MSG_REQ,
+            &ccnc_message(MSG_REQ, 0, 17, &[]).payload,
+            crate::now_ns(),
+        );
+        client
+            .transport
+            .replies
+            .push_back(ccnc_message(MSG_RESP, 0, 17, &vec![0; 32 * 1024]));
+        let result = client.infer_traced(
+            12861,
+            &vec![0; contract::WARPED_BYTES],
+            &vec![0.; inputs],
+            Deadline::after(Duration::from_millis(150))?,
+            false,
+            &mut trace,
+        );
+        assert!(matches!(result, Err(Error::Closed)));
+        assert!(client.transport.closed);
+        assert_eq!(trace.aux_messages, 1);
+        assert_eq!(trace.aux_in_flight, Some(17));
+        assert!(client.aux_schedule.deferred.is_none());
+        assert!(client.aux_schedule.in_flight().is_none());
+        Ok(())
     }
     fn app_wire(spec: &Value, version: u16) -> AppWire {
         let hello = json!({"protocol":version,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":spec["sha256"],"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});

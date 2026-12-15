@@ -218,6 +218,9 @@ fn publish_link(
         value["model"] = serde_json::json!("App selection");
     }
     value["updated"] = serde_json::json!(openpilot_jetlink::now_ns() as f64 / 1e9);
+    value["generation"] = serde_json::json!(link
+        .and_then(|link| link.server.as_ref())
+        .map(|owner| openpilot_jetlink::rpc::encode_generation(owner.generation)));
     value["transport"] = serde_json::json!(transport);
     value["configured_transport"] = serde_json::json!(configured);
     value["error"] = serde_json::json!(detail);

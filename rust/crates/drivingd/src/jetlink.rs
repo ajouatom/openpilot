@@ -76,7 +76,7 @@ pub fn publication(messages: &mut Messages, status: &Status, fresh: bool) -> Res
 pub struct ModelStatusWriter {
     path: std::path::PathBuf,
     next: f64,
-    previous: Option<(bool, String)>,
+    previous: Option<(bool, String, Option<&'static str>)>,
 }
 impl ModelStatusWriter {
     pub fn new(path: &std::path::Path) -> Self {
@@ -102,7 +102,11 @@ impl ModelStatusWriter {
         } else {
             detail.chars().take(240).collect()
         };
-        let current = (active, error);
+        let warning = status.link_warning.filter(|warning| {
+            (0.0..openpilot_jetlink::runtime::LINK_WARNING_SECS)
+                .contains(&(now - warning.observed_at))
+        });
+        let current = (active, error, warning.map(|warning| warning.kind));
         if self.previous.as_ref() == Some(&current) && now < self.next {
             return Ok(());
         }
@@ -112,7 +116,7 @@ impl ModelStatusWriter {
                 "active":active,"updated":now,"error":current.1,"generation":status.generation,
             "ready":matches!(status.decision.phase,Phase::Ready|Phase::Active),"sha256":sha256,
             "model":openpilot_jetlink::status::model_name(sha256),
-                "frame_id":status.frame,"validated":status.validated,
+                "frame_id":status.frame,"validated":status.validated,"link_warning":warning,
             }),
         )?;
         self.previous = Some(current);

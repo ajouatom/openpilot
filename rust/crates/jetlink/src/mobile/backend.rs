@@ -3,6 +3,7 @@ use super::{cable::MobileCable, config::Mode};
 use crate::{
     client::{Client, Transport},
     contract::Identity,
+    fault::FrameTrace,
     ffs::{FfsTransport, Session},
     owner::Backend,
     session_contract::SessionContract,
@@ -123,8 +124,15 @@ impl MobileBackend {
     }
 }
 impl Backend for MobileBackend {
-    fn after_reply(&mut self) -> Result<(), Error> {
-        self.client.as_mut().ok_or(Error::Closed)?.after_reply()
+    fn after_primary(
+        &mut self,
+        aux_until: Option<Deadline>,
+        trace: &mut FrameTrace,
+    ) -> Result<(), Error> {
+        self.client
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .after_primary(aux_until, trace)
     }
     fn idle(&mut self) -> Result<(), Error> {
         self.client.as_mut().ok_or(Error::Closed)?.idle()
@@ -192,6 +200,20 @@ impl Backend for MobileBackend {
             .as_mut()
             .ok_or(Error::Closed)?
             .infer(frame, warped, packed, deadline, reset)
+    }
+    fn infer_traced(
+        &mut self,
+        frame: u32,
+        warped: &[u8],
+        packed: &[f32],
+        deadline: Deadline,
+        reset: bool,
+        trace: &mut FrameTrace,
+    ) -> Result<Vec<f32>, Error> {
+        self.client
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .infer_traced(frame, warped, packed, deadline, reset, trace)
     }
     fn dead(&self) -> bool {
         self.cancel.stopped.load(Ordering::Acquire)

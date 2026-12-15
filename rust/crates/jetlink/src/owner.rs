@@ -1,5 +1,6 @@
 use crate::{
     contract::{self, Identity},
+    fault::{Diagnostics, FrameTrace},
     rpc, Deadline, Error,
 };
 use openpilot_logging::{
@@ -29,6 +30,14 @@ pub trait Backend: Send + 'static {
     fn after_reply(&mut self) -> Result<(), Error> {
         Ok(())
     }
+    #[doc(hidden)]
+    fn after_primary(
+        &mut self,
+        _aux_until: Option<Deadline>,
+        _trace: &mut FrameTrace,
+    ) -> Result<(), Error> {
+        self.after_reply()
+    }
     fn idle(&mut self) -> Result<(), Error> {
         Ok(())
     }
@@ -54,6 +63,18 @@ pub trait Backend: Send + 'static {
         deadline: Deadline,
         reset: bool,
     ) -> Result<Vec<f32>, Error>;
+    #[doc(hidden)]
+    fn infer_traced(
+        &mut self,
+        frame: u32,
+        warped: &[u8],
+        packed: &[f32],
+        deadline: Deadline,
+        reset: bool,
+        _trace: &mut FrameTrace,
+    ) -> Result<Vec<f32>, Error> {
+        self.infer(frame, warped, packed, deadline, reset)
+    }
     fn dead(&self) -> bool;
     fn close(&mut self);
 }
@@ -95,6 +116,24 @@ pub fn infer_request(
     generation: [u8; 16],
     payload: &[u8],
 ) -> Result<(Vec<u8>, Deadline, Duration), Error> {
+    let mut trace = FrameTrace::new(request_frame(payload).unwrap_or_default());
+    infer_request_traced(backend, generation, payload, &mut trace)
+}
+
+fn request_frame(payload: &[u8]) -> Option<u32> {
+    if payload.first() != Some(&b'I') {
+        return None;
+    }
+    Some(u32::from_le_bytes(payload.get(17..21)?.try_into().ok()?))
+}
+
+fn infer_request_traced(
+    backend: &mut impl Backend,
+    generation: [u8; 16],
+    payload: &[u8],
+    trace: &mut FrameTrace,
+) -> Result<(Vec<u8>, Deadline, Duration), Error> {
+    trace.stage("owner_request_validation");
     let packed_count = backend.session_contract().packed_count();
     let base = 1 + rpc::REQUEST_BYTES + contract::WARPED_BYTES + packed_count * 4;
     if ![base, base + 8].contains(&payload.len()) || payload[0] != b'I' {
@@ -137,8 +176,10 @@ pub fn infer_request(
     // come back every 20-30 s.
     let link = Deadline::after(FRAME_TIMEOUT)?;
     let exchange_started = Instant::now();
-    let output = backend.infer(frame, warped, &packed, link, payload[29] == 1)?;
+    trace.stage("peer_exchange");
+    let output = backend.infer_traced(frame, warped, &packed, link, payload[29] == 1, trace)?;
     let exchange = exchange_started.elapsed();
+    trace.stage("owner_output_validation");
     backend.session_contract().check_output(&output)?;
     deadline.remaining()?;
     let mut response = Vec::with_capacity(21 + output.len() * 4);
@@ -149,6 +190,22 @@ pub fn infer_request(
         response.extend(value.to_le_bytes());
     }
     Ok((response, deadline, exchange))
+}
+
+fn auxiliary_deadline(stream: &UnixStream, deadline: Deadline) -> Option<Deadline> {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    // A readable socket (including EOF) has priority over post-reply work.
+    let mut fds = [PollFd::new(stream, PollFlags::IN)];
+    let nowait = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if poll(&mut fds, Some(&nowait)).ok()? != 0 {
+        return None;
+    }
+    let time_after_target =
+        crate::runtime::FRAME_BUDGET_NS - crate::runtime::WARM_FRAME.as_nanos() as u64;
+    Some(Deadline(deadline.0.checked_sub(time_after_target)?))
 }
 
 fn thread_cpu_ms() -> f64 {
@@ -232,6 +289,7 @@ impl Server {
         let worker_ready = Arc::clone(&ready);
         let worker_connection = Arc::clone(&connection);
         let worker_path = path.to_owned();
+        let failures = Diagnostics::start(path, "carrot-jetlink-owner-diagnostics.jsonl");
         let worker = thread::Builder::new()
             .name("jetlink-usb-owner".into())
             .spawn(move || {
@@ -242,6 +300,7 @@ impl Server {
                     &worker_stop,
                     &worker_ready,
                     &worker_connection,
+                    &failures,
                 );
                 if let Err(error) = &result {
                     if let Ok(mut slot) = worker_error.lock() {
@@ -321,6 +380,7 @@ fn serve(
     stop: &AtomicBool,
     ready: &AtomicBool,
     connection: &Mutex<Option<UnixStream>>,
+    failures: &Diagnostics,
 ) -> Result<(), Error> {
     let identity = backend.connect()?;
     if stop.load(Ordering::Acquire) {
@@ -343,6 +403,7 @@ fn serve(
     let mut logger = Factory::for_runtime().ok().map(|factory| factory.logger());
     let mut diagnostics =
         RuntimeDiagnostics::new("jetlinkd", 1.0).with_peak_metric("usb_exchange_ms");
+    let mut aux_logged = None::<Instant>;
     while !stop.load(Ordering::Acquire) {
         scheduling.update(onroad);
         let (mut stream, _) = match listener.accept() {
@@ -416,25 +477,49 @@ fn serve(
                         payload
                     };
                     let received = Instant::now();
+                    let frame = request_frame(&payload).unwrap_or_default();
+                    let mut trace = FrameTrace::new(frame);
                     let (reply, deadline, exchange) =
-                        match infer_request(backend, generation, &payload) {
+                        match infer_request_traced(backend, generation, &payload, &mut trace) {
                             Ok(result) => result,
-                            Err(error) if backend.dead() => return Err(error),
-                            Err(_) => break,
+                            Err(error) => {
+                                failures.record(trace, "primary_failed", Some(&error));
+                                if backend.dead() {
+                                    return Err(error);
+                                }
+                                break;
+                            }
                         };
                     let answered = Instant::now();
-                    if rpc::send_packet(&mut stream, &reply, deadline).is_err() {
+                    trace.stage("owner_ipc_reply");
+                    if let Err(error) = rpc::send_packet(&mut stream, &reply, deadline) {
+                        failures.record(trace, "primary_failed", Some(&error));
                         break;
                     }
                     let replied = Instant::now();
-                    backend.after_reply()?;
+                    trace.stage("after_primary_reply");
+                    let ready = auxiliary_deadline(&stream, deadline);
+                    if let Err(error) = backend.after_primary(ready, &mut trace) {
+                        failures.record(trace, "post_reply_failed", Some(&error));
+                        return Err(error);
+                    }
+                    if trace.aux_ack_timeout {
+                        failures.record(trace, "aux_ack_timeout", None);
+                    } else if replied.duration_since(received) >= crate::runtime::WARM_FRAME {
+                        failures.record(trace, "primary_slow", None);
+                    } else if trace.aux_deferred
+                        && aux_logged.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+                    {
+                        aux_logged = Some(Instant::now());
+                        failures.record(trace, "aux_deferred", None);
+                    }
                     if let Some(logger) = &mut logger {
                         let ms = |from: Instant, to: Instant| {
                             to.saturating_duration_since(from).as_secs_f64() * 1000.0
                         };
                         let finished = Instant::now();
                         let times = FrameTimes {
-                            frame: u32::from_le_bytes([reply[17], reply[18], reply[19], reply[20]]),
+                            frame,
                             receive_ms: ms(loop_started, received),
                             request_bytes: payload.len(),
                             exchange_ms: exchange.as_secs_f64() * 1000.0,
@@ -465,6 +550,18 @@ fn serve(
 #[cfg(test)]
 mod frame_times_tests {
     use super::*;
+
+    #[test]
+    fn queued_primary_ipc_preempts_auxiliary_and_aux_never_owns_the_hard_budget() {
+        use std::io::Write;
+
+        let (owner, mut proxy) = UnixStream::pair().unwrap();
+        let hard = Deadline::after(Duration::from_nanos(crate::runtime::FRAME_BUDGET_NS)).unwrap();
+        let aux = auxiliary_deadline(&owner, hard).unwrap();
+        assert_eq!(hard.0 - aux.0, 100_000_000);
+        proxy.write_all(b"I").unwrap();
+        assert!(auxiliary_deadline(&owner, hard).is_none());
+    }
 
     #[test]
     fn metrics_use_carrots_names_and_add_the_peer_report_only_when_known() {
