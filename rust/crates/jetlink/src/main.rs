@@ -81,6 +81,17 @@ fn setup_backoff(detail: &str) -> Duration {
         Duration::from_secs(2)
     }
 }
+/// AutoTransport's USB probe budget: after `limit` failed HELLO probes (2 with
+/// an automatic protocol, v3 then v2; 1 with a fixed one) TCP gets a 30 s
+/// grace before the next probe, then the count starts again.
+fn next_grace(failed_probes: &mut usize, automatic: bool) -> Duration {
+    if *failed_probes >= if automatic { 2 } else { 1 } {
+        *failed_probes = 0;
+        Duration::from_secs(30)
+    } else {
+        Duration::from_secs(5)
+    }
+}
 fn setup_plain_gadget() -> Result<(), Error> {
     let mut output = tempfile::tempfile()?;
     let mut child = Command::new("sudo")
@@ -237,6 +248,7 @@ fn options(
     grace: Duration,
     cache: &Path,
     legacy: bool,
+    usb_known: bool,
 ) -> BackendOptions {
     BackendOptions {
         mode,
@@ -245,6 +257,7 @@ fn options(
         grace,
         cache: cache.to_owned(),
         legacy,
+        usb_known,
         status: Arc::new(Mutex::new(serde_json::json!({}))),
     }
 }
@@ -371,6 +384,8 @@ fn run() -> Result<(), EntryError> {
     let agnos = Path::new("/AGNOS").is_file();
     let mut link: Option<Link> = None;
     let mut usb_probes = 0usize;
+    // daemon.py usb_mode: a USB HELLO answered on this attachment (auto).
+    let mut usb_mode = false;
     let mut grace = Duration::from_secs(5);
     let mut failed = false;
     let mut failure_detail = String::new();
@@ -401,6 +416,10 @@ fn run() -> Result<(), EntryError> {
                 .ok_or(Error::Contract("owned Jetlink session missing"))?;
             let selected_tcp = current.tcp.load(Ordering::Acquire);
             let hello_failed = !current.hello.load(Ordering::Acquire);
+            // Later sessions greet over USB at once: no TCP grace, no 3 s probe.
+            if transport_mode == TransportMode::Auto && !hello_failed && !selected_tcp {
+                usb_mode = true;
+            }
             if attached && selected_tcp && current.session.configured()? {
                 // An established NCM selection never triggers a USB probe until
                 // physical detach; reconnect over the retained cable owner.
@@ -423,24 +442,24 @@ fn run() -> Result<(), EntryError> {
                     )?;
                     effective_transport = transport_mode;
                     usb_probes = 0;
+                    usb_mode = false;
                     grace = Duration::from_secs(5);
                 } else if hello_failed && !selected_tcp {
                     protocol.handshake_failed();
                     usb_probes += 1;
-                    if transport_mode == TransportMode::Auto
-                        && protocol_setting == "auto"
-                        && usb_probes >= 2
-                    {
-                        usb_probes = 0;
-                        grace = Duration::from_secs(30);
+                    grace = if transport_mode == TransportMode::Auto {
+                        next_grace(&mut usb_probes, protocol_setting == "auto")
                     } else {
-                        grace = Duration::from_secs(5);
-                    }
+                        Duration::from_secs(5)
+                    };
                 }
             }
-            reconnect_at = Instant::now() + Duration::from_secs(5);
+            // Carrot's daemon sleeps 2 s after every session.
+            reconnect_at = Instant::now() + Duration::from_secs(2);
             failed = false;
         }
+        // daemon.py MobileLinkError: the optional NCM part failed to start.
+        let mobile_failed = std::cell::Cell::new(false);
         let result = if attached && !failed && Instant::now() >= reconnect_at {
             if owner.enabled() {
                 if let Some(link) = &mut link {
@@ -454,6 +473,7 @@ fn run() -> Result<(), EntryError> {
                                 grace,
                                 &cache,
                                 legacy_native,
+                                false,
                             ),
                         )
                     } else {
@@ -464,7 +484,8 @@ fn run() -> Result<(), EntryError> {
                 }
             } else {
                 owner.enable(false, || {
-                    setup_gadget(effective_transport)?;
+                    setup_gadget(effective_transport)
+                        .inspect_err(|_| mobile_failed.set(effective_transport.composite()))?;
                     let session = Session::open(
                         Path::new(openpilot_jetlink::gadget::FFS_MOUNT),
                         Path::new(openpilot_jetlink::gadget::GADGET),
@@ -481,10 +502,13 @@ fn run() -> Result<(), EntryError> {
                     };
                     let prepared = (|| {
                         if effective_transport.composite() {
-                            candidate.cable = Some(MobileCable::start(
-                                Arc::clone(&candidate.session),
-                                Duration::from_secs(5),
-                            )?);
+                            candidate.cable = Some(
+                                MobileCable::start(
+                                    Arc::clone(&candidate.session),
+                                    Duration::from_secs(5),
+                                )
+                                .inspect_err(|_| mobile_failed.set(true))?,
+                            );
                         }
                         candidate.spawn(
                             &socket,
@@ -495,6 +519,7 @@ fn run() -> Result<(), EntryError> {
                                 grace,
                                 &cache,
                                 legacy_native,
+                                usb_mode,
                             ),
                         )
                     })();
@@ -521,16 +546,20 @@ fn run() -> Result<(), EntryError> {
             if transport_mode == TransportMode::Auto
                 && effective_transport.composite()
                 && link.is_none()
-                && setup_backoff(&failure_detail) != Duration::from_secs(2)
+                && mobile_failed.get()
             {
-                // Optional NCM setup must not disable the existing bulk path.
+                // Optional NCM setup must not disable the existing bulk path:
+                // plain USB until the cable is unplugged (mobile_unavailable).
                 // The root helper verifies the gadget is detached and owns the
                 // network resources before a fresh USB-only attempt is allowed.
                 match mobile::root("--teardown") {
                     Ok(()) => {
                         effective_transport = TransportMode::Usb;
-                        reconnect_at = Instant::now() + Duration::from_secs(5);
+                        reconnect_at = Instant::now() + Duration::from_secs(2);
                         failed = false;
+                        failure_detail = format!(
+                            "iOS/NCM unavailable; retrying bulk USB after verified cleanup: {error}"
+                        );
                     }
                     Err(cleanup) => {
                         eprintln!("Jetlink cannot safely retry after NCM failure: {cleanup}")
@@ -549,7 +578,7 @@ fn run() -> Result<(), EntryError> {
                 link.as_ref(),
                 transport_mode,
                 if failed { "blocked" } else { "retrying" },
-                &error.to_string(),
+                &failure_detail,
             )?;
         }
         if !failed && !attempt_error {
@@ -636,5 +665,18 @@ mod tests {
         );
         // Carrot's daemon sleeps 2 s after every failed session, whatever the cause.
         assert_eq!(setup_backoff("USB mount failed"), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn usb_probes_give_tcp_a_30_s_grace_after_the_protocol_budget() {
+        let mut probes = 1;
+        assert_eq!(next_grace(&mut probes, true), Duration::from_secs(5));
+        probes += 1;
+        assert_eq!(next_grace(&mut probes, true), Duration::from_secs(30));
+        assert_eq!(probes, 0);
+        // A fixed JETLINK_PROTOCOL has one probe per window.
+        probes = 1;
+        assert_eq!(next_grace(&mut probes, false), Duration::from_secs(30));
+        assert_eq!(probes, 0);
     }
 }

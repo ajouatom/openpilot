@@ -54,6 +54,7 @@ pub struct MobileBackend {
     pub cancel: Arc<Cancel>,
     client: Option<Client<Box<dyn Transport>>>,
     legacy: bool,
+    usb_known: bool,
     status: Arc<Mutex<serde_json::Value>>,
 }
 pub struct Options {
@@ -63,6 +64,9 @@ pub struct Options {
     pub grace: Duration,
     pub cache: PathBuf,
     pub legacy: bool,
+    /// Auto: a USB HELLO was answered on this attachment (daemon.py usb_mode),
+    /// so USB is greeted at once with the normal HELLO timeout.
+    pub usb_known: bool,
     pub status: Arc<Mutex<serde_json::Value>>,
 }
 impl MobileBackend {
@@ -80,11 +84,14 @@ impl MobileBackend {
             cancel: Arc::new(Cancel::default()),
             client: None,
             legacy: options.legacy,
+            usb_known: options.usb_known,
             status: options.status,
         }
     }
     fn choose(&self) -> Result<Box<dyn Transport>, Error> {
-        if matches!(self.mode, Mode::Usb | Mode::Android) {
+        if matches!(self.mode, Mode::Usb | Mode::Android)
+            || self.mode == Mode::Auto && self.usb_known
+        {
             return Ok(Box::new(FfsTransport::with_version(
                 Arc::clone(&self.owner),
                 self.version,
@@ -167,7 +174,7 @@ impl Backend for MobileBackend {
         client
             .set_hello_check(move |peer| crate::physical::admit(&owner.speed()?, mode, peer, tcp));
         client.hello_complete = Arc::clone(&self.hello_complete);
-        if self.mode == Mode::Auto && !tcp {
+        if self.mode == Mode::Auto && !tcp && !self.usb_known {
             client.set_hello_timeout(Duration::from_secs(3))?;
         }
         self.client = Some(client);
