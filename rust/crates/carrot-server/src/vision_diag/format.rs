@@ -95,7 +95,7 @@ pub(super) struct Files {
 pub(super) fn message(snapshot: &Value, metadata: &Metadata, files: &Files) -> String {
     let commit = if !metadata.commit.is_empty() && metadata.commit != "unknown" {
         format!(
-            "[{}](https://github.com/bin9208/openpilot-rust/commit/{})",
+            "[{}](https://github.com/ajouatom/openpilot/commit/{})",
             metadata.commit, metadata.commit
         )
     } else {

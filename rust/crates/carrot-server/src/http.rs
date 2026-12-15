@@ -55,6 +55,7 @@ pub struct Application {
     pub stream_proxy: Option<Arc<crate::stream_proxy::Service>>,
     pub vision_test: Option<crate::vision_test::Config>,
     pub vision_diag: Option<crate::vision_diag::Config>,
+    pub assistant: crate::assistant::http::Services,
 }
 
 impl Application {
@@ -119,8 +120,9 @@ impl Application {
                 .ok(),
             vision_test: None,
             vision_diag: None,
+            assistant: Default::default(),
             support_terminal: None,
-            stream_proxy: crate::stream_proxy::Service::original(params.native_params().cloned())
+            stream_proxy: crate::stream_proxy::Service::original()
                 .map(Arc::new)
                 .map_err(|error| eprintln!("Stream proxy startup: {error}"))
                 .ok(),

@@ -125,51 +125,31 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
     if let (Value::Object(base), Value::Object(summary)) = (&mut base, summary::parse(&bytes)) {
         base.extend(summary);
     }
-    let (outcome, reply) = if service.cluster_active() {
-        (
-            Outcome::Error {
-                status: 409,
-                message: "cluster HUD active".into(),
+    let (outcome, reply) = match forward(&service, bytes, content_type).await {
+        Ok(reply) => (
+            Outcome::Response {
+                status: reply.status.as_u16(),
+                bytes: reply.bytes.len(),
             },
-            json(
-                StatusCode::CONFLICT,
-                Value::object([
-                    ("ok", Value::Bool(false)),
-                    (
-                        "error",
-                        Value::text("Carrot Vision is unavailable while Cluster HUD is active"),
-                    ),
-                    ("code", Value::text("cluster_hud_active")),
-                ]),
-            ),
-        )
-    } else {
-        match forward(&service, bytes, content_type).await {
-            Ok(reply) => (
-                Outcome::Response {
-                    status: reply.status.as_u16(),
-                    bytes: reply.bytes.len(),
+            response(reply.status, reply.bytes, &reply.content_type, false),
+        ),
+        Err(error) => {
+            let (status, message) = if error.timed_out() {
+                (StatusCode::GATEWAY_TIMEOUT, "webrtcd timeout".into())
+            } else {
+                (StatusCode::BAD_GATEWAY, error.to_string())
+            };
+            let reply = json(
+                status,
+                Value::object([("ok", Value::Bool(false)), ("error", Value::text(&message))]),
+            );
+            (
+                Outcome::Error {
+                    status: status.as_u16(),
+                    message,
                 },
-                response(reply.status, reply.bytes, &reply.content_type, false),
-            ),
-            Err(error) => {
-                let (status, message) = if error.timed_out() {
-                    (StatusCode::GATEWAY_TIMEOUT, "webrtcd timeout".into())
-                } else {
-                    (StatusCode::BAD_GATEWAY, error.to_string())
-                };
-                let reply = json(
-                    status,
-                    Value::object([("ok", Value::Bool(false)), ("error", Value::text(&message))]),
-                );
-                (
-                    Outcome::Error {
-                        status: status.as_u16(),
-                        message,
-                    },
-                    reply,
-                )
-            }
+                reply,
+            )
         }
     };
     if let Err(error) = service.history.record(base, outcome, started) {
