@@ -254,6 +254,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"MapCarHeading", {PERSISTENT, INT, "2"}},
     {"NavModelCommand", {PERSISTENT, INT, "1"}},
+    {"NavModelCommandDefaulted", {PERSISTENT, BOOL}},  // migration marker
     {"NooSignalStop", {PERSISTENT, INT, "1"}},
     {"NooLaneLineGuard", {PERSISTENT, INT, "0"}},
     {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},

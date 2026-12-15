@@ -19,6 +19,19 @@ use std::{path::Path, time::Duration};
 /// went 3.92 -> 3.60 m with desire and 4.11 -> 3.81 m without once zeroed.
 const COMMAND_PARAM: &str = "NavModelCommand";
 
+/// The stored `NavModelCommand`: none reads as 1 (carrot always gives the
+/// command input), anything but 1 or 2 as 0.
+fn command_mode(stored: Option<&[u8]>) -> i64 {
+    stored.map_or(1, |value| {
+        String::from_utf8_lossy(value)
+            .trim()
+            .parse()
+            .ok()
+            .filter(|mode| (1..=2).contains(mode))
+            .unwrap_or(0)
+    })
+}
+
 #[derive(Default)]
 pub struct NavigationInput {
     subscriber: Option<SubMaster>,
@@ -35,17 +48,11 @@ impl NavigationInput {
         if self.params.is_none() {
             self.params = Params::for_runtime().ok();
         }
-        self.params
+        let stored = self
+            .params
             .as_ref()
-            .and_then(|params| params.get(COMMAND_PARAM).ok().flatten())
-            .map_or(1, |value| {
-                String::from_utf8_lossy(&value)
-                    .trim()
-                    .parse()
-                    .ok()
-                    .filter(|mode| (1..=2).contains(mode))
-                    .unwrap_or(0)
-            })
+            .and_then(|params| params.get(COMMAND_PARAM).ok().flatten());
+        command_mode(stored.as_deref())
     }
 
     /// The `NavModelCommand` last read (0 before the first navigation frame).
@@ -111,14 +118,9 @@ impl NavigationInput {
                 maneuver.get_modifier()?.to_str().unwrap_or("").to_owned(),
             ));
         }
-        // carrot map_client: a replaced route never inherits a held 0 m turn,
-        // and wide turns hold 0 m longer while the model has a fresh map.
+        // Wide turns hold 0 m longer while the model has a fresh map.
         let map = route_live(Path::new(MAP_PATH), (now * 1e9) as u64);
         let (route, map_valid) = map.map_or((None, false), |(id, live)| (Some(id), live));
-        if route != self.route {
-            self.tracker.reset();
-            self.route = route;
-        }
         let maneuvers: Vec<Maneuver> = owned
             .iter()
             .map(|(distance, kind, modifier)| Maneuver {
@@ -127,8 +129,58 @@ impl NavigationInput {
                 modifier,
             })
             .collect();
-        Ok(self
-            .tracker
-            .update(&maneuvers, speed.max(0.) * age, now, speed, map_valid))
+        let traveled = speed.max(0.) * age;
+        Ok(self.track(route, &maneuvers, traveled, now, speed, map_valid))
+    }
+
+    /// carrot map_client: a replaced route never inherits a held 0 m turn.
+    fn track(
+        &mut self,
+        route: Option<u64>,
+        maneuvers: &[Maneuver<'_>],
+        traveled: f64,
+        now: f64,
+        speed: f64,
+        map_valid: bool,
+    ) -> [f32; NAVIGATION_LEN] {
+        if route != self.route {
+            self.tracker.reset();
+            self.route = route;
+        }
+        self.tracker
+            .update(maneuvers, traveled, now, speed, map_valid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_command_mode_reads_as_one_and_others_as_zero() {
+        assert_eq!(command_mode(None), 1);
+        assert_eq!(command_mode(Some(b"0")), 0);
+        assert_eq!(command_mode(Some(b"1")), 1);
+        assert_eq!(command_mode(Some(b" 2\n")), 2);
+        assert_eq!(command_mode(Some(b"3")), 0);
+    }
+
+    /// carrot test_inputs.py test_route_replacement_cannot_inherit_previous_zero_turn
+    #[test]
+    fn a_replaced_route_cannot_inherit_the_previous_zero_turn() {
+        let right = |distance| {
+            [Maneuver {
+                distance,
+                kind: "turn",
+                modifier: "right",
+            }]
+        };
+        for (next, held) in [(Some(123), 1.), (Some(456), 0.), (None, 0.)] {
+            let mut input = NavigationInput::default();
+            let countdown = input.track(Some(123), &right(3.), 0.08, 10., 8., false);
+            assert_eq!(countdown[10], 1.);
+            let arrival = input.track(next, &right(0.), 0.08, 10., 8., false);
+            assert_eq!(arrival[10], held, "{next:?}");
+        }
     }
 }
