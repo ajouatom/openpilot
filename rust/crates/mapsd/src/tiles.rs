@@ -164,6 +164,12 @@ impl<R: Remote> HybridTiles<R> {
         Ok(())
     }
 
+    /// Let the next tile request try the remote again: mapsd retries a failed
+    /// map on its own schedule (`policy::map_retry_policy`).
+    pub fn retry_remote(&mut self) {
+        self.offline_until = 0.;
+    }
+
     fn remote_version(&mut self, now: f64) -> Option<String> {
         if let Some((version, checked)) = &self.version {
             if now - checked < 3600. {
