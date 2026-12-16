@@ -4408,6 +4408,25 @@
   first message of the analyzed service (for example `can` or `carState`) rather than `initData`,
   whose boot-time timestamp can make later segments appear cumulatively longer.
 
+# Carrot Web setting descriptions
+
+- Apply these rules to every new or edited setting, including detail rows, device
+  settings and Web settings. Update Korean, English and Simplified Chinese together.
+  Keep the meaning, option numbers, units, limitations and warnings consistent.
+- Start with what changes. Use short lines and one value per line for modes
+  (for example, `0: 사용 안 함`, `0: Off`, `0: 关闭`). Use compact Korean endings
+  such as 함, 됨, 끔 and 필요. Use short, natural English and Chinese equivalents.
+- Keep essential safety limits, prerequisites and restart requirements visible.
+  Omit implementation history, protocol details, repeated ranges and explanations
+  of other controls. Keep additional technical detail in the expandable guide.
+- Link directly related controls instead of repeating their instructions. In
+  `openpilot/selfdrive/carrot_settings.json`, list their exact parameter names in
+  `related` on the source item. Use the filtered catalog and localized titles,
+  skip unavailable controls, and open a child through its parent detail screen.
+  A link must only navigate, never change a value.
+- Check all three descriptions and link targets in the settings schema tests.
+  Verify navigation for changed links in Carrot Web, including narrow screens.
+
 # User documentation policy
 
 - Do not create or edit files under `docs/user/ko/` or `docs/user/en/` unless the user explicitly
