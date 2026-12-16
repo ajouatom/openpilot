@@ -176,6 +176,7 @@ impl VehicleDisplay {
                     pose,
                     view,
                     marker: LocationMarker::Last,
+                    awaiting_route: false,
                 };
             }
             return Target::Status {
@@ -224,6 +225,7 @@ impl VehicleDisplay {
         // A position without that evidence is shown with a north-up dot.
         Target::Area {
             epoch: if parked { 0 } else { epoch },
+            awaiting_route: !parked && nav.get_status() == 2 && status == 1,
             pose: Position {
                 longitude: fix.longitude,
                 latitude: fix.latitude,
@@ -262,6 +264,23 @@ mod tests {
         gps.set_heading_valid(true);
         gps.set_heading_deg(90.);
         message
+    }
+
+    #[test]
+    fn route_wait_is_only_for_active_oem_guidance_without_a_selection() {
+        let mut m = sample();
+        let mut car = m.get_root::<car_state::Builder>().unwrap();
+        let mut display = VehicleDisplay::default();
+        for (status, waiting) in [(2, true), (1, false)] {
+            let mut nav = car.reborrow().get_vehicle_navi_display_route();
+            nav.set_status(status);
+            nav.set_display_status(1);
+            nav.set_display_start_mono_time(0);
+            let target = display.target(car.reborrow_as_reader(), true, 10.1, None, false);
+            assert!(
+                matches!(target, Target::Area { awaiting_route, marker: LocationMarker::Arrow, .. } if awaiting_route == waiting)
+            );
+        }
     }
 
     #[test]

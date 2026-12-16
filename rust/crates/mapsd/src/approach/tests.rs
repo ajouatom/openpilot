@@ -167,3 +167,70 @@ fn age_intent_primary_guidance_and_vehicle_validity_are_mandatory() {
         assert!(read(car.reborrow_as_reader(), 65.).is_none(), "case {case}");
     }
 }
+
+#[test]
+fn a_new_route_is_checked_without_waiting_but_cannot_inherit_previous_fixes() {
+    let mut matcher = Matcher::default();
+    for t in [65., 65.5, 66.] {
+        matcher
+            .update(Some(observed(t as u64)), t, |_, _| Ok(Some(geometry(0.))))
+            .unwrap();
+    }
+    assert!(matcher.verified(Some(observed(66)), 66.).is_some());
+    let mut replacement = observed(66);
+    replacement.candidate.turn.epoch += 1;
+    replacement.candidate.turn.stamp += 1;
+    let mut called = false;
+    matcher
+        .update(Some(replacement), 66.05, |_, _| {
+            called = true;
+            Ok(Some(geometry(0.)))
+        })
+        .unwrap();
+    assert!(called);
+    assert!(matcher.verified(Some(replacement), 66.05).is_none());
+    assert!(matcher.verified(Some(observed(66)), 66.05).is_none());
+    // A second lookup with the same GPS fix must still wait. A new
+    // consistent fix may qualify the replacement on its own evidence.
+    matcher
+        .update(Some(replacement), 66.55, |_, _| Ok(Some(geometry(0.))))
+        .unwrap();
+    assert!(matcher.verified(Some(replacement), 66.55).is_none());
+    let mut next = observed(67);
+    next.candidate.turn = replacement.candidate.turn;
+    matcher
+        .update(Some(next), 67.05, |_, _| Ok(Some(geometry(0.))))
+        .unwrap();
+    assert!(matcher.verified(Some(next), 67.05).is_some());
+    assert!(matcher.verified(Some(observed(67)), 67.05).is_none());
+    matcher.update(None, 67.1, |_, _| panic!()).unwrap();
+    assert!(matcher.verified(Some(next), 67.1).is_none());
+}
+
+#[test]
+fn a_tile_retry_preserves_turn_identity_but_never_authorizes_a_map() {
+    let mut matcher = Matcher::default();
+    for t in [65., 65.5, 66.] {
+        matcher
+            .update(Some(observed(t as u64)), t, |_, _| Ok(Some(geometry(0.))))
+            .unwrap();
+    }
+    let original = observed(66);
+    assert!(matcher.verified(Some(original), 66.).is_some());
+    let mut retry = openpilot_mapsd::policy::MapRetry::default();
+    retry.fail(&Error::Remote("offline".into()), 66.);
+    let (owner, request) = for_lookup(Some(original), retry.ready(66.1));
+    assert_eq!(owner, Some(original.turn()));
+    assert!(request.is_none());
+    matcher
+        .update(request, 66.1, |_, _| panic!("tile request during backoff"))
+        .unwrap();
+    assert!(matcher.verified(Some(original), 66.1).is_none());
+    let mut changed = original;
+    changed.candidate.turn.stamp += 1;
+    assert_ne!(for_lookup(Some(changed), false).0, owner);
+    assert!(for_lookup(None, false).0.is_none());
+    assert!(for_lookup(Some(observed(68)), retry.ready(68.1))
+        .1
+        .is_some());
+}

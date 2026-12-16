@@ -57,18 +57,19 @@ impl TurnNotice {
             Some(RampPhase::Merge) => return format!("MERGE {}", self.distance_label()),
             None => {}
         }
-        let arrow = match self.side {
-            1 => "<",
-            2 => ">",
-            _ => "?",
-        };
+        // An OEM stub can arrive long before the first usable junction.
+        // A direction is actionable only once matched to the current road.
+        if !self.confirmed || !matches!(self.side, 1 | 2) {
+            let window = if self.city { 225. } else { 1000. };
+            return if self.distance > window && matches!(self.side, 1 | 2) {
+                format!("AHEAD {}", self.distance_label())
+            } else {
+                "CHECKING ROUTE".into()
+            };
+        }
+        let arrow = if self.side == 1 { "<" } else { ">" };
         let maneuver = if self.city { "TURN" } else { "EXIT" };
-        let uncertainty = if !self.confirmed && self.side != 0 {
-            "? "
-        } else {
-            ""
-        };
-        format!("{uncertainty}{maneuver} {arrow} {}", self.distance_label())
+        format!("{maneuver} {arrow} {}", self.distance_label())
     }
 
     fn distance_label(self) -> String {
@@ -514,12 +515,55 @@ mod tests {
             confirmed: false,
             phase: None,
         };
-        assert_eq!(notice.label(), "? TURN > 170 M");
+        assert_eq!(notice.label(), "CHECKING ROUTE");
+        assert_eq!(
+            TurnNotice {
+                side: 0,
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "CHECKING ROUTE"
+        );
+        assert_eq!(
+            TurnNotice {
+                distance: 1069.,
+                ..notice
+            }
+            .label(),
+            "AHEAD 1.1 KM"
+        );
+        assert_eq!(
+            TurnNotice {
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "TURN > 170 M"
+        );
+        assert_eq!(
+            TurnNotice {
+                city: false,
+                side: 1,
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "EXIT < 170 M"
+        );
         let near = TurnNotice {
             distance: 58.,
             ..notice
         };
-        assert_eq!(near.label(), "? TURN > 60 M");
+        assert_eq!(near.label(), "CHECKING ROUTE");
+        assert_eq!(
+            TurnNotice {
+                confirmed: true,
+                ..near
+            }
+            .label(),
+            "TURN > 60 M"
+        );
         assert_eq!(
             TurnNotice {
                 phase: Some(RampPhase::Ramp),

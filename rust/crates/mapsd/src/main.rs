@@ -40,6 +40,7 @@ use std::{
     time::Duration,
 };
 mod approach;
+mod stock_refresh;
 mod vehicle_display;
 mod web_stock;
 use vehicle_display::VehicleDisplay;
@@ -385,8 +386,7 @@ fn stock_car(sub: &SubMaster, now: f64) -> Option<car_state::Reader<'_>> {
     Some(car)
 }
 
-fn stock_candidate(sub: &SubMaster, now: f64) -> Option<Candidate> {
-    let car = stock_car(sub, now)?;
+fn stock_candidate(sub: &SubMaster, now: f64, car: car_state::Reader<'_>) -> Option<Candidate> {
     if car.get_gas_pressed() || car.get_brake_pressed() {
         return None;
     }
@@ -689,8 +689,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut web_wanted = false;
     let mut stock_enabled = false;
     let memory_params = openpilot_params::Params::for_runtime_at(Path::new("/dev/shm/params")).ok();
-    let mut was_stock = false;
-    let mut match_at = 0.;
+    let mut refresh = stock_refresh::Refresh::default();
     let mut match_retry = MapRetry::default();
     let mut control_path: Option<ControlPath> = None;
     let mut approach = approach::Matcher::default();
@@ -718,7 +717,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 map_retry = MapRetry::default();
                 next_render = 0.;
                 control_path = None;
-                match_at = 0.;
+                refresh.reset_match();
                 match_retry = MapRetry::default();
                 approach = approach::Matcher::default();
                 approach_retry = MapRetry::default();
@@ -867,11 +866,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 speed: f.speed,
             });
-        let current = if stock_allowed && !external_guidance(nav_instruction) {
-            motion.zip(stock_candidate(&sub, now))
+        let stock_input = (stock_allowed && !external_guidance(nav_instruction))
+            .then(|| stock_car(&sub, now))
+            .flatten();
+        let current = motion.zip(stock_input.and_then(|car| stock_candidate(&sub, now, car)));
+        let observation = if current.is_none()
+            && wanted
+            && stock_allowed
+            && model_stock_available
+            && !external_guidance(nav_instruction)
+            && !position.held
+            && vehicle_source
+        {
+            stock_input.and_then(|car| {
+                let fix = fix.as_ref()?;
+                let source = inputs.carrot.as_ref()?;
+                if source.position_mono_ns as f64 / 1e9 != fix.time
+                    || source.fix_mono_ns as f64 / 1e9 != fix.fix_time
+                {
+                    return None;
+                }
+                approach::Observation::read(car, now, motion?, fix.fix_time)
+            })
         } else {
             None
         };
+        let (approach_turn, hint) = approach::for_lookup(
+            observation,
+            approach_retry.ready(now) && map_retry.ready(now),
+        );
+        let offered = current.map(|(_, c)| c.turn).or(approach_turn);
+        // Withdraw the last turn before a potentially blocking tile lookup.
+        // Different turns can arrive in consecutive updates without an idle tick.
+        if refresh.withdraw(offered.filter(|_| model_stock_available), out) {
+            next_render = 0.;
+            next_preview = 0.;
+        }
+        if control_path
+            .as_ref()
+            .is_some_and(|path| Some(path.turn) != current.map(|(_, c)| c.turn))
+        {
+            control_path = None;
+            send_match(&mut publisher, now, None);
+        }
         let mut had_match = control_path.is_some();
         if let Some((motion, candidate)) = current {
             if control_path
@@ -881,8 +918,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rejected_turn = Some(candidate.turn);
                 control_path = None;
             }
-            if rejected_turn != Some(candidate.turn) && now >= match_at && match_retry.ready(now) {
-                match_at = now + 0.5;
+            if rejected_turn != Some(candidate.turn)
+                && match_retry.ready(now)
+                && refresh.lookup_due(candidate.turn, now)
+            {
                 let exit = exit_for(candidate).expect("validated stock candidate");
                 control_path = match renderer.match_stock_route(&mut tiles, motion.pose, exit) {
                     Ok(path) => {
@@ -904,12 +943,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Stamp the observation, not the end of a blocking tile fetch.
                 send_match(&mut publisher, now, matched);
                 had_match = false;
-            }
-            if control_path
-                .as_ref()
-                .is_some_and(|path| path.turn != candidate.turn)
-            {
-                control_path = None;
             }
         } else {
             control_path = None;
@@ -934,32 +967,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path.distance(*motion)
                     .is_some_and(|distance| (distance - candidate.distance).abs() <= window)
             });
-        // A distant first observation may have expired before reaching the
-        // near-turn window. Check it independently, strictly downstream of
-        // send_match. Its geometry must never be published as a speed target.
-        let hint = if current.is_none()
-            && wanted
-            && stock_allowed
-            && model_stock_available
-            && !external_guidance(nav_instruction)
-            && !position.held
-            && vehicle_source
-            && approach_retry.ready(now)
-            && map_retry.ready(now)
-        {
-            stock_car(&sub, now).and_then(|car| {
-                let fix = fix.as_ref()?;
-                let source = inputs.carrot.as_ref()?;
-                if source.position_mono_ns as f64 / 1e9 != fix.time
-                    || source.fix_mono_ns as f64 / 1e9 != fix.fix_time
-                {
-                    return None;
-                }
-                approach::Observation::read(car, now, motion?, fix.fix_time)
-            })
-        } else {
-            None
-        };
+        // The approach can supply model geometry only after independent
+        // confirmation. Never send it as a junction speed target.
         if let Err(error) = approach.update(hint, now, |pose, exit| {
             let path = renderer.match_stock_route(&mut tiles, pose, exit)?;
             approach_retry = MapRetry::default();
@@ -976,9 +985,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let approach_map = approach.verified(hint, now);
         let stock_active = stock.is_some() || approach_map.is_some();
         let ready = (wanted && tracker.is_some() && fix.is_some() && instruction) || stock_active;
-        if stock_active != was_stock {
+        if refresh.update(offered.filter(|_| stock_active)) {
             next_render = 0.;
-            was_stock = stock_active;
+            next_preview = 0.;
         }
         if now < next_render && (ready || !was_ready) {
             was_ready = ready;
@@ -1066,7 +1075,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let finished = monotonic();
         let elapsed = finished - started;
-        if elapsed >= 0.5 || (approach_map.is_some() && finished - now >= 0.5) {
+        if elapsed >= 0.5 || (stock_active && finished - now >= 0.5) {
             map.valid = false;
             map.image.fill(0);
             reason = "slow";
@@ -1082,13 +1091,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "approach_pending"
             } else if stock_active && map.valid {
                 "stock_ready"
+            } else if reason == "route" && model_stock_available {
+                stock_refresh::waiting_reason(stock_input, motion.is_some(), now)
             } else {
                 reason
             };
             status.count(logged_reason, config.label(), finished, logger.as_mut());
         }
         if wanted || (ready && !stock_active) {
-            if let Err(error) = output::write(out, &map) {
+            if let Err(error) = refresh.publish(out, &map) {
                 eprintln!("mapsd: write map: {error}");
             }
         }

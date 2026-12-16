@@ -139,7 +139,7 @@
     setText(elements.distanceLabel, "DST");
     setText(elements.gapLabel, "GAP");
     const tempSource = model?.temp?.label || "TMP";
-    setText(elements.tempLabel, shortLabel(
+    setText(elements.tempLabel, model?.temp?.maneuver ? tempSource : shortLabel(
       tempSource,
       model?.alert?.name || model?.source || "SRC",
       maxLength,
@@ -383,6 +383,11 @@
     const labelUnit = Math.max(1, measure("GAP", 100) / 100);
     const labelFont = Math.max(1, Math.min(detailFont * 0.78, labelChipInner / labelUnit));
     style.setProperty("--runtime-mini-alert-label-font", `${labelFont.toFixed(1)}px`);
+    // Fit the full maneuver in the existing chip without shrinking TIM/DST/GAP.
+    const maneuver = latestModel?.temp?.maneuver ? latestModel.temp.label : "";
+    const maneuverUnit = Math.max(1, measure(maneuver, 100) / 100);
+    const maneuverFont = Math.min(labelFont, (detailFont * (detailLabelUnit - 0.32) - 2) / maneuverUnit);
+    elements.tempLabel?.style.setProperty("--runtime-mini-alert-label-font", maneuver ? `${maneuverFont.toFixed(1)}px` : "");
     style.setProperty("--runtime-mini-alert-label-width", `${(detailFont * detailLabelUnit).toFixed(1)}px`);
     style.setProperty("--runtime-mini-mode-size", `${modeSize.toFixed(1)}px`);
     style.setProperty("--runtime-mini-mode-font", `${modeFont.toFixed(1)}px`);

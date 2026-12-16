@@ -20,8 +20,7 @@ const HOLD: f64 = 2.0;
 
 /// What is known while a navigation model drives.
 struct Inputs<'a> {
-    /// It is being given a route map.
-    map: bool,
+    map: output::Availability,
     /// mapsd's `reason`; `None` when it has stopped writing one.
     reason: Option<&'a str>,
     /// The navigation app is guiding to a destination.
@@ -57,7 +56,7 @@ impl Tracker {
             .flatten();
         Some(self.step(
             &Inputs {
-                map: output::live(Path::new(output::PATH), (now * 1e9) as u64),
+                map: output::availability(Path::new(output::PATH), (now * 1e9) as u64),
                 reason: reason.as_deref(),
                 guided,
             },
@@ -66,8 +65,10 @@ impl Tracker {
     }
 
     fn step(&mut self, inputs: &Inputs<'_>, now: f64) -> State {
-        if inputs.map {
-            self.mapped = Some(now);
+        match inputs.map {
+            output::Availability::Live => self.mapped = Some(now),
+            output::Availability::Withdrawn => self.mapped = None,
+            output::Availability::Missing => {}
         }
         if self.mapped.is_some_and(|at| now - at < HOLD) {
             State::Active
@@ -86,7 +87,11 @@ mod tests {
     fn step(noo: &mut Tracker, now: f64, map: bool, reason: Option<&str>, guided: bool) -> State {
         noo.step(
             &Inputs {
-                map,
+                map: if map {
+                    output::Availability::Live
+                } else {
+                    output::Availability::Missing
+                },
                 reason,
                 guided,
             },
@@ -108,6 +113,29 @@ mod tests {
         assert_eq!(
             step(&mut noo, 12.1, false, Some("slow"), true),
             State::NoMap
+        );
+    }
+
+    #[test]
+    fn withdrawing_a_stock_turn_ends_the_badge_hold_immediately() {
+        let mut tracker = Tracker::new();
+        assert_eq!(
+            step(&mut tracker, 10., true, Some("ready"), false),
+            State::Active
+        );
+        let cleared = Inputs {
+            map: output::Availability::Withdrawn,
+            reason: Some("route"),
+            guided: false,
+        };
+        assert_eq!(tracker.step(&cleared, 10.1), State::Waiting);
+        assert_eq!(
+            step(&mut tracker, 10.2, false, Some("route"), false),
+            State::Waiting
+        );
+        assert_eq!(
+            step(&mut tracker, 10.3, true, Some("ready"), false),
+            State::Active
         );
     }
 

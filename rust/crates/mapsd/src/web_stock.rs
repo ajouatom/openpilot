@@ -20,6 +20,7 @@ use std::{
 };
 
 const FRAME_LIFETIME: f64 = 2.;
+const WAIT_LABEL: &str = "WAITING FOR ROUTE";
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Guidance {
@@ -42,6 +43,7 @@ pub enum Target {
         pose: Position,
         view: f64,
         marker: LocationMarker,
+        awaiting_route: bool,
     },
     Hold {
         epoch: u64,
@@ -142,6 +144,17 @@ impl Target {
         )
     }
 
+    fn awaiting_route(self) -> bool {
+        self.selection_expired()
+            || matches!(
+                self,
+                Self::Area {
+                    awaiting_route: true,
+                    ..
+                }
+            )
+    }
+
     fn view(self) -> f64 {
         match self {
             Self::Active { view, .. } | Self::Hold { view, .. } | Self::Area { view, .. } => view,
@@ -226,6 +239,7 @@ impl Request {
         }
         if expired_phase
             || self.target.key() != target.key()
+            || self.target.awaiting_route() != target.awaiting_route()
             || self.target.continuity_lost() != target.continuity_lost()
             || jumped
         {
@@ -349,6 +363,10 @@ impl Request {
             }
             .into();
             frame.valid_until = now + 1.;
+        }
+        if self.target.awaiting_route() {
+            frame.status = "route_wait".into();
+            frame.turn = None;
         }
         if matches!(self.target, Target::Hold { .. }) {
             if frame.turn.is_none_or(|notice| notice.phase.is_none()) {
@@ -627,8 +645,14 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 }
                 _ => started + FRAME_LIFETIME,
             };
+            let label = turn.map(TurnNotice::label);
+            let label = if selection_expired {
+                Some(WAIT_LABEL)
+            } else {
+                label.as_deref()
+            };
             let png = if web && status != "route_position" {
-                draw(&mut renderer, tiles.as_mut(), motion, view, &points, turn)
+                draw(&mut renderer, tiles.as_mut(), motion, view, &points, label)
             } else {
                 Vec::new()
             };
@@ -639,7 +663,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                     motion.pose,
                     view,
                     &points,
-                    turn,
+                    label,
                     next_display.match_failure().map(|f| f.reason()),
                     lifetime,
                     started,
@@ -690,7 +714,8 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
         } = target
         {
             if web && !cached {
-                let png = location(&mut renderer, tiles.as_mut(), pose, view, marker);
+                let label = target.awaiting_route().then_some(WAIT_LABEL);
+                let png = location(&mut renderer, tiles.as_mut(), pose, view, marker, label);
                 let png = if marker == LocationMarker::Arrow && !png.is_empty() {
                     follow::pack(
                         &mut backdrop,
@@ -698,7 +723,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                         pose,
                         view,
                         &[],
-                        None,
+                        label,
                         None,
                         lifetime,
                         started,
@@ -724,7 +749,7 @@ fn run(shared: &Weak<Mutex<Request>>, stop: &AtomicBool) {
                 motion,
                 frame.view_meters,
                 &frame.points,
-                frame.turn,
+                frame.turn.map(TurnNotice::label).as_deref(),
             );
             if let Some(shared) = shared.upgrade() {
                 if let Ok(mut request) = shared.lock() {
@@ -764,6 +789,7 @@ fn location(
     pose: Position,
     view: f64,
     marker: LocationMarker,
+    label: Option<&str>,
 ) -> Vec<u8> {
     let Some(mut image) = tiles.and_then(|tiles| {
         renderer
@@ -776,7 +802,7 @@ fn location(
     if marker == LocationMarker::Last {
         preview::draw_turn_label(&mut image, SIZE, "LAST FIX");
     }
-    encode_notice(image, None)
+    encode_notice(image, label)
 }
 
 fn draw(
@@ -785,28 +811,35 @@ fn draw(
     motion: Motion,
     view: f64,
     points: &[[f64; 2]],
-    turn: Option<TurnNotice>,
+    label: Option<&str>,
 ) -> Vec<u8> {
-    if points.is_empty() && turn.is_none() {
-        return location(renderer, tiles, motion.pose, view, LocationMarker::Arrow);
+    if points.is_empty() && label.is_none() {
+        return location(
+            renderer,
+            tiles,
+            motion.pose,
+            view,
+            LocationMarker::Arrow,
+            None,
+        );
     }
     let image = match tiles.and_then(|tiles| {
         renderer
             .render_guidance(tiles, motion.pose, points, view)
             .ok()
     }) {
-        Some(result) if result.valid_display() || (points.is_empty() && turn.is_some()) => {
+        Some(result) if result.valid_display() || (points.is_empty() && label.is_some()) => {
             result.image
         }
-        _ if points.is_empty() && turn.is_some() => vec![0; SIZE * SIZE],
+        _ if points.is_empty() && label.is_some() => vec![0; SIZE * SIZE],
         _ => return Vec::new(),
     };
-    encode_notice(image, turn)
+    encode_notice(image, label)
 }
 
-fn encode_notice(mut image: Vec<u8>, turn: Option<TurnNotice>) -> Vec<u8> {
-    if let Some(turn) = turn {
-        preview::draw_turn_label(&mut image, SIZE, &turn.label());
+fn encode_notice(mut image: Vec<u8>, label: Option<&str>) -> Vec<u8> {
+    if let Some(label) = label {
+        preview::draw_turn_label(&mut image, SIZE, label);
     }
     preview::encode_gray(&image, SIZE as u32, SIZE as u32).unwrap_or_default()
 }
@@ -817,9 +850,74 @@ mod tests {
     use openpilot_mapsd::{renderer::Position, stock_route::Exit};
 
     #[test]
+    fn expired_selection_and_recalculation_discard_inflight_turn_and_preserve_heading() {
+        let mut request = Request::default();
+        let pose = Position {
+            latitude: 37.,
+            longitude: 127.,
+            bearing: 95.,
+        };
+        let active = |epoch| Target::Active {
+            epoch,
+            merge: None,
+            turn: None,
+            view: 300.,
+            motion: Motion { pose, speed: 10. },
+            horizon: 500.,
+            continuity_lost: false,
+            selection_expired: false,
+        };
+        request.set_target(active(5), true, true, 1.);
+        let old = request.generation;
+        let mut frame = request.frame_for(1.);
+        frame.turn = Some(TurnNotice {
+            side: 1,
+            distance: 100.,
+            city: true,
+            confirmed: true,
+            phase: None,
+        });
+        frame.points = vec![[127., 37.], [127., 37.001]];
+        request.frame = Some(frame);
+        request.png = vec![1, 2, 3];
+        let locator = |awaiting_route| Target::Area {
+            epoch: 0,
+            pose,
+            view: 300.,
+            marker: LocationMarker::Arrow,
+            awaiting_route,
+        };
+        request.set_target(locator(true), true, true, 1.05);
+        let waiting = request.frame_for(1.05);
+        assert_eq!(waiting.status, "route_wait");
+        assert_eq!(waiting.camera.unwrap()[2], 95.);
+        assert!(waiting.turn.is_none() && waiting.points.is_empty() && request.png.is_empty());
+        assert!(!request.accepts(old, 1., 1.1));
+        let before = request.generation;
+        request.set_target(locator(false), true, true, 1.1);
+        assert!(!request.set_location(before, 1.05, 1.1, pose, vec![1]));
+        assert_eq!(request.frame_for(1.1).status, "location");
+        request.set_target(
+            Target::Status {
+                epoch: 0,
+                reason: "route_recalculating",
+            },
+            true,
+            true,
+            1.2,
+        );
+        assert_eq!(request.reason(1.2), "route_recalculating");
+        request.set_target(active(6), true, true, 1.25);
+        assert!(!request.accepts(old, 1., 1.3));
+        assert!(request.accepts(request.generation, 1.25, 1.3));
+        assert!(request.frame_for(1.3).turn.is_none());
+    }
+
+    #[test]
     fn losing_course_or_position_discards_the_previous_locator() {
         let mut request = Request::default();
         let area = |marker| Target::Area {
+            awaiting_route: false,
             epoch: 7,
             pose: Position {
                 latitude: 37.,

@@ -1,6 +1,6 @@
 //! A north-up, road-only display layer. A single atomic snapshot keeps the
 //! camera, route and maneuver together. Never read or written by model output.
-use super::{preview, MapRenderer, Position, TurnNotice, SIZE};
+use super::{preview, MapRenderer, Position, SIZE};
 use openpilot_mapsd::{display::EGO_FRACTION, renderer::mercator};
 
 pub(super) struct Backdrop {
@@ -41,7 +41,7 @@ pub(super) fn pack(
     pose: Position,
     view: f64,
     points: &[[f64; 2]],
-    turn: Option<TurnNotice>,
+    label: Option<&str>,
     failure: Option<&str>,
     lifetime: u64,
     now: f64,
@@ -88,7 +88,7 @@ pub(super) fn pack(
         "id":b.id(lifetime), "previous":b.previous, "at":now, "until":valid_until,
         "position":offset(b.anchor,[pose.longitude,pose.latitude]), "bearing":pose.bearing,
         "width":b.width, "view":view, "ego":EGO_FRACTION, "route":route,
-        "label":turn.map(TurnNotice::label), "reason":failure
+        "label":label, "reason":failure
     });
     let Ok(json) = serde_json::to_vec(&data) else {
         return legacy;

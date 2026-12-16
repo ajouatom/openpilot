@@ -22,7 +22,23 @@ fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
     111_195. * ((a[0] - b[0]) * a[1].to_radians().cos()).hypot(a[1] - b[1])
 }
 
+/// Tile backoff stops matching, but does not revoke a still-valid OEM turn.
+/// Loss of evidence or a different turn still invalidates the published map.
+pub(super) fn for_lookup(
+    observation: Option<Observation>,
+    tiles_ready: bool,
+) -> (Option<Turn>, Option<Observation>) {
+    (
+        observation.map(Observation::turn),
+        observation.filter(|_| tiles_ready),
+    )
+}
+
 impl Observation {
+    fn turn(self) -> Turn {
+        self.candidate.turn
+    }
+
     pub(super) fn read(
         car: car_state::Reader<'_>,
         now: f64,
@@ -162,6 +178,7 @@ impl Match {
 #[derive(Default)]
 pub(super) struct Matcher {
     next: f64,
+    last_lookup: Option<Turn>,
     matched: Option<Match>,
 }
 
@@ -180,10 +197,11 @@ impl Matcher {
             .matched
             .take()
             .filter(|m| (0. ..0.55).contains(&(now - m.at)) && m.agrees(sample));
-        if now < self.next {
+        if self.last_lookup == Some(sample.turn()) && now < self.next {
             self.matched = previous;
             return Ok(());
         }
+        self.last_lookup = Some(sample.turn());
         self.next = now + MATCH_INTERVAL;
         let candidate = sample.candidate;
         let Some(exit) = Exit::city_turn(candidate.turn.side, candidate.distance) else {

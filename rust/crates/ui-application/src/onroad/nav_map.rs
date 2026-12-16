@@ -249,7 +249,11 @@ impl NavMap {
                 bearing,
                 speed: 0.,
             };
-            if matches!(frame.status.as_str(), "location" | "last_fix") {
+            if matches!(
+                frame.status.as_str(),
+                "location" | "last_fix" | "route_wait"
+            ) && frame.points.is_empty()
+            {
                 self.follow = None;
                 return Some(to);
             }
@@ -402,14 +406,15 @@ impl NavMap {
         let draw_route = self.frame.is_none() || frame.is_some();
         let notice = frame.and_then(|frame| frame.turn);
         let last_fix = frame.is_some_and(|f| f.status == "last_fix");
-        let point_only = last_fix || frame.is_some_and(|f| f.status == "location");
-        let route_status = frame.and_then(|frame| match frame.status.as_str() {
-            "last_fix" => Some("LAST FIX"),
-            "route_position" => Some("Route departure suspected"),
-            "route_recalculating" => Some("Recalculating route"),
-            "position" => Some("Waiting for position"),
-            _ => None,
-        });
+        let point_only = last_fix
+            || frame.is_some_and(|f| {
+                f.status == "location" || (f.status == "route_wait" && f.points.is_empty())
+            });
+        let status = panel_status(
+            self.has_token,
+            frame.map(|f| f.status.as_str()),
+            pose.is_some(),
+        );
         let mut drawn = 0;
         if let Some(pose) = pose {
             let ego = Point {
@@ -493,17 +498,7 @@ impl NavMap {
                 draw.circle(ego, 12., color(30, 120, 255, 255))?;
             }
         }
-        let status = if !self.has_token {
-            Some("Mapbox token needed (Carrot Web)")
-        } else if pose.is_none() {
-            Some("Waiting for position")
-        } else if route_status.is_some() {
-            route_status
-        } else if drawn == 0 {
-            Some("Loading map")
-        } else {
-            None
-        };
+        let status = status.or_else(|| (drawn == 0).then_some("Loading map"));
         if let Some(text) = status {
             Self::label(
                 draw,
@@ -552,6 +547,22 @@ impl Default for NavMap {
     }
 }
 
+fn panel_status(has_token: bool, status: Option<&str>, has_pose: bool) -> Option<&'static str> {
+    if !has_token {
+        return Some("Mapbox token needed (Carrot Web)");
+    }
+    match status {
+        // Recalculation deliberately clears the previous camera and route.
+        Some("route_recalculating") => Some("Recalculating route"),
+        _ if !has_pose => Some("Waiting for position"),
+        Some("last_fix") => Some("LAST FIX"),
+        Some("route_position") => Some("Route departure suspected"),
+        Some("route_wait") => Some("Waiting for route"),
+        Some("position") => Some("Waiting for position"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +571,28 @@ mod tests {
 
     fn close(point: Point, x: f32, y: f32) -> bool {
         (point.x - x).abs() < 1e-3 && (point.y - y).abs() < 1e-3
+    }
+
+    #[test]
+    fn recalculating_does_not_require_the_previous_camera() {
+        let recalc = Some("route_recalculating");
+        assert_eq!(
+            panel_status(true, recalc, false),
+            Some("Recalculating route")
+        );
+        assert_eq!(
+            panel_status(false, recalc, false),
+            Some("Mapbox token needed (Carrot Web)")
+        );
+        assert_eq!(
+            panel_status(true, None, false),
+            Some("Waiting for position")
+        );
+        assert_eq!(
+            panel_status(true, Some("route_wait"), true),
+            Some("Waiting for route")
+        );
+        assert_eq!(panel_status(true, Some("active"), true), None);
     }
 
     #[test]
