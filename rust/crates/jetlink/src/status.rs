@@ -168,6 +168,9 @@ pub fn update_badge(value: &Value) -> Badge {
     }
 }
 pub fn model_name(sha256: &str) -> String {
+    if let Some(name) = crate::jetson_pick::model_name(sha256) {
+        return name.into();
+    }
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
         crate::contract::SHA256 => "Native Cinque v3".into(),

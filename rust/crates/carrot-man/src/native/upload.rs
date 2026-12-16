@@ -38,10 +38,16 @@ impl Upload<'_> {
                 return Err(Error::Contract("tmux capture failed"));
             }
             // Evidence only: a report without it is still a report.
-            let summary = build::summary(
-                &self.config.data_root.join("openpilot-build"),
-                std::time::SystemTime::now(),
-            );
+            let now = std::time::SystemTime::now();
+            let mut summary = build::summary(&self.config.data_root.join("openpilot-build"), now);
+            let jetlink_dir = std::env::var_os("JETLINK_MODEL_CACHE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| self.config.data_root.join("jetlink"));
+            summary.push_str(&build::jetlink_summary(
+                &jetlink_dir,
+                std::path::Path::new("/dev/shm"),
+                now,
+            ));
             if !summary.is_empty() {
                 use std::io::Write;
                 if let Ok(mut file) = fs::OpenOptions::new().append(true).open(&path) {

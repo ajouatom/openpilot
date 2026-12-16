@@ -90,11 +90,9 @@ impl JetsonHud {
         else {
             return;
         };
-        let name = match sha {
-            openpilot_jetlink::jetson_pick::KR_V8_SHA => "N16 v8".into(),
-            openpilot_jetlink::jetson_pick::N16_SHA => "N16 Nav".into(),
-            other => status::model_name(other),
-        };
+        let name = openpilot_jetlink::jetson_pick::hud_name(sha)
+            .map(str::to_owned)
+            .unwrap_or_else(|| status::model_name(sha));
         badge.text = format!("jetSON {name}");
         badge.style = "active".into();
         let mut elapsed = None;
