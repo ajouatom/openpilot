@@ -114,11 +114,26 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
 }
 
 pub fn stock_junction(state: &State, now: f64) -> Option<crate::serv::stock_turn::Junction> {
+    // Do not reuse the last 800 ms match while mapsd withdraws it.
+    if fallback(state)
+        .ok()?
+        .is_some_and(|nav| !openpilot_navd::external::speed_limit_only(nav))
+    {
+        return None;
+    }
     let fresh = |name: &str, age| {
         state.topic(name).ok().filter(|topic| {
             topic.seen && topic.valid && (0. ..=age).contains(&(now - topic.receive_time))
         })
     };
+    if let Some(topic) = fresh("carrotNavi", 1.) {
+        let event::CarrotNavi(Ok(nav)) = topic.event().ok()?.which().ok()? else {
+            return None;
+        };
+        if openpilot_navd::external::v2_route_claim(nav, now).ok()? {
+            return None;
+        }
+    }
     let event::CarState(Ok(car)) = fresh("carState", 0.25)?.event().ok()?.which().ok()? else {
         return None;
     };

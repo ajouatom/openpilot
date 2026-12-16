@@ -274,52 +274,19 @@ fn fresh_instruction(topic: Option<&Topic>, now: f64) -> Option<&Topic> {
 }
 
 fn external_guidance(instruction: Option<&Topic>) -> bool {
-    let Some(event::NavInstructionCarrot(Ok(nav))) =
-        instruction.and_then(|t| t.event().ok()?.which().ok())
-    else {
-        return false;
-    };
-    // Carrot can publish a valid instruction carrying only the speed limit.
-    nav.get_maneuver_type()
-        .is_ok_and(|kind| kind != "" && kind != "invalid")
-        || nav.get_maneuver_distance() > 0.
-        || nav.get_distance_remaining() > 0.
-        || nav.get_all_maneuvers().is_ok_and(|list| !list.is_empty())
-}
-
-fn permits_stock_model(instruction: Option<&Topic>, external_route: bool) -> bool {
-    if external_route {
-        return false;
-    }
     let Some(topic) = instruction else {
-        return true;
+        return false;
     };
     let Some(event::NavInstructionCarrot(Ok(nav))) =
         topic.event().ok().and_then(|event| event.which().ok())
     else {
-        return false;
+        return true;
     };
-    let speed = nav.get_speed_limit();
-    // An otherwise empty message can be published while a speed event is
-    // active. Any unrecognized or nonempty guidance field keeps precedence.
-    speed.is_finite()
-        && speed > 0.
-        && nav.get_speed_limit_sign().is_ok()
-        && nav
-            .get_maneuver_type()
-            .is_ok_and(|kind| kind == "" || kind == "invalid")
-        && nav.get_maneuver_modifier().is_ok_and(|text| text == "")
-        && nav.get_maneuver_primary_text().is_ok_and(|text| text == "")
-        && nav
-            .get_maneuver_secondary_text()
-            .is_ok_and(|text| text == "")
-        && nav.get_maneuver_distance() == 0.
-        && nav.get_distance_remaining() == 0.
-        && nav.get_time_remaining() == 0.
-        && nav.get_time_remaining_typical() == 0.
-        && nav.get_all_maneuvers().is_ok_and(|list| list.is_empty())
-        && nav.get_lanes().is_ok_and(|list| list.is_empty())
-        && !nav.get_show_full()
+    !openpilot_navd::external::speed_limit_only(nav)
+}
+
+fn permits_stock_model(instruction: Option<&Topic>, external_route: bool) -> bool {
+    !external_route && !external_guidance(instruction)
 }
 
 fn route_claim_without_geometry(
@@ -328,10 +295,8 @@ fn route_claim_without_geometry(
     coordinates_read: bool,
     coordinates: &[[f64; 2]],
 ) -> bool {
-    id != 0
-        && (!valid
-            || !coordinates_read
-            || (!coordinates.is_empty() && !openpilot_mapsd::route::usable_route(coordinates)))
+    (id != 0 && (!valid || !coordinates_read))
+        || (!coordinates.is_empty() && !openpilot_mapsd::route::usable_route(coordinates))
 }
 
 fn stock_available_for_web(
@@ -342,9 +307,9 @@ fn stock_available_for_web(
     web_wanted && tracker.is_none() && !external_guidance(instruction)
 }
 
-fn stock_external_source(sub: &SubMaster, now: f64) -> bool {
+fn stock_external_source(state: &openpilot_messaging::state::State, now: f64) -> bool {
     let event = |name| {
-        sub.state
+        state
             .topic(name)
             .ok()
             .filter(|t| t.seen && t.valid && (0. ..1.).contains(&(now - t.receive_time)))?
@@ -355,7 +320,8 @@ fn stock_external_source(sub: &SubMaster, now: f64) -> bool {
     };
     matches!(event("carrotMan"), Some(event::CarrotMan(Ok(nav)))
         if nav.get_external_route_active() || nav.get_n_go_pos_dist() > 0 || nav.get_n_go_pos_time() > 0)
-        || matches!(event("carrotNavi"), Some(event::CarrotNavi(Ok(nav))) if nav.get_connected())
+        || matches!(event("carrotNavi"), Some(event::CarrotNavi(Ok(nav)))
+            if openpilot_navd::external::v2_route_claim(nav, now).unwrap_or(true))
 }
 
 fn stock_car(sub: &SubMaster, now: f64) -> Option<car_state::Reader<'_>> {
@@ -365,18 +331,9 @@ fn stock_car(sub: &SubMaster, now: f64) -> Option<car_state::Reader<'_>> {
             .ok()
             .filter(|t| t.seen && t.valid && (0. ..1.).contains(&(now - t.receive_time)))
     };
-    let event::CarrotMan(Ok(nav)) = fresh("carrotMan")?.event().ok()?.which().ok()? else {
+    let event::CarrotMan(Ok(_)) = fresh("carrotMan")?.event().ok()?.which().ok()? else {
         return None;
     };
-    if nav.get_external_route_active() || nav.get_n_go_pos_dist() > 0 || nav.get_n_go_pos_time() > 0
-    {
-        return None;
-    }
-    if fresh("carrotNavi").is_some_and(|t| {
-        matches!(t.event().ok().and_then(|e| e.which().ok()), Some(event::CarrotNavi(Ok(n))) if n.get_connected())
-    }) {
-        return None;
-    }
     let event::CarState(Ok(car)) = fresh("carState")?.event().ok()?.which().ok()? else {
         return None;
     };
@@ -723,6 +680,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 approach_retry = MapRetry::default();
             }
         }
+        let mut route_change = None;
         if let Ok(topic) = sub.state.topic("navRoute") {
             if topic.updated {
                 if let Some(event::Which::NavRoute(Ok(r))) =
@@ -748,12 +706,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             coordinates_read,
                             &coordinates,
                         );
-                    }
-                    if let Some((id, selected)) = selection.update(id, &coordinates) {
-                        route_id = id;
-                        route_generation += 1;
-                        tracker = RouteTracker::new(selected);
-                        next_render = 0.;
+                        // An unreadable or invalid zero-id message is not an empty route.
+                        route_change = selection.update(id, &coordinates);
                     }
                 }
             }
@@ -761,7 +715,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (inputs, vehicle_source) = sample(&sub, now);
         let fix = position.update(&inputs, 0.5);
         let nav_instruction = fresh_instruction(sub.state.topic("navInstructionCarrot").ok(), now);
-        let instruction = nav_instruction.is_some();
+        let instruction = external_guidance(nav_instruction);
+        let external_source = stock_external_source(&sub.state, now);
+        if let Some((id, selected)) =
+            route_change.or_else(|| selection.clear_if_unclaimed(instruction || external_source))
+        {
+            route_id = id;
+            route_generation += 1;
+            tracker = RouteTracker::new(selected);
+            next_render = 0.;
+        }
         if now >= demand_checked {
             wanted = demand(&params);
             web_wanted = preview::fresh(Path::new(preview::WEB_DEMAND_PATH));
@@ -775,7 +738,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The onroad map panel: its route when that changed; its tiles come
         // from PanelTiles' own thread, so a slow download never delays the
         // model's map.
-        let external_source = stock_external_source(&sub, now);
         let model_stock_available = permits_stock_model(
             nav_instruction,
             tracker.is_some() || invalid_external_route || external_source,
@@ -866,7 +828,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 speed: f.speed,
             });
-        let stock_input = (stock_allowed && !external_guidance(nav_instruction))
+        let stock_input = (stock_allowed && model_stock_available)
             .then(|| stock_car(&sub, now))
             .flatten();
         let current = motion.zip(stock_input.and_then(|car| stock_candidate(&sub, now, car)));
@@ -874,7 +836,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && wanted
             && stock_allowed
             && model_stock_available
-            && !external_guidance(nav_instruction)
             && !position.held
             && vehicle_source
         {
@@ -1192,6 +1153,107 @@ mod tests {
     }
 
     #[test]
+    fn stock_checks_both_feeds_during_a_route_handover() {
+        let mut state = State::new(&["carrotMan", "carrotNavi"], Options::default()).unwrap();
+        let mut man = capnp::message::Builder::new_default();
+        let mut event = man.init_root::<event::Builder>();
+        event.set_valid(true);
+        let mut app = event.init_carrot_man();
+        app.set_active_carrot(2);
+        app.set_navi_owner("carrot_navi_v2");
+        let mut feed = capnp::message::Builder::new_default();
+        let mut event = feed.init_root::<event::Builder>();
+        event.set_valid(true);
+        let mut nav = event.init_carrot_navi();
+        nav.set_connected(true);
+        let mut status = nav.reborrow().init_navigation_status();
+        let mut meta = status.reborrow().init_meta();
+        meta.set_present(true);
+        meta.set_received_mono_time_nanos(1_000_000_000);
+        status.set_mode("guiding");
+        status.set_guidance_active(true);
+        let mut meta = nav.reborrow().init_guidance_current().init_meta();
+        meta.set_present(true);
+        meta.set_received_mono_time_nanos(1_000_000_000);
+        let bytes = capnp::serialize::write_message_to_words(&feed);
+        state
+            .update(
+                1.,
+                &[
+                    capnp::serialize::write_message_to_words(&man),
+                    bytes.clone(),
+                ],
+            )
+            .unwrap();
+        assert!(!stock_external_source(&state, 1.1));
+        // A direct TBT arrives before carrotMan processes the same update.
+        let mut event = feed.get_root::<event::Builder>().unwrap();
+        let event::CarrotNavi(Ok(nav)) = event.reborrow().which().unwrap() else {
+            panic!()
+        };
+        nav.get_guidance_current().unwrap().set_turn_type(12);
+        state
+            .update(1.2, &[capnp::serialize::write_message_to_words(&feed)])
+            .unwrap();
+        assert!(stock_external_source(&state, 1.2));
+        // Once the raw TBT disappears, the route veto is still authoritative.
+        let mut event = man.get_root::<event::Builder>().unwrap();
+        let event::CarrotMan(Ok(mut app)) = event.reborrow().which().unwrap() else {
+            panic!()
+        };
+        app.set_external_route_active(true);
+        state
+            .update(
+                1.3,
+                &[capnp::serialize::write_message_to_words(&man), bytes],
+            )
+            .unwrap();
+        assert!(stock_external_source(&state, 1.3));
+        let mut event = man.get_root::<event::Builder>().unwrap();
+        let event::CarrotMan(Ok(mut app)) = event.reborrow().which().unwrap() else {
+            panic!()
+        };
+        app.set_external_route_active(false);
+        app.set_n_go_pos_time(1);
+        state
+            .update(1.4, &[capnp::serialize::write_message_to_words(&man)])
+            .unwrap();
+        assert!(stock_external_source(&state, 1.4));
+    }
+
+    #[test]
+    fn empty_route_outlives_last_turn_but_speed_only_cannot_revive_it() {
+        let turn = instruction_state(true, |mut nav| nav.set_maneuver_type("turn"));
+        let speed = instruction_state(true, |mut nav| {
+            nav.set_maneuver_type("invalid");
+            nav.set_speed_limit(13.89);
+        });
+        let turn = fresh_instruction(turn.topic("navInstructionCarrot").ok(), 1.1);
+        let speed = fresh_instruction(speed.topic("navInstructionCarrot").ok(), 1.2);
+        let mut selection = RouteSelection::default();
+        let points = [[127., 37.], [127.01, 37.]];
+        let (id, route) = selection.update(0, &points).unwrap();
+        let mut tracker = RouteTracker::new(route);
+        assert!(tracker.is_some() && external_guidance(turn));
+        assert!(selection.update(0, &[]).is_none());
+        assert!(selection
+            .clear_if_unclaimed(external_guidance(turn))
+            .is_none());
+        // A live route or reroute still vetoes stock, even with only a limit.
+        assert!(selection.clear_if_unclaimed(true).is_none());
+        assert!(!external_guidance(speed));
+        let (cleared, route) = selection
+            .clear_if_unclaimed(external_guidance(speed))
+            .unwrap();
+        tracker = RouteTracker::new(route);
+        assert_eq!(cleared, 0);
+        assert!(permits_stock_model(speed, tracker.is_some()));
+        assert!(stock_available_for_web(true, tracker.as_ref(), speed));
+        assert!(selection.clear_if_unclaimed(false).is_none());
+        assert_eq!(selection.update(0, &points).unwrap().0, id);
+    }
+
+    #[test]
     fn speed_limit_only_allows_stock_model_without_an_external_route() {
         let state = instruction_state(true, |mut nav| {
             nav.set_maneuver_type("invalid");
@@ -1329,6 +1391,7 @@ mod tests {
         assert!(route_claim_without_geometry(1, false, true, &[]));
         assert!(route_claim_without_geometry(1, true, false, &[]));
         assert!(route_claim_without_geometry(1, true, true, &[[127., 37.]]));
+        assert!(route_claim_without_geometry(0, true, true, &[[127., 37.]]));
         assert!(!route_claim_without_geometry(1, true, true, &[]));
         assert!(!route_claim_without_geometry(0, true, true, &[]));
         assert!(!route_claim_without_geometry(

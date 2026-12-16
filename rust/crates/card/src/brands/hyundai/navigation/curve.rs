@@ -56,6 +56,16 @@ impl Default for CurveConfig {
 }
 
 impl CurveConfig {
+    pub(super) fn target_speed(self, speed: f64) -> f64 {
+        self.lower_limit.max(speed * self.speed_factor)
+    }
+
+    pub(super) fn preview_speed(self, distance: f64, target_speed: f64) -> f64 {
+        let safe_speed = target_speed / MS_TO_KPH;
+        let decel_distance = (distance - safe_speed * self.control_end).max(0.0);
+        (safe_speed * safe_speed + 2.0 * self.decel_rate * decel_distance).sqrt() * MS_TO_KPH
+    }
+
     pub fn read(params: &Params) -> Result<Self, Error> {
         let raw_factor = setting_int(params, "VehicleNaviCurveSpeedFactor")?;
         let factor = if raw_factor <= 0 { 100 } else { raw_factor };
@@ -697,16 +707,8 @@ impl CurveState {
                     // carrot-man derives its target from the curve speed.
                     c.speed = c.speed.max(floor / self.config.speed_factor);
                     let distance = c.target - total_distance;
-                    let target_speed = self
-                        .config
-                        .lower_limit
-                        .max(c.speed * self.config.speed_factor);
-                    let safe_speed = target_speed / MS_TO_KPH;
-                    let decel_distance = (distance - safe_speed * self.config.control_end).max(0.0);
-                    let preview_speed = (safe_speed * safe_speed
-                        + 2.0 * self.config.decel_rate * decel_distance)
-                        .sqrt()
-                        * MS_TO_KPH;
+                    let target_speed = self.config.target_speed(c.speed);
+                    let preview_speed = self.config.preview_speed(distance, target_speed);
                     (preview_speed, distance, target_speed, c, is_ramp)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));

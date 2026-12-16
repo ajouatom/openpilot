@@ -32,6 +32,10 @@ pub trait Transport: Send + 'static {
         true
     }
     fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error>;
+    /// One framed message. FunctionFS submits all three slices in one writev.
+    fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
+        self.send(&parts.concat(), deadline)
+    }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error>;
     #[doc(hidden)]
     fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
@@ -48,6 +52,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
         (**self).send(bytes, deadline)
+    }
+    fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
+        (**self).send_parts(parts, deadline)
     }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
         (**self).receive(deadline)
@@ -377,7 +384,14 @@ impl<T: Transport> Client<T> {
         let Some(hub) = self.aux.as_ref() else {
             return Ok(());
         };
-        let bulk = self.aux_schedule.write_fits(until, crate::aux::CHUNK + 256);
+        let jetson_usb = self.jetson_peer && self.transport.gadget();
+        if jetson_usb && self.aux_schedule.hold_for_bulk(until, crate::now_ns()) {
+            trace.stage("aux_slot_held");
+            return Ok(());
+        }
+        let bulk = self
+            .aux_schedule
+            .write_fits(until, crate::aux::CHUNK + 256, jetson_usb);
         let Some((kind, payload)) = hub.next_for_slot(bulk) else {
             return Ok(());
         };
@@ -392,7 +406,10 @@ impl<T: Transport> Client<T> {
         // Preprocessing may have used the slot. Preserve upload ordering,
         // but fail a stale camera job locally instead of clogging the wire.
         trace.aux_tx = Some((kind, payload.len()));
-        let frame = if self.aux_schedule.write_fits(until, payload.len()) {
+        let frame = if self
+            .aux_schedule
+            .write_fits(until, payload.len(), jetson_usb)
+        {
             let sequence = self
                 .sequence
                 .checked_add(1)
@@ -406,8 +423,9 @@ impl<T: Transport> Client<T> {
             )?;
             // A context switch or allocating the USB frame can exhaust either
             // time budget. Do not consume a sequence number while deferring.
-            (hub.may_transmit(kind, &payload) && self.aux_schedule.write_fits(until, bytes.len()))
-                .then_some((sequence, bytes))
+            (hub.may_transmit(kind, &payload)
+                && self.aux_schedule.write_fits(until, bytes.len(), jetson_usb))
+            .then_some((sequence, bytes))
         } else {
             None
         };
@@ -713,20 +731,41 @@ impl<T: Transport> Client<T> {
     fn send_inference(
         &mut self,
         payload_len: usize,
+        frame: u32,
+        flags: u32,
+        warped: &[u8],
         deadline: Deadline,
         append: impl FnOnce(&mut Vec<u8>),
     ) -> Result<u32, Error> {
         let sequence = self.next_sequence()?;
-        let sent = wire::frame_into(
-            &mut self.infer_tx,
-            8,
-            sequence,
-            payload_len,
-            self.transport.gadget(),
-            self.transport.version(),
-            append,
-        )
-        .and_then(|()| self.transport.send(&self.infer_tx, deadline));
+        let gadget = self.transport.gadget();
+        let (header, pad) =
+            wire::frame_layout(8, sequence, payload_len, gadget, self.transport.version())?;
+        // Borrow the camera plane for the synchronous USB write. Only the
+        // prefix, controls, optional map, navigation and padding need staging.
+        let direct = self.jetson_peer && gadget;
+        let staged = wire::HEADER_SIZE + payload_len - if direct { warped.len() } else { 0 };
+        let bytes = &mut self.infer_tx;
+        bytes.clear();
+        bytes.reserve_exact(staged + pad);
+        bytes.extend_from_slice(&header);
+        bytes.extend(frame.to_le_bytes());
+        bytes.extend(flags.to_le_bytes());
+        let prefix = bytes.len();
+        if !direct {
+            bytes.extend_from_slice(warped);
+        }
+        append(bytes);
+        if bytes.len() != staged {
+            return Err(Error::Contract("wire payload length"));
+        }
+        bytes.resize(staged + pad, 0);
+        let sent = if direct {
+            self.transport
+                .send_parts([&bytes[..prefix], warped, &bytes[prefix..]], deadline)
+        } else {
+            self.transport.send(bytes, deadline)
+        };
         if self.infer_tx.capacity() > MAX_RETAINED_INFER_TX {
             self.infer_tx = Vec::new();
         }
@@ -1413,10 +1452,7 @@ impl<T: Transport> Client<T> {
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
         trace.stage("usb_send");
         let send_started = Instant::now();
-        let seq = self.send_inference(size, deadline, |bytes| {
-            bytes.extend(frame.to_le_bytes());
-            bytes.extend(flags.to_le_bytes());
-            bytes.extend_from_slice(warped);
+        let seq = self.send_inference(size, frame, flags, warped, deadline, |bytes| {
             for value in controls {
                 bytes.extend(value.to_le_bytes());
             }
@@ -1426,13 +1462,16 @@ impl<T: Transport> Client<T> {
             }
         })?;
         let sent_at = Instant::now();
-        self.aux_schedule.primary_send = Some((size, sent_at.duration_since(send_started)));
+        let send_time = sent_at.duration_since(send_started);
+        self.aux_schedule.primary_send = Some((size, send_time));
         trace.stage("usb_sideband");
         if self.jetson_peer {
             self.phase.sent(self.source_sof);
         }
         if let Some(policy) = self.hud.as_ref().map(|hud| hud.policy) {
-            if policy.navi {
+            // After a stalled USB write, go straight to the driving reply.
+            // Leave snapshots and fragments in their producer queues.
+            if policy.navi && self.sideband_allowed(send_time) {
                 self.publish_hud(deadline)?;
                 if policy.early_media && !map_sent {
                     self.early_media(sent_at, deadline)?;
@@ -1512,6 +1551,9 @@ impl<T: Transport> Client<T> {
         self.last_frame = Some(frame);
         Ok(output)
     }
+    fn sideband_allowed(&self, send_time: Duration) -> bool {
+        !self.jetson_peer || !self.transport.gadget() || send_time < crate::runtime::WARM_FRAME
+    }
 }
 impl<T: Transport> Backend for Client<T> {
     fn jetson_peer(&self) -> bool {
@@ -1523,7 +1565,12 @@ impl<T: Transport> Backend for Client<T> {
         trace: &mut FrameTrace,
     ) -> Result<(), Error> {
         self.provision_wifi(false)?;
-        self.hud_after_reply()?;
+        if !self.jetson_peer
+            || !self.transport.gadget()
+            || aux_schedule::Schedule::permits(aux_until).is_some()
+        {
+            self.hud_after_reply()?;
+        }
         // modeld keeps the link busy onroad, so idle() rarely runs there: a
         // pick made in P is looked for here too, once a second.
         let now = crate::now_ns();
@@ -1852,6 +1899,60 @@ mod tests {
         message.payload = crate::aux::encode(&json!({"id":job,"ok":true}), &[tensor]).unwrap();
         message.header.length = message.payload.len() as u32;
         message
+    }
+
+    #[test]
+    fn jetson_camera_write_matches_the_contiguous_v2_and_v3_wire() -> Result<(), Error> {
+        let (mut client, _, _) = t6w5_ccnc_client();
+        let camera = vec![137; contract::WARPED_BYTES];
+        for version in [wire::Version::V2, wire::Version::V3] {
+            client.transport.version = version;
+            for n in [48, 48 + 65536 + 12] {
+                let tail = vec![91; n];
+                for direct in [false, true] {
+                    client.jetson_peer = direct;
+                    client.sequence = 0;
+                    client.send_inference(
+                        8 + camera.len() + n,
+                        6373,
+                        9,
+                        &camera,
+                        Deadline::after(Duration::from_secs(1))?,
+                        |out| out.extend_from_slice(&tail),
+                    )?;
+                    let staged = client.infer_tx.len();
+                    assert_eq!(
+                        staged + if direct { camera.len() } else { 0 },
+                        client.transport.sent.last().unwrap().len()
+                    );
+                }
+                assert_eq!(client.transport.sent[0], client.transport.sent[1]);
+                client.transport.sent.clear();
+            }
+        }
+        assert!(client.sideband_allowed(Duration::from_micros(3195)));
+        assert!(!client.sideband_allowed(Duration::from_micros(120809)));
+        Ok(())
+    }
+
+    #[test]
+    fn jetson_tight_slot_keeps_the_tensor_queued_for_the_next_frame() -> Result<(), Error> {
+        let (mut client, _, _) = t6w5_ccnc_client();
+        client.jetson_peer = true;
+        let mut trace = FrameTrace::new(28177);
+        let payload = ccnc_message(crate::aux::MSG_REQ, 0, 17, &vec![42; 196608]).payload;
+        client
+            .aux
+            .as_ref()
+            .unwrap()
+            .queue_test_job(17, payload.clone());
+        client.pump_aux(Some(Deadline::after(Duration::from_millis(9))?), &mut trace)?;
+        assert!(client.transport.sent.is_empty());
+        assert_eq!(client.sequence, 0);
+        client.pump_aux(Some(Deadline::after(Duration::from_secs(1))?), &mut trace)?;
+        assert_eq!(client.aux_schedule.in_flight(), Some(17));
+        assert_eq!(&client.transport.sent[0][32..32 + payload.len()], &payload);
+        Ok(())
     }
 
     #[test]

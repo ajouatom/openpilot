@@ -45,6 +45,7 @@ pub struct State {
     pub inputs: Inputs,
     pub monitor: Monitor,
     pub navigation: Navigation,
+    curve_recheck: super::navigation::curve_recheck::Tracker,
     selected_turn: super::navigation::selected_turn::SelectedTurn,
     display_route: DisplayRouteTracker,
     display_turns: DisplayTurns,
@@ -164,6 +165,7 @@ impl State {
             monitor,
             navigation_config,
             navigation,
+            curve_recheck: Default::default(),
             vehicle_gps: super::vehicle_gps::VehicleGps::default(),
             selected_turn: Default::default(),
             display_route: DisplayRouteTracker::default(),
@@ -242,6 +244,14 @@ impl State {
             let speed = f64::from(ego.get_v_ego());
             let driving = ego.get_gear_shifter() == Ok(GearShifter::Drive);
             self.display_route.update(packets, now, valid && !timeout);
+            self.curve_recheck.update(
+                packets,
+                self.inputs.pt.bus,
+                &self.inputs.pt.dbc,
+                now,
+                self.navigation.curve.config,
+                ret.reborrow(),
+            );
             self.selected_turn
                 .set_approach_route(self.display_route.route());
             if let Some((side, distance)) = self.selected_turn.update(

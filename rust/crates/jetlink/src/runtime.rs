@@ -107,6 +107,9 @@ pub struct LinkWarning {
     pub kind: &'static str,
     pub observed_at: f64,
     pub frame_id: u32,
+    /// Elapsed time for this frame only. A lost RPC has no completed measurement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_ms: Option<f64>,
 }
 
 pub const LINK_WARNING_SECS: f64 = 2.0;
@@ -315,7 +318,7 @@ impl Runtime {
             .or_else(|| active.then_some(self.frame));
         if let Some(frame) = active_frame {
             self.status.handoff_mono_time = crate::now_ns();
-            self.warn_link("unstable", frame);
+            self.warn_link("unstable", frame, None);
             let fault = self.path.with_file_name("carrot-jetlink-fault");
             if let Err(error) = crate::fault::write(&fault, crate::now_ns() as f64 * 1e-9) {
                 eprintln!("could not persist active Jetlink fault: {error}");
@@ -334,11 +337,12 @@ impl Runtime {
         self.retry_at = Instant::now() + Duration::from_secs(5);
         // A cancelled worker is drained before any new work is submitted.
     }
-    fn warn_link(&mut self, kind: &'static str, frame_id: u32) {
+    fn warn_link(&mut self, kind: &'static str, frame_id: u32, execution_ms: Option<f64>) {
         self.status.link_warning = Some(LinkWarning {
             kind,
             observed_at: crate::now_ns() as f64 * 1e-9,
             frame_id,
+            execution_ms,
         });
     }
     fn collect(
@@ -449,6 +453,7 @@ impl Runtime {
                             "delay"
                         },
                         frame,
+                        Some(self.status.execution_ms),
                     );
                 } else {
                     self.late_streak = 0;
@@ -983,6 +988,7 @@ mod tests {
             let warning = self.runtime.status.link_warning.unwrap();
             assert_eq!(warning.kind, "unstable");
             assert_eq!(warning.frame_id, FRAME);
+            assert_eq!(warning.execution_ms, None);
             assert!(self.runtime.cancel.is_none());
         }
     }
@@ -1054,6 +1060,38 @@ mod tests {
                 parse: Duration::ZERO,
             },
         }
+    }
+
+    #[test]
+    fn link_warning_keeps_the_measured_frame_until_the_next_event() {
+        let mut test = TestRuntime::new();
+        let (mut model, _peer) = model();
+        test.activate();
+        for (frame, elapsed, kind, warned_frame, warned_ms) in [
+            (28177, 59, "delay", 28177, 59.0),
+            (28178, 38, "delay", 28177, 59.0),
+            (28179, 61, "delay", 28179, 61.0),
+            (28180, 66, "unstable", 28180, 66.0),
+            (28181, 72, "unstable", 28181, 72.0),
+        ] {
+            test.submit(frame, FRAME_BUDGET_NS);
+            let result = complete(model, frame, 0, elapsed);
+            test.runtime.collect(Ok(result), false);
+            let status = &test.runtime.status;
+            assert_eq!(status.execution_ms, elapsed as f64);
+            let warning = status.link_warning.unwrap();
+            assert_eq!(warning.kind, kind);
+            assert_eq!(warning.frame_id, warned_frame);
+            assert_eq!(warning.execution_ms, Some(warned_ms));
+            model = test.runtime.model.take().unwrap();
+        }
+        test.runtime.lost(Error::Deadline);
+        assert_eq!(test.runtime.status.link_warning.unwrap().execution_ms, None);
+        test.runtime.retry_at = Instant::now();
+        test.begin(28182, false);
+        assert!(matches!(test.work.try_recv(), Ok(Work::Connect(_))));
+        test.runtime.collect(Ok(Complete::Connected(model)), false);
+        assert!(test.runtime.status.link_warning.is_none());
     }
 
     #[test]
@@ -1149,7 +1187,7 @@ mod tests {
         test.runtime.cancel = Some(model.client.cancel_handle().unwrap());
         test.activate();
         test.submit(FRAME, 80_000_000);
-        test.runtime.warn_link("delay", FRAME - 1);
+        test.runtime.warn_link("delay", FRAME - 1, Some(55.0));
         let deadline = test.runtime.deadline.0;
         let output = test
             .runtime

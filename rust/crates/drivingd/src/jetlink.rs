@@ -1,7 +1,7 @@
 use crate::{publication::Messages, Error};
 use openpilot_cereal::log_capnp::{event, jetlink_frame_status};
 use openpilot_jetlink::{
-    runtime::Status,
+    runtime::{Status, LINK_WARNING_SECS},
     transition::{Phase, Source},
 };
 use openpilot_params::Params;
@@ -160,10 +160,9 @@ impl ModelStatusWriter {
         } else {
             detail.chars().take(240).collect()
         };
-        let warning = status.link_warning.filter(|warning| {
-            (0.0..openpilot_jetlink::runtime::LINK_WARNING_SECS)
-                .contains(&(now - warning.observed_at))
-        });
+        let warning = status
+            .link_warning
+            .filter(|warning| (0.0..LINK_WARNING_SECS).contains(&(now - warning.observed_at)));
         let current = (active, error, warning.map(|warning| warning.kind));
         if self.previous.as_ref() == Some(&current) && now < self.next {
             return Ok(());
@@ -178,7 +177,12 @@ impl ModelStatusWriter {
             }),
         )?;
         self.previous = Some(current);
+        // Coalesce repeated warnings on the usual heartbeat, but refresh by the
+        // displayed event's expiry so a newer event of the same kind isn't hidden.
         self.next = now + 1.0;
+        if let Some(warning) = warning {
+            self.next = self.next.min(warning.observed_at + LINK_WARNING_SECS);
+        }
         Ok(())
     }
 }
@@ -205,6 +209,57 @@ mod tests {
             driving,
             pose,
         }
+    }
+
+    #[test]
+    fn repeated_link_warnings_refresh_without_writing_on_every_frame() {
+        use openpilot_jetlink::{runtime::LinkWarning, status::read_json};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("model.json");
+        let mut writer = ModelStatusWriter::new(&path);
+        let delay = |frame_id, observed_at, ms| {
+            Some(LinkWarning {
+                kind: "delay",
+                frame_id,
+                observed_at,
+                execution_ms: Some(ms),
+            })
+        };
+        let mut status = Status {
+            decision: Decision {
+                source: Source::Jetlink,
+                phase: Phase::Active,
+                loss_latched: false,
+                reset_required: false,
+            },
+            generation: "live-session".into(),
+            handoff_mono_time: 0,
+            delay_mono_time: 0,
+            frame: 28178,
+            execution_ms: 37.85,
+            validated: true,
+            link_warning: delay(28177, 20.0, 59.407),
+            lane_audit: None,
+        };
+        writer.update(&status, "", 20.0).unwrap();
+        status.link_warning = delay(28183, 20.3, 64.5);
+        status.frame = 28184;
+        writer.update(&status, "", 20.35).unwrap();
+        let first = read_json(&path);
+        assert_eq!(first["link_warning"]["frame_id"], 28177);
+        assert_eq!(first["link_warning"]["execution_ms"], 59.407);
+        writer.update(&status, "", 21.0).unwrap();
+        let next = read_json(&path);
+        assert_eq!(next["link_warning"]["frame_id"], 28183);
+        assert_eq!(next["link_warning"]["execution_ms"], 64.5);
+
+        writer.update(&status, "", 22.0).unwrap();
+        status.link_warning = delay(28221, 22.2, 55.0);
+        status.frame = 28222;
+        writer.update(&status, "", 22.3).unwrap();
+        assert_eq!(read_json(&path)["link_warning"]["frame_id"], 28221);
+        writer.update(&status, "", 24.2).unwrap();
+        assert!(read_json(&path)["link_warning"].is_null());
     }
 
     #[test]

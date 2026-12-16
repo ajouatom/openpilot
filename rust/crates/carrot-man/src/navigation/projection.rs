@@ -16,6 +16,8 @@ pub(super) struct Projector {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Projected {
+    #[serde(skip)]
+    pub external_route_active: bool,
     pub selection: Selection,
     pub session_id: String,
     pub sequences: [u64; 6],
@@ -25,6 +27,7 @@ impl Projector {
     pub fn project(&mut self, selection: Selection) -> Projected {
         let Some(snapshot) = &selection.snapshot else {
             return Projected {
+                external_route_active: false,
                 selection,
                 session_id: String::new(),
                 sequences: [0; 6],
@@ -85,6 +88,11 @@ impl Projector {
             }
         }
         Projected {
+            external_route_active: c.current.present
+                || c.next.present
+                || c.route_present
+                || c.off_route
+                || c.destination_present,
             session_id: format!("{}:{}", snapshot.source.name(), snapshot.session_id),
             selection,
             sequences: self.sequences,

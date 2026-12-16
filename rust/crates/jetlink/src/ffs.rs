@@ -9,7 +9,7 @@ use crate::{
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{IoSlice, Read, Write},
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{
@@ -319,11 +319,59 @@ fn read_loop(
     }
     Ok(())
 }
+// A split primary request can turn a dwc3 replay into a mid-frame duplicate.
+// Keep the original 512 KiB quantum for each new message, including writev.
+const WRITE_QUANTUM: usize = 512 * 1024;
+
+fn write_message(
+    writer: &mut impl Write,
+    mut parts: [&[u8]; 3],
+    deadline: Deadline,
+) -> Result<(), Error> {
+    let mut quantum = WRITE_QUANTUM;
+    loop {
+        deadline.remaining()?;
+        let mut window = [IoSlice::new(&[]); 3];
+        let mut count = 0;
+        let mut available = quantum;
+        for part in parts {
+            let len = part.len().min(available);
+            if len != 0 {
+                window[count] = IoSlice::new(&part[..len]);
+                count += 1;
+                available -= len;
+            }
+        }
+        let result = match count {
+            0 => return Ok(()),
+            1 => writer.write(&window[0]),
+            _ => writer.write_vectored(&window[..count]),
+        };
+        let mut written = match result {
+            Ok(0) => return Err(Error::Closed),
+            Ok(n) => n,
+            Err(error) if error.raw_os_error() == Some(libc::ENOMEM) && quantum > CHUNK => {
+                quantum = (quantum / 2).max(CHUNK);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for part in &mut parts {
+            let n = written.min(part.len());
+            *part = &part[n..];
+            written -= n;
+        }
+    }
+}
+
 impl Transport for FfsTransport {
     fn version(&self) -> wire::Version {
         self.version
     }
-    fn send(&mut self, mut bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+    fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+        self.send_parts([bytes, &[], &[]], deadline)
+    }
+    fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
         self.endpoints(deadline)?;
         if self.watch.aborted.load(Ordering::Acquire) {
             return Err(Error::Closed);
@@ -334,29 +382,11 @@ impl Transport for FfsTransport {
             .deadline
             .lock()
             .map_err(|_| Error::Contract("watchdog poisoned"))? = Some(deadline);
-        let result = (|| {
-            let mut quantum = 512 * 1024;
-            while !bytes.is_empty() {
-                deadline.remaining()?;
-                let n = match self
-                    .writer
-                    .as_mut()
-                    .ok_or(Error::Closed)?
-                    .write(&bytes[..bytes.len().min(quantum)])
-                {
-                    Ok(0) => return Err(Error::Closed),
-                    Ok(n) => n,
-                    Err(error) if error.raw_os_error() == Some(libc::ENOMEM) && quantum > CHUNK => {
-                        quantum = (quantum / 2).max(CHUNK);
-                        continue;
-                    }
-                    Err(error) => return Err(error.into()),
-                };
-                bytes = &bytes[n..];
-            }
-            deadline.remaining()?;
-            Ok(())
-        })();
+        let result = self
+            .writer
+            .as_mut()
+            .ok_or(Error::Closed)
+            .and_then(|writer| write_message(writer, parts, deadline));
         *self
             .watch
             .deadline
@@ -431,5 +461,72 @@ fn take_payload(receive: &mut VecDeque<u8>, length: usize, pad: usize) -> Vec<u8
 impl Drop for FfsTransport {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    #[derive(Default)]
+    struct Sink {
+        calls: Vec<usize>,
+        data: Vec<u8>,
+        pressure: bool,
+    }
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.write_vectored(&[IoSlice::new(bytes)])
+        }
+
+        fn write_vectored(&mut self, parts: &[IoSlice<'_>]) -> io::Result<usize> {
+            let size: usize = parts.iter().map(|part| part.len()).sum();
+            self.calls.push(size);
+            if self.pressure && self.calls.len() == 1 {
+                return Err(io::Error::from_raw_os_error(libc::ENOMEM));
+            }
+            let limit = if self.pressure { 8191 } else { size };
+            let start = self.data.len();
+            for part in parts {
+                let count = part.len().min(limit - (self.data.len() - start));
+                self.data.extend_from_slice(&part[..count]);
+            }
+            Ok(self.data.len() - start)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn camera_writev_is_one_request_and_short_writes_never_repeat_a_prefix() {
+        let camera = vec![7; crate::contract::WARPED_BYTES];
+        let tail = vec![3; 5 * wire::TX_ALIGN - 40];
+        let parts = [&[1; 40][..], &camera, &tail];
+        let expected = parts.concat();
+        let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+        let mut sink = Sink::default();
+        write_message(&mut sink, parts, deadline).unwrap();
+        assert_eq!(sink.calls, [expected.len()]);
+        assert_eq!(sink.data, expected);
+        let mut sink = Sink {
+            pressure: true,
+            ..Sink::default()
+        };
+        write_message(&mut sink, parts, deadline).unwrap();
+        assert_eq!(sink.calls[1], WRITE_QUANTUM / 2);
+        assert_eq!(sink.data, expected);
+        sink.calls.clear();
+        sink.pressure = false;
+        assert!(matches!(
+            write_message(&mut sink, parts, Deadline(0)),
+            Err(Error::Deadline)
+        ));
+        assert!(sink.calls.is_empty());
+        write_message(&mut sink, parts, deadline).unwrap();
+        assert_eq!(sink.calls, [expected.len()]);
     }
 }

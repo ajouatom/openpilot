@@ -67,7 +67,7 @@ impl CarrotServ {
         self.nav.active_kisa_count = (self.nav.active_kisa_count - 1).max(0);
         let route_connected = self.navi_active || self.nav.active_count > 0;
         if route_connected {
-            // c5bbdfd8f: a Carrot session owns speed and guidance; Waze must
+            // A Carrot session still owns speed. Waze must
             // send fresh data after it disconnects, not revive an old link.
             self.nav.active_kisa_count = 0;
         }
@@ -116,7 +116,7 @@ impl CarrotServ {
             self.nav.goal_distance = 0.;
         }
         let mut debug_text = String::new();
-        if !route_connected {
+        if !self.external_route_active() {
             // c5bbdfd8f: Mapbox has no next-TBT field. Never keep an old
             // external turn, or a Mapbox turn once its instruction is stale.
             self.nav.turn_info = -1;
@@ -129,7 +129,10 @@ impl CarrotServ {
             if let Some(instruction) = &input.nav_instruction {
                 self.nav.goal_distance = instruction.distance_remaining.trunc();
                 self.nav.goal_time = instruction.time_remaining.trunc();
-                if self.nav.active_kisa_count <= 0 && instruction.speed_limit > 0. {
+                if !route_connected
+                    && self.nav.active_kisa_count <= 0
+                    && instruction.speed_limit > 0.
+                {
                     self.nav.road_limit =
                         (instruction.speed_limit * 3.6).round_ties_even().max(30.);
                 }
@@ -312,9 +315,14 @@ impl CarrotServ {
             f64::INFINITY
         };
         let junction = junction.filter(|_| {
-            !route_connected
+            !self.external_route_active()
                 && !input.nav_instruction.as_ref().is_some_and(|instruction| {
-                    instruction.distance_remaining > 0. || instruction.maneuver_distance > 0.
+                    instruction.distance_remaining != 0.
+                        || instruction.maneuver_distance != 0.
+                        || instruction.time_remaining != 0.
+                        || !matches!(instruction.kind.as_str(), "" | "invalid")
+                        || !instruction.modifier.is_empty()
+                        || !instruction.primary_text.is_empty()
                 })
         });
         let stock_cap = self

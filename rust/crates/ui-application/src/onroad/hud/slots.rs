@@ -38,8 +38,7 @@ impl Slots {
         // carrotMan is declared on demand, so alive alone never expires a sample.
         let man_fresh = state.topic("carrotMan")?.fresh(now, 1.0);
         // Match navd's external guidance ownership. A peer address alone is not a route.
-        let external = man.get_external_route_active()
-            || (man.get_active_carrot() > 0 && !man.get_navi_owner()?.is_empty());
+        let external = man.get_external_route_active();
         let stock_current = if man_fresh && !external && state.topic("carState")?.fresh(now, 0.1) {
             let car = messages::car_state(state)?;
             car.get_can_valid() && !car.get_can_timeout()
@@ -258,6 +257,18 @@ mod tests {
 
     #[test]
     fn stock_hints_require_current_can_and_yield_to_external_guidance() -> Result<(), Error> {
+        let speed_only = state(
+            |mut man| {
+                man.set_active_carrot(2);
+                man.set_navi_owner("carrot_navi_v2");
+                man.set_desired_speed(47);
+                man.set_desired_source("stock_turn");
+            },
+            |_| {},
+        )?;
+        let active = slots(&speed_only, NOW)?;
+        assert_eq!(active.junction, "<- FORK 300m");
+        assert_eq!(active.reason.unwrap().label, "turn");
         let external = state(
             |mut man| {
                 man.set_external_route_active(true);

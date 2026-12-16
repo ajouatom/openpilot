@@ -1,4 +1,5 @@
 pub mod curve;
+pub(super) mod curve_recheck;
 pub mod display_route;
 pub(super) mod display_turn;
 

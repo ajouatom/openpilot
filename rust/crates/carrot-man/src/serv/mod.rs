@@ -67,6 +67,12 @@ pub struct CarrotServ {
 pub const TURN_FLOOR_HOLD_S: f64 = 8.;
 
 impl CarrotServ {
+    pub fn external_route_active(&self) -> bool {
+        self.projected
+            .as_ref()
+            .is_some_and(|p| p.external_route_active)
+    }
+
     pub fn new(settings: settings::Settings) -> Self {
         Self {
             corner_peak: 0.,

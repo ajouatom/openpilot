@@ -194,7 +194,13 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
     } else if refresh {
         owner.serv.nav.merge_ahead = merge_ahead(owner);
     }
-    let junction = if onroad && inputs.selfdrive_active && owner.serv.settings.vehicle_route_drive {
+    let junction = if onroad
+        && inputs.selfdrive_active
+        && owner.serv.settings.vehicle_route_drive
+        && !owner.route.active
+        && !owner.route.owned
+        && !owner.route.navd_active
+    {
         bus::stock_junction(&sub.state, mono)
     } else {
         None
