@@ -103,6 +103,16 @@ fn map_errors_withdraw_a_confirmed_approach() {
         });
         assert_eq!(result.is_err(), mode == 0);
         assert!(matcher.verified(sample, 66.72).is_none());
+        assert_eq!(
+            matcher.waiting_reason(),
+            if mode == 2 {
+                "approach_distance"
+            } else {
+                "approach_unmatched"
+            }
+        );
+        matcher.update(None, 66.73, |_, _| unreachable!()).unwrap();
+        assert_eq!(matcher.waiting_reason(), "approach_pending");
     }
 }
 

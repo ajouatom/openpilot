@@ -1088,7 +1088,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let logged_reason = if approach_map.is_some() && map.valid {
                 "approach_ready"
             } else if hint.is_some() && !stock_active {
-                "approach_pending"
+                approach.waiting_reason()
             } else if stock_active && map.valid {
                 "stock_ready"
             } else if reason == "route" && model_stock_available {

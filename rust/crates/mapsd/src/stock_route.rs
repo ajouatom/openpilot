@@ -11,6 +11,8 @@ const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_49;
 const GRAPH_RADIUS: f64 = 400.;
 const DISPLAY_GRAPH_RADIUS: f64 = 550.;
 const SNAP: f64 = 2.5;
+const MIN_EDGE_LENGTH: f64 = 0.25;
+const BRIDGE_ALIGNMENT_DEGREES: f64 = 10.;
 const AHEAD: f64 = 192.;
 const DISPLAY_AHEAD: f64 = 500.;
 const DISPLAY_STRAIGHT_DEGREES: f64 = 20.;
@@ -206,6 +208,56 @@ impl DisplayRequest {
 type Point = [f64; 2];
 type Cell = (i32, i32, i8);
 
+struct LocalRoad {
+    edge: RoadEdge,
+    points: [Point; 2],
+    splits: Vec<Point>,
+    joints: [Option<usize>; 2],
+}
+
+impl LocalRoad {
+    // The cap at the joint must be a real feature end, even if the other
+    // end of this segment is just a vertex in a longer line.
+    fn directed_cap(&self, point: Point) -> Option<(usize, Point, bool, f64)> {
+        let i = self.points.iter().position(|&p| p == point)?;
+        let [a, b] = self.points;
+        if !self.edge.caps[i] || distance(a, b) <= SNAP {
+            return None;
+        }
+        let (outgoing, heading) = match self.edge.oneway {
+            1 => (i == 0, bearing(a, b)),
+            -1 => (i == 1, bearing(b, a)),
+            _ => return None,
+        };
+        Some((i, [self.edge.start, self.edge.end][i], outgoing, heading))
+    }
+
+    // The first node inserted within SNAP can represent the adjacent vertex.
+    // Bound its signed heading change for every insertion order, including
+    // the unsnapped case. Reversing both bearings preserves this change.
+    fn snap_offsets(&self, i: usize, vertices: &[(Point, i8)]) -> (f64, f64) {
+        let adjacent = if i == 0 {
+            self.splits.first()
+        } else {
+            self.splits.last()
+        }
+        .copied()
+        .unwrap_or(self.points[1 - i]);
+        let heading = bearing(self.points[i], self.points[1 - i]);
+        let first = vertices.partition_point(|(p, _)| p[0] < adjacent[0] - SNAP);
+        let end = vertices.partition_point(|(p, _)| p[0] <= adjacent[0] + SNAP);
+        let (mut low, mut high) = (0_f64, 0_f64);
+        for &(p, level) in &vertices[first..end] {
+            if level == self.edge.level && distance(p, adjacent) < SNAP {
+                let offset = turn(heading, bearing(self.points[i], p));
+                low = low.min(offset);
+                high = high.max(offset);
+            }
+        }
+        (low, high)
+    }
+}
+
 #[derive(Default)]
 struct Graph {
     nodes: Vec<(Point, Vec<usize>)>,
@@ -232,6 +284,76 @@ fn turn(from: f64, to: f64) -> f64 {
 }
 
 impl Graph {
+    fn join_bridge_caps(&mut self, roads: &mut [LocalRoad]) {
+        let mut caps = Vec::new();
+        for road in roads.iter().filter(|r| r.edge.level == 1) {
+            for (point, cap) in road.points.into_iter().zip(road.edge.caps) {
+                if cap {
+                    caps.push((point, Vec::new()));
+                }
+            }
+        }
+        if caps.is_empty() {
+            return;
+        }
+        // SNAP is a veto only. Count every segment within snapping distance,
+        // including crossing interiors and non-cap vertices, using raw lines.
+        caps.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let mut vertices = Vec::new();
+        for (id, road) in roads.iter().enumerate() {
+            let [a, b] = road.points;
+            if matches!(road.edge.level, 0 | 1) && distance(a, b) > MIN_EDGE_LENGTH {
+                vertices.extend(
+                    road.points
+                        .iter()
+                        .chain(&road.splits)
+                        .map(|&p| (p, road.edge.level)),
+                );
+            }
+            let first = caps.partition_point(|(p, _)| p[0] < a[0].min(b[0]) - SNAP);
+            let end = caps.partition_point(|(p, _)| p[0] <= a[0].max(b[0]) + SNAP);
+            let [x, y] = delta(a, b);
+            for (p, nearby) in &mut caps[first..end] {
+                let [dx, dy] = delta(a, *p);
+                let t = ((dx * x + dy * y) / (x * x + y * y).max(1e-12)).clamp(0., 1.);
+                if (dx - t * x).hypot(dy - t * y) <= SNAP {
+                    nearby.push(id);
+                }
+            }
+        }
+        vertices.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        for (point, nearby) in caps {
+            let &[a, b] = nearby.as_slice() else {
+                continue;
+            };
+            if !matches!((roads[a].edge.level, roads[b].edge.level), (0, 1) | (1, 0)) {
+                continue;
+            }
+            let (Some((i, raw_a, out_a, heading_a)), Some((j, raw_b, out_b, heading_b))) =
+                (roads[a].directed_cap(point), roads[b].directed_cap(point))
+            else {
+                continue;
+            };
+            let angle = turn(heading_a, heading_b);
+            if raw_a != raw_b || out_a == out_b || angle.abs() > BRIDGE_ALIGNMENT_DEGREES {
+                continue;
+            }
+            let (low_a, high_a) = roads[a].snap_offsets(i, &vertices);
+            let (low_b, high_b) = roads[b].snap_offsets(j, &vertices);
+            if angle + high_b - low_a > BRIDGE_ALIGNMENT_DEGREES
+                || angle + low_b - high_a < -BRIDGE_ALIGNMENT_DEGREES
+            {
+                continue;
+            }
+            // Only these two raw caps share an ID. Never expose it to the
+            // same-level spatial index (including generated split points).
+            let id = self.nodes.len();
+            self.nodes.push((point, Vec::new()));
+            roads[a].joints[i] = Some(id);
+            roads[b].joints[j] = Some(id);
+        }
+    }
+
     fn node(&mut self, point: Point, level: i8) -> usize {
         let cell = |v: f64| (v / SNAP).floor() as i32;
         let (x, y) = (cell(point[0]), cell(point[1]));
@@ -266,8 +388,13 @@ impl Graph {
         self.road(a, b, level, oneway, HighwayRoad::Other);
     }
 
+    #[cfg(test)]
     fn road(&mut self, a: Point, b: Point, level: i8, oneway: i8, highway: HighwayRoad) {
         let (a, b) = (self.node(a, level), self.node(b, level));
+        self.connect(a, b, oneway, highway);
+    }
+
+    fn connect(&mut self, a: usize, b: usize, oneway: i8, highway: HighwayRoad) {
         if a == b {
             return;
         }
@@ -1046,36 +1173,37 @@ fn with_local_graph<T>(
             (origin[1] - p[1]) * scale,
         ]
     };
-    let edges: Vec<_> = edges
+    let mut roads: Vec<_> = edges
         .filter_map(|edge| {
             let (start, end) = (local(edge.start), local(edge.end));
             (start.iter().chain(&end).all(|v| v.is_finite())
                 && (0..2)
                     .all(|i| start[i].min(end[i]) <= radius && start[i].max(end[i]) >= -radius))
-            .then_some(RoadEdge { start, end, ..edge })
+            .then_some(LocalRoad {
+                edge,
+                points: [start, end],
+                splits: Vec::new(),
+                joints: [None; 2],
+            })
         })
         .collect();
-    let mut endpoints: Vec<_> = edges
+    let mut endpoints: Vec<_> = roads
         .iter()
-        .flat_map(|e| {
-            e.caps
+        .flat_map(|road| {
+            road.edge
+                .caps
                 .into_iter()
-                .zip([e.start, e.end])
-                .filter_map(|(cap, p)| cap.then_some((p, e.level)))
+                .zip(road.points)
+                .filter_map(|(cap, p)| cap.then_some((p, road.edge.level)))
         })
         .collect();
     endpoints.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
-    let mut graph = Graph::default();
-    for edge in edges {
-        let highway = if display {
-            edge.highway
-        } else {
-            HighwayRoad::Other
-        };
-        let (a, b) = (edge.start, edge.end);
+    // Decide splits once, before checking bridge alignment or snapping nodes.
+    for road in &mut roads {
+        let [a, b] = road.points;
         let [x, y] = delta(a, b);
         let length = x.hypot(y);
-        if length <= 0.25 {
+        if length <= 2. * SNAP {
             continue;
         }
         // Tiles may terminate joining roads against the middle of a line.
@@ -1085,7 +1213,7 @@ fn with_local_graph<T>(
         let mut splits: Vec<_> = endpoints[first..end]
             .iter()
             .filter_map(|&(p, level)| {
-                if level != edge.level {
+                if level != road.edge.level {
                     return None;
                 }
                 let [dx, dy] = delta(a, p);
@@ -1099,11 +1227,36 @@ fn with_local_graph<T>(
         for t in splits {
             let next = [a[0] + x * t, a[1] + y * t];
             if distance(previous, next) > SNAP {
-                graph.road(previous, next, edge.level, edge.oneway, highway);
+                road.splits.push(next);
                 previous = next;
             }
         }
-        graph.road(previous, b, edge.level, edge.oneway, highway);
+    }
+    let mut graph = Graph::default();
+    graph.join_bridge_caps(&mut roads);
+    for LocalRoad {
+        edge,
+        points: [a, b],
+        splits,
+        joints,
+    } in roads
+    {
+        if distance(a, b) <= MIN_EDGE_LENGTH {
+            continue;
+        }
+        let highway = if display {
+            edge.highway
+        } else {
+            HighwayRoad::Other
+        };
+        let mut from = joints[0].unwrap_or_else(|| graph.node(a, edge.level));
+        for next in splits {
+            let to = graph.node(next, edge.level);
+            graph.connect(from, to, edge.oneway, highway);
+            from = to;
+        }
+        let to = joints[1].unwrap_or_else(|| graph.node(b, edge.level));
+        graph.connect(from, to, edge.oneway, highway);
     }
     let geographic = |[x, y]: Point| {
         [
@@ -1124,6 +1277,216 @@ mod tests {
         fn model_trace(&self, heading: f64, exit: Exit) -> Option<Vec<Point>> {
             self.trace(heading, exit, false).map(|path| path.points)
         }
+    }
+
+    fn one_way(start: Point, end: Point, level: i8) -> RoadEdge {
+        let project =
+            |[x, y]: Point| [0.5 + x / EARTH_CIRCUMFERENCE, 0.5 - y / EARTH_CIRCUMFERENCE];
+        RoadEdge {
+            start: project(start),
+            end: project(end),
+            level,
+            caps: [true; 2],
+            oneway: 1,
+            highway: HighwayRoad::Other,
+        }
+    }
+
+    fn local_graph<T>(roads: &[RoadEdge], check: impl FnOnce(&Graph) -> T) -> T {
+        let position = Position {
+            latitude: 0.,
+            longitude: 0.,
+            bearing: 0.,
+        };
+        with_local_graph(
+            position,
+            roads.iter().copied(),
+            DISPLAY_GRAPH_RADIUS,
+            true,
+            |g, _| check(g),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn city_turn_continues_across_both_ends_of_a_one_way_bridge() {
+        for (level, approach, length, angle) in [(0, 33.7, 143.7, 2.6_f64), (1, 44., 18., -5.2)] {
+            let fork = [0., 50.];
+            let joint = [approach, 50.];
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let after = |d: f64| [approach + d * cos, 50. - d * sin];
+            let mut roads = vec![
+                one_way([0., -30.], fork, level),
+                one_way(fork, [0., 300.], level),
+                one_way(fork, joint, level),
+                one_way(joint, after(length), 1 - level),
+                one_way([200., 63.], [15., 63.], level),
+            ];
+            if level == 0 {
+                // An incoming side road splits the bridge away from the cap.
+                roads.push(one_way([100., -20.], after(65.), 1));
+            } else {
+                roads[2].caps = [false, true];
+                roads[3].caps = [true, false];
+                roads.push(one_way(after(length), after(200.), 0));
+            }
+            local_graph(&roads, |g| {
+                let request = DisplayRequest {
+                    horizon: 500.,
+                    turn: Exit::city_turn(2, 50.),
+                    connectable: true,
+                    stop_at_junction: true,
+                };
+                let matched = g.guidance(0., request, true);
+                assert_eq!(matched.failure, None);
+                let path = matched.path.unwrap();
+                assert!(distance(path.turn.unwrap(), fork) < 0.01);
+                assert_eq!(
+                    path.points
+                        .iter()
+                        .filter(|&&p| distance(p, joint) < 0.01)
+                        .count(),
+                    1
+                );
+                assert!(path.points.last().unwrap()[0] > 170.);
+                assert!(g.model_trace(0., request.turn.unwrap()).is_some());
+                assert!(g
+                    .model_trace(0., Exit::city_turn(1, 50.).unwrap())
+                    .is_none());
+                assert!(g
+                    .model_trace(0., Exit::city_turn(2, 100.).unwrap())
+                    .is_none());
+            });
+        }
+    }
+
+    #[test]
+    fn bridge_caps_follow_the_directed_one_way_even_when_stored_backwards() {
+        let joint = [0., 40.];
+        for mask in 0..4 {
+            let mut roads = [one_way([0., -30.], joint, 0), one_way(joint, [0., 180.], 1)];
+            for (i, road) in roads.iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    std::mem::swap(&mut road.start, &mut road.end);
+                    road.oneway = -1;
+                }
+            }
+            roads.reverse();
+            local_graph(&roads, |g| {
+                let path = g.trace_straight(0.).unwrap();
+                assert!(path.points.last().unwrap()[1] > 179.);
+                assert!(g.display_start(180.).is_none());
+            });
+        }
+    }
+
+    fn nodes_at_joint(roads: &[RoadEdge]) -> usize {
+        local_graph(roads, |g| {
+            g.nodes
+                .iter()
+                .filter(|(p, _)| distance(*p, [0., 40.]) < SNAP)
+                .count()
+        })
+    }
+
+    #[test]
+    fn bridge_caps_reject_ambiguous_adjacent_snaps_in_either_order() {
+        let joint = [0., 40.];
+        let ground = one_way([0., -30.], joint, 0);
+        let short = one_way(joint, [0., 43.], 1);
+        let long = one_way(joint, [0., 180.], 1);
+        let side = one_way([2., 43.], [22., 43.], 1);
+        for mut roads in [
+            // A 2 m sideways snap turns the 3 m bridge by 33.7 degrees.
+            [ground, short, side],
+            // The same snap can affect the first split of a long bridge.
+            [ground, long, side],
+            // Only the other road's generated split at (1, 44) is in range.
+            [ground, short, one_way([9., 36.], [-6., 51.], 1)],
+        ] {
+            assert_eq!(nodes_at_joint(&roads), 2);
+            roads.reverse();
+            assert_eq!(nodes_at_joint(&roads), 2);
+        }
+    }
+
+    #[test]
+    fn bridge_caps_bound_the_combined_snap_on_both_sides() {
+        let joint = [0., 40.];
+        let ground = one_way([0., 30.], joint, 0);
+        let bridge = one_way(joint, [0., 50.], 1);
+        let before = one_way([1., 30.], [21., 30.], 0);
+        let after = one_way([1., 50.], [21., 50.], 1);
+        // Each displacement alone is safe (5.7 degrees), together they are not.
+        for side in [before, after] {
+            assert_eq!(nodes_at_joint(&[ground, bridge, side]), 1);
+            assert_eq!(nodes_at_joint(&[side, bridge, ground]), 1);
+        }
+        assert_eq!(nodes_at_joint(&[ground, bridge, before, after]), 2);
+        assert_eq!(nodes_at_joint(&[after, before, bridge, ground]), 2);
+    }
+
+    #[test]
+    fn bridge_caps_require_exact_raw_position_direction_and_alignment() {
+        let joint = [0., 40.];
+        let a = one_way([0., -30.], joint, 0);
+        let b = one_way(joint, [0., 180.], 1);
+        assert_eq!(nodes_at_joint(&[a, b]), 1);
+        for invalid in [
+            RoadEdge {
+                caps: [true, false],
+                ..a
+            },
+            RoadEdge { oneway: 0, ..a },
+            RoadEdge { oneway: -1, ..a },
+            RoadEdge { level: -1, ..a },
+        ] {
+            assert_eq!(nodes_at_joint(&[invalid, b]), 2);
+        }
+        for invalid in [
+            RoadEdge {
+                caps: [false, true],
+                ..b
+            },
+            RoadEdge { oneway: 0, ..b },
+            RoadEdge { oneway: -1, ..b },
+            RoadEdge { level: -1, ..b },
+            RoadEdge { level: 2, ..b },
+            one_way([0.1, 40.], [0., 180.], 1),
+            // Same projected position after wrapping, different raw coordinates.
+            RoadEdge {
+                start: [b.start[0] + 1., b.start[1]],
+                ..b
+            },
+            one_way(joint, [22., 140.], 1),
+            one_way(joint, [100., 40.], 1),
+            one_way(joint, [0., -30.], 1),
+        ] {
+            assert_eq!(nodes_at_joint(&[a, invalid]), 2);
+        }
+    }
+
+    #[test]
+    fn bridge_caps_reject_other_endpoints_and_crossing_interiors_before_snapping() {
+        let joint = [0., 40.];
+        let a = one_way([0., -30.], joint, 0);
+        let b = one_way(joint, [0., 180.], 1);
+        for third in [
+            a,
+            b,
+            one_way(joint, [70., 90.], 1),
+            one_way([-50., 40.], [1., 40.], 0),
+            one_way([-40., 40.], [40., 40.], 1),
+            one_way([1., 40.], [1., 140.], 1),
+            RoadEdge {
+                caps: [false; 2],
+                ..one_way([40., 40.], [1., 40.], 0)
+            },
+        ] {
+            assert_eq!(nodes_at_joint(&[a, b, third]), 2);
+            assert_eq!(nodes_at_joint(&[third, b, a]), 2);
+        }
+        assert_eq!(nodes_at_joint(&[a, b, one_way(joint, [40., 40.], -1)]), 3);
     }
 
     fn junction() -> Graph {

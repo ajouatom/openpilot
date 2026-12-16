@@ -180,9 +180,15 @@ pub(super) struct Matcher {
     next: f64,
     last_lookup: Option<Turn>,
     matched: Option<Match>,
+    // Diagnostic only. Never used to grant or retain a match.
+    last_failure: Option<&'static str>,
 }
 
 impl Matcher {
+    pub(super) fn waiting_reason(&self) -> &'static str {
+        self.last_failure.unwrap_or("approach_pending")
+    }
+
     pub(super) fn update(
         &mut self,
         hint: Option<Observation>,
@@ -191,6 +197,7 @@ impl Matcher {
     ) -> Result<(), Error> {
         let Some(sample) = hint else {
             self.matched = None;
+            self.last_failure = None;
             return Ok(());
         };
         let previous = self
@@ -203,6 +210,7 @@ impl Matcher {
         }
         self.last_lookup = Some(sample.turn());
         self.next = now + MATCH_INTERVAL;
+        self.last_failure = Some("approach_unmatched");
         let candidate = sample.candidate;
         let Some(exit) = Exit::city_turn(candidate.turn.side, candidate.distance) else {
             return Ok(());
@@ -224,7 +232,14 @@ impl Matcher {
             path,
             verified,
         };
-        self.matched = matched.agrees(sample).then_some(matched);
+        if matched.agrees(sample) {
+            self.last_failure = None;
+            self.matched = Some(matched);
+        } else {
+            // The turn, time and distance in this first sample are identical
+            // to those on the new path. Only the map distance can disagree.
+            self.last_failure = Some("approach_distance");
+        }
         Ok(())
     }
 
