@@ -1,4 +1,6 @@
 mod descriptor;
+mod scarab;
+pub use scarab::{is_scarab, scarab_available, scarab_qcom};
 
 use crate::{assets::read_verified, qcom::QcomGraph, Error, Graph};
 use descriptor::Contract;
@@ -64,29 +66,35 @@ fn digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn load_index(root: &Path) -> Result<(PathBuf, Index), Error> {
+    let mut bytes = Vec::new();
+    fs::File::open(root.join("current.json"))?
+        .take(4097)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > 4096 {
+        return Err(Error::Limit("pipeline pointer bytes"));
+    }
+    let pointer: Pointer = serde_json::from_slice(&bytes)?;
+    if pointer.version != 1 || !digest(&pointer.generation) {
+        return Err(Error::Contract("pipeline generation"));
+    }
+    let generation = root.join(&pointer.generation);
+    let index = read_index(&generation, &pointer.generation)?;
+    Ok((generation, index))
+}
+
+fn read_index(generation: &Path, digest: &str) -> Result<Index, Error> {
+    let bytes = read_verified(&generation.join("index.json"), digest, 1024 * 1024)?;
+    let index: Index = serde_json::from_slice(&bytes)?;
+    if index.version != 1 || index.bundles.is_empty() || index.bundles.len() > 16 {
+        return Err(Error::Contract("pipeline index version/count"));
+    }
+    Ok(index)
+}
+
 impl Catalog {
     pub fn load(root: &Path) -> Result<Self, Error> {
-        let mut bytes = Vec::new();
-        fs::File::open(root.join("current.json"))?
-            .take(4097)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > 4096 {
-            return Err(Error::Limit("pipeline pointer bytes"));
-        }
-        let pointer: Pointer = serde_json::from_slice(&bytes)?;
-        if pointer.version != 1 || !digest(&pointer.generation) {
-            return Err(Error::Contract("pipeline generation"));
-        }
-        let generation = root.join(&pointer.generation);
-        let bytes = read_verified(
-            &generation.join("index.json"),
-            &pointer.generation,
-            1024 * 1024,
-        )?;
-        let index: Index = serde_json::from_slice(&bytes)?;
-        if index.version != 1 || index.bundles.is_empty() || index.bundles.len() > 16 {
-            return Err(Error::Contract("pipeline index version/count"));
-        }
+        let (generation, index) = load_index(root)?;
         let mut keys = HashSet::new();
         let mut bundles = Vec::with_capacity(index.bundles.len());
         for entry in index.bundles {

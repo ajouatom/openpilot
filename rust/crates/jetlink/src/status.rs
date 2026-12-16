@@ -71,9 +71,11 @@ pub fn read_fresh(path: &Path, now: f64) -> Value {
         json!({})
     }
 }
-/// Whether the Jetlink model is the one driving now.
-pub fn model_active(path: &Path, now: f64) -> bool {
-    read_fresh(path, now)["active"] == true
+/// The route demand can briefly outlive a T6w5 session. A newly active
+/// Springbok has no map input, even if that old demand is still fresh.
+pub fn noo_model_active(path: &Path, now: f64) -> bool {
+    let model = read_fresh(path, now);
+    model["active"] == true && model["sha256"] != crate::jetson_pick::SPRINGBOK_SHA
 }
 pub fn read_recovery(path: &Path, now: f64) -> Value {
     let value = read_fresh(path, now);
@@ -171,6 +173,7 @@ pub fn model_name(sha256: &str) -> String {
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
         crate::contract::SHA256 => "Native Cinque v3".into(),
+        crate::jetson_pick::SPRINGBOK_SHA => crate::jetson_pick::SPRINGBOK_NAME.into(),
         crate::jetson_pick::T6W5_SHA => crate::jetson_pick::T6W5_NAME.into(),
         _ => format!("App model {}", sha256.chars().take(12).collect::<String>()),
     }
@@ -222,6 +225,8 @@ pub struct Diagnostics {
     pub temp_c: Option<Value>,
     pub active: bool,
     pub fresh: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
     /// The model the host serves or prepares, for the web's model library.
     pub sha256: Option<String>,
     /// Download/upload/build progress while preparing it.
@@ -246,6 +251,10 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
         temp_c: None,
         active: truth(&model["active"]),
         fresh: false,
+        transport: link["transport"]
+            .as_str()
+            .filter(|v| matches!(*v, "usb" | "tcp"))
+            .map(str::to_owned),
         sha256: link["sha256"]
             .as_str()
             .filter(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -389,6 +398,23 @@ pub fn write(path: &Path, value: &Value) -> std::io::Result<()> {
 #[cfg(test)]
 mod freshness_tests {
     use super::fresh;
+    #[test]
+    fn a_live_springbok_session_does_not_inherit_the_noo_badge() {
+        let cache = tempfile::tempdir().unwrap();
+        let path = cache.path().join("model.json");
+        for (sha, enabled) in [
+            (crate::jetson_pick::T6W5_SHA, true),
+            (crate::jetson_pick::SPRINGBOK_SHA, false),
+        ] {
+            super::write(
+                &path,
+                &serde_json::json!({"active":true, "updated":100., "sha256":sha}),
+            )
+            .unwrap();
+            assert_eq!(super::noo_model_active(&path, 100.1), enabled);
+            assert!(!super::noo_model_active(&path, 105.));
+        }
+    }
     use serde_json::json;
 
     #[test]
@@ -400,5 +426,22 @@ mod freshness_tests {
         assert!(!fresh(&json!({"updated": 100.}), 103.));
         assert!(!fresh(&json!({"updated": 105.}), 100.));
         assert!(!fresh(&json!({}), 100.));
+    }
+}
+
+#[cfg(test)]
+mod springbok_status {
+    use super::*;
+    #[test]
+    fn current_usb_is_not_inferred_from_stale_saved_identity() {
+        let fresh = json!({"peer":{"carrot_host":"jetson"},"state":"ready","transport":"usb","sha256":crate::jetson_pick::SPRINGBOK_SHA});
+        let good = diagnostics(&fresh, &fresh, &Value::Null, 123.).unwrap();
+        assert_eq!(good.transport.as_deref(), Some("usb"));
+        assert_eq!(
+            good.sha256.as_deref(),
+            Some(crate::jetson_pick::SPRINGBOK_SHA)
+        );
+        let old = diagnostics(&fresh, &Value::Null, &Value::Null, 126.).unwrap();
+        assert!(old.transport.is_none() && old.sha256.is_none());
     }
 }

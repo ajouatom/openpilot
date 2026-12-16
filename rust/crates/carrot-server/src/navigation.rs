@@ -58,7 +58,7 @@ fn noo_state(app: &Application, query: &str) -> Value {
             now,
             || {
                 read_text(params(app).as_ref(), "UsbGpuActive") == "1"
-                    || status::model_active(Path::new(status::MODEL_STATUS), now)
+                    || status::noo_model_active(Path::new(status::MODEL_STATUS), now)
             },
             guided,
         )

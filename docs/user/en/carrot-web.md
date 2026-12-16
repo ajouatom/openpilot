@@ -236,10 +236,11 @@ If only video is missing, check whether another browser owns the stream, whether
 ### External driving model selection (`carrot-wip`)
 
 In Tools, choose N16 Nav, Flip Flop, Light speed or Light speed 2 under **External driving model**. The choice saves automatically.
-The choice applies to both eGPU and Jetson. "Internal model" in the same dialog picks the model the comma itself runs: CD210 (default), Cheddar, POPv2, North Dakota or DTR6. POPv2 combines CD210's vision with a different comma policy (sunnypilot "Pop Model v2"). North Dakota is comma's April 2024 model, run as the 2024 openpilot ran it: 20 Hz history and steering from the model's own desired curvature (acceleration still follows the plan). It is two years older than the other models and has not been driven on this port yet. DTR6 is comma's "Down To Ride" model of August 2025 (sunnypilot "Down to Ride v6"), run with the 2025 openpilot's history (20 Hz, every fourth entry) and steering from the plan; not driven on this port yet either. It changes at the next ignition. While a model other than CD210 drives, a white badge (`CHEDDAR`, `POPV2`, `ND`, `DTR6`) shows at the top right of the driving view. If the chosen model cannot be loaded, the drive runs on CD210, a red badge (for example `POPV2 ERROR`) shows, and this dialog reports "Last drive ran: CD210 · POPv2 could not be loaded" with the reason. A model not installed on the device is shown as "not installed" and cannot be chosen.
-Saving does not switch a running model. With ignition off and internet available, reboot
-both comma and Jetson to download, verify, and apply the choice. A new Jetson model also
-needs engine preparation. The eGPU downloads the official precompiled PKL without
+The eGPU and Jetlink app share this choice. Jetson Orin USB has its own selector. "Internal model" in the same dialog picks the model the comma itself runs: CD210 (default), Cheddar, POPv2, North Dakota, DTR6 or Scarab 1.0. POPv2 combines CD210's vision with a different comma policy (sunnypilot "Pop Model v2"). North Dakota is comma's April 2024 model, run as the 2024 openpilot ran it: 20 Hz history and steering from the model's own desired curvature (acceleration still follows the plan). It is two years older than the other models and has not been driven on this port yet. DTR6 is comma's "Down To Ride" model of August 2025 (sunnypilot "Down to Ride v6"), run with the 2025 openpilot's history (20 Hz, every fourth entry) and steering from the plan; not driven on this port yet either. It changes at the next ignition. While a model other than CD210 drives, a white badge (`CHEDDAR`, `POPV2`, `ND`, `DTR6`, `SCARAB`) shows at the top right of the driving view. If the chosen model cannot be loaded, the drive runs on CD210, a red badge (for example `POPV2 ERROR`) shows, and this dialog reports "Last drive ran: CD210 · POPv2 could not be loaded" with the reason. A model not installed on the device is shown as "not installed" and cannot be chosen.
+
+For standalone comma 4 use, select **Scarab 1.0**. The comma verifies its QCOM package before saving and loads it at the next ignition. It keeps the Jetson choice intact and falls back to CD210 on load failure. Neither Scarab nor Springbok accepts NOO map or command inputs. Hot standby remains specific to T6w5 with CD210. Both new ports await on-device driving tests.
+
+Reboot the comma with internet access to apply an eGPU choice. The eGPU downloads the official precompiled PKL without
 recompiling the driving model itself. At ignition the drive starts at once on the internal model
 while the eGPU model loads in the background (yellow `eGPU` badge). Once it is ready, the eGPU
 takes over when the car is stopped or the driver steers, and openpilot is not in control (green badge).
@@ -265,11 +266,12 @@ Jetson cleanup waits for an offroad connection and preserves an ONNX used by any
 model. Only the selected model is loaded into GPU memory.
 
 A USB-connected Jetson Orin has its own **Jetson Orin USB · reconnect after parking** choice in the same
-window: Existing connection, N16 Nav, N16 KR v8 (trial), or N16 KR T6w5. Choose while parked and plug the USB cable in
+window: Existing connection, N16 Nav, N16 KR v8 (trial), N16 KR T6w5 or Springbok 1.0. Choose while parked and plug the USB cable in
 again to apply it. While driving, if the Jetson holds a different model, the comma does not connect and drives
 on the internal model. N16 KR v8 needs its engine already prepared in the Jetson cache and the v8 host runtime;
 the comma does not download or send it. N16 KR T6w5 is a Jetson USB model and becomes selectable once its engine
-passes verification on the Jetson. A saved internal T6w5 selection falls back to CD210 on the next drive.
+passes verification on the Jetson. Springbok requires a prebuilt engine on the Jetson. Select it while parked and check the running model after USB reconnect and warmup. If initial inference fails, the next parked connection attempts to restore the previous selection.
+A saved internal T6w5 selection falls back to CD210 on the next drive.
 "Sent to Jetlink host" shows the choice; the connection card below
 shows the model the Jetson actually loaded (checked by hash). Before the reconnect the choice reads
 "waiting for reconnect". On the comma four driving screen, three lines beside the clock show the connected

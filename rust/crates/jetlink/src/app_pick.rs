@@ -53,6 +53,8 @@ pub fn read(cache: &Path) -> Option<AppPick> {
         .ok()?;
     let pick: AppPick = serde_json::from_slice(&bytes).ok()?;
     (pick.spec.validate().is_ok()
+        && pick.model != crate::jetson_pick::SPRINGBOK_ID
+        && pick.spec.sha256 != crate::jetson_pick::SPRINGBOK_SHA
         && pick.model != crate::jetson_pick::T6W5_ID
         && pick.spec.sha256 != crate::jetson_pick::T6W5_SHA
         && pick.at.is_finite()
@@ -78,6 +80,13 @@ pub fn failed(cache: &Path, pick: &AppPick) {
 }
 
 pub fn write(cache: &Path, pick: &AppPick) -> Result<(), Error> {
+    if pick.model == crate::jetson_pick::SPRINGBOK_ID
+        || pick.spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA
+    {
+        return Err(Error::Contract(
+            "Springbok requires a verified Orin USB engine",
+        ));
+    }
     if pick.model == crate::jetson_pick::T6W5_ID || pick.spec.sha256 == crate::jetson_pick::T6W5_SHA
     {
         return Err(Error::Contract(

@@ -138,7 +138,7 @@ impl<'a> DrivingRuntime<'a> {
             .ok_or(Error::Contract("invalid hidden state"))?;
         let inputs = PolicyInputs::new(count)?;
         // CD210 takes desire, traffic, action times and the fed-back features
-        // (524 values); Cheddar only the first twelve, North Dakota those and
+        // (524 values); Cheddar and Scarab take twelve, North Dakota those and
         // v_ego (13, PolicyInputs::recurrent).
         let packed = bundle
             .descriptor
@@ -174,6 +174,11 @@ impl<'a> DrivingRuntime<'a> {
             // SAFETY: the caller guarantees trusted immutable executable kernels.
             ("cpu-clang" | "cpu-llvm", None) => {
                 Backend::Cpu(unsafe { CpuModel::load(&bundle.directory) }?)
+            }
+            ("qcom-cl", None) if openpilot_model_runtime::catalog::is_scarab(bundle) => {
+                let native = openpilot_model_runtime::catalog::scarab_qcom(bundle)?;
+                // SAFETY: the pinned graph binds the trusted executable kernels.
+                Backend::Qcom(unsafe { QcomModel::from_bundle(native, priority) }?)
             }
             // SAFETY: the caller guarantees the QCOM kernel memory contract.
             ("qcom-cl", None) => {

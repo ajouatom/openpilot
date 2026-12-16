@@ -78,7 +78,12 @@ pub fn run(
             return Ok(None);
         }
         let path = options.catalog.with_file_name(wanted.directory);
-        Ok(Some(Catalog::load(&path)?))
+        let catalog = if wanted == &internal_model::SCARAB {
+            Catalog::load_scarab(&path)?
+        } else {
+            Catalog::load(&path)?
+        };
+        Ok(Some(catalog))
     })()
     .map_err(|error| selection_error = Some(format!("model files: {error}")))
     .ok()

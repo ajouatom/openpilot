@@ -19,6 +19,11 @@ pub const CD210: Model = Model {
     name: "CD210",
     directory: "driving-models",
 };
+pub const SCARAB: Model = Model {
+    id: "scarab",
+    name: "Scarab 1.0",
+    directory: "driving-models-scarab",
+};
 /// Param value -> model. Index 5 is retired and falls back to CD210.
 pub const MODELS: [Model; 5] = [
     CD210,
@@ -61,6 +66,9 @@ const DTR6_POLICY: &str = "a423dec7-7dcc-4523-aaae-a4012d56b9b5";
 
 #[must_use]
 pub fn selected(value: i32) -> &'static Model {
+    if value == 6 {
+        return &SCARAB;
+    }
     usize::try_from(value)
         .ok()
         .and_then(|index| MODELS.get(index))
@@ -73,7 +81,9 @@ pub fn identify(bundle: &Bundle) -> &'static Model {
     let checkpoint = &bundle.descriptor.metadata.model_checkpoint;
     // Checked first: North Dakota and DTR6 also have Cheddar's recurrent
     // state inputs.
-    if checkpoint.contains(NORTH_DAKOTA_POLICY) {
+    if openpilot_model_runtime::catalog::is_scarab(bundle) {
+        &SCARAB
+    } else if checkpoint.contains(NORTH_DAKOTA_POLICY) {
         &MODELS[3]
     } else if checkpoint.contains(DTR6_POLICY) {
         &MODELS[4]
@@ -103,6 +113,8 @@ mod tests {
         assert_eq!(selected(3).id, "nd");
         assert_eq!(selected(4).id, "dtr6");
         assert_eq!(selected(5).id, "cd210");
+        assert_eq!(selected(6).id, "scarab");
+        assert_eq!(selected(6).directory, "driving-models-scarab");
         assert_eq!(selected(7).id, "cd210");
         assert_eq!(selected(-1).id, "cd210");
         assert_eq!(MODELS[0].directory, "driving-models");

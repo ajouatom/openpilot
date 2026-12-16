@@ -28,7 +28,7 @@ EXTERNAL = (
     "openpilot/selfdrive/carrot/xiaoge/assets",
     "panda/board/obj",
 )
-INTERNAL = ("cheddar", "popv2", "nd", "dtr6")
+INTERNAL = ("cheddar", "popv2", "nd", "dtr6", "scarab")
 
 
 def sync_dir(path):

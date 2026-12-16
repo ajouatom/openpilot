@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderLibrary } from '../src/features/tools/model_library.js';
 class Element {
@@ -182,6 +182,49 @@ test('internal model choices include POPv2 and an uninstalled model is not selec
   assert.match(root.querySelector('p').textContent, /^Internal model: CD210 · POPv2 failed/);
 });
 
+test('Scarab requires a QCOM package, saves only the internal pick and reports CD210 fallback', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { root, editor } = setupDocument();
+  const scarab = { id: 'scarab', name: 'Scarab 1.0', available: false, noo: false, blocked_reason: 'scarab_qcom_unavailable' };
+  const internal = { selected: 'cd210', models: [{ id: 'cd210', name: 'CD210', available: true }, scarab],
+    last: { selected: 'cd210', running: 'cd210' } };
+  const library = { ...data, reboot_required: false, internal_model: internal, models: [...data.models, scarab],
+    orin_model: 'springbok-1-0', orin_models: [{ id: 'springbok-1-0', name: 'Springbok 1.0', available: true }, scarab] };
+  const calls = [];
+  globalThis.postJson = async (url, body) => {
+    calls.push(body);
+    internal.selected = body.model;
+    return { library };
+  };
+  const select = () => editor.querySelector('select');
+  const summary = () => root.querySelector('p').textContent;
+  const lines = () => editor.children.map(e => e.textContent).join(' ');
+  renderLibrary(library);
+  assert.equal(select().children[1].disabled, true);
+  assert.match(select().children[1].textContent, /Scarab 1.0 · NOO not supported .*QCOM package missing or invalid/);
+  select().value = 'scarab';
+  await select().events.change();
+  assert.equal(select().value, 'cd210');
+  assert.deepEqual(calls, []);
+  Object.assign(scarab, { available: true, blocked_reason: null });
+  renderLibrary(library);
+  select().value = 'scarab';
+  await select().events.change();
+  assert.deepEqual(calls, [{ action: 'internal', model: 'scarab' }]);
+  assert.match(summary(), /CD210 · Scarab 1.0 applies at the next ignition/);
+  const external = editor.children.filter(e => e.tag === 'label').slice(1).map(e => e.children[0]);
+  assert.deepEqual(external.map(e => e.value), ['flip-flop', 'springbok-1-0']);
+  assert.ok(external.every(e => !e.children.some(option => option.value === 'scarab')));
+  internal.last = { selected: 'scarab', running: 'scarab' };
+  renderLibrary(library);
+  assert.match(lines(), /Last drive ran: Scarab 1.0/);
+  internal.last = { selected: 'scarab', running: 'cd210', error: 'load failed' };
+  renderLibrary(library);
+  assert.match(summary(), /CD210 · Scarab 1.0 failed/);
+  assert.match(lines(), /Last drive ran: CD210 · Scarab 1.0 could not be loaded/);
+});
+
 test('Orin trial selection and rollback use the dedicated host preference', async t => {
   const old = { document: globalThis.document, postJson: globalThis.postJson };
   t.after(() => Object.assign(globalThis, old));
@@ -191,7 +234,7 @@ test('Orin trial selection and rollback use the dedicated host preference', asyn
     calls.push(body);
     return { library: { ...data, orin_model: body.model } };
   };
-  const selector = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  const selector = () => editor.children.find(e => e.tag === 'label' && e.textContent.includes('Orin USB')).children[0];
   renderLibrary({ ...data, orin_model: 'default' });
   for (const id of ['n16-kr-v8', 'n16', 'default']) {
     const select = selector();
@@ -210,7 +253,7 @@ test('USB selection updates immediately while the host still serves the old mode
   const host = { state: 'ready', severity: 'ok', sha256: '01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a' };
   globalThis.postJson = async (_url, body) => ({ library: { ...library, orin_model: body.model } });
   renderLibrary(library, true, host);
-  const select = editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  const select = editor.children.find(e => e.tag === 'label' && e.textContent.includes('Orin USB')).children[0];
   select.value = 'n16-kr-v8';
   await select.events.change();
   const lines = () => editor.children.map(e => e.textContent);
@@ -247,7 +290,7 @@ test('T6w5 is selectable only via Orin USB after its engine is ready', async t =
     return { library };
   };
   const internal = () => editor.querySelector('select');
-  const orin = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  const orin = () => editor.children.find(e => e.tag === 'label' && e.textContent.includes('Orin USB')).children[0];
   renderLibrary(library);
   assert.deepEqual(internal().children.map(option => option.value), ['cd210', 'dtr6']);
   assert.equal(orin().children[1].disabled, true);
@@ -277,4 +320,89 @@ test('T6w5 is selectable only via Orin USB after its engine is ready', async t =
   assert.deepEqual(calls[1], { action: 'orin', model: 'n16-kr-v8' });
   assert.equal(internal().value, 'cd210');
   assert.equal(orin().value, 'n16-kr-v8');
+});
+
+test('Springbok is Orin-only and shows NOO and the reason selection is blocked', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson, showAppToast: globalThis.showAppToast };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const id = 'springbok-1-0';
+  const sha256 = '833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432';
+  const candidate = { id, name: 'Springbok 1.0', sha256, noo: false, available: true };
+  const library = { ...data, orin_model: 'n16-kr-t6w5',
+    models: [...data.models, candidate],
+    orin_models: [{ id: 'n16-kr-t6w5', name: 'N16 KR T6w5', available: true }, candidate],
+    internal_model: { selected: 'cd210', models: [{ id: 'cd210', name: 'CD210', available: true }, candidate] },
+  };
+  const calls = [];
+  const toasts = [];
+  let failure;
+  globalThis.showAppToast = message => toasts.push(message);
+  globalThis.postJson = async (url, body) => {
+    calls.push([url, body]);
+    if (failure) throw Object.assign(new Error('Conflict'), { payload: { error: failure } });
+    library.orin_model = body.model;
+    return { library };
+  };
+  const selector = title => editor.children.find(e => e.tag === 'label' && e.textContent.includes(title)).children[0];
+  const orin = () => selector('Orin USB');
+  const lines = () => editor.children.map(e => e.textContent).join(' ');
+  renderLibrary(library);
+  for (const select of [selector('Internal model'), selector('Model')]) {
+    assert.ok(!select.children.some(option => option.value === id));
+    select.value = id;
+    await select.events.change();
+    assert.notEqual(select.value, id);
+  }
+  for (const [blocked_reason, reason] of [
+    ['orin_park_required', /Park, stop and disengage/],
+    ['orin_engine_unavailable', /Prepared engine unavailable/],
+    ['orin_engine_rejected', /failed verification/],
+    ['orin_warmup_failed', /Springbok initial inference failed/],
+    ['orin_engine_timeout', /preparation timed out/],
+    ['orin_engine_error', /preparation error/],
+    ['orin_contract_unverified', /contract unverified/],
+  ]) {
+    library.orin_models[1] = { ...candidate, available: false, blocked_reason };
+    renderLibrary(library);
+    assert.equal(orin().children[1].disabled, true);
+    assert.match(orin().children[1].textContent, /Springbok 1.0 · NOO not supported/);
+    assert.match(orin().children[1].textContent, reason);
+    orin().value = id;
+    await orin().events.change();
+    assert.equal(orin().value, 'n16-kr-t6w5');
+  }
+  assert.deepEqual(calls, []);
+  library.orin_models[1] = candidate;
+  renderLibrary(library);
+  assert.equal(orin().children[1].disabled, false);
+  assert.equal(orin().children[1].textContent, 'Springbok 1.0 · NOO not supported');
+  failure = 'orin_park_required';
+  orin().value = id;
+  await orin().events.change();
+  assert.match(toasts.at(-1), /Park, stop and disengage/);
+  assert.equal(orin().value, 'n16-kr-t6w5');
+  failure = null;
+  orin().value = id;
+  await orin().events.change();
+  assert.deepEqual(calls.at(-1), ['/api/egpu/model/library', { action: 'orin', model: id }]);
+  assert.match(lines(), /Saved Jetson choice: Springbok 1.0 · waiting for reconnect/);
+  assert.match(lines(), /NOO not supported/);
+
+  const host = { state: 'ready', transport: 'usb', sha256 };
+  for (const change of [{ transport: 'tcp' }, { sha256: 'f'.repeat(64) }, { severity: 'error' }, { state: 'loading' }]) {
+    renderLibrary(library, false, { ...host, ...change });
+    assert.match(lines(), /waiting for reconnect/);
+    assert.doesNotMatch(lines(), /Jetlink host running: Springbok/);
+  }
+  assert.match(lines(), /Jetlink host preparing: Springbok/);
+  library.orin_models[1] = { ...candidate, available: false, blocked_reason: 'orin_park_required' };
+  renderLibrary(library, false, { ...host, sha256: sha256.toUpperCase() });
+  assert.equal(orin().children[1].disabled, true);
+  assert.doesNotMatch(lines(), /waiting for reconnect|Park, stop and disengage/);
+  assert.match(lines(), /Jetlink host running: Springbok 1.0 · NOO not supported/);
+  orin().value = 'n16-kr-t6w5';
+  await orin().events.change();
+  assert.equal(orin().value, 'n16-kr-t6w5');
+  assert.deepEqual(calls.at(-1), ['/api/egpu/model/library', { action: 'orin', model: 'n16-kr-t6w5' }]);
 });

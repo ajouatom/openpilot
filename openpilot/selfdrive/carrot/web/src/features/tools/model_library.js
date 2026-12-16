@@ -6,7 +6,8 @@ const EN = {
   internal_running: "Last drive ran", internal_pending: "applies at the next ignition",
   internal_failed: "could not be loaded; the drive ran on CD210", internal_failed_short: "failed",
   internal_unavailable: "not installed",
-  help: "One choice for eGPU and Jetlink hosts. eGPU applies it after the next reboot. A Jetlink App (phone, tablet, Mac) or Jetson switches to it while parked, at its next connection; if the host lacks the model, the comma downloads it and sends it over the cable. A model chosen later in the App wins over this one.",
+  scarab_qcom_unavailable: "Scarab QCOM package missing or invalid",
+  help: "eGPU and the Jetlink app share the main choice. eGPU applies it after reboot. The app applies it on the next parked connection unless a newer choice was made in the app. Jetson Orin USB has a separate selector. T6w5 and Springbok require an engine prepared on the Jetson.",
   change: "Change model", close: "Close", pending_apply: "Apply after restart",
   current: "eGPU this boot", next: "Model", saved: "Saved. eGPU: reboot to apply. Jetlink host: switches while parked.",
   host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
@@ -18,13 +19,19 @@ const EN = {
   orin_contract_unverified: "Jetson model contract unverified",
   orin_engine_unavailable: "Prepared engine unavailable on Jetson USB",
   orin_engine_rejected: "Jetson engine failed verification",
+  orin_warmup_failed: "Springbok initial inference failed. Switch back to the previous model and select Springbok again.",
   orin_engine_timeout: "Jetson engine preparation timed out",
   orin_engine_error: "Jetson reported an engine preparation error",
+  orin_park_required: "Park, stop and disengage before selecting this model.",
+  springbok_jetson_only: "Springbok 1.0 is available only through Jetson USB.",
+  orin_springbok_noo: "NOO not supported. This model has no navigation map or command input.",
+  orin_saved_choice: "Saved Jetson choice",
   t6w5_jetson_only: "N16 KR T6w5 is available only through Jetson USB.",
   orin_t6w5_noo: "In NOO mode 2, Jetlink sends zeroed navigation commands to T6w5. Its auxiliary outputs are excluded from driving control.",
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
+const SPRINGBOK = "springbok-1-0";
 const ORIN_CHOICES = [
   { id: "default" },
   { id: "n16", name: "N16 Nav", sha256: "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a", noo: true },
@@ -32,7 +39,7 @@ const ORIN_CHOICES = [
 ];
 const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
 
-function orinModels(library) { return library?.orin_models || ORIN_CHOICES; }
+function orinModels(library) { return (library?.orin_models || ORIN_CHOICES).filter(model => model.id !== "scarab"); }
 function unavailableReason(model) {
   return t(Object.hasOwn(EN, model.blocked_reason) ? model.blocked_reason : "internal_unavailable");
 }
@@ -79,8 +86,12 @@ function progressText(preparation) {
 function hostLine(library, host) {
   const running = hostModel(library, host);
   if (!running) return "";
-  const preparing = progressText(host.preparation);
-  return `${t(preparing ? "host_preparing" : "host_running")}: ${running}${preparing ? ` · ${preparing}` : ""}`;
+  const peerModel = orinModels(library).find(model => model.sha256 === host.sha256?.toLowerCase());
+  const springbok = peerModel?.id === SPRINGBOK;
+  if (springbok && (host.transport !== "usb" || host.severity === "error" || !["ready", "loading"].includes(host.state))) return "";
+  const progress = springbok && host.state === "ready" ? "" : progressText(host.preparation);
+  const preparing = progress || (springbok && host.state === "loading");
+  return `${t(preparing ? "host_preparing" : "host_running")}: ${running}${progress ? ` · ${progress}` : ""}`;
 }
 function internalModelName(internal, id) {
   return internal?.models?.find(m => m.id === id)?.name || id || "CD210";
@@ -133,8 +144,15 @@ export function renderLibrary(library, force = false, host = null) {
   const internal = library.internal_model;
   const internalName = internalModelName(internal, internal?.selected);
   const failed = internal?.last?.error && internal.last.selected === internal.selected;
+  const choice = internal?.models?.find(model => model.id === internal.selected);
+  let internalState = internalName;
+  if (failed) internalState = `CD210 · ${internalName} ${t("internal_failed_short")}`;
+  else if (choice?.blocked_reason) internalState += ` (${unavailableReason(choice)})`;
+  else if (internal?.last?.running && internal.last.selected !== internal.selected) {
+    internalState = `${internalModelName(internal, internal.last.running)} · ${internalName} ${t("internal_pending")}`;
+  }
   const state = card && !card.hidden ? document.getElementById("egpuModelState").textContent
-    : `${t("internal")}: ${failed ? `CD210 · ${internalName} ${t("internal_failed_short")}` : internalName}`;
+    : `${t("internal")}: ${internalState}`;
   const amount = card && !card.hidden ? document.getElementById("egpuModelAmount").textContent : "";
   root.querySelector("p").textContent = library.reboot_required
     ? `${t("pending_apply")} · ${t("current")} ${effectiveName} · ${state}`
@@ -146,17 +164,19 @@ export function renderLibrary(library, force = false, host = null) {
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model,
     library.orin_models, internal,
-    host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
+    host?.transport, host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   editor.replaceChildren();
-  if (internal?.models?.length) {
+  const internalChoices = internal?.models?.filter(model => model.id !== SPRINGBOK);
+  if (internalChoices?.length) {
     const internalLabel = text("label", t("internal"));
     const internalSelect = document.createElement("select");
     internalSelect.setAttribute("aria-label", t("internal"));
-    for (const model of internal.models) {
+    for (const model of internalChoices) {
       // A bundle that is not on the device cannot run; keep it visible but not selectable.
-      const option = text("option", model.available === false ? `${model.name} (${unavailableReason(model)})` : model.name);
+      const name = model.noo === false ? `${model.name} · ${t("no_noo")}` : model.name;
+      const option = text("option", model.available === false ? `${name} (${unavailableReason(model)})` : name);
       if (model.available === false && (model.blocked_reason || model.id !== internal.selected)) option.disabled = true;
       option.value = model.id;
       internalSelect.append(option);
@@ -164,7 +184,7 @@ export function renderLibrary(library, force = false, host = null) {
     internalSelect.value = internal.selected;
     internalLabel.append(internalSelect);
     internalSelect.addEventListener("change", async () => {
-      if (!internal.models.some(model => model.id === internalSelect.value && model.available !== false)) {
+      if (!internalChoices.some(model => model.id === internalSelect.value && model.available !== false)) {
         internalSelect.value = internal.selected;
         return;
       }
@@ -187,7 +207,8 @@ export function renderLibrary(library, force = false, host = null) {
   const label = text("label", t("next"));
   const select = document.createElement("select");
   select.setAttribute("aria-label", t("next"));
-  for (const model of library.models) {
+  const appChoices = library.models.filter(model => model.id !== SPRINGBOK && model.id !== "scarab");
+  for (const model of appChoices) {
     const option = text("option", `${model.name} · ${t(model.noo ? "noo" : "no_noo")}`);
     option.value = model.id;
     select.append(option);
@@ -195,6 +216,10 @@ export function renderLibrary(library, force = false, host = null) {
   select.value = library.selected;
   label.append(select);
   select.addEventListener("change", async () => {
+    if (!appChoices.some(model => model.id === select.value)) {
+      select.value = library.selected;
+      return;
+    }
     select.disabled = true;
     editor.dataset.busy = "1";
     const saved = await action("select", select.value);
@@ -211,7 +236,7 @@ export function renderLibrary(library, force = false, host = null) {
     orin.setAttribute("aria-label", t("orin_label"));
     for (const model of choices) {
       const { id, name, available } = model;
-      const label = id === "default" ? t("orin_default") : name;
+      const label = id === "default" ? t("orin_default") : id === SPRINGBOK ? `${name} · ${t("no_noo")}` : name;
       const suffix = available === false ? unavailableReason(model) : id === "n16-kr-v8" ? t("orin_trial") : "";
       const option = text("option", suffix ? `${label} (${suffix})` : label);
       option.value = id;
@@ -234,10 +259,15 @@ export function renderLibrary(library, force = false, host = null) {
     orinLabel.append(orin);
     editor.append(orinLabel);
     if (orinChoice?.sha256) {
-      const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === orinChoice.sha256;
-      const pending = orinChoice.available === false ? unavailableReason(orinChoice) : connected ? "" : t("orin_pending");
-      editor.append(text("p", [`${t("app_pick")}: ${orinChoice.name}`, pending].filter(Boolean).join(" · ")));
+      const springbok = orinChoice.id === SPRINGBOK;
+      const connected = host?.state === "ready" && host.severity !== "error" && host.sha256?.toLowerCase() === orinChoice.sha256
+        && (!springbok || host.transport === "usb");
+      const pending = connected ? "" : orinChoice.available === false ? unavailableReason(orinChoice) : t("orin_pending");
+      editor.append(text("p", [`${t(springbok ? "orin_saved_choice" : "app_pick")}: ${orinChoice.name}`, pending].filter(Boolean).join(" · ")));
     }
+  }
+  if (orinChoice?.id === SPRINGBOK) {
+    editor.append(text("p", [t("springbok_jetson_only"), t("orin_springbok_noo")].join(" ")));
   }
   if (orinChoice?.id === "n16-kr-t6w5") {
     editor.append(text("p", `${t("t6w5_jetson_only")} ${t("orin_t6w5_noo")}`));

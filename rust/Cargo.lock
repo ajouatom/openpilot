@@ -2521,6 +2521,7 @@ dependencies = [
  "openpilot-managed-entry",
  "openpilot-mapsd",
  "openpilot-messaging",
+ "openpilot-model-runtime",
  "openpilot-msgq",
  "openpilot-params",
  "openpilot-process-supervision",

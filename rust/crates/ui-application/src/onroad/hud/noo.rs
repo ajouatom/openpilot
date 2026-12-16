@@ -31,7 +31,7 @@ impl NooHud {
         let guided = messages::carrot_man(&sm.state).is_ok_and(|man| man.get_n_go_pos_dist() > 0);
         self.state = self.tracker.read(
             now,
-            || egpu || status::model_active(Path::new(status::MODEL_STATUS), now),
+            || egpu || status::noo_model_active(Path::new(status::MODEL_STATUS), now),
             guided,
         );
     }
