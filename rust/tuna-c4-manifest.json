@@ -1,7 +1,7 @@
 {
   "archive": {
-    "sha256": "95258549d00e61debe6689d6218783b269cc67aa70c448cd1fd5474a26651bcf",
-    "size": 261216725
+    "sha256": "f562fb557590a326d97d7c5d2166aa8867fb405347d0232cd1078a82dfcb7394",
+    "size": 261232659
   },
   "binaries": {
     "bridge": {
@@ -53,8 +53,8 @@
       "size": 2195568
     },
     "openpilot-card": {
-      "sha256": "4b0d988fece41ac1917755e3f0c08783d844a0b823823b4a1559f4bf16950838",
-      "size": 17031144
+      "sha256": "946a1c013fb4aa048d9f1540c11c0e42d51efa2ab0ac76353c466922a155e9f9",
+      "size": 17044704
     },
     "openpilot-carrot-command": {
       "sha256": "861c2df73f934409d40080a3f2b907df5e66f42f1f69d07fe17b71c302833bd0",
@@ -249,20 +249,20 @@
       "size": 7060544
     },
     "openpilot-radarcan": {
-      "sha256": "daad2b3ac0a8c3ef7342d4b2d9533e7ae307a48e86a2e4fd5b8d7ffc8b86581a",
-      "size": 11654120
+      "sha256": "5d9c88e6548a6141d1e1c7a6057fdfc14b2b6f38ef1911225f9865b495eecf85",
+      "size": 11658240
     },
     "openpilot-radard": {
-      "sha256": "5f6b4d45be480615f2273d67556b4ee1664a76626059bfcebf26c34bd2e5f8ac",
-      "size": 8462664
+      "sha256": "e5ed8b0d9a6556afdbcf2c5009b343e3914d182e90693a470c2eca3bb290f952",
+      "size": 8462656
     },
     "openpilot-reboot": {
       "sha256": "e6af8eb6a7dadb523b107ca94ee08b71d6bff59b4cf6f10cf564411e0c524796",
       "size": 776456
     },
     "openpilot-selfdrived": {
-      "sha256": "2568659a1810d4098bcc68b5d887acc70eb395dbd7ce2458ff4ea3138bdee249",
-      "size": 9373552
+      "sha256": "9dc55776be1036efc2a63664e68a0b0e643691eee470e60141f3bc0f8f7f635e",
+      "size": 9373488
     },
     "openpilot-sensord": {
       "sha256": "0b4e00b360fb6bc744937fc00d321e24876e039b21d8ff352485280fd6af02f7",
@@ -373,7 +373,7 @@
   "device": "comma4-agnos",
   "device_inputs_sha256": "25f10cbca45ea2330bf08466eb40c5ac65675a89f3c3a837ad4f6d1b98a6fbf3",
   "schema": 1,
-  "source_commit": "39cb66e258bf07f9cd1ca172914620aa8c747c76",
+  "source_commit": "b1f1e59b6de1e97055fe11e621c58ed0a4e28311",
   "target": "aarch64-unknown-linux-gnu",
-  "url": "https://github.com/TUNAISGOD/openpilot/releases/download/tuna-c4-39cb66e258bf07f9cd1ca172914620aa8c747c76/tuna-c4.tar.gz"
+  "url": "https://github.com/TUNAISGOD/openpilot/releases/download/tuna-c4-b1f1e59b6de1e97055fe11e621c58ed0a4e28311/tuna-c4.tar.gz"
 }
