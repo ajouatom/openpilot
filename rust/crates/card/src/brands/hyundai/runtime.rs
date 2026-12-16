@@ -85,6 +85,14 @@ impl Hyundai {
         now_ns: u64,
     ) -> Result<Builder<HeapAllocator>, Error> {
         let mut message = self.state.update(packets, now_ns)?;
+        if let Some(sync) = &mut self.controller.bvm_sync {
+            let cs = message.get_root_as_reader::<car_state::Reader<'_>>()?;
+            sync.observe(
+                packets,
+                now_ns,
+                cs.get_gear_shifter() == Ok(car_state::GearShifter::Reverse),
+            );
+        }
         let now = now_ns as f64 * 1e-9;
         self.spas.observe(packets, now);
         if self.kick.configured {

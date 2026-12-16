@@ -30,6 +30,7 @@ pub struct Controller {
     pub jerk: HyundaiJerk,
     pub lateral: LeadLateralFilter,
     pub blink_hold: super::blink_hold::BlinkHold,
+    pub(super) bvm_sync: Option<super::bvm::ReverseSync>,
     /// carrot `create_ccnc_messages` state (PR580: camera sync, CCNC display).
     pub cluster: super::canfd_cluster::ClusterState,
     /// CcncClusterDisplay / CcncTrafficBackground / CcncHdpIcon, read every second.
@@ -70,6 +71,10 @@ impl Controller {
             jerk: HyundaiJerk::default(),
             lateral: LeadLateralFilter::default(),
             blink_hold: super::blink_hold::BlinkHold::default(),
+            bvm_sync: super::bvm::ReverseSync::for_car(
+                &state.config.candidate,
+                state.config.bus.ecan,
+            ),
             cluster: super::canfd_cluster::ClusterState::default(),
             ccnc_keys: (false, false, true),
             front_radar_side: 0,
