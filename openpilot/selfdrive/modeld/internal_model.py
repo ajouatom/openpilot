@@ -42,7 +42,9 @@ def prepare():
 
 
 def load(width, height, default, *, enable_shadow):
-  if catalog.internal_id() == 'scarab':
+  # carrot model selector: upstream_custom sets MODELD_MODELS_DIR to the user's model dir.
+  # Scarab loads a fixed built-in artifact, so a custom model stays on the legacy loader.
+  if catalog.internal_id() == 'scarab' and not os.getenv('MODELD_MODELS_DIR'):
     try:
       from openpilot.selfdrive.modeld.cheddar_model import CheddarModelState
       return CheddarModelState(width, height, ARTIFACT)
