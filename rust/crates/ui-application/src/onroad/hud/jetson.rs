@@ -24,6 +24,7 @@ const MICI_MIN_SCALE: f64 = 0.55;
 const BIG_MIN_SCALE: f64 = 0.85;
 const V8_LABEL: &str = "jetSON N16 v8";
 const MICI_T6W5_LABEL: &str = "JetSON T6w5";
+const MICI_SPRINGBOK_LABEL: &str = "Springbok";
 
 #[derive(Default)]
 pub(crate) struct JetsonHud {
@@ -125,6 +126,7 @@ fn metric(value: Option<f64>, limit: f64, prefix: &str, suffix: &str) -> (String
 
 fn connected_label(sha: &str, big: bool) -> String {
     match sha {
+        jetson_pick::SPRINGBOK_SHA => MICI_SPRINGBOK_LABEL.into(),
         jetson_pick::T6W5_SHA if !big => MICI_T6W5_LABEL.into(),
         jetson_pick::KR_V8_SHA => V8_LABEL.into(),
         jetson_pick::N16_SHA => "jetSON N16 Nav".into(),
@@ -391,13 +393,17 @@ mod tests {
     }
 
     #[test]
-    fn only_mici_t6w5_gets_the_short_connected_label() {
+    fn springbok_keeps_the_short_name_in_both_mici_layouts() {
         assert_eq!(connected_label(jetson_pick::T6W5_SHA, false), "JetSON T6w5");
         assert_eq!(
             connected_label(jetson_pick::T6W5_SHA, true),
             "jetSON N16 KR T6w5"
         );
         for big in [false, true] {
+            assert_eq!(
+                connected_label(jetson_pick::SPRINGBOK_SHA, big),
+                "Springbok"
+            );
             assert_eq!(
                 connected_label(jetson_pick::KR_V8_SHA, big),
                 "jetSON N16 v8"
@@ -414,7 +420,12 @@ mod tests {
         };
         assert_eq!(model_span_width(MICI_T6W5_LABEL, 90.0, measure), 104.0);
         assert_eq!(model_span_width(MICI_T6W5_LABEL, 110.0, measure), 110.0);
-        for label in [V8_LABEL, "jetSON N16 Nav", "jetSON N16 KR T6w5"] {
+        for label in [
+            MICI_SPRINGBOK_LABEL,
+            V8_LABEL,
+            "jetSON N16 Nav",
+            "jetSON N16 KR T6w5",
+        ] {
             assert_eq!(model_span_width(label, 90.0, |_| unreachable!()), 90.0);
         }
     }
