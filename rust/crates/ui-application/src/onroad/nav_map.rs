@@ -9,7 +9,10 @@
 //! GPU, and reads a parameter, the demand file and the route file at most
 //! once a second.
 use crate::{context::Context, paint::color, params::Read, state::messages};
-use openpilot_mapsd::display::{self, Style, TILE_PIXELS, ZOOM};
+use openpilot_mapsd::{
+    display::{self, Style, TILE_PIXELS, ZOOM},
+    heading::FusedHeading,
+};
 use openpilot_startup_ui::renderer::DecodedImage;
 use openpilot_ui_framework::{
     draw::{Draw, ImageDraw, PixelBuffer, TextDraw, TextureResource},
@@ -29,7 +32,7 @@ use std::{
 const PARAM_EVERY: f64 = 2.0;
 const FILE_EVERY: f64 = 1.0;
 /// A missing tile file is looked for again after this long.
-const RECHECK: f64 = 1.0;
+const RECHECK: f64 = 0.3;
 const STATS_PER_FRAME: usize = 4;
 const UPLOADS_PER_FRAME: usize = 1;
 const MAX_TEXTURES: usize = 30;
@@ -136,6 +139,9 @@ pub struct NavMap {
     tiles: HashMap<Key, Tile>,
     decoder: Option<Decoder>,
     raw: Option<(Pose, f64)>,
+    /// The heading the panel turns with: the IMU yaw anchored to carrot's
+    /// bearing on straights, as carrot's bearing trails turns by ~1.3 s.
+    heading: FusedHeading,
 }
 
 impl NavMap {
@@ -152,6 +158,7 @@ impl NavMap {
             tiles: HashMap::new(),
             decoder: None,
             raw: None,
+            heading: FusedHeading::default(),
         }
     }
 
@@ -203,10 +210,23 @@ impl NavMap {
     }
 
     /// carrot's own position (carrotMan), moved on along the heading between
-    /// its updates so the map glides instead of stepping.
+    /// its updates so the map glides instead of stepping, headed by the
+    /// IMU-fused heading once it has one.
     fn pose(&mut self, context: &Context, now: f64) -> Option<Pose> {
         {
             let messages = context.messages.borrow();
+            if let Ok(topic) = messages.state.topic("livePose") {
+                if topic.updated && topic.valid {
+                    if let Ok(pose) = messages::live_pose(&messages.state) {
+                        let z = pose.get_angular_velocity_device().map(|v| v.get_z());
+                        if let (true, Ok(z)) = (pose.get_sensors_o_k(), z) {
+                            // Device frame: z points down, positive turns right.
+                            self.heading
+                                .yaw_rate(topic.receive_time, f64::from(z).to_degrees());
+                        }
+                    }
+                }
+            }
             let carrot = messages::carrot_man(&messages.state).ok()?;
             let pose = Pose {
                 latitude: f64::from(carrot.get_x_pos_lat()),
@@ -226,8 +246,21 @@ impl NavMap {
             if self.raw.is_none_or(|(raw, _)| raw != pose) {
                 self.raw = Some((pose, now));
             }
+            let bearing = if carrot.get_position_heading_valid() {
+                pose.bearing
+            } else {
+                f64::NAN
+            };
+            self.heading.navigation(now, bearing, pose.speed);
         }
-        self.raw.map(|(pose, at)| pose.ahead(now - at))
+        let heading = &self.heading;
+        self.raw.map(|(pose, at)| {
+            Pose {
+                bearing: heading.or(now, pose.bearing),
+                ..pose
+            }
+            .ahead(now - at)
+        })
     }
 
     fn load(&mut self, needed: &[Key], now: f64, draw: &mut dyn Draw) -> Result<(), Error> {

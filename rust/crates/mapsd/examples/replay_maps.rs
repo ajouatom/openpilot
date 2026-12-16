@@ -7,7 +7,11 @@
 //! the route-projected position with the car's bearing); frames then need "speed".
 //! MAP_CAR_HEADING=2 also draws only the route window turned onto the map heading
 //! (route::RouteTracker::aligned_window), as MapCarHeading 2.
+//! MAP_CAR_HEADING=3 is 2 headed by the IMU-fused heading (heading::FusedHeading),
+//! as MapCarHeading 3; frames then also need "yaw_rate" (livePose
+//! angularVelocityDevice.z in deg/s) and "t" (seconds; default frame * 0.05).
 use openpilot_mapsd::{
+    heading::FusedHeading,
     remote::Mapbox,
     renderer::{MapRenderer, Position},
     route::{car_pose, RouteTracker},
@@ -27,7 +31,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clock,
     )?;
     let mode = std::env::var("MAP_CAR_HEADING").unwrap_or_default();
-    let (car_heading, route_align) = (mode == "1" || mode == "2", mode == "2");
+    let (car_heading, route_align) = (
+        matches!(mode.as_str(), "1" | "2" | "3"),
+        matches!(mode.as_str(), "2" | "3"),
+    );
+    let imu_heading = mode == "3";
+    let mut fused = FusedHeading::default();
     let mut renderer = MapRenderer::default();
     let mut out = std::fs::File::create(&args[2])?;
     let (mut tracker, mut current) = (None::<RouteTracker>, usize::MAX);
@@ -43,6 +52,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             f["lon"].as_f64().unwrap(),
             f["advance"].as_f64().unwrap(),
         );
+        let speed = f["speed"].as_f64().unwrap_or(f64::NAN);
+        let mut bearing = f["bearing"].as_f64().unwrap_or(f64::NAN);
+        if imu_heading {
+            let frame = f["frame"].as_u64().unwrap_or(0) as f64;
+            let time = f["t"].as_f64().unwrap_or(frame * 0.05);
+            if let Some(rate) = f["yaw_rate"].as_f64() {
+                fused.yaw_rate(time, rate);
+            }
+            fused.navigation(time, bearing, speed);
+            bearing = fused.or(time, bearing);
+        }
         let mut image = vec![0u8; 65536];
         let mut valid = false;
         if let Some((plon, plat, bearing)) = tracker
@@ -50,14 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|t| t.update_pose(lon, lat, adv, 50.))
             .map(|pose| {
                 if car_heading {
-                    car_pose(
-                        pose,
-                        lon,
-                        lat,
-                        f["bearing"].as_f64().unwrap_or(f64::NAN),
-                        f["speed"].as_f64().unwrap_or(f64::NAN),
-                        adv,
-                    )
+                    car_pose(pose, lon, lat, bearing, speed, adv)
                 } else {
                     pose
                 }

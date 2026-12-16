@@ -2,7 +2,7 @@
 use super::{ControlState, Input, Panda};
 use crate::Error;
 use openpilot_messaging::state::State;
-pub const SERVICES: [&str; 30] = [
+pub const SERVICES: [&str; 31] = [
     "modelV2",
     "controlsState",
     "onroadEvents",
@@ -33,6 +33,8 @@ pub const SERVICES: [&str; 30] = [
     "lateralPlan",
     "customReservedRawData0",
     "customReservedRawData1",
+    // The map panel's heading (onroad/nav_map.rs).
+    "livePose",
 ];
 #[derive(Clone, Copy)]
 pub struct Clock {
@@ -201,6 +203,12 @@ reader!(
     "carrotMan",
     CarrotMan,
     openpilot_cereal::custom_capnp::carrot_man::Reader<'_>
+);
+reader!(
+    live_pose,
+    "livePose",
+    LivePose,
+    openpilot_cereal::log_capnp::live_pose::Reader<'_>
 );
 reader!(
     carrot_navi,
