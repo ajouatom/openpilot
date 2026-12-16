@@ -99,13 +99,18 @@ class VehicleFaultMonitor:
   def _pending_scc_duration(self):
     return sum(duration for t, duration in self.scc_samples if t > self.scc_recovered_until)
 
-  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False, no_lead_interruption=False):
+  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False, no_lead_interruption=False, confirmed=False, fca_fault=False):
     if not valid or not math.isfinite(sample_time):
       self._reset_scc_evidence()
       return self.scc_fault
     previous = self.scc_last_time
     if previous is not None and sample_time <= previous:
       return self.scc_fault
+    # The camera monitor has already qualified persistent faults. A raw
+    # FCA indication can hold a confirmed fault, never start one by itself.
+    if confirmed or (self.scc_fault and fca_fault):
+      self.scc_fault = True
+      fault = True
     self.scc_last_time = sample_time
     dt = sample_time - previous if previous is not None else 0.0
     if dt > CAN_SAMPLE_GAP_S:
