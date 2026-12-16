@@ -186,6 +186,8 @@ The BSD classifier preserves the annotated area's aspect ratio by padding it to 
 | `1` | Judge using broken/solid marking types |
 | `2` | Judge using marking types, but allow driver steering torque to override a solid-line block |
 
+ATC has no extra one-second wait after detecting a solid line. When a new lane opens on the right, `0` blocks yellow markings but can allow an automatic lane change at a white solid line or a marking of unknown color if other conditions are met. Both `1` and `2` block automatic starts at solid lines. When the marking becomes dashed, ATC still checks the marking and surrounding traffic for about 0.2 seconds.
+
 The camera or vehicle can misclassify markings, and value `2` does not make crossing a solid line safe or legal. The driver must verify road markings and applicable traffic rules.
 
 ### Turn-signal lever (Hyundai CAN-FD)

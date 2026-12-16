@@ -33,7 +33,6 @@ AUTO_APP_WAIT_S = 10.0
 ATC_DASHED_CONFIRM_S = 0.2
 
 
-ATC_SOLID_HOLD_S = 1.0  # a solid reading keeps automatic ATC from crossing this long (one-frame dashed flicker)
 EARLIER_EXIT_ROUTE_WINDOW_M = 250.0  # route exit stub may sit this far from the TBT point (logs: -109..+14 m)
 EARLIER_EXIT_MIN_GAP_M = 100.0
 EARLIER_EXIT_MARGIN_M = 30.0
@@ -96,7 +95,6 @@ class DesireHelper:
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
     self.atc_lane_change = False
     self.atc_unverified_lamp = BLINKER_NONE
-    self.atc_solid_time = {BLINKER_LEFT: -1e9, BLINKER_RIGHT: -1e9}
 
     # auto lane change
     self.auto_lane_change_enable = False
@@ -613,10 +611,6 @@ class DesireHelper:
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
-    now = time.monotonic()
-    for direction, side_state in ((BLINKER_LEFT, self.left), (BLINKER_RIGHT, self.right)):
-      if side_state.lane_line_info_mod == 1:
-        self.atc_solid_time[direction] = now
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
     confirmed_driver = bool(lever or physical_stalk_press or
@@ -655,7 +649,7 @@ class DesireHelper:
                   getattr(carstate, 'rightBlindspot', True) or getattr(carstate, 'tbtRightRearBlocked', True))
     line_stamp = getattr(carstate, 'laneLineInfoMonoTime', 0) * 1e-9
     atc_now = time.monotonic()
-    atc_dashed_clear = (
+    atc_inputs_clear = (
       right_atc_lane_change and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
       (not self.next_lane_change or self.atc_repeat_crossed) and
@@ -664,12 +658,11 @@ class DesireHelper:
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
       line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
-      # Hyundai type 0 is an ordinary dashed line; type 5 is DLM inner-dashed.
-      # Color 0 is unknown. Keep both dashed types for known white/blue lines.
-      side.lane_line_info_raw in (10, 15, 30, 35) and side.lane_change_available and
-      side.bsd_hold_counter == 0 and not side.side_object_detected and
+      side.lane_change_available and side.bsd_hold_counter == 0 and not side.side_object_detected and
       not target_bsd and getattr(carstate, 'tbtRearInputsAvailable', False) and target_front_clear(radarState, left=target_left)
     )
+    # Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
+    atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)
     if not 0 <= atc_now - self.atc_dashed_time <= .15:
       self.atc_dashed_count = 0
     self.atc_dashed_time = atc_now
@@ -835,7 +828,8 @@ class DesireHelper:
             side_clear_without_line = (side.lane_available or side.edge_available) and \
                                       (not side.side_object_detected) and (not bsd_active)
             atc_driver_confirm = atc_lane_change_requested and driver_enabled
-            atc_geometry_release = atc_lane_change_only and auto_lane_change_trigger
+            # A new lane can trigger ATC, but must pass the current LaneLineCheck policy.
+            atc_geometry_release = atc_lane_change_only and auto_lane_change_trigger and side.lane_change_available_geom
             atc_line_release = (atc_driver_confirm or atc_geometry_release) and side_clear_without_line
 
             # Arm automatic ATC only after this side has actually become the last lane.
@@ -889,19 +883,12 @@ class DesireHelper:
                     # 여기서는 시작 직전 안전성 체크
                     if side.lane_change_available or atc_line_release:
                       can_start = True
-              # The old line-edge/last-lane shortcuts must not bypass the new
-              # admission when ATC starts across a dashed boundary without torque.
-              # Raw 0 also occurs on cars without OEM lane-type input; retain
-              # their existing geometry-based admission rather than requiring
-              # Hyundai-only lane/BSD metadata from those cars.
-              if can_start and right_atc_lane_change and not torque_applied and (
-                side.lane_line_info_mod == 5 or side.lane_line_info_raw in (10, 30)
-              ):
-                can_start = atc_dashed_ready
-              if can_start and atc_lane_change_only and not driver_enabled and not torque_applied:
+              if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
-                can_start = (not earlier_exit and not oem_bsd and
-                             now - self.atc_solid_time.get(blinker_state, -1e9) >= ATC_SOLID_HOLD_S)
+                can_start = not earlier_exit and not oem_bsd
+                # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
+                if right_atc_lane_change and side.lane_line_info_raw != 0:
+                  can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
                 # Reserve our lamp before publishing its intent. A delayed blink must never become driver input.
                 self.boundary_indicator.own(time.monotonic(), blinker_state)
