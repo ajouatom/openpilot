@@ -295,7 +295,7 @@ struct CarState {
   teslaTrafficControl @113 :TeslaTrafficControl;
   stockSccFault @114 :Bool; # original Casper FCA failure, before outgoing fault suppression
   cruiseCancelState @115 :Bool; # Carrot cruise CANCEL latch, cleared by SET/RES or +/-.
-  # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted
+  # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted; paddlePause was @120 (2026-11-16..merge), @133 (2026-12-07..merge), @141 (2026-12-08..12-09 merge), @142 (2026-12-09..12-16 merge); clusterSpeedLimit was @143 (2026-12-14..12-16 merge)
   naviTunnel @116 :Bool; # 0x4A3 TunnelExist in a tunnel the stock navigation announced as no-lane-change (0x162 SIGNS 16; TunnelLaneChangeHold)
   naviRoundabout @117 :Bool; # stock cluster 0x162 SIGNS=24 rose in the last 20 s and below 60 km/h (RoundaboutLaneChangeHold): no Kick or auto lane change
   paddleStopActive @118 :Bool; # joongyu01: card still owns a paddle stop (slowing or handed to a light); the + paddle clears it
@@ -322,8 +322,10 @@ struct CarState {
   vehicleNaviLaneCount @139 :UInt8; # estimated number of lanes; 0 unknown
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
-  paddlePause @142 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
-  clusterSpeedLimit @143 :Float32; # joongyu01: road-limit sign the cluster shows (CAN-FD CCNC 0x162 SPEEDLIMIT), kph; 0 blank, stale or unknown. Read only by AutoRoadSpeedOnEngage, never folded into speedLimit
+  stockSccNoLeadRecovery @142 :Bool; # Casper EV: fresh SCC no-target -> unavailable -> no-target, original FCA flag preserved
+  stockSccNoLeadInterruption @143 :Bool; # Casper EV: paired FCA/SCC interruption still in progress on an empty track
+  paddlePause @144 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
+  clusterSpeedLimit @145 :Float32; # joongyu01: road-limit sign the cluster shows (CAN-FD CCNC 0x162 SPEEDLIMIT), kph; 0 blank, stale or unknown. Read only by AutoRoadSpeedOnEngage, never folded into speedLimit
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
