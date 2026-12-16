@@ -225,6 +225,8 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 
 **Front Carrot recognizer**  Only the selected models are requested from a compatible Jetlink auxiliary device. The recognizer bundle (`device-inputs/recog.tar.zst.*`, about 110 MB) must be installed. Front recognition is independent of `OnnxComputeMode`. A lost connection stops new results. Lane readings expire after 0.5 seconds, stop lines and crosswalks after at most 1.5 seconds, and vehicles and obstacles after at most 3 seconds. Object reports are diagnostic only and cannot renew a stop line. Missing or expired CCNC markings are shown as unknown. The yellow-line blocking signal stays separate from displayed markings.
 
+**Jetson front recognition**  Enable the desired front options while parked and reconnect Jetlink. Selected front models load before the driving model is marked ready. A newly enabled model that is not prepared waits until the next parked connection. The legacy ONNX Compute Device setting does not select the front or BSD device. Jetson may run front inference on its CPU depending on server configuration.
+
 Even when lane mode is enabled through `UseLaneLineSpeed`, control temporarily switches to laneless if the model speed trajectory starts below 70% of measured vehicle speed or ends below 70% of its starting speed. Lane mode can resume after approximately one continuous second of acceptable speeds, provided the existing lane and speed conditions also pass.
 
 `LanelessCentering` (Laneless: lane centring) keeps laneless driving but gently pulls the car toward the lane centre when the model holds to one side. The default `0` is off; `100` uses up to 0.15 m/s² of lateral acceleration and `200` up to 0.30 m/s². It immediately corrects the offset between the model path and the lane centre about 2 s ahead, and removes the remaining car offset slowly over a few seconds. It acts only above 30 km/h with both lane lines seen (2.6–4.3 m apart), no lane change, turn, ATC or driver steering, on roads gentler than a 200 m radius, ramping in over 1 s and out over 0.5 s, and never while lane mode is active. How much it removes depends on how hard the model pulls back to its own line, so start at `100` and raise it to `150–200` if the car still sits off centre.
@@ -261,11 +263,11 @@ Hyundai/Kia/Genesis angle-control vehicles use the former combined mode 3 as sta
 
 Force-sensor trends do not establish loss of hand contact or driver consent to handover. Existing `steeringPressed` and driver monitoring remain unchanged. Making this behavior standard does not establish the same steering feel on every vehicle.
 
-### Speed and deceleration — 29 settings
+### Speed and deceleration — 42 settings
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Speed cameras](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | Event types, rear-camera post-pass hold, stock camera distance matching and virtual distance, EV4 camera/bump support and average-speed validation status, PV5 warning-confirmed camera retention/cancellation and section speed caps, deceleration start, and target speed |
+| [Speed cameras](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `VehicleNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | Event types, rear-camera post-pass hold, stock camera distance matching and virtual distance, EV4 camera/bump support and average-speed validation status, PV5 warning-confirmed camera retention/cancellation and section speed caps, deceleration start, and target speed |
 | [Road speed limit](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit` | Desired-speed adjustment from the road limit |
 | [Speed bumps](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | Completion time, crossing speed, and early-release distance |
 | [Curves and turns](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | Curve slowing from curvature and distance, prompt recovery after confirmed easing, and route-turn speed |
@@ -273,9 +275,11 @@ Force-sensor trends do not establish loss of hand contact or driver consent to h
 | vNAVI Route Driving | `VehicleNaviRouteDrive` | Match a stock-navigation turn or exit to nearby roads for the map and navigation model. External routes and Carrot Web destinations take priority. Off by default. |
 | [Traffic lights](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust` | Stop/go detection, stop-position adjustment, and automatic stopped-vehicle alignment |
 
+Under Speed cameras, set the target-speed position separately for external apps (Carrot, TMAP, NAVER Map) with `AutoNaviSpeedCtrlEnd` and for stock navigation (vNAVI) with `VehicleNaviSpeedCtrlEnd`.
+
 `AutoNaviSpeedCtrlMode` is `0` off, `1` fixed speed cameras, `2` cameras plus speed bumps, or `3` those events plus mobile-camera events.
 
-While external navigation is connected, deceleration, countdowns, and navigation speed displays use it exclusively. Stock navigation remains excluded even without an external guidance item and resumes according to its settings after disconnection or receive timeout is detected.
+Camera deceleration uses the source of the active alert. Valid external safety alerts from Carrot, NAVER Map or TMAP take priority. When none applies and stock camera control is eligible, the vNAVI completion time applies even while the app is connected. Countdowns and curve control have separate conditions.
 
 `VehicleSpeedCameraControlMode=2` treats a new accelerator press after vehicle-received camera deceleration has actually begun as a request to ignore the current event. It keeps the highest speed reached while accelerating as the floor until the event ends; an accelerator held from before deceleration began does not start the override.
 
@@ -523,7 +527,7 @@ These fixes apply without any setting.
 
 CCNC cluster, on the cars described for `CcncClusterDisplay`:
 
-- HDP gap: while HDP is active, the cluster shows the real gap bars (previously always 4). Gaps 1–3 use the HDP spacing style, and a gap change shows the stock "distance N" popup for 2 s.
+- **Tucson NX4 following distance** sends the stock cluster a request to display the new level (1–4) for up to two seconds after a steering wheel or Bluetooth adjustment, even with HDP off. This requires camera SCC and openpilot longitudinal control. Alerts take priority. Windshield HUD mirroring and text size depend on the vehicle. HDP retains the actual gap bars.
 - Side objects: a corner box that the stock frame shows with distance 0 is drawn as the grey car.
 - Standstill icons: while engaged with steering enabled, the steering and lane-change icons stay on at standstill, where steering pauses.
 

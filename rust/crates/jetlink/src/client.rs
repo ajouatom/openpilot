@@ -16,6 +16,7 @@ use std::{
 };
 mod aux_schedule;
 mod boot;
+mod front;
 mod model_cache;
 mod upload;
 
@@ -101,6 +102,7 @@ pub struct Client<T: Transport> {
     aux_live: bool,
     aux_compact: bool,
     aux_schedule: aux_schedule::Schedule,
+    front: Option<front::Session>,
     /// When `after_reply` last looked for a pick made in P (ns).
     pick_checked_at: u64,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
@@ -195,6 +197,7 @@ impl<T: Transport> Client<T> {
             aux_live: false,
             aux_compact: false,
             aux_schedule: aux_schedule::Schedule::default(),
+            front: None,
             pick_checked_at: 0,
             status: std::sync::Arc::new(std::sync::Mutex::new(json!({}))),
             hello_complete: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -378,6 +381,14 @@ impl<T: Transport> Client<T> {
         let Some((kind, payload)) = hub.next_for_slot(bulk) else {
             return Ok(());
         };
+        if let Some(reply) = self
+            .front
+            .as_mut()
+            .and_then(|front| front.local_reply(kind, &payload))
+        {
+            hub.deliver(crate::aux::MSG_STATE, &reply);
+            return Ok(());
+        }
         // Preprocessing may have used the slot. Preserve upload ordering,
         // but fail a stale camera job locally instead of clogging the wire.
         trace.aux_tx = Some((kind, payload.len()));
@@ -435,6 +446,14 @@ impl<T: Transport> Client<T> {
     fn deliver_aux(&mut self, message: &Message) -> bool {
         if !crate::aux::is_aux(message.header.kind) {
             return false;
+        }
+        if message.header.kind == crate::aux::MSG_STATE
+            && self
+                .front
+                .as_ref()
+                .is_some_and(|front| !front.accepts_state(&message.payload))
+        {
+            return true;
         }
         if let Some(hub) = &self.aux {
             hub.deliver(message.header.kind, &message.payload);
@@ -1196,6 +1215,9 @@ impl<T: Transport> Client<T> {
         );
         let packed = vec![0.; session.packed_count()];
         self.session = Some(session);
+        if aux_offered && self.aux.is_some() && self.jetson_peer && self.transport.gadget() {
+            self.prepare_front()?;
+        }
         self.ready = true;
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
@@ -1579,6 +1601,7 @@ impl<T: Transport> Backend for Client<T> {
     }
     fn close(&mut self) {
         self.aux_schedule = aux_schedule::Schedule::default();
+        self.front = None;
         if self.aux_live {
             self.aux_live = false;
             if let Some(hub) = &self.aux {

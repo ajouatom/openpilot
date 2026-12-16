@@ -42,9 +42,9 @@ sys.modules[hardware.__name__] = hardware
 messaging = ModuleType('openpilot.cereal.messaging')
 
 
-def new_message(service, size=None):
+def new_message(service, size=None, *, valid=True):
   message = log.Event.new_message()
-  message.valid = True
+  message.valid = valid
   message.init(service) if size is None else message.init(service, size)
   return message
 

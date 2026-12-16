@@ -263,6 +263,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"JetlinkHotStandby", {PERSISTENT, BOOL, "0"}},  // Opt in at modeld startup after device validation.
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
+    {"VehicleNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}},
     {"AutoNaviSpeedCtrlMode", {PERSISTENT, INT, "2"}},
     {"VehicleNaviCanControl", {PERSISTENT, INT, "0"}},

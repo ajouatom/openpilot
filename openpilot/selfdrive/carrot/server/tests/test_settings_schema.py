@@ -81,6 +81,24 @@ def test_gap_cycle_setting_is_registered_and_in_gap_menu(settings):
   assert section["items"].index("CruiseGapLevels") < section["items"].index("TFollowGap1")
 
 
+def test_navigation_camera_completion_times_are_adjacent_and_source_specific(settings):
+  _, by_name, _ = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  items = next(section["items"] for category in categories for group in category["groups"] if group["id"] == "SPEED"
+               for section in group["sections"] if section["id"] == "SPEED_CAMERA")
+  external, stock = "AutoNaviSpeedCtrlEnd", "VehicleNaviSpeedCtrlEnd"
+  assert items.index(stock) == items.index(external) + 1
+  for name, default in ((external, 6), (stock, 7)):
+    param = by_name[name]
+    assert (param["min"], param["max"], param["unit"], param["display_unit"], param["default"]) == (3, 20, 1, "timeSec", default)
+    assert items.count(name) == 1
+  for prefix, label in (("", "외부내비"), ("e", "External"), ("c", "外部")):
+    assert label in by_name[external][prefix + "title"]
+    assert "vNAVI" in by_name[stock][prefix + "title"]
+    assert "TMAP" in by_name[external][prefix + "descr"] or "티맵" in by_name[external][prefix + "descr"]
+    assert "vNAVI" in by_name[stock][prefix + "descr"]
+
+
 def test_rear_camera_hold_uses_meter_values_and_persistent_default(settings, params):
   hold = next(p for p in params if p["name"] == "AutoNaviRearCameraHoldDistance")
   assert (hold["min"], hold["max"], hold["default"], hold["unit"]) == (0, 300, 100, 10)

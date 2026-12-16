@@ -225,6 +225,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 **전방 Carrot 인식기**  선택한 작업에 필요한 모델만 Jetlink 보조 추론 기기에 요청합니다. 전방 인식에는 호환 기기와 모델 묶음(`device-inputs/recog.tar.zst.*`, 약 110MB)이 필요합니다. 전방 연산은 `OnnxComputeMode`와 별개이며 연결이 끊기면 새 결과가 오지 않습니다. 차선은 0.5초, 정지선·횡단보도는 최대 1.5초, 차량·장애물은 최대 3초가 지나면 폐기합니다. 차량·장애물 결과는 진단용이며 정지선의 유효 시간을 갱신하지 않습니다. CCNC 차선이 없거나 오래됐을 때 웹 상태는 미확인으로 돌아갑니다. 노란선 차단 전용 정보는 차선 표시로 바꾸지 않습니다.
 
+**Jetson에서 전방 인식 사용**  주차 상태에서 원하는 전방 옵션을 켜고 Jetlink를 다시 연결하세요. 주행 모델이 준비되기 전에 선택한 전방 모델을 불러옵니다. 연결 도중 새로 켠 미준비 모델은 다음 주차 중 연결까지 기다립니다. 기존 ‘ONNX 연산 장치’ 메뉴는 전방과 시각 BSD 장치를 지정하지 않습니다. Jetson에서 전방 추론은 서버 설정에 따라 CPU로 실행될 수 있습니다.
+
 `UseLaneLineSpeed`로 레인모드를 사용하더라도 모델 속도 궤적의 시작값이 실제 차속의 70% 미만이거나 끝값이 시작값의 70% 미만이면 일시적으로 레인리스로 전환합니다. 속도 조건이 약 1초간 연속으로 정상이고 기존 차선·속도 조건도 충족해야 레인모드로 복귀합니다.
 
 `LanelessCentering`(레인리스: 차선중앙 보정)은 레인모드를 쓰지 않고, 레인리스 주행에서 모델이 한쪽으로 치우칠 때 차선 중앙으로 살짝 당기는 보정입니다. 기본값 `0`은 꺼짐이고, `100`은 최대 횡가속 0.15m/s², `200`은 0.30m/s²까지 씁니다. 모델 경로가 약 2초 앞에서 차선 중앙과 어긋난 만큼 바로 보정하고, 남은 차량 위치 오차는 몇 초에 걸쳐 천천히 줄입니다. 30km/h 이상, 양쪽 차선이 모두 보이고(폭 2.6~4.3m), 차로 변경·회전·ATC·핸들 조작이 없고, 반경 200m보다 완만한 길에서만 동작하며 켜질 때 1초, 꺼질 때 0.5초에 걸쳐 바뀝니다. 레인모드가 동작 중이면 쓰지 않습니다. 모델이 자기 위치로 얼마나 강하게 되돌아가는지에 따라 효과가 달라지므로 `100`부터 시작하고, 여전히 치우치면 `150~200`으로 올리세요.
@@ -261,22 +263,24 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 힘 센서의 추세는 손 접촉 해제나 운전자의 인계 동의를 뜻하지 않습니다. 기존 `steeringPressed` 판정과 운전자 감시는 그대로이며, 기본 적용이 모든 차량에서 동일한 조향감을 보장하지는 않습니다.
 
-### 속도·감속 — 29개
+### 속도·감속 — 42개
 
 아래 표의 **세부 구역 제목을 누르면** 카메라 감속 계산, 제한속도 연동과 커브·신호 로직을 설명한 페이지로 이동합니다.
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
-| [과속카메라](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | 안전운전 이벤트의 대상, 후면단속 통과 후 유지, 순정 카메라 거리 연결·가상거리, EV4 카메라·방지턱 지원과 평균속도 검증 상태, PV5 단속 상태에 따른 카메라 유지·해제와 구간단속 제한속도 유지, 감속 시점과 목표 속도 |
+| [과속카메라](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `VehicleNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | 안전운전 이벤트의 대상, 후면단속 통과 후 유지, 순정 카메라 거리 연결·가상거리, EV4 카메라·방지턱 지원과 평균속도 검증 상태, PV5 단속 상태에 따른 카메라 유지·해제와 구간단속 제한속도 유지, 감속 시점과 목표 속도 |
 | [도로 제한속도](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit` | 도로 제한속도에 맞춘 목표 속도 조절 |
 | [과속방지턱](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | 방지턱 감속 완료 시점, 통과 속도와 조기 종료 거리 |
 | [커브·턴](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | 곡률·남은 거리 기반 감속, 회전 완화 확인 후 빠른 복구와 경로 턴 속도 |
 | [순정 내비 커브·분기](#vehicle-navi-curve) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | CAN-FD 순정 내비 곡률로 커브 감속, 진출 램프 커브, 분기·합류 앞 가속 제한(시험, 기본 꺼짐) |
 | [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust` | 신호 정지·출발 감지, 정지 위치 및 정지차 기준 자동 보정 |
 
+과속카메라에서 외부내비(당근앱·티맵·네이버 등)는 `AutoNaviSpeedCtrlEnd`, 순정내비(vNAVI)는 `VehicleNaviSpeedCtrlEnd`로 목표속도 도달 위치를 따로 정합니다.
+
 `AutoNaviSpeedCtrlMode`는 `0` 미사용, `1` 과속카메라, `2` 과속카메라+방지턱, `3` 과속카메라+방지턱+이동식카메라입니다.
 
-외부 내비 연결 중에는 감속·카운트다운·내비 속도 표시에 외부 내비만 사용합니다. 외부 내비의 안내 항목이 없어도 순정 내비는 제외하며, 연결 종료 또는 수신 시간 초과가 확인되면 순정 내비 설정을 다시 적용합니다.
+카메라 감속은 실제 단속 정보의 출처를 따릅니다. 당근앱·네이버·티맵 등의 유효한 단속·주의 정보가 우선입니다. 앱이 연결돼 있어도 해당 정보가 없고 순정 카메라 감속 조건이 맞으면 순정내비(vNAVI)의 감속 완료 시간을 사용합니다. 카운트다운과 커브 감속은 별도 조건을 따릅니다.
 
 `VehicleSpeedCameraControlMode=2`는 차량 수신 카메라의 실제 감속이 시작된 뒤 새로 가속페달을 밟으면 현재 이벤트를 무시하려는 의사로 판단합니다. 감속구간에서 가속으로 도달한 최고속도를 하한으로 유지하고 이벤트가 끝나면 초기화하며, 감속 전부터 계속 밟은 입력은 오버라이드를 시작하지 않습니다.
 
@@ -523,7 +527,7 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 
 CCNC 계기판(`CcncClusterDisplay`에 적은 차량):
 
-- HDP 차간: HDP가 켜져 있으면 실제 차간 단계를 표시합니다(이전에는 항상 4). 1~3단계는 HDP 간격 스타일로 그리고, 차간을 바꾸면 순정 「차간거리 N」 팝업을 2초 띄웁니다.
+- **투싼 NX4 차간거리**는 핸들 버튼이나 블루투스 조작으로 단계가 바뀌면 HDP를 꺼도 순정 계기판에 ‘차간거리 N’(1~4)을 최대 2초간 요청합니다. 기존 카메라 SCC 및 openpilot 종방향 제어가 필요합니다. 차량 경고가 우선하며 앞유리 HUD 동시 표시와 글자 크기는 차량 사양에 따라 달라질 수 있습니다. HDP를 켜면 기존처럼 실제 단계를 간격 막대로 표시합니다.
 - 측면 물체: 순정 프레임이 거리 0으로 보낸 측면 박스를 회색 차로 그립니다.
 - 정차 중 아이콘: 조향이 켜진 인게이지 상태면 조향이 쉬는 정차 중에도 조향·차로변경 아이콘을 유지합니다.
 

@@ -145,56 +145,6 @@ impl Hud {
             turn: self.turn.snapshot(),
         }
     }
-    fn animate(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
-        use crate::onroad::hud::style::{self, Anchor, Text};
-        use openpilot_ui_framework::text::Font;
-        if self.animation_time <= 0. || self.animation_text.is_empty() {
-            return Ok(());
-        }
-        let elapsed = (self.context.now_monotonic)() - self.animation_started;
-        self.animation_time = (120. - 12. * (1. + elapsed * 20.)).max(0.);
-        if elapsed >= 0.5 {
-            return Ok(());
-        }
-        let time = self.animation_time.min(100.);
-        let rect = self.state.rect;
-        let x = f64::from(rect.x);
-        let y = f64::from(rect.y);
-        let panel_y = y + f64::from(rect.height) - f64::from(self.speed_bg.height) - 10.0;
-        let start = [
-            x + f64::from(rect.width) * 0.5,
-            y + f64::from(rect.height) * 0.45,
-        ];
-        let target = [
-            x + 10.0 + f64::from(self.speed_bg.width) * 0.76,
-            panel_y + f64::from(self.speed_bg.height) * 0.33,
-        ];
-        let position = std::array::from_fn(|i| {
-            ((start[i] * time + target[i] * (100.0 - time)) / 100.0).trunc()
-        });
-        style::text(
-            draw,
-            Text {
-                value: &self.animation_text,
-                position,
-                size: ((96.0 * time + 40.0 * (100.0 - time)) / 100.0).trunc(),
-                font: Font::Display,
-                color: common::GREEN,
-                anchor: Anchor::Center,
-                border: if self.animation_time >= 100. {
-                    3.0
-                } else {
-                    1.0
-                },
-                shadow: if self.animation_time >= 100. {
-                    3.0
-                } else {
-                    0.0
-                },
-                y_offset: 0.0,
-            },
-        )
-    }
 }
 impl Widget for Hud {
     fn state(&self) -> &WidgetState {
@@ -284,6 +234,11 @@ impl Widget for Hud {
             openpilot_ui_framework::overlay::PaintLayer::new(1),
         );
         let clock = self.context.now_monotonic.clone();
+        let row = panel::SpeedRow::new(
+            self.state.rect,
+            f64::from(self.speed_bg.width),
+            f64::from(self.speed_bg.height),
+        );
         let result = overlay.paint(
             draw,
             self.state.rect,
@@ -291,13 +246,19 @@ impl Widget for Hud {
             state.control(frame.index),
             || clock(),
             |draw| {
-                self.panel(draw)?;
+                self.panel(draw, &row)?;
                 let (traffic_drawn, clock_right, wheel_y, wheel_height) =
                     self.draw_wheel(frame, draw)?;
                 let rect = self.state.rect;
                 let model = common::badge(&self.context, &mut self.jetson, draw, rect)?;
-                let debug_bottom =
-                    self.draw_debug_info(draw, traffic_drawn, clock_right, wheel_y, wheel_height)?;
+                let debug_bottom = self.draw_debug_info(
+                    draw,
+                    traffic_drawn,
+                    clock_right,
+                    wheel_y,
+                    wheel_height,
+                    row.label_top(),
+                )?;
                 let jetson_bottom = self.jetson.last_badge.map(|badge| {
                     debug_bottom.unwrap_or(f64::from(badge.y) + f64::from(badge.height))
                 });
@@ -307,7 +268,7 @@ impl Widget for Hud {
         );
         self.overlay = overlay;
         result?;
-        self.animate(draw)?;
+        self.draw_cruise(draw, &row)?;
         Ok(RenderResult::None)
     }
 }

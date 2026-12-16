@@ -1,12 +1,65 @@
 use super::*;
 use crate::onroad::model_renderer::math;
 use crate::{
-    onroad::hud::style::{self, Anchor, Text},
+    onroad::hud::{
+        compact,
+        slots::fit,
+        style::{self, Anchor, Text},
+    },
     paint::color,
     params::Read,
 };
 use chrono::Datelike;
-use openpilot_ui_framework::{geometry::Point, text::Font, text_layout};
+use openpilot_ui_framework::{
+    geometry::{Point, Rect},
+    text::Font,
+    text_layout,
+};
+
+// SR and the road share the strip between Jetson and the speed labels.
+// Reserve the full NOO height even if its measured width makes it shrink.
+pub(super) fn draw_jetson_diagnostics(
+    draw: &mut dyn Draw,
+    rect: Rect,
+    badge: Rect,
+    clock_right: f64,
+    label_top: f64,
+    ratio: &str,
+    road: &str,
+) -> Result<f64, Error> {
+    let (noo_right, noo_top) =
+        compact::noo_corner(rect, f64::INFINITY, 22. * draw.font_scale() + 10.);
+    let mut left = (f64::from(rect.x) + 240.).max(clock_right + 6.);
+    let top = f64::from(badge.y) + f64::from(badge.height) + 3.;
+    let right = noo_right - 6.;
+    let bottom = (label_top - 4.).min(noo_top - 5.);
+    let height = (bottom - top).max(1.);
+    let ratio_width = (right - left) * 0.4;
+    for (text, width) in [(ratio, ratio_width), (road, right - left)] {
+        if text.is_empty() {
+            continue;
+        }
+        let font = fit(draw, text, 16., width.min(right - left).max(1.), height);
+        let size = text_layout::measure(draw, Font::Display, text, font, 0.);
+        style::text(
+            draw,
+            Text {
+                value: text,
+                position: [left, top + height / 2.],
+                size: font,
+                font: Font::Display,
+                color: color(255, 255, 255, 210),
+                anchor: Anchor::LeftCenter,
+                border: 1.,
+                shadow: 1.,
+                y_offset: 0.,
+            },
+        )?;
+        left += f64::from(size.x) + 8.;
+    }
+    Ok(bottom)
+}
+
 impl Hud {
     pub(super) fn side(
         &mut self,
@@ -102,6 +155,7 @@ impl Hud {
         clock_right: f64,
         wheel_y: f64,
         wheel_height: f64,
+        label_top: f64,
     ) -> Result<Option<f64>, Error> {
         let debug = self.context.ui.borrow().slow.show_debug_ui;
         if traffic_drawn || debug == 0 {
@@ -129,49 +183,23 @@ impl Hud {
             .to_str()
             .map_err(crate::Error::from)?;
         if let Some(badge) = self.jetson.last_badge {
-            // Top-right is occupied by the Jetson badge (which already shows COMMA temp/CPU).
-            // Place SR and road name compactly below the badge so nothing overlaps.
-            let font = 16.0;
-            let gap = 3.0;
-            let mut line_y = f64::from(badge.y) + f64::from(badge.height) + 4.0;
-            let line_x = f64::from(badge.x) + 4.0;
-            let [dm_left, ..] = crate::onroad::hud::compact::driver_inset(self.state.rect);
-            for text in [&ratio as &str, road] {
-                if !text.is_empty() {
-                    let font = if self.noo.state.is_some() {
-                        crate::onroad::hud::slots::fit(
-                            draw,
-                            text,
-                            font,
-                            (dm_left - line_x - 10.).max(1.),
-                            18.,
-                        )
-                    } else {
-                        font
-                    };
-                    let size = text_layout::measure(draw, Font::Display, text, font, 0.0);
-                    style::text(
-                        draw,
-                        Text {
-                            value: text,
-                            position: [line_x, line_y],
-                            size: font,
-                            font: Font::Display,
-                            color: color(255, 255, 255, 210),
-                            anchor: Anchor::LeftTop,
-                            border: 1.0,
-                            shadow: 8.0,
-                            y_offset: 0.0,
-                        },
-                    )?;
-                    line_y += f64::from(size.y) + gap;
-                }
-            }
-            return Ok(Some(line_y - gap));
+            return draw_jetson_diagnostics(
+                draw,
+                self.state.rect,
+                badge,
+                clock_right,
+                label_top,
+                &ratio,
+                road,
+            )
+            .map(Some);
         }
         let font = ((wheel_height * 1.1).trunc() * 0.33).trunc().max(18.0);
+        let [dm_left, ..] = compact::driver_inset(self.state.rect);
+        let left = clock_right + 25.;
+        let width = (dm_left - left - 7.).max(1.);
         let sizes = [&cpu, &ratio, road]
-            .map(|text| text_layout::measure(draw, Font::Medium, text, font, 0.0));
+            .map(|text| text_layout::measure(draw, Font::Display, text, font, 0.0));
         let gap = (font * 0.15).trunc().max(4.0);
         let total = f64::from(sizes[0].y)
             + gap
@@ -184,17 +212,18 @@ impl Hud {
         let mut line_y = wheel_y - total / 2.0;
         for (text, size) in [&cpu, &ratio, road].into_iter().zip(sizes) {
             if !text.is_empty() {
+                let font = font * (width / f64::from(size.x).max(1.)).min(1.);
                 style::text(
                     draw,
                     Text {
                         value: text,
-                        position: [clock_right + 25.0, line_y],
+                        position: [left, line_y],
                         size: font,
                         font: Font::Display,
                         color: color(255, 255, 255, 210),
                         anchor: Anchor::LeftTop,
                         border: 1.0,
-                        shadow: 8.0,
+                        shadow: 1.0,
                         y_offset: 0.0,
                     },
                 )?;

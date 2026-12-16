@@ -44,6 +44,14 @@ def get_default_params_key():
   #return all_keys
 
 
+def migrate_vehicle_navi_speed_ctrl_end(params: Params) -> None:
+  # A malformed INT also reads as None. Leave an existing file to normal default repair.
+  if not os.path.exists(params.get_param_path("VehicleNaviSpeedCtrlEnd")):
+    previous = params.get("AutoNaviSpeedCtrlEnd")
+    if isinstance(previous, int) and 3 <= previous <= 20:
+      params.put("VehicleNaviSpeedCtrlEnd", previous)
+
+
 def write_supported_cars_files() -> None:
   params_path = Params().get_param_path()
   for brand, filename in (
@@ -83,6 +91,7 @@ def manager_init() -> UpdateStatus:
     params.put_bool("RecordFront", True)
 
   configure_monitoring(params)
+  migrate_vehicle_navi_speed_ctrl_end(params)
 
   # set unset params to their default value
   for k in params.all_keys():

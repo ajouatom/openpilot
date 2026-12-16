@@ -41,6 +41,34 @@ const TIMEOUT: Duration = Duration::from_millis(1000);
 /// The obstacle model is the heavy one: one frame in this, with its own wait.
 const OBSTACLE_EVERY: Duration = Duration::from_secs(2);
 const OBSTACLE_TIMEOUT: Duration = Duration::from_millis(2500);
+// Slow requests can monopolize the auxiliary slot. Back off each detector
+// independently from the reply, leaving normal scheduling refusals alone.
+fn retry_delay(
+    previous: Duration,
+    error: Option<&str>,
+    first: Duration,
+    cap: Duration,
+) -> Duration {
+    match error {
+        None => Duration::ZERO,
+        Some(reason) if reason.starts_with("timeout:") => (previous * 2).clamp(first, cap),
+        Some(_) => previous,
+    }
+}
+
+fn obstacle_retry(previous: Duration, error: Option<&str>) -> Duration {
+    retry_delay(
+        previous,
+        error,
+        Duration::from_secs(10),
+        Duration::from_secs(60),
+    )
+}
+
+fn road_retry(previous: Duration, error: Option<&str>) -> Duration {
+    retry_delay(previous, error, RETRY, Duration::from_secs(10))
+}
+
 /// After a refused or failed frame (App busy, hot, shedding, old App).
 const RETRY: Duration = Duration::from_secs(1);
 const OBSTACLE_SCORE: f32 = 0.4;
@@ -387,7 +415,9 @@ pub struct Recognizer {
     obstacle_path: Option<PathBuf>,
     remote: Remote,
     retry_at: Option<Instant>,
+    road_backoff: Duration,
     obstacle_at: Instant,
+    obstacle_backoff: Duration,
     boundaries: [Boundary; 2],
     pub frames: u64,
 }
@@ -410,7 +440,9 @@ impl Recognizer {
             obstacle_path,
             remote: Remote::default(),
             retry_at: None,
+            road_backoff: Duration::ZERO,
             obstacle_at: Instant::now(),
+            obstacle_backoff: Duration::ZERO,
             boundaries: [Boundary::default(); 2],
             frames: 0,
         })
@@ -463,8 +495,12 @@ impl Recognizer {
                 decode_obstacles(&outputs)
             })();
             let ms = (started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
-            self.obstacle_at =
-                (started + OBSTACLE_EVERY).max(Instant::now() + Duration::from_millis(50));
+            self.obstacle_backoff = obstacle_retry(
+                self.obstacle_backoff,
+                result.as_ref().err().map(String::as_str),
+            );
+            self.obstacle_at = (started + OBSTACLE_EVERY)
+                .max(Instant::now() + self.obstacle_backoff.max(Duration::from_millis(50)));
             return match result {
                 Ok(found) => {
                     let (vehicles, obstacles) =
@@ -493,6 +529,8 @@ impl Recognizer {
             )?;
             decode_road(&outputs, self.classify)
         })();
+        self.road_backoff =
+            road_retry(self.road_backoff, result.as_ref().err().map(String::as_str));
         match result {
             Ok((lane, mut recognition)) => {
                 let layout = frame.layout();
@@ -510,7 +548,7 @@ impl Recognizer {
                 Ok((Some(lane), recognition))
             }
             Err(error) => {
-                self.retry_at = Some(Instant::now() + RETRY);
+                self.retry_at = Some(Instant::now() + self.road_backoff.max(RETRY));
                 Err(error)
             }
         }
@@ -530,6 +568,32 @@ impl Recognizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obstacle_timeouts_back_off_until_a_valid_reply() {
+        let mut delay = obstacle_retry(Duration::ZERO, Some("loading: pending"));
+        assert_eq!(delay, Duration::ZERO);
+        for seconds in [10, 20, 40, 60, 60] {
+            delay = obstacle_retry(delay, Some("timeout: the App did not answer in time"));
+            assert_eq!(delay, Duration::from_secs(seconds));
+            assert_eq!(obstacle_retry(delay, Some("primary_busy: ")), delay);
+        }
+        assert_eq!(obstacle_retry(delay, None), Duration::ZERO);
+    }
+
+    #[test]
+    fn road_timeouts_keep_the_first_retry_and_do_not_delay_obstacles() {
+        let mut road = Duration::ZERO;
+        for secs in [1, 2, 4, 8, 10, 10] {
+            road = road_retry(road, Some("timeout: the App did not answer in time"));
+            assert_eq!(road, Duration::from_secs(secs));
+            assert_eq!(
+                obstacle_retry(Duration::ZERO, Some("primary_busy: ")),
+                Duration::ZERO
+            );
+        }
+        assert_eq!(road_retry(road, None), Duration::ZERO);
+    }
 
     fn map_with(paint: impl Fn(usize, usize) -> u8) -> Vec<f32> {
         (0..MAP_H * MAP_W)

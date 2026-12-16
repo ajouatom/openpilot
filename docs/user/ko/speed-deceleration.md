@@ -18,7 +18,7 @@
 > [!NOTE]
 > 이 문서는 `carrot-wip` 코드와 함께 관리하는 사용자 설명서 원본입니다. 사용자 동작이 바뀌면 관련 코드·테스트와 같은 변경에서 이 문서도 갱신합니다.
 
-이 페이지는 `carrot-wip`의 실제 코드를 기준으로 **속도·감속 23개 설정**을 설명합니다. 카메라 목표속도, 감속 시작 거리, 차량 순정 내비 CAN, 도로 제한속도 연동, 방지턱, 커브·경로·모델 속도와 신호 정지 보정이 서로 어떻게 연결되는지 사용자 관점에서 정리했습니다.
+이 페이지는 `carrot-wip`의 실제 코드를 기준으로 **속도·감속 42개 설정**을 설명합니다. 카메라 목표속도, 감속 시작 거리, 차량 순정 내비 CAN, 도로 제한속도 연동, 방지턱, 커브·경로·모델 속도와 신호 정지 보정이 서로 어떻게 연결되는지 사용자 관점에서 정리했습니다.
 
 모든 값은 Carrot Web의 **설정 → 주행 제어 → 속도·감속**에서 변경합니다.
 
@@ -66,6 +66,7 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 |---|---:|---:|
 | `AutoCurveSpeedFactor` | 100 | 120 |
 | `AutoNaviSpeedCtrlEnd` | 6 | 7 |
+| `VehicleNaviSpeedCtrlEnd` | 7 | 7 |
 | `MapTurnSpeedFactor` | 100 | 90 |
 | `AutoRoadSpeedAdjust` | 0 | 50 |
 
@@ -74,7 +75,7 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 <a id="speed-camera"></a>
 ## 1. 과속카메라
 
-관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
+관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `VehicleNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -89,9 +90,9 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 
 ### 차량 순정 내비 CAN 제어
 
-외부 내비가 연결되어 있으면 감속과 카운트다운은 외부 내비만 사용합니다. 외부 내비에 현재 안내나 단속 항목이 없어도 순정 내비의 카메라·방지턱·구간단속·30km/h 구역 제한과 순정 내비 속도 표시는 사용하지 않습니다. 연결 종료 또는 수신 시간 초과가 확인되면 순정 내비를 각 설정에 따라 다시 사용합니다.
+카메라 감속은 실제 단속 정보의 출처를 따릅니다. 당근앱·네이버·티맵 등의 유효한 단속·주의 정보가 우선입니다. 앱이 연결돼 있어도 해당 정보가 없고 순정 카메라 감속 조건이 맞으면 순정내비(vNAVI)의 감속 완료 시간을 사용합니다. 카운트다운과 커브 감속은 별도 조건을 따릅니다.
 
-`VehicleNaviCanControl`은 지원되는 Hyundai/Kia CAN-FD 차량에서 순정 내비가 제공하는 카메라·방지턱의 실제 거리를 감속에 사용할 범위를 정합니다. 아래 모드는 외부 내비가 연결되지 않았을 때만 적용하며, `1`의 항상 적용은 순정 내비 경로 안내 여부와 관계없이 적용한다는 뜻입니다.
+`VehicleNaviCanControl`은 지원되는 Hyundai/Kia CAN-FD 차량에서 순정 내비가 제공하는 카메라·방지턱의 실제 거리를 감속에 사용할 범위를 정합니다. `1`의 항상 적용은 순정 내비 경로 안내 여부와 관계없이 적용한다는 뜻입니다.
 
 Kia EV4는 순정 내비의 카메라·방지턱 거리와 경로 정보를 연동합니다. 구간 평균속도 연동은 검증 중입니다. 경로 조건이 필요한 모드에서는 유효한 현재 경로 정보가 있어야 하며, EV4의 빈 경로 메시지는 경로 유효 시간을 연장하지 않습니다.
 
@@ -191,9 +192,14 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
 이 값은 계기판 오차나 법적 허용 범위를 보장하는 설정이 아닙니다. 제한속도 정보 자체가 잘못되면 계산 결과도 잘못됩니다.
 
-### `AutoNaviSpeedCtrlEnd`
+<a id="autonavispeedctrlend"></a>
+<a id="vehiclenavispeedctrlend"></a>
+### `AutoNaviSpeedCtrlEnd` · `VehicleNaviSpeedCtrlEnd`
 
-이 값은 카메라를 지난 뒤 몇 초 동안 감속한다는 뜻이 아닙니다. 코드에서는 목표속도로 달릴 때의 거리 여유를 계산합니다.
+- 외부내비(당근앱·티맵·네이버 등)는 `AutoNaviSpeedCtrlEnd`를 사용합니다.
+- 순정내비(vNAVI)는 `VehicleNaviSpeedCtrlEnd`를 사용합니다. 기존 사용자는 첫 업데이트 때 외부내비 저장값을 한 번 복사한 뒤 두 값을 독립적으로 조정할 수 있습니다.
+
+두 값 모두 3~20초 범위에서 1초씩 조정합니다. 값을 높이면 카메라에서 더 먼 지점에서, 낮추면 더 가까운 지점에서 목표속도에 도달하도록 계산합니다. 실제 감속 시작 시점은 현재 속도와 감속률에 따라 달라집니다. 커브·방지턱 감속과 거리 보정은 별도입니다.
 
     감속 완료 여유거리 = 목표속도(m/s) × 완료 시간(s)
 
@@ -202,7 +208,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 - 6초: 카메라 약 100m 전까지 목표속도에 도달하도록 계산
 - 10초: 카메라 약 167m 전까지 목표속도에 도달하도록 계산
 
-값을 높이면 더 먼 지점에서 감속을 마치려 하므로 전반적으로 감속이 일찍 끝납니다. 너무 높으면 오랫동안 낮은 속도를 유지할 수 있습니다.
+너무 높으면 오랫동안 낮은 속도를 유지할 수 있습니다.
 
 ### `AutoNaviSpeedDecelRate`
 
@@ -222,7 +228,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
     허용속도² = 목표속도² + 2 × 감속률 × (남은거리 - 완료 여유거리)
 
-감속이 너무 늦으면 먼저 값을 한 단계 낮추고, 너무 일찍 시작하면 한 단계 높입니다. `AutoNaviSpeedCtrlEnd`와 동시에 바꾸면 원인을 구분하기 어렵습니다.
+감속이 너무 늦으면 먼저 값을 한 단계 낮추고, 너무 일찍 시작하면 한 단계 높입니다. 해당 내비의 감속 완료 시간과 동시에 바꾸면 원인을 구분하기 어렵습니다.
 
 ### `AutoNaviCountDownMode`
 
@@ -238,7 +244,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
 1. 화면에서 이벤트 종류, 제한속도와 남은 거리가 맞는지 확인합니다.
 2. `AutoNaviSpeedSafetyFactor`로 목표속도만 먼저 정합니다.
-3. `AutoNaviSpeedCtrlEnd`로 목표속도 도달 위치를 정합니다.
+3. 사용하는 내비의 감속 완료 시간으로 목표속도 도달 위치를 정합니다.
 4. `AutoNaviSpeedDecelRate`로 접근 감속 곡선을 한 단계씩 조정합니다.
 5. 같은 카메라와 비슷한 진입 속도에서 반복 비교합니다.
 
