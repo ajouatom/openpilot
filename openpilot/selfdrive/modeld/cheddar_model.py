@@ -39,6 +39,7 @@ def copy_camera_frame(destination, buffer, width, height):
 class CheddarModelState:
   vision_input_names = ('img', 'big_img')
   usbgpu = False
+  isolated_runtime = True
   signal_shadow = None  # The optional observer's CD210 feature contract is incompatible.
 
   def __init__(self, cam_w, cam_h, pkl_path):

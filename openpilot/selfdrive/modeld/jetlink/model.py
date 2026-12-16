@@ -22,6 +22,27 @@ def make_warp_inputs():
   return transforms, {k: Tensor(v, device='NPY').realize() for k, v in transforms.items()}
 
 
+def warm_parent_qcom(width, height, inputs):
+  # An isolated policy initializes QCOM only in its child. Prime modeld's own
+  # device, camera cache-flush helper and JIT dispatch before publishing frames.
+  # Use the existing local camera graph, without running a policy or touching
+  # live camera buffers. Jetlink still prepares and verifies its own warp later.
+  from tinygrad import Device, Tensor
+  from tinygrad.runtime.ops_qcom import dcache_flush
+  from openpilot.common.file_chunker import open_file_chunked
+  from openpilot.selfdrive.modeld.helpers import load_oob, modeld_pkl_path
+  from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
+
+  if Device['QCOM'].device != 'QCOM':
+    raise RuntimeError('Jetlink camera adapter requires the native QCOM device')
+  dcache_flush()
+  with open_file_chunked(modeld_pkl_path(False)) as stream:
+    warp = load_oob(stream)[width, height]
+  size = get_nv12_info(width, height)[3]
+  frames = {name: Tensor(np.zeros(size, np.uint8), device='QCOM').realize() for name in ('frame', 'big_frame')}
+  warp(**inputs, **frames).numpy()
+
+
 class Warp:
   def __init__(self, width, height, prepared=None, input_buffers=None):
     started, cpu_started = time.monotonic(), time.thread_time()
@@ -141,6 +162,8 @@ class JoiningModel:
     self.warp_size = (width, height)
     # Keep small NPY-only inputs ready, independent of the local model's buffers.
     self.warp_inputs = make_warp_inputs()
+    if getattr(small, 'isolated_runtime', False):
+      warm_parent_qcom(width, height, self.warp_inputs[1])
     self.preparation = None
     self.parser = Parser()
     self.client = None
