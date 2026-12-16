@@ -50,6 +50,9 @@ pub struct CarrotServ {
     pub turn_floor_until: f64,
     /// Largest wheel angle of the corner being driven (0 on the straight).
     pub corner_peak: f64,
+    /// The model path unwinding past a corner's apex (tick.rs).
+    #[serde(skip)]
+    pub path_exit: tick::PathExit,
     /// AtcGapSeek state (gap.rs).
     #[serde(skip)]
     pub gap: gap::GapSeek,
@@ -67,6 +70,7 @@ impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
             corner_peak: 0.,
+            path_exit: tick::PathExit::default(),
             gap: gap::GapSeek::default(),
             merge: merge::Merge::default(),
             nav: NavigationState::default(),

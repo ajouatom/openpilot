@@ -204,6 +204,11 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         gps: inputs.gps.clone(),
         nav_instruction: inputs.instruction.take(),
         lane_change_wait: inputs.lane_change_wait,
+        path_bend: if inputs.model_usable {
+            crate::curve::path_bend(&inputs.model)
+        } else {
+            None
+        },
     });
     let remote = owner
         .peers

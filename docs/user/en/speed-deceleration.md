@@ -64,9 +64,7 @@ If raising one value produces no change, another source may already be lower. Ch
 
 | Parameter | Catalog default | Initial Params value |
 |---|---:|---:|
-| `AutoCurveSpeedFactor` | 100 | 120 |
 | `AutoNaviSpeedCtrlEnd` | 6 | 7 |
-| `MapTurnSpeedFactor` | 100 | 90 |
 | `AutoRoadSpeedAdjust` | 0 | 50 |
 
 Record the value currently shown on the device before changing anything.
@@ -306,7 +304,7 @@ There are three distinct sources:
 
 Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. openpilot cannot steer a U-turn, so the driver turns: ATC chimes the turn sound once 150 m before it and slows only to the turn speed (`AutoTurnControlSpeedTurn`); the original slowed to 1 km/h, a crawl in the middle of the lane. Arrival does not slow the car: the destination may be mid-lane or inside a car park, so the navigation announces it and the driver decides where to stop.
 
-**Corner exit:** once the wheel unwinds more than 20 % from a corner's peak of at least 45°, the curve limits (vision curve speed, route turn speed, ATC turn speed) no longer ask for less than the current speed. They read the curve still ahead, so the car kept braking past the apex, was slowest at the exit and re-accelerated late enough for a following car to close in. They still cap the acceleration as they rise; winding the wheel again (a tightening corner) or straightening below 15° returns to normal.
+**Corner exit:** once the wheel unwinds more than 20 % from a corner's peak of at least 45°, or the model path's curvature falls below 80 % of the corner's peak while 1–3 s ahead it stays at most 60 % of now (the exit of an ordinary curve the wheel never turns 45° through), the curve limits (vision curve speed, route turn speed, ATC turn speed) no longer ask for less than the current speed. They read the curve still ahead, so the car kept braking past the apex, was slowest at the exit and re-accelerated late enough for a following car to close in. They still cap the acceleration as they rise; winding the wheel again (a tightening corner) or straightening below 15° returns to normal. On the model-path side, curvature ahead above 90 % of now (a tightening corner, the other half of an S-bend) or lateral acceleration below 0.5 m/s² returns to normal.
 
 **Accelerator before a turn:** pressing the accelerator under a curve limit keeps that speed as a floor. Within 150 m of a navigation left, right or U-turn the floor, once the pedal is released, follows the curve limit down at no more than 1.3 times it and does not rise again for that limit. While the pedal is pressed it is not limited. Forks and curves away from a turn are unchanged.
 
@@ -343,9 +341,10 @@ It is not an automatically safe minimum either; the driver still checks followin
 | `0` | Off | Off |
 | `1` | On | Off |
 | `2` | On | Near the turn point |
-| `3` | Off | Always included as a candidate |
+| `3` | On | Always included as a candidate |
+| `4` | Off | Always included as a candidate |
 
-In mode 2, route-turn speed enters only when turn distance is roughly between -500 m and +500 m. Mode 3 can cause unexpected slowing when route data is inaccurate.
+In mode 2, route-turn speed enters only when turn distance is roughly between -500 m and +500 m, so a sharp curve without a turn instruction is braked by vision alone. Mode 3 uses vision and the route together all the time (the former mode 3 dropped vision and used the route alone; that is now mode 4). Modes 3 and 4 always include the route speed, which can cause unexpected slowing when route data is inaccurate.
 
 > [!IMPORTANT]
 > Mode `0` does not disable every model-derived speed function. `ApplyModelSpeed` changes cruise set speed separately.

@@ -309,6 +309,10 @@ pub struct TickInput {
     /// The desire helper waiting in preLaneChange: 1 left, 2 right, 0 not (gap.rs).
     #[serde(default)]
     pub lane_change_wait: u8,
+    /// The model path's (curvature now, largest |curvature| 1-3 s ahead), 1/m
+    /// (curve::path_bend); None without a usable model.
+    #[serde(default)]
+    pub path_bend: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
