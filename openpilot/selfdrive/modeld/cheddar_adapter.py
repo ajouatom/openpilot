@@ -1,4 +1,4 @@
-"""Official state aliases and transfers for the internal Cheddar model."""
+"""Official state aliases and transfers for the internal Scarab model."""
 import pickle
 import numpy as np
 

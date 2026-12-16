@@ -118,7 +118,11 @@ def status():
                  'download_bytes': entry['egpu']['size'], 'jetson_sha256': sha,
                  'jetson_bytes': host.get('models', {}).get(sha) if host_fresh else None,
                  'delete_pending': key in queue})
+  internal, pending = C.internal_id(), C.internal_id(pending=True)
+  boot = C.read_json(C.storage() / 'boot-selection.json')
   return {'models': rows, 'effective': C.effective_id(), 'selected': prefs['selected'],
-          'reboot_required': C.effective_id() != prefs['selected'], 'internal': 'CD210',
+          'reboot_required': C.effective_id() != prefs['selected'], 'internal': C.INTERNAL[internal],
+          'internal_models': C.INTERNAL, 'internal_effective': internal, 'internal_selected': pending,
+          'internal_failed': boot.get('boot') == C.boot_id() and boot.get('internal_failed') is True,
           'effective_name': C.catalog()[C.effective_id()]['name'], 'effective_noo': C.noo(C.effective_id()),
           'jetson_inventory_fresh': host_fresh}

@@ -64,5 +64,18 @@
     },
     "jetson_spec": "light-speed-2.json",
     "jetson_release": "light-speed-2-release.json"
+  },
+  "springbock": {
+    "name": "Springbock",
+    "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/manifest.json",
+    "egpu": {
+      "model_id": "comma-springbock-83fa09bf-165e00a3",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764648487,
+      "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+      "url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "springbock.json",
+    "jetson_release": "springbock-release.json"
   }
 }

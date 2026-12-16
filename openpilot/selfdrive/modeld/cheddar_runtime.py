@@ -6,10 +6,10 @@ import sys
 import tarfile
 import tempfile
 
-REVISION = 'ec91b74b5b6b0fc924b72d3f27689679ca2438b9'
-ARCHIVE_SHA256 = 'c29c0343a113e4f051087143968d05eb99d52f9a7875ba65f1d274361facc29d'
-MODEL_SHA256 = '350a47ea36e554fb71634c7361b2c2a2a3da07ecb211a4c6cff3d2c3013d1d82'
-CHECKPOINT = 'c8198a2a-674c-4c0b-af1d-e7c4bb28cbf8/40960/26ada517-d522-4c97-b358-c91c34bf40b1/16384'
+REVISION = '9ae5c0bd3d41b172e156ad3298b7be17d9321afe'
+ARCHIVE_SHA256 = '4d04d8cbfc219342e92b5707b057a4644dbc5da5860843e07210b20153c1fdbb'
+MODEL_SHA256 = '586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c'
+CHECKPOINT = '22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1'
 ARCHIVE = Path(__file__).with_name('runtimes') / f'tinygrad-{REVISION}.tar.gz'
 
 
@@ -102,10 +102,10 @@ def compile_bundle(onnx, output, cameras):
   runtime = activate(Path(output).parent / '.cheddar-runtime')
   with open(onnx, 'rb') as stream:
     if hashlib.file_digest(stream, 'sha256').hexdigest() != MODEL_SHA256:
-      raise ValueError('unexpected internal Cheddar ONNX')
+      raise ValueError('unexpected internal Scarab ONNX')
   env = os.environ | {'PYTHONPATH': str(runtime) + os.pathsep + os.environ.get('PYTHONPATH', '')}
   subprocess.run([sys.executable, str(runtime / 'examples/openpilot/compile_onnx.py'), str(onnx), str(output),
-                  '--out-of-band', '--benchmark-runs', '1'], env=env, check=True)
+                  '--out-of-band', '--benchmark-runs', '1'], env=env, check=True, timeout=510)
   from examples.openpilot.helpers import load_pickle
   from examples.openpilot.compile_warp import NV12Frame
   from openpilot.selfdrive.modeld.precompiled_artifact import compile_warp

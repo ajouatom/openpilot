@@ -1,4 +1,4 @@
-"""ModelState interface for the isolated internal Cheddar execution process."""
+"""ModelState interface for the isolated internal Scarab execution process."""
 import json
 import mmap
 import os
@@ -121,7 +121,7 @@ class CheddarModelState:
     except BaseException:
       self.close()
       raise
-    # Cheddar advances image/desire/feature history together inside ONNX. Even
+    # Scarab advances image/desire/feature history together inside ONNX. Even
     # catch-up calls produce a complete current-frame policy, as upstream does.
     raw = result.copy() if os.getenv('SEND_RAW_PRED') else None
     outputs = self.parser.parse_outputs({name: result[np.newaxis, section] for name, section in self.output_slices.items()})

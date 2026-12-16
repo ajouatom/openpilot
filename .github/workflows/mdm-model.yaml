@@ -14,22 +14,23 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install numpy pytest requests psutil scons cython setuptools aiohttp
-      - name: Execute the retained experimental Cheddar runtime on native CPU
+      - name: Execute the pinned Scarab runtime on native CPU
         env:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: python tools/modeld/check_cheddar_runtime.py
-      - name: Compile Cheddar and exercise its experimental worker on native CPU
+      - name: Compile Scarab and exercise its worker on native CPU
         env:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: |
-          mkdir /tmp/cheddar-build
-          curl --fail --retry 3 -L -o /tmp/cheddar-build/model.onnx https://huggingface.co/commaai/openpilot_driving_models/resolve/main/26ada517-d522-4c97-b358-c91c34bf40b1/16384/big_driving_supercombo.onnx
-          echo '350a47ea36e554fb71634c7361b2c2a2a3da07ecb211a4c6cff3d2c3013d1d82  /tmp/cheddar-build/model.onnx' | sha256sum -c -
-          python openpilot/selfdrive/modeld/cheddar_runtime.py --onnx /tmp/cheddar-build/model.onnx --output /tmp/cheddar-build/model.pkl --camera-resolutions 1928x1208 1344x760
-          python tools/modeld/check_cheddar_aliases.py /tmp/cheddar-build/model.pkl
-          python tools/modeld/check_cheddar_model.py /tmp/cheddar-build/model.pkl
+          export CARROT_BIG_MODEL_DIR=$(mktemp -d)
+          python -c 'from openpilot.common import big_model_catalog as c; c.select_internal("scarab"); c.freeze_boot()'
+          python -m openpilot.selfdrive.modeld.internal_model
+          python -c 'from openpilot.common import big_model_catalog as c; assert c.internal_id() == "scarab"'
+          model=openpilot/selfdrive/modeld/models/scarab_tinygrad.pkl
+          python tools/modeld/check_cheddar_aliases.py "$model"
+          python tools/modeld/check_cheddar_model.py "$model"
       - name: Execute constant ONNX history selection on native CPU
         env:
           PYTHONPATH: tinygrad_repo:.
@@ -114,6 +115,18 @@ jobs:
           mkdir /tmp/light-speed-2-runtime
           tar -xzf /tmp/light-speed-2-runtime.tar.gz -C /tmp/light-speed-2-runtime
           python -m pytest -c /dev/null --rootdir=. --confcutdir=tools/modeld -q tools/modeld/test_mdm_runtime.py
+      - name: Execute Springbock pinned runtime compatibility
+        env:
+          MDM_RUNTIME_ROOT: /tmp/springbock-runtime
+          MDM_COMPILED_COPIES: '1'
+          MDM_USB_WRAP_UPSTREAM: '1'
+          PYTHONPATH: .
+        run: |
+          curl --fail --retry 3 -o /tmp/springbock-runtime.tar.gz https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/precompiled-runtime.tar.gz
+          echo 'f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf  /tmp/springbock-runtime.tar.gz' | sha256sum -c -
+          mkdir /tmp/springbock-runtime
+          tar -xzf /tmp/springbock-runtime.tar.gz -C /tmp/springbock-runtime
+          python -m pytest -c /dev/null --rootdir=. --confcutdir=tools/modeld -q tools/modeld/test_mdm_runtime.py
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -121,6 +134,6 @@ jobs:
         working-directory: openpilot/selfdrive/carrot/web
         run: |
           npm ci
-          node --test tests/egpu_model.test.mjs tests/egpu_model_status.test.mjs
+          node --test tests/model_library.test.mjs tests/egpu_model.test.mjs tests/egpu_model_status.test.mjs
           npm run build
           git diff --exit-code
