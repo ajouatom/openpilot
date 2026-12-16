@@ -16,6 +16,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_stopping_lead import Stopping
 from openpilot.selfdrive.controls.lib.lateral_planner import LateralPlanner
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner
+from openpilot.selfdrive.carrot.signal_model_shadow import SignalModelShadow
 from openpilot.selfdrive.carrot.radar import effective_radar_track_mode
 from openpilot.selfdrive.carrot.radar_motion.timing import front_radar_distance_delay_s
 
@@ -63,6 +64,7 @@ def main():
     ignore_avg_freq=['radarState'],
   )
   carrot = CarrotPlanner()
+  signal_shadow = SignalModelShadow(cloudlog.event)
   model_frame = 0
   last_longitudinal_trigger_mono_ns = 0
   diagnostics = RuntimeDiagnostics('plannerd', cloudlog.event)
@@ -164,6 +166,7 @@ def main():
         fast_lead_reason=(fast_result.lead_one_reason if fast_result is not None else 'inactive'),
       )
       timings['longitudinal_ms'] = (time.monotonic() - planner_start) * 1000
+      signal_shadow.record(planner_sm, carrot, longitudinal_planner.output_a_target, longitudinal_planner.output_should_stop)
 
     if sm.updated['modelV2']:
       lateral_start = time.monotonic()

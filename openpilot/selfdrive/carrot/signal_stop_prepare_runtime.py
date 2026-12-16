@@ -35,10 +35,12 @@ class SignalPrepareRuntime(SignalAssistRuntime):
     self.prepare = SignalStopPrepare()
     self.extra = None
     self.last_prepare_log = None
+    self.yaw_deg_s = None
     self.mode = None
     self.mode_since = -math.inf
 
   def read(self, sm, now=None):
+    self.yaw_deg_s = None
     obs, context = super().read(sm, now)
     from openpilot.selfdrive.carrot.signal_mode import signal_mode
     mode = signal_mode()
@@ -92,6 +94,7 @@ class SignalPrepareRuntime(SignalAssistRuntime):
         context['valid'] = False
         return obs, context
       yaw = math.degrees((rot_from_euler(rpy).T @ omega)[2])
+      self.yaw_deg_s = yaw if math.isfinite(yaw) else None
       context['turning'] = abs(yaw) > 1.5 or math.degrees(np.linalg.norm(std)) > 2.
       model = sm['modelV2']
       context['geometry'] = lambda box: housing_range(
