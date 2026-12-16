@@ -293,7 +293,7 @@ struct CarState {
   tbtRightRearBlocked @111 :Bool = true; # OEM right BSD warning or invalid/stale BSD; no corner-distance veto; manual admission unchanged
   laneLineInfoMonoTime @112 :UInt64; # exact OEM lane type/colour CAN observation; zero means unknown, manual indicator only
   teslaTrafficControl @113 :TeslaTrafficControl;
-  stockSccFault @114 :Bool; # original Casper FCA failure, before outgoing fault suppression
+  stockSccFault @114 :Bool; # Casper SCC12 controller fault (older logs used raw FCA11 here)
   cruiseCancelState @115 :Bool; # Carrot cruise CANCEL latch, cleared by SET/RES or +/-.
   # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted
   naviTunnel @116 :Bool; # 0x4A3 TunnelExist in a tunnel the stock navigation announced as no-lane-change (0x162 SIGNS 16; TunnelLaneChangeHold)
@@ -322,8 +322,12 @@ struct CarState {
   vehicleNaviLaneCount @139 :UInt8; # estimated number of lanes; 0 unknown
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
-  stockSccNoLeadRecovery @142 :Bool; # Casper EV: fresh SCC no-target -> unavailable -> no-target, original FCA flag preserved
-  stockSccNoLeadInterruption @143 :Bool; # Casper EV: paired FCA/SCC interruption still in progress on an empty track
+  stockSccNoLeadRecovery @142 :Bool; # legacy Casper no-target recovery, retained for older logs
+  stockSccNoLeadInterruption @143 :Bool; # legacy Casper no-target interruption
+  stockFcaFault @144 :Bool; # original FCA11 status / failure, before TX processing
+  stockFcaFaultConfirmed @145 :Bool; # persistent FCA failure or explicit AEB failure
+  stockSccLeadUnavailable @146 :Bool; # sustained or repeated loss of SCC11 data
+  stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

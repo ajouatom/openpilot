@@ -1,84 +1,125 @@
-"""Recognize a recovered Casper EV no-target interruption on the original RX stream."""
+"""Classify Casper EV camera-side SCC and FCA evidence before command substitution."""
 
-MAX_GAP_NS = 50_000_000  # 50 Hz messages
-MIN_EMPTY_NS = 100_000_000
-STABLE_EMPTY_NS = 400_000_000
-MAX_INTERRUPTION_NS = 200_000_000
-RECOVERY_EVIDENCE_NS = 1_000_000_000
+from collections import deque
+
+FRESH_NS = 50_000_000  # 50 Hz RX, tolerate one missed observation
+CONFIRM_NS = 100_000_000
+LOSS_LIMIT_NS = 200_000_000
+WINDOW_NS = 1_000_000_000
+REACQUIRE_NS = 400_000_000
+FROZEN_NS = 1_500_000_000
 
 
-class CasperSccRecovery:
+class CasperSccMonitor:
   def __init__(self):
-    self.last_ns = 0
-    self._reset()
+    self.now = 0
+    self.fca_since = None
+    self.last_paired = None
+    self.last_object = 0
+    self.last_lead = 0
+    self.counter_stamp = 0
+    self.last_counter = None
+    self.loss_since = None
+    self.loss_limit = LOSS_LIMIT_NS
+    self.losses = deque()
+    self.unavailable = False
+    self._reset_track()
 
-  def _reset(self):
-    self.no_lead_since = None
-    self.last_empty = None
-    self.paired_at = None
-    self.recovered_at = None
-    self.interrupted = False
-    self.last_paired_ns = None
+  def _reset_track(self):
+    self.track = None
+    self.track_since = 0
+    self.frozen = False
 
-  def update(self, cp, fault):
+  def _update_track(self, stamp, obj, speed, valid):
+    # A stopped queue or speed-matched lead may legitimately stay constant.
+    if speed < 1.0 or stamp - self.last_lead > REACQUIRE_NS:
+      self._reset_track()
+    if valid:
+      self.last_lead = stamp
+    if not valid or speed < 1.0:
+      return
+
+    key = (obj["ACC_ObjDist"], obj["ACC_ObjRelSpd"], obj["ACC_ObjLatPos"])
+    if key != self.track:
+      self.track = key
+      self.track_since = stamp
+      self.frozen = False
+    elapsed = stamp - self.track_since
+    # Allow brief interruptions, but require motion inconsistent with
+    # the unchanged range by at least three 0.1 m distance steps.
+    if elapsed >= FROZEN_NS and abs(key[1]) * elapsed * 1e-9 >= 0.3:
+      self.frozen = True
+
+  def _update_object(self, stamp, obj, speed):
+    if stamp <= self.last_object:
+      return
+    if self.last_object and stamp - self.last_object > FRESH_NS:
+      self._reset_track()
+      self.loss_since = None
+    self.last_object = stamp
+    if obj["AliveCounterACC"] == self.last_counter:
+      return  # repeated payload is a freshness problem, not a measured target
+    self.last_counter = obj["AliveCounterACC"]
+    self.counter_stamp = stamp
+    valid = (obj["ACC_ObjStatus"] == 1 and obj["ObjValid"] == 1 and
+             0 <= round(obj["ACC_ObjDist"] * 10) < 2046 and round(obj["ACC_ObjRelSpd"] * 10) < 2394)
+    empty = obj["ACC_ObjStatus"] == 0 and not obj["ObjValid"]
+    self._update_track(stamp, obj, speed, valid)
+
+    # Integrate actual SCC11 unavailability, not the offset FCA11 edges.
+    # A normal no-target packet ends an outage just as a valid track does.
+    if not (valid or empty):
+      if self.loss_since is None:
+        self.loss_since = stamp
+        self.loss_limit = CONFIRM_NS if self.last_lead and stamp - self.last_lead <= FRESH_NS else LOSS_LIMIT_NS
+    elif self.loss_since is not None:
+      self.losses.append((self.loss_since, stamp))
+      self.loss_since = None
+
+    cutoff = stamp - WINDOW_NS
+    while self.losses and self.losses[0][1] <= cutoff:
+      self.losses.popleft()
+    current = stamp - self.loss_since if self.loss_since is not None else 0
+    total = current + sum(end - max(begin, cutoff) for begin, end in self.losses)
+    self.unavailable = current >= self.loss_limit or total >= LOSS_LIMIT_NS
+
+  def update(self, cp, ret):
     now = cp._last_update_nanos
-    if not 0 <= now - self.last_ns <= MAX_GAP_NS:
-      self._reset()
-    self.last_ns = now
-    for name, signal in (("FCA11", "FCA_Status"), ("SCC11", "ACC_ObjStatus"), ("SCC12", "ACCFailInfo")):
-      stamp = cp.ts_nanos.get(name, {}).get(signal, 0)
-      if not stamp or not 0 <= now - stamp <= MAX_GAP_NS:
-        self._reset()
-        return False
+    if now < self.now:
+      self.__init__()
+    self.now = now
+    fca, acc = cp.vl["FCA11"], cp.vl["SCC12"]
+    ret.stockFcaFault = fca["FCA_Failinfo"] != 0 or fca["FCA_Status"] == 3
+    ret.stockSccFault = acc["ACCFailInfo"] != 0 or acc["ACCMode"] == 3
 
-    fca, obj, acc = cp.vl["FCA11"], cp.vl["SCC11"], cp.vl["SCC12"]
-    if (acc["ACCFailInfo"] or acc["AEB_Failinfo"] or acc["TakeOverReq"] or acc["AEB_CmdAct"] or fca["CF_VSM_Warn"] or
-        fca["CF_VSM_DecCmdAct"] or fca["FCA_CmdAct"] or fca["FCA_Failinfo"] not in (0, 3) or fca["FCA_Status"] not in (2, 3)):
-      self._reset()
-      return False
+    obj = cp.vl["SCC11"]  # first access registers the message on lazy parsers
+    stamp = cp.ts_nanos["SCC11"]["ACC_ObjStatus"]
+    self._update_object(stamp, obj, ret.vEgo)
+    ret.stockSccLeadFrozen = self.frozen
+    # At shutdown all camera streams can stop together. Leave that to
+    # transport validity checks, while still catching a stuck SCC11 alone.
+    fca_stamp = cp.ts_nanos["FCA11"]["FCA_Status"]
+    acc_stamp = cp.ts_nanos["SCC12"]["ACCFailInfo"]
+    camera_live = any(t > 0 and 0 <= now - t <= FRESH_NS for t in (stamp, acc_stamp, fca_stamp))
+    stalled = stamp > 0 and now - self.counter_stamp >= CONFIRM_NS
+    ret.stockSccLeadUnavailable = self.unavailable or (stalled and (camera_live or ret.vEgo >= 1.0))
 
-    # SCC11 can precede FCA11 by a frame. Both range and relative speed must
-    # make the specific transition from the no-target codes to all ones.
-    status = obj["ACC_ObjStatus"]
-    raw = round(obj["ACC_ObjDist"] * 10), round((obj["ACC_ObjRelSpd"] + 170) * 10)
-    empty = status == 0 and not obj["ObjValid"] and raw == (2046, 4094)
-    unavailable = status == 2 and not obj["ObjValid"] and raw == (2047, 4095)
-    if unavailable or fault:
-      self.recovered_at = None
-      if not (unavailable or empty) or self.last_empty is None or self.no_lead_since is None:
-        self._reset()
-        return False
-      if self.paired_at is None:
-        if now - self.last_empty > MAX_GAP_NS or now - self.no_lead_since < MIN_EMPTY_NS:
-          self._reset()
-          return False
-        if not (unavailable and fault and fca["FCA_Failinfo"] == 3):
-          return False  # allow one frame of skew between SCC11 and FCA11
-        self.paired_at = now
-        # A short empty history can establish recovery afterwards, but cannot
-        # defer an active fault while its outcome is still unknown.
-        self.interrupted = now - self.no_lead_since >= STABLE_EMPTY_NS
-      if unavailable and fca["FCA_Failinfo"] == 3:
-        self.last_paired_ns = now
-      # The FCA status may trail the last unavailable object by one frame.
-      if now - self.paired_at >= MAX_INTERRUPTION_NS or now - self.last_paired_ns > MAX_GAP_NS:
-        self._reset()
-      return False
-    elif empty:
-      if self.no_lead_since is None or self.paired_at is not None:
-        self.no_lead_since = now
-      # The skew check above bounds the last *faulted* sample. Counting
-      # the first healthy sample as another fault adds a polling interval.
-      if self.paired_at is not None and now - self.paired_at < MAX_INTERRUPTION_NS:
-        self.recovered_at = now
-      self.last_empty = now
-    elif status == 1 and obj["ObjValid"] and raw[0] < 2046 and raw[1] < 4094:
-      # A newly acquired lead is allowed only after returning to no-target.
-      self.no_lead_since = None
-      self.last_empty = None
-    else:
-      self._reset()
-    self.interrupted = False
-    self.paired_at = None
-    self.last_paired_ns = None
-    return self.recovered_at is not None and now - self.recovered_at < RECOVERY_EVIDENCE_NS
+    # A brief FCA indication does not identify an SCC controller failure.
+    # Retain a separate bounded front-safety guard for a persistent fault.
+    if not ret.stockFcaFault:
+      self.fca_since = None
+      self.last_paired = None
+    elif self.fca_since is None:
+      self.fca_since = fca_stamp or now
+    # FCA11 can trail actual SCC11 recovery by one frame. Only recognize
+    # this transition for the observed all-ones unavailable object.
+    fresh = all(t > 0 and 0 <= now - t <= FRESH_NS for t in (self.counter_stamp, fca_stamp, acc_stamp))
+    if (fresh and fca["FCA_Failinfo"] == 3 and obj["ACC_ObjStatus"] == 2 and
+        round(obj["ACC_ObjDist"] * 10) == 2047 and round(obj["ACC_ObjRelSpd"] * 10) == 2395):
+      self.last_paired = now
+    paired = (fresh and self.last_paired is not None and now - self.last_paired <= FRESH_NS and
+              fca["FCA_Failinfo"] in (0, 3) and not (acc["TakeOverReq"] or acc["AEB_CmdAct"] or fca["CF_VSM_Warn"] or
+                                                    fca["FCA_CmdAct"] or fca["CF_VSM_DecCmdAct"]))
+    limit = LOSS_LIMIT_NS if paired else CONFIRM_NS
+    ret.stockFcaFaultConfirmed = (acc["AEB_Failinfo"] != 0 or
+                                  (self.fca_since is not None and now - self.fca_since >= limit))
