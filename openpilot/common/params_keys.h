@@ -375,6 +375,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TFollowDecelBoost", {PERSISTENT, INT, "0"}},
     {"StopGoLongAssist", {PERSISTENT, INT, "0"}},
     {"StopGoStopStrength", {PERSISTENT, INT, "5"}},
+    {"LongModelLeadTraj", {PERSISTENT, INT, "1"}},
     {"StopGoStartStrength", {PERSISTENT, INT, "5"}},
     {"SpeedTFFactor", {PERSISTENT, INT, "10"}},
     {"AChangeCostStarting", {PERSISTENT, INT, "10"}},

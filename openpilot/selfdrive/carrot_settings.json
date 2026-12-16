@@ -424,7 +424,8 @@
                 "TFollowDecelBoost",
                 "StopGoLongAssist",
                 "StopGoStopStrength",
-                "StopGoStartStrength"
+                "StopGoStartStrength",
+                "LongModelLeadTraj"
               ]
             },
             {
@@ -4447,6 +4448,22 @@
       "min": 0,
       "max": 10,
       "default": 5,
+      "unit": 1
+    },
+    {
+      "group": "차량간격",
+      "name": "LongModelLeadTraj",
+      "title": "앞차 미래 궤적: 모델 예측 사용(1)",
+      "descr": "앞차를 따라갈 때 앞으로 10초 동안 앞차가 어떻게 가감속할지를 주행 모델 예측으로 잡습니다 (openpilot 1.0 방식). 거리·속도는 레이더 값 그대로이고, 레이더만으로 2.5 m/s² 넘게 세게 서야 하는 상황에서는 레이더 쪽 보수적인 궤적으로 돌아갑니다.\n0: 끔 (레이더 가속을 줄여 가며 외삽하던 예전 방식)\n1: 켬 (openpilot 롱컨일 때만)",
+      "egroup": "FDIST",
+      "etitle": "Lead future trajectory: use model forecast (1)",
+      "edescr": "When following a lead, its acceleration over the next 10 s comes from the driving model's forecast (openpilot 1.0). Distance and speed stay the radar values, and when the radar alone needs more than 2.5 m/s² of braking the trajectory falls back to the more cautious radar one.\n0: Off (old radar-only extrapolation)\n1: On (openpilot longitudinal only)",
+      "cgroup": "跟车距离",
+      "ctitle": "前车未来轨迹：使用模型预测 (1)",
+      "cdescr": "跟车时，前车未来 10 秒的加减速取自驾驶模型预测 (openpilot 1.0 方式)。距离和速度仍用雷达值；仅凭雷达就需要超过 2.5 m/s² 的制动时，回到更保守的雷达轨迹。\n0: 关闭 (旧的雷达外推)\n1: 开启 (仅 openpilot 纵向控制)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
       "unit": 1
     },
     {

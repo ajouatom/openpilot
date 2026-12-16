@@ -38,6 +38,7 @@ pub fn model(value: model_data_v2::Reader<'_>) -> Result<Model, Error> {
                 prob: f64::from(lead.get_prob()),
                 x: floats(lead.get_x()?),
                 v: floats(lead.get_v()?),
+                a: floats(lead.get_a()?),
                 x_std: floats(lead.get_x_std()?),
                 y_std: floats(lead.get_y_std()?),
                 v_std: floats(lead.get_v_std()?),
