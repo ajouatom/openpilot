@@ -1,5 +1,5 @@
-//! Verified Cinque v2 provisioning; no graph execution occurs here.
-use crate::{model_spec::ModelSpec, Error};
+//! Verified model provisioning; no graph execution occurs here.
+use crate::{diag, model_spec::ModelSpec, Error};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -9,6 +9,9 @@ use std::{
 };
 pub const MODEL_URL: &str =
     "https://upload.shind0.synology.me/models/carrot-jetlink-cinque-v2/big_driving_supercombo.onnx";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const READ_TIMEOUT: Duration = Duration::from_secs(90);
+const DOWNLOAD_ATTEMPTS: usize = 3;
 
 fn agent() -> ureq::Agent {
     let certificates = rustls_native_certs::load_native_certs()
@@ -21,13 +24,13 @@ fn agent() -> ureq::Agent {
         .build();
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
-        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(None)
         .http_status_as_error(false)
         .accept_encoding(ureq::config::AutoHeaderValue::None)
         .max_redirects(0)
         .build();
-    openpilot_http_transport::socket_timeout_agent(config, Duration::from_secs(10))
+    openpilot_http_transport::socket_timeout_agent(config, READ_TIMEOUT)
 }
 
 pub(super) fn model_file(
@@ -44,31 +47,65 @@ pub(super) fn model_file_from(
     cache: &Path,
     spec: &ModelSpec,
     url: &str,
-    check: impl FnMut() -> Result<(), Error>,
-    progress: impl FnMut(&str, f64),
+    mut check: impl FnMut() -> Result<(), Error>,
+    mut progress: impl FnMut(&str, f64),
 ) -> Result<PathBuf, Error> {
-    ensure(cache, spec, check, progress, || {
-        let response = agent()
-            .get(url)
-            .call()
-            .map_err(|error| Error::Native(error.to_string()))?;
-        if response.status() != 200 {
-            return Err(Error::Contract(
-                "Jetlink model download HTTP status/redirect",
-            ));
+    let short = &spec.sha256[..12];
+    let host = diag::url_host(url);
+    let mb = spec.nbytes as f64 / (1024.0 * 1024.0);
+    let mut last_error = None;
+    for attempt in 1..=DOWNLOAD_ATTEMPTS {
+        check()?;
+        let result = ensure(cache, Some(cache), spec, &mut check, &mut progress, || {
+            diag::log(
+                Some(cache),
+                format!("download {short} ({mb:.1} MB) from {host} attempt {attempt}/{DOWNLOAD_ATTEMPTS}"),
+            );
+            let response = agent()
+                .get(url)
+                .call()
+                .map_err(|error| Error::Native(format!("download {host}: {error}")))?;
+            let status = response.status();
+            if status != 200 {
+                return Err(Error::Peer(format!(
+                    "Jetlink model download HTTP {status} from {host}"
+                )));
+            }
+            Ok(response.into_parts().1.into_reader())
+        });
+        match result {
+            Ok(path) => return Ok(path),
+            Err(error @ (Error::Closed | Error::Contract(_) | Error::Deadline)) => {
+                diag::log(
+                    Some(cache),
+                    format!("download {short} aborted (attempt {attempt}): {error}"),
+                );
+                return Err(error);
+            }
+            Err(error) => {
+                diag::log(
+                    Some(cache),
+                    format!(
+                        "download {short} attempt {attempt}/{DOWNLOAD_ATTEMPTS} failed: {error}"
+                    ),
+                );
+                last_error = Some(error);
+            }
         }
-        Ok(response.into_parts().1.into_reader())
-    })
+    }
+    Err(last_error.unwrap_or(Error::Contract("Jetlink model download failed")))
 }
 
 fn ensure<R: Read>(
     cache: &Path,
+    log_dir: Option<&Path>,
     spec: &ModelSpec,
     mut check: impl FnMut() -> Result<(), Error>,
     mut progress: impl FnMut(&str, f64),
     open: impl FnOnce() -> Result<R, Error>,
 ) -> Result<PathBuf, Error> {
     check()?;
+    let short = &spec.sha256[..12];
     let deadline = Instant::now() + Duration::from_secs(1800);
     fs::create_dir_all(cache)?;
     let target = cache.join(format!("{}.onnx", spec.sha256));
@@ -85,12 +122,34 @@ fn ensure<R: Read>(
             hash.update(&block[..count]);
             progress("verify", 0.0);
         }
-        if format!("{:x}", hash.finalize()) == spec.sha256 {
+        let digest = format!("{:x}", hash.finalize());
+        if digest == spec.sha256 {
+            diag::log(
+                log_dir,
+                format!("model cache hit: {short} ({} MB)", spec.nbytes >> 20),
+            );
             return Ok(target);
         }
+        diag::log(
+            log_dir,
+            format!(
+                "model cache corrupt: {short} got {}, re-downloading",
+                &digest[..12]
+            ),
+        );
     }
     let space = rustix::fs::statvfs(cache).map_err(std::io::Error::from)?;
-    if space.f_bavail.saturating_mul(space.f_frsize) < spec.nbytes.saturating_add(64 << 20) {
+    let avail = space.f_bavail.saturating_mul(space.f_frsize);
+    let need = spec.nbytes.saturating_add(64 << 20);
+    if avail < need {
+        diag::log(
+            log_dir,
+            format!(
+                "not enough space for {short}: free {} MB, need {} MB",
+                avail >> 20,
+                need >> 20
+            ),
+        );
         return Err(std::io::Error::new(
             std::io::ErrorKind::StorageFull,
             "not enough space for Jetlink model",
@@ -102,9 +161,11 @@ fn ensure<R: Read>(
         .suffix(".part")
         .tempfile_in(cache)?;
     progress("download", 0.0);
+    let started = Instant::now();
     let mut input = open()?;
     let mut hash = Sha256::new();
     let mut total = 0u64;
+    let mut next_log_pct = 25u64;
     let mut block = vec![0; 1 << 20];
     loop {
         check()?;
@@ -129,15 +190,55 @@ fn ensure<R: Read>(
         }
         total = total.saturating_add(count as u64);
         if total > spec.nbytes {
+            diag::log(
+                log_dir,
+                format!(
+                    "oversized download for {short}: got >{} bytes, expected {}",
+                    total, spec.nbytes
+                ),
+            );
             return Err(Error::Contract("oversized Jetlink model download"));
         }
         temporary.write_all(&block[..count])?;
         hash.update(&block[..count]);
-        progress("download", total as f64 / spec.nbytes as f64);
+        let frac = total as f64 / spec.nbytes as f64;
+        progress("download", frac);
+        let pct = (total.saturating_mul(100)) / spec.nbytes.max(1);
+        if pct >= next_log_pct && next_log_pct < 100 {
+            let secs = started.elapsed().as_secs_f64().max(0.001);
+            let rate = (total as f64 / (1024.0 * 1024.0)) / secs;
+            diag::log(
+                log_dir,
+                format!(
+                    "download {short}: {pct}% ({}/{}, {rate:.1} MB/s)",
+                    total >> 20,
+                    spec.nbytes >> 20
+                ),
+            );
+            next_log_pct += 25;
+        }
     }
-    if total != spec.nbytes || format!("{:x}", hash.finalize()) != spec.sha256 {
+    let digest = format!("{:x}", hash.finalize());
+    if total != spec.nbytes || digest != spec.sha256 {
+        diag::log(
+            log_dir,
+            format!(
+                "download mismatch for {short}: bytes {total}/{} sha {} (expected {short})",
+                spec.nbytes,
+                &digest[..12]
+            ),
+        );
         return Err(Error::Contract("Jetlink model checksum/size mismatch"));
     }
+    let secs = started.elapsed().as_secs_f64().max(0.001);
+    let rate = (total as f64 / (1024.0 * 1024.0)) / secs;
+    diag::log(
+        log_dir,
+        format!(
+            "download verified: {short} ({:.1} MB in {secs:.1}s, {rate:.1} MB/s)",
+            total as f64 / (1024.0 * 1024.0)
+        ),
+    );
     check()?;
     temporary.flush()?;
     temporary.as_file().sync_all()?;
@@ -165,6 +266,7 @@ mod tests {
         assert_eq!(
             ensure(
                 root.path(),
+                None,
                 &spec,
                 || Ok(()),
                 |_, _| {},
@@ -176,6 +278,7 @@ mod tests {
         fs::write(&target, vec![0; data.len()]).unwrap();
         ensure(
             root.path(),
+            None,
             &spec,
             || Ok(()),
             |_, _| {},
@@ -199,6 +302,7 @@ mod tests {
         ] {
             assert!(ensure(
                 root.path(),
+                None,
                 &spec,
                 || Ok(()),
                 |_, _| {},
@@ -211,6 +315,7 @@ mod tests {
         let mut checks = 0;
         assert!(ensure(
             root.path(),
+            None,
             &spec,
             || {
                 checks += 1;

@@ -193,13 +193,14 @@ test('Orin trial selection and rollback use the dedicated host preference', asyn
   };
   const selector = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
   renderLibrary({ ...data, orin_model: 'default' });
-  for (const id of ['n16-kr-v8', 'n16', 'default']) {
+  const ids = ['n16-kr-v8', 'n16-kr-v9', 'ls2-nav-v2-a0', 'n16', 'default'];
+  for (const id of ids) {
     const select = selector();
     select.value = id;
     await select.events.change();
     assert.equal(selector().value, id);
   }
-  assert.deepEqual(calls, ['n16-kr-v8', 'n16', 'default'].map(model => ({ action: 'orin', model })));
+  assert.deepEqual(calls, ids.map(model => ({ action: 'orin', model })));
 });
 
 test('USB selection updates immediately while the host still serves the old model', async t => {

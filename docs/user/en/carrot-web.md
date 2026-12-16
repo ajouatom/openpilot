@@ -263,13 +263,16 @@ Jetson cleanup waits for an offroad connection and preserves an ONNX used by any
 model. Only the selected model is loaded into GPU memory.
 
 A USB-connected Jetson Orin has its own **Jetson Orin USB · reconnect after parking** choice in the same
-window: Existing connection, N16 Nav, or N16 KR v8 (trial). Choose while parked and plug the USB cable in
-again to apply it. While driving, if the Jetson holds a different model, the comma does not connect and drives
-on the internal model. N16 KR v8 needs its engine already prepared in the Jetson cache and the v8 host runtime;
-the comma does not download or send it. "Sent to Jetlink host" shows the choice; the connection card below
-shows the model the Jetson actually loaded (checked by hash). Before the reconnect the choice reads
-"waiting for reconnect". On the comma four driving screen, three lines beside the clock show the connected
-model (green), the frame latency (green up to 50 ms, red above) and the comma CPU temperature and usage.
+window: Existing connection, N16 Nav, N16 KR v8 (trial), N16 KR v9 (trial), or LS2 Nav v2 A0 (trial). Choose
+while parked (ignition off or in P) to reconnect automatically, or replug the USB cable to apply it. When the
+Jetson cache lacks the model, the comma downloads and verifies the ONNX from the NAS link while parked, uploads
+it over USB, and waits for the Jetson to build its engine. While driving, if the Jetson holds a different model,
+the comma does not connect and drives on the internal model. "Sent to Jetlink host" shows the choice; the
+connection card below shows the model the Jetson actually loaded (checked by hash), live preparation progress,
+and any failure reason (also recorded in `/data/jetlink/jetlink.log` and tmux diagnostic uploads). Before the
+reconnect the choice reads "waiting for reconnect". On the comma four driving screen, three lines beside the
+clock show the connected model (green), the frame latency (green up to 50 ms, red above) and the comma CPU
+temperature and usage.
 
 ### Navigation map and destination search (`/navigation`)
 

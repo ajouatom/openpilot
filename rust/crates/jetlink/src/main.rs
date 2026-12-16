@@ -178,12 +178,14 @@ impl Link {
 fn publish_link(
     socket: &Path,
     link: Option<&Link>,
+    fallback_status: Option<&serde_json::Value>,
     configured: TransportMode,
     state: &str,
     detail: &str,
 ) -> Result<(), Error> {
     let mut value = link
         .and_then(|link| link.status.lock().ok().map(|value| value.clone()))
+        .or_else(|| fallback_status.cloned())
         .unwrap_or_else(|| serde_json::json!({}));
     let transport = if link.is_some_and(|link| link.tcp.load(Ordering::Acquire)) {
         "ios"
@@ -375,7 +377,16 @@ fn run() -> Result<(), EntryError> {
     let mut grace = Duration::from_secs(5);
     let mut failed = false;
     let mut failure_detail = String::new();
+    let mut last_loss: Option<(String, serde_json::Value)> = None;
     let mut count = 0;
+    openpilot_jetlink::diag::log(
+        Some(&cache),
+        format!(
+            "jetlinkd start: transport={transport_mode:?} protocol={protocol_setting} orin_pick={} cache={}",
+            openpilot_jetlink::jetson_pick::read(&cache).unwrap_or_else(|_| "?".into()),
+            cache.display()
+        ),
+    );
     while !stop.load(Ordering::Acquire) {
         // Carrot: no setting gates the link; a USB host attaching starts it.
         if agnos {
@@ -393,6 +404,9 @@ fn run() -> Result<(), EntryError> {
             failed = false;
         }
         let attached = openpilot_jetlink::physical::device_attached(transport_mode);
+        if !attached {
+            last_loss = None;
+        }
         let lost = link
             .as_ref()
             .and_then(|link| link.server.as_ref())
@@ -403,6 +417,35 @@ fn run() -> Result<(), EntryError> {
                 .ok_or(Error::Contract("owned Jetlink session missing"))?;
             let selected_tcp = current.tcp.load(Ordering::Acquire);
             let hello_failed = !current.hello.load(Ordering::Acquire);
+            if lost {
+                let lost_detail = current
+                    .server
+                    .as_ref()
+                    .and_then(|server| server.error.lock().ok().map(|v| v.clone()))
+                    .unwrap_or_default();
+                let snapshot = current
+                    .status
+                    .lock()
+                    .ok()
+                    .map(|v| v.clone())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if !lost_detail.is_empty() {
+                    openpilot_jetlink::diag::log_dedup(
+                        Some(&cache),
+                        format!(
+                            "session lost (proto=v{}, hello_failed={hello_failed}): {lost_detail}",
+                            protocol.version as u16
+                        ),
+                    );
+                    last_loss = Some((lost_detail, snapshot));
+                }
+            } else {
+                openpilot_jetlink::diag::log_dedup(
+                    Some(&cache),
+                    "usb cable detached; tearing down session",
+                );
+                last_loss = None;
+            }
             if attached && selected_tcp && current.session.configured()? {
                 // An established NCM selection never triggers a USB probe until
                 // physical detach; reconnect over the retained cable owner.
@@ -427,7 +470,15 @@ fn run() -> Result<(), EntryError> {
                     usb_probes = 0;
                     grace = Duration::from_secs(5);
                 } else if hello_failed && !selected_tcp {
+                    let prev_proto = protocol.version as u16;
                     protocol.handshake_failed();
+                    let next_proto = protocol.version as u16;
+                    if prev_proto != next_proto {
+                        openpilot_jetlink::diag::log_dedup(
+                            Some(&cache),
+                            format!("hello failed on v{prev_proto}; switching to v{next_proto}"),
+                        );
+                    }
                     usb_probes += 1;
                     if transport_mode == TransportMode::Auto
                         && protocol_setting == "auto"
@@ -519,6 +570,10 @@ fn run() -> Result<(), EntryError> {
         if let Err(error) = result {
             failed = true;
             failure_detail = error.to_string();
+            openpilot_jetlink::diag::log_dedup(
+                Some(&cache),
+                format!("setup error: {failure_detail}"),
+            );
             reconnect_at = Instant::now() + setup_backoff(&failure_detail);
             if transport_mode == TransportMode::Auto
                 && effective_transport.composite()
@@ -549,6 +604,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                last_loss.as_ref().map(|(_, snapshot)| snapshot),
                 transport_mode,
                 if failed { "blocked" } else { "retrying" },
                 &error.to_string(),
@@ -556,7 +612,7 @@ fn run() -> Result<(), EntryError> {
         }
         if !failed && !attempt_error {
             let server = link.as_ref().and_then(|link| link.server.as_ref());
-            let detail = server
+            let mut detail = server
                 .map(|s| {
                     s.error
                         .lock()
@@ -565,7 +621,18 @@ fn run() -> Result<(), EntryError> {
                 })
                 .unwrap_or_default();
             let ready = server.is_some_and(|s| s.ready.load(Ordering::Acquire));
-            let phase = if !owner.enabled() {
+            if ready {
+                last_loss = None;
+            }
+            let retrying_loss = !owner.enabled() && attached && last_loss.is_some();
+            if retrying_loss {
+                if let Some((lost_detail, _)) = &last_loss {
+                    detail = lost_detail.clone();
+                }
+            }
+            let phase = if retrying_loss {
+                "LOST"
+            } else if !owner.enabled() {
                 "OFF"
             } else if ready {
                 "READY"
@@ -578,6 +645,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                last_loss.as_ref().map(|(_, snapshot)| snapshot),
                 transport_mode,
                 match phase {
                     "OFF" => "waiting",
@@ -592,6 +660,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                last_loss.as_ref().map(|(_, snapshot)| snapshot),
                 transport_mode,
                 "blocked",
                 &failure_detail,
