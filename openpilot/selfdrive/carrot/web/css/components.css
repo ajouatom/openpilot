@@ -605,6 +605,28 @@
   color: var(--md-outline);
 }
 
+.setting-related {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-md);
+  margin-top: var(--sp-xs);
+}
+
+.setting-related button {
+  max-width: 100%;
+  padding: var(--sp-xs) 0;
+  border: 0;
+  background: none;
+  color: var(--md-primary);
+  font: inherit;
+  font-size: var(--fs-body-sm);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 .descr {
   white-space: pre-wrap;
   margin-top: var(--sp-sm);
