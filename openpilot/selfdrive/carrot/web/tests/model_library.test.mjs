@@ -25,6 +25,30 @@ const data = { effective: 'n16', selected: 'flip-flop', reboot_required: true, m
   { id: 'n16', name: 'N16 Nav', noo: true, hidden: false, protected: true, egpu_bytes: 100, jetson_bytes: null },
   { id: 'flip-flop', name: 'Flip Flop', noo: false, hidden: false, protected: true, egpu_bytes: 200, jetson_bytes: 300 },
 ] };
+test('internal changes leave the shared selection alone and survive inventory refresh', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { root, editor } = setupDocument();
+  const library = { ...data, internal: 'CD210', internal_models: { cd210: 'CD210', scarab: 'Scarab' },
+    internal_effective: 'cd210', internal_selected: 'cd210' };
+  let finish;
+  globalThis.postJson = async (_, body) => {
+    assert.deepEqual(body, { action: 'select_internal', model: 'scarab' });
+    return new Promise(resolve => { finish = resolve; });
+  };
+  renderLibrary(library);
+  const selects = () => editor.children.filter(x => x.tag === 'label').map(x => x.querySelector('select'));
+  const [external, local] = selects();
+  local.value = 'scarab';
+  const saving = local.events.change();
+  renderLibrary({ ...library, models: [...library.models, { id: 'other' }] });
+  assert.ok(external.disabled && local.disabled);
+  assert.equal(selects()[1], local);
+  finish({ library: { ...library, internal_selected: 'scarab' } });
+  await saving;
+  assert.deepEqual(selects().map(x => x.value), ['flip-flop', 'scarab']);
+  assert.match(root.querySelector('p').textContent, /CD210 → Scarab/);
+});
 test('model choice distinguishes current/pending/NOO and preserves in-flight choice across polls', t => {
   const old = globalThis.document;
   t.after(() => { globalThis.document = old; });

@@ -38,10 +38,10 @@ def test_only_reviewed_models_selectable(store, key):
 
 
 def test_official_inputs_and_retired_legacy_alias():
-  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2'}
+  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'springbock'}
   assert C.catalog()['md-v3']['retired']
   assert C.noo('n16')
-  assert not C.noo('md-v3') and not C.noo('flip-flop') and not C.noo('light-speed') and not C.noo('light-speed-2')
+  assert not any(C.noo(key) for key in C.catalog() if key != 'n16')
   assert C.model_spec('md-v3') == C.model_spec('flip-flop')
   assert C.catalog()['md-v3']['egpu']['sha256'] != C.catalog()['flip-flop']['egpu']['sha256']
   sys.path.insert(0, str(C.ROOT / 'third_party/jetlink'))
@@ -51,10 +51,13 @@ def test_official_inputs_and_retired_legacy_alias():
   for key in C.catalog():
     spec = ModelSpec.from_dict(C.model_spec(key))
     assert validate_model_spec(spec) is spec
-    assert model_name(spec) == ('N16 Nav (96244b1f)' if key == 'n16' else 'Light speed 2 (ea2f516f)' if key == 'light-speed-2' else 'Light speed (f22b8b34)' if key == 'light-speed' else 'Flip Flop (1365126a)')
+    names = {'n16': 'N16 Nav (96244b1f)', 'springbock': 'Springbock (96459b27)',
+             'light-speed-2': 'Light speed 2 (ea2f516f)', 'light-speed': 'Light speed (f22b8b34)',
+             'flip-flop': 'Flip Flop (1365126a)', 'md-v3': 'Flip Flop (1365126a)'}
+    assert model_name(spec) == names[key]
   from openpilot.selfdrive.modeld.generic_model_runtime import model_metadata
 
-  for key, fixture in [('md-v3', 'md_v3_metadata.json'), ('flip-flop', 'flip_flop_metadata.json'), ('light-speed', 'light_speed_metadata.json'), ('light-speed-2', 'light_speed_2_metadata.json')]:
+  for key, fixture in [('md-v3', 'md_v3_metadata.json'), ('flip-flop', 'flip_flop_metadata.json'), ('light-speed', 'light_speed_metadata.json'), ('light-speed-2', 'light_speed_2_metadata.json'), ('springbock', 'springbock_metadata.json')]:
     raw = json.loads((C.ROOT / 'openpilot/selfdrive/modeld/tests/fixtures' / fixture).read_text())
     checkpoint, slices, states, count = model_metadata(raw)
     expected = C.model_spec(key)
@@ -170,7 +173,7 @@ def test_catalog_releases_are_signed_and_match_exact_onnx_contracts():
     assert release['model']['size'] == C.model_spec(key)['nbytes']
 
 
-@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2'])
+@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2', 'springbock'])
 def test_fresh_runtime_import_uses_same_model_for_both_backends(store, model):
   import os
   import subprocess

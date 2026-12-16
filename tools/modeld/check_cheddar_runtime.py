@@ -55,7 +55,7 @@ def check(directory):
       np.testing.assert_array_equal(values[-1], np.full(4, 3 * (index + 1) * (index + 2), np.float32))
     captures.append(values)
   np.testing.assert_array_equal(*captures)
-  print('Cheddar runtime: independent JIT serialization, chunk loading, aliases, fresh inputs and reset PASS')
+  print('Scarab runtime: independent JIT serialization, chunk loading, aliases, fresh inputs and reset PASS')
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-"""Internal GPU owner using the exact Cheddar tinygrad, separate from DM/eGPU."""
+"""Internal GPU owner using the exact Scarab tinygrad, separate from DM/eGPU."""
 import json
 import mmap
 import os
