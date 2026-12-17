@@ -102,6 +102,7 @@ pub fn publish(
         event.set_valid(input.car.can_valid);
         event.set_log_mono_time(clock());
         let mut cs = event.init_controls_state();
+        cs.set_jetlink_handoff_blocked(controls.handoff_blocked() && input.selfdrive.enabled);
         cs.set_curvature(controls.curvature as f32);
         cs.set_longitudinal_plan_mono_time(input.long_time);
         cs.set_lateral_plan_mono_time(input.model_time);

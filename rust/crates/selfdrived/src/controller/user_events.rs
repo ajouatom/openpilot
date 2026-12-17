@@ -9,6 +9,17 @@ use openpilot_cereal::{
 };
 use openpilot_messaging::state::State;
 
+fn link_events(events: &mut crate::events::Events, enabled: bool, fault: bool, blocked: bool) {
+    if fault {
+        events.add(E::CommIssue, false);
+    }
+    // A rejected handoff must not silently leave an enabled system with
+    // no lateral assistance. The original fault event is independent.
+    if enabled && blocked {
+        events.add(E::JetlinkLost, false);
+    }
+}
+
 impl Controller {
     pub fn update_events(
         &mut self,
@@ -18,10 +29,13 @@ impl Controller {
         effects: &mut impl Effects,
     ) -> Result<(), Error> {
         self.events.clear();
-        if effects.jetlink_fault_active() {
-            self.events.add(E::CommIssue, false);
-        }
         let views = Views { state };
+        link_events(
+            &mut self.events,
+            self.enabled,
+            effects.jetlink_fault_active(),
+            views.controls()?.get_jetlink_handoff_blocked(),
+        );
         if matches!(
             views.controls()?.get_lateral_control_state().which()?,
             log_capnp::controls_state::lateral_control_state::Which::DebugState(_)
@@ -202,6 +216,36 @@ impl Controller {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rejected_handoff_uses_the_existing_warning_and_disengagement_window() {
+    use crate::{
+        events::{Catalog, Events},
+        state::{EventType as T, StateMachine},
+    };
+    for mici in [false, true] {
+        let mut events = Events::new(Catalog::load(mici).unwrap());
+        let mut machine = StateMachine::default();
+        assert!(machine.update(&[T::Enable]).active);
+        link_events(&mut events, true, false, true);
+        assert!(events.contains(T::SoftDisable) && events.contains(T::NoEntry));
+        assert!(events.names().contains(&E::JetlinkLost));
+        assert!(!events.names().contains(&E::CommIssue));
+        machine.update(&[T::SoftDisable]);
+        assert_eq!(machine.soft_disable_timer, 300);
+        for _ in 0..300 {
+            machine.update(&[T::SoftDisable]);
+        }
+        assert!(!machine.state.flags().enabled);
+        events.clear();
+        link_events(&mut events, false, true, true);
+        assert_eq!(events.names(), &[E::CommIssue]);
+        events.clear();
+        link_events(&mut events, false, false, true);
+        assert!(events.names().is_empty());
     }
 }
 
