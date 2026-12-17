@@ -429,6 +429,40 @@ fn ls2_recovery_error_hello_does_not_rebind_or_approve_the_cached_ls2_engine() {
     assert_eq!(client.status.lock().unwrap()["orin_ls2_cached"], false);
     assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
     assert!(cache.join("ls2-install-boot").exists());
+
+    // The inverse transition also happens: health can recover while the
+    // queued fallback is loading. Only a refreshed LS2 listing can rejoin.
+    for listed in [false, true] {
+        let mut peer = hello(T6W5_SHA, &[T6W5_SHA, LS2_SHA]);
+        peer["loaded"] = Value::Null;
+        peer["telemetry"] = json!({"carrot_health":{"severity":"error"}});
+        let mut client = usb(cache, peer, true);
+        let mut fresh = hello(T6W5_SHA, &[T6W5_SHA]);
+        if listed {
+            fresh["cached_models"] = json!([T6W5_SHA, LS2_SHA]);
+        }
+        client
+            .transport
+            .replies
+            .extend([ready(2, &old), json_reply(2, 3, fresh)]);
+        warmup(&mut client, 4, &old, 10);
+        assert_eq!(client.connect().unwrap()["artifact_sha256"], T6W5_SHA);
+        client.report(
+            "ready",
+            "ready",
+            None,
+            Some(&json!({"carrot_health":{"severity":"ok"}})),
+        );
+        assert_eq!(client.ls2_resumable(), listed);
+        assert_eq!(requested(&client), [T6W5_SHA; 2]);
+        if !listed {
+            fs::rename(
+                cache.join("ls2-restored-boot"),
+                cache.join("ls2-install-boot"),
+            )
+            .unwrap();
+        }
+    }
 }
 
 #[test]
@@ -765,4 +799,276 @@ fn ls2_verified_local_cache_rechecks_the_peer_and_never_finishes_an_interrupted_
             if scenario == "shift" { 3 } else { 2 }
         );
     }
+}
+
+const OOM: &str = "RuntimeError: failed to deserialize engine /cache/springbok.plan";
+
+#[test]
+fn parked_engine_out_of_memory_retries_the_saved_model_before_any_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let saved = jetson_pick::springbok_spec().unwrap();
+    jetson_pick::save_springbok(cache, &link(), true).unwrap();
+    selection::remember(cache, &saved).unwrap();
+    let pick = fs::read(cache.join("orin-model")).unwrap();
+    let failed = |seq| {
+        json_reply(
+            4,
+            seq,
+            json!({"state":"failed","sha256":SPRINGBOK_SHA,"detail":OOM}),
+        )
+    };
+    let peer = hello(LS2_SHA, &[SPRINGBOK_SHA, LS2_SHA, KR_V8_SHA]);
+    let mut client = usb(cache, peer.clone(), true);
+    client.transport.replies.extend([
+        json_reply(4, 2, json!({"state":"building","sha256":SPRINGBOK_SHA})),
+        failed(0),
+        failed(0), // old completion repeated before the new request's reply
+        failed(2),
+        json_reply(4, 3, json!({"state":"building","sha256":SPRINGBOK_SHA})),
+        failed(0),
+        failed(0),
+    ]);
+    warmup(&mut client, 4, &saved, 10);
+    assert_eq!(client.connect().unwrap()["artifact_sha256"], SPRINGBOK_SHA);
+    assert_eq!(requested(&client), [SPRINGBOK_SHA; 3]);
+    assert!(client.status.lock().unwrap()["orin_springbok_error"].is_null());
+    assert_eq!(fs::read(cache.join("orin-model")).unwrap(), pick);
+
+    // Bounded, and any other failure keeps the immediate fallback.
+    for (detail, attempts) in [
+        (OOM, 4),
+        ("CUDA out of memory", 4),
+        ("RuntimeError: memory layout mismatch", 1),
+        ("RuntimeError: bad shape", 1),
+    ] {
+        let mut client = usb(cache, peer.clone(), true);
+        for seq in 0..attempts {
+            client.transport.replies.push_back(json_reply(
+                4,
+                2 + seq,
+                json!({"state":"failed","sha256":SPRINGBOK_SHA,"detail":detail}),
+            ));
+        }
+        assert!(client.connect().is_err());
+        let sent = requested(&client);
+        let tried = sent.iter().filter(|sha| *sha == SPRINGBOK_SHA).count();
+        assert_eq!(tried, attempts as usize);
+        assert_ne!(sent.last().unwrap(), SPRINGBOK_SHA);
+    }
+}
+
+#[test]
+fn ls2_memory_retry_requires_new_healthy_telemetry_and_keeps_a_real_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let old = jetson_pick::t6w5_spec().unwrap();
+    let ls2 = jetson_pick::ls2_spec().unwrap();
+    jetson_pick::save_t6w5(cache, &link()).unwrap();
+    jetson_pick::save_ls2(cache, &link(), true).unwrap();
+    for severity in ["error", "unknown", "ok", "warning"] {
+        selection::remember(cache, &old).unwrap();
+        let mut client = usb(cache, hello(T6W5_SHA, &[T6W5_SHA, LS2_SHA]), true);
+        client.transport.replies.extend([
+            json_reply(
+                4,
+                2,
+                json!({"state":"failed","sha256":LS2_SHA,"detail":OOM}),
+            ),
+            json_reply(
+                13,
+                3,
+                json!({"carrot_health":{"severity":severity,"age_s":0.1}}),
+            ),
+        ]);
+        let healthy = matches!(severity, "ok" | "warning");
+        let selected = if healthy { &ls2 } else { &old };
+        warmup(&mut client, 4, selected, 10);
+        assert_eq!(
+            client.connect().unwrap()["artifact_sha256"],
+            selected.sha256
+        );
+        assert_eq!(requested(&client), [LS2_SHA, selected.sha256.as_str()]);
+        if !healthy {
+            let recovered = json!({"carrot_health":{"severity":"ok","age_s":0.1}});
+            client.report("ready", "ready", None, Some(&recovered));
+            assert!(!client.ls2_resumable());
+            assert_eq!(
+                client.status.lock().unwrap()["orin_ls2_error"],
+                "orin_engine_unavailable"
+            );
+        }
+    }
+}
+
+#[test]
+fn memory_wait_rechecks_park_and_cancellation_after_the_last_sleep_and_respects_deadlines() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = usb(dir.path(), hello(T6W5_SHA, &[T6W5_SHA]), true);
+    let deadline = Deadline::after(Duration::from_secs(1)).unwrap();
+    assert!(!client
+        .wait_for_memory(Duration::from_secs(2), deadline)
+        .unwrap());
+    let checks = AtomicUsize::new(0);
+    client.app.as_mut().unwrap().parked =
+        Arc::new(move || checks.fetch_add(1, Ordering::Relaxed) == 0);
+    assert!(matches!(
+        client.wait_for_memory(Duration::from_millis(1), deadline),
+        Err(Error::Contract("park until the Jetson model is prepared"))
+    ));
+    client.app.as_mut().unwrap().parked = Arc::new(|| true);
+    let checks = AtomicUsize::new(0);
+    client.set_connected_check(Arc::new(move || {
+        checks.fetch_add(1, Ordering::Relaxed) == 0
+    }));
+    assert!(matches!(
+        client.wait_for_memory(Duration::from_millis(1), deadline),
+        Err(Error::Closed)
+    ));
+    assert!(client.transport.sent.is_empty());
+}
+
+#[test]
+fn engine_out_of_memory_is_never_retried_after_leaving_park() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Shift(AppWire, Arc<AtomicBool>);
+    impl Transport for Shift {
+        fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+            self.0.send(bytes, deadline)
+        }
+        fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
+            let msg = self.0.receive(deadline)?;
+            if msg.header.kind == 4 {
+                self.1.store(false, Ordering::Release);
+            }
+            Ok(msg)
+        }
+        fn close(&mut self) {
+            self.0.close();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let saved = jetson_pick::springbok_spec().unwrap();
+    jetson_pick::save_springbok(cache, &link(), true).unwrap();
+    selection::remember(cache, &saved).unwrap();
+    for start_parked in [true, false] {
+        let mut wire = usb(cache, hello(SPRINGBOK_SHA, &[SPRINGBOK_SHA]), true).transport;
+        wire.replies.push_back(json_reply(
+            4,
+            2,
+            json!({"state":"failed","sha256":SPRINGBOK_SHA,"detail":OOM}),
+        ));
+        let parked = Arc::new(AtomicBool::new(start_parked));
+        let mut client = Client::app(Shift(wire, Arc::clone(&parked)), cache.to_owned());
+        client.app.as_mut().unwrap().parked = Arc::new(move || parked.load(Ordering::Acquire));
+        assert!(client.connect().is_err());
+        assert!(client.transport.0.replies.is_empty());
+        assert_eq!(client.transport.0.sent.len(), 2, "HELLO and one ENGINE_REQ");
+    }
+}
+
+#[test]
+fn ls2_held_by_a_past_host_error_is_offered_again_once_the_host_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let old = jetson_pick::t6w5_spec().unwrap();
+    jetson_pick::save_t6w5(cache, &link()).unwrap();
+    selection::remember(cache, &old).unwrap();
+    let health = |severity: &str| json!({"carrot_health":{"severity":severity,"age_s":0.1}});
+    let connect = |cached: &[&str], health: Value| {
+        let mut peer = hello(T6W5_SHA, cached);
+        peer["telemetry"] = health;
+        let mut client = usb(cache, peer, true);
+        warmup(&mut client, 2, &old, 10);
+        client.connect().unwrap();
+        client
+    };
+    let view = |client: &Client<AppWire>| {
+        let mut status = client.status.lock().unwrap().clone();
+        status["transport"] = json!("usb");
+        status
+    };
+    let mut client = connect(&[T6W5_SHA, LS2_SHA], health("error"));
+    // Missing, unknown and still-failing health must not release the plan.
+    for state in [
+        json!({}),
+        health("unknown"),
+        health("error"),
+        json!({"carrot_health":{"severity":"ok","age_s":3.1}}),
+    ] {
+        client.report("ready", "ready", None, Some(&state));
+        let status = view(&client);
+        assert_eq!(status["orin_ls2_stage"], "failed");
+        assert!(!jetson_pick::can_verify_ls2(&status, true));
+    }
+    client.report("ready", "ready", None, Some(&health("ok")));
+    let status = view(&client);
+    assert_eq!(status["orin_ls2_cached"], true);
+    assert_eq!(status["orin_ls2_stage"], "cached");
+    assert!(status["orin_ls2_error"].is_null());
+    assert!(jetson_pick::can_verify_ls2(&status, true));
+    assert!(!client.ls2_resumable(), "T6w5 is the saved choice");
+
+    // A plan that is not there, and a real LS2 failure, both stay failed.
+    let client = connect(&[T6W5_SHA], health("error"));
+    client.report("ready", "ready", None, Some(&health("ok")));
+    assert_eq!(view(&client)["orin_ls2_cached"], false);
+    assert_eq!(view(&client)["orin_ls2_stage"], "failed");
+    let client = connect(&[T6W5_SHA, LS2_SHA], health("error"));
+    client.ls2_failed("orin_warmup_failed");
+    client.report("ready", "ready", None, Some(&health("ok")));
+    assert_eq!(view(&client)["orin_ls2_error"], "orin_warmup_failed");
+
+    // With LS2 saved, the parked link rejoins to verify it; moving never does.
+    jetson_pick::save_ls2(cache, &link(), true).unwrap();
+    let mut client = connect(&[T6W5_SHA, LS2_SHA], health("error"));
+    assert!(!client.ls2_resumable());
+    client.report("ready", "ready", None, Some(&health("ok")));
+    assert!(client.ls2_resumable());
+    client.transport.replies.extend([
+        json_reply(13, 13, health("error")),
+        json_reply(13, 14, health("warning")),
+    ]);
+    client.idle_at = 0;
+    client.idle().unwrap();
+    assert!(!client.ls2_resumable());
+    client.report("ready", "ready", None, Some(&health("warning")));
+    client.app.as_mut().unwrap().parked = Arc::new(|| false);
+    assert!(!client.ls2_resumable());
+    client.app.as_mut().unwrap().parked = Arc::new(|| true);
+    client.idle_at = 0;
+    assert!(matches!(
+        client.idle(),
+        Err(Error::Contract("parked Orin model preparation requested"))
+    ));
+
+    // A new Client is constructed after every USB rejoin. A second bad
+    // greeting followed by good telemetry must keep the fallback connected.
+    let mut retry = connect(&[T6W5_SHA, LS2_SHA], health("error"));
+    retry.report("ready", "ready", None, Some(&health("ok")));
+    retry.transport.replies.extend([
+        json_reply(13, 13, health("ok")),
+        json_reply(13, 14, health("ok")),
+    ]);
+    retry.idle_at = 0;
+    retry.idle().unwrap();
+    assert!(!retry.transport.closed);
+    jetson_pick::request_ls2_verification(cache, &view(&retry), true).unwrap();
+    retry.idle_at = 0;
+    assert!(matches!(
+        retry.idle(),
+        Err(Error::Contract("parked Orin model preparation requested"))
+    ));
+
+    jetson_pick::ls2_warmup_failed(cache).unwrap();
+    let blocked = connect(&[T6W5_SHA, LS2_SHA], health("error"));
+    blocked.report("ready", "ready", None, Some(&health("ok")));
+    assert!(!blocked.ls2_resumable());
+    let status = view(&blocked);
+    assert_eq!(status["orin_ls2_error"], "orin_warmup_failed");
+    assert_eq!(status["orin_ls2_stage"], "failed");
+    assert!(jetson_pick::save_ls2(cache, &status, true).is_ok());
+    assert!(blocked.app.as_ref().unwrap().orin_changed());
 }

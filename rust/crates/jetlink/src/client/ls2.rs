@@ -22,6 +22,59 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
 const INSTALLING: &str = "ls2-install-boot";
 const RESTORED: &str = "ls2-restored-boot";
 
+/// Pauses before asking again for an engine the host had no memory for. On
+/// the NX4 Orin three loads in the 3 s after a build all failed and the same
+/// engine loaded 13 s later. Only used while parked.
+#[cfg(not(test))]
+pub(super) const MEMORY_WAITS: [Duration; 3] = [
+    Duration::from_secs(3),
+    Duration::from_secs(5),
+    Duration::from_secs(8),
+];
+#[cfg(test)]
+pub(super) const MEMORY_WAITS: [Duration; 3] = [Duration::from_millis(1); 3];
+
+/// TensorRT reports a load it cannot allocate as a failed deserialization.
+pub(super) fn memory_failure(state: &Value) -> bool {
+    state["detail"].as_str().is_some_and(|detail| {
+        let detail = detail.to_ascii_lowercase();
+        detail.contains("failed to deserialize engine")
+            || detail.contains("out of memory")
+            || detail.contains("outofmemory")
+            || detail.contains("memoryerror")
+            || detail.contains("memory allocation failed")
+            || detail.contains("cudaerrormemoryallocation")
+            || detail.contains("cannot allocate memory")
+    })
+}
+
+pub(super) fn healthy(telemetry: &Value) -> bool {
+    let health = &telemetry["carrot_health"];
+    telemetry["severity"] != "error"
+        && matches!(health["severity"].as_str(), Some("ok" | "warning"))
+        && health
+            .get("age_s")
+            .is_none_or(|age| age.as_f64().is_some_and(|age| (0.0..3.0).contains(&age)))
+}
+
+/// An unhealthy HELLO held back a plan the host lists. Offer it again once
+/// the host itself reports that it recovered; any other LS2 outcome stands.
+pub(super) fn release_health_hold(status: &mut Value) {
+    if status["orin_ls2_health_hold"] != true || !healthy(&status["telemetry"]) {
+        return;
+    }
+    if status["orin_ls2_error"] == "orin_warmup_failed" {
+        // Restore the manual retry option only. The warmup fault still stands.
+        status["orin_ls2_cached"] = json!(true);
+        status["orin_ls2_health_hold"] = json!(false);
+    } else if status["orin_ls2_error"] == "orin_engine_unavailable" {
+        status["orin_ls2_cached"] = json!(true);
+        status["orin_ls2_stage"] = json!("cached");
+        status["orin_ls2_error"] = Value::Null;
+        status["orin_ls2_health_hold"] = json!("released");
+    }
+}
+
 /// jetlinkd holds the exclusive owner lock. Persist before ENGINE_REQ: the
 /// server can build from its own ONNX and keeps building across disconnects.
 fn first_attempt(cache: &Path, boot: &str, parked: bool) -> io::Result<bool> {
@@ -74,6 +127,43 @@ fn ls2_does_not_claim_an_attempt_while_moving_and_retries_on_a_new_boot() {
 }
 
 impl<T: Transport> Client<T> {
+    /// The saved pick is LS2 but the HELLO was unhealthy, so another engine
+    /// is driving. Rejoin once the host has recovered (parked callers only).
+    pub(super) fn ls2_resumable(&self) -> bool {
+        self.app.as_ref().is_some_and(|app| {
+            app.orin_key.as_deref() == Some(jetson_pick::LS2_ID) && !app.ls2_retry && app.parked()
+        }) && self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.spec.sha256 != LS2_SHA)
+            && self.status.lock().is_ok_and(|status| {
+                status["orin_ls2_health_hold"] == "released"
+                    && status["orin_ls2_stage"] == "cached"
+                    && status["orin_ls2_error"].is_null()
+                    && healthy(&status["telemetry"])
+            })
+    }
+
+    /// Keep the park guard through the retry, its reply and warmup. The
+    /// owner must also be able to stop us within its two-second budget.
+    pub(super) fn wait_for_memory(
+        &mut self,
+        wait: Duration,
+        deadline: Deadline,
+    ) -> Result<bool, Error> {
+        self.app.as_mut().ok_or(Error::Closed)?.parked_setup = true;
+        self.require_setup()?;
+        if deadline.remaining()? <= wait {
+            return Ok(false);
+        }
+        let until = Deadline::after(wait)?;
+        while let Ok(left) = until.remaining() {
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+            self.require_setup()?;
+        }
+        Ok(deadline.remaining().is_ok())
+    }
+
     /// A Jetson build can outlive a comma reboot. Check for unfinished work
     /// before health or capability checks can skip the parked recovery guard.
     pub(super) fn ls2_restore_deadline(
@@ -108,6 +198,7 @@ impl<T: Transport> Client<T> {
         payload: &[u8],
         spec: &ModelSpec,
         until: Deadline,
+        held_on_hello: bool,
     ) -> Result<(), Error> {
         self.require_upload()?;
         let deadline = Deadline(until.0.min(Deadline::after(Duration::from_secs(2))?.0));
@@ -129,7 +220,16 @@ impl<T: Transport> Client<T> {
         let cached = jetson_pick::ls2_cached_on_peer(&hello);
         if let Ok(mut status) = self.status.lock() {
             status["orin_ls2_cached"] = json!(cached);
+            if status["orin_ls2_error"].is_null()
+                || status["orin_ls2_error"] == "orin_warmup_failed"
+            {
+                status["orin_ls2_health_hold"] =
+                    json!(!cached && jetson_pick::ls2_listed_on_peer(&hello));
+            }
             if status["orin_ls2_error"].is_null() {
+                if cached && held_on_hello {
+                    status["orin_ls2_health_hold"] = json!("released");
+                }
                 status["orin_ls2_stage"] = json!(if cached { "cached" } else { "failed" });
                 status["orin_ls2_error"] = json!((!cached).then_some("orin_engine_unavailable"));
             }
@@ -150,6 +250,7 @@ impl<T: Transport> Client<T> {
         if let Ok(mut status) = self.status.lock() {
             status["orin_ls2_stage"] = json!(stage);
             status["orin_ls2_error"] = Value::Null;
+            status["orin_ls2_health_hold"] = json!(false);
             if stage == "ready" {
                 status["orin_ls2_cached"] = json!(true);
             } else {
@@ -162,6 +263,9 @@ impl<T: Transport> Client<T> {
         if let Ok(mut status) = self.status.lock() {
             status["orin_ls2_stage"] = json!("failed");
             status["orin_ls2_error"] = json!(reason);
+            if reason != "orin_warmup_failed" || status["orin_ls2_health_hold"] != true {
+                status["orin_ls2_health_hold"] = json!(false);
+            }
         }
     }
 

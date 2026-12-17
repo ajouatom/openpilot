@@ -26,3 +26,15 @@ sha256sum tools/jetlink/server.py
 | 차선 모델 | `4a41cd4dcb8b4778264508c6924661cd449017243a5ee456a0d0232e91d840fb` |
 
 T6w5 엔진 도구가 검사하는 위치는 Jetson의 활성 릴리스 `/opt/carrot-jetlink/current/tools/jetlink/`입니다. NX4 서버를 인식하면 같은 위치의 보조 모듈 해시도 대조합니다. 원본 V8 설치 패키지와 T6w5 주행 모델 가중치 및 장치별 TensorRT 엔진은 이 디렉터리에 포함하지 않습니다.
+
+## 엔진 교체 메모리 보완
+
+[memory.patch](memory.patch)는 설치된 `n16-wip-abbe9fa5` 런타임에서 이전 TensorRT 엔진의 참조를 교체 직후 놓고, 빌드·해제 뒤 남은 힙 메모리를 시스템에 돌려줍니다. LS2 빌드 직후 다음 엔진이 `CUDA out of memory`로 실패한 문제에 대한 보완입니다. 프레임 추론 경로는 바꾸지 않습니다. 실제 젯슨에서 줄어드는 메모리 양은 측정하지 않았습니다.
+
+- 콤마4 Git Pull로 적용되지 않습니다. 활성 릴리스의 **별도 사본** 루트에서 위와 같은 방법으로 `git apply --check`와 적용을 진행하고 해시를 대조합니다. 보호 영역을 쓰기 모드로 바꾸거나 운영 중인 파일을 덮어쓰지 않습니다. 장치 적용은 별도 승인 후 주차 상태에서 이전 릴리스로 돌아갈 경로를 남기고 진행합니다.
+- [지연 기록 도구](Timing.ko.md)는 패치 전 해시만 받으므로, 두 가지를 모두 쓰려면 지연 기록 결과물을 먼저 만들어 합친 사본에 이 패치를 적용합니다. 이때 적용 후 해시는 아래 표와 다릅니다.
+
+| 파일 (`n16-wip-abbe9fa5/jetlink/server/`) | 적용 전 SHA-256 | 적용 후 SHA-256 |
+|---|---|---|
+| `session.py` | `975e36a680fe57a1ed6e865c3bba119903508a0ed21032d83b77295580998591` | `516044029ee4493d1d2fa15c54f9f18bb120b4134e7b680f1f00f17ff26ac8f1` |
+| `backends/trt/engine.py` | `44cfa18fa841bf83c70dfeab0e53debf07675c9c7d5ff23838d86eb509762c6e` | `d0921c897edfb8b5960004548c56a751ab293a24fe524bfe7a95d5f2eed5235a` |

@@ -315,6 +315,11 @@ impl<T: Transport> Client<T> {
                     value["orin_ls2_stage"] = json!("failed");
                     value["orin_ls2_error"] = json!("orin_engine_unavailable");
                 }
+                value["orin_ls2_health_hold"] = json!(
+                    !cached
+                        && self.transport.gadget()
+                        && crate::jetson_pick::ls2_listed_on_peer(peer)
+                );
                 value["orin_springbok_error"] = Value::Null;
                 value["orin_springbok_cached"] = json!(
                     self.transport.gadget() && crate::jetson_pick::springbok_cached_on_peer(peer)
@@ -362,6 +367,7 @@ impl<T: Transport> Client<T> {
                 }
                 value["telemetry"] = json!({"carrot_health":compact});
                 value["telemetry_updated"] = json!(crate::now_ns() as f64 / 1e9);
+                ls2::release_health_hold(&mut value);
             }
         }
     }
@@ -415,6 +421,15 @@ impl<T: Transport> Client<T> {
         self.observe_hud(&state);
         crate::selection::check_loaded(&self.session_contract().spec, &state)?;
         self.report("ready", "ready", None, Some(&state));
+        // Rejoin only on a fresh idle sample for the current fallback.
+        if self.ls2_resumable()
+            && self
+                .app
+                .as_ref()
+                .is_some_and(|app| crate::jetson_pick::claim_ls2_rejoin(&app.cache))
+        {
+            return Err(Error::Contract("parked Orin model preparation requested"));
+        }
         Ok(())
     }
     /// A pick made on the comma that the App has not heard, while in P,
@@ -974,10 +989,12 @@ impl<T: Transport> Client<T> {
         } else {
             deadline
         };
-        let seq = match self.send(3, &serde_json::to_vec(&request)?, write_until) {
-            Err(Error::Deadline) => return Ok(OrinEngine::Unavailable("orin_engine_timeout")),
-            result => result?,
-        };
+        let request = serde_json::to_vec(&request)?;
+        // A timed-out write can be partial. Close the link instead of
+        // appending a fallback to an incomplete frame.
+        let mut seq = self.send(3, &request, write_until)?;
+        let mut waits = ls2::MEMORY_WAITS.iter();
+        let mut waiting_for_retry_reply = false;
         loop {
             let message = match self.receive_setup(deadline) {
                 Err(Error::Deadline) => return Ok(OrinEngine::Unavailable("orin_engine_timeout")),
@@ -986,8 +1003,11 @@ impl<T: Transport> Client<T> {
             if message.header.kind == 14 {
                 return Ok(OrinEngine::Unavailable("orin_engine_error"));
             }
+            // The worker can repeat the previous attempt's failure on
+            // sequence zero. Wait for the retry's own reply first.
             if message.header.kind != 4
-                || (message.header.sequence != 0 && message.header.sequence != seq)
+                || (message.header.sequence != seq
+                    && (waiting_for_retry_reply || message.header.sequence != 0))
             {
                 continue;
             }
@@ -997,7 +1017,37 @@ impl<T: Transport> Client<T> {
             if state["sha256"] == pick.spec.sha256 {
                 match state["state"].as_str() {
                     Some("ready") => return Self::verified_orin(state, &pick.spec),
-                    Some("loading" | "building") => {}
+                    Some("loading" | "building") => waiting_for_retry_reply = false,
+                    Some("failed") if ls2::memory_failure(&state) => {
+                        // The host frees the previous engine's memory late.
+                        // Asking for another model at once only fails again.
+                        let Some(wait) = waits.next() else {
+                            return Ok(OrinEngine::Unavailable("orin_engine_unavailable"));
+                        };
+                        if !self.wait_for_memory(*wait, deadline)? {
+                            return Ok(OrinEngine::Unavailable("orin_engine_unavailable"));
+                        }
+                        if pick.spec.sha256 == crate::jetson_pick::LS2_SHA {
+                            // An engine failure can put the host into error
+                            // after HELLO. Never reload LS2 on that old health.
+                            let until = Deadline(
+                                deadline.0.min(Deadline::after(Duration::from_secs(2))?.0),
+                            );
+                            let check = self.send(12, b"{}", until)?;
+                            let health: Value = serde_json::from_slice(
+                                &self.expect_setup(13, check, until)?.payload,
+                            )?;
+                            if !ls2::healthy(&health) {
+                                return Ok(OrinEngine::Unavailable("orin_engine_unavailable"));
+                            }
+                        }
+                        self.require_setup()?;
+                        deadline.remaining()?;
+                        let until =
+                            Deadline(deadline.0.min(Deadline::after(Duration::from_secs(2))?.0));
+                        seq = self.send(3, &request, until)?;
+                        waiting_for_retry_reply = true;
+                    }
                     _ => return Ok(OrinEngine::Unavailable("orin_engine_unavailable")),
                 }
             } else if message.header.sequence == seq {
@@ -1170,6 +1220,7 @@ impl<T: Transport> Client<T> {
                             status[field] = json!(reason);
                         }
                         let app = self.app.as_ref().ok_or(Error::Closed)?;
+                        guarded_fallback |= app.parked_setup;
                         if guarded_fallback && (!parked || !app.parked()) {
                             return Err(Error::Contract(reason));
                         }
@@ -1369,7 +1420,9 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("source Cinque v2 model contract changed"));
         }
         if let Some(until) = restore_until {
-            self.refresh_ls2_cache(&payload, &session.spec, until)?;
+            let held = crate::jetson_pick::health_error(&hello)
+                && crate::jetson_pick::ls2_listed_on_peer(&hello);
+            self.refresh_ls2_cache(&payload, &session.spec, until, held)?;
         }
         if ours.is_some() {
             // Loaded now at our request; the hello still names the old one.

@@ -25,6 +25,27 @@ pub(crate) fn ls2_warmup_failed(cache: &Path) -> std::io::Result<()> {
     fs::File::create(cache.join(LS2_FAILED_WARMUP))?.sync_all()
 }
 
+/// A USB rejoin creates a new Client. Allow one health-triggered rejoin per
+/// saved choice in this daemon, even if every new HELLO reports an error.
+/// The web UI atomically replaces the preference on an explicit retry.
+pub(crate) fn claim_ls2_rejoin(cache: &Path) -> bool {
+    use std::{path::PathBuf, sync::Mutex, time::SystemTime};
+    static LAST: Mutex<Option<(PathBuf, SystemTime)>> = Mutex::new(None);
+    let path = cache.join(FILE);
+    let Ok(modified) = fs::metadata(&path).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let Ok(mut last) = LAST.lock() else {
+        return false;
+    };
+    let pick = (path, modified);
+    if last.as_ref() == Some(&pick) {
+        return false;
+    }
+    *last = Some(pick);
+    true
+}
+
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 pub const T6W5_ID: &str = "n16-kr-t6w5";
@@ -105,10 +126,16 @@ pub(crate) fn springbok_cached_on_peer(hello: &Value) -> bool {
 }
 
 pub(crate) fn ls2_cached_on_peer(hello: &Value) -> bool {
+    !health_error(hello) && ls2_listed_on_peer(hello)
+}
+
+/// The plan is on the host, whatever the host's current health. The Jetson
+/// reports `error` for 30 s after any engine failure, so an unhealthy HELLO
+/// says nothing lasting about a plan its inventory still lists.
+pub(crate) fn ls2_listed_on_peer(hello: &Value) -> bool {
     orin_peer(hello)
         && hello["carrot_boot_update_v1"] != true
         && hello["carrot_nav_u8_v1"] == true
-        && !health_error(hello)
         && cached(hello, LS2_SHA)
 }
 
