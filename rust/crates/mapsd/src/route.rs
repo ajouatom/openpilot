@@ -26,7 +26,7 @@ fn in_bounds(lon: f64, lat: f64) -> bool {
     (-180.0..=180.0).contains(&lon) && (-MAX_LATITUDE..=MAX_LATITUDE).contains(&lat)
 }
 
-fn usable_route(route: &[[f64; 2]]) -> bool {
+pub fn usable_route(route: &[[f64; 2]]) -> bool {
     (2..=MAX_ROUTE_POINTS).contains(&route.len())
         && route.iter().all(|p| in_bounds(p[0], p[1]))
         && route
@@ -277,14 +277,15 @@ pub fn car_pose(
 /// that id. Our carrot_man is carrot-wip's: it never sets the id (always 0)
 /// and interleaves the navd route (empty every ~5 s without a Mapbox route)
 /// with the external navigation's route (~1 Hz, with gaps up to ~20 s).
-/// Without an id the geometry is the identity and an empty route is ignored;
-/// the fresh-instruction gate and the 50 m on-route check already turn the
-/// map black when guidance ends or the car leaves the route.
+/// Without an id the geometry is the identity. An empty route can be a navd
+/// heartbeat or the end of guidance. Remember it until the other feeds
+/// release the route or a new geometry publication supersedes it.
 #[derive(Default)]
 pub struct RouteSelection {
     id: u64,
     stamped: bool,
     has_route: bool,
+    pending_empty: bool,
 }
 
 impl RouteSelection {
@@ -295,7 +296,11 @@ impl RouteSelection {
         route: &[[f64; 2]],
     ) -> Option<(u64, Vec<[f64; 2]>)> {
         let stamped = carrot_route_id != 0;
-        if !stamped && (self.stamped || route.is_empty()) {
+        if !stamped && self.stamped {
+            return None;
+        }
+        self.pending_empty = !stamped && route.is_empty() && self.has_route;
+        if self.pending_empty {
             return None;
         }
         let has_route = usable_route(route);
@@ -320,6 +325,15 @@ impl RouteSelection {
             Vec::new()
         };
         Some((id, selected))
+    }
+
+    /// Recheck every tick. The last instruction can outlive the empty route.
+    pub fn clear_if_unclaimed(&mut self, claimed: bool) -> Option<(u64, Vec<[f64; 2]>)> {
+        if claimed || !self.pending_empty {
+            return None;
+        }
+        *self = Self::default();
+        Some((0, Vec::new()))
     }
 }
 
@@ -363,9 +377,23 @@ mod tests {
         assert!(id_a != 0 && route == a);
         assert!(selection.update(0, &a).is_none(), "same geometry");
         assert!(selection.update(0, &[]).is_none(), "navd's empty route");
+        assert!(selection.clear_if_unclaimed(true).is_none());
         assert!(selection.update(0, &a).is_none());
+        assert!(selection.clear_if_unclaimed(false).is_none());
         let (id_b, _) = selection.update(0, &b).unwrap();
         assert_ne!(id_a, id_b);
+    }
+
+    #[test]
+    fn empty_route_clears_once_when_the_last_claim_expires() {
+        let points = [[127., 37.], [127., 37.01]];
+        let mut selection = RouteSelection::default();
+        let original = selection.update(0, &points).unwrap();
+        assert!(selection.update(0, &[]).is_none());
+        assert!(selection.clear_if_unclaimed(true).is_none());
+        assert_eq!(selection.clear_if_unclaimed(false), Some((0, vec![])));
+        assert!(selection.clear_if_unclaimed(false).is_none());
+        assert_eq!(selection.update(0, &points), Some(original));
     }
 
     #[test]
@@ -374,6 +402,8 @@ mod tests {
         let mut selection = RouteSelection::default();
         assert_eq!(selection.update(7, &a).unwrap().0, 7);
         assert!(selection.update(7, &a).is_none());
+        assert!(selection.update(0, &[]).is_none());
+        assert!(selection.clear_if_unclaimed(false).is_none());
         // A new id replaces the route, an empty one too (carrot-nav clears).
         assert!(selection.update(8, &[]).unwrap().1.is_empty());
         // Once stamped, unstamped messages do not take over.

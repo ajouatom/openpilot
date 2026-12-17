@@ -46,6 +46,18 @@ impl Inputs {
                     "CANFD_NAVI_RAMP_098",
                     "CANFD_NAVI_STUB_09A",
                 ][..]
+            } else if config.candidate == super::navigation::TUCSON_RAMP_CANDIDATE {
+                // Tucson NX4 HEV PE sends the ramp PROSHORT on 0x4DC (EV4 0x098); 0x4B0 was never seen.
+                &[
+                    "NEW_MSG_4B4",
+                    "NEW_MSG_4B9",
+                    "NEW_MSG_4BE",
+                    "NEW_MSG_4BA",
+                    "NEW_MSG_4B7",
+                    "NEW_MSG_4B0",
+                    "NEW_MSG_4DC",
+                    "NEW_MSG_4BF",
+                ][..]
             } else {
                 &[
                     "NEW_MSG_4B4",
@@ -361,6 +373,7 @@ mod tests {
         let dropped = [
             "NEW_MSG_4B7",
             "NEW_MSG_4B0",
+            "NEW_MSG_4DC",
             "NEW_MSG_4BF",
             "CANFD_NAVI_PROSHORT_094",
             "CANFD_NAVI_RAMP_098",
@@ -392,5 +405,21 @@ mod tests {
         let inputs = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
         assert!(inputs.pt.states.contains_key(&0x4BA));
         assert!(inputs.pt.states.contains_key(&0x4B7));
+        assert!(inputs.pt.states.contains_key(&0x4DC));
+    }
+
+    /// Tucson ramp PROSHORT is on 0x4DC; other CAN-FD cars keep the old 0x4B0 assumption.
+    #[test]
+    fn tucson_captures_ramp_from_4dc_and_others_from_4b0() {
+        let current = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let mut tucson = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
+        assert!(tucson
+            .capture((Channel::Pt, "NEW_MSG_4DC", "navi_ramp_4b0"), false, 0)
+            .unwrap());
+        assert_eq!(tucson.captures["navi_ramp_4b0"].1, "NEW_MSG_4DC");
+        let other = Inputs::new(&current, &canfd("HYUNDAI_IONIQ_6"), 0).unwrap();
+        assert!(!other.pt.states.contains_key(&0x4DC));
+        assert!(other.pt.states.contains_key(&0x4B0));
     }
 }

@@ -141,7 +141,7 @@ impl CarrotServ {
         let Some(car) = car else {
             return (0, 0, 0);
         };
-        if self.speed.external_active {
+        if self.external_route_active() {
             return (0, 0, 0);
         }
         let jtype = car.vehicle_navi_junction_type;
@@ -350,7 +350,7 @@ mod vehicle_curve_tests {
     }
 
     #[test]
-    fn junction_display_suppresses_when_external_nav_active() {
+    fn junction_display_yields_to_routes_but_not_speed_only_owners() {
         let car = CarState {
             vehicle_navi_junction_type: 1,
             vehicle_navi_junction_side: 2,
@@ -360,6 +360,12 @@ mod vehicle_curve_tests {
         let mut s = serv(true, true, true);
         assert_eq!(s.vehicle_junction_display(Some(&car)), (1, 2, 150));
         s.speed.external_active = true;
+        assert_eq!(s.vehicle_junction_display(Some(&car)), (1, 2, 150));
+        let mut route = crate::navigation::NavigationRuntime::default()
+            .select(1., None)
+            .unwrap();
+        route.external_route_active = true;
+        s.projected = Some(route);
         assert_eq!(s.vehicle_junction_display(Some(&car)), (0, 0, 0));
     }
 }

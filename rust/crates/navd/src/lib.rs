@@ -9,6 +9,7 @@ mod json;
 pub mod native;
 pub mod position;
 pub mod route;
+pub mod stock_turn;
 pub mod wire;
 
 #[derive(Debug, thiserror::Error)]

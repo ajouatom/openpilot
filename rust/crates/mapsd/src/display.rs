@@ -30,6 +30,104 @@ pub const STORE_LIMIT: u64 = 256 << 20;
 const DEMAND_FRESH: Duration = Duration::from_secs(3);
 const EARTH_CIRCUMFERENCE: f64 = 40_075_016.686;
 
+pub const EGO_FRACTION: f64 = 0.72;
+pub const DEFAULT_VIEW_METERS: f64 = 300.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampPhase {
+    Ramp,
+    Merge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct TurnNotice {
+    pub side: u8,
+    pub distance: f64,
+    pub city: bool,
+    pub confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<RampPhase>,
+}
+
+impl TurnNotice {
+    pub fn label(self) -> String {
+        match self.phase {
+            Some(RampPhase::Ramp) => return "RAMP".into(),
+            Some(RampPhase::Merge) => return format!("MERGE {}", self.distance_label()),
+            None => {}
+        }
+        // An OEM stub can arrive long before the first usable junction.
+        // A direction is actionable only once matched to the current road.
+        if !self.confirmed || !matches!(self.side, 1 | 2) {
+            let window = if self.city { 225. } else { 1000. };
+            return if self.distance > window && matches!(self.side, 1 | 2) {
+                format!("AHEAD {}", self.distance_label())
+            } else {
+                "CHECKING ROUTE".into()
+            };
+        }
+        let arrow = if self.side == 1 { "<" } else { ">" };
+        let maneuver = if self.city { "TURN" } else { "EXIT" };
+        format!("{maneuver} {arrow} {}", self.distance_label())
+    }
+
+    fn distance_label(self) -> String {
+        if self.distance >= 1_000. {
+            format!("{:.1} KM", self.distance / 1_000.)
+        } else {
+            format!("{} M", (self.distance / 10.).ceil() as u32 * 10)
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct RouteFrame {
+    /// Display-only longitude, latitude, heading. Captured with the route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<[f64; 3]>,
+    pub epoch: u64,
+    pub revision: u64,
+    pub observed_at: f64,
+    pub valid_until: f64,
+    pub view_meters: f64,
+    pub status: String,
+    pub turn: Option<TurnNotice>,
+    pub points: Vec<[f64; 2]>,
+}
+
+#[derive(Default)]
+pub struct ViewScale {
+    band: usize,
+    sample: Option<(f64, f64)>,
+}
+
+impl ViewScale {
+    pub fn highway(&self) -> bool {
+        self.band == 2
+    }
+
+    pub fn update(&mut self, now: f64, speed: f64, turn: Option<TurnNotice>) -> f64 {
+        let speed = speed * 3.6;
+        let thresholds = [40., 80.];
+        while self.band < thresholds.len() && speed >= thresholds[self.band] + 5. {
+            self.band += 1;
+        }
+        while self.band > 0 && speed < thresholds[self.band - 1] - 5. {
+            self.band -= 1;
+        }
+        let approach = turn.map_or(1_000., |turn| {
+            ((turn.distance + 100.) / EGO_FRACTION).clamp(DEFAULT_VIEW_METERS, 1_000.)
+        });
+        let target = [DEFAULT_VIEW_METERS, 600., 1_000.][self.band].min(approach);
+        let view = self.sample.map_or(target, |(at, previous)| {
+            previous + (target - previous) * (1. - (-(now - at).max(0.) / 0.65).exp())
+        });
+        self.sample = Some((now, view));
+        view
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
     Map,
@@ -130,7 +228,11 @@ pub fn world_pixel(longitude: f64, latitude: f64) -> [f64; 2] {
 /// Tiles whose square comes within `radius` tile pixels of `center`,
 /// nearest first.
 pub fn tiles_near(center: [f64; 2], radius: f64) -> Vec<(u64, u64)> {
-    let count = 1i64 << ZOOM;
+    tiles_near_zoom(center, radius, ZOOM)
+}
+
+fn tiles_near_zoom(center: [f64; 2], radius: f64, zoom: u8) -> Vec<(u64, u64)> {
+    let count = 1i64 << zoom;
     let low = |v: f64| ((v - radius) / TILE_PIXELS).floor() as i64;
     let high = |v: f64| ((v + radius) / TILE_PIXELS).floor() as i64;
     let mut tiles = Vec::new();
@@ -160,6 +262,43 @@ pub fn tiles_around(longitude: f64, latitude: f64) -> Vec<(u64, u64)> {
     )
 }
 
+pub fn view_zoom(view_meters: f64) -> u8 {
+    if view_meters > 750. {
+        15
+    } else if view_meters > 400. {
+        16
+    } else {
+        ZOOM
+    }
+}
+
+pub fn view_tiles(longitude: f64, latitude: f64, view_meters: f64) -> Vec<(u8, u64, u64)> {
+    view_tiles_at_zoom(longitude, latitude, view_meters, view_zoom(view_meters))
+}
+
+pub fn view_tiles_at_zoom(
+    longitude: f64,
+    latitude: f64,
+    view_meters: f64,
+    zoom: u8,
+) -> Vec<(u8, u64, u64)> {
+    if !(-180. ..=180.).contains(&longitude)
+        || latitude.abs() > crate::route::MAX_LATITUDE
+        || !latitude.is_finite()
+        || !(300. ..=1_000.).contains(&view_meters)
+        || !(15..=ZOOM).contains(&zoom)
+    {
+        return Vec::new();
+    }
+    let ratio = f64::from(1u32 << (ZOOM - zoom));
+    let center = world_pixel(longitude, latitude).map(|p| p / ratio);
+    let reach = (view_meters * EGO_FRACTION.hypot(0.5) + 70.).max(RADIUS_M);
+    tiles_near_zoom(center, reach / (meters_per_pixel(latitude) * ratio), zoom)
+        .into_iter()
+        .map(|(x, y)| (zoom, x, y))
+        .collect()
+}
+
 pub fn write_demand(path: &Path, style: Style) -> io::Result<()> {
     fs::write(path, [b'0' + style.mode()])
 }
@@ -175,6 +314,14 @@ pub fn read_demand(path: &Path) -> Option<Style> {
 }
 
 pub fn write_route(path: &Path, route: &[[f64; 2]]) -> io::Result<()> {
+    write_route_json(path, route)
+}
+
+pub fn write_frame(path: &Path, frame: &RouteFrame) -> io::Result<()> {
+    write_route_json(path, frame)
+}
+
+fn write_route_json(path: &Path, route: &(impl serde::Serialize + ?Sized)) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     fs::write(
         &temporary,
@@ -184,6 +331,10 @@ pub fn write_route(path: &Path, route: &[[f64; 2]]) -> io::Result<()> {
 }
 
 pub fn read_route(path: &Path) -> Option<Vec<[f64; 2]>> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+pub fn read_frame(path: &Path) -> Option<RouteFrame> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
@@ -229,7 +380,7 @@ mod fetch {
         root: PathBuf,
         agent: ureq::Agent,
         /// When a tile was last tried; a failed tile waits 60 s.
-        tried: HashMap<(Style, u64, u64), f64>,
+        tried: HashMap<(Style, u8, u64, u64), f64>,
         offline_until: f64,
         written: u64,
     }
@@ -266,23 +417,30 @@ mod fetch {
 
         /// Downloads the nearest missing or stale tile around the position.
         /// Returns whether a request was made.
-        pub fn step(&mut self, style: Style, longitude: f64, latitude: f64, now: f64) -> bool {
+        pub fn step(
+            &mut self,
+            style: Style,
+            longitude: f64,
+            latitude: f64,
+            view_meters: f64,
+            now: f64,
+        ) -> bool {
             if self.token.is_empty() || now < self.offline_until {
                 return false;
             }
             self.tried.retain(|_, at| now - *at < 60.);
-            let next = tiles_around(longitude, latitude)
+            let next = view_tiles(longitude, latitude, view_meters)
                 .into_iter()
-                .find(|&(x, y)| {
-                    !self.tried.contains_key(&(style, x, y))
-                        && stored_tile(&self.root, style, ZOOM, x, y)
+                .find(|&(zoom, x, y)| {
+                    !self.tried.contains_key(&(style, zoom, x, y))
+                        && stored_tile(&self.root, style, zoom, x, y)
                             .is_none_or(|p| !Self::fresh(&p))
                 });
-            let Some((x, y)) = next else {
+            let Some((zoom, x, y)) = next else {
                 return false;
             };
-            self.tried.insert((style, x, y), now);
-            match self.download(style, x, y) {
+            self.tried.insert((style, zoom, x, y), now);
+            match self.download(style, zoom, x, y) {
                 Ok(()) => {}
                 Err(error) => {
                     eprintln!("mapsd: panel tile unavailable; retry in 30 seconds: {error}");
@@ -292,11 +450,11 @@ mod fetch {
             true
         }
 
-        fn download(&mut self, style: Style, x: u64, y: u64) -> Result<(), Error> {
+        fn download(&mut self, style: Style, zoom: u8, x: u64, y: u64) -> Result<(), Error> {
             // The token is a query parameter: keep the URL out of errors and logs.
             let mut response = self
                 .agent
-                .get(&style.url(ZOOM, x, y))
+                .get(&style.url(zoom, x, y))
                 .query("access_token", &self.token)
                 .call()
                 .map_err(|_| Error::Remote("Mapbox raster tiles unavailable".into()))?;
@@ -320,13 +478,13 @@ mod fetch {
             if bytes.len() > 2 << 20 {
                 return Err(Error::Remote("raster tile exceeds 2 MB".into()));
             }
-            let path = tile_file(&self.root, style, ZOOM, x, y, &bytes)
+            let path = tile_file(&self.root, style, zoom, x, y, &bytes)
                 .ok_or(Error::Remote("raster tile is neither JPEG nor PNG".into()))?;
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
             // A refreshed tile may change its format; never keep both.
-            if let Some(old) = stored_tile(&self.root, style, ZOOM, x, y) {
+            if let Some(old) = stored_tile(&self.root, style, zoom, x, y) {
                 if old != path {
                     let _ = fs::remove_file(old);
                 }
@@ -347,6 +505,82 @@ mod fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncertainty_and_merge_use_live_rounded_up_distances() {
+        let notice = TurnNotice {
+            side: 2,
+            distance: 162.,
+            city: true,
+            confirmed: false,
+            phase: None,
+        };
+        assert_eq!(notice.label(), "CHECKING ROUTE");
+        assert_eq!(
+            TurnNotice {
+                side: 0,
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "CHECKING ROUTE"
+        );
+        assert_eq!(
+            TurnNotice {
+                distance: 1069.,
+                ..notice
+            }
+            .label(),
+            "AHEAD 1.1 KM"
+        );
+        assert_eq!(
+            TurnNotice {
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "TURN > 170 M"
+        );
+        assert_eq!(
+            TurnNotice {
+                city: false,
+                side: 1,
+                confirmed: true,
+                ..notice
+            }
+            .label(),
+            "EXIT < 170 M"
+        );
+        let near = TurnNotice {
+            distance: 58.,
+            ..notice
+        };
+        assert_eq!(near.label(), "CHECKING ROUTE");
+        assert_eq!(
+            TurnNotice {
+                confirmed: true,
+                ..near
+            }
+            .label(),
+            "TURN > 60 M"
+        );
+        assert_eq!(
+            TurnNotice {
+                phase: Some(RampPhase::Ramp),
+                ..near
+            }
+            .label(),
+            "RAMP"
+        );
+        assert_eq!(
+            TurnNotice {
+                phase: Some(RampPhase::Merge),
+                ..near
+            }
+            .label(),
+            "MERGE 60 M"
+        );
+    }
 
     #[test]
     fn modes() {
@@ -429,5 +663,36 @@ mod tests {
         assert!(!dir.join("map/a.jpg").exists());
         assert!(dir.join("map/b.jpg").exists() && dir.join("map/c.jpg").exists());
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn scale_hysteresis_and_tile_zoom_follow_the_same_view() {
+        let mut scale = ViewScale::default();
+        assert_eq!(scale.update(0., 43. / 3.6, None), 300.);
+        assert!(scale.update(5., 46. / 3.6, None) > 599.);
+        assert!(scale.update(6., 37. / 3.6, None) > 599.);
+        assert!(scale.update(12., 34. / 3.6, None) < 301.);
+        let wide = scale.update(20., 90. / 3.6, None);
+        assert!(scale.highway() && wide > 999.);
+        let near = scale.update(
+            25.,
+            90. / 3.6,
+            Some(TurnNotice {
+                side: 2,
+                distance: 60.,
+                city: true,
+                confirmed: false,
+                phase: None,
+            }),
+        );
+        assert!(near < 301.);
+        for (view, zoom) in [(near, 17), (600., 16), (wide, 15)] {
+            let tiles = view_tiles(127., 37., view);
+            assert!(!tiles.is_empty());
+            assert!(tiles.iter().all(|tile| tile.0 == zoom));
+            assert_eq!(
+                tiles.iter().collect::<std::collections::HashSet<_>>().len(),
+                tiles.len()
+            );
+        }
     }
 }

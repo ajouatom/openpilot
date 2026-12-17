@@ -1,7 +1,7 @@
 //! Stock-navigation ADASISv2 curve & junction decoder (Hyundai/Kia/Genesis CAN-FD).
 //!
 //! Ported from `joongyu01/carrot-wip-dev` (`opendbc/car/hyundai/carstate.py`):
-//! decodes PROSHORT (`0x094`/`0x4BA`/`0x4B7`), ramp PROSHORT (`0x098`/`0x4B0`),
+//! decodes PROSHORT (`0x094`/`0x4BA`/`0x4B7`), ramp PROSHORT (`0x098`/`0x4B0`/`0x4DC`),
 //! STUB (`0x09A`/`0x4BF`), and HDA road class (`0x364`/`0x4A3`) into curve preview
 //! and junction outputs on `CarState`.
 
@@ -48,6 +48,16 @@ impl Default for CurveConfig {
 }
 
 impl CurveConfig {
+    pub(super) fn target_speed(self, speed: f64) -> f64 {
+        self.lower_limit.max(speed * self.speed_factor)
+    }
+
+    pub(super) fn preview_speed(self, distance: f64, target_speed: f64) -> f64 {
+        let safe_speed = target_speed / MS_TO_KPH;
+        let decel_distance = (distance - safe_speed * self.control_end).max(0.0);
+        (safe_speed * safe_speed + 2.0 * self.decel_rate * decel_distance).sqrt() * MS_TO_KPH
+    }
+
     pub fn read(params: &Params) -> Result<Self, Error> {
         let raw_factor = setting_int(params, "VehicleNaviCurveSpeedFactor")?;
         let factor = if raw_factor <= 0 { 100 } else { raw_factor };
@@ -108,6 +118,8 @@ pub struct DecodedJunction {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Junction {
+    /// Oldest signal contributing to this junction, for the web map only.
+    pub display_stamp: u64,
     pub start: f64,
     pub end: f64,
     pub kind: u8,
@@ -135,6 +147,7 @@ pub struct CurveOutput {
 
 #[derive(Debug)]
 pub struct CurveState {
+    pub display_junction_stamp: u64,
     pub config: CurveConfig,
     pub curves: Vec<CurvePoint>,
     pub ramp_curves: Vec<CurvePoint>,
@@ -157,6 +170,7 @@ pub struct CurveState {
 impl Default for CurveState {
     fn default() -> Self {
         Self {
+            display_junction_stamp: 0,
             config: CurveConfig::default(),
             curves: Vec::new(),
             ramp_curves: Vec::new(),
@@ -387,7 +401,7 @@ impl CurveState {
         target_list.truncate(MAX_CURVES);
     }
 
-    pub fn add_junction(&mut self, total_distance: f64, mut junction: DecodedJunction) {
+    fn add_junction(&mut self, total_distance: f64, mut junction: DecodedJunction, mut stamp: u64) {
         let target = total_distance + junction.offset;
         let min_len: f64 = if junction.source == JunctionSource::Stub {
             30.0
@@ -413,6 +427,7 @@ impl CurveState {
             {
                 if matches!(junction.side, 1 | 2) {
                     nearest_taper.side = junction.side;
+                    nearest_taper.display_stamp = nearest_taper.display_stamp.min(stamp);
                 }
                 return;
             }
@@ -426,10 +441,11 @@ impl CurveState {
                 if junction.side != 0 {
                     existing.side = junction.side;
                 }
+                existing.display_stamp = existing.display_stamp.min(stamp);
                 return;
             }
         } else {
-            let mut nearby_stubs: Vec<(f64, u8)> = self
+            let mut nearby_stubs: Vec<_> = self
                 .junctions
                 .iter()
                 .filter(|j| {
@@ -437,13 +453,16 @@ impl CurveState {
                         && j.source == JunctionSource::Stub
                         && (j.start - target).abs() <= 350.0
                 })
-                .map(|j| ((j.start - target).abs(), j.side))
+                .map(|j| ((j.start - target).abs(), j.side, j.display_stamp))
                 .collect();
             nearby_stubs.sort_by(|a, b| a.0.total_cmp(&b.0));
             let inherited_side = nearby_stubs
                 .iter()
-                .find_map(|&(_, s)| matches!(s, 1 | 2).then_some(s))
-                .unwrap_or(0);
+                .find_map(|&(_, side, source)| matches!(side, 1 | 2).then_some((side, source)))
+                .map_or(0, |(side, source)| {
+                    stamp = stamp.min(source);
+                    side
+                });
             if !nearby_stubs.is_empty() {
                 self.junctions.retain(|j| {
                     !(j.kind == kind
@@ -464,6 +483,7 @@ impl CurveState {
                 if inherited_side != 0 {
                     existing.side = inherited_side;
                 }
+                existing.display_stamp = existing.display_stamp.min(stamp);
                 return;
             }
             if inherited_side != 0 {
@@ -471,6 +491,7 @@ impl CurveState {
             }
         }
         self.junctions.push(Junction {
+            display_stamp: stamp,
             start: target,
             end,
             kind,
@@ -517,7 +538,7 @@ impl CurveState {
                         .path_index
                         .is_none_or(|path| path == junction.path_index);
                     if path_matches {
-                        self.add_junction(total_distance, junction);
+                        self.add_junction(total_distance, junction, timestamp);
                     }
                 }
             }
@@ -569,7 +590,7 @@ impl CurveState {
         if let Some(stub) = decode_stub(values) {
             let path_matches = self.path_index.is_none_or(|path| path == stub.path_index);
             if path_matches {
-                self.add_junction(total_distance, stub);
+                self.add_junction(total_distance, stub, timestamp);
             }
         }
     }
@@ -582,6 +603,7 @@ impl CurveState {
         last_update: u64,
         blinkers: [bool; 2],
     ) -> CurveOutput {
+        self.display_junction_stamp = 0;
         let (link_class, frw_info, hda_fresh) = match hda {
             Some(values)
                 if hda_timestamp > 0
@@ -643,16 +665,8 @@ impl CurveState {
                 .filter(|(c, _)| c.speed < 250.0)
                 .map(|(c, is_ramp)| {
                     let distance = c.target - total_distance;
-                    let target_speed = self
-                        .config
-                        .lower_limit
-                        .max(c.speed * self.config.speed_factor);
-                    let safe_speed = target_speed / MS_TO_KPH;
-                    let decel_distance = (distance - safe_speed * self.config.control_end).max(0.0);
-                    let preview_speed = (safe_speed * safe_speed
-                        + 2.0 * self.config.decel_rate * decel_distance)
-                        .sqrt()
-                        * MS_TO_KPH;
+                    let target_speed = self.config.target_speed(c.speed);
+                    let preview_speed = self.config.preview_speed(distance, target_speed);
                     (preview_speed, distance, target_speed, c, is_ramp)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -680,6 +694,7 @@ impl CurveState {
                 })
             {
                 out.junction_type = best.kind;
+                self.display_junction_stamp = best.display_stamp;
                 out.junction_side = best.side;
                 out.junction_distance = (best.start - total_distance).max(0.0);
                 out.junction_lane = best.lane;
@@ -799,8 +814,47 @@ mod tests {
         let out_right = state.update_outputs(0.0, Some(&hda), 300, 400, [false, true]);
         assert!(out_right.is_ramp);
         assert!(out_right.speed > 0.0);
+
+        // The web can hide this same physical exit across a route boundary.
+        // Changing only its display provenance must leave all control outputs identical.
+        assert_eq!(state.display_junction_stamp, 200);
+        state.junctions[0].display_stamp = 101;
+        let out_same = state.update_outputs(0.0, Some(&hda), 300, 400, [false, true]);
+        assert_eq!(state.display_junction_stamp, 101);
+        assert_eq!(
+            serde_json::to_vec(&out_right).unwrap(),
+            serde_json::to_vec(&out_same).unwrap(),
+        );
+        // An exit visible on the map cannot keep an unsignalled ramp armed.
+        let released = state.update_outputs(0.0, Some(&hda), 300, 401, [false, false]);
+        assert!(!released.is_ramp);
+        assert_eq!(released.speed, 0.);
     }
 
+    #[test]
+    fn no_ramp_without_a_known_exit_side() {
+        let mut state = CurveState::default();
+        state.apply_segment(
+            &Segment {
+                route: 1,
+                path: 8,
+                road: 1,
+            },
+            100,
+        );
+        let reset_ts = state.route_reset_timestamp;
+        let ramp = map(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", 260.0),
+            ("PROSHORT_PATH_INDEX", 9.0),
+            ("PROSHORT_DISTANCE", 5.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ]);
+        state.consume_ramp(&ramp, 200, reset_ts, 0.0, false);
+        let hda = map(&[("LinkClass", 1.0), ("Frwinfo", 2.0)]);
+        let out = state.update_outputs(0.0, Some(&hda), 300, 400, [false, true]);
+        assert!(!out.is_ramp);
+    }
     #[test]
     fn hda_frwinfo_fallback_emits_diverge_when_no_junction_buffered() {
         let mut state = CurveState::default();

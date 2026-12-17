@@ -46,6 +46,7 @@ pub struct Coordinate {
 #[serde(default, rename_all = "camelCase")]
 pub struct Status {
     pub meta: Meta,
+    pub mode: String,
     pub off_route: bool,
     pub guidance_active: bool,
 }
@@ -120,6 +121,8 @@ pub struct Speed {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Payload {
+    #[serde(skip)]
+    pub route_claims: Option<openpilot_navd::external::V2RouteClaims>,
     pub schema_version: i64,
     pub connected: bool,
     pub session_id: String,
@@ -193,10 +196,25 @@ impl NavigationRuntime {
         let sequence = self.v2_sequence + 1;
         let off_route =
             payload.navigation_status.meta.present && payload.navigation_status.off_route;
+        let rerouting =
+            payload.navigation_status.meta.present && payload.navigation_status.mode == "rerouting";
+        // V2 repeats cached items independently. A return to guiding alone
+        // cannot make a pre-reroute turn, polyline or lane instruction valid.
+        let rerouted_at = if rerouting {
+            Some(times[7])
+        } else {
+            self.v2_rerouted_at.filter(|_| same_session)
+        };
+        let usable = |time: f64| !rerouting && rerouted_at.is_none_or(|at| time > at);
+        let route_present = payload.route.meta.present && usable(times[4]);
         let guidance_active =
             payload.navigation_status.meta.present && payload.navigation_status.guidance_active;
+        let status_claim = payload
+            .route_claims
+            .map_or(guidance_active || off_route || rerouting, |c| c.status);
+        let route_claim = payload.route_claims.is_some_and(|c| c.route);
         let guidance = |g: Guidance, time: f64| {
-            let present = g.meta.present && !off_route;
+            let present = g.meta.present && !off_route && usable(time);
             Instruction {
                 present,
                 distance_m: if present {
@@ -333,20 +351,20 @@ impl NavigationRuntime {
                 .present
                 .then_some(payload.lane_current.road_category),
             road_category_received_mono_s: payload.lane_current.meta.present.then_some(times[6]),
-            route_present: payload.route.meta.present,
-            route_revision: Some(payload.route.meta.sequence),
-            route_received_mono_s: payload.route.meta.present.then_some(times[4]),
-            remaining_distance_m: if payload.route.meta.present {
+            route_present,
+            route_revision: route_present.then_some(payload.route.meta.sequence),
+            route_received_mono_s: route_present.then_some(times[4]),
+            remaining_distance_m: if route_present {
                 number(payload.route.remaining_distance_m.max(0))
             } else {
                 0.
             },
-            remaining_time_s: if payload.route.meta.present {
+            remaining_time_s: if route_present {
                 number(payload.route.remaining_time_sec.max(0))
             } else {
                 0.
             },
-            route_points: if payload.route.meta.present {
+            route_points: if route_present {
                 payload
                     .route
                     .polyline
@@ -362,6 +380,7 @@ impl NavigationRuntime {
                 Vec::new()
             },
             off_route,
+            rerouting,
             status_present: payload.navigation_status.meta.present,
             status_received_mono_s: payload.navigation_status.meta.present.then_some(times[7]),
             position_present: position,
@@ -422,6 +441,12 @@ impl NavigationRuntime {
         }) {
             return false;
         }
+        // Status and geometry can veto a handover even without a usable TBT.
+        for (claim, receipt) in [(status_claim, times[7]), (route_claim, times[4])] {
+            if claim {
+                self.route_until = self.route_until.max(receipt + Source::CarrotNaviV2.lease());
+            }
+        }
         // Only an accepted snapshot may establish the receipt of an item.
         if let Some(session) = session {
             self.v2_items.clear();
@@ -431,7 +456,8 @@ impl NavigationRuntime {
             self.v2_items.insert(name, (revision, time));
         }
         self.v2_sequence = sequence;
-        if !off_route && payload.lane_current.meta.present {
+        self.v2_rerouted_at = rerouted_at;
+        if !off_route && payload.lane_current.meta.present && usable(times[6]) {
             self.v2_lane = Some((times[6], payload.lane_current));
         }
         true
@@ -455,6 +481,34 @@ mod tests {
         p.lane_current.meta.sequence = 1;
         p.lane_current.visible = true;
         p
+    }
+
+    #[test]
+    fn speed_updates_do_not_renew_old_route_items_but_standstill_holds_the_turn() {
+        for stopped in [false, true] {
+            let mut nav = NavigationRuntime::default();
+            let mut p = guiding();
+            p.speed.meta.present = true;
+            p.guidance_current.meta.present = true;
+            p.guidance_current.turn_type = 12;
+            p.guidance_current.distance_m = 200;
+            p.guidance_next.meta.present = true;
+            p.guidance_next.turn_type = 13;
+            p.route.meta.present = true;
+            assert!(nav.accept_v2(p.clone(), 10.));
+            assert!(nav.select(10., Some(0.)).unwrap().external_route_active);
+            p.speed.meta.sequence += 1;
+            assert!(nav.accept_v2(p.clone(), 20.));
+            let view = nav
+                .select(20., Some(if stopped { 0. } else { 60. }))
+                .unwrap();
+            assert_eq!(view.external_route_active, stopped);
+            assert!(view.selection.snapshot.unwrap().control.speed_present);
+            assert!(!nav.select(21., Some(61.)).unwrap().external_route_active);
+            p.navigation_status.meta.sequence += 1;
+            assert!(nav.accept_v2(p, 22.));
+            assert!(nav.select(22., Some(62.)).unwrap().external_route_active);
+        }
     }
 
     #[test]

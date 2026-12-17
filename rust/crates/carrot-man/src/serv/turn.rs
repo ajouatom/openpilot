@@ -104,12 +104,17 @@ impl CarrotServ {
     pub fn update_tbt(&mut self) {
         self.nav.turn_info = turn_mapping(self.nav.turn_type, false).2;
         self.nav.next_turn_info = turn_mapping(self.nav.next_turn_type, false).2;
-        if self.nav.turn_distance > 0. && self.nav.turn_info > 0 {
-            self.nav.x_turn_distance = self.nav.turn_distance;
-        }
-        if self.nav.next_turn_distance > 0. && self.nav.next_turn_info > 0 {
-            self.nav.x_next_turn_distance = self.nav.next_turn_distance + self.nav.turn_distance;
-        }
+        self.nav.x_turn_distance = if self.nav.turn_distance > 0. && self.nav.turn_info > 0 {
+            self.nav.turn_distance
+        } else {
+            0.
+        };
+        self.nav.x_next_turn_distance =
+            if self.nav.next_turn_distance > 0. && self.nav.next_turn_info > 0 {
+                self.nav.next_turn_distance + self.nav.turn_distance
+            } else {
+                0.
+            };
     }
     pub fn auto_turn(
         &mut self,

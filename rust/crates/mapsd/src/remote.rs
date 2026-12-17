@@ -70,6 +70,10 @@ fn decoded(data: Vec<u8>) -> Result<Vec<u8>, Error> {
 }
 
 impl Remote for Mapbox {
+    fn reconnect(&mut self) {
+        self.agent = agent(Duration::from_secs(8));
+    }
+
     fn version(&mut self) -> Result<Option<String>, Error> {
         Ok(None)
     }
@@ -84,8 +88,8 @@ impl Remote for Mapbox {
             .map_err(|_| Error::Remote("Mapbox tiles unavailable".into()))?;
         match response.status().as_u16() {
             200 => Ok(Some(decoded(read_body(&mut response, MAX_TILE_BYTES)?)?)),
-            // Streets v8 answers 404 for an empty tile (water, no features).
-            404 => Ok(None),
+            // Streets v8 uses 404 for an empty tile. It still covers this part of the map.
+            404 => Ok(Some(Vec::new())),
             status => Err(Error::Remote(format!("Mapbox tiles answered {status}"))),
         }
     }
@@ -216,6 +220,10 @@ impl Archive {
 }
 
 impl Remote for Archive {
+    fn reconnect(&mut self) {
+        self.archive = None;
+    }
+
     /// A new ETag (a newer build at the same URL) is a new version.
     fn version(&mut self) -> Result<Option<String>, Error> {
         // Reopen to learn the current ETag; directories are re-read for it.

@@ -119,6 +119,9 @@ pub struct Control {
     pub remaining_distance_m: f64,
     pub remaining_time_s: f64,
     pub off_route: bool,
+    /// Invalidate route guidance independently of speed and camera data.
+    #[serde(skip)]
+    pub rerouting: bool,
     pub status_present: bool,
     pub status_received_mono_s: Option<f64>,
     pub destination: Option<(f64, f64)>,

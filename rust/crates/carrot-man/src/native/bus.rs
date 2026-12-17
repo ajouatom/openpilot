@@ -9,7 +9,10 @@ use openpilot_cereal::{
     log_capnp::{event, nav_instruction, LaneChangeDirection, LaneChangeState},
 };
 use openpilot_messaging::state::State;
-use openpilot_navd::geometry::Coordinate;
+use openpilot_navd::{
+    geometry::Coordinate,
+    stock_turn::{Candidate, Turn},
+};
 
 #[path = "bus_v2.rs"]
 mod navi;
@@ -108,6 +111,68 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
         return Ok(None);
     }
     Ok(Some(topic!(state, "navInstruction", NavInstruction)))
+}
+
+pub fn stock_junction(state: &State, now: f64) -> Option<crate::serv::stock_turn::Junction> {
+    // Do not reuse the last 800 ms match while mapsd withdraws it.
+    if fallback(state)
+        .ok()?
+        .is_some_and(|nav| !openpilot_navd::external::speed_limit_only(nav))
+    {
+        return None;
+    }
+    let fresh = |name: &str, age| {
+        state.topic(name).ok().filter(|topic| {
+            topic.seen && topic.valid && (0. ..=age).contains(&(now - topic.receive_time))
+        })
+    };
+    if let Some(topic) = fresh("carrotNavi", 1.) {
+        let event::CarrotNavi(Ok(nav)) = topic.event().ok()?.which().ok()? else {
+            return None;
+        };
+        if openpilot_navd::external::v2_route_claim(nav, now).ok()? {
+            return None;
+        }
+    }
+    let event::CarState(Ok(car)) = fresh("carState", 0.25)?.event().ok()?.which().ok()? else {
+        return None;
+    };
+    let event::CarControl(Ok(control)) = fresh("carControl", 0.25)?.event().ok()?.which().ok()?
+    else {
+        return None;
+    };
+    if !control.get_long_active() || car.get_gas_pressed() || car.get_brake_pressed() {
+        return None;
+    }
+    let candidate = Candidate::read(car, (now * 1e9) as u64)?;
+    if !candidate.driver_allows(
+        [car.get_left_blinker(), car.get_right_blinker()],
+        [control.get_left_blinker(), control.get_right_blinker()],
+    ) {
+        return None;
+    }
+    let event = fresh("mapRenderState", 0.8)?.event().ok()?;
+    let observed = event.get_log_mono_time();
+    let now_ns = (now * 1e9) as u64;
+    if observed < candidate.turn.stamp || now_ns.checked_sub(observed)? > 800_000_000 {
+        return None;
+    }
+    let event::MapRenderState(Ok(map)) = event.which().ok()? else {
+        return None;
+    };
+    let matched = map.get_stock_junction();
+    let turn = Turn {
+        epoch: matched.get_route_start_mono_time(),
+        stamp: matched.get_turn_mono_time(),
+        side: matched.get_side(),
+        city: matched.get_city_turn(),
+    };
+    let distance = candidate.remaining(
+        turn,
+        f64::from(matched.get_distance()),
+        f64::from(matched.get_stock_distance()),
+    )?;
+    Some(crate::serv::stock_turn::Junction { turn, distance })
 }
 
 pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
@@ -232,4 +297,82 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
             != openpilot_cereal::log_capnp::device_state::NetworkType::None,
         lane_change_wait,
     })
+}
+
+#[cfg(test)]
+mod stock_tests {
+    use super::*;
+
+    fn sample(stamp: u64, fill: impl FnOnce(event::Builder<'_>)) -> Vec<u8> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut e = message.init_root::<event::Builder>();
+        e.set_valid(true);
+        e.set_log_mono_time(stamp);
+        fill(e);
+        capnp::serialize::write_message_to_words(&message)
+    }
+
+    #[test]
+    fn stock_match_must_be_live_and_for_the_current_turn() {
+        const NOW: u64 = 10_000_000_000;
+        let mut state = State::new(
+            &[
+                "carState",
+                "carControl",
+                "mapRenderState",
+                "navInstruction",
+                "carrotNavi",
+            ],
+            Default::default(),
+        )
+        .unwrap();
+        let car = sample(NOW, |e| {
+            let mut car = e.init_car_state();
+            car.set_can_valid(true);
+            car.set_gear_shifter(car_state::GearShifter::Drive);
+            car.set_vehicle_navi_map_turn_side(1);
+            let mut route = car.init_vehicle_navi_display_route();
+            route.set_status(2);
+            route.set_start_mono_time(1);
+            route.set_turn_mono_time(2);
+            route.set_turn_side(1);
+            route.set_turn_distance(50.);
+            route.set_city_turn(true);
+        });
+        let control = |active| sample(NOW, |e| e.init_car_control().set_long_active(active));
+        let map = |at, turn| {
+            sample(at, |e| {
+                let mut matched = e.init_map_render_state().init_stock_junction();
+                matched.set_route_start_mono_time(1);
+                matched.set_turn_mono_time(turn);
+                matched.set_side(1);
+                matched.set_city_turn(true);
+                matched.set_distance(64.);
+                matched.set_stock_distance(60.);
+            })
+        };
+        state
+            .update(10., &[car, control(true), map(NOW, 2)])
+            .unwrap();
+        assert_eq!(stock_junction(&state, 10.).unwrap().distance, 54.);
+        assert!(stock_junction(&state, 10.26).is_none(), "car input expired");
+        for (now, invalid) in [
+            (10.01, map(NOW, 3)),
+            (10.02, map(NOW - 800_000_001, 2)),
+            (10.03, map(NOW + 100_000_000, 2)),
+        ] {
+            state.update(now, &[invalid]).unwrap();
+            assert!(stock_junction(&state, now).is_none());
+        }
+        state.update(10.04, &[map(NOW, 2), control(false)]).unwrap();
+        assert!(stock_junction(&state, 10.04).is_none());
+        let speed_only = sample(NOW, |e| e.init_nav_instruction().set_speed_limit(10.));
+        state.update(10.05, &[control(true), speed_only]).unwrap();
+        assert!(stock_junction(&state, 10.05).is_some());
+        let route = sample(NOW, |e| {
+            e.init_nav_instruction().set_distance_remaining(500.)
+        });
+        state.update(10.06, &[route]).unwrap();
+        assert!(stock_junction(&state, 10.06).is_none());
+    }
 }

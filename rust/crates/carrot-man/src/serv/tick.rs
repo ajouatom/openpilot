@@ -1,5 +1,6 @@
 use super::{
     speed::{countdown, current_speed},
+    stock_turn::Junction,
     turn::turn_mapping,
     CarrotServ, TickInput,
 };
@@ -27,6 +28,14 @@ pub struct Decision {
 
 impl CarrotServ {
     pub fn tick(&mut self, input: TickInput) -> Decision {
+        self.tick_with_stock_junction(input, None)
+    }
+
+    pub fn tick_with_stock_junction(
+        &mut self,
+        input: TickInput,
+        junction: Option<Junction>,
+    ) -> Decision {
         let car = input.car.as_ref().filter(|_| input.selfdrive_alive);
         let (v_ego, delta) = if let Some(car) = car {
             let delta = if input.distance_traveled.is_finite() && input.distance_traveled >= 0. {
@@ -58,7 +67,7 @@ impl CarrotServ {
         self.nav.active_kisa_count = (self.nav.active_kisa_count - 1).max(0);
         let route_connected = self.navi_active || self.nav.active_count > 0;
         if route_connected {
-            // c5bbdfd8f: a Carrot session owns speed and guidance; Waze must
+            // A Carrot session still owns speed. Waze must
             // send fresh data after it disconnects, not revive an old link.
             self.nav.active_kisa_count = 0;
         }
@@ -107,7 +116,7 @@ impl CarrotServ {
             self.nav.goal_distance = 0.;
         }
         let mut debug_text = String::new();
-        if !route_connected {
+        if !self.external_route_active() {
             // c5bbdfd8f: Mapbox has no next-TBT field. Never keep an old
             // external turn, or a Mapbox turn once its instruction is stale.
             self.nav.turn_info = -1;
@@ -120,7 +129,10 @@ impl CarrotServ {
             if let Some(instruction) = &input.nav_instruction {
                 self.nav.goal_distance = instruction.distance_remaining.trunc();
                 self.nav.goal_time = instruction.time_remaining.trunc();
-                if self.nav.active_kisa_count <= 0 && instruction.speed_limit > 0. {
+                if !route_connected
+                    && self.nav.active_kisa_count <= 0
+                    && instruction.speed_limit > 0.
+                {
                     self.nav.road_limit =
                         (instruction.speed_limit * 3.6).round_ties_even().max(30.);
                 }
@@ -302,6 +314,21 @@ impl CarrotServ {
         } else {
             f64::INFINITY
         };
+        let junction = junction.filter(|_| {
+            !self.external_route_active()
+                && !input.nav_instruction.as_ref().is_some_and(|instruction| {
+                    instruction.distance_remaining != 0.
+                        || instruction.maneuver_distance != 0.
+                        || instruction.time_remaining != 0.
+                        || !matches!(instruction.kind.as_str(), "" | "invalid")
+                        || !instruction.modifier.is_empty()
+                        || !instruction.primary_text.is_empty()
+                })
+        });
+        let stock_cap = self
+            .stock_turn
+            .update(&self.settings, car.zip(junction), input.now)
+            .unwrap_or((f64::INFINITY, "none"));
         let mut candidates = [
             (atc.desired, "atc"),
             (next_atc.desired, "atc2"),
@@ -322,6 +349,7 @@ impl CarrotServ {
             (gap, "gap"),
             (vision_cap, "vturn"),
             (route_cap, "route"),
+            stock_cap,
         ];
         if let Some(car) = car {
             if self.corner_exit(car.steering_angle_deg) {
@@ -418,6 +446,8 @@ impl CarrotServ {
             )
         {
             owner.map_or("none", |s| s.source.name())
+        } else if matches!(source.as_str(), "stock_turn" | "stock_ramp") {
+            "stock_mapbox"
         } else if source == "vturn" {
             "vision"
         } else {
@@ -470,7 +500,11 @@ fn cluster_kph(car: &super::types::CarState) -> f64 {
 /// 37 km/h at the turn point, 22 km/h at the exit, 11 s of braking).
 fn release_curve_limits(candidates: &mut [(f64, &str)], ego_kph: f64) {
     for (value, name) in candidates.iter_mut() {
-        if matches!(*name, "vturn" | "route" | "atc" | "atc2") && ego_kph.is_finite() {
+        if matches!(
+            *name,
+            "vturn" | "route" | "atc" | "atc2" | "stock_turn" | "stock_ramp"
+        ) && ego_kph.is_finite()
+        {
             *value = value.max(ego_kph);
         }
     }

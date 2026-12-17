@@ -80,8 +80,6 @@ fn sample(state: &State, now: f64) -> Result<(Sample, bool), Error> {
             let value = value?;
             external = crate::external::external_navigation(
                 carrot.valid && carrot.alive,
-                value.get_active_carrot(),
-                !value.get_navi_owner()?.is_empty(),
                 value.get_external_route_active(),
             );
             sample.carrot = Some(CarrotFix {

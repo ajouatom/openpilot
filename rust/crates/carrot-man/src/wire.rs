@@ -80,6 +80,9 @@ pub fn carrot(
     );
     carrot.set_atc_type(decision.atc_type.as_str());
     carrot.set_v_turn_speed(integer(decision.vturn_speed)?);
+    if matches!(decision.source.as_str(), "stock_turn" | "stock_ramp") {
+        carrot.set_stock_junction_target_speed(float(decision.desired_speed)?);
+    }
     carrot.set_sz_pos_road_name(format!("{} {}", state.nav.road_name, decision.debug_text).trim());
     carrot.set_sz_t_b_t_main_text(state.nav.main_text.as_str());
     carrot.set_desired_speed(integer(decision.desired_speed)?);
@@ -118,7 +121,7 @@ pub fn carrot(
     let selection = state.projected.as_ref().map(|p| &p.selection);
     let owner = selection.and_then(|s| s.snapshot.as_ref());
     carrot.set_navi_owner(owner.map_or("", |s| s.source.name()));
-    carrot.set_external_route_active(external_route_connected(state));
+    carrot.set_external_route_active(state.external_route_active());
     carrot.set_navi_session_id(owner.map_or("", |s| s.session_id.as_str()));
     carrot.set_navi_sequence(owner.map_or(0, |s| s.sequence));
     carrot.set_navi_owner_age_ms(
@@ -161,16 +164,7 @@ pub fn carrot(
     Ok(capnp::serialize::write_message_to_words(&output))
 }
 
-/// carrot_serv `_external_navigation_connected`: connection freshness, not
-/// active guidance.
-#[cfg(test)]
-fn external_navigation_connected(state: &CarrotServ) -> bool {
-    state.navi_active || state.nav.active_count > 0 || state.nav.active_kisa_count > 0
-}
-
-/// carrot c5bbdfd8f `_external_route_connected`: a Carrot app owning TBT and
-/// the route. Waze (KISA) supplies speed and hazards only, so Mapbox guidance
-/// keeps running beside it.
+/// Session priority for KISA speed and hazard arbitration only.
 pub fn external_route_connected(state: &CarrotServ) -> bool {
     state.navi_active || state.nav.active_count > 0
 }
@@ -185,7 +179,8 @@ pub fn instruction(
     let mut event = output.init_root::<event::Builder>();
     event.set_log_mono_time(timestamp);
     event.set_valid(false);
-    if state.nav.active_carrot > 1 && state.nav.active_kisa_count <= 0 {
+    let external = state.external_route_active();
+    if external && state.nav.active_carrot > 1 && state.nav.active_kisa_count <= 0 {
         event.set_valid(true);
         let mut instruction = event.init_nav_instruction_carrot();
         instruction.set_distance_remaining(float(state.nav.goal_distance)?);
@@ -228,16 +223,13 @@ pub fn instruction(
             item.set_type(next.0);
             item.set_modifier(next.1);
         }
-    } else if let Some(fallback) = fallback.filter(|_| !external_route_connected(state)) {
-        // carrot_serv.py: with no Carrot route app connected, navd's (Mapbox)
-        // instruction is republished, valid, so a destination set on Carrot
-        // Web drives the N16 navigation inputs without a phone app. Waze's
-        // road limit replaces Mapbox's while Waze is connected (c5bbdfd8f).
+    } else if let Some(fallback) = fallback.filter(|_| !external) {
+        // Preserve navd's Mapbox instruction alongside an app's road limit.
         event.set_valid(true);
         event.set_nav_instruction_carrot(fallback)?;
-        if state.nav.active_kisa_count > 0 {
-            let limit = if state.nav.road_limit > 0. {
-                state.nav.road_limit / 3.6
+        if state.nav.active_kisa_count > 0 || (state.road_limit_valid && state.navi_active) {
+            let limit = if decision.published_road_limit > 0. {
+                decision.published_road_limit / 3.6
             } else {
                 0.
             };
@@ -247,6 +239,17 @@ pub fn instruction(
                 instruction.set_speed_limit(float(limit)?);
             }
         }
+    } else if !external
+        && state.nav.active_carrot > 1
+        && state.nav.active_kisa_count <= 0
+        && decision.published_road_limit > 0.
+    {
+        // Stale TBT fields (including an invalid maneuver list) cannot leak
+        // into a new speed-only publication.
+        event.set_valid(true);
+        let mut instruction = event.init_nav_instruction_carrot();
+        instruction.set_maneuver_type("invalid");
+        instruction.set_speed_limit(float(decision.published_road_limit / 3.6)?);
     } else {
         event.init_nav_instruction_carrot();
     }
@@ -262,19 +265,20 @@ mod tests {
         CarrotServ::new(settings)
     }
 
-    /// navd's instruction stands in only while no external navigation is
-    /// connected, as carrot_serv's `elif not _external_navigation_connected()`.
     #[test]
-    fn navd_instruction_only_without_external_navigation() {
+    fn speed_session_and_connection_countdown_do_not_own_the_route() {
         let mut state = serv();
-        assert!(!external_navigation_connected(&state));
+        assert!(!external_route_connected(&state));
         state.navi_active = true;
-        assert!(external_navigation_connected(&state));
+        assert!(external_route_connected(&state));
+        assert!(!state.external_route_active());
         state.navi_active = false;
         state.nav.active_count = 1;
-        assert!(external_navigation_connected(&state));
+        assert!(external_route_connected(&state));
+        assert!(!state.external_route_active());
         state.nav.active_count = 0;
         state.nav.active_kisa_count = 1;
-        assert!(external_navigation_connected(&state));
+        assert!(!external_route_connected(&state));
+        assert!(!state.external_route_active());
     }
 }
