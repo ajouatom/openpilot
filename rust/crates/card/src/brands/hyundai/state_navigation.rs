@@ -84,6 +84,20 @@ impl NavigationData {
 
 pub fn data(state: &State) -> Result<NavigationData, Error> {
     let wrapped_or_ev4 = state.navigation.wrapped || state.navigation.ev4;
+    // The alt ramp is whichever message monitor captured (0x4DC on Tucson, else 0x4B0).
+    let ramp_alt = state
+        .inputs
+        .captures
+        .get("navi_ramp_4b0")
+        .map_or("NEW_MSG_4B0", |&(_, name)| name);
+    let ramp_alt_address = state
+        .inputs
+        .pt
+        .dbc
+        .names
+        .get(ramp_alt)
+        .copied()
+        .unwrap_or(0x4B0);
     Ok(NavigationData {
         hda: state.inputs.captured("hda_info_4a3")?,
         position: state.inputs.captured("navi_position_4b4")?,
@@ -148,7 +162,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         ),
         proshort_4b7_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B7", None),
         ramp_timestamp: timestamp(state, Channel::Pt, "CANFD_NAVI_RAMP_098", None),
-        ramp_4b0_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B0", None),
+        ramp_4b0_timestamp: timestamp(state, Channel::Pt, ramp_alt, None),
         stub_timestamp: timestamp(
             state,
             Channel::Pt,
@@ -160,7 +174,12 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             None,
         ),
         proshort_4b7_size: state.inputs.pt.raw.get(&0x4B7).map_or(0, Vec::len),
-        ramp_4b0_size: state.inputs.pt.raw.get(&0x4B0).map_or(0, Vec::len),
+        ramp_4b0_size: state
+            .inputs
+            .pt
+            .raw
+            .get(&ramp_alt_address)
+            .map_or(0, Vec::len),
         blinkers: [false, false],
         last_update: state.inputs.pt.last_update,
         pt_timeout: state.inputs.pt.bus_timeout(),

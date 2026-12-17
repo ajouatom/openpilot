@@ -38,6 +38,11 @@ impl CarrotServ {
         }
         let off_route_changed = snapshot.control.off_route != self.off_route;
         let control = &snapshot.control;
+        if control.rerouting {
+            // A previously armed merge can otherwise outlive its route.
+            self.merge = Default::default();
+            self.nav.merge_ahead = None;
+        }
         self.nav.next_road_width = control.current.next_road_width;
         if let Some(destination) = control.destination.filter(|_| control.destination_present) {
             (self.nav.goal_latitude, self.nav.goal_longitude) = destination;
@@ -177,10 +182,12 @@ impl CarrotServ {
         } else {
             0.
         };
-        let current_changed =
-            new_session || off_route_changed || projected.sequences[1] != self.sequences[1];
-        let next_changed =
-            new_session || off_route_changed || projected.sequences[2] != self.sequences[2];
+        // A status-only handover must also discard the previous Mapbox TBT.
+        let reset_tbt = new_session
+            || off_route_changed
+            || projected.external_route_active != self.external_route_active();
+        let current_changed = reset_tbt || projected.sequences[1] != self.sequences[1];
+        let next_changed = reset_tbt || projected.sequences[2] != self.sequences[2];
         if current_changed || next_changed {
             let old_current = self.nav.x_turn_distance;
             let old_next = self.nav.x_next_turn_distance;

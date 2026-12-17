@@ -18,12 +18,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod stock_web;
+
 const MAX_RESPONSE: u64 = 1024 * 1024;
 const MAX_REQUEST: usize = 16 * 1024;
 const MAX_LATITUDE: f64 = 85.05112878;
 /// mapsd's preview and its reason (`navigation/preview.py`).
 pub const PREVIEW_PATH: &str = "/dev/shm/carrot_nav_map.png";
 pub const STATUS_PATH: &str = "/dev/shm/carrot_nav_status.json";
+const STOCK_WEB_PATH: &str = "/dev/shm/carrot_stock_nav_web";
 /// Touched while a page shows the map, so mapsd renders it.
 pub const WEB_DEMAND_PATH: &str = "/dev/shm/carrot_nav_web";
 const PREVIEW_MAX_AGE: f64 = 2.;
@@ -158,6 +161,38 @@ fn preview_reason() -> String {
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| value["reason"].as_str().map(str::to_owned))
         .unwrap_or_else(|| "waiting".into())
+}
+
+fn stock_preview(app: &Application) -> Option<(String, Vec<u8>)> {
+    let params = params(app)?;
+    if !params.get_bool("VehicleNaviRouteDrive").ok()?
+        || !read_text(Some(&params), "NavDestination").is_empty()
+        || !read_text(Some(&memory()?), "NavDestinationTemporary").is_empty()
+    {
+        return None;
+    }
+    stock_web::read(
+        Path::new(STOCK_WEB_PATH),
+        Duration::from_secs_f64(PREVIEW_MAX_AGE),
+    )
+}
+
+fn preview_response(reason: &str, bytes: Vec<u8>, head: bool) -> Response<Body> {
+    let status = if bytes.is_empty() {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut result = response(status, bytes, "image/png", head);
+    let headers = result.headers_mut();
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    if let Ok(reason) = header::HeaderValue::from_str(reason) {
+        headers.insert("X-Nav-Map-Status", reason);
+    }
+    result
 }
 
 /// Mapbox Geocoding v6 forward search; up to five places.
@@ -296,8 +331,31 @@ async fn read_body(request: Request<RequestBody>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn preview(app: &Application, head: bool) -> Response<Body> {
+fn preview(app: &Application, head: bool, query: &str) -> Response<Body> {
     let _ = std::fs::write(WEB_DEMAND_PATH, b"");
+    if let Some((reason, mut png)) = stock_preview(app) {
+        if let Some((legacy, bg, meta)) = openpilot_mapsd::preview::follow_layers(&png) {
+            let args = url::form_urlencoded::parse(query.as_bytes());
+            if args.clone().any(|(k, v)| k == "follow" && v == "1") {
+                let id = args.filter(|(k, _)| k == "bg").map(|(_, v)| v).next();
+                let Some(value) =
+                    stock_web::camera(meta, bg, id.as_deref(), crate::egpu_library::monotonic())
+                else {
+                    return preview_response("route_match", Vec::new(), head);
+                };
+                let mut response = json_reply(StatusCode::OK, &value, head, true);
+                response.headers_mut().insert(
+                    "X-Nav-Map-Status",
+                    header::HeaderValue::from_static("ready"),
+                );
+                return response;
+            }
+            png.truncate(legacy.len());
+        } else if png.ends_with(b"FOL1") {
+            return preview_response("route_match", Vec::new(), head);
+        }
+        return preview_response(&reason, png, head);
+    }
     let bytes = if fresh(PREVIEW_PATH) {
         std::fs::read(PREVIEW_PATH).ok()
     } else {
@@ -305,28 +363,9 @@ fn preview(app: &Application, head: bool) -> Response<Body> {
     };
     let Some(bytes) = bytes else {
         let onroad = read_text(params(app).as_ref(), "IsOnroad") == "1";
-        let mut result = response(StatusCode::NO_CONTENT, Vec::new(), "image/png", head);
-        let headers = result.headers_mut();
-        headers.insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
-        headers.insert(
-            "X-Nav-Map-Status",
-            header::HeaderValue::from_static(if onroad { "waiting" } else { "offroad" }),
-        );
-        return result;
+        return preview_response(if onroad { "waiting" } else { "offroad" }, Vec::new(), head);
     };
-    let mut result = response(StatusCode::OK, bytes, "image/png", head);
-    let headers = result.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store"),
-    );
-    if let Ok(reason) = header::HeaderValue::from_str(&preview_reason()) {
-        headers.insert("X-Nav-Map-Status", reason);
-    }
-    result
+    preview_response(&preview_reason(), bytes, head)
 }
 
 pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Response<Body> {
@@ -365,7 +404,7 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
             result
         }
         "/api/navigation/search" => search(&request, &app, head).await,
-        "/api/navigation/map.png" => preview(&app, head),
+        "/api/navigation/map.png" => preview(&app, head, request.uri().query().unwrap_or("")),
         "/api/navigation/noo" => {
             let state = noo_state(&app, request.uri().query().unwrap_or(""));
             json_reply(StatusCode::OK, &state, head, true)
@@ -409,7 +448,10 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
                     StatusCode::OK,
                     &json!({
                         "destination": current(&app),
-                        "map_ready": fresh(PREVIEW_PATH) && preview_reason() == "ready",
+                        "map_ready": stock_preview(&app).map_or_else(
+                            || fresh(PREVIEW_PATH) && preview_reason() == "ready",
+                            |(reason, png)| reason == "ready" && !png.is_empty(),
+                        ),
                         "key_configured": key,
                     }),
                     head,

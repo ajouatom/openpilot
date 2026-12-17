@@ -354,6 +354,19 @@ mod cache_tests {
     use super::*;
 
     #[test]
+    fn stock_route_drive_requires_explicit_opt_in() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        let key = "VehicleNaviRouteDrive";
+        assert_eq!(metadata(key).unwrap().default, Some("0"));
+        assert!(!params.get_bool(key).unwrap());
+        params.put_bool(key, true).unwrap();
+        assert!(params.get_bool(key).unwrap());
+        params.remove(key).unwrap();
+        assert!(!params.get_bool(key).unwrap());
+    }
+
+    #[test]
     fn sees_writes_from_other_handles() {
         let root = tempfile::tempdir().unwrap();
         let first = Params::open(root.path(), "d").unwrap();

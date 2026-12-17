@@ -40,6 +40,22 @@ pub(super) fn usable_trajectories(model: &Model) -> (bool, bool) {
     (longitudinal, lateral)
 }
 
+// Only the winning stock source publishes a fractional cap. An unrelated
+// camera or road limit must keep its own target during a handover.
+fn navigation_speed(nav: openpilot_cereal::custom_capnp::carrot_man::Reader<'_>) -> f64 {
+    let junction = nav.get_stock_junction_target_speed();
+    if junction > 0.
+        && junction <= 145.
+        && nav
+            .get_desired_source()
+            .is_ok_and(|source| source == "stock_turn" || source == "stock_ramp")
+    {
+        f64::from(junction)
+    } else {
+        f64::from(nav.get_desired_speed())
+    }
+}
+
 impl Decoded {
     pub fn read(views: &Views<'_>) -> Result<Self, Error> {
         let navigation = views.navigation()?;
@@ -54,7 +70,7 @@ impl Decoded {
                     traffic_state: navigation.get_traffic_state(),
                     active_carrot: navigation.get_active_carrot(),
                     x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
-                    desired_speed: f64::from(navigation.get_desired_speed()),
+                    desired_speed: navigation_speed(navigation),
                     vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
                     vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
                 })
@@ -276,5 +292,32 @@ mod tests {
             assert_eq!(car.can_valid, !timeout);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod stock_navigation_tests {
+    use super::navigation_speed;
+    use openpilot_cereal::custom_capnp::carrot_man;
+
+    #[test]
+    fn fractional_target_is_scoped_to_the_winning_stock_source() {
+        let mut message = capnp::message::Builder::new_default();
+        let mut nav = message.init_root::<carrot_man::Builder>();
+        nav.set_desired_speed(54);
+        assert_eq!(navigation_speed(nav.reborrow_as_reader()), 54.);
+        for source in ["stock_turn", "stock_ramp"] {
+            nav.set_desired_source(source);
+            nav.set_stock_junction_target_speed(54.75);
+            assert_eq!(navigation_speed(nav.reborrow_as_reader()), 54.75);
+            for invalid in [0., -1., 146., f32::NAN, f32::INFINITY] {
+                nav.set_stock_junction_target_speed(invalid);
+                assert_eq!(navigation_speed(nav.reborrow_as_reader()), 54.);
+            }
+        }
+        nav.set_desired_source("cam");
+        nav.set_desired_speed(30);
+        nav.set_stock_junction_target_speed(54.75);
+        assert_eq!(navigation_speed(nav.reborrow_as_reader()), 30.);
     }
 }

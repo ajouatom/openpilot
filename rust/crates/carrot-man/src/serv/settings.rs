@@ -22,6 +22,8 @@ pub struct Settings {
     pub school_control: bool,
     #[serde(default)]
     pub vehicle_curve_control: bool,
+    #[serde(default)]
+    pub vehicle_route_drive: bool,
     #[serde(default = "default_true")]
     pub vehicle_curve_mpp_control: bool,
     #[serde(default = "default_true")]
@@ -123,6 +125,7 @@ impl Settings {
             vehicle_can_control: integer("VehicleNaviCanControl")?.clamp(0, 3),
             school_control: params.get_bool("VehicleNaviSchoolZoneControl")?,
             vehicle_curve_control: params.get_bool("VehicleNaviCurveControl")?,
+            vehicle_route_drive: params.get_bool("VehicleNaviRouteDrive").unwrap_or(false),
             vehicle_curve_mpp_control: params
                 .get("VehicleNaviCurveMppControl")?
                 .is_none_or(|v| v.is_empty() || v.as_slice() != b"0"),

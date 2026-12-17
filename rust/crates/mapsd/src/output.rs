@@ -22,6 +22,20 @@ pub struct Map {
     pub image: Vec<u8>,
 }
 
+/// Replace a selected route before starting a lookup for a different turn.
+/// An invalid record is also a withdrawal for peers caching the last image.
+pub fn withdraw(path: &Path) -> io::Result<()> {
+    write(
+        path,
+        &Map {
+            rendered_ns: 0,
+            route_id: 0,
+            valid: false,
+            image: vec![0; MAP_BYTES],
+        },
+    )
+}
+
 pub fn write(path: &Path, map: &Map) -> io::Result<()> {
     let mut bytes = Vec::with_capacity(HEADER + MAP_BYTES);
     bytes.extend_from_slice(MAGIC);
@@ -82,9 +96,27 @@ fn usable(map: &Map, now_ns: u64) -> bool {
             .is_some_and(|age| age < 500_000_000)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Availability {
+    Live,
+    Withdrawn,
+    Missing,
+}
+
+// Read a single header so withdrawal cannot race a new render.
+pub(crate) fn availability(path: &Path, now_ns: u64) -> Availability {
+    match open_map(path) {
+        Some((_, map)) if usable(&map, now_ns) => Availability::Live,
+        Some((_, map)) if !map.valid && map.rendered_ns == 0 && map.route_id == 0 => {
+            Availability::Withdrawn
+        }
+        _ => Availability::Missing,
+    }
+}
+
 /// Whether the model has a route map now, from the header alone (screens).
 pub fn live(path: &Path, now_ns: u64) -> bool {
-    open_map(path).is_some_and(|(_, map)| usable(&map, now_ns))
+    availability(path, now_ns) == Availability::Live
 }
 
 fn changed_at(path: &Path, last_render: &mut Option<u64>, now_ns: u64) -> Option<Vec<u8>> {
@@ -107,6 +139,7 @@ fn changed_at(path: &Path, last_render: &mut Option<u64>, now_ns: u64) -> Option
 
 #[cfg(test)]
 mod tests {
+    use super::{availability, withdraw, Availability};
     #[test]
     fn unchanged_maps_expire_once_and_recover_after_a_new_render() {
         use super::{changed_at, write, Map, MAP_BYTES};
@@ -140,6 +173,13 @@ mod tests {
         write(&path, &map).unwrap();
         assert_eq!(changed_at(&path, &mut last, 1).unwrap(), blank);
         map.rendered_ns = now;
+        write(&path, &map).unwrap();
+        assert_eq!(changed_at(&path, &mut last, now).unwrap(), map.image);
+
+        withdraw(&path).unwrap();
+        assert_eq!(availability(&path, now), Availability::Withdrawn);
+        assert_eq!(changed_at(&path, &mut last, now).unwrap(), blank);
+        assert!(changed_at(&path, &mut last, now).is_none());
         write(&path, &map).unwrap();
         assert_eq!(changed_at(&path, &mut last, now).unwrap(), map.image);
 

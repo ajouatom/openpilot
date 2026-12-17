@@ -133,9 +133,10 @@ impl Navigation {
 
     pub fn update_route(&mut self, input: &Input<'_>) -> Result<(), Error> {
         if let Some(data) = input.segment {
-            // EV4 wraps padding after sparse route updates. Padding supplies no
-            // new route evidence and must not renew the existing route timeout.
-            let padding = self.ev4
+            // EV4 and Tucson wrap padding after sparse route updates. Padding
+            // supplies no new route evidence and must not renew the existing
+            // route timeout or reset the curve route (2026-12-12 drive).
+            let padding = (self.ev4 || self.tucson)
                 && (1..=8).all(|index| {
                     data.get(format!("BYTE_{index}").as_str())
                         .copied()

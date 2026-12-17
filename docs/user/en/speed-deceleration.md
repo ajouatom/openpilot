@@ -20,7 +20,7 @@ separate work.
 > [!NOTE]
 > This is the canonical English user guide maintained with the `carrot-wip` code. When user-visible behavior changes, update this document together with the related code and tests.
 
-This page explains all **23 speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
+This page explains the **speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
 
 Change them in **Carrot Web → Settings → Driving control → Speed and deceleration**.
 
@@ -298,10 +298,11 @@ If there is no slowing, check mode 2+, event type 22, remaining distance, road c
 <a id="curve-turn"></a>
 ## 4. Curves and turns
 
-There are three distinct sources:
+The following sources can affect the speed through a curve.
 
 - **Vision curve speed** from predicted yaw rate and speed
 - **Route-turn speed** from route/turn input
+- **Stock route speed** from a confirmed turn or exit
 - **Applied model driving speed** from the model's overall desired velocity
 
 Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. openpilot cannot steer a U-turn, so the driver turns: ATC chimes the turn sound once 150 m before it and slows only to the turn speed (`AutoTurnControlSpeedTurn`); the original slowed to 1 km/h, a crawl in the middle of the lane. Arrival does not slow the car: the destination may be mid-lane or inside a car park, so the navigation announces it and the driver decides where to stop.
@@ -311,6 +312,18 @@ Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. op
 **Accelerator before a turn:** pressing the accelerator under a curve limit keeps that speed as a floor. Within 150 m of a navigation left, right or U-turn the floor, once the pedal is released, follows the curve limit down at no more than 1.3 times it and does not rise again for that limit. While the pedal is pressed it is not limited. Forks and curves away from a turn are unchanged.
 
 **Sparse route lines:** on open roads the navigation polyline has vertices 130-530 m apart, so a gentle curve arrives as one bent vertex. A vertex bending 40° or less is spread over a quarter of its shorter neighbouring segment (6-60 m) instead of read as a kink; a sharper one (a junction turn) stays a corner. The ramp from 중부대로 up to 성남이천로 (a real radius of about 365 m) had been read as a 31 m corner and limited to 24 km/h.
+
+<a id="vnavi-route-drive"></a>
+### vNAVI Route Driving
+
+**Driving → Speed & Decel → Curve & Turn → vNAVI Route Driving** (`VehicleNaviRouteDrive`, off by default) uses Tucson NX4 stock guidance. External routes and Carrot Web destinations take priority. An app supplying just a speed limit can coexist with stock guidance.
+
+A road preview alone cannot request slowing. A turn or exit on the current stock route must match one map junction in direction and distance. The match can supply a local route to the navigation model and limit speed under these conditions.
+
+- City turns use `AutoTurnControlSpeedTurn` when `AutoTurnControl` is 2 or 3.
+- Exits require stock curve and ramp curve slowing, a turn signal toward the exit and a stock ramp speed target.
+
+Rerouting or pressing either pedal releases this junction limit. Other speed limits can still apply. This experimental feature has limited road validation.
 
 ### `AutoCurveSpeedFactor`
 

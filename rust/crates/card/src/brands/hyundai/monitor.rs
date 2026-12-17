@@ -185,11 +185,22 @@ impl Monitor {
                             false,
                             now,
                         )?;
-                        inputs.capture(
-                            (Channel::Pt, "NEW_MSG_4B0", "navi_ramp_4b0"),
-                            false,
-                            now,
-                        )?;
+                        // Tucson: ramp PROSHORT arrives on 0x4DC; fall back to 0x4B0
+                        // when the installed DBC predates NEW_MSG_4DC.
+                        let tucson_4dc = config.candidate
+                            == super::navigation::TUCSON_RAMP_CANDIDATE
+                            && inputs.capture(
+                                (Channel::Pt, "NEW_MSG_4DC", "navi_ramp_4b0"),
+                                false,
+                                now,
+                            )?;
+                        if !tucson_4dc {
+                            inputs.capture(
+                                (Channel::Pt, "NEW_MSG_4B0", "navi_ramp_4b0"),
+                                false,
+                                now,
+                            )?;
+                        }
                         inputs.capture(
                             (Channel::Pt, "NEW_MSG_4B8", "navi_profile_4b8"),
                             false,

@@ -109,8 +109,8 @@ impl GuidanceHold {
             return;
         };
         // An explicit reroute is different from a missing periodic update.
-        // Never restore the previous instruction over an off-route indication.
-        if candidate.control.off_route {
+        // TMAP can signal rerouting without setting offRoute.
+        if candidate.control.off_route || candidate.control.rerouting {
             self.latch = None;
             return;
         }
@@ -134,6 +134,7 @@ impl GuidanceHold {
                     && p.lifecycle == Lifecycle::Guiding
                     && candidate.lifecycle == Lifecycle::Guiding
                     && !p.control.off_route
+                    && !p.control.rerouting
                     && p.control.current.present
                     && recent_turn(p, now)
             }) else {

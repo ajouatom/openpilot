@@ -316,6 +316,7 @@
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
                 "ApplyModelSpeed",
+                "VehicleNaviRouteDrive",
                 "VehicleNaviCurveControl",
                 "VehicleNaviCurveMppControl",
                 "VehicleNaviRampCurveControl",
@@ -1543,6 +1544,24 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "순정 내비 (vNAVI)",
+      "name": "VehicleNaviRouteDrive",
+      "title": "vNAVI 경로주행",
+      "descr": "투싼 NX4의 순정 내비 회전·진출 안내를 지도와 대조해 주변 경로를 표시하고 내비 모델에 전달합니다. 자동 턴 또는 램프 커브 감속 설정에 따라 속도도 낮출 수 있습니다. 외부 경로와 당근웹 목적지가 우선합니다. 시험 기능이며 기본 꺼짐입니다.",
+      "egroup": "Stock Navi (vNAVI)",
+      "etitle": "vNAVI Route Driving",
+      "edescr": "Match stock turns and exits on the Tucson NX4 to nearby roads for the map and navigation model. Depending on automatic turn and ramp curve settings, this can also slow the car. External routes and Carrot Web destinations take priority. Experimental, off by default.",
+      "cgroup": "原车导航",
+      "ctitle": "vNAVI 路线行驶",
+      "cdescr": "将途胜 NX4 原车导航的转弯和出口提示与地图道路匹配，显示局部路线并提供给导航模型。根据自动转弯和匝道弯道设置，车辆也可能减速。外部路线和网页目的地优先。实验功能，默认关闭。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "감속제어",
