@@ -145,7 +145,7 @@ impl Recovery {
             )));
         }
         fs::remove_file(&path).map_err(|error| crate::state::io_error(error, &path))?;
-        println!("[repo_update] removed abandoned index.lock after checking Git processes");
+        println!("[repo_update] removed abandoned {name} after checking Git processes");
         Ok(true)
     }
 }

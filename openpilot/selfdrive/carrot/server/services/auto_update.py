@@ -8,14 +8,14 @@ import time
 
 from openpilot.common.async_process import prepare_repo, run_locked_thread, run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
-from .git_config import prepare_git_pull
+from .git_config import fast_forward_args, prepare_git_pull
 from .git_state import read_auto_update_state, write_auto_update_event, write_git_pull_time
 from .git_status import REPO_DIR, clear_git_status_cache, get_git_status
 from .web_settings import read_web_settings
 
 # Device-side auto update. Runs inside carrot_server (always_run), so it works
 # whenever the device is on — no browser/web tab needed. Mirrors the manual
-# "git pull" tool (hard reset + pull). An optional reboot is armed only when
+# "git pull" tool (fast-forward only). An optional reboot is armed only when
 # the pull actually changes HEAD, then waits for the configured condition.
 AUTO_UPDATE_POLL_INTERVAL = 60.0
 AUTO_UPDATE_COOLDOWN = 300.0       # min seconds between pulls
@@ -23,7 +23,6 @@ AUTO_UPDATE_INITIAL_DELAY = 0.0
 AUTO_UPDATE_READY_DELAY = 10.0
 AUTO_REBOOT_POLL_INTERVAL = 0.1
 AUTO_REBOOT_DISENGAGED_DELAY = 1.0
-RESET_TIMEOUT = 120.0
 PULL_TIMEOUT = 180.0
 GIT_INFO_TIMEOUT = 10.0    # cheap rev-parse/log/diff lookups
 NOTIFY_TIMEOUT = 4.0       # CWP push POST (fire-and-forget)
@@ -444,24 +443,9 @@ async def _run_git_pull(target_head: str) -> tuple[bool, bool, str]:
     _record_error("state_write_failed", "Unable to save automatic-update attempt")
     return False, False, ""
 
-  # Keep the existing hard-reset behavior, but never pull or reboot if it fails.
-  reset_rc, reset_out = await _git(["reset", "--hard"], RESET_TIMEOUT)
-  if reset_rc != 0:
-    if "index.lock" in reset_out and "File exists" in reset_out:
-      raise RepoBusyError(reset_out)
-    _record_error(
-      "reset_failed",
-      reset_out,
-      attempted_at=attempted_at,
-      old_head=old_head,
-      target_head=target_head,
-      reset_rc=reset_rc,
-    )
-    return False, False, ""
-
   # Apply only the selected branch's pinned commit. FETCH_HEAD can be rewritten
   # by another fetch and must never determine which branches get merged.
-  pull_rc, pull_out = await _git(["merge", "--ff-only", target_head], PULL_TIMEOUT)
+  pull_rc, pull_out = await _git(fast_forward_args(target_head), PULL_TIMEOUT)
   if pull_rc != 0:
     if "index.lock" in pull_out and "File exists" in pull_out:
       raise RepoBusyError(pull_out)
@@ -471,7 +455,7 @@ async def _run_git_pull(target_head: str) -> tuple[bool, bool, str]:
       attempted_at=attempted_at,
       old_head=old_head,
       target_head=target_head,
-      reset_rc=reset_rc,
+      reset_rc=None,
       pull_rc=pull_rc,
     )
     return False, False, ""
@@ -483,7 +467,7 @@ async def _run_git_pull(target_head: str) -> tuple[bool, bool, str]:
     "old_head": old_head,
     "new_head": new_head,
     "target_head": target_head,
-    "reset_rc": reset_rc,
+    "reset_rc": None,
     "pull_rc": pull_rc,
   }
   if not new_head:

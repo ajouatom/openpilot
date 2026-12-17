@@ -380,7 +380,7 @@ def test_pull_applies_only_selected_model_despite_multiple_fetch_heads(web_dispa
   assert git(device, "branch", "--show-current") == "carrot-wip"
   assert git(device, "config", "--get-all", "branch.carrot-wip.merge") == "refs/heads/carrot-wip"
   assert not (device / "other-model.txt").exists()
-  assert ["git", "merge", "--ff-only", expected] in commands
+  assert ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", expected] in commands
 
 
 def test_ambiguous_tracking_without_exact_branch_does_not_guess_model(tmp_path):
@@ -430,7 +430,7 @@ def test_auto_update_repairs_tracking_and_ignores_unrelated_fetch(web_dispatcher
   assert events == ["pulling", "updated"]
   assert git(device, "rev-parse", "HEAD") == expected
   assert not (device / "other-model.txt").exists()
-  assert ["git", "merge", "--ff-only", expected] in commands
+  assert ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", expected] in commands
 
 
 def test_recovery_pull_uses_same_selected_branch_repair(tmp_path, monkeypatch):
@@ -585,3 +585,55 @@ def test_shallow_status_reads_tracking_tip_without_downloading_it(tmp_path, monk
   assert status["behind"] == 1
   assert git(device, "rev-parse", "@{upstream}") == before
   assert git(device, "cat-file", "-e", tip, check=False).returncode != 0
+
+
+@pytest.mark.parametrize("api", ["job", "sync", "auto", "recovery", "device"])
+def test_pull_preserves_conflicting_index_and_worktree(web_dispatcher, api, monkeypatch):
+  from openpilot.selfdrive.carrot.server.services import auto_update, git_config
+
+  dispatcher, device, commands = web_dispatcher
+  before = git(device, "rev-parse", "HEAD")
+  git(device, "config", "merge.autoStash", "true")
+  (device / "version.txt").write_text("staged edit\n")
+  git(device, "add", "version.txt")
+  (device / "version.txt").write_text("unstaged edit\n")
+  (device / "private.txt").write_text("local file\n")
+
+  if api in ("job", "sync"):
+    assert not dispatch(dispatcher, api, "git_pull")["ok"]
+  elif api == "recovery":
+    monkeypatch.chdir(device)
+    assert git_config.main() != 0
+  else:
+    rc, output, target = prepare_git_pull(str(device))
+    assert rc == 0, output
+    if api == "auto":
+      monkeypatch.setattr(auto_update, "REPO_DIR", str(device))
+      monkeypatch.setattr(auto_update, "read_auto_update_state", dict)
+      monkeypatch.setattr(auto_update, "write_auto_update_event", lambda status, **fields: {"status": status})
+      errors = []
+      monkeypatch.setattr(auto_update, "_record_error", lambda code, *args, **kwargs: errors.append(code))
+      assert asyncio.run(auto_update._run_git_pull(target)) == (False, False, "")
+      assert errors == ["pull_failed"]
+    else:
+      helper = Path(__file__).resolve().parents[5] / "rust/tools/device_stage_update.sh"
+      result = subprocess.run(["bash", str(helper), "--root", str(device), "--target", target, "--ff-only"], capture_output=True)
+      assert result.returncode != 0
+
+  assert not any(cmd[:2] == ["git", "reset"] for cmd in commands)
+  assert git(device, "rev-parse", "HEAD") == before
+  assert git(device, "show", ":version.txt") == "staged edit"
+  assert (device / "version.txt").read_text() == "unstaged edit\n"
+  assert (device / "private.txt").read_text() == "local file\n"
+  assert git(device, "stash", "list") == ""
+
+
+def test_device_checkout_honors_explicit_local_ref(tmp_path):
+  _, remote, device = checkout(tmp_path)
+  before = git(device, "rev-parse", "HEAD")
+  git(device, "branch", "local-work")
+  git(device, "fetch", remote.as_uri(), "refs/heads/carrot-wip:refs/remotes/origin/local-work")
+  helper = Path(__file__).resolve().parents[5] / "rust/tools/device_stage_update.sh"
+  subprocess.run(["bash", str(helper), "--root", str(device), "--target", "refs/heads/local-work", "--branch", "local-work"], check=True)
+  assert git(device, "branch", "--show-current") == "local-work"
+  assert git(device, "rev-parse", "HEAD") == before

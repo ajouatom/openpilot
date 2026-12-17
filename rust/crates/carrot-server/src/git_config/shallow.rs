@@ -142,7 +142,7 @@ pub(super) fn fetch_branch(
     // Publish the advertised tip only after the fetch and any ancestry check.
     git(
         repository,
-        &["update-ref", &target, expected],
+        &["update-ref", "--no-deref", &target, expected],
         Options::default(),
     )?;
     Ok(())

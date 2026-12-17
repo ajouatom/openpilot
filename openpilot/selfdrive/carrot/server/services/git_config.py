@@ -120,7 +120,7 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
         fetch(f"--deepen={deepen}")
       if not ancestor(before, expected):
         raise GitConfigError(f"Cannot fast-forward to {selected_remote}/{target}: local HEAD is ahead, has diverged, or is beyond the shallow history limit. Local HEAD was preserved.")
-      git("update-ref", tracking_ref, expected)
+      git("update-ref", "--no-deref", tracking_ref, expected)
 
     obsolete = []
     for spec in specs:
@@ -195,6 +195,11 @@ def prepare_git_pull(repo_dir: str) -> tuple[int, str, str]:
     return 1, output + "\n" + str(exc), ""
 
 
+def fast_forward_args(target: str) -> list[str]:
+  """Apply the pinned commit without stashing or discarding local edits."""
+  return ["--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", target]
+
+
 def main() -> int:
   """Recovery terminal entry point; caller holds the repository lock."""
   import os
@@ -204,7 +209,7 @@ def main() -> int:
   if rc:
     return rc
   return subprocess.call(
-    ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", target],
+    ["git", *fast_forward_args(target)],
     **child_lock_kwargs(),
   )
 

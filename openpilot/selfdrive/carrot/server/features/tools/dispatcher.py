@@ -29,7 +29,7 @@ from openpilot.system.hardware import HARDWARE
 
 from ...config import PARAMS_BACKUP_PATH
 from ...services.auto_update import clear_recovered_git_ref_error
-from ...services.git_config import prepare_git_pull, repair_git_config
+from ...services.git_config import fast_forward_args, prepare_git_pull, repair_git_config
 from ...services.git_state import did_git_pull_update, write_git_pull_time
 from ...services.git_status import clear_git_status_cache
 from ...services.params import HAS_PARAMS, Params, ParamKeyType, get_all_param_values_for_backup
@@ -297,18 +297,11 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       if rc_config:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_config))
         return
-      jobs.progress(job, message="git reset --hard", current=1, total=2)
-      jobs.append(job, "$ git reset --hard\n")
-      rc_reset = await jobs.stream_exec(job, ["git", "reset", "--hard"], cwd=repo_dir, timeout=120)
-      if rc_reset != 0:
-        jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_reset))
-        return
-
       rc_before, before_out = await jobs.capture_exec(["git", "rev-parse", "HEAD"], cwd=repo_dir, timeout=10)
       before_head = before_out.strip() if rc_before == 0 else ""
       jobs.append(job, "\n$ git pull\n")
-      jobs.progress(job, message="git pull", current=2, total=2)
-      rc = await jobs.stream_exec(job, ["git", "merge", "--ff-only", target_head], cwd=repo_dir, timeout=180)
+      jobs.progress(job, message="git pull", current=1, total=1)
+      rc = await jobs.stream_exec(job, ["git", *fast_forward_args(target_head)], cwd=repo_dir, timeout=180)
       rc_after, after_out = await jobs.capture_exec(["git", "rev-parse", "HEAD"], cwd=repo_dir, timeout=10)
       after_head = after_out.strip() if rc_after == 0 else ""
       clear_git_status_cache()
@@ -863,7 +856,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
       rc_before, before_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       before_head = before_out.strip() if rc_before == 0 else ""
-      rc, out = run(["git", "merge", "--ff-only", target_head], cwd=REPO_DIR)
+      rc, out = run(["git", *fast_forward_args(target_head)], cwd=REPO_DIR)
       out = (out_config + "\n" + out).strip()
       rc_after, after_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       after_head = after_out.strip() if rc_after == 0 else ""

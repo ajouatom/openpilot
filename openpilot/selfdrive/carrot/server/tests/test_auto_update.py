@@ -211,7 +211,6 @@ def test_failed_fetch_never_uses_stale_behind_count():
 def test_git_pull_reports_success_without_arming_reboot_when_nothing_changed(monkeypatch):
   responses = iter([
     (0, "old-head"),
-    (0, "HEAD is now at old-head"),
     (0, "Already up to date."),
     (0, "old-head"),
     (0, "old-head"),
@@ -234,7 +233,6 @@ def test_git_pull_reports_success_without_arming_reboot_when_nothing_changed(mon
 def test_git_pull_reports_actual_update_and_records_pull_time(monkeypatch):
   responses = iter([
     (0, "old-head"),
-    (0, "HEAD is now at old-head"),
     (0, "Updating old-head..new-head\nFast-forward\n 2 files changed"),
     (0, "new-head"),
     (0, "new-head"),
@@ -258,14 +256,13 @@ def test_git_pull_reports_actual_update_and_records_pull_time(monkeypatch):
 
   assert asyncio.run(auto_update._run_git_pull("new-head")) == (True, True, "new-head")
   assert recorded == [("alert", False), ("time", None), ("notify", "old-head")]
-  assert ["merge", "--ff-only", "new-head"] in commands
-  assert not any(args[0] == "pull" for args in commands)
+  assert ["--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", "new-head"] in commands
+  assert not any(args[0] in ("pull", "reset") for args in commands)
 
 
 def test_git_pull_failure_is_persisted_and_never_reports_update(monkeypatch):
   responses = iter([
     (0, "old-head"),
-    (0, "HEAD is now at old-head"),
     (1, "fatal: unable to access remote"),
   ])
   errors = []
@@ -283,7 +280,7 @@ def test_git_pull_failure_is_persisted_and_never_reports_update(monkeypatch):
   assert errors[0][0:2] == ("pull_failed", "fatal: unable to access remote")
   assert errors[0][2]["old_head"] == "old-head"
   assert errors[0][2]["target_head"] == "new-head"
-  assert errors[0][2]["reset_rc"] == 0
+  assert errors[0][2]["reset_rc"] is None
   assert errors[0][2]["pull_rc"] == 1
 
 
@@ -327,7 +324,6 @@ def test_same_target_that_already_requested_reboot_is_blocked_before_git_pull(mo
 def test_git_pull_requires_new_head_to_match_upstream(monkeypatch):
   responses = iter([
     (0, "old-head"),
-    (0, "HEAD is now at old-head"),
     (0, "Updating old-head..unexpected-head\nFast-forward"),
     (0, "unexpected-head"),
     (0, "expected-head"),
