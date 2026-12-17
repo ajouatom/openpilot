@@ -27,6 +27,7 @@ def clock(monkeypatch):
 
 def planner():
   value = CarrotPlanner.__new__(CarrotPlanner)
+  value.signal_detection_suspended = False
   value.trafficState_carrot = 0
   value.soft_hold_active = 0
   value.xState = XState.e2eCruise
