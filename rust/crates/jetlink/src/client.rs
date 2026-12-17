@@ -36,7 +36,28 @@ pub trait Transport: Send + 'static {
     fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
         self.send(&parts.concat(), deadline)
     }
+    #[doc(hidden)]
+    fn send_primary(
+        &mut self,
+        parts: [&[u8]; 3],
+        deadline: Deadline,
+        _trace: &mut FrameTrace,
+    ) -> Result<(), Error> {
+        if parts[1].is_empty() && parts[2].is_empty() {
+            self.send(parts[0], deadline)
+        } else {
+            self.send_parts(parts, deadline)
+        }
+    }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error>;
+    #[doc(hidden)]
+    fn receive_traced(
+        &mut self,
+        deadline: Deadline,
+        _trace: Option<&mut FrameTrace>,
+    ) -> Result<Message, Error> {
+        self.receive(deadline)
+    }
     #[doc(hidden)]
     fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
         None
@@ -56,8 +77,23 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
         (**self).send_parts(parts, deadline)
     }
+    fn send_primary(
+        &mut self,
+        parts: [&[u8]; 3],
+        deadline: Deadline,
+        trace: &mut FrameTrace,
+    ) -> Result<(), Error> {
+        (**self).send_primary(parts, deadline, trace)
+    }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
         (**self).receive(deadline)
+    }
+    fn receive_traced(
+        &mut self,
+        deadline: Deadline,
+        trace: Option<&mut FrameTrace>,
+    ) -> Result<Message, Error> {
+        (**self).receive_traced(deadline, trace)
     }
     fn partial_receive(&self) -> Option<(Option<u16>, usize, Option<u32>)> {
         (**self).partial_receive()
@@ -728,6 +764,7 @@ impl<T: Transport> Client<T> {
             .ok_or(Error::Contract("sequence exhausted"))?;
         Ok(self.sequence)
     }
+    #[allow(clippy::too_many_arguments)]
     fn send_inference(
         &mut self,
         payload_len: usize,
@@ -735,6 +772,7 @@ impl<T: Transport> Client<T> {
         flags: u32,
         warped: &[u8],
         deadline: Deadline,
+        trace: &mut FrameTrace,
         append: impl FnOnce(&mut Vec<u8>),
     ) -> Result<u32, Error> {
         let sequence = self.next_sequence()?;
@@ -760,9 +798,14 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("wire payload length"));
         }
         bytes.resize(staged + pad, 0);
-        let sent = if direct {
-            self.transport
-                .send_parts([&bytes[..prefix], warped, &bytes[prefix..]], deadline)
+        let sent = if gadget {
+            trace.wire_seq = Some(sequence);
+            let parts = if direct {
+                [&bytes[..prefix], warped, &bytes[prefix..]]
+            } else {
+                [bytes.as_slice(), &[], &[]]
+            };
+            self.transport.send_primary(parts, deadline, trace)
         } else {
             self.transport.send(bytes, deadline)
         };
@@ -784,7 +827,10 @@ impl<T: Transport> Client<T> {
     ) -> Result<Message, Error> {
         loop {
             deadline.remaining()?;
-            let message = match self.transport.receive(deadline) {
+            let message = match self
+                .transport
+                .receive_traced(deadline, trace.as_deref_mut())
+            {
                 Ok(message) => message,
                 Err(error) => {
                     if let Some(trace) = trace.as_deref_mut() {
@@ -1452,7 +1498,7 @@ impl<T: Transport> Client<T> {
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
         trace.stage("usb_send");
         let send_started = Instant::now();
-        let seq = self.send_inference(size, frame, flags, warped, deadline, |bytes| {
+        let seq = self.send_inference(size, frame, flags, warped, deadline, trace, |bytes| {
             for value in controls {
                 bytes.extend(value.to_le_bytes());
             }
@@ -1479,7 +1525,13 @@ impl<T: Transport> Client<T> {
             }
         }
         trace.stage("usb_receive");
+        if let Some(usb) = &mut trace.usb {
+            usb.owner_receive_ns = Some(crate::now_ns());
+        }
         let response = self.expect_traced(9, seq, deadline, Some(trace))?;
+        if let Some(usb) = &mut trace.usb {
+            usb.owner_response_ns = Some(crate::now_ns());
+        }
         trace.stage("usb_response_validation");
         if response.payload.len() >= 20 {
             trace.peer_us = Some([8, 12, 16].map(|offset| wire::word(&response.payload, offset)));
@@ -1918,6 +1970,7 @@ mod tests {
                         9,
                         &camera,
                         Deadline::after(Duration::from_secs(1))?,
+                        &mut FrameTrace::new(6373),
                         |out| out.extend_from_slice(&tail),
                     )?;
                     let staged = client.infer_tx.len();
@@ -2020,6 +2073,7 @@ mod tests {
             &mut trace,
         )?;
         assert_eq!(result, values);
+        assert_eq!(trace.wire_seq, Some(3));
         assert_eq!(trace.aux_in_flight, Some(17));
         assert_eq!(trace.aux_messages, 2);
         assert!(trace.aux_bytes > 2 * bulk.len());
@@ -2071,6 +2125,7 @@ mod tests {
         );
         assert!(matches!(result, Err(Error::Closed)));
         assert!(client.transport.closed);
+        assert_eq!(trace.wire_seq, Some(1));
         assert_eq!(trace.aux_messages, 1);
         assert_eq!(trace.aux_in_flight, Some(17));
         assert!(client.aux_schedule.deferred.is_none());

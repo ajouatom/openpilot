@@ -3,9 +3,7 @@ use crate::{
     fault::{Diagnostics, FrameTrace},
     rpc, Deadline, Error,
 };
-use openpilot_logging::{
-    log_site, producer::Factory, runtime::RuntimeDiagnostics, Fields, Number, Value,
-};
+use openpilot_logging::{log_site, producer::Factory, runtime::RuntimeDiagnostics, Number};
 use std::{
     fs,
     io::Read,
@@ -219,7 +217,6 @@ fn thread_cpu_ms() -> f64 {
 /// (component `jetlinkd`), with the same metric names where the meaning is the
 /// same. `ipc_receive_ms` includes the normal idle wait for modeld's request.
 struct FrameTimes {
-    frame: u32,
     receive_ms: f64,
     request_bytes: usize,
     exchange_ms: f64,
@@ -254,14 +251,6 @@ impl FrameTimes {
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
             .collect()
-    }
-    fn context(&self) -> Fields {
-        [(
-            "frame_id".to_owned(),
-            Value::Integer(i128::from(self.frame)),
-        )]
-        .into_iter()
-        .collect()
     }
 }
 
@@ -522,7 +511,6 @@ fn serve(
                         };
                         let finished = Instant::now();
                         let times = FrameTimes {
-                            frame,
                             receive_ms: ms(loop_started, received),
                             request_bytes: payload.len(),
                             exchange_ms: exchange.as_secs_f64() * 1000.0,
@@ -537,7 +525,7 @@ fn serve(
                             logger,
                             log_site!(),
                             times.metrics(),
-                            times.context(),
+                            trace.context(),
                         );
                     }
                 }
@@ -569,7 +557,6 @@ mod frame_times_tests {
     #[test]
     fn metrics_use_carrots_names_and_add_the_peer_report_only_when_known() {
         let mut times = FrameTimes {
-            frame: 77,
             receive_ms: 12.0,
             request_bytes: 1000,
             exchange_ms: 41.5,
@@ -599,6 +586,6 @@ mod frame_times_tests {
             names(&times)[7..],
             ["server_gpu_ms", "server_queue_ms", "server_total_ms"]
         );
-        assert_eq!(times.context().len(), 1);
+        assert_eq!(FrameTrace::new(77).context().len(), 1);
     }
 }
