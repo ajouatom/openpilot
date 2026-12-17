@@ -188,6 +188,8 @@ The BSD classifier preserves the annotated area's aspect ratio by padding it to 
 
 ATC has no extra one-second wait after detecting a solid line. When a new lane opens on the right, `0` blocks yellow markings but can allow an automatic lane change at a white solid line or a marking of unknown color if other conditions are met. Both `1` and `2` block automatic starts at solid lines. When the marking becomes dashed, ATC still checks the marking and surrounding traffic for about 0.2 seconds.
 
+Right ATC applies the same setting to a new lane that opens after a lane change. It must confirm the previous crossing and completion, detect the rightmost lane again, and recheck traffic and blind spots as the new lane opens. An opening that remains visible from the previous maneuver does not count as a new one.
+
 The camera or vehicle can misclassify markings, and value `2` does not make crossing a solid line safe or legal. The driver must verify road markings and applicable traffic rules.
 
 ### Turn-signal lever (Hyundai CAN-FD)
