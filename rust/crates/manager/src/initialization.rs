@@ -50,6 +50,7 @@ pub fn initialize(
     crate::parameters::migrate_nav_model_command(params)?;
     crate::parameters::migrate_map_car_heading(params)?;
     crate::parameters::migrate_atc_lane_defaults(params)?;
+    crate::parameters::migrate_vehicle_navi_speed_ctrl_end(params)?;
     std::env::remove_var("CARROT_DM_MODE");
     set_defaults(params, false)?;
     crate::parameters::configure_stopping_speed(params)?;

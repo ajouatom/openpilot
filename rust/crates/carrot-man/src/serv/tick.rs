@@ -251,7 +251,7 @@ impl CarrotServ {
                     car.speed_limit_distance,
                     (
                         camera_target(car.speed_limit * self.settings.safety_factor),
-                        self.settings.control_end,
+                        self.settings.vehicle_control_end,
                     ),
                     self.settings.deceleration,
                 );
@@ -520,6 +520,78 @@ fn cluster_kph(car: &super::types::CarState) -> f64 {
         1.
     };
     car.v_ego * 3.6 / ratio
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::{current_speed, CarrotServ, TickInput};
+    use crate::serv::{settings::Settings, CarState};
+
+    #[test]
+    fn camera_time_follows_the_active_hazard_during_release_and_reacquisition() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for (key, value) in [
+            ("AutoCurveSpeedLowerLimit", "30"),
+            ("AutoNaviSpeedCtrlMode", "2"),
+            ("VehicleSpeedCameraControlMode", "1"),
+            ("AutoNaviSpeedSafetyFactor", "100"),
+            ("AutoNaviSpeedDecelRate", "135"),
+            ("AutoRoadSpeedLimitOffset", "-1"),
+            ("AutoNaviSpeedCtrlEnd", "3"),
+            ("VehicleNaviSpeedCtrlEnd", "12"),
+        ] {
+            params.put(key, value.as_bytes()).unwrap();
+        }
+        let mut s = CarrotServ::new(Settings::read(&params).unwrap());
+        let mut input = TickInput {
+            now: 1.,
+            car: Some(CarState {
+                speed_limit: 60.,
+                speed_limit_distance: 180.,
+                ..CarState::default()
+            }),
+            selfdrive_alive: true,
+            distance_traveled: 0.,
+            vision_speed: 250.,
+            route_speed: 250.,
+            gps: Default::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+        };
+        s.nav.active_count = 80;
+        s.nav.active_sdi_count = 80;
+        let stock = s.tick(input.clone());
+        assert_eq!((stock.source.as_str(), stock.desired_speed), ("hda", 60.));
+        // The external camera takes priority even when its speed is higher.
+        s.nav.speed_type = 1;
+        s.nav.speed_limit = 60.;
+        s.nav.speed_distance = 180.;
+        let external = s.tick(input.clone());
+        assert_eq!(external.source, "cam");
+        assert_eq!(external.desired_speed, current_speed(180., (60., 3.), 1.35));
+
+        input.distance_traveled = 180.;
+        let stock = s.tick(input.clone());
+        assert!(s.speed.external_active);
+        assert_eq!((stock.source.as_str(), stock.desired_speed), ("hda", 60.));
+        input.car.as_mut().unwrap().speed_limit_distance = 0.;
+        assert_eq!(s.tick(input.clone()).source, "road");
+        input.car.as_mut().unwrap().speed_limit_distance = 180.;
+        s.settings.vehicle_control_end = 6.;
+        let next_stock = s.tick(input.clone());
+        assert_eq!(next_stock.source, "hda");
+        assert_eq!(
+            next_stock.desired_speed,
+            current_speed(180., (60., 6.), 1.35)
+        );
+        s.nav.speed_type = 1;
+        s.nav.speed_limit = 60.;
+        s.nav.speed_distance = 180.;
+        let next_external = s.tick(input);
+        assert_eq!(next_external.source, "cam");
+        assert_eq!(next_external.desired_speed, external.desired_speed);
+    }
 }
 
 #[cfg(test)]
