@@ -77,9 +77,9 @@ fn selected_camera(params: &Params) -> Result<Option<Camera>, Error> {
     if !params.get_bool("CarrotVisionActive")? {
         return Ok(None);
     }
-    Ok(Camera::carrot_vision(
+    Ok(Some(Camera::carrot_vision(
         params.get("CarrotVisionStreamCamera")?.as_deref(),
-    ))
+    )))
 }
 
 fn run_carrot_vision(
@@ -125,11 +125,29 @@ fn camera(
         None => Ok::<_, Error>(true),
     };
     let mut jpeg = None;
+    let open_encoders = |encoders: &mut Vec<Video>, width, height| -> Result<(), Error> {
+        let dimensions = (i32::try_from(width)?, i32::try_from(height)?);
+        for encoder in &info.encoders {
+            encoders.push(Video::new(encoder, dimensions)?);
+        }
+        Ok(())
+    };
     let mut mappings = HashMap::new();
     let mut lifecycle = Lifecycle::new(vision_params.is_some(), segment_length);
     while !exit.load(Ordering::Relaxed) && still_selected()? {
-        if !client.connect()? {
-            std::thread::sleep(Duration::from_millis(5));
+        let connected = match client.connect() {
+            // Inactive webcam sources can advertise a zero-size layout.
+            // Keep serving Params so the viewer can recover to road.
+            Err(openpilot_msgq::Error::Invalid(_))
+                if vision_params.is_some() && info.camera != Camera::Road =>
+            {
+                false
+            }
+            result => result?,
+        };
+        if !connected {
+            let delay_ms = if vision_params.is_some() { 100 } else { 5 };
+            std::thread::sleep(Duration::from_millis(delay_ms));
             continue;
         }
         if encoders.is_empty() {
@@ -147,11 +165,8 @@ fn camera(
             if layout.width == 0 || layout.height == 0 {
                 return Err(Error::Contract("source encoder dimensions assertion"));
             }
-            for encoder in &info.encoders {
-                encoders.push(Video::new(
-                    encoder,
-                    (i32::try_from(layout.width)?, i32::try_from(layout.height)?),
-                )?);
+            if vision_params.is_none() {
+                open_encoders(&mut encoders, layout.width, layout.height)?;
             }
             if let Some(service) = info.encoders[0].thumbnail {
                 jpeg = Some((
@@ -163,6 +178,10 @@ fn camera(
         lifecycle.lagging = false;
         while !exit.load(Ordering::Relaxed) && still_selected()? {
             let Some(frame) = client.receive_retained(Duration::from_millis(100))? else {
+                if vision_params.is_some() && !client.is_connected() {
+                    // The producer restarted. Drop the old mappings and codec before reconnecting.
+                    return Ok(());
+                }
                 continue;
             };
             let extra = *frame.metadata();
@@ -197,6 +216,11 @@ fn camera(
             }
             if exit.load(Ordering::Relaxed) || !still_selected()? {
                 break;
+            }
+            // An advertised camera can be silent. Do not start a V4L2 dequeue
+            // worker (and later wait for EOS) without a frame to submit.
+            if encoders.is_empty() {
+                open_encoders(&mut encoders, extra.width, extra.height)?;
             }
             let decision = lifecycle.matching_frame(Frame {
                 buffer_frame_id: descriptor.buffer_frame_id,

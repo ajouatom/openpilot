@@ -49,6 +49,7 @@
   let cameraOverride = null;
   let defaultCamera = ROAD_CAMERA;
   let cameraSwitchPending = false;
+  let roadFallback = false;
   try { cameraOverride = normalizeCamera(window.localStorage.getItem(CAMERA_STORAGE_KEY)); } catch {}
 
   const CARROT_VISION_STATE = {
@@ -103,7 +104,7 @@
   }
 
   window.CarrotVisionCamera = Object.freeze({
-    override: () => cameraOverride,
+    override: () => roadFallback ? ROAD_CAMERA : cameraOverride,
     selected: () => CARROT_VISION_STATE.camera,
     presented: () => CARROT_VISION_STATE.presentedCamera,
     setDefault(value) {
@@ -114,17 +115,30 @@
           : ROAD_CAMERA;
       if (defaultCamera === camera) return;
       defaultCamera = camera;
-      syncSelectedCamera();
+      if (!cameraOverride) {
+        roadFallback = false;
+        syncSelectedCamera();
+      }
     },
     select(value) {
       const camera = normalizeCamera(value);
-      if (cameraOverride === camera) return;
+      if (cameraOverride === camera && !roadFallback) return;
+      roadFallback = false;
       cameraOverride = camera;
       try {
         if (camera) window.localStorage.setItem(CAMERA_STORAGE_KEY, camera);
         else window.localStorage.removeItem(CAMERA_STORAGE_KEY);
       } catch {}
       syncSelectedCamera();
+    },
+    // The accepted peer or the recovery timer already owns this transition.
+    // Keep the saved preference intact and allow an explicit retry.
+    fallbackToRoad(expected) {
+      if (expected === ROAD_CAMERA || CARROT_VISION_STATE.camera !== expected) return;
+      roadFallback = true;
+      CARROT_VISION_STATE.camera = ROAD_CAMERA;
+      cameraSwitchPending = true;
+      emitCameraChange(false);
     },
     notePresented(camera) {
       if (camera !== CARROT_VISION_STATE.camera) return;

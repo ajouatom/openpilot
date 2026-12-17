@@ -8,6 +8,7 @@ use crate::{
     Error,
 };
 use hyper::StatusCode;
+use openpilot_msgq::VisionClient;
 use openpilot_params::Params;
 use std::{
     cell::{Cell, RefCell},
@@ -42,12 +43,16 @@ impl Application {
         let Some(params) = &self.params else {
             return Ok(());
         };
-        params.put(
-            "CarrotVisionStreamCamera",
-            camera.map_or("", Camera::name).as_bytes(),
-        )?;
-        if camera.is_none() || self.active_camera.get().is_none() {
-            params.put_bool("CarrotVisionActive", camera.is_some())?;
+        // Gate off before clearing the selector. An empty selector on an
+        // active legacy session means road, and must not reopen it on close.
+        if let Some(selected) = camera {
+            params.put("CarrotVisionStreamCamera", selected.name().as_bytes())?;
+            if self.active_camera.get().is_none() {
+                params.put_bool("CarrotVisionActive", true)?;
+            }
+        } else {
+            params.put_bool("CarrotVisionActive", false)?;
+            params.put("CarrotVisionStreamCamera", b"")?;
         }
         self.active_camera.set(camera);
         Ok(())
@@ -93,11 +98,11 @@ impl Application {
     }
 
     pub(super) async fn stream(&self, text: &str, remote: SocketAddr) -> Reply {
-        let request = match StreamRequest::parse(text, self.carrot) {
+        let mut request = match StreamRequest::parse(text, self.carrot) {
             Ok(request) => request,
             Err(error) => return internal(&error),
         };
-        let vision_camera = match request.vision_camera(self.carrot) {
+        let mut vision_camera = match request.vision_camera(self.carrot) {
             Ok(camera) => camera,
             Err(error) => return internal(&error),
         };
@@ -129,6 +134,16 @@ impl Application {
         }
         if !foreign.is_empty() && !request.takeover {
             return reply(StatusCode::CONFLICT, "{\"ok\": false, \"code\": \"carrot_vision_busy\", \"error\": \"Carrot Vision is already active on another client\"}".to_owned(), true, false);
+        }
+        // Select the same source for the WebRTC subscriber and the encoder.
+        // Camera discovery is a blocking VisionIPC operation, off the peer loop.
+        if !self.debug && matches!(vision_camera, Some(Camera::Driver | Camera::WideRoad)) {
+            if let Ok(Ok(streams)) =
+                tokio::task::spawn_blocking(|| VisionClient::available_streams("camerad")).await
+            {
+                request.use_available_camera(&streams);
+                vision_camera = request.cameras.first().copied();
+            }
         }
         let session = match Session::new(
             &request,
@@ -165,12 +180,13 @@ impl Application {
             Err(error) => Err(error),
         };
         match answer {
-            Ok(answer) => reply(
-                StatusCode::OK,
-                serde_json::json!({"sdp": answer.sdp, "type": "answer"}).to_string(),
-                true,
-                true,
-            ),
+            Ok(answer) => {
+                let mut reply_body = serde_json::json!({"sdp": answer.sdp, "type": "answer"});
+                if let Some(camera) = vision_camera {
+                    reply_body["camera"] = camera.name().into();
+                }
+                reply(StatusCode::OK, reply_body.to_string(), true, true)
+            }
             Err(error) => {
                 session.value.lock().await.close().await;
                 self.remove(&identifier);

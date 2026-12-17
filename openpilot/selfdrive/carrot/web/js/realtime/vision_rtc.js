@@ -1193,6 +1193,8 @@ function rtcArmFirstFrameTimeout(ms = RTC_INITIAL_FRAME_TIMEOUT_MS, expectedPc =
     RTC_WAIT_FIRST_FRAME_PC = null;
     if (!shouldRunCarrotVisionRealtime() || _rtcConnecting || RTC_PENDING_PC) return;
     if (!rtcHasLiveTrack() || rtcVideoHasRenderableFrame()) return;
+    // A camera can be advertised by camerad without supplying frames.
+    if (rtcConnectionLooksLive(expectedPc)) window.CarrotVisionCamera?.fallbackToRoad(expectedPc.__carrotCamera);
     rtcRecover("establishing", getUIText("no_initial_frame_reconnecting", "No initial frame, reconnecting..."), {
       pc: expectedPc,
       statusText: getUIText("no_initial_frame_reconnecting", "No initial frame, reconnecting..."),
@@ -1343,9 +1345,11 @@ async function rtcConnectOnce(options = {}) {
     // No standby PC. Freeze the last frame on the hold canvas, then tear the old
     // peer down before creating its replacement so recovery never doubles RTP.
     const hadLiveStream = Boolean(previousPc && rtcHasLiveTrack());
-    if (hadLiveStream) rtcCaptureVideoHoldFrame();
+    // A previous camera's image (especially the cabin) must not linger on a switch.
+    const switching = (previousPc?.__carrotCamera || window.CarrotVisionCamera?.presented() || "road") !== camera;
+    if (hadLiveStream && !switching) rtcCaptureVideoHoldFrame();
     await rtcDisconnect({
-      keepVideo: true,
+      keepVideo: !switching,
       preserveTransaction: transaction,
       reason: "replace peer for current connection attempt",
     });
@@ -1438,7 +1442,7 @@ async function rtcConnectOnce(options = {}) {
       rtcArmFirstFrameTimeout(RTC_INITIAL_FRAME_TIMEOUT_MS, pc);
       RTC_FAIL_COUNT = 0;
       rtcResetFreezeWatchdog();
-      if (window.CarrotVisionCamera?.presented() === camera) rtcClearVideoHold();
+      if (window.CarrotVisionCamera?.presented() === pc.__carrotCamera) rtcClearVideoHold();
       startRtcPerfPolling(true);
       collectRtcPerfStats().catch(() => {});
       requestCarrotVisionRender();
@@ -1569,6 +1573,13 @@ async function rtcConnectOnce(options = {}) {
       const mismatchError = new Error("Carrot Vision stream answer belongs to an older attempt");
       mismatchError.code = "vision-answer-attempt-mismatch";
       throw mismatchError;
+    }
+    if (answer.camera === "road" && camera !== "road") {
+      pc.__carrotCamera = "road";
+      rtcClearVideoHold();
+      const video = getRtcVideoElement();
+      if (video) video.srcObject = null;
+      window.CarrotVisionCamera?.fallbackToRoad(camera);
     }
     rtcTrace("answer_received", {
       remoteSdpBytes: answer.sdp?.length || 0,

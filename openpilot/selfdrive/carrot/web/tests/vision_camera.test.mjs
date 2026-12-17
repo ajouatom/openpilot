@@ -15,7 +15,7 @@ const [stateSource, rtcSource] = await Promise.all(
     readFile(new URL(`../js/realtime/${file}`, import.meta.url), "utf8")),
 );
 
-function cameraHarness(storage = new Map()) {
+function cameraHarness(storage = new Map(), answerCamera) {
   const window = Object.assign(new EventTarget(), {
     localStorage: {
       getItem: (key) => storage.get(key),
@@ -42,26 +42,29 @@ function cameraHarness(storage = new Map()) {
     close() { this.closed = true; }
   }
 
+  const timers = new Map();
+  const video = { play: async () => {}, readyState: 0, videoWidth: 0, videoHeight: 0 };
   const context = vm.createContext({
     window,
-    document: { getElementById: () => null },
+    document: { getElementById: (id) => id === "carrotRoadVideo" ? video : null },
     CustomEvent,
     getUIText: (_key, fallback) => fallback,
     shouldRunCarrotVisionRealtime: () => true,
+    isCarrotPageVisible: () => true,
     requestCarrotVisionRender() {},
     RTCPeerConnection: Peer,
-    setTimeout: () => 1,
-    clearTimeout() {},
+    setTimeout: (callback, delay) => { timers.set(callback, delay); return callback; },
+    clearTimeout: (callback) => timers.delete(callback),
     AbortController,
     fetch: async (url, options) => {
       assert.equal(url, "/stream");
       requests.push(JSON.parse(options.body));
-      return { ok: true, text: async () => '{"sdp":"answer"}' };
+      return { ok: true, text: async () => JSON.stringify({ sdp: "answer", camera: answerCamera }) };
     },
   });
   vm.runInContext(stateSource, context);
   vm.runInContext(rtcSource, context);
-  return { window, camera: window.CarrotVisionCamera, peers, requests };
+  return { window, camera: window.CarrotVisionCamera, peers, requests, timers, video };
 }
 
 test("a browser override is restored and can follow the device default again", () => {
@@ -147,6 +150,46 @@ test("rapid road to wide to road replacement waits for a fresh road frame", () =
   assert.equal(camera.canProjectRoad(), false);
   camera.notePresented("road");
   assert.equal(camera.canProjectRoad(), true);
+});
+
+test("a missing driver source negotiates road once without changing the saved camera", async () => {
+  const storage = new Map();
+  const { window, camera, requests, peers } = cameraHarness(storage, "road");
+  camera.select("driver");
+  await window.CarrotVisionRtc.connectOnce();
+  assert.equal(requests.length, 1);
+  assert.equal(peers[0].__carrotCamera, "road");
+  assert.equal(camera.selected(), "road");
+  assert.equal(camera.override(), "road");
+  assert.equal(cameraHarness(storage).camera.selected(), "driver");
+  camera.notePresented("driver");
+  assert.equal(camera.canProjectRoad(), false);
+  camera.notePresented("road");
+  assert.equal(camera.canProjectRoad(), true);
+  camera.select("driver");
+  assert.equal(camera.selected(), "driver");
+});
+
+test("a connected driver track without video retries the road camera", async () => {
+  const { window, camera, peers, timers, video, requests } = cameraHarness();
+  camera.setDefault("2");
+  await window.CarrotVisionRtc.connectOnce();
+  const peer = peers[0];
+  peer.connectionState = "connected";
+  const track = Object.assign(new EventTarget(), { kind: "video", readyState: "live" });
+  await peer.ontrack({ track, streams: [{ getVideoTracks: () => [track] }] });
+  const timeout = [...timers].find(([, delay]) => delay === 6000);
+  assert.ok(timeout);
+  timeout[0]();
+  assert.equal(camera.selected(), "road");
+  assert.equal(camera.canProjectRoad(), false);
+  await window.CarrotVisionRtc.connectOnce({ force: true });
+  assert.deepEqual(requests.map((request) => request.cameras), [["driver"], ["road"]]);
+  assert.equal(video.srcObject, null);
+  camera.select("");
+  assert.equal(camera.selected(), "driver");
+  camera.setDefault("invalid");
+  assert.equal(camera.selected(), "road");
 });
 
 test("device camera setting matches the persistent Params registry", async () => {

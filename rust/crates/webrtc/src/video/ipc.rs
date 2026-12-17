@@ -38,11 +38,6 @@ impl Camera {
     }
 
     #[must_use]
-    pub const fn is_carrot_vision(self) -> bool {
-        matches!(self, Self::Road | Self::WideRoad | Self::Driver)
-    }
-
-    #[must_use]
     pub const fn endpoint(self) -> &'static str {
         match self {
             Self::Road => "livestreamRoadEncodeData",
@@ -88,7 +83,7 @@ impl CameraTrack {
             .ok_or_else(|| Error::Service(camera.endpoint().to_owned()))?;
         Ok(Self {
             socket: Subscriber::for_runtime(service.name, true, service.queue_size)?,
-            clock: FrameClock::new(camera.is_carrot_vision() && carrot_vision),
+            clock: FrameClock::new(carrot_vision),
         })
     }
 
