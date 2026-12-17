@@ -26,13 +26,13 @@ def load_stock_aeb_boundary():
 
 
 def sample(monitor, ms, *, state="lead", speed=14.0, distance=24.0, relative=-1.5, lateral=0.0, counter=None,
-           status=2, fail=0, scc_error=0, mode=0, aeb_error=0, age=0, camera_off=False, boundary=None):
+           status=2, fail=0, scc_error=0, mode=0, aeb_error=0, age=0, camera_off=False, warning=0, boundary=None):
   now = 1_000_000_000 + ms * 1_000_000
   obj, distance, relative = {"lead": (1, distance, relative), "empty": (0, 204.6, 239.4), "missing": (2, 204.7, 239.5)}[state]
   vl = {"SCC11": {"ACC_ObjStatus": obj, "ObjValid": int(obj == 1), "ACC_ObjDist": distance, "ACC_ObjRelSpd": relative,
                   "ACC_ObjLatPos": lateral, "AliveCounterACC": (ms // 20) % 16 if counter is None else counter},
         "SCC12": {"ACCFailInfo": scc_error, "ACCMode": mode, "AEB_Failinfo": aeb_error, "AEB_CmdAct": 0, "TakeOverReq": 0},
-        "FCA11": {"FCA_Status": status, "FCA_Failinfo": fail, "CF_VSM_Warn": 0, "CF_VSM_DecCmdAct": 0, "FCA_CmdAct": 0}}
+        "FCA11": {"FCA_Status": status, "FCA_Failinfo": fail, "CF_VSM_Warn": warning, "CF_VSM_DecCmdAct": 0, "FCA_CmdAct": 0}}
   stamp = now - age * 1_000_000
   stamps = {"SCC11": {"ACC_ObjStatus": stamp}, "SCC12": {"ACCFailInfo": stamp if camera_off else now},
             "FCA11": {"FCA_Status": stamp if camera_off else now}}
@@ -98,6 +98,60 @@ def test_rolling_limit_counts_only_scc11_invalid_intervals():
     missing = ms < 60 or 300 <= ms < 360 or 800 <= ms < 900
     ret = sample(m, ms, state="missing" if missing else "empty")
     assert ret.stockSccLeadUnavailable == (ms >= 880)
+
+
+def test_recovered_empty_interruptions_do_not_combine():
+  # Two all-ones bursts with a one-frame FCA tail and 560 ms of no target between them.
+  m = CasperSccMonitor()
+  for ms in range(0, 1800, 20):
+    missing = 600 <= ms < 700 or 1260 <= ms < 1380
+    ret = sample(m, ms, state="missing" if missing else "empty", fail=3 if missing else 0,
+                 status=3 if missing or ms in (700, 1380) else 2)
+    assert not ret.stockSccLeadUnavailable and not ret.stockFcaFaultConfirmed
+    assert ret.stockFcaFault == (missing or ms in (700, 1380))
+
+
+@pytest.mark.parametrize("case", ["lead", "short_gap", "counter", "unpaired", "scc_error", "startup", "stale", "warning", "fca", "aeb"])
+def test_loss_history_requires_clean_no_target_evidence(case):
+  m = CasperSccMonitor()
+  second = 1000 if case == "short_gap" else 1260
+  for ms in range(600 if case == "startup" else 0, second + 120, 20):
+    missing = 600 <= ms < 700 or ms >= second
+    state = "missing" if missing else ("lead" if case == "lead" and ms < 600 else "empty")
+    ret = sample(m, ms, state=state, fail=3 if missing and case != "unpaired" else 0,
+                 scc_error=int(case == "scc_error" and ms == 900), age=80 if case == "stale" and ms == 900 else 0,
+                 counter=(ms // 20 - 1) % 16 if case == "counter" and ms == 900 else None,
+                 warning=int(case == "warning" and ms == 660), aeb_error=int(case == "aeb" and ms == 900),
+                 status=3 if case == "fca" and ms == 900 else 2)
+  assert ret.stockSccLeadUnavailable
+
+
+@pytest.mark.parametrize("empty_ms,limit", [(20, 100), (380, 200)])
+def test_track_loss_uses_last_fresh_lead_not_an_old_track(empty_ms, limit):
+  m = CasperSccMonitor()
+  sample(m, 0)
+  start = empty_ms + 20
+  for ms in range(20, start, 20):
+    sample(m, ms, state="empty")
+  for ms in range(start, start + limit + 20, 20):
+    assert sample(m, ms, state="missing", fail=3).stockSccLeadUnavailable == (ms >= start + limit)
+
+
+def test_recovery_does_not_clear_confirmed_loss():
+  m = CasperSccMonitor()
+  for ms in range(0, 1400, 20):
+    missing = 600 <= ms < 820
+    ret = sample(m, ms, state="missing" if missing else "empty", fail=3 if missing else 0)
+    assert ret.stockSccLeadUnavailable == (ms >= 800)
+
+
+def test_rolling_window_expires_only_elapsed_part_of_old_loss():
+  m = CasperSccMonitor()
+  for ms in range(0, 1140, 20):
+    missing = ms < 120 or ms >= 940
+    ret = sample(m, ms, state="missing" if missing else "empty")
+    assert not ret.stockSccLeadUnavailable  # at most 180 ms within any one second
+  assert sample(m, 1140, state="missing").stockSccLeadUnavailable
 
 
 @pytest.mark.parametrize("speed, off, expected", [(0, True, False), (10, True, True), (0, False, True)])
