@@ -21,6 +21,21 @@ fn u32_at(bytes: &[u8], at: usize) -> Result<u32, Error> {
 }
 pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
     let bytes = std::fs::read(path)?;
+    let (channels, rate, data) = pcm16(&bytes)?;
+    decode(data, channels, rate, volume)
+}
+
+pub fn mono_48k(bytes: &[u8]) -> Result<Vec<f32>, Error> {
+    let (channels, rate, data) = pcm16(bytes)?;
+    if channels != 1 || rate != 48_000 || data.is_empty() {
+        return Err(Error::Contract(
+            "Jetlink delay sound requires nonempty mono 48 kHz PCM16",
+        ));
+    }
+    decode(data, channels, rate, 1.)
+}
+
+fn pcm16(bytes: &[u8]) -> Result<(u16, u32, &[u8]), Error> {
     if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
         return Err(Error::Contract("not a RIFF WAVE asset"));
     }
@@ -28,8 +43,8 @@ pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
     let mut format = None;
     let mut data = None;
     while offset.checked_add(8).is_some_and(|end| end <= bytes.len()) {
-        let size = usize::try_from(u32_at(&bytes, offset + 4)?)
-            .map_err(|_| Error::Contract("WAV size"))?;
+        let size =
+            usize::try_from(u32_at(bytes, offset + 4)?).map_err(|_| Error::Contract("WAV size"))?;
         let start = offset + 8;
         let end = start
             .checked_add(size)
@@ -60,8 +75,11 @@ pub fn load(path: &Path, volume: f64) -> Result<Vec<f32>, Error> {
     if encoding != 1 || !matches!(channels, 1 | 2) || bits != 16 || rate == 0 {
         return Err(Error::Contract("sound requires mono/stereo PCM16 WAV"));
     }
-    let data = data.ok_or(Error::Contract("missing WAV data"))?;
-    decode(data, channels, rate, volume)
+    Ok((
+        channels,
+        rate,
+        data.ok_or(Error::Contract("missing WAV data"))?,
+    ))
 }
 
 fn decode(data: &[u8], channels: u16, rate: u32, volume: f64) -> Result<Vec<f32>, Error> {

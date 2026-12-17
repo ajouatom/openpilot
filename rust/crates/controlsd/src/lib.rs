@@ -7,6 +7,7 @@ mod hud;
 pub mod input_decode;
 pub mod inputs;
 pub mod interface;
+mod jetlink_handoff;
 pub mod lane_change_boost;
 pub mod lateral;
 mod lateral_torque;

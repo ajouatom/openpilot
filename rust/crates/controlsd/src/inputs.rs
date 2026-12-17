@@ -1,3 +1,5 @@
+use openpilot_cereal::log_capnp::{jetlink_frame_status::Source, selfdrive_state::OpenpilotState};
+
 #[derive(Default)]
 pub struct CarState {
     pub speed: f64,
@@ -40,6 +42,8 @@ pub struct TorqueParameters {
 #[derive(Default)]
 pub struct Selfdrive {
     pub current: bool,
+    pub state: Option<OpenpilotState>,
+    pub fresh: bool,
     pub enabled: bool,
     pub active: bool,
     pub soft_disabling: bool,
@@ -52,7 +56,10 @@ pub struct Selfdrive {
 pub struct Model {
     pub desired_curvature: f64,
     pub jetlink_latched: bool,
-    pub jetlink: bool,
+    pub jetlink_lost: bool,
+    pub jetlink_validated: bool,
+    pub preparing_with_peer: bool,
+    pub source: Option<Source>,
     pub lane_change: bool,
     /// laneChangeStarting (JetlinkLaneChangeBoost).
     pub lane_change_starting: bool,
@@ -154,6 +161,7 @@ pub struct Inputs {
     pub output_curvature: f64,
     pub delay: f64,
     pub override_long: bool,
+    pub inhibit_handoff: bool,
     pub vehicle_fault: bool,
     pub distracted: bool,
     pub monitoring_disabled: bool,
@@ -162,6 +170,7 @@ pub struct Inputs {
     pub right_depart: bool,
     pub torque_checks: bool,
     pub model_checks: bool,
+    pub model_fresh: bool,
     pub carrot_fresh: bool,
     pub stop_object_inputs: bool,
     pub driver_monitoring_alert: u8,

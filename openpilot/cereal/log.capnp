@@ -872,6 +872,9 @@ struct ControlsState @0x97ff69c53601abf1 {
   # model's action plus corrections, before the 0.1 s filter). lagd measures
   # the lateral delay from this, so the delay includes that filter.
   desiredCurvatureTarget @68 :Float32;
+  # Steering continuity was denied on a Jetlink transition. The supervisor
+  # owns the takeover warning and disengagement.
+  jetlinkHandoffBlocked @69 :Bool;
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
