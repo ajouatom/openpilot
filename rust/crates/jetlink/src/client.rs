@@ -470,7 +470,11 @@ impl<T: Transport> Client<T> {
         if let Some(hub) = &self.aux {
             hub.deliver(message.header.kind, &message.payload);
             if self.aux_schedule.received(message) {
-                hub.set_link(true, self.aux_compact);
+                hub.set_peer(
+                    true,
+                    self.aux_compact,
+                    self.phase_enabled && self.transport.gadget(),
+                );
             }
         }
         true
@@ -1307,7 +1311,11 @@ impl<T: Transport> Client<T> {
         self.app_request_pending = follows_app;
         if aux_offered {
             if let Some(hub) = &self.aux {
-                hub.set_link(true, aux_compact);
+                hub.set_peer(
+                    true,
+                    aux_compact,
+                    self.phase_enabled && self.transport.gadget(),
+                );
                 self.aux_live = true;
                 self.aux_compact = aux_compact;
             }
@@ -1591,7 +1599,10 @@ impl<T: Transport> Backend for Client<T> {
     fn idle(&mut self) -> Result<(), Error> {
         Client::idle(self)
     }
-    fn session_start(&mut self) -> Result<(), Error> {
+    fn session_start(&mut self, generation: [u8; 16]) -> Result<(), Error> {
+        if let Some(hub) = &self.aux {
+            hub.primary_started(generation);
+        }
         Client::session_start(self)
     }
     fn source_sof(&mut self, source_sof: u64) {

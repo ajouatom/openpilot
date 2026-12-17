@@ -33,7 +33,7 @@ pub trait Backend: Send + 'static {
         Ok(())
     }
     /// Called once per accepted modeld connection, before any frame.
-    fn session_start(&mut self) -> Result<(), Error> {
+    fn session_start(&mut self, _generation: [u8; 16]) -> Result<(), Error> {
         Ok(())
     }
     fn source_sof(&mut self, _source_sof: u64) {}
@@ -375,7 +375,7 @@ fn serve(
             .map_err(|_| Error::Contract("connection mutex poisoned"))? = Some(stream.try_clone()?);
         let hello = rpc::recv_packet(&mut stream, Deadline::after(Duration::from_millis(500))?);
         if matches!(hello.as_deref(), Ok(b"H")) {
-            backend.session_start()?;
+            backend.session_start(generation)?;
             let info = rpc::Hello {
                 ready: true,
                 generation: rpc::encode_generation(generation),

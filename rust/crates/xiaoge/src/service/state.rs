@@ -1,5 +1,5 @@
 use crate::{
-    compute::ComputeMode,
+    compute::{BsdMode, BsdTarget, ComputeMode},
     config::Config,
     lane::ResultData,
     settings::Settings,
@@ -148,8 +148,8 @@ pub struct State {
     pub recognition_status: serde_json::Value,
     pub side_at: [f64; 2],
     pub followup_until: [f64; 2],
-    /// `OnnxBsdEnabled`: visual blindspot detection is off unless it is 1.
-    pub bsd_enabled: bool,
+    pub bsd_mode: BsdMode,
+    pub bsd_epoch: Option<u64>,
     /// Bumped on every enable/disable so an inference that raced the switch
     /// can be recognised and dropped.
     pub bsd_generation: u64,
@@ -162,19 +162,43 @@ pub struct State {
 }
 
 impl State {
-    /// carrot's `_refresh_settings_locked`: a change of the enable switch
-    /// clears every published blindspot result and the inference pacing.
-    pub fn set_bsd_enabled(&mut self, enabled: bool) -> bool {
-        if enabled == self.bsd_enabled {
+    pub fn bsd_target(&self) -> Option<BsdTarget> {
+        self.bsd_mode.target(self.bsd_epoch)
+    }
+
+    pub fn set_bsd_mode(&mut self, mode: BsdMode) -> bool {
+        if mode == self.bsd_mode {
             return false;
         }
-        self.bsd_generation += 1;
+        self.bsd_mode = mode;
+        self.bsd_epoch = None;
+        self.invalidate_bsd();
+        true
+    }
+
+    pub fn observe_jetson(&mut self, epoch: Option<u64>) -> bool {
+        if !matches!(self.bsd_mode, BsdMode::Jetson { .. }) || self.bsd_epoch == epoch {
+            return false;
+        }
+        self.bsd_epoch = epoch;
+        self.invalidate_bsd();
+        true
+    }
+
+    pub fn reject_bsd(&mut self, reason: String) {
         self.clear_blindspot(0);
+        self.sides = [Detection::default(); 2];
         self.side_at = [0.0; 2];
         self.followup_until = [0.0; 2];
+        self.models[0].error = reason;
+    }
+
+    fn invalidate_bsd(&mut self) {
+        self.bsd_generation += 1;
+        self.reject_bsd(String::new());
+        self.models[0].loaded = false;
         self.metrics[0].last_inference = 0.0;
-        self.bsd_enabled = enabled;
-        true
+        self.compute_status[0] = None;
     }
 
     /// Switches the road camera between the default `lane.onnx` model (`false`)
@@ -246,7 +270,8 @@ impl State {
             recognition_status: serde_json::Value::Null,
             side_at: [0.0; 2],
             followup_until: [0.0; 2],
-            bsd_enabled: false,
+            bsd_mode: BsdMode::Off,
+            bsd_epoch: None,
             bsd_generation: 0,
             recognizer_enabled: false,
             recognizer_generation: 0,
@@ -261,15 +286,15 @@ impl State {
             .compute_generation
             .checked_add(1)
             .ok_or(crate::Error::Invalid("compute generation overflow"))?;
+        if self.bsd_mode == BsdMode::FollowCompute {
+            self.invalidate_bsd();
+        }
         self.compute_mode = mode;
-        self.compute_status = [None, None];
+        self.compute_status[1] = None;
         self.lane = ResultData::failed("compute mode changed; waiting for a new result".into());
         self.lane_updated = 0;
         self.recognition_updated = 0;
-        self.blindspot_updated = 0;
-        self.blindspot_side_updated = [0; 2];
-        self.blindspot_active = [false; 2];
-        self.sides = [Detection::default(); 2];
+
         Ok(())
     }
 
@@ -279,7 +304,7 @@ impl State {
             .checked_add(1)
             .ok_or(crate::Error::Invalid("configuration generation overflow"))?;
         self.config = config;
-        self.sides = [Detection::default(); 2];
+        self.invalidate_bsd();
         Ok(())
     }
 
@@ -291,7 +316,7 @@ impl State {
     }
 
     pub fn side_valid(&self, side: Side, now: f64, nanos: u64) -> bool {
-        self.bsd_enabled
+        self.bsd_target().is_some()
             && self.cameras[0].available(now)
             && self.models[0].loaded
             && self.gate.active
@@ -323,6 +348,7 @@ mod tests {
         state
     }
     fn mark_left(state: &mut State) {
+        state.models[0].loaded = true;
         state.blindspot_active[0] = true;
         state.blindspot_side = Some(Side::Left);
         state.blindspot_updated = 10_000_000_000;
@@ -332,14 +358,44 @@ mod tests {
     }
 
     #[test]
+    fn jetson_resets_both_sides_on_loss_reconnect_and_device_change() {
+        let mut state = detecting();
+        state.set_bsd_mode(BsdMode::Jetson { cpu_on_busy: true });
+        assert!(state.bsd_target().is_none());
+        assert!(state.observe_jetson(Some(9)));
+        mark_left(&mut state);
+        state.select_compute(ComputeMode::Compare).unwrap();
+        assert!(state.side_valid(Side::Left, 10.0, 10_000_000_000));
+        let pending = state.bsd_generation;
+        assert!(state.observe_jetson(None));
+        assert!(!state.models[0].loaded);
+        assert_ne!(pending, state.bsd_generation);
+        assert_eq!(state.blindspot_active, [false; 2]);
+        assert_eq!(state.blindspot_side_updated, [0; 2]);
+        assert!(state.bsd_target().is_none());
+        assert!(state.observe_jetson(Some(10)));
+        assert!(!state.side_valid(Side::Left, 10.0, 10_000_000_001));
+        mark_left(&mut state);
+        assert!(state.observe_jetson(Some(11)));
+        assert!(!state.side_valid(Side::Left, 10.0, 10_000_000_002));
+        state.set_bsd_mode(BsdMode::Cpu);
+        assert!(!state.observe_jetson(None));
+        assert_eq!(state.bsd_target(), Some(BsdTarget::Cpu));
+        state.set_bsd_mode(BsdMode::FollowCompute);
+        mark_left(&mut state);
+        state.select_compute(ComputeMode::Gpu).unwrap();
+        assert!(!state.side_valid(Side::Left, 10.0, 10_000_000_010));
+    }
+
+    #[test]
     fn visual_blindspot_is_off_until_enabled_and_a_switch_clears_results() {
         let mut state = detecting();
         mark_left(&mut state);
         // Off by default: a result is never reported valid.
-        assert!(!state.bsd_enabled);
+        assert!(state.bsd_mode == BsdMode::Off);
         assert!(!state.side_valid(Side::Left, 10.0, 10_000_000_000));
 
-        assert!(state.set_bsd_enabled(true));
+        assert!(state.set_bsd_mode(BsdMode::Cpu));
         assert_eq!(state.bsd_generation, 1);
         assert_eq!(state.blindspot_active, [false; 2]);
         assert_eq!(state.blindspot_side_updated, [0; 2]);
@@ -349,11 +405,11 @@ mod tests {
         mark_left(&mut state);
         assert!(state.side_valid(Side::Left, 10.0, 10_000_000_000));
         // The same value again changes nothing.
-        assert!(!state.set_bsd_enabled(true));
+        assert!(!state.set_bsd_mode(BsdMode::Cpu));
         assert_eq!(state.bsd_generation, 1);
         assert!(state.blindspot_active[0]);
 
-        assert!(state.set_bsd_enabled(false));
+        assert!(state.set_bsd_mode(BsdMode::Off));
         assert_eq!(state.bsd_generation, 2);
         assert_eq!(state.blindspot_active, [false; 2]);
         assert_eq!(state.blindspot_side, None);
@@ -374,7 +430,7 @@ mod tests {
         let off = text(&state);
         assert!(off.contains("\"bsdEnabled\": false"), "{off}");
         assert!(off.contains("visual BSD is disabled"), "{off}");
-        state.set_bsd_enabled(true);
+        state.set_bsd_mode(BsdMode::Cpu);
         let on = text(&state);
         assert!(on.contains("\"bsdEnabled\": true"), "{on}");
         assert!(!on.contains("visual BSD is disabled"), "{on}");

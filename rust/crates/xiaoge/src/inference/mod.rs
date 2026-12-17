@@ -2,8 +2,10 @@ mod blindspot;
 mod geometry;
 mod lane;
 mod recog;
-mod remote;
 mod session;
+
+use crate::remote;
+
 pub use blindspot::BlindspotModel;
 pub use geometry::Geometry;
 pub use lane::{lane_image, lane_tensor, LaneModel};
