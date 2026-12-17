@@ -108,14 +108,16 @@ pub(crate) fn ls2_cached_on_peer(hello: &Value) -> bool {
     orin_peer(hello)
         && hello["carrot_boot_update_v1"] != true
         && hello["carrot_nav_u8_v1"] == true
+        && !health_error(hello)
         && cached(hello, LS2_SHA)
 }
 
+pub(crate) fn health_error(value: &Value) -> bool {
+    value["severity"] == "error" || value["telemetry"]["carrot_health"]["severity"] == "error"
+}
+
 fn ready_usb(link: &Value) -> bool {
-    link["state"] == "ready"
-        && link["transport"] == "usb"
-        && link["severity"] != "error"
-        && link["telemetry"]["carrot_health"]["severity"] != "error"
+    link["state"] == "ready" && link["transport"] == "usb" && !health_error(link)
 }
 
 fn engine_error(error: &Value) -> Option<&'static str> {
@@ -553,6 +555,8 @@ mod tests {
             ("backend", json!("ort")),
             ("device", json!("NVIDIA RTX")),
             ("carrot_boot_update_v1", json!(true)),
+            ("severity", json!("error")),
+            ("telemetry", json!({"carrot_health":{"severity":"error"}})),
             ("stateful_v2", json!(false)),
             ("carrot_nav_u8_v1", Value::Null),
             ("cached_models", json!([SPRINGBOK_SHA, T6W5_SHA])),

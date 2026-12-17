@@ -308,6 +308,13 @@ impl<T: Transport> Client<T> {
                 value["orin_ls2_cached"] = json!(cached);
                 value["orin_ls2_error"] = Value::Null;
                 value["orin_ls2_stage"] = json!(cached.then_some("cached"));
+                if self.transport.gadget()
+                    && peer["carrot_host"] == "jetson"
+                    && crate::jetson_pick::health_error(peer)
+                {
+                    value["orin_ls2_stage"] = json!("failed");
+                    value["orin_ls2_error"] = json!("orin_engine_unavailable");
+                }
                 value["orin_springbok_error"] = Value::Null;
                 value["orin_springbok_cached"] = json!(
                     self.transport.gadget() && crate::jetson_pick::springbok_cached_on_peer(peer)
@@ -1468,6 +1475,9 @@ impl<T: Transport> Client<T> {
             }
             crate::selection::remember(&app.cache, &self.session_contract().spec)?;
             self.app.as_mut().ok_or(Error::Closed)?.parked_setup = false;
+        }
+        if let Some(app) = self.app.as_ref().filter(|app| app.orin_key.is_some()) {
+            ls2::finish_restore(&app.cache)?;
         }
         if ls2_active {
             self.ls2_stage("ready");

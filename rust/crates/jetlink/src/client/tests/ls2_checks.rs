@@ -85,6 +85,7 @@ fn ls2_auto_prepare_waits_for_build_and_restores_saved_t6w5_without_switching_th
     warmup(&mut client, 3, &old, 10);
     assert_eq!(client.connect().unwrap()["artifact_sha256"], T6W5_SHA);
     assert_eq!(requested(&client), [LS2_SHA, T6W5_SHA]);
+    assert!(!cache.join("ls2-install-boot").exists());
     assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
     assert_eq!(fs::read(cache.join("orin-model")).unwrap(), saved);
     let status = client.status.lock().unwrap();
@@ -245,6 +246,7 @@ fn ls2_does_not_evict_a_full_cache_or_install_on_an_incompatible_or_unhealthy_pe
         ("cached_models", full["cached_models"].clone()),
         ("cached_models", Value::Null),
         ("cached_models", json!(["bad"])),
+        ("severity", json!("error")),
         ("telemetry", json!({"carrot_health":{"severity":"error"}})),
         ("stateful_v2", json!(false)),
         ("carrot_nav_u8_v1", json!(false)),
@@ -265,6 +267,46 @@ fn ls2_does_not_evict_a_full_cache_or_install_on_an_incompatible_or_unhealthy_pe
             );
         }
     }
+}
+
+#[test]
+fn ls2_error_hello_blocks_saved_cache_and_only_resumes_an_approved_resident_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    jetson_pick::save_t6w5(cache, &link()).unwrap();
+    jetson_pick::save_ls2(cache, &link(), true).unwrap();
+    let ls2 = jetson_pick::ls2_spec().unwrap();
+    let old = jetson_pick::t6w5_spec().unwrap();
+    selection::remember(cache, &ls2).unwrap();
+    let mut peer = hello(LS2_SHA, &[LS2_SHA, T6W5_SHA]);
+    peer["telemetry"] = json!({"carrot_health":{"severity":"error"}});
+    for loaded in [LS2_SHA, T6W5_SHA, crate::contract::SHA256] {
+        peer["loaded"] = json!(loaded);
+        let mut moving = usb(cache, peer.clone(), false);
+        assert!(moving.connect().is_err());
+        assert_eq!(moving.transport.sent.len(), 1, "HELLO only for {loaded}");
+        assert_eq!(selection::approved(cache).unwrap().unwrap(), ls2);
+    }
+    for parked in [true, false] {
+        peer["loaded"] = json!(if parked { LS2_SHA } else { T6W5_SHA });
+        let mut fallback = usb(cache, peer.clone(), parked);
+        warmup(&mut fallback, 2, &old, 10);
+        assert_eq!(fallback.connect().unwrap()["artifact_sha256"], T6W5_SHA);
+        assert_eq!(requested(&fallback), [T6W5_SHA]);
+        assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
+        assert_eq!(jetson_pick::read(cache).unwrap(), LS2_ID);
+        let mut status = fallback.status.lock().unwrap().clone();
+        status["transport"] = json!("usb");
+        assert_eq!(status["orin_ls2_cached"], false);
+        assert_eq!(status["orin_ls2_stage"], "failed");
+        assert!(!jetson_pick::can_verify_ls2(&status, true));
+        assert!(jetson_pick::save_ls2(cache, &status, true).is_err());
+    }
+    peer["telemetry"]["carrot_health"]["severity"] = json!("ok");
+    let mut healthy = usb(cache, peer, true);
+    warmup(&mut healthy, 2, &ls2, 10);
+    assert_eq!(healthy.connect().unwrap()["artifact_sha256"], LS2_SHA);
+    assert_eq!(requested(&healthy), [LS2_SHA]);
 }
 
 #[test]
@@ -305,6 +347,88 @@ fn interrupted_build(cache: &Path, old: &ModelSpec) -> Value {
     assert_eq!(requested(&first), [LS2_SHA]);
     peer["loaded"] = Value::Null;
     peer
+}
+
+#[test]
+fn ls2_comma_reboot_keeps_the_parked_build_budget_until_the_driving_engine_is_warm() {
+    for t6w5 in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let old = if t6w5 {
+            jetson_pick::save_t6w5(cache, &link()).unwrap();
+            jetson_pick::t6w5_spec().unwrap()
+        } else {
+            ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap()
+        };
+        selection::remember(cache, &old).unwrap();
+        let mut peer = interrupted_build(cache, &old);
+        let pending = cache.join("ls2-install-boot");
+        assert!(pending.exists());
+        fs::write(&pending, format!("previous-boot {LS2_SHA}")).unwrap();
+        peer["telemetry"] = json!({"carrot_health":{"severity":"error"}});
+        let mut moving = usb(cache, peer.clone(), false);
+        assert!(matches!(
+            moving.connect(),
+            Err(Error::Contract("park before restoring the Orin model"))
+        ));
+        assert_eq!(moving.transport.sent.len(), 1);
+        let mut probe = usb(cache, peer.clone(), true);
+        probe.jetson_peer = true;
+        let budget = probe
+            .ls2_restore_deadline(&peer)
+            .unwrap()
+            .unwrap()
+            .remaining()
+            .unwrap();
+        assert!(budget > Duration::from_secs(890) && budget <= Duration::from_secs(900));
+        for frames in [9, 10] {
+            let mut recovery = usb(cache, peer.clone(), true);
+            recovery.transport.replies.extend([
+                json_reply(4, 2, json!({"state":"building","sha256":old.sha256})),
+                ready(0, &old),
+                json_reply(2, 3, hello(&old.sha256, &[&old.sha256, LS2_SHA])),
+            ]);
+            warmup(&mut recovery, 4, &old, frames);
+            let result = recovery.connect();
+            assert_eq!(requested(&recovery), [old.sha256.as_str(); 2]);
+            if frames == 9 {
+                assert!(result.is_err());
+                assert!(pending.exists());
+            } else {
+                assert_eq!(result.unwrap()["artifact_sha256"], old.sha256);
+                assert!(!pending.exists());
+            }
+        }
+        assert!(probe.ls2_restore_deadline(&peer).unwrap().is_none());
+        assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
+    }
+}
+
+#[test]
+fn ls2_recovery_error_hello_does_not_rebind_or_approve_the_cached_ls2_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let old = jetson_pick::t6w5_spec().unwrap();
+    jetson_pick::save_t6w5(cache, &link()).unwrap();
+    selection::remember(cache, &old).unwrap();
+    let mut peer = interrupted_build(cache, &old);
+    jetson_pick::save_ls2(cache, &link(), true).unwrap();
+    peer["cached_models"] = json!([T6W5_SHA, LS2_SHA]);
+    let mut client = usb(cache, peer.clone(), true);
+    peer["loaded"] = json!(LS2_SHA);
+    peer["telemetry"] = json!({"carrot_health":{"severity":"error"}});
+    client.transport.replies.extend([
+        ready(2, &jetson_pick::ls2_spec().unwrap()),
+        json_reply(2, 3, peer),
+    ]);
+    assert!(matches!(
+        client.connect(),
+        Err(Error::Contract("LS2 unavailable after recovery HELLO"))
+    ));
+    assert_eq!(requested(&client), [LS2_SHA]);
+    assert_eq!(client.status.lock().unwrap()["orin_ls2_cached"], false);
+    assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
+    assert!(cache.join("ls2-install-boot").exists());
 }
 
 #[test]

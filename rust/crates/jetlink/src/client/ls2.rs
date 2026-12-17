@@ -18,6 +18,9 @@ use std::{
 // reveal hidden .plan files, so also check the artifact count when offered.
 const KEEP_PLANS: usize = 6;
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
+// Keep the original marker name for builds interrupted before an upgrade.
+const INSTALLING: &str = "ls2-install-boot";
+const RESTORED: &str = "ls2-restored-boot";
 
 /// jetlinkd holds the exclusive owner lock. Persist before ENGINE_REQ: the
 /// server can build from its own ONNX and keeps building across disconnects.
@@ -25,21 +28,34 @@ fn first_attempt(cache: &Path, boot: &str, parked: bool) -> io::Result<bool> {
     if boot.is_empty() {
         return Err(io::Error::other("unknown Jetlink boot"));
     }
-    let path = cache.join("ls2-install-boot");
     let tag = format!("{boot} {LS2_SHA}");
-    match fs::read_to_string(&path) {
-        Ok(old) if old == tag => return Ok(false),
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-        _ => {}
+    for marker in [INSTALLING, RESTORED] {
+        match fs::read_to_string(cache.join(marker)) {
+            Ok(old) if old == tag => return Ok(false),
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
     }
     if parked {
         fs::create_dir_all(cache)?;
         let mut file = tempfile::NamedTempFile::new_in(cache)?;
         file.write_all(tag.as_bytes())?;
         file.as_file().sync_all()?;
-        file.persist(path)?;
+        file.persist(cache.join(INSTALLING))?;
+        fs::File::open(cache)?.sync_all()?;
     }
     Ok(true)
+}
+
+/// Only a verified, warmed Orin session settles an outstanding attempt.
+/// Renaming preserves its original boot ID for the one-attempt limit.
+pub(super) fn finish_restore(cache: &Path) -> io::Result<()> {
+    let pending = cache.join(INSTALLING);
+    if pending.try_exists()? {
+        fs::rename(pending, cache.join(RESTORED))?;
+        fs::File::open(cache)?.sync_all()?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -50,27 +66,24 @@ fn ls2_does_not_claim_an_attempt_while_moving_and_retries_on_a_new_boot() {
     assert!(first_attempt(cache, "first", true).unwrap());
     assert!(!first_attempt(cache, "first", false).unwrap());
     assert!(!first_attempt(cache, "first", true).unwrap());
+    finish_restore(cache).unwrap();
+    assert!(!first_attempt(cache, "first", true).unwrap());
     assert!(first_attempt(cache, "next", true).unwrap());
     assert!(!first_attempt(cache, "next", true).unwrap());
     assert!(first_attempt(cache, "", true).is_err());
 }
 
 impl<T: Transport> Client<T> {
-    /// A build outlives USB teardown and unloads the driving engine. Check the
-    /// boot marker before any capability or health check can skip provisioning
-    /// and let a default ENGINE_REQ replace the pending model while moving.
+    /// A Jetson build can outlive a comma reboot. Check for unfinished work
+    /// before health or capability checks can skip the parked recovery guard.
     pub(super) fn ls2_restore_deadline(
         &mut self,
         hello: &Value,
     ) -> Result<Option<Deadline>, Error> {
         let app = self.app.as_mut().ok_or(Error::Closed)?;
         if hello["loaded"].as_str().is_some_and(super::valid_sha)
-            || !app.cache.join("ls2-install-boot").try_exists()?
+            || !app.cache.join(INSTALLING).try_exists()?
         {
-            return Ok(None);
-        }
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-        if first_attempt(&app.cache, boot.trim(), false)? {
             return Ok(None);
         }
         if !app.parked() {
@@ -123,6 +136,9 @@ impl<T: Transport> Client<T> {
         }
         // Session._greet clears Session.request. Rebind only the confirmed
         // resident engine before the first warmup frame, never restart LS2.
+        if spec.sha256 == LS2_SHA && !cached {
+            return Err(Error::Contract("LS2 unavailable after recovery HELLO"));
+        }
         let state = self.request_parked_engine(spec, Some(until))?;
         if !matches!(Self::verified_orin(state, spec)?, OrinEngine::Ready(_)) {
             return Err(Error::Contract("Orin model changed after recovery HELLO"));
@@ -167,7 +183,7 @@ impl<T: Transport> Client<T> {
             || hello["carrot_boot_update_v1"] == true
             || hello["stateful_v2"] != true
             || hello["carrot_nav_u8_v1"] != true
-            || hello["telemetry"]["carrot_health"]["severity"] == "error"
+            || jetson_pick::health_error(hello)
         {
             return Ok(None);
         }
