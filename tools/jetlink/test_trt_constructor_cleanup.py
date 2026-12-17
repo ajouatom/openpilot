@@ -224,3 +224,13 @@ def test_successful_constructor_keeps_live_buffers_until_close(monkeypatch, plan
   engine.close()
   assert allocator.counts() == (0, 0, 0)
   assert not allocator.invalid_releases
+
+
+def test_close_releases_host_buffers_even_if_device_free_fails(monkeypatch, plan):
+  allocator = Allocator(cleanup_error=True)
+  engine = load_engine(monkeypatch, allocator).TrtEngine(plan)
+  engine.close()
+  engine.close()
+  assert allocator.counts() == (2, 0, 0)
+  assert not allocator.invalid_releases
+  assert engine.context is engine.engine is engine.runtime is None

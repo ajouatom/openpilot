@@ -403,6 +403,7 @@ class EngineHost:
   def _run(self, job: Job, req: Request, entry: CacheEntry, model_path: Path,
            spec: ModelSpec | None) -> None:
     engine = None
+    failure = None
     try:
       # One engine resident at a time: a build needs the memory, and two 1.7 GB
       # engines do not fit in 8 GB even for a moment.
@@ -442,10 +443,16 @@ class EngineHost:
       log.exception("engine preparation failed")
       if engine is not None:
         engine.close()
-      with self.lock:
-        job.state, job.detail = 'failed', f'{type(e).__name__}: {e}'
-      self._progress('failed', 1.0, job.detail, force=True)
+        engine = None
+      failure = f'{type(e).__name__}: {e}'
     finally:
+      if failure is not None:
+        # Drop the exception traceback before collecting build and warm-up
+        # allocations. Keep the job busy until the next load can use the heap.
+        _release_memory()
+        with self.lock:
+          job.state, job.detail = 'failed', failure
+        self._progress('failed', 1.0, job.detail, force=True)
       session = self.session
       if session is not None:
         self._serve_pending(job, session)
