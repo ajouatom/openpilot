@@ -571,10 +571,13 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
     }
 
     const latestByService = new Map();
+    let carrotManTimeMs;
     while (state.nextRecord < state.records.length && state.records[state.nextRecord].timeMs <= targetMs) {
       const record = state.records[state.nextRecord];
       for (const frame of decodeRecord(record)) {
         if (!frame?.service) continue;
+        // Seeking can restore an old maneuver. Keep its recorded media time.
+        if (frame.service === "carrotMan") carrotManTimeMs = record.timeMs;
         latestByService.delete(frame.service);
         latestByService.set(frame.service, frame);
       }
@@ -582,10 +585,13 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
     }
     state.lastTimeMs = targetMs;
     let applied = 0;
-    if (latestByService.size) {
+    // A seek before the first HUD record must also replace the last visible frame.
+    if (latestByService.size || reset) {
       applied = Number(
         window.CarrotVisionRaw?.applyCompactFrames?.(Array.from(latestByService.values()), {
           reason: "recorded replay",
+          resetHud: reset,
+          carrotManTimeMs,
           // Replay presentation is synchronized below after the complete
           // batch has been applied. Per-service render requests would race
           // the visible video frame and bypass the shared presented channel.
