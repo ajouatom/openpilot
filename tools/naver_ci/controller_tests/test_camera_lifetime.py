@@ -59,6 +59,23 @@ def test_camera_time_follows_the_hazard_even_while_guidance_stays_connected(driv
   assert (result.desiredSource, result.decelProvider, result.desiredSpeed) == ('cam', provider, 85)
 
 
+def test_stock_camera_reloads_only_its_own_margin_after_pedal_release(drive):
+  serv, CS, _, tick = drive
+  set_hda(serv, CS)
+  CS.speedLimit = CS.vehicleNaviSpeed = 60
+  CS.speedLimitDistance = 180
+  serv.params.values.update(VehicleSpeedCameraControlMode='3', AutoNaviSpeedCtrlEnd='3', VehicleNaviSpeedCtrlEnd='12')
+  assert tick().desiredSpeed == 60
+  CS.gasPressed = True
+  assert tick().desiredSource != 'hda'
+  serv.params.values.update(AutoNaviSpeedCtrlEnd='12', VehicleNaviSpeedCtrlEnd='3')
+  CS.gasPressed = False
+  result = tick()
+  assert (result.desiredSource, result.desiredSpeed) == ('hda', 90)
+  serv.params.values['VehicleSpeedCameraControlMode'] = '0'
+  assert tick().desiredSource != 'hda'
+
+
 @pytest.mark.parametrize('raw', [None, '', '2', '21', '9x', '3.5', '999999999999'])
 def test_invalid_camera_time_only_defaults_its_own_source(drive, raw):
   serv, _, _, _ = drive
