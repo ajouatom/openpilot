@@ -45,6 +45,17 @@
 //! accepts up to 2.0 m of path offset and 1.5 m of car offset; the cap grows
 //! with the road's lateral acceleration up to 3 m/s² (0.6 m/s² at 2.5 at
 //! 150 %). A jump of more than 0.7 m in the centre holds it off for 1 s.
+//!
+//! Never away from the centre. The pursuit looks at the model's path 2 s
+//! ahead, not at the car, and in a firm curve that path stays inside even
+//! when the car has already gone wide. Niro HEV 00000a0f seg 12 (12-16, 120 %,
+//! 38 km/h, a 50 m radius): the car ran 0.2-0.5 m outside the centre while the
+//! path 20 m ahead was 0.5-1.6 m inside, so the correction kept pushing out
+//! (-3.5, then -4.7 ×10⁻³ of curvature); each time the model's curvature
+//! crossed 1/50 it shut off within 0.5 s and the wheel wound in, then the
+//! model eased below 1/50 and the push came back: wide, snap in, wide, snap
+//! in. So a correction that would push the car further from the centre than
+//! it already is fades out by 0.2 m of car offset on that side.
 
 const DT: f64 = 0.01;
 const MIN_SPEED: f64 = 30. / 3.6;
@@ -92,6 +103,9 @@ const LANE_JUMP_HOLD_S: f64 = 1.;
 const ACCEL_TAU_S: f64 = 0.5;
 /// m/s² per second the correction may change at 100 %; scales with the setting.
 const ACCEL_RATE_MAX: f64 = 0.4;
+/// Car offset (m) on the far side of the centre at which a correction that
+/// would push the car further that way is gone.
+const AWAY_FADE: f64 = 0.2;
 
 /// The road's lateral acceleration as the model drives it, capped for the allowances.
 fn curve_accel(sample: &Sample<'_>) -> f64 {
@@ -164,6 +178,13 @@ impl Centering {
                 let pursuit = 2. * path * sample.speed.powi(2) / lookahead.powi(2);
                 let cap = (ACCEL_MAX + CURVE_CAP_GAIN * curve_accel(sample)) * scale;
                 let target = (scale * pursuit + self.integral).clamp(-cap, cap);
+                // + car: the centre is to the left; a - target would push the
+                // car further right, away from it.
+                let target = if target * car < 0. {
+                    target * (1. - car.abs() / AWAY_FADE).max(0.)
+                } else {
+                    target
+                };
                 // The lane centre and the path 25-30 m ahead move a little
                 // from one model frame to the next; taken as they come the
                 // correction shook at 2-3 Hz (PHEV 0000000f seg 14 at 150 %:
@@ -724,6 +745,48 @@ mod tests {
         };
         let mut c = Centering::default();
         assert!(settle(&mut c, &sure, 300) != 0.);
+    }
+
+    #[test]
+    fn a_car_already_wide_of_the_centre_is_not_pushed_further_out() {
+        // Niro HEV 00000a0f seg 12: 38 km/h, the model asking for a 55 m
+        // radius (below the 1/50 cut-off), the car 0.4 m outside the centre
+        // and the model's path 1.0 m inside 20 m ahead.
+        let speed = 38. / 3.6;
+        for curvature in [1. / 55., -1. / 55.0_f64] {
+            let side = curvature.signum();
+            let centre = |x: f64| curvature * x * x / 2. + 0.4 * side;
+            let lines = (
+                XS.map(|x| centre(x) - 1.75),
+                XS.map(|x| centre(x) + 1.75),
+                XS.map(|x| centre(x) - 0.4 * side + 1.4 * side * (x / 20.).min(1.)),
+            );
+            let s = Sample {
+                strength: 1.2,
+                model_curvature: curvature,
+                ..sample(speed, &lines)
+            };
+            let mut c = Centering::default();
+            let correction = settle(&mut c, &s, 300);
+            assert!(correction * curvature >= 0., "pushed out: {correction}");
+            // on the centre the same path still draws the car out
+            let centred = (
+                XS.map(|x| curvature * x * x / 2. - 1.75),
+                XS.map(|x| curvature * x * x / 2. + 1.75),
+                XS.map(|x| curvature * x * x / 2. + 1.0 * side * (x / 20.).min(1.)),
+            );
+            let mut c = Centering::default();
+            let drawn = settle(
+                &mut c,
+                &Sample {
+                    strength: 1.2,
+                    model_curvature: curvature,
+                    ..sample(speed, &centred)
+                },
+                300,
+            );
+            assert!(drawn * curvature < 0., "{drawn}");
+        }
     }
 
     #[test]
