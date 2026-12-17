@@ -145,7 +145,7 @@ impl Vehicle for Body {
         } else {
             self.cluster_seen = true;
         }
-        self.out.set_root(cs.into_reader())?;
+        crate::core::replace_root(&mut self.out, cs.into_reader())?;
         Ok(message)
     }
     fn init(&mut self, _: &mut impl StartupIo) -> Result<(), Error> {
@@ -221,7 +221,7 @@ impl Vehicle for Body {
         })
     }
     fn commit_state(&mut self, state: car_state::Reader<'_>) -> Result<(), Error> {
-        self.out.set_root(state)?;
+        crate::core::replace_root(&mut self.out, state)?;
         Ok(())
     }
     fn set_soft_hold(&mut self, _: i16) {}
