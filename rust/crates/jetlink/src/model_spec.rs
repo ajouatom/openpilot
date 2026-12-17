@@ -46,7 +46,7 @@ impl ModelSpec {
     pub fn stateful(&self) -> bool {
         self.input_shapes.contains_key("new_img")
     }
-    /// A navigation (NOO) graph such as carrot's N16: a 256x256 route map
+    /// A navigation (NOO) graph such as N16 or LS2: a 256x256 route map
     /// and the 47-float maneuver input beside the camera.
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
@@ -246,6 +246,14 @@ impl ModelSpec {
                 return Err(Error::Contract("action output"));
             }
         }
+        if self.sha256 == crate::jetson_pick::LS2_SHA {
+            // Compare the sidecar with the embedded source without recursively
+            // validating the source. This applies equally to v2 and v3.
+            let expected: Self = serde_json::from_slice(crate::jetson_pick::LS2_SPEC)?;
+            if !crate::jetson_pick::same_contract(self, &expected) {
+                return Err(Error::Contract("LS2 model identity mismatch"));
+            }
+        }
         let legacy: Self = serde_json::from_str(LEGACY_JSON)?;
         if self.sha256 == legacy.sha256 {
             let mut canonical = self.clone();
@@ -266,6 +274,62 @@ impl ModelSpec {
 #[cfg(test)]
 mod navigation_tests {
     use super::*;
+
+    #[test]
+    fn ls2_keeps_the_full_noo_wire_output_without_using_it_for_control() {
+        let spec = crate::jetson_pick::ls2_spec().unwrap();
+        assert!(spec.stateful() && spec.navigation());
+        assert_eq!(spec.nbytes, 793_583_033);
+        assert_eq!(spec.sha256, crate::jetson_pick::LS2_SHA);
+        assert_eq!(spec.output_count().unwrap(), 18_469);
+        assert_eq!(spec.range("noo_aux").unwrap(), [18_452, 18_469]);
+        let mut adapter = crate::adapter::Adapter::for_spec(&spec).unwrap();
+        let warped = vec![0; crate::contract::WARPED_BYTES];
+        let mut navigation = [0.; NAVIGATION_FLOATS];
+        navigation[46] = 0.75;
+        let mut output = vec![0.01; spec.output_count().unwrap()];
+        output[18_452..].fill(0.5);
+        for version in [Version::V2, Version::V3] {
+            let count = spec.packed_count(version).unwrap();
+            assert_eq!(count, 59);
+            let packed = adapter
+                .prepare_session(&warped, [0.; 8], [1., 0.], [0.; 2], &navigation, count)
+                .unwrap();
+            assert_eq!(&packed[12..], &navigation);
+            let deadline = crate::Deadline::after(std::time::Duration::from_secs(1)).unwrap();
+            assert!(adapter.parse(&output[..18_452], deadline).is_err());
+            assert!(adapter.parse(&output, deadline).unwrap().noo_aux.is_none());
+            assert!(adapter.lane_audit.is_none());
+        }
+    }
+
+    #[test]
+    fn ls2_identity_rejects_modified_sidecars_even_with_the_original_hash() {
+        let mut spec = crate::jetson_pick::ls2_spec().unwrap();
+        for slice in spec.output_slices.values_mut() {
+            slice.push(None);
+        }
+        spec.validate().unwrap();
+        assert_eq!(spec.packed_count(Version::V2).unwrap(), 59);
+        let mut no_nav = spec.clone();
+        no_nav.input_shapes.remove("navigation");
+        no_nav.input_shapes.remove("nav_map");
+        let mut short = spec.clone();
+        short.output_slices.remove("noo_aux");
+        let mut wrong_bytes = spec.clone();
+        wrong_bytes.nbytes -= 1;
+        let mut wrong_state = spec;
+        wrong_state
+            .input_shapes
+            .insert("state_feat_q".into(), vec![128, 16384, 1]);
+        wrong_state
+            .output_shapes
+            .insert("next_state_feat_q".into(), vec![128, 16384, 1]);
+        for invalid in [no_nav, short, wrong_bytes, wrong_state] {
+            assert!(invalid.validate().is_err());
+            assert!(invalid.packed_count(Version::V2).is_err());
+        }
+    }
 
     #[test]
     fn carrot_n16_is_a_valid_navigation_graph_with_59_packed_floats() {

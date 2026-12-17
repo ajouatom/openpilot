@@ -29,6 +29,31 @@ pub struct AppPick {
 }
 
 impl AppPick {
+    // Check both identities. An old or hand-written file must not smuggle a
+    // Jetson engine into a phone/Mac HELLO under another catalog name.
+    fn check_app_target(&self) -> Result<(), Error> {
+        use crate::jetson_pick;
+        if self.model.eq_ignore_ascii_case(jetson_pick::LS2_ID)
+            || self.spec.sha256.eq_ignore_ascii_case(jetson_pick::LS2_SHA)
+        {
+            return Err(Error::Contract(
+                "LS2 Nav v2 A0 requires a verified Orin USB engine",
+            ));
+        }
+        if self.model == jetson_pick::SPRINGBOK_ID || self.spec.sha256 == jetson_pick::SPRINGBOK_SHA
+        {
+            return Err(Error::Contract(
+                "Springbok requires a verified Orin USB engine",
+            ));
+        }
+        if self.model == jetson_pick::T6W5_ID || self.spec.sha256 == jetson_pick::T6W5_SHA {
+            return Err(Error::Contract(
+                "N16 KR T6w5 requires a verified Orin USB engine",
+            ));
+        }
+        Ok(())
+    }
+
     /// The hello's `pick`: what upstream PickStore.meet reads.
     pub fn hello(&self, now: f64) -> serde_json::Value {
         serde_json::json!({
@@ -52,11 +77,8 @@ pub fn read(cache: &Path) -> Option<AppPick> {
         .read_to_end(&mut bytes)
         .ok()?;
     let pick: AppPick = serde_json::from_slice(&bytes).ok()?;
-    (pick.spec.validate().is_ok()
-        && pick.model != crate::jetson_pick::SPRINGBOK_ID
-        && pick.spec.sha256 != crate::jetson_pick::SPRINGBOK_SHA
-        && pick.model != crate::jetson_pick::T6W5_ID
-        && pick.spec.sha256 != crate::jetson_pick::T6W5_SHA
+    (pick.check_app_target().is_ok()
+        && pick.spec.validate().is_ok()
         && pick.at.is_finite()
         && pick.at > 0.
         && pick.url.starts_with("https://")
@@ -80,19 +102,7 @@ pub fn failed(cache: &Path, pick: &AppPick) {
 }
 
 pub fn write(cache: &Path, pick: &AppPick) -> Result<(), Error> {
-    if pick.model == crate::jetson_pick::SPRINGBOK_ID
-        || pick.spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA
-    {
-        return Err(Error::Contract(
-            "Springbok requires a verified Orin USB engine",
-        ));
-    }
-    if pick.model == crate::jetson_pick::T6W5_ID || pick.spec.sha256 == crate::jetson_pick::T6W5_SHA
-    {
-        return Err(Error::Contract(
-            "N16 KR T6w5 requires a verified Orin USB engine",
-        ));
-    }
+    pick.check_app_target()?;
     pick.spec.validate()?;
     std::fs::create_dir_all(cache)?;
     let mut staging = tempfile::NamedTempFile::new_in(cache)?;
@@ -138,6 +148,22 @@ mod tests {
         again.at += 1.;
         write(root.path(), &again).unwrap();
         assert_eq!(current(root.path()), Some(again));
+    }
+
+    #[test]
+    fn ls2_never_enters_the_app_hello_under_its_id_or_its_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut by_key = pick();
+        by_key.model = crate::jetson_pick::LS2_ID.into();
+        let mut by_hash = pick();
+        by_hash.spec = crate::jetson_pick::ls2_spec().unwrap();
+        for invalid in [by_key, by_hash] {
+            write(dir.path(), &pick()).unwrap();
+            assert!(write(dir.path(), &invalid).is_err());
+            assert_eq!(current(dir.path()).unwrap().model, "n16");
+            std::fs::write(dir.path().join(FILE), serde_json::to_vec(&invalid).unwrap()).unwrap();
+            assert!(current(dir.path()).is_none());
+        }
     }
 
     #[test]

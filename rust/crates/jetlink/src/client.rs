@@ -17,6 +17,7 @@ use std::{
 mod aux_schedule;
 mod boot;
 mod front;
+mod ls2;
 mod model_cache;
 mod upload;
 
@@ -162,6 +163,32 @@ struct AppSelection {
     /// `at` of the comma's pick named in the last hello; a new pick made
     /// while parked reconnects so the App hears it.
     pick_at: Option<f64>,
+    /// The saved preference, even if this connection had to use a fallback.
+    orin_key: Option<String>,
+    /// The first eligible USB HELLO arrived before the car was parked.
+    ls2_pending: bool,
+    /// An explicit retry clears the failure without changing the saved key.
+    ls2_retry: bool,
+    /// Keep the parked guard through a build, restoration and warmup.
+    parked_setup: bool,
+}
+
+impl AppSelection {
+    fn parked(&self) -> bool {
+        (self.parked)() || crate::park::in_park()
+    }
+
+    fn orin_changed(&self) -> bool {
+        self.ls2_pending
+            || (self.ls2_retry
+                && matches!(
+                    crate::jetson_pick::ls2_warmup_blocked(&self.cache),
+                    Ok(false)
+                ))
+            || self.orin_key.as_ref().is_some_and(|saved| {
+                crate::jetson_pick::read(&self.cache).is_ok_and(|current| &current != saved)
+            })
+    }
 }
 /// `at` of the pick named in the last hello of this process, as f64 bits;
 /// 0 for none. In P (`crate::park`) only a pick not named yet rejoins, so
@@ -180,6 +207,7 @@ impl<T: Transport> Client<T> {
         (contract.version == wire::Version::V3
             && contract.spec.stateful()
             && contract.spec.sha256 != crate::jetson_pick::T6W5_SHA
+            && contract.spec.sha256 != crate::jetson_pick::LS2_SHA
             && contract.spec.sha256 != crate::jetson_pick::SPRINGBOK_SHA)
             .then(|| contract.spec.range("hidden_state").ok())
             .flatten()
@@ -254,6 +282,10 @@ impl<T: Transport> Client<T> {
             parked: std::sync::Arc::new(crate::park::offroad),
             released: false,
             pick_at: None,
+            orin_key: None,
+            ls2_pending: false,
+            ls2_retry: false,
+            parked_setup: false,
         });
         client
     }
@@ -271,6 +303,11 @@ impl<T: Transport> Client<T> {
             }
             value["preparation"] = json!({"stage":stage});
             if let Some(peer) = peer {
+                let cached =
+                    self.transport.gadget() && crate::jetson_pick::ls2_cached_on_peer(peer);
+                value["orin_ls2_cached"] = json!(cached);
+                value["orin_ls2_error"] = Value::Null;
+                value["orin_ls2_stage"] = json!(cached.then_some("ready"));
                 value["orin_springbok_error"] = Value::Null;
                 value["orin_springbok_cached"] = json!(
                     self.transport.gadget() && crate::jetson_pick::springbok_cached_on_peer(peer)
@@ -345,6 +382,9 @@ impl<T: Transport> Client<T> {
         // first real frame, which made the link drop and reconnect in a loop.
         if self.app.as_ref().is_some_and(|app| (app.parked)()) {
             if let Some(app) = &self.app {
+                if app.orin_changed() {
+                    return Err(Error::Contract("parked Orin model preparation requested"));
+                }
                 let picked = crate::app_pick::current(&app.cache).map(|pick| pick.at);
                 if self.transport.version() == wire::Version::V3
                     && picked.is_some()
@@ -377,7 +417,13 @@ impl<T: Transport> Client<T> {
         let Some(app) = &self.app else {
             return false;
         };
-        if self.transport.version() != wire::Version::V3 || !crate::park::in_park() {
+        if !crate::park::in_park() {
+            return false;
+        }
+        if app.orin_changed() {
+            return true;
+        }
+        if self.transport.version() != wire::Version::V3 {
             return false;
         }
         let picked = crate::app_pick::current(&app.cache).map(|pick| pick.at);
@@ -532,6 +578,9 @@ impl<T: Transport> Client<T> {
             .ok_or(Error::Contract("App setup missing"))?;
         if !(app.connected)() {
             return Err(Error::Closed);
+        }
+        if app.parked_setup && !app.parked() {
+            return Err(Error::Contract("park until the Jetson model is prepared"));
         }
         Ok(())
     }
@@ -912,7 +961,12 @@ impl<T: Transport> Client<T> {
         let deadline = Deadline::after(timeout)?;
         let request = json!({"sha256":pick.spec.sha256,"nbytes":pick.spec.nbytes,
             "frame_skip":pick.spec.frame_skip});
-        let seq = match self.send(3, &serde_json::to_vec(&request)?, deadline) {
+        let write_until = if pick.spec.sha256 == crate::jetson_pick::LS2_SHA {
+            Deadline(deadline.0.min(Deadline::after(Duration::from_secs(2))?.0))
+        } else {
+            deadline
+        };
+        let seq = match self.send(3, &serde_json::to_vec(&request)?, write_until) {
             Err(Error::Deadline) => return Ok(OrinEngine::Unavailable("orin_engine_timeout")),
             result => result?,
         };
@@ -929,24 +983,12 @@ impl<T: Transport> Client<T> {
             {
                 continue;
             }
-            let Ok(mut state) = serde_json::from_slice::<Value>(&message.payload) else {
+            let Ok(state) = serde_json::from_slice::<Value>(&message.payload) else {
                 return Ok(OrinEngine::Unavailable("orin_engine_error"));
             };
             if state["sha256"] == pick.spec.sha256 {
                 match state["state"].as_str() {
-                    Some("ready") => {
-                        let spec = crate::model_spec::ModelSpec::parse(&serde_json::to_vec(
-                            &state["spec"],
-                        )?)
-                        .ok();
-                        if !spec.is_some_and(|spec| {
-                            crate::jetson_pick::same_contract(&spec, &pick.spec)
-                        }) {
-                            return Ok(OrinEngine::Unavailable("orin_engine_rejected"));
-                        }
-                        state["spec"] = serde_json::to_value(&pick.spec)?;
-                        return Ok(OrinEngine::Ready(state));
-                    }
+                    Some("ready") => return Self::verified_orin(state, &pick.spec),
                     Some("loading" | "building") => {}
                     _ => return Ok(OrinEngine::Unavailable("orin_engine_unavailable")),
                 }
@@ -959,6 +1001,20 @@ impl<T: Transport> Client<T> {
                 return Ok(OrinEngine::Unavailable(reason));
             }
         }
+    }
+    fn verified_orin(
+        mut state: Value,
+        expected: &crate::model_spec::ModelSpec,
+    ) -> Result<OrinEngine, Error> {
+        if state["state"] != "ready"
+            || state["sha256"] != expected.sha256
+            || !crate::model_spec::ModelSpec::parse(&serde_json::to_vec(&state["spec"])?)
+                .is_ok_and(|spec| crate::jetson_pick::same_contract(&spec, expected))
+        {
+            return Ok(OrinEngine::Unavailable("orin_engine_rejected"));
+        }
+        state["spec"] = serde_json::to_value(expected)?;
+        Ok(OrinEngine::Ready(state))
     }
     fn connect_app(&mut self) -> Result<Identity, Error> {
         if self.dead {
@@ -1012,7 +1068,8 @@ impl<T: Transport> Client<T> {
         // follow the App's own choice.
         let mut orin_ready = None;
         let mut springbok_setup = false;
-        let mut springbok_requested = false;
+        let mut ls2_setup = false;
+        let mut guarded_fallback = false;
         let orin = if path == "usb"
             && hello["carrot_host"] == "jetson"
             && hello["backend"] == "trt"
@@ -1020,28 +1077,55 @@ impl<T: Transport> Client<T> {
         {
             let app = self
                 .app
-                .as_ref()
+                .as_mut()
                 .ok_or(Error::Contract("missing Orin selection"))?;
-            let parked = (app.parked)() || crate::park::in_park();
+            let parked = app.parked();
+            app.orin_key = Some(crate::jetson_pick::read(&app.cache)?);
+            // Reject an unreadable prior approval before switching engines.
+            crate::selection::approved(&app.cache)?;
+            let mut installed = self.ensure_ls2(&mut hello, parked)?;
+            let app = self.app.as_mut().ok_or(Error::Closed)?;
             let choices = crate::jetson_pick::choices(&app.cache, &hello, parked)?;
-            springbok_requested = choices.springbok_requested;
+            guarded_fallback = choices.springbok_requested
+                || choices.ls2_requested
+                || app.parked_setup
+                || hello["loaded"] == crate::jetson_pick::LS2_SHA;
+            app.parked_setup |= parked && choices.ls2_requested;
+            app.ls2_retry = choices.ls2_warmup_failed;
+            if choices.ls2_warmup_failed {
+                self.ls2_failed("orin_warmup_failed");
+            }
             if choices.warmup_failed {
                 if let Ok(mut status) = self.status.lock() {
                     status["orin_springbok_error"] = json!("orin_warmup_failed");
                 }
             }
             let mut chosen = choices.fallback;
-            for candidate in [choices.springbok, choices.t6w5].into_iter().flatten() {
+            for candidate in [choices.ls2, choices.springbok, choices.t6w5]
+                .into_iter()
+                .flatten()
+            {
                 let app = self.app.as_ref().ok_or(Error::Closed)?;
-                if parked && !(app.parked)() && !crate::park::in_park() {
+                if parked && !app.parked() {
                     return Err(Error::Contract("park before preparing the Orin model"));
                 }
-                match self.prepare_orin(&candidate, Duration::from_secs(60))? {
+                let ls2 = candidate.spec.sha256 == crate::jetson_pick::LS2_SHA;
+                let engine = if ls2 {
+                    self.ls2_stage("building");
+                    match installed.take() {
+                        Some(state) => OrinEngine::Ready(state),
+                        None => self.prepare_orin(&candidate, Duration::from_secs(60))?,
+                    }
+                } else {
+                    self.prepare_orin(&candidate, Duration::from_secs(60))?
+                };
+                match engine {
                     OrinEngine::Ready(state) => {
                         let app = self.app.as_ref().ok_or(Error::Closed)?;
-                        if parked && !(app.parked)() && !crate::park::in_park() {
+                        if parked && !app.parked() {
                             return Err(Error::Contract("park until the Orin model is ready"));
                         }
+                        ls2_setup = parked && ls2;
                         springbok_setup =
                             parked && candidate.spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA;
                         orin_ready = Some(state);
@@ -1055,13 +1139,13 @@ impl<T: Transport> Client<T> {
                         } else {
                             "orin_t6w5_error"
                         };
-                        if let Ok(mut status) = self.status.lock() {
+                        if ls2 {
+                            self.ls2_failed(reason);
+                        } else if let Ok(mut status) = self.status.lock() {
                             status[field] = json!(reason);
                         }
                         let app = self.app.as_ref().ok_or(Error::Closed)?;
-                        if springbok_requested
-                            && (!parked || (!(app.parked)() && !crate::park::in_park()))
-                        {
+                        if guarded_fallback && (!parked || !app.parked()) {
                             return Err(Error::Contract(reason));
                         }
                         // ENGINE_REQ may have changed the host's loaded model.
@@ -1128,6 +1212,9 @@ impl<T: Transport> Client<T> {
         if !valid_sha(&selected) {
             return Err(Error::Contract("App loaded model identity"));
         }
+        if selected == crate::jetson_pick::LS2_SHA && orin_ready.is_none() {
+            return Err(Error::Contract("LS2 requires a verified Orin USB engine"));
+        }
         if selected == crate::jetson_pick::SPRINGBOK_SHA && orin_ready.is_none() {
             return Err(Error::Contract(
                 "Springbok requires a verified Orin USB engine",
@@ -1163,7 +1250,7 @@ impl<T: Transport> Client<T> {
         } else {
             // The default Cinque fallback has no Orin pick of its own. Before
             // requesting any new engine, recheck park after the first attempt.
-            if springbok_requested && !preloaded {
+            if guarded_fallback && !preloaded {
                 let app = self.app.as_ref().ok_or(Error::Closed)?;
                 if !(app.parked)() && !crate::park::in_park() {
                     return Err(Error::Contract("park before preparing the Orin model"));
@@ -1202,7 +1289,7 @@ impl<T: Transport> Client<T> {
         }
         let deadline = Deadline::after(Duration::from_secs(900))?;
         loop {
-            if self.jetson_peer && (uploading || (springbok_requested && !preloaded)) {
+            if self.jetson_peer && (uploading || (guarded_fallback && !preloaded)) {
                 self.require_upload()?;
             }
             match state["state"].as_str() {
@@ -1262,7 +1349,8 @@ impl<T: Transport> Client<T> {
             .app
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
-        if !springbok_setup {
+        let parked_warmup = springbok_setup || app.parked_setup;
+        if !parked_warmup {
             crate::selection::remember(&app.cache, &session.spec)?;
         }
         let mut identity = Identity::new();
@@ -1306,12 +1394,18 @@ impl<T: Transport> Client<T> {
         self.ready = true;
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
-        // Do not let a telemetry reply advertise Springbok as ready before the
-        // complete warmup and the final parked check.
-        if self.session_contract().spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA {
+        // A telemetry reply must not publish ready before parked approval.
+        let ls2_active = self.session_contract().spec.sha256 == crate::jetson_pick::LS2_SHA;
+        if parked_warmup
+            || ls2_active
+            || self.session_contract().spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA
+        {
             self.telemetry_at = u64::MAX;
         }
         for frame in 0..10 {
+            if parked_warmup {
+                self.require_upload()?;
+            }
             if let Err(error) = self.infer(
                 frame,
                 &warped,
@@ -1323,17 +1417,34 @@ impl<T: Transport> Client<T> {
                     let app = self.app.as_ref().ok_or(Error::Closed)?;
                     crate::jetson_pick::springbok_warmup_failed(&app.cache)?;
                 }
+                if ls2_setup {
+                    self.ls2_failed("orin_warmup_failed");
+                    let app = self.app.as_ref().ok_or(Error::Closed)?;
+                    crate::jetson_pick::ls2_warmup_failed(&app.cache)?;
+                }
                 return Err(error);
             }
         }
-        if springbok_setup {
+        if parked_warmup {
+            self.require_upload()?;
             let app = self.app.as_ref().ok_or(Error::Closed)?;
-            if (!(app.parked)() && !crate::park::in_park())
-                || crate::jetson_pick::read(&app.cache)? != crate::jetson_pick::SPRINGBOK_ID
+            // Springbok may itself be the fallback under a saved LS2 pick.
+            let current = crate::jetson_pick::read(&app.cache)?;
+            if app.orin_key.as_ref() != Some(&current)
+                || (ls2_setup && current != crate::jetson_pick::LS2_ID)
+                || (springbok_setup
+                    && !matches!(
+                        current.as_str(),
+                        crate::jetson_pick::SPRINGBOK_ID | crate::jetson_pick::LS2_ID
+                    ))
             {
-                return Err(Error::Contract("park until Springbok warmup finishes"));
+                return Err(Error::Contract("Orin selection changed during warmup"));
             }
             crate::selection::remember(&app.cache, &self.session_contract().spec)?;
+            self.app.as_mut().ok_or(Error::Closed)?.parked_setup = false;
+        }
+        if ls2_active {
+            self.ls2_stage("ready");
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
@@ -1477,7 +1588,7 @@ impl<T: Transport> Client<T> {
             None
         };
         // Compact stateful graphs omit hidden_state and zero-fill it below.
-        // Both pinned Orin models use full vectors, including in protocol 3.
+        // The pinned Orin models use full vectors, including in protocol 3.
         let omitted = self.omitted_hidden();
         let flags = u32::from(reset)
             | if self.transport.version() == wire::Version::V3 && omitted.is_none() {
@@ -1663,7 +1774,21 @@ impl<T: Transport> Backend for Client<T> {
     }
     fn connect(&mut self) -> Result<Identity, Error> {
         let result = self.connect_inner();
-        if result.is_err() {
+        if let Err(err) = &result {
+            if let Ok(mut status) = self.status.lock() {
+                if matches!(
+                    status["orin_ls2_stage"].as_str(),
+                    Some("downloading" | "uploading" | "building")
+                ) {
+                    status["orin_ls2_stage"] = json!("failed");
+                    status["orin_ls2_error"] = json!(match err {
+                        Error::Deadline => "orin_engine_timeout",
+                        Error::Contract("park until the Jetson model is prepared") =>
+                            "orin_park_required",
+                        _ => "orin_engine_error",
+                    });
+                }
+            }
             self.close();
         }
         result
@@ -1728,6 +1853,7 @@ fn valid_sha(value: &str) -> bool {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+    mod ls2_checks;
     struct WireFixture {
         replies: VecDeque<Message>,
         sent: usize,
@@ -2468,7 +2594,7 @@ mod tests {
             }
             let hello = json!({"protocol":version as u16, "backend":"trt", "device":"NVIDIA Orin",
                 "carrot_host":"jetson", "loaded":KR_V8_SHA, "stateful_v2":true,
-                "carrot_nav_u8_v1":(!springbok || failure.is_some()), "cached_models":[KR_V8_SHA,sha],
+                "carrot_nav_u8_v1":(!springbok || failure.is_some()), "cached_models":[KR_V8_SHA,sha,jetson_pick::LS2_SHA],
                 "carrot_n16_driving_output_v1":{"count":2066,"full_count":18580}});
             let engine_reply = if failure == Some("orin_engine_error") {
                 json_reply(14, 0, json!({"error":"load failed"}))
@@ -2554,7 +2680,7 @@ mod tests {
         use crate::jetson_pick::{self, SPRINGBOK_SHA, T6W5_SHA};
         let hello = json!({"protocol":2, "backend":"trt", "device":"Orin-sm87",
              "carrot_host":"jetson","stateful_v2":true, "loaded":loaded,
-             "carrot_nav_u8_v1":true,"cached_models":[SPRINGBOK_SHA,T6W5_SHA]});
+             "carrot_nav_u8_v1":true,"cached_models":[SPRINGBOK_SHA,T6W5_SHA,jetson_pick::LS2_SHA]});
         let spec = jetson_pick::springbok_spec().unwrap();
         let response = if ready {
             json_reply(
@@ -2715,7 +2841,7 @@ mod tests {
         jetson_pick::save_springbok(cache.path(), &link, true).unwrap();
         let hello = json!({"protocol":2,"backend":"trt","device":"NVIDIA Orin",
             "carrot_host":"jetson","loaded":T6W5_SHA,"stateful_v2":true,
-            "carrot_nav_u8_v1":true,"cached_models":[SPRINGBOK_SHA,T6W5_SHA,KR_V8_SHA]});
+            "carrot_nav_u8_v1":true,"cached_models":[SPRINGBOK_SHA,T6W5_SHA,KR_V8_SHA,jetson_pick::LS2_SHA]});
         let spec = jetson_pick::t6w5_spec().unwrap();
         let output = vec![0.01; spec.output_count().unwrap()];
         let mut replies = VecDeque::from([

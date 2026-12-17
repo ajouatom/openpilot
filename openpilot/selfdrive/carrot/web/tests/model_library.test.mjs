@@ -406,3 +406,90 @@ test('Springbok is Orin-only and shows NOO and the reason selection is blocked',
   assert.equal(orin().value, 'n16-kr-t6w5');
   assert.deepEqual(calls.at(-1), ['/api/egpu/model/library', { action: 'orin', model: 'n16-kr-t6w5' }]);
 });
+
+test('LS2 preparation preserves V8 until a parked manual selection and a ready USB session', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson, showAppToast: globalThis.showAppToast };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const id = 'ls2-nav-v2-a0';
+  const sha256 = '27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7';
+  const ls2 = { id, name: 'LS2 Nav v2 A0', sha256, noo: true, available: false };
+  const library = { ...data, orin_model: 'n16-kr-v8', models: [...data.models, ls2],
+    orin_models: [{ id: 'n16-kr-v8', name: 'N16 KR v8' }, ls2],
+    internal_model: { selected: 'cd210', models: [{ id: 'cd210', name: 'CD210' }, ls2] },
+  };
+  const calls = [];
+  let toast;
+  let parked = false;
+  globalThis.showAppToast = message => { toast = message; };
+  globalThis.postJson = async (url, body) => {
+    calls.push(body);
+    if (!parked) throw Object.assign(new Error('Conflict'), { payload: { error: 'orin_park_required' } });
+    library.orin_model = body.model;
+    return { library };
+  };
+  const selector = title => editor.children.find(e => e.tag === 'label' && e.textContent.includes(title)).children[0];
+  const orin = () => selector('Orin USB');
+  const lines = () => editor.children.map(e => e.textContent).join(' ');
+  for (const [stage, message] of [[null, /automatically/], ['downloading', /Downloading/],
+    ['uploading', /Transferring/], ['building', /Building/], ['failed', /Preparation failed/]]) {
+    ls2.stage = stage;
+    renderLibrary(library);
+    assert.match(lines(), message);
+    assert.equal(orin().children[1].disabled, true);
+    orin().value = id;
+    await orin().events.change();
+    assert.equal(orin().value, 'n16-kr-v8');
+  }
+  ls2.preparation_error = 'orin_download_failed';
+  renderLibrary(library);
+  assert.match(lines(), /download or verification failed/);
+  ls2.preparation_error = 'orin_cache_full';
+  ls2.blocked_reason = 'orin_engine_unavailable';
+  renderLibrary(library);
+  assert.match(lines(), /Automatic installation stopped.*6 or more engines/);
+  assert.equal(orin().children[1].disabled, true);
+  assert.equal(orin().value, 'n16-kr-v8');
+  Object.assign(ls2, { available: true, blocked_reason: null, preparation_error: 'orin_warmup_failed' });
+  renderLibrary(library);
+  assert.match(lines(), /Initial inference failed/);
+  Object.assign(ls2, { stage: 'ready', preparation_error: null });
+  renderLibrary(library);
+  assert.match(lines(), /Select manually/);
+  for (const select of [selector('Internal model'), selector('Model')]) {
+    assert.ok(!select.children.some(option => option.value === id));
+    select.value = id;
+    await select.events.change();
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(orin().children[1].disabled, false);
+  orin().value = id;
+  await orin().events.change();
+  assert.match(toast, /Park, stop/);
+  assert.equal(orin().value, 'n16-kr-v8');
+  parked = true;
+  orin().value = id;
+  await orin().events.change();
+  assert.deepEqual(calls.at(-1), { action: 'orin', model: id });
+  assert.match(lines(), /Saved Jetson choice: LS2 Nav v2 A0 · waiting for reconnect/);
+  const host = { state: 'ready', transport: 'usb', sha256 };
+  for (const change of [{ transport: 'tcp' }, { severity: 'error' }, { state: 'loading' }, { sha256: 'f'.repeat(64) }]) {
+    renderLibrary(library, false, { ...host, ...change });
+    assert.match(lines(), /waiting for reconnect/);
+    assert.doesNotMatch(lines(), /Jetlink host running: LS2/);
+  }
+  renderLibrary(library, false, host);
+  assert.doesNotMatch(lines(), /waiting for reconnect/);
+  assert.match(lines(), /Jetlink host running: LS2 Nav v2 A0 · NOO supported/);
+  Object.assign(ls2, { stage: 'failed', preparation_error: 'orin_warmup_failed' });
+  renderLibrary(library);
+  assert.match(lines(), /Initial inference failed/);
+  assert.doesNotMatch(lines(), /waiting for reconnect/);
+  const count = calls.length;
+  await editor.querySelector('button').events.click();
+  assert.equal(calls.length, count + 1);
+  assert.deepEqual(calls.at(-1), { action: 'orin', model: id });
+  ls2.available = false;
+  renderLibrary(library);
+  assert.equal(editor.querySelector('button'), undefined);
+});

@@ -71,7 +71,7 @@ pub fn read_fresh(path: &Path, now: f64) -> Value {
         json!({})
     }
 }
-/// The route demand can briefly outlive a T6w5 session. A newly active
+/// The route demand can briefly outlive a navigation session. A newly active
 /// Springbok has no map input, even if that old demand is still fresh.
 pub fn noo_model_active(path: &Path, now: f64) -> bool {
     let model = read_fresh(path, now);
@@ -173,6 +173,7 @@ pub fn model_name(sha256: &str) -> String {
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
         crate::contract::SHA256 => "Native Cinque v3".into(),
+        crate::jetson_pick::LS2_SHA => crate::jetson_pick::LS2_NAME.into(),
         crate::jetson_pick::SPRINGBOK_SHA => crate::jetson_pick::SPRINGBOK_NAME.into(),
         crate::jetson_pick::T6W5_SHA => crate::jetson_pick::T6W5_NAME.into(),
         _ => format!("App model {}", sha256.chars().take(12).collect::<String>()),
@@ -403,6 +404,7 @@ mod freshness_tests {
         let cache = tempfile::tempdir().unwrap();
         let path = cache.path().join("model.json");
         for (sha, enabled) in [
+            (crate::jetson_pick::LS2_SHA, true),
             (crate::jetson_pick::T6W5_SHA, true),
             (crate::jetson_pick::SPRINGBOK_SHA, false),
         ] {
@@ -416,6 +418,14 @@ mod freshness_tests {
         }
     }
     use serde_json::json;
+
+    #[test]
+    fn ls2_status_uses_the_registered_orin_name() {
+        assert_eq!(
+            super::model_name(crate::jetson_pick::LS2_SHA),
+            crate::jetson_pick::LS2_NAME
+        );
+    }
 
     #[test]
     fn a_report_written_after_the_reader_sampled_its_clock_is_fresh() {

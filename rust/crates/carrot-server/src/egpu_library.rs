@@ -100,9 +100,13 @@ fn internal_status(repository: &Path, params: Option<&Params>) -> serde_json::Va
     let last = read("InternalDrivingModelStatus")
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .filter(|last| {
-            [jetson_pick::T6W5_ID, jetson_pick::SPRINGBOK_ID]
-                .iter()
-                .all(|key| last["selected"] != *key && last["running"] != *key)
+            [
+                jetson_pick::T6W5_ID,
+                jetson_pick::SPRINGBOK_ID,
+                jetson_pick::LS2_ID,
+            ]
+            .iter()
+            .all(|key| last["selected"] != *key && last["running"] != *key)
         })
         .unwrap_or(serde_json::Value::Null);
     let models: Vec<_> = INTERNAL_MODELS
@@ -128,6 +132,9 @@ fn internal_status(repository: &Path, params: Option<&Params>) -> serde_json::Va
 }
 
 fn select_internal(repository: &Path, key: &str) -> Result<(), String> {
+    if key == jetson_pick::LS2_ID {
+        return Err("ls2_jetson_only".into());
+    }
     if key == jetson_pick::SPRINGBOK_ID {
         return Err("springbok_jetson_only".into());
     }
@@ -155,7 +162,7 @@ fn fresh_jetlink_status() -> serde_json::Value {
     jetlink_status::read_fresh(Path::new(jetlink_status::LINK_STATUS), monotonic())
 }
 
-fn springbok_parked() -> bool {
+fn orin_parked() -> bool {
     openpilot_jetlink::park::offroad() || openpilot_jetlink::park::in_park()
 }
 
@@ -163,12 +170,13 @@ fn add_model_choices(value: &mut serde_json::Value, repository: &Path, cache: &P
     let params = Params::for_runtime().ok();
     value["internal_model"] = internal_status(repository, params.as_ref());
     value["orin_model"] = serde_json::json!(jetson_pick::read(cache).ok());
-    value["orin_models"] = orin_models(&fresh_jetlink_status(), springbok_parked());
+    value["orin_models"] = orin_models(&fresh_jetlink_status(), orin_parked());
 }
 
 fn orin_models(link: &serde_json::Value, parked: bool) -> serde_json::Value {
     let blocked_reason = jetson_pick::t6w5_blocked_reason(link);
     let pending = jetson_pick::springbok_blocked_reason(link, parked);
+    let ls2 = jetson_pick::ls2_blocked_reason(link, parked);
     serde_json::json!([
         {"id": "default", "available": true},
         {"id": "n16", "name": "N16 Nav", "sha256": jetson_pick::N16_SHA, "available": true, "noo": true},
@@ -177,6 +185,11 @@ fn orin_models(link: &serde_json::Value, parked: bool) -> serde_json::Value {
          "available": blocked_reason.is_none(), "blocked_reason": blocked_reason},
         {"id":jetson_pick::SPRINGBOK_ID, "name":jetson_pick::SPRINGBOK_NAME,
           "sha256":jetson_pick::SPRINGBOK_SHA, "noo":false, "available":pending.is_none(),"blocked_reason":pending},
+        {"id": jetson_pick::LS2_ID, "name": jetson_pick::LS2_NAME,
+         "sha256": jetson_pick::LS2_SHA, "noo": true, "available": ls2.is_none(),
+         "blocked_reason": ls2, "stage": link["orin_ls2_stage"],
+         "preparation_error": link["orin_ls2_error"].as_str().filter(|reason|
+             matches!(*reason, "orin_cache_full" | "orin_download_failed" | "orin_warmup_failed"))},
     ])
 }
 
@@ -187,6 +200,7 @@ fn save_orin(
     parked: bool,
 ) -> Result<(), String> {
     match key {
+        jetson_pick::LS2_ID => jetson_pick::save_ls2(cache, link, parked),
         jetson_pick::SPRINGBOK_ID => jetson_pick::save_springbok(cache, link, parked),
         jetson_pick::T6W5_ID => jetson_pick::save_t6w5(cache, link),
         _ => return jetson_pick::save(cache, key).map_err(|error| error.to_string()),
@@ -251,7 +265,7 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
                 &jetlink_cache(),
                 key,
                 &fresh_jetlink_status(),
-                springbok_parked(),
+                orin_parked(),
             )?;
             return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
         }
@@ -263,7 +277,10 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let available = library.available().map_err(|e| e.to_string())?;
         if body["action"] != "select"
-            || matches!(key, jetson_pick::T6W5_ID | jetson_pick::SPRINGBOK_ID)
+            || matches!(
+                key,
+                jetson_pick::T6W5_ID | jetson_pick::SPRINGBOK_ID | jetson_pick::LS2_ID
+            )
             || !available.contains_key(key)
         {
             return Err("unknown model action".into());
@@ -370,6 +387,47 @@ mod tests {
                 "scarab_qcom_unavailable"
             );
         }
+    }
+
+    #[test]
+    fn ls2_preparation_preserves_v8_and_post_rechecks_usb_and_park() {
+        let cache = tempfile::tempdir().unwrap();
+        let dir = cache.path();
+        let id = jetson_pick::LS2_ID;
+        let mut link = serde_json::json!({"state":"ready","transport":"usb",
+            "orin_ls2_cached":false,"orin_ls2_stage":"downloading"});
+        save_orin(dir, "n16-kr-v8", &link, true).unwrap();
+        let entry = |state: &serde_json::Value| {
+            orin_models(state, true)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(entry(&link)["stage"], "downloading");
+        assert_eq!(entry(&link)["available"], false);
+        assert!(save_orin(dir, id, &link, true).is_err());
+        let mut full = link.clone();
+        full["orin_ls2_stage"] = serde_json::json!("failed");
+        full["orin_ls2_error"] = serde_json::json!("orin_cache_full");
+        assert_eq!(entry(&full)["preparation_error"], "orin_cache_full");
+        assert!(save_orin(dir, id, &full, true).is_err());
+        full["orin_ls2_error"] = serde_json::json!("orin_download_failed");
+        assert_eq!(entry(&full)["preparation_error"], "orin_download_failed");
+        link["orin_ls2_cached"] = serde_json::json!(true);
+        link["orin_ls2_stage"] = serde_json::json!("ready");
+        assert_eq!(entry(&link)["available"], true);
+        assert_eq!(entry(&link)["sha256"], jetson_pick::LS2_SHA);
+        assert!(save_orin(dir, id, &link, false).is_err());
+        let mut stale = link.clone();
+        stale["transport"] = serde_json::json!("tcp");
+        assert!(save_orin(dir, id, &stale, true).is_err());
+        assert_eq!(select_internal(dir, id).unwrap_err(), "ls2_jetson_only");
+        assert_eq!(jetson_pick::read(dir).unwrap(), "n16-kr-v8");
+        save_orin(dir, id, &link, true).unwrap();
+        assert_eq!(jetson_pick::read(dir).unwrap(), id);
     }
 
     #[test]

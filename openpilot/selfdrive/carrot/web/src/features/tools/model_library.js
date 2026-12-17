@@ -26,12 +26,26 @@ const EN = {
   springbok_jetson_only: "Springbok 1.0 is available only through Jetson USB.",
   orin_springbok_noo: "NOO not supported. This model has no navigation map or command input.",
   orin_saved_choice: "Saved Jetson choice",
+  ls2_jetson_only: "LS2 Nav v2 A0 requires Jetson Orin USB.",
+  ls2_waiting: "Connect a compatible Orin over USB while parked to download and install automatically. Your selection stays unchanged.",
+  ls2_downloading: "Downloading model",
+  ls2_uploading: "Transferring model to Orin over USB",
+  ls2_building: "Building the engine on Orin",
+  ls2_failed: "Preparation failed. Check the USB connection and Orin storage while parked.",
+  orin_download_failed: "LS2 download or verification failed. Check the internet connection and free space on the comma. Automatic retry on the next parked boot.",
+  orin_cache_full: "Automatic installation stopped because Orin already has 6 or more engines. Your selection stays unchanged.",
+  ls2_ready: "Ready. Select manually while parked to apply on the next USB connection.",
+  ls2_retry: "Initial inference failed. Reconfirm LS2 while parked to retry on the next USB connection.",
+  ls2_confirm: "Retry LS2 on next connection",
   t6w5_jetson_only: "N16 KR T6w5 is available only through Jetson USB.",
   orin_t6w5_noo: "In NOO mode 2, Jetlink sends zeroed navigation commands to T6w5. Its auxiliary outputs are excluded from driving control.",
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const SPRINGBOK = "springbok-1-0";
+const LS2 = "ls2-nav-v2-a0";
+const jetsonOnly = id => id === SPRINGBOK || id === LS2 || id === "n16-kr-t6w5";
+const selectable = model => model.id === LS2 ? model.available === true : model.available !== false;
 const ORIN_CHOICES = [
   { id: "default" },
   { id: "n16", name: "N16 Nav", sha256: "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a", noo: true },
@@ -41,6 +55,12 @@ const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522
 
 function orinModels(library) { return (library?.orin_models || ORIN_CHOICES).filter(model => model.id !== "scarab"); }
 function unavailableReason(model) {
+  if (model.id === LS2) {
+    if (model.preparation_error === "orin_download_failed") return t("orin_download_failed");
+    if (model.blocked_reason === "orin_cache_full" || model.preparation_error === "orin_cache_full") return t("orin_cache_full");
+    if (["downloading", "uploading", "building", "failed"].includes(model.stage)) return t(`ls2_${model.stage}`);
+    if (!model.blocked_reason || model.blocked_reason === "orin_engine_unavailable") return t("ls2_waiting");
+  }
   return t(Object.hasOwn(EN, model.blocked_reason) ? model.blocked_reason : "internal_unavailable");
 }
 
@@ -87,10 +107,10 @@ function hostLine(library, host) {
   const running = hostModel(library, host);
   if (!running) return "";
   const peerModel = orinModels(library).find(model => model.sha256 === host.sha256?.toLowerCase());
-  const springbok = peerModel?.id === SPRINGBOK;
-  if (springbok && (host.transport !== "usb" || host.severity === "error" || !["ready", "loading"].includes(host.state))) return "";
-  const progress = springbok && host.state === "ready" ? "" : progressText(host.preparation);
-  const preparing = progress || (springbok && host.state === "loading");
+  const usbOnly = peerModel?.id === SPRINGBOK || peerModel?.id === LS2;
+  if (usbOnly && (host.transport !== "usb" || host.severity === "error" || !["ready", "loading"].includes(host.state))) return "";
+  const progress = usbOnly && host.state === "ready" ? "" : progressText(host.preparation);
+  const preparing = progress || (usbOnly && host.state === "loading");
   return `${t(preparing ? "host_preparing" : "host_running")}: ${running}${progress ? ` · ${progress}` : ""}`;
 }
 function internalModelName(internal, id) {
@@ -168,7 +188,7 @@ export function renderLibrary(library, force = false, host = null) {
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   editor.replaceChildren();
-  const internalChoices = internal?.models?.filter(model => model.id !== SPRINGBOK);
+  const internalChoices = internal?.models?.filter(model => !jetsonOnly(model.id));
   if (internalChoices?.length) {
     const internalLabel = text("label", t("internal"));
     const internalSelect = document.createElement("select");
@@ -207,7 +227,7 @@ export function renderLibrary(library, force = false, host = null) {
   const label = text("label", t("next"));
   const select = document.createElement("select");
   select.setAttribute("aria-label", t("next"));
-  const appChoices = library.models.filter(model => model.id !== SPRINGBOK && model.id !== "scarab");
+  const appChoices = library.models.filter(model => !jetsonOnly(model.id) && model.id !== "scarab");
   for (const model of appChoices) {
     const option = text("option", `${model.name} · ${t(model.noo ? "noo" : "no_noo")}`);
     option.value = model.id;
@@ -235,17 +255,18 @@ export function renderLibrary(library, force = false, host = null) {
     const orin = document.createElement("select");
     orin.setAttribute("aria-label", t("orin_label"));
     for (const model of choices) {
-      const { id, name, available } = model;
+      const { id, name } = model;
       const label = id === "default" ? t("orin_default") : id === SPRINGBOK ? `${name} · ${t("no_noo")}` : name;
-      const suffix = available === false ? unavailableReason(model) : id === "n16-kr-v8" ? t("orin_trial") : "";
+      const suffix = !selectable(model) ? unavailableReason(model) : id === "n16-kr-v8" || id === LS2 ? t("orin_trial") : "";
       const option = text("option", suffix ? `${label} (${suffix})` : label);
       option.value = id;
-      option.disabled = available === false;
+      option.disabled = !selectable(model);
       orin.append(option);
     }
     orin.value = orinChoice?.id || "";
-    orin.addEventListener("change", async () => {
-      if (!choices.some(model => model.id === orin.value && model.available !== false)) {
+    const saveOrin = async () => {
+      if (editor.dataset.busy) return;
+      if (!choices.some(model => model.id === orin.value && selectable(model))) {
         orin.value = orinChoice?.id || "";
         return;
       }
@@ -255,15 +276,29 @@ export function renderLibrary(library, force = false, host = null) {
       delete editor.dataset.busy;
       if (!saved) renderLibrary(library, true, host);
       orin.disabled = false;
-    });
+    };
+    orin.addEventListener("change", saveOrin);
     orinLabel.append(orin);
     editor.append(orinLabel);
+    const ls2 = choices.find(model => model.id === LS2);
+    const retry = ls2?.preparation_error === "orin_warmup_failed" && selectable(ls2);
+    if (ls2 && (orinChoice !== ls2 || retry)) {
+      const ready = retry ? t("ls2_retry") : t("ls2_ready");
+      editor.append(text("p", `${ls2.name} · ${selectable(ls2) ? ready : unavailableReason(ls2)}`));
+    }
+    if (retry && orinChoice === ls2) {
+      const confirm = text("button", t("ls2_confirm"));
+      confirm.type = "button";
+      confirm.className = "btn";
+      confirm.addEventListener("click", saveOrin);
+      editor.append(confirm);
+    }
     if (orinChoice?.sha256) {
-      const springbok = orinChoice.id === SPRINGBOK;
+      const usbOnly = orinChoice.id === SPRINGBOK || orinChoice.id === LS2;
       const connected = host?.state === "ready" && host.severity !== "error" && host.sha256?.toLowerCase() === orinChoice.sha256
-        && (!springbok || host.transport === "usb");
-      const pending = connected ? "" : orinChoice.available === false ? unavailableReason(orinChoice) : t("orin_pending");
-      editor.append(text("p", [`${t(springbok ? "orin_saved_choice" : "app_pick")}: ${orinChoice.name}`, pending].filter(Boolean).join(" · ")));
+        && (!usbOnly || host.transport === "usb");
+      const pending = connected || (retry && orinChoice === ls2) ? "" : !selectable(orinChoice) ? unavailableReason(orinChoice) : t("orin_pending");
+      editor.append(text("p", [`${t(usbOnly ? "orin_saved_choice" : "app_pick")}: ${orinChoice.name}`, pending].filter(Boolean).join(" · ")));
     }
   }
   if (orinChoice?.id === SPRINGBOK) {

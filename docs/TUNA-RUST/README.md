@@ -1,6 +1,6 @@
 # TUNA-RUST 기능별 위키
 
-[공개 브랜치](https://github.com/TUNAISGOD/openpilot/tree/TUNA-RUST) · [변경 이력](https://github.com/TUNAISGOD/openpilot/commits/TUNA-RUST) · [업데이트 방법](Updates.md) · [한국어 설정 사전 259개](Settings.md)
+[공개 브랜치](https://github.com/TUNAISGOD/openpilot/tree/TUNA-RUST) · [변경 이력](https://github.com/TUNAISGOD/openpilot/commits/TUNA-RUST) · [업데이트 방법](Updates.md) · [한국어 설정 사전 260개](Settings.md)
 
 투싼 NX4 HEV PE, 콤마4, USB로 연결한 Jetson Orin Nano Super 조합을 중심으로 정리한 개인 배포판입니다. 다른 차량에서는 순정 내비 신호, 계기판 옵션과 사용할 수 있는 기능이 다릅니다. 이 브랜치의 기능은 운전자 보조용입니다. 화면 표시를 근거로 차량이 스스로 회전하거나 감속할 것으로 판단하지 마세요.
 
@@ -9,6 +9,7 @@
 | 상황 | 열어볼 문서 |
 |---|---|
 | 설정 이름을 보고 어떤 기능인지 알고 싶어요 | [메뉴별 한국어 설명과 설정 키](Settings.md) |
+| LS2 자동 설치와 모델 선택을 확인하고 싶어요 | [Jetson Orin USB에서 LS2 Nav v2 A0 사용하기](Jetson.md) |
 | 콤마4에서 ‘젯슨 지연’이 들렸어요 | [50ms 안내와 내부 모델 전환 조건](Jetson.md) |
 | 자동 방향지시등을 취소하거나 사각지대 경고를 확인하고 싶어요 | [ATC 방향지시등과 BSD 경고](Driving.md) |
 | 새 버전이 있어도 주차한 뒤 직접 받고 싶어요 | [처음 연결할 때와 다음 업데이트의 차이](Updates.md) |

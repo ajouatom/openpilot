@@ -28,6 +28,11 @@ impl Adapter {
             .keys()
             .map(|name| Ok((name.clone(), spec.range(name)?)))
             .collect::<Result<_, Error>>()?;
+        // LS2's extra logits have no verified mapping to local signal/stop or
+        // lane control. Preserve the full wire shape and both navigation inputs.
+        if spec.sha256 == crate::jetson_pick::LS2_SHA {
+            slices.remove("noo_aux");
+        }
         // T6w5's auxiliary values stay on the wire until their control
         // semantics have been verified against the local NOO filter.
         let audit_start = if spec.sha256 == crate::jetson_pick::T6W5_SHA {

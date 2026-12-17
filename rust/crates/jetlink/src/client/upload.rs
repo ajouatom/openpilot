@@ -112,7 +112,7 @@ impl<T: Transport> Client<T> {
         }
         Ok(state)
     }
-    fn upload_model(
+    pub(super) fn upload_model(
         &mut self,
         path: &Path,
         spec: &ModelSpec,
@@ -133,6 +133,8 @@ impl<T: Transport> Client<T> {
         }
         let mut buffer = vec![0; chunk + 8];
         let mut sent = 0u64;
+        let ls2 = spec.sha256 == crate::jetson_pick::LS2_SHA;
+        let upload_until = Deadline::after(Duration::from_secs(300))?;
         loop {
             let count = input.read(&mut buffer[8..])?;
             if count == 0 {
@@ -143,11 +145,17 @@ impl<T: Transport> Client<T> {
             }
             buffer[..8].copy_from_slice(&sent.to_le_bytes());
             self.require_upload()?;
-            self.send(
-                5,
-                &buffer[..count + 8],
-                Deadline::after(Duration::from_secs(10))?,
-            )?;
+            let deadline = if ls2 {
+                Deadline(
+                    upload_until
+                        .0
+                        .min(Deadline::after(Duration::from_secs(2))?.0),
+                )
+            } else {
+                Deadline::after(Duration::from_secs(10))?
+            };
+            deadline.remaining()?;
+            self.send(5, &buffer[..count + 8], deadline)?;
             sent += count as u64;
             if let Ok(mut value) = self.status.lock() {
                 value["preparation"] = json!({"stage":"upload","fraction":sent as f64/spec.nbytes as f64,"message":"Uploading verified Jetlink model"});
@@ -159,7 +167,19 @@ impl<T: Transport> Client<T> {
         }
         self.require_upload()?;
         let deadline = Deadline::after(Duration::from_secs(300))?;
-        let sequence = self.send(6, b"{}", deadline)?;
+        let sequence = self.send(
+            6,
+            b"{}",
+            if ls2 {
+                upload_until.remaining()?;
+                Deadline::after(Duration::from_secs(2))?
+            } else {
+                deadline
+            },
+        )?;
+        if ls2 {
+            self.ls2_stage("building");
+        }
         serde_json::from_slice(&self.expect_setup(4, sequence, deadline)?.payload)
             .map_err(Error::from)
     }
