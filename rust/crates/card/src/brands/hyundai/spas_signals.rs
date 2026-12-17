@@ -11,10 +11,11 @@ use super::{
     wire::CanWriter,
     Error,
 };
+use crate::blink::{turn_cancel, Side};
 use openpilot_can::{Frame, Packet};
 use openpilot_cereal::{
     car_capnp::car_state,
-    log_capnp::{event, panda_state},
+    log_capnp::{event, model_data_v2, panda_state},
 };
 use openpilot_messaging::state::State as Subscribers;
 use openpilot_params::Params;
@@ -59,10 +60,17 @@ pub fn replay(original: &[u8], direction: Direction, bus: u8) -> Option<Frame> {
     })
 }
 
-fn to_direction(side: crate::blink::Side) -> Direction {
+fn to_direction(side: Side) -> Direction {
     match side {
-        crate::blink::Side::Left => Direction::Left,
-        crate::blink::Side::Right => Direction::Right,
+        Side::Left => Direction::Left,
+        Side::Right => Direction::Right,
+    }
+}
+
+fn to_side(direction: Direction) -> Side {
+    match direction {
+        Direction::Left => Side::Left,
+        Direction::Right => Side::Right,
     }
 }
 
@@ -119,6 +127,7 @@ pub struct SpasSignals {
     pub solo: spas::SoloDrive,
     /// Keeps `solo` lit through a stop or the rest of a turn.
     signal_hold: spas::SignalHold,
+    solo_atc_turn: Option<Side>,
     worker: Option<crate::blink::source::SpasWorker>,
     feedback: crate::blink::source::Feedback,
     feedback_at: f64,
@@ -127,8 +136,11 @@ pub struct SpasSignals {
 /// The direction the model is signalling, from a fresh modelV2: a lane
 /// change under way (pre, starting or finishing), a turn desire, or an ATC
 /// turn's lamp while its desire waits for the turn point.
-fn signal_direction(subscribers: &Subscribers, now: f64) -> Option<Direction> {
-    use openpilot_cereal::log_capnp::{Desire, LaneChangeDirection, LaneChangeState};
+fn signal_request(
+    subscribers: &Subscribers,
+    now: f64,
+    cancelled: Option<Side>,
+) -> Option<SignalRequest> {
     if !fresh(subscribers, "modelV2", now, 0.35) {
         return None;
     }
@@ -137,17 +149,55 @@ fn signal_direction(subscribers: &Subscribers, now: f64) -> Option<Direction> {
         return None;
     };
     let meta = model.get_meta().ok()?;
-    match meta.get_desire() {
-        Ok(Desire::TurnLeft) => return Some(Direction::Left),
-        Ok(Desire::TurnRight) => return Some(Direction::Right),
-        _ => {}
-    }
-    // An ATC turn waiting for its turn point: the lamp now, the desire later.
-    if !meta.get_auto_turn_signal_lane_change() {
-        match meta.get_auto_turn_signal() {
-            Ok(LaneChangeDirection::Left) => return Some(Direction::Left),
-            Ok(LaneChangeDirection::Right) => return Some(Direction::Right),
-            _ => {}
+    let turn_info = subscribers
+        .topic("carrotMan")
+        .ok()
+        .filter(|_| fresh(subscribers, "carrotMan", now, 0.35))
+        .and_then(|topic| match topic.event().ok()?.which().ok()? {
+            event::Which::CarrotMan(Ok(carrot)) => Some(carrot.get_x_turn_info()),
+            _ => None,
+        });
+    // Keep ATC attribution during a temporary navigation gap.
+    let atc = match turn_info {
+        Some(info) if info > 0 => turn_cancel::turn_side(info),
+        _ => cancelled,
+    };
+    select_signal(meta, atc, cancelled)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SignalRequest {
+    side: Side,
+    atc_turn: bool,
+}
+
+fn select_signal(
+    meta: model_data_v2::meta_data::Reader<'_>,
+    atc: Option<Side>,
+    cancelled: Option<Side>,
+) -> Option<SignalRequest> {
+    use openpilot_cereal::log_capnp::{Desire, LaneChangeDirection, LaneChangeState};
+    let side = |direction| match direction {
+        LaneChangeDirection::Left => Some(Side::Left),
+        LaneChangeDirection::Right => Some(Side::Right),
+        _ => None,
+    };
+    let auto_turn = (!meta.get_auto_turn_signal_lane_change())
+        .then(|| meta.get_auto_turn_signal().ok().and_then(side))
+        .flatten();
+    let turn = match meta.get_desire() {
+        Ok(Desire::TurnLeft) => Some(Side::Left),
+        Ok(Desire::TurnRight) => Some(Side::Right),
+        _ => auto_turn,
+    };
+    let lever_turn = meta.get_lever_turn();
+    if let Some(turn) = turn {
+        let atc_turn = !lever_turn && (auto_turn == Some(turn) || atc == Some(turn));
+        if !atc_turn || cancelled != Some(turn) {
+            return Some(SignalRequest {
+                side: turn,
+                atc_turn,
+            });
         }
     }
     match meta.get_lane_change_state().ok()? {
@@ -156,11 +206,12 @@ fn signal_direction(subscribers: &Subscribers, now: f64) -> Option<Direction> {
         | LaneChangeState::LaneChangeFinishing => {}
         _ => return None,
     }
-    match meta.get_lane_change_direction().ok()? {
-        LaneChangeDirection::Left => Some(Direction::Left),
-        LaneChangeDirection::Right => Some(Direction::Right),
-        _ => None,
-    }
+    let lane = side(meta.get_lane_change_direction().ok()?)?;
+    let atc_turn = !lever_turn && meta.get_atc_lane_change() && atc == Some(lane);
+    (!atc_turn || cancelled != Some(lane)).then_some(SignalRequest {
+        side: lane,
+        atc_turn,
+    })
 }
 
 /// Engaged with lateral control paused (a standstill), from a fresh carControl.
@@ -279,6 +330,7 @@ impl SpasSignals {
             worker: None,
             solo: spas::SoloDrive::default(),
             signal_hold: spas::SignalHold::default(),
+            solo_atc_turn: None,
             feedback: crate::blink::source::Feedback::default(),
             feedback_at: 0.,
         }
@@ -477,6 +529,7 @@ impl SpasSignals {
             ));
         }
         if let Some(worker) = &mut self.worker {
+            worker.set_spas_turn(self.solo_atc_turn);
             // A failed cycle publishes no intent rather than a stale one.
             if worker
                 .update(
@@ -520,15 +573,24 @@ impl SpasSignals {
             && self.session.stock_absent(now);
         if solo_ready || self.solo.busy() {
             let driver = override_now || self.driver_active;
+            let cancelled = self
+                .worker
+                .as_ref()
+                .and_then(|worker| worker.cancelled_turn());
+            let model_request = signal_request(input.subscribers, now, cancelled);
+            let cancel_lease = self.solo_atc_turn.is_some_and(|turn| {
+                cancelled == Some(turn)
+                    && model_request.is_none_or(|request| request.side != turn || request.atc_turn)
+            });
             let stopped = lateral_paused(input.subscribers, now)
                 && f64::from(cs.get_v_ego()) < spas::HOLD_STOP_SPEED;
             let (want, waiting) = self.signal_hold.update(
                 now,
-                signal_direction(input.subscribers, now),
+                model_request.map(|request| to_direction(request.side)),
                 self.solo.side(),
                 stopped,
                 f64::from(cs.get_steering_angle_deg()),
-                driver,
+                driver || cancel_lease,
             );
             if waiting {
                 self.solo.renew();
@@ -543,9 +605,21 @@ impl SpasSignals {
             } else {
                 "lane_change_end"
             };
-            let (started, frames) =
-                self.solo
-                    .update(now, want, allowed, driver, reason, self.session.bus);
+            let (started, frames) = self.solo.update(
+                now,
+                want,
+                allowed,
+                driver || cancel_lease,
+                reason,
+                self.session.bus,
+            );
+            self.solo_atc_turn = self.solo.side().map(to_side).and_then(|side| {
+                if let Some(request) = model_request.filter(|request| request.side == side) {
+                    request.atc_turn.then_some(side)
+                } else {
+                    self.solo_atc_turn.filter(|turn| *turn == side)
+                }
+            });
             if let Some(side) = started {
                 // Our lamp must not come back as a driver lane change request.
                 let direction = if side == Direction::Left { 1 } else { 2 };
@@ -842,6 +916,72 @@ impl SpasSignals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atc_turn_cancellation_filters_both_solo_turn_sources_and_atc_preparation() {
+        use openpilot_cereal::log_capnp::{Desire, LaneChangeDirection, LaneChangeState};
+        let mut message = capnp::message::Builder::new_default();
+        let mut meta = message.init_root::<model_data_v2::meta_data::Builder<'_>>();
+        let atc = Some(Side::Left);
+        let expected = Some(SignalRequest {
+            side: Side::Left,
+            atc_turn: true,
+        });
+        meta.set_auto_turn_signal(LaneChangeDirection::Left);
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), atc, None),
+            expected
+        );
+        assert_eq!(select_signal(meta.reborrow_as_reader(), atc, atc), None);
+
+        meta.set_auto_turn_signal(LaneChangeDirection::None);
+        meta.set_desire(Desire::TurnLeft);
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), atc, None),
+            expected
+        );
+        assert_eq!(select_signal(meta.reborrow_as_reader(), atc, atc), None);
+
+        // A stale cancellation for this side cannot consume a non-ATC desire.
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), Some(Side::Right), atc),
+            Some(SignalRequest {
+                side: Side::Left,
+                atc_turn: false
+            })
+        );
+        meta.set_lever_turn(true);
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), atc, atc),
+            Some(SignalRequest {
+                side: Side::Left,
+                atc_turn: false,
+            })
+        );
+        meta.set_lever_turn(false);
+
+        meta.set_lane_change_state(LaneChangeState::LaneChangeStarting);
+        meta.set_lane_change_direction(LaneChangeDirection::Left);
+        meta.set_atc_lane_change(true);
+        assert_eq!(select_signal(meta.reborrow_as_reader(), atc, atc), None);
+
+        meta.set_atc_lane_change(false);
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), atc, atc),
+            Some(SignalRequest {
+                side: Side::Left,
+                atc_turn: false,
+            })
+        );
+        meta.set_desire(Desire::TurnRight);
+        assert_eq!(
+            select_signal(meta.reborrow_as_reader(), Some(Side::Right), atc),
+            Some(SignalRequest {
+                side: Side::Right,
+                atc_turn: true,
+            })
+        );
+    }
 
     #[test]
     fn stalk_replay_matches_contributor_and_preserves_knob() {

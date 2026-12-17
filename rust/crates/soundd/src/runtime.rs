@@ -119,6 +119,7 @@ fn matching_bsd(car: &Topic, side: Side, now: f64, now_ns: u64) -> Option<bool> 
     (state.get_can_valid()
         && state.get_gear_shifter() == Ok(GearShifter::Drive)
         && state.get_blinker_lever() == 0
+        && !(state.get_turn_signal_driver_valid() && state.get_turn_signal_driver_direction() != 0)
         && !state.get_cruise_cancel_state()
         && !opposite)
         .then_some(blindspot)

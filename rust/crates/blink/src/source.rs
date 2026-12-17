@@ -464,6 +464,10 @@ impl Worker {
             });
         }
         let model_atc_lane = model_meta.is_some_and(|meta| meta.get_atc_lane_change());
+        let driver_signal = car.blinker_lever != 0
+            || (car.turn_signal_driver_valid && car.turn_signal_driver_direction != 0)
+            || (car.left_blinker && car.right_blinker)
+            || model_meta.is_some_and(|meta| meta.get_lever_turn());
         let held_turn = self
             .policy
             .hold
@@ -487,9 +491,7 @@ impl Worker {
             speed: car.v_ego,
             valid: ok && gear == "drive",
             standstill: car.standstill,
-            pressed: car.steering_pressed
-                && car.blinker_lever == 0
-                && !(car.left_blinker && car.right_blinker),
+            pressed: car.steering_pressed && !driver_signal,
             torque: car.steering_torque,
             angle: car.steering_angle_deg,
         });
@@ -882,7 +884,7 @@ impl Worker {
         });
         let atc_ack = auto_valid
             && carrot_short
-            && car.blinker_lever == 0
+            && !driver_signal
             && taps.is_empty()
             && !opposite
             && atc_hold.is_some_and(exact_ack);
