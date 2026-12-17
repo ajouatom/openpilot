@@ -459,6 +459,20 @@ mod tests {
     }
 
     #[test]
+    fn gap_popup_expires_across_frame_wrap_and_stays_expired() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        i.frame = u32::MAX - 100;
+        render(&mut display, &i, &[]);
+        i.gap = 2.;
+        let start = u32::MAX - 95;
+        for (frame, popup) in [(start, 8.), (100, 8.), (105, 0.), (start, 0.)] {
+            i.frame = frame;
+            assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], popup);
+        }
+    }
+
+    #[test]
     fn gap_popup_still_requires_hdp_on_other_cars() {
         for candidate in ["KIA_EV4", "KIA_PV5", "HYUNDAI_IONIQ_5_PE"] {
             let mut display = CcncDisplay::default();
@@ -471,6 +485,9 @@ mod tests {
                 (false, 3., 0.),
                 (true, 3., 0.),
                 (true, 2., 8.),
+                (false, 2., 0.),
+                (true, 2., 0.),
+                (true, 1., 7.),
             ] {
                 i.nav_active = nav;
                 i.gap = gap;

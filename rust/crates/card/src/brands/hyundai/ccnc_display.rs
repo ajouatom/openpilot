@@ -236,15 +236,24 @@ impl CcncDisplay {
             self.gap_popup_since = None;
             return;
         }
-        if self.gap_bars.replace(bars).is_some_and(|last| last != bars) {
-            self.gap_popup_since = (hdp || input.gap_popup_without_hdp).then_some(frame);
+        let changed = self.gap_bars.replace(bars).is_some_and(|last| last != bars);
+        if !hdp && !input.gap_popup_without_hdp {
+            self.gap_popup_since = None;
+            return;
+        }
+        if changed {
+            self.gap_popup_since = Some(frame);
+        }
+        if self
+            .gap_popup_since
+            .is_none_or(|start| frame.wrapping_sub(start) >= GAP_POPUP_FRAMES)
+        {
+            self.gap_popup_since = None;
+            return;
         }
         // Only use a free display after OEM, openpilot and driver monitoring
         // alerts have been applied. Waiting for an alert never extends the timer.
-        if self
-            .gap_popup_since
-            .is_some_and(|start| frame.wrapping_sub(start) < GAP_POPUP_FRAMES)
-            && !input.visual_alert
+        if !input.visual_alert
             && alert_text(&input.alert_type).is_none()
             && ["ALERTS_1", "ALERTS_2", "ALERTS_3", "ALERTS_4", "ALERTS_5"]
                 .iter()
