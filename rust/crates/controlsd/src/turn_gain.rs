@@ -39,6 +39,44 @@ pub fn apply(curvature: f64, speed: f64, gain: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::apply;
+    use openpilot_control_policy::drive::clip_curvature;
+
+    #[test]
+    fn strength_follows_the_documented_speed_and_radius_limits() {
+        for gain in [1.2, 2.0] {
+            for sign in [-1., 1.] {
+                for (kph, share) in [(0., 1.), (22., 1.), (27., 0.5), (32., 0.), (40., 0.)] {
+                    let k = sign / 50.;
+                    let want = k * (1. + (gain - 1.) * share);
+                    assert!(
+                        (apply(k, kph / 3.6, gain) - want).abs() < 1e-9,
+                        "{kph} km/h"
+                    );
+                }
+                for (radius, share) in [(20., 1.), (50., 1.), (100., 0.), (200., 0.)] {
+                    let k = sign / radius;
+                    let want = k * (1. + (gain - 1.) * share);
+                    assert!((apply(k, 5., gain) - want).abs() < 1e-9, "{radius} m");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_largest_setting_still_obeys_the_curvature_limits() {
+        let speed: f64 = 22. / 3.6;
+        let step = 5. * 0.01 / speed.powi(2);
+        let limit = 4.5 / speed.powi(2);
+        let request = apply(0.1, speed, 2.0);
+        assert!(request > limit);
+        let mut desired = 0.;
+        for _ in 0..200 {
+            let (next, _) = clip_curvature(speed, desired, request, 0.).unwrap();
+            assert!(next - desired <= step + 1e-12);
+            desired = next;
+        }
+        assert!((desired - limit).abs() < 1e-9);
+    }
 
     #[test]
     fn off_at_one_hundred_percent() {

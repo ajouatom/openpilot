@@ -527,6 +527,24 @@ def test_steer_ratio_rate_has_safe_catalog_and_registry_defaults(params):
   assert '{"SteerRatioRate", {PERSISTENT, INT, "100"}}' in params_keys
 
 
+def test_turn_curvature_gain_is_off_by_default_and_in_the_steering_menu(settings):
+  groups, by_name, groups_list = group_index(settings)
+  gain = by_name["TurnCurvGain"]
+  assert (gain["min"], gain["max"], gain["default"], gain["unit"]) == (100, 200, 100, 10)
+  assert gain["display_unit"] == "percent"
+  assert all(gain[prefix + key] for prefix in ("", "e", "c") for key in ("title", "descr"))
+  assert '{"TurnCurvGain", {PERSISTENT, INT, "100"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+
+  _, _, categories, hidden_names = filter_settings_catalog_for_brand(
+    groups, groups_list, build_menu_categories(settings, by_name), "hyundai",
+  )
+  assert "TurnCurvGain" not in hidden_names
+  sections = [section["items"] for category in categories for group in category["groups"] if group["id"] == "STEER"
+              for section in group["sections"]]
+  assert [items for items in sections if "TurnCurvGain" in items] == [items for items in sections if "SteerRatioRate" in items]
+  assert sum(items.count("TurnCurvGain") for items in sections) == 1
+
+
 def test_control_overrides_land_on_parameters_that_need_them(params):
   by_name = {p["name"]: p for p in params}
   # Range inference would make these sliders, which is why they are pinned.

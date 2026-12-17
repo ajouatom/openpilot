@@ -464,6 +464,39 @@ mod tests {
     }
 
     #[test]
+    fn corner_accepts_turn_curvature_gain_and_still_rejects_its_reversal() {
+        const SPEED: f64 = 5.;
+        let boosted = |model: f64| {
+            let aim = crate::turn_gain::apply(model, SPEED, 2.0);
+            SteeringSample {
+                model,
+                aim,
+                desired: aim,
+                command: aim,
+                measured: model,
+                actuator: -10. * aim,
+            }
+        };
+        for k in [-0.05, 0.05] {
+            let mut input = active_model();
+            input.car.speed = SPEED;
+            let mut handoff = Handoff::default();
+            assert!(frame(&mut handoff, &input, boosted(k)));
+            fall_back(&mut input, true);
+            assert!(frame(&mut handoff, &input, boosted(0.8 * k)));
+            input.model.native_standby = false;
+            // Full gain, fading gain, then no gain while the turn opens up.
+            for share in [0.6, 0.3, 0.15] {
+                input.model_time += 50_000_000;
+                assert!(frame(&mut handoff, &input, boosted(share * k)));
+            }
+            input.model_time += 50_000_000;
+            assert!(!frame(&mut handoff, &input, boosted(-k)));
+            assert!(handoff.blocked());
+        }
+    }
+
+    #[test]
     fn corner_does_not_expire_on_time_or_repeated_control_ticks_alone() {
         for straight in [false, true] {
             let mut input = active_model();
