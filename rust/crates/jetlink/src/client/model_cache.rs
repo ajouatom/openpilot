@@ -336,10 +336,17 @@ mod tests {
     fn download_identity_matches_signed_public_release_and_source_contract() {
         let release: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../data/host_release.json")).unwrap();
-        let spec = ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap();
-        assert_eq!(release["model"]["url"], MODEL_URL);
-        assert_eq!(release["model"]["sha256"], spec.sha256);
-        assert_eq!(release["model"]["size"], spec.nbytes);
+        let n16 = crate::jetson_pick::resolve_key("n16").unwrap().unwrap();
+        assert_eq!(release["format"], 1);
+        assert_eq!(release["storage_format"], 1);
+        assert_eq!(release["model"]["url"], n16.url);
+        assert_eq!(release["model"]["sha256"], n16.spec.sha256);
+        assert_eq!(release["model"]["size"], n16.spec.nbytes);
+        let legacy = ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap();
+        assert_eq!(
+            legacy.sha256,
+            "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec"
+        );
     }
 }
 

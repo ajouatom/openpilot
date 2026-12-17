@@ -240,9 +240,37 @@ impl<T: Transport> Client<T> {
                     }
                 }
                 if let Some(addresses) = health["addresses"].as_array() {
-                    compact.insert("addresses".into(), Value::Array(addresses.iter().take(8).filter_map(|entry| entry["address"].as_str()).map(|address| json!({"address":address.chars().take(80).collect::<String>()})).collect()));
+                    compact.insert(
+                        "addresses".into(),
+                        Value::Array(
+                            addresses
+                                .iter()
+                                .take(8)
+                                .filter_map(|entry| {
+                                    let address = entry["address"].as_str()?;
+                                    let mut item = serde_json::Map::new();
+                                    item.insert(
+                                        "address".into(),
+                                        json!(address.chars().take(80).collect::<String>()),
+                                    );
+                                    if let Some(iface) = entry["interface"].as_str() {
+                                        item.insert(
+                                            "interface".into(),
+                                            json!(iface.chars().take(32).collect::<String>()),
+                                        );
+                                    }
+                                    Some(Value::Object(item))
+                                })
+                                .collect(),
+                        ),
+                    );
                 }
-                value["telemetry"] = json!({"carrot_health":compact});
+                let mut tel = serde_json::Map::new();
+                tel.insert("carrot_health".into(), Value::Object(compact));
+                if let Some(connected) = telemetry["carrot_hud_connected"].as_bool() {
+                    tel.insert("carrot_hud_connected".into(), json!(connected));
+                }
+                value["telemetry"] = Value::Object(tel);
                 value["telemetry_updated"] = json!(crate::now_ns() as f64 / 1e9);
             }
         }
@@ -489,11 +517,33 @@ impl<T: Transport> Client<T> {
     /// greeted us; a display failure never affects the model link.
     fn start_hud(&mut self, hello: &Value) {
         self.hud = None;
+        let cache = self.app.as_ref().map(|app| app.cache.as_path());
+        let caps = format!(
+            "hud_v1={} hud_usb_v2={} hud_wifi_v1={} navi_v1={} navi_pump_v1={}",
+            hello[crate::hud::CAPABILITY] == true,
+            hello[crate::hud::USB_CAPABILITY] == true,
+            hello[crate::hud::WIFI_CAPABILITY] == true,
+            hello[crate::hud::navi::CAPABILITY] == true,
+            hello[crate::hud::navi::PUMP_CAPABILITY] == true,
+        );
         if let Some(policy) = crate::hud::policy(hello) {
-            match crate::hud::Hud::spawn(policy) {
-                Ok(hud) => self.hud = Some(hud),
-                Err(error) => eprintln!("jetlink HUD unavailable: {error}"),
+            match crate::hud::Hud::spawn_with_log(policy, cache.map(std::path::Path::to_path_buf)) {
+                Ok(hud) => {
+                    crate::diag::log(
+                        cache,
+                        format!(
+                            "hud started: navi={} nav_map={} early_media={} tail={:?} ({caps})",
+                            policy.navi, policy.nav_map, policy.early_media, policy.tail
+                        ),
+                    );
+                    self.hud = Some(hud);
+                }
+                Err(error) => {
+                    crate::diag::log(cache, format!("hud spawn failed: {error} ({caps})"));
+                }
             }
+        } else if hello["carrot_host"] == "jetson" || hello[crate::hud::CAPABILITY] == true {
+            crate::diag::log(cache, format!("hud disabled by policy ({caps})"));
         }
     }
     fn observe_hud(&mut self, state: &Value) {
@@ -767,10 +817,14 @@ impl<T: Transport> Client<T> {
             .as_str()
             .map(|sha| sha.chars().take(12).collect::<String>())
             .unwrap_or_else(|| "none".into());
+        let commit_short = hello["carrot_source_commit"]
+            .as_str()
+            .map(|sha| sha.chars().take(12).collect::<String>())
+            .unwrap_or_else(|| "none".into());
         crate::diag::log(
             cache_dir.as_deref(),
             format!(
-                "hello: path={path} proto=v{} host={} backend={} device={} loaded={loaded_short} stateful_v2={} nav_u8={}",
+                "hello: path={path} proto=v{} host={} commit={commit_short} backend={} device={} loaded={loaded_short} stateful_v2={} nav_u8={}",
                 self.transport.version() as u16,
                 hello["carrot_host"].as_str().unwrap_or("none"),
                 hello["backend"].as_str().unwrap_or("?"),
@@ -789,6 +843,8 @@ impl<T: Transport> Client<T> {
                 "select and prepare a driving model in the App",
             ));
         }
+        let fallback =
+            crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes())?;
         // The App answers with the newer of its pick and ours; when that is
         // ours, ask for it whatever the App has loaded (hot swap), else
         // follow the App's own choice.
@@ -796,14 +852,29 @@ impl<T: Transport> Client<T> {
             && (hello["carrot_host"] == "jetson" || hello["carrot_host"].is_null())
             && hello["backend"] == "trt"
             && crate::physical::legacy_usb_peer(&hello);
+        let mut orin_default_n16 = false;
         let orin = if is_orin {
             let app = self
                 .app
                 .as_mut()
                 .ok_or(Error::Contract("missing Orin selection"))?;
             let key = crate::jetson_pick::read(&app.cache)?;
+            let explicit = crate::jetson_pick::resolve_key(&key)?;
             app.orin_key = Some(key);
-            crate::jetson_pick::resolve(&app.cache)?
+            if explicit.is_some() {
+                explicit
+            } else if hello["stateful_v2"] == true
+                && hello["carrot_nav_u8_v1"] == true
+                && hello["loaded"] != fallback.sha256
+            {
+                // The pinned Jetson release (`0cb67d46c`) preloads N16 Nav; on
+                // `"default"`, follow that N16 Nav engine instead of forcing a
+                // legacy Cinque v2 upload onto an updated host.
+                orin_default_n16 = true;
+                crate::jetson_pick::resolve_key("n16")?
+            } else {
+                None
+            }
         } else {
             if let Some(app) = &mut self.app {
                 app.orin_key = None;
@@ -828,7 +899,7 @@ impl<T: Transport> Client<T> {
             }
             let app = self.app.as_ref().ok_or(Error::Closed)?;
             let preloaded = hello["loaded"] == model.spec.sha256;
-            if !preloaded && !(app.parked)() && !crate::park::in_park() {
+            if !orin_default_n16 && !preloaded && !(app.parked)() && !crate::park::in_park() {
                 crate::diag::log_dedup(
                     cache_dir.as_deref(),
                     format!(
@@ -841,7 +912,7 @@ impl<T: Transport> Client<T> {
             crate::diag::log(
                 cache_dir.as_deref(),
                 format!(
-                    "orin select: {} ({}, {short}, {} MB) preloaded={preloaded}",
+                    "orin select: {} ({}, {short}, {} MB) preloaded={preloaded} default_n16={orin_default_n16}",
                     model.name,
                     model.model,
                     model.spec.nbytes >> 20
@@ -876,8 +947,6 @@ impl<T: Transport> Client<T> {
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
         crate::selection::approved(&app.cache)?;
-        let fallback =
-            crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes())?;
         let selected = if let Some(pick) = &ours {
             pick.spec.sha256.clone()
         } else if follows_app {
@@ -935,6 +1004,16 @@ impl<T: Transport> Client<T> {
         );
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
+                if orin_default_n16
+                    && !self.app.as_ref().is_some_and(|app| (app.parked)())
+                    && !crate::park::in_park()
+                {
+                    crate::diag::log_dedup(
+                        cache_dir.as_deref(),
+                        format!("orin default {} needs upload; waiting for park", pick.name),
+                    );
+                    return Err(Error::Contract("park before preparing the Orin model"));
+                }
                 state = match self.upload_picked_model(pick) {
                     // A cable pulled mid-way is not the pick's fault.
                     Err(Error::Closed) => return Err(Error::Closed),
@@ -2367,5 +2446,111 @@ mod tests {
         client.idle_at = 0;
         let err = client.idle().unwrap_err().to_string();
         assert!(err.contains("Orin model picked on the comma"), "{err}");
+    }
+    #[test]
+    fn orin_default_follows_n16_on_v2_nav_jetson_and_keeps_cinque_on_legacy() {
+        let cache = tempfile::tempdir().unwrap();
+        let n16 = crate::jetson_pick::resolve_key("n16").unwrap().unwrap();
+        let sha = n16.spec.sha256.clone();
+        let hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "carrot_source_commit": "0cb67d46cc4ac448326cc9b272ebfebdc6fde797",
+            "loaded": sha, "stateful_v2": true, "carrot_nav_u8_v1": true,
+            "carrot_hud_wifi_v1": true, "carrot_hud_v1": false,
+        });
+        let output = vec![0.; n16.spec.output_count().unwrap()];
+        let mut wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":n16.spec})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &output));
+        }
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| false);
+        client.connect().unwrap();
+        assert_eq!(client.session_contract().spec.sha256, sha);
+        let log_text = std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
+        assert!(log_text.contains("commit=0cb67d46cc4a"), "{log_text}");
+        assert!(log_text.contains("default_n16=true"), "{log_text}");
+        assert!(
+            log_text.contains("hud disabled by policy (hud_v1=false"),
+            "{log_text}"
+        );
+
+        let legacy_cache = tempfile::tempdir().unwrap();
+        let legacy =
+            crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap();
+        let legacy_hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": legacy.sha256,
+            "stateful_v2": true, "carrot_nav_u8_v1": true,
+        });
+        let legacy_out = vec![0.; legacy.output_count().unwrap()];
+        let mut legacy_wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, legacy_hello),
+                json_reply(
+                    4,
+                    2,
+                    json!({"state":"ready","sha256":legacy.sha256,"spec":legacy}),
+                ),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..10 {
+            legacy_wire
+                .replies
+                .push_back(reply(3 + frame, frame, 0, &legacy_out));
+        }
+        let mut legacy_client = Client::app(legacy_wire, legacy_cache.path().to_owned());
+        legacy_client.connect().unwrap();
+        assert_eq!(legacy_client.session_contract().spec.sha256, legacy.sha256);
+    }
+    #[test]
+    fn report_preserves_hud_connected_and_address_interface() {
+        let cache = tempfile::tempdir().unwrap();
+        let client = Client::app(
+            AppWire {
+                version: wire::Version::V2,
+                replies: VecDeque::new(),
+                sent: vec![],
+                closed: false,
+            },
+            cache.path().to_owned(),
+        );
+        client.report(
+            "ready",
+            "ready",
+            None,
+            Some(&json!({
+                "carrot_hud_connected": true,
+                "carrot_health": {
+                    "age_s": 0.1,
+                    "severity": "ok",
+                    "temp_c": 45.0,
+                    "addresses": [{"interface": "wlan0", "address": "192.168.1.50"}]
+                }
+            })),
+        );
+        let snapshot = client.status.lock().unwrap().clone();
+        assert_eq!(snapshot["telemetry"]["carrot_hud_connected"], true);
+        assert_eq!(
+            snapshot["telemetry"]["carrot_health"]["addresses"][0]["interface"],
+            "wlan0"
+        );
+        assert_eq!(
+            snapshot["telemetry"]["carrot_health"]["addresses"][0]["address"],
+            "192.168.1.50"
+        );
     }
 }
