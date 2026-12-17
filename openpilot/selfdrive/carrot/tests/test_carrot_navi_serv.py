@@ -3,6 +3,7 @@ import pytest
 from types import SimpleNamespace
 
 from openpilot.common.constants import CV
+from openpilot.selfdrive.carrot import carrot_serv
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
 
 
@@ -133,6 +134,79 @@ def _message():
     "laneCurrent": {"meta": _meta(1, present=False)},
     "navigationStatus": {"meta": _meta(1, present=False)},
   }
+
+
+@pytest.mark.parametrize("disconnect", ("connected", "alive", "valid"))
+def test_share_navi_snapshot_until_disconnect(monkeypatch, disconnect):
+  serv = _serv()
+  sm = _SubMaster(_message())
+  parsed = []
+  parse = carrot_serv.parse_carrot_navi_control
+
+  def counted(data):
+    parsed.append(parse(data))
+    return parsed[-1]
+
+  monkeypatch.setattr(carrot_serv, "parse_carrot_navi_control", counted)
+  snapshot = serv.read_carrot_navi(sm)
+  assert serv._update_carrot_navi(sm, snapshot)
+  sm.updated["carrotNavi"] = False
+  serv.active_count = 1
+  assert serv.read_carrot_navi(sm) is snapshot
+  assert serv._update_carrot_navi(sm, snapshot)
+  assert serv.active_count == 80
+  assert parsed == [snapshot]
+
+  if disconnect == "connected":
+    sm.updated["carrotNavi"] = True
+    sm.data["connected"] = False
+  else:
+    getattr(sm, disconnect)["carrotNavi"] = False
+  disconnected = serv.read_carrot_navi(sm)
+  assert disconnected is None
+  assert not serv._update_carrot_navi(sm, disconnected)
+  assert serv.carrot_navi_control is None
+  assert len(parsed) == (2 if disconnect == "connected" else 1)
+
+  sm = _SubMaster(_message())
+  sm.data["speed"]["roadLimitKph"] = 50
+  assert serv._update_carrot_navi(sm, serv.read_carrot_navi(sm))
+  assert serv.nRoadLimitSpeed == 50
+
+
+def test_refresh_params_on_directory_change_and_periodically(monkeypatch):
+  serv = _serv()
+  serv._params_stamp = None
+  serv._params_refresh_at = 0.
+  serv.params = SimpleNamespace(get_param_path=lambda: "/params")
+  directory = SimpleNamespace(st_dev=1, st_ino=2, st_mtime_ns=3)
+  now = 1.
+  reads = []
+  serv.update_params = lambda: reads.append(now)
+  monkeypatch.setattr(carrot_serv, "os", SimpleNamespace(stat=lambda path: directory))
+  monkeypatch.setattr(carrot_serv, "time", SimpleNamespace(monotonic=lambda: now))
+  serv._refresh_params()
+  now = 1.05
+  serv._refresh_params()
+  assert reads == [1.]
+  directory.st_mtime_ns += 1
+  serv._refresh_params()
+  directory.st_ino += 1
+  now = 1.1
+  serv._refresh_params()
+  now = 1.6
+  serv._refresh_params()
+  assert reads == [1., 1.05, 1.1, 1.6]
+
+
+def test_refresh_params_without_directory(tmp_path):
+  serv = _serv()
+  serv.params = SimpleNamespace(get_param_path=lambda: str(tmp_path / "missing"))
+  reads = []
+  serv.update_params = lambda: reads.append(True)
+  serv._refresh_params()
+  serv._refresh_params()
+  assert len(reads) == 2
 
 
 @pytest.mark.parametrize("disconnect", ("connected", "alive", "valid"))

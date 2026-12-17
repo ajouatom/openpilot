@@ -1,6 +1,7 @@
 """Distance-domain navigation curve speeds; no camera/bump or CAN policy."""
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 
 import numpy as np
 
@@ -16,7 +17,8 @@ def route_horizon(v_ego: float, deceleration: float) -> float:
   """Bound work while covering braking distance, the lead and geometry support."""
   v = max(0., v_ego) if math.isfinite(v_ego) else 0.
   a = max(.1, deceleration) if math.isfinite(deceleration) else 1.5
-  return float(np.clip(v * (ROUTE_RESPONSE_SECONDS + ROUTE_EXTRA_LEAD_SECONDS) + v * v / (2 * a) + 160., 300., 800.))
+  distance = v * (ROUTE_RESPONSE_SECONDS + ROUTE_EXTRA_LEAD_SECONDS) + v * v / (2 * a) + 160.
+  return float(min(max(distance, 300.), 800.))
 
 
 def backward_route_speed(speeds: Sequence[float], step_m: float, deceleration: float) -> list[float]:
@@ -31,6 +33,14 @@ def backward_route_speed(speeds: Sequence[float], step_m: float, deceleration: f
   return result
 
 
+@lru_cache(maxsize=16)
+def _curve_windows(count):
+  # Only the sampling grid is shared. Recompute geometry at every position.
+  indices = np.arange(count - 2)
+  spans = np.minimum(4, (count - 1 - indices) // 2)
+  return spans, indices + spans, indices + 2 * spans
+
+
 def route_curvatures(points: np.ndarray) -> np.ndarray:
   """Forward 80 m curvature, with bounded relaxation of isolated small kinks.
 
@@ -42,10 +52,10 @@ def route_curvatures(points: np.ndarray) -> np.ndarray:
   """
   if len(points) < 3:
     return np.empty(0)
-  indices = np.arange(len(points) - 2)
-  half_span = np.minimum(4, (len(points) - 1 - indices) // 2)
-  v1 = points[indices + half_span] - points[indices]
-  v2 = points[indices + 2 * half_span] - points[indices + half_span]
+  half_span, middle, end = _curve_windows(len(points))
+  midpoints = points[middle]
+  v1 = midpoints - points[:-2]
+  v2 = points[end] - midpoints
   cross = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
   len1, len2 = np.linalg.norm(v1, axis=1), np.linalg.norm(v2, axis=1)
   denominator = len1 * len2 * np.linalg.norm(v1 + v2, axis=1)
@@ -55,22 +65,27 @@ def route_curvatures(points: np.ndarray) -> np.ndarray:
   old_denominator = len1 * len1 * len2
   raw = np.maximum(raw, np.divide(np.abs(cross), old_denominator, out=np.zeros(len(cross)), where=old_denominator > 1e-6))
   chords = points[2:] - points[:-2]
-  heading = np.unwrap(np.arctan2(chords[:, 1], chords[:, 0]))
-  variation = np.r_[0., np.cumsum(np.abs(np.diff(heading)))]
-  local_turn = np.maximum(variation[indices + 2 * half_span - 2] - variation[indices],
+  heading = np.arctan2(chords[:, 1], chords[:, 0])
+  changes = np.abs(np.diff(heading))
+  if np.any(changes > math.pi):
+    changes = np.abs(np.diff(np.unwrap(heading)))
+  variation = np.empty(len(heading))
+  variation[0] = 0.
+  np.cumsum(changes, out=variation[1:])
+  local_turn = np.maximum(variation[end - 2] - variation,
                           np.abs(np.arctan2(cross, np.sum(v1 * v2, axis=1))))
   result = raw.copy()
-  supported = indices + 16 < len(points)
-  centers = indices[supported]
-  turn = variation[centers + 14] - variation[centers]
+  supported = max(0, len(points) - 16)
+  turn = variation[14:14 + supported] - variation[:supported]
   weight = np.clip((math.radians(20) - turn) / math.radians(10), 0., 1.)
   # A sustained gentle arc must not be mistaken for one sparse angular vertex,
   # especially as the route sender trims already-travelled coordinates.
-  local = variation[centers + 6] - variation[centers]
-  concentrated = np.maximum.reduce([variation[centers + j + 3] - variation[centers + j] for j in range(4)])
+  local = variation[6:6 + supported] - variation[:supported]
+  swings = variation[3:] - variation[:-3]
+  concentrated = np.maximum.reduce([swings[j:j + supported] for j in range(4)])
   weight *= concentrated >= .85 * local
-  relaxed = np.maximum(raw[supported] * .5, np.minimum(raw[supported], turn / 140.))
-  result[supported] += weight * (relaxed - raw[supported])
+  relaxed = np.maximum(raw[:supported] * .5, np.minimum(raw[:supported], turn / 140.))
+  result[:supported] += weight * (relaxed - raw[:supported])
   # A reversal can have collinear endpoints (zero cross product), yet is a
   # genuine U-turn. Do not let either estimator turn it into a straight.
   return np.where(local_turn >= math.radians(60), np.maximum(raw, local_turn / (2 * half_span * ROUTE_STEP_M)), result)
@@ -87,17 +102,18 @@ class RouteGeometry:
     self.origin = ll[0]
     self.scale = np.array([40008000 / 360 * math.cos(math.radians(ll[0, 1])), 40008000 / 360])
     self.xy = (ll - self.origin) * self.scale
-    self.distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(self.xy, axis=0), axis=1))]
     segments = np.diff(self.xy, axis=0)
-    valid = np.flatnonzero(np.linalg.norm(segments, axis=1) > 1e-6)
+    lengths = np.linalg.norm(segments, axis=1)
+    self.distance = np.r_[0., np.cumsum(lengths)]
+    valid = np.flatnonzero(lengths > 1e-6)
     headings = np.unwrap(np.arctan2(segments[valid, 1], segments[valid, 0]))
     self.turn_at = self.distance[valid[1:]]
     self.turn_sum = np.r_[0., np.cumsum(np.abs(np.diff(headings)))]
 
   def position(self, index: int, point) -> float:
     xy = (np.asarray(point) - self.origin) * self.scale
-    return float(np.clip(self.distance[index] + np.linalg.norm(xy - self.xy[index]),
-                         self.distance[index], self.distance[index + 1]))
+    at = self.distance[index] + np.linalg.norm(xy - self.xy[index])
+    return float(min(max(at, self.distance[index]), self.distance[index + 1]))
 
   def speeds(self, at: float, horizon: float, road_limit: float):
     count = int(min(horizon, self.distance[-1] - at) // ROUTE_STEP_M) + 1
@@ -111,9 +127,7 @@ class RouteGeometry:
     context_at = np.arange(at - 40., min(at + horizon + 160., self.distance[-1]) + 1e-6, ROUTE_STEP_M)
     context = np.column_stack([np.interp(context_at, self.distance, self.xy[:, axis]) for axis in (0, 1)])
     forward = route_curvatures(context)
-    indices = np.arange(len(forward))
-    spans = np.minimum(4, (len(context) - 1 - indices) // 2)
-    centers = context_at[indices + spans]
+    centers = context_at[_curve_windows(len(context))[1]]
     curvature = np.interp(sample_at[:max(0, count - 2)], centers, forward) if len(forward) else np.empty(0)
     # At the beginning of a trimmed route there is no past support. Use the
     # supported one-sided estimate rather than inventing travelled geometry.
@@ -134,11 +148,12 @@ class RouteGeometry:
     v1, v2 = points[:len(curvature)] - before, after - points[:len(curvature)]
     cross = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
     angle = np.abs(np.arctan2(cross, np.sum(v1 * v2, axis=1)))
-    denominator = np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1) * np.linalg.norm(v1 + v2, axis=1)
-    tight = np.divide(2 * np.abs(cross), denominator, out=np.zeros(len(cross)), where=denominator > 1e-6)
-    weight = np.clip((angle - math.radians(30)) / math.radians(15), 0., 1.)
-    weight *= (positions >= 20.) & (positions + 20. <= self.distance[-1])
-    curvature += weight * np.maximum(0., tight - curvature)
+    if np.any(angle > math.radians(30)):
+      denominator = np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1) * np.linalg.norm(v1 + v2, axis=1)
+      tight = np.divide(2 * np.abs(cross), denominator, out=np.zeros(len(cross)), where=denominator > 1e-6)
+      weight = np.clip((angle - math.radians(30)) / math.radians(15), 0., 1.)
+      weight *= (positions >= 20.) & (positions + 20. <= self.distance[-1])
+      curvature += weight * np.maximum(0., tight - curvature)
     begin = np.searchsorted(self.turn_at, positions - 1e-4)
     end = np.searchsorted(self.turn_at, positions + 80., side='right')
     curvature = np.where(self.turn_sum[end] - self.turn_sum[begin] > 1e-5, curvature, 0.)

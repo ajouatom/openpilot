@@ -1,4 +1,6 @@
 """Start navigation with the real Params registry, not a permissive fake."""
+import os
+
 import pytest
 
 from openpilot.common.params import Params, UnknownKeyName
@@ -30,3 +32,12 @@ def test_navigation_starts_with_native_registered_defaults(tmp_path, monkeypatch
   # must not prevent any camera, bump or external-navigation output from starting.
   assert serv.autoTurnControlHighwaySpeed == 0
   assert not serv.vehicleNaviRouteDrive
+
+  # Avoid relying on the filesystem clock advancing between two quick writes.
+  os.utime(params.get_param_path(), (1, 1))
+  serv._refresh_params()
+  assert serv._params_stamp is not None
+  new_mode = 0 if serv.autoTurnControl else 1
+  params.put_int("AutoTurnControl", new_mode)
+  serv._refresh_params()
+  assert serv.autoTurnControl == new_mode
