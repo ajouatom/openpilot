@@ -454,3 +454,51 @@ test("classic live and replay glue uses the shared fields and one lifecycle sink
     /if \(window\.DriveVisionHudContent\?\.update\) window\.DriveVisionHudContent\.update\(payload\);[\s\S]*else window\.CarrotHudOverlay\?\.update\?\.\(payload\);/,
   );
 });
+
+test("maneuvers expire through live silence and replay gaps without another HUD sample", () => {
+  let live = 0;
+  let replay = null;
+  let timer, hud, mini;
+  const window = {
+    CarrotHudDataBridge,
+    CarrotVisionSetState() {},
+    CarrotVisionCompact: { HUD_SERVICES: ["carState", "carrotMan"] },
+    CarrotVisionReplay: { status: () => replay },
+    performance: { now: () => live },
+    setTimeout(fn, ms) { timer = { fn, ms }; return timer; },
+    clearTimeout(id) { if (timer === id) timer = null; },
+    DriveVisionHudContent: { update(payload) { hud = payload; } },
+    CarrotMiniHud: { update(model) { mini = model; } },
+    CarrotLiveRuntimeState: { services: { carrotMan: { desiredSource: "cam", desiredSpeed: 64 } } },
+  };
+  const context = vm.createContext({ window });
+  vm.runInContext(readFileSync(new URL("../js/realtime/mini_hud_model.js", import.meta.url), "utf8"), context);
+  vm.runInContext(rawSource, context);
+  const raw = window.CarrotVisionRaw;
+  const frames = [
+    { service: "carState", decoded: { vCruiseCluster: 80 } },
+    { service: "carrotMan", decoded: { desiredSpeed: 40, desiredSource: "vturn" } },
+  ];
+  raw.applyCompactFrames(frames, { flushHud: true, render: false });
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  assert.equal(timer?.ms, 1000);
+  live = timer.ms;
+  timer.fn();
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+
+  replay = { active: true, route: "a", segment: "1", currentTime: 5 };
+  raw.clearState({ render: false });
+  raw.applyCompactFrames(frames, { flushHud: true, render: false, carrotManTimeMs: 5000 });
+  live += 10000;
+  assert.equal(raw.expireReplayManeuver(5999), false);
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  assert.equal(raw.expireReplayManeuver(6000), true);
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+  assert.equal(raw.expireReplayManeuver(7000), false);
+
+  raw.clearState({ render: false });
+  raw.applyCompactFrames([], { resetHud: true, flushHud: true, render: false });
+  assert.equal(mini.temp.visible, false, "an empty replay must not display a live camera limit");
+});

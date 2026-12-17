@@ -9,6 +9,24 @@ let HUD_CRUISE_OVERRIDE_HOLD = null;
 // Match the comma HUD's carrotMan freshness window for maneuver reasons only.
 const HUD_MANEUVER_MAX_AGE_MS = 1000;
 let HUD_CARROT_MAN_CLOCK = null;
+let HUD_MANEUVER_TIMER = null;
+
+function clearHudManeuverTimer() {
+  if (HUD_MANEUVER_TIMER != null) window.clearTimeout(HUD_MANEUVER_TIMER);
+  HUD_MANEUVER_TIMER = null;
+}
+
+// Sparse recordings can have no HUD packets when a maneuver expires.
+// Only the replay media clock may expire a recorded sample.
+function expireReplayManeuver(mediaMs) {
+  const sample = HUD_CARROT_MAN_CLOCK;
+  if (!sample?.clockKey.startsWith("replay:") || !Number.isFinite(mediaMs)
+      || Math.round(mediaMs - sample.clockMs) < HUD_MANEUVER_MAX_AGE_MS
+      || !window.CarrotHudDataBridge?.maneuverReason?.(RAW_HUD_STATE.carrotMan)) return false;
+  HUD_CARROT_MAN_CLOCK = null;
+  drivingHudUpdateFromRawState();
+  return true;
+}
 
 const RAW_HUD_SERVICES = window.CarrotVisionCompact?.HUD_SERVICES || [];
 const RAW_HUD_STATE = Object.create(null);
@@ -265,9 +283,18 @@ function applyCompactFrame(service, decoded, options = {}) {
   if (RAW_HUD_SERVICES.includes(service)) {
     RAW_HUD_STATE[service] = decoded;
     if (service === "carrotMan") {
-      HUD_CARROT_MAN_CLOCK = hudCruiseOverrideClock();
+      clearHudManeuverTimer();
+      const sample = hudCruiseOverrideClock();
+      HUD_CARROT_MAN_CLOCK = sample;
       if (Number.isFinite(options.carrotManTimeMs)) {
-        HUD_CARROT_MAN_CLOCK.clockMs = options.carrotManTimeMs;
+        sample.clockMs = options.carrotManTimeMs;
+      } else if (sample.clockKey === "live" && window.CarrotHudDataBridge?.maneuverReason?.(decoded)) {
+        HUD_MANEUVER_TIMER = window.setTimeout?.(() => {
+          if (sample !== HUD_CARROT_MAN_CLOCK || recordedReplayActive()) return;
+          HUD_MANEUVER_TIMER = null;
+          HUD_CARROT_MAN_CLOCK = null;
+          drivingHudUpdateFromRawState();
+        }, HUD_MANEUVER_MAX_AGE_MS);
       }
     }
     window.CarrotHudState = RAW_HUD_STATE;
@@ -381,6 +408,7 @@ function applyCompactFrames(frames, options = {}) {
 }
 
 function clearCompactState(options = {}) {
+  clearHudManeuverTimer();
   HUD_CARROT_MAN_CLOCK = null;
   HUD_CRUISE_OVERRIDE_HOLD?.reset();
   for (const key of Object.keys(RAW_HUD_STATE)) delete RAW_HUD_STATE[key];
@@ -467,7 +495,7 @@ function drivingHudUpdateFromCarPayload(j) {
   const miniHudPayload = window.CarrotMiniHudModel?.build?.(
     payload,
     RAW_HUD_STATE,
-    window.CarrotLiveRuntimeState,
+    clock.clockKey === "live" ? window.CarrotLiveRuntimeState : null,
     { maneuverFresh },
   );
   if (miniHudPayload) window.CarrotMiniHud?.update?.(miniHudPayload);
@@ -913,6 +941,7 @@ function rawOverlayConnectAll() {
 }
 
 async function rawHudDisconnectAll() {
+  clearHudManeuverTimer();
   setCarrotVisionState({ raw: { hud: "idle" } }, { reason: "raw hud idle" });
   _hudStopRenderLoop();
   if (COMPACT_OVERLAY_RETRY_T) {
@@ -965,6 +994,7 @@ window.CarrotVisionRaw = {
   applyCompactFrame,
   applyCompactFrames,
   clearState: clearCompactState,
+  expireReplayManeuver,
   connectHud: rawHudConnectAll,
   connectOverlay: rawOverlayConnectAll,
   disconnectHud: rawHudDisconnectAll,

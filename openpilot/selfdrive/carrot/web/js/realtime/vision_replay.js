@@ -537,7 +537,7 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
     // that same snapshot immediately instead of leaving a paused replay blank
     // until another compact record or video frame happens to arrive.
     const presentFrame = options.presentFrame === true;
-    if (!result?.applied && !result?.reset && !result?.resetTemporal && !presentFrame) return false;
+    if (!result?.applied && !result?.reset && !result?.resetTemporal && !presentFrame && !result?.maneuverExpired) return false;
     const replayFacade = window.DriveVisionFacade?.replay;
     const canPresentFrame = typeof replayFacade?.renderVideoFrame === "function";
     if (!canPresentFrame && result.resetTemporal) replayFacade?.resetTemporalState?.();
@@ -545,7 +545,7 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
       force: Boolean(result.reset || result.resetTemporal),
       resetTemporal: Boolean(result.resetTemporal),
       overlayDirty: options.overlayDirty ?? Boolean(result.applied || result.reset || result.resetTemporal),
-      hudDirty: options.hudDirty ?? Boolean(result.applied || result.reset || result.resetTemporal),
+      hudDirty: options.hudDirty ?? Boolean(result.applied || result.reset || result.resetTemporal || result.maneuverExpired),
       mediaTime: Number.isFinite(Number(options.mediaTime)) ? Number(options.mediaTime) : null,
       reason: String(options.reason || "replay state applied"),
     });
@@ -560,7 +560,7 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
   }
 
   function applyAt(timeMs, options = {}) {
-    if (!state.active || !state.records.length) return { applied: 0, reset: false, resetTemporal: false };
+    if (!state.active || (!state.records.length && !options.reset)) return { applied: 0, reset: false, resetTemporal: false };
     const targetMs = Math.max(0, Number(timeMs) || 0);
     const reset = Boolean(options.reset || targetMs + 100 < state.lastTimeMs);
     const resetTemporal = Boolean(options.resetTemporal || reset);
@@ -600,7 +600,8 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
         }),
       ) || 0;
     }
-    const result = { applied, reset, resetTemporal };
+    const maneuverExpired = window.CarrotVisionRaw?.expireReplayManeuver?.(targetMs) === true;
+    const result = { applied, reset, resetTemporal, maneuverExpired };
     if (render) {
       presentAppliedState(result, {
         mediaTime: targetMs / 1000,
@@ -627,7 +628,7 @@ window.CarrotVisionReplay = window.CarrotVisionReplay || (() => {
     presentAppliedState(result, {
       presentFrame: true,
       overlayDirty: stateChanged,
-      hudDirty: stateChanged,
+      hudDirty: stateChanged || result.maneuverExpired,
       mediaTime: Number.isFinite(mediaTime) ? mediaTime : Number(videoEl.currentTime || 0),
       reason: "replay video frame",
     });
