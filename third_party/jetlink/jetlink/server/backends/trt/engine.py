@@ -254,6 +254,10 @@ class TrtEngine:
     if self.device_state is not None:
       self.device_state.close()
       self.device_state = None
+    # A retained wrapper must not hand out views onto freed pinned memory.
+    self._state_host_sources.clear()
+    self.inputs.clear()
+    self.outputs.clear()
     for b in self.bindings.values():
       try:
         cudart.free(b.device_ptr)
@@ -265,3 +269,8 @@ class TrtEngine:
       cudart.stream_destroy(self.stream)
     except Exception:
       pass
+    # TensorRT frees the weights with the last reference, and whoever still
+    # holds this object must not keep them while the next engine loads.
+    self.context = None
+    self.engine = None
+    self.runtime = None
