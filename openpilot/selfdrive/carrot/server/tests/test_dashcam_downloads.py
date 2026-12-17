@@ -6,7 +6,7 @@ import os
 import tarfile
 
 from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 import pytest
 
 from openpilot.selfdrive.carrot.server.features.dashcam import catalog, downloads, paths, routes
@@ -230,3 +230,126 @@ def test_download_ignores_symlink_sources(tmp_path, recordings):
     downloads._segment_folder("alias--0")
   with pytest.raises(OSError):
     downloads._open_recording(folder / "fcamera.hevc")
+
+
+def test_single_download_uses_the_recording_and_checks_byte_ranges(recordings):
+  recordings("route--0", "2026-12-11T13:23:00", **{"fcamera.hevc": b"12345678", "fcamera.hevc.gz": b"other"})
+
+  async def exercise():
+    app = web.Application()
+    routes.register(app)
+    async with TestClient(TestServer(app)) as client:
+      endpoint = "/api/dashcam/download/route--0/road"
+      original = await client.get(endpoint, headers={"Accept-Encoding": "gzip"})
+      assert "Content-Encoding" not in original.headers
+      assert await original.read() == b"12345678"
+      etag = original.headers["ETag"]
+      for invalid in ("bytes=-0", "bytes=-00", "bytes=8-", "bytes=7-6", "bytes=0-1,2-3", "bytes=999999999999999999999999-"):
+        response = await client.get(endpoint, headers={"Range": invalid})
+        assert response.status == 416
+        assert response.headers["Content-Range"] == "bytes */8"
+        assert await response.read() == b""
+      for value in ("bytes=-2", "bytes=6-999", "bytes=6-"):
+        partial = await client.get(endpoint, headers={"Range": value, "If-Range": etag})
+        assert partial.status == 206
+        assert partial.headers["Content-Range"] == "bytes 6-7/8"
+        assert await partial.read() == b"78"
+      stale = await client.get(endpoint, headers={"Range": "bytes=6-", "If-Range": '"stale"'})
+      assert stale.status == 200
+      assert await stale.read() == b"12345678"
+      assert (await client.get(endpoint, headers={"If-None-Match": etag})).status == 304
+      assert (await client.get(endpoint, headers={"If-Match": '"stale"'})).status == 412
+      assert (await client.get(endpoint, headers={"If-Modified-Since": original.headers["Last-Modified"]})).status == 304
+
+  asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "lock"])
+def test_single_download_revalidates_after_selection(recordings, monkeypatch, replacement):
+  folder = recordings("route--0", "2026-12-11T13:23:00", **{"fcamera.hevc": b"road", "rlog": b"other"})
+  select = downloads._recorded_artifacts
+
+  def replace_after_selection(segment, kinds):
+    selected = select(segment, kinds)
+    if replacement == "symlink":
+      (folder / "fcamera.hevc").unlink()
+      (folder / "fcamera.hevc").symlink_to(folder / "rlog")
+    else:
+      (folder / "fcamera.lock").touch()
+    return selected
+
+  monkeypatch.setattr(downloads, "_recorded_artifacts", replace_after_selection)
+
+  async def exercise():
+    app = web.Application()
+    routes.register(app)
+    async with TestClient(TestServer(app)) as client:
+      response = await client.get("/api/dashcam/download/route--0/road")
+      assert response.status == 404
+
+  asyncio.run(exercise())
+
+
+def test_invalid_source_epoch_and_ambiguous_range_boundaries(recordings):
+  folder = recordings("route--0", "2026-12-11T13:23:00", **{"qcamera.ts": b"video", "rlog": b"log"})
+  os.utime(folder / "qcamera.ts", (0, 0))
+
+  async def exercise():
+    app = web.Application()
+    routes.register(app)
+    async with TestClient(TestServer(app)) as client:
+      query = "start=2026-12-11T13:22&end=2026-12-11T13:24&kind=rlog"
+      preview = await client.get(f"/api/dashcam/download-preview?{query}")
+      assert (await preview.json())["fileCount"] == 1
+      for invalid in (query + "&start=invalid", query + "&end=2026-12-11T13:25", query.replace("12-11", "02-29"),
+                      query.replace("13:22", "13:22:60"), query.replace("13:22", "13:25")):
+        for endpoint in ("download-preview", "download-range"):
+          assert (await client.get(f"/api/dashcam/{endpoint}?{invalid}")).status == 400
+      early = await client.get(f"/api/dashcam/download-range?{query.replace('2026-12-11T13:22', '0001-01-01T00:00')}")
+      assert early.status == 200
+      assert "carrot-00010101-000000_" in early.headers["Content-Disposition"]
+      await early.read()
+
+  asyncio.run(exercise())
+
+
+def test_download_closes_the_file_on_disconnect(recordings, monkeypatch):
+  recordings("route--0", "2026-12-11T13:23:00", **{"fcamera.hevc": b"video"})
+  opened = []
+  original = downloads._open_recording
+
+  def track_open(path):
+    file, details = original(path)
+    opened.append(file)
+    return file, details
+
+  async def disconnect(self, data):
+    raise ConnectionResetError
+
+  async def prepare(self, request):
+    pass
+
+  monkeypatch.setattr(downloads, "_open_recording", track_open)
+  monkeypatch.setattr(web.StreamResponse, "prepare", prepare)
+  monkeypatch.setattr(web.StreamResponse, "write", disconnect)
+
+  async def exercise():
+    request = make_mocked_request("GET", "/", match_info={"segment": "route--0", "kind": "road"})
+    with pytest.raises(ConnectionResetError):
+      await downloads.download_artifact(request)
+    request = make_mocked_request("GET", "/?start=2026-12-11T13:22&end=2026-12-11T13:24&kind=road")
+    with pytest.raises(ConnectionResetError):
+      await downloads.download_range(request, catalog.build_routes)
+    assert len(opened) == 2 and all(file.closed for file in opened)
+
+  asyncio.run(exercise())
+
+
+def test_camera_lock_never_caches_the_in_progress_timestamp(recordings):
+  folder = recordings("route--0", "2026-12-11T13:21:00", **{"fcamera.hevc": b"video", "fcamera.lock": b""})
+  start, end = epoch("2026-12-11T13:22:00"), epoch("2026-12-11T13:23:00")
+  routes_index = catalog.build_routes()
+  assert not downloads.range_plan(routes_index, start, end, ("road",))[1]
+  os.utime(folder / "fcamera.hevc", (end, end))
+  (folder / "fcamera.lock").unlink()
+  assert downloads.range_plan(routes_index, start, end, ("road",))[1] == [(folder / "fcamera.hevc", "road")]

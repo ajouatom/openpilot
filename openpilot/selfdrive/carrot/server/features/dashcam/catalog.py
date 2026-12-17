@@ -42,17 +42,24 @@ def invalidate_segment_time_cache() -> None:
     _end_epoch_cache.clear()
 
 
-def segment_source_end_epoch(segment_dir_path: str) -> int:
+def artifact_locks(name: str) -> tuple[str, ...]:
+  # loggerd holds rlog.lock for the whole segment. File-specific markers
+  # apply only to the recording named by the full basename or its stem.
+  return ("rlog.lock", f"{name}.lock", f"{name.split('.', 1)[0]}.lock")
+
+
+def _segment_source_time(segment_dir_path: str) -> tuple[int, bool]:
   """Use the qcamera time, or a native log/camera for partial exports."""
   for name in (*QCAMERA_UPLOAD_NAMES, *RLOG_SOURCE_NAMES, *ROAD_CAMERA_SOURCE_NAMES, *WIDE_CAMERA_SOURCE_NAMES):
     path = os.path.join(segment_dir_path, name)
     try:
       source = os.stat(path, follow_symlinks=False)
-      if stat.S_ISREG(source.st_mode) and source.st_size > 0:
-        return int(source.st_mtime)
+      if stat.S_ISREG(source.st_mode) and source.st_size > 0 and int(source.st_mtime) > 0:
+        complete = not any(os.path.lexists(os.path.join(segment_dir_path, lock)) for lock in artifact_locks(name))
+        return int(source.st_mtime), complete
     except OSError:
       continue
-  return 0
+  return 0, False
 
 
 def source_video(segment_dir_path: str) -> tuple[str, str]:
@@ -180,8 +187,8 @@ def _segment_end_epoch_by_name(segment_name: str) -> int:
   if cached is not None:
     return cached
   folder = os.path.join(DASHCAM_ROOT, segment_name)
-  epoch = segment_source_end_epoch(folder)
-  if epoch > 0 and not os.path.lexists(os.path.join(folder, "rlog.lock")):
+  epoch, complete = _segment_source_time(folder)
+  if complete:
     with _end_epoch_cache_lock:
       _end_epoch_cache[segment_name] = epoch
   return epoch

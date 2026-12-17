@@ -10,12 +10,13 @@ from pathlib import Path
 import re
 import stat
 import tarfile
+from typing import BinaryIO
 
 from aiohttp import web
 
 from .catalog import (
   QCAMERA_UPLOAD_NAMES, QLOG_SOURCE_NAMES, RLOG_SOURCE_NAMES,
-  ROAD_CAMERA_SOURCE_NAMES, WIDE_CAMERA_SOURCE_NAMES, compute_segment_times,
+  ROAD_CAMERA_SOURCE_NAMES, WIDE_CAMERA_SOURCE_NAMES, artifact_locks, compute_segment_times,
 )
 from .paths import segment_dir
 
@@ -44,12 +45,6 @@ def _segment_folder(segment: str) -> Path:
   return folder
 
 
-def _artifact_locks(name: str) -> tuple[str, ...]:
-  # loggerd holds rlog.lock for the whole segment. File-specific markers
-  # apply only to the recording named by the full basename or its stem.
-  return ("rlog.lock", f"{name}.lock", f"{name.split('.', 1)[0]}.lock")
-
-
 def _recorded_artifacts(segment: str, kinds: tuple[str, ...]) -> dict[str, tuple[Path, int]]:
   try:
     folder = _segment_folder(segment)
@@ -59,7 +54,7 @@ def _recorded_artifacts(segment: str, kinds: tuple[str, ...]) -> dict[str, tuple
       for kind in kinds:
         for name in ARTIFACTS.get(kind, ()):
           entry = names.get(name)
-          if entry is None or any(lock in names for lock in _artifact_locks(name)):
+          if entry is None or any(lock in names for lock in artifact_locks(name)):
             continue
           try:
             details = entry.stat(follow_symlinks=False)
@@ -74,26 +69,100 @@ def _recorded_artifacts(segment: str, kinds: tuple[str, ...]) -> dict[str, tuple
     return {}
 
 
-async def download_artifact(request: web.Request) -> web.FileResponse:
+def _download_status(request: web.Request, details: os.stat_result, etag: str) -> int:
+  def matches(tags, weak: bool) -> bool:
+    return any(tag.value == "*" or (tag.value == etag and (weak or not tag.is_weak)) for tag in tags)
+
+  if request.if_match is not None:
+    if not matches(request.if_match, weak=False):
+      return 412
+  elif request.if_unmodified_since is not None and details.st_mtime > request.if_unmodified_since.timestamp():
+    return 412
+  if request.if_none_match is not None:
+    if matches(request.if_none_match, weak=True):
+      return 304
+  elif request.if_modified_since is not None and details.st_mtime <= request.if_modified_since.timestamp():
+    return 304
+  return 200
+
+
+def _download_range(request: web.Request, details: os.stat_result, etag: str) -> tuple[int, int, int]:
+  size = details.st_size
+  status = _download_status(request, details, etag)
+  if status != 200:
+    return status, 0, 0
+  raw = request.headers.get("Range")
+  if raw is None:
+    return 200, 0, size
+  validator = request.headers.get("If-Range")
+  if validator is not None and validator != f'"{etag}"':
+    if request.if_range is None or details.st_mtime > request.if_range.timestamp():
+      return 200, 0, size
+  try:
+    # http_range normalizes a zero-length suffix to slice(0, None).
+    if re.fullmatch(r"bytes=-0+", raw, re.IGNORECASE) or len(request.headers.getall("Range")) != 1:
+      raise ValueError
+    start, end, _ = request.http_range.indices(size)
+    if start >= end:
+      raise ValueError
+  except ValueError:
+    return 416, 0, 0
+  return 206, start, end - start
+
+
+async def _stream_bytes(response: web.StreamResponse, file: BinaryIO, remaining: int) -> None:
+  while remaining:
+    data = await asyncio.to_thread(file.read, min(CHUNK_SIZE, remaining))
+    if not data:
+      raise OSError("recording truncated during download")
+    await response.write(data)
+    remaining -= len(data)
+
+
+async def download_artifact(request: web.Request) -> web.StreamResponse:
   segment = request.match_info["segment"]
   kind = request.match_info["kind"].strip()
   artifacts = await asyncio.to_thread(_recorded_artifacts, segment, (kind,))
   if kind not in artifacts:
     raise web.HTTPNotFound(text="artifact not found")
   path, _ = artifacts[kind]
-  return web.FileResponse(path, headers={
-    **DOWNLOAD_HEADERS,
-    "Content-Type": mimetypes.guess_type(path)[0] or "application/octet-stream",
-    "Content-Disposition": f'attachment; filename="{segment}--{path.name}"',
-  })
+  # Pin the same validated descriptor for metadata, range checks and all reads.
+  # A path-based FileResponse can reopen a replacement or a compressed sibling.
+  try:
+    file, details = await asyncio.to_thread(_open_recording, path)
+  except (OSError, web.HTTPNotFound):
+    raise web.HTTPNotFound(text="artifact not found") from None
+  with file:
+    etag = f"{details.st_mtime_ns:x}-{details.st_size:x}"
+    status, offset, count = _download_range(request, details, etag)
+    response = web.StreamResponse(status=status, headers={
+      **DOWNLOAD_HEADERS,
+      "Content-Type": mimetypes.guess_type(path)[0] or "application/octet-stream",
+      "Content-Disposition": f'attachment; filename="{segment}--{path.name}"',
+      "Accept-Ranges": "bytes",
+    })
+    response.etag = etag
+    response.last_modified = details.st_mtime
+    if status == 416:
+      response.headers["Content-Range"] = f"bytes */{details.st_size}"
+    elif status == 206:
+      response.headers["Content-Range"] = f"bytes {offset}-{offset + count - 1}/{details.st_size}"
+    if status != 304:
+      response.content_length = count
+    if offset and request.method != "HEAD":
+      await asyncio.to_thread(file.seek, offset)
+    await response.prepare(request)
+    if request.method != "HEAD":
+      await _stream_bytes(response, file, count)
+    return response
 
 
 def _range_query(request: web.Request) -> tuple[int, int, tuple[str, ...]]:
   def epoch(key: str) -> int:
-    value = request.query.get(key, "")
-    if not LOCAL_TIMESTAMP.fullmatch(value):
+    values = request.query.getall(key, ())
+    if len(values) != 1 or not LOCAL_TIMESTAMP.fullmatch(values[0]):
       raise ValueError
-    return int(datetime.fromisoformat(value).replace(tzinfo=KST).timestamp())
+    return int(datetime.fromisoformat(values[0]).replace(tzinfo=KST).timestamp())
 
   try:
     start, end = epoch("start"), epoch("end")
@@ -177,30 +246,36 @@ async def preview_range(request: web.Request, routes) -> web.Response:
 def _open_recording(path: Path):
   # A range is planned before its members are opened. Honor locks that
   # appeared since planning so the manifest can report an omitted member.
-  if any(os.path.lexists(path.parent / lock) for lock in _artifact_locks(path.name)):
-    raise FileNotFoundError(path.name)
   # On the device, open the directory and basename separately so replacing
   # either with a symlink between preview and streaming cannot change the source.
-  if os.open in os.supports_dir_fd:
-    folder_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-      fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
-    finally:
-      os.close(folder_fd)
-  else:
-    folder = _segment_folder(path.parent.name)
-    if (folder / path.name).resolve() != folder.resolve() / path.name:
-      raise FileNotFoundError(path.name)
-    fd = os.open(path, os.O_RDONLY | os.O_BINARY)
-
+  folder_fd = None
   try:
-    details = os.fstat(fd)
-    if not stat.S_ISREG(details.st_mode) or not details.st_size:
-      raise FileNotFoundError(path.name)
-    return os.fdopen(fd, "rb"), details
-  except BaseException:
-    os.close(fd)
-    raise
+    if os.open in os.supports_dir_fd:
+      folder_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+      fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+    else:
+      folder = _segment_folder(path.parent.name)
+      if (folder / path.name).resolve() != folder.resolve() / path.name:
+        raise FileNotFoundError(path.name)
+      fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+
+    try:
+      details = os.fstat(fd)
+      if not stat.S_ISREG(details.st_mode) or not details.st_size:
+        raise FileNotFoundError(path.name)
+      for lock in artifact_locks(path.name):
+        try:
+          os.stat(lock if folder_fd is not None else path.parent / lock, dir_fd=folder_fd, follow_symlinks=False)
+        except FileNotFoundError:
+          continue
+        raise FileNotFoundError(path.name)
+      return os.fdopen(fd, "rb"), details
+    except BaseException:
+      os.close(fd)
+      raise
+  finally:
+    if folder_fd is not None:
+      os.close(folder_fd)
 
 
 async def _tar_member(response: web.StreamResponse, name: str, size: int, mtime: int = 0) -> None:
@@ -214,12 +289,13 @@ async def download_range(request: web.Request, routes) -> web.StreamResponse:
   plan, paths = await _request_plan(request, routes)
   if not paths:
     raise web.HTTPNotFound(text="no recordings available for this range")
-  start = datetime.fromtimestamp(plan["requested"]["startEpoch"], KST)
-  end = datetime.fromtimestamp(plan["requested"]["endEpoch"], KST)
+  # Reuse the validated local dates even at the lower UTC conversion boundary.
+  start = datetime.fromisoformat(request.query["start"])
+  end = datetime.fromisoformat(request.query["end"])
   response = web.StreamResponse(headers={
     **DOWNLOAD_HEADERS,
     "Content-Type": "application/x-tar",
-    "Content-Disposition": f'attachment; filename="carrot-{start:%Y%m%d-%H%M%S}_{end:%Y%m%d-%H%M%S}-KST.tar"',
+    "Content-Disposition": f'attachment; filename="carrot-{start.year:04d}{start:%m%d-%H%M%S}_{end.year:04d}{end:%m%d-%H%M%S}-KST.tar"',
   })
   await response.prepare(request)
   omitted = []
@@ -232,13 +308,7 @@ async def download_range(request: web.Request, routes) -> web.StreamResponse:
       continue
     with file:
       await _tar_member(response, f"{path.parent.name}/{path.name}", details.st_size, int(details.st_mtime))
-      remaining = details.st_size
-      while remaining:
-        data = await asyncio.to_thread(file.read, min(CHUNK_SIZE, remaining))
-        if not data:
-          raise OSError(f"recording truncated during download: {path.name}")
-        await response.write(data)
-        remaining -= len(data)
+      await _stream_bytes(response, file, details.st_size)
       if padding := -details.st_size % tarfile.BLOCKSIZE:
         await response.write(bytes(padding))
       bytes_written += details.st_size

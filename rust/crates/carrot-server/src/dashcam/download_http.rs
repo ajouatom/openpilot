@@ -137,6 +137,33 @@ async fn range(
         .map_err(|error| Error::Source(error.to_string()).into())
 }
 
+// A resume request for a replaced recording must receive the full new
+// representation. The shared static-file helper handles date validators.
+fn recording_range(
+    request: &FileRequest,
+    size: u64,
+    modified: f64,
+    etag: &str,
+) -> Result<Option<(u64, u64)>, ()> {
+    if request
+        .header(header::IF_RANGE)
+        .is_some_and(|value| value != etag && request.date(header::IF_RANGE).is_none())
+    {
+        return Ok(None);
+    }
+    let range = byte_range(request, size, modified)?;
+    if range.is_some() {
+        let raw = request.header(header::RANGE).ok_or(())?;
+        if raw
+            .strip_prefix("bytes=-")
+            .is_some_and(|suffix| suffix.bytes().all(|b| b == b'0'))
+        {
+            return Err(());
+        }
+    }
+    Ok(range)
+}
+
 async fn single(
     request: &Request<RequestBody>,
     files: Arc<MetadataFiles>,
@@ -177,7 +204,7 @@ async fn single(
         response = response.status(status);
         empty()
     } else {
-        match byte_range(&request, size, modified) {
+        match recording_range(&request, size, modified, &etag) {
             Err(()) => {
                 response = response
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)

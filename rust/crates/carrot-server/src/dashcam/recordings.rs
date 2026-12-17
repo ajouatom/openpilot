@@ -95,12 +95,18 @@ impl Folder {
         })
     }
 
-    pub(super) fn end_epoch(&self) -> i64 {
-        [QCAMERA_NAMES, RLOG_NAMES, ROAD_NAMES, WIDE_NAMES]
+    pub(super) fn source_time(&self) -> Option<(i64, bool)> {
+        for &name in [QCAMERA_NAMES, RLOG_NAMES, ROAD_NAMES, WIDE_NAMES]
             .into_iter()
             .flatten()
-            .find_map(|name| self.artifact(name).map(|stat| stat.st_mtime))
-            .unwrap_or(0)
+        {
+            if let Some(source) = self.artifact(name).filter(|stat| stat.st_mtime > 0) {
+                let complete = self.segment_locked().is_ok_and(|locked| !locked)
+                    && self.artifact_locked(name).is_ok_and(|locked| !locked);
+                return Some((source.st_mtime, complete));
+            }
+        }
+        None
     }
 
     pub(super) fn open_file(&self, name: &'static str) -> io::Result<(File, std::fs::Metadata)> {

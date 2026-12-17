@@ -153,9 +153,10 @@ impl Catalog {
         let Ok(folder) = Folder::open(&self.root, &name) else {
             return Ok(0);
         };
-        let complete = folder.segment_locked().is_ok_and(|locked| !locked);
-        let epoch = folder.end_epoch();
-        if epoch > 0 && complete {
+        let Some((epoch, complete)) = folder.source_time() else {
+            return Ok(0);
+        };
+        if complete {
             self.end_epochs
                 .lock()
                 .map_err(|_| Error::Source("dashcam epoch lock poisoned".into()))?

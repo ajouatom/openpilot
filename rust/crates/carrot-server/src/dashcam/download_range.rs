@@ -46,6 +46,7 @@ impl Query {
             match key.as_ref() {
                 "start" if start.is_none() => start = Some(value),
                 "end" if end.is_none() => end = Some(value),
+                "start" | "end" => return Err(Failure::http(400, "duplicate time boundary")),
                 "kind" => {
                     if let Some(index) = RANGE_KINDS.iter().position(|&kind| kind == value) {
                         chosen[index] = true;

@@ -343,6 +343,10 @@ async fn preview_reports_gaps_and_lock_scope_and_preserves_single_downloads() {
     for query in [
         SAMPLE.to_owned(),
         format!("{SAMPLE}&kind=qlog"),
+        format!("{SAMPLE}&kind=road&start=2026-12-11T13:21"),
+        format!("{SAMPLE}&kind=road&end=invalid"),
+        format!("{}&kind=road", SAMPLE.replace("2026-12-11", "2026-02-29")),
+        format!("{}&kind=rlog", SAMPLE.replace("13:22", "13:25")),
         format!("{SAMPLE}&kind=road&kind=../rlog"),
         format!("{}&kind=rlog", SAMPLE.replace("13:24", "13:22")),
         format!("{}&kind=rlog", SAMPLE.replace("13:22", "13:22:60")),
@@ -431,4 +435,155 @@ async fn archive_records_files_locked_or_replaced_after_planning() {
             {"segment":"route-a--0","kind":"wide","file":"ecamera.hevc"}
         ])
     );
+}
+
+#[tokio::test]
+async fn recording_ranges_are_bounded_and_resumes_check_the_etag() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("realdata");
+    add(
+        &root,
+        "route--0",
+        "13:22:00",
+        &[("fcamera.hevc", b"12345678")],
+    );
+    let server = Server::start(temp.path()).await;
+    let url = "download/route--0/road";
+    for range in [
+        "bytes=-0",
+        "bytes=-00",
+        "bytes=8-",
+        "bytes=7-6",
+        "bytes=0-1,2-3",
+        "bytes=999999999999999999999999-",
+    ] {
+        let response = server.get(url).header("range", range).send().await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "{range}"
+        );
+        assert_eq!(response.headers()["content-range"], "bytes */8");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
+    let response = server
+        .get(url)
+        .header("range", "bytes=-2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    let etag = response.headers()["etag"].clone();
+    assert_eq!(response.bytes().await.unwrap(), "78");
+    let response = server
+        .get(url)
+        .header("range", "bytes=6-999")
+        .header("if-range", etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["content-range"], "bytes 6-7/8");
+    assert_eq!(response.bytes().await.unwrap(), "78");
+    let response = server
+        .get(url)
+        .header("range", "bytes=6-")
+        .header("if-range", r#""stale""#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap(), "12345678");
+}
+
+#[tokio::test]
+async fn invalid_source_epochs_fall_through_to_a_timed_recording() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("realdata");
+    add(
+        &root,
+        "route--0",
+        "13:23:00",
+        &[("qcamera.ts", b"clip"), ("rlog", b"log")],
+    );
+    File::open(root.join("route--0/qcamera.ts"))
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(UNIX_EPOCH))
+        .unwrap();
+    let server = Server::start(temp.path()).await;
+    let plan = payload(
+        server
+            .get(&format!("download-preview?{SAMPLE}&kind=rlog"))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(plan["fileCount"], 1);
+    assert_eq!(plan["segments"][0]["endEpoch"], epoch("13:23:00"));
+}
+
+#[tokio::test]
+async fn interrupted_stream_releases_the_open_recording_and_detects_truncation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("realdata");
+    add(&root, "route--0", "13:23:00", &[("rlog", b"log")]);
+    let path = root.join("route--0/rlog");
+    let service = Service::for_test(root.clone(), temp.path().join("read.json"), None, None);
+    let query = Query::parse(&format!("{SAMPLE}&kind=rlog")).unwrap();
+    let plan = Plan::build(&service, query).unwrap();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(8 * 1024 * 1024)
+        .unwrap();
+    let mut body = download_stream::archive(root, plan);
+    let header = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(header.len(), 512);
+    drop(body);
+    let is_open = || {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .any(|fd| fs::read_link(fd.path()).is_ok_and(|target| target == path))
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while is_open() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let file = tokio::fs::File::open(&path).await.unwrap();
+    fs::write(path, b"short").unwrap();
+    let result = download_stream::recording(file, 100).collect().await;
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof));
+}
+
+#[test]
+fn locked_camera_does_not_cache_an_in_progress_timestamp() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("realdata");
+    add(
+        &root,
+        "route--0",
+        "13:21:00",
+        &[("fcamera.hevc", b"video"), ("fcamera.lock", b"")],
+    );
+    let service = Service::for_test(root.clone(), temp.path().join("read.json"), None, None);
+    let build = || {
+        Plan::build(
+            &service,
+            Query::parse(&format!("{SAMPLE}&kind=road")).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(build().file_count, 0);
+    let end = UNIX_EPOCH + Duration::from_secs(epoch("13:23:00") as u64);
+    File::open(root.join("route--0/fcamera.hevc"))
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(end))
+        .unwrap();
+    fs::remove_file(root.join("route--0/fcamera.lock")).unwrap();
+    assert_eq!(build().file_count, 1);
 }

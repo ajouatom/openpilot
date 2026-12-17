@@ -43,8 +43,15 @@ pub(super) fn archive(root: PathBuf, plan: Plan) -> ResponseBody {
     let (sender, receiver) = mpsc::channel(1);
     tokio::spawn(async move {
         let writer = TarWriter(sender);
-        if let Err(error) = writer.write_archive(root, plan).await {
-            let _ = writer.0.send(Err(error)).await;
+        // Cancellation must also stop a run of missing files, when there is
+        // no pending send to notice the receiver has gone away.
+        tokio::select! {
+            () = writer.0.closed() => {}
+            result = writer.write_archive(root, plan) => {
+                if let Err(error) = result {
+                    let _ = writer.0.send(Err(error)).await;
+                }
+            }
         }
     });
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async {
