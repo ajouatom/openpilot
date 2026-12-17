@@ -8,7 +8,12 @@ use crate::{
     Deadline, Error,
 };
 use serde_json::{json, Value};
-use std::{fs::File, io::Read, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    time::{Duration, Instant},
+};
+mod aux_schedule;
 mod boot;
 mod model_cache;
 mod upload;
@@ -77,6 +82,8 @@ pub struct Client<T: Transport> {
     aux: Option<std::sync::Arc<crate::aux::Hub>>,
     /// The App said `carrot_aux_v1` and the session is up: the hub is live.
     aux_live: bool,
+    aux_compact: bool,
+    aux_schedule: aux_schedule::Schedule,
     /// When `after_reply` last looked for a pick made in P (ns).
     pick_checked_at: u64,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
@@ -173,6 +180,8 @@ impl<T: Transport> Client<T> {
             client_nonce: None,
             aux: None,
             aux_live: false,
+            aux_compact: false,
+            aux_schedule: aux_schedule::Schedule::default(),
             pick_checked_at: 0,
             status: std::sync::Arc::new(std::sync::Mutex::new(json!({}))),
             hello_complete: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -283,6 +292,9 @@ impl<T: Transport> Client<T> {
         result
     }
     fn idle_inner(&mut self) -> Result<(), Error> {
+        if let Some(message) = self.aux_schedule.deferred.take() {
+            self.deliver_aux(&message);
+        }
         self.provision_wifi(false)?;
         if self.ready {
             self.publish_hud(Deadline::after(Duration::from_secs(1))?)?;
@@ -362,27 +374,104 @@ impl<T: Transport> Client<T> {
     pub fn set_aux(&mut self, hub: std::sync::Arc<crate::aux::Hub>) {
         self.aux = Some(hub);
     }
-    /// One auxiliary message, right after a driving reply (`crate::aux`).
-    fn pump_aux(&mut self) -> Result<(), Error> {
+    /// Admit at most one auxiliary message after the primary reply. A missed
+    /// slot must never abort a framed USB write that already started.
+    fn pump_aux(&mut self, until: Option<Deadline>) -> Result<(), Error> {
         if !self.aux_live {
             return Ok(());
         }
-        let Some(next) = self.aux.as_ref().and_then(|hub| hub.next_outbound()) else {
+        if self.aux_schedule.suspend(crate::now_ns()) {
+            if let Some(hub) = &self.aux {
+                hub.set_live(false);
+            }
+        }
+        let may_send = self.aux_schedule.admit(until, crate::now_ns());
+        let Some(until) = aux_schedule::Schedule::permits(until) else {
             return Ok(());
         };
-        self.send(
-            next.0,
-            &next.1,
-            Deadline::after(Duration::from_millis(250))?,
-        )?;
+        if let Some(message) = self.aux_schedule.deferred.take() {
+            self.deliver_aux(&message);
+            if aux_schedule::Schedule::permits(Some(until)).is_none() {
+                return Ok(());
+            }
+        }
+        if !may_send || self.aux_schedule.in_flight().is_some() {
+            return Ok(());
+        }
+        let Some(hub) = self.aux.as_ref() else {
+            return Ok(());
+        };
+        let jetson_usb = self.phase_enabled && self.transport.gadget();
+        if jetson_usb && self.aux_schedule.hold_for_bulk(until, crate::now_ns()) {
+            return Ok(());
+        }
+        let bulk = self
+            .aux_schedule
+            .write_fits(until, crate::aux::CHUNK + 256, jetson_usb);
+        let Some((kind, payload)) = hub.next_for_slot(bulk) else {
+            return Ok(());
+        };
+        // Preprocessing may have used the slot. Preserve upload ordering,
+        // but fail a stale camera job locally instead of clogging the wire.
+        let frame = if self
+            .aux_schedule
+            .write_fits(until, payload.len(), jetson_usb)
+        {
+            let sequence = self
+                .sequence
+                .checked_add(1)
+                .ok_or(Error::Contract("sequence exhausted"))?;
+            let bytes = wire::frame_version(
+                kind,
+                sequence,
+                &payload,
+                self.transport.gadget(),
+                self.transport.version(),
+            )?;
+            // A context switch or allocating the USB frame can exhaust either
+            // time budget. Do not consume a sequence number while deferring.
+            (hub.may_transmit(kind, &payload)
+                && self.aux_schedule.write_fits(until, bytes.len(), jetson_usb))
+            .then_some((sequence, bytes))
+        } else {
+            None
+        };
+        let Some((sequence, bytes)) = frame else {
+            if let Some(id) = aux_schedule::id(kind, crate::aux::MSG_REQ, &payload) {
+                let response =
+                    crate::aux::encode(&json!({"id":id,"ok":false,"error":"primary_busy"}), &[])?;
+                hub.deliver(crate::aux::MSG_RESP, &response);
+            } else {
+                hub.defer_upload(kind, &payload);
+            }
+            return Ok(());
+        };
+        let started = Instant::now();
+        // A timed-out framed write may be partial. The owner must close the
+        // session to resynchronize the stream before its next primary frame.
+        // The camera slot is an admission test, not the FunctionFS write
+        // watchdog. Once started, keep the transport's original allowance:
+        // aborting a partial write also disconnects the primary USB link.
+        self.sequence = sequence;
+        let result = self
+            .transport
+            .send(&bytes, Deadline::after(Duration::from_millis(250))?);
+        let elapsed = started.elapsed();
+        result?;
+        self.aux_schedule
+            .sent(crate::now_ns(), until, payload.len(), elapsed);
+        self.aux_schedule.issued(kind, &payload, crate::now_ns());
         Ok(())
     }
-    fn deliver_aux(&self, message: &Message) -> bool {
+    fn deliver_aux(&mut self, message: &Message) -> bool {
         if !crate::aux::is_aux(message.header.kind) {
             return false;
         }
         if let Some(hub) = &self.aux {
             hub.deliver(message.header.kind, &message.payload);
+            if self.aux_schedule.received(message) {
+                hub.set_link(true, self.aux_compact);
+            }
         }
         true
     }
@@ -677,6 +766,16 @@ impl<T: Transport> Client<T> {
             let message = self.transport.receive(deadline)?;
             if message.header.kind == kind && message.header.sequence == sequence {
                 return Ok(message);
+            }
+            if kind == 9
+                && message.header.kind == crate::aux::MSG_RESP
+                && message.payload.len() > 16 * 1024
+            {
+                // Do not expand a large auxiliary tensor ahead of the driving reply.
+                if self.aux_schedule.deferred.is_none() && self.aux_schedule.matches(&message) {
+                    self.aux_schedule.deferred = Some(message);
+                }
+                continue;
             }
             if self.deliver_aux(&message) {
                 continue;
@@ -1210,6 +1309,7 @@ impl<T: Transport> Client<T> {
             if let Some(hub) = &self.aux {
                 hub.set_link(true, aux_compact);
                 self.aux_live = true;
+                self.aux_compact = aux_compact;
             }
         }
         self.last_frame = None;
@@ -1368,6 +1468,7 @@ impl<T: Transport> Client<T> {
         } else {
             (packed, &packed[..0])
         };
+        let send_started = Instant::now();
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
         let seq = self.send_with(8, size, deadline, |bytes| {
             bytes.extend(frame.to_le_bytes());
@@ -1381,12 +1482,14 @@ impl<T: Transport> Client<T> {
                 bytes.extend(value.to_le_bytes());
             }
         })?;
-        let sent_at = std::time::Instant::now();
+        let sent_at = Instant::now();
+        let send_time = sent_at.duration_since(send_started);
+        self.aux_schedule.primary_send = Some((size, send_time));
         if self.phase_enabled {
             self.phase.sent(self.source_sof);
         }
         if let Some(policy) = self.hud.as_ref().map(|hud| hud.policy) {
-            if policy.navi {
+            if policy.navi && self.sideband_allowed(send_time) {
                 self.publish_hud(deadline)?;
                 if policy.early_media && !map_sent {
                     self.early_media(sent_at, deadline)?;
@@ -1461,11 +1564,19 @@ impl<T: Transport> Client<T> {
         self.last_frame = Some(frame);
         Ok(output)
     }
+    fn sideband_allowed(&self, send_time: Duration) -> bool {
+        !self.phase_enabled || !self.transport.gadget() || send_time < crate::runtime::WARM_FRAME
+    }
 }
 impl<T: Transport> Backend for Client<T> {
-    fn after_reply(&mut self) -> Result<(), Error> {
-        self.provision_wifi(false)?;
-        self.hud_after_reply()?;
+    fn after_reply(&mut self, aux_until: Option<Deadline>) -> Result<(), Error> {
+        if !self.phase_enabled
+            || !self.transport.gadget()
+            || aux_schedule::Schedule::permits(aux_until).is_some()
+        {
+            self.provision_wifi(false)?;
+            self.hud_after_reply()?;
+        }
         // modeld keeps the link busy onroad, so idle() rarely runs there: a
         // pick made in P is looked for here too, once a second.
         let now = crate::now_ns();
@@ -1475,7 +1586,7 @@ impl<T: Transport> Backend for Client<T> {
                 return Err(Error::Contract("model picked on the comma"));
             }
         }
-        self.pump_aux()
+        self.pump_aux(aux_until)
     }
     fn idle(&mut self) -> Result<(), Error> {
         Client::idle(self)
@@ -1794,6 +1905,45 @@ mod tests {
             },
             payload,
         }
+    }
+    #[test]
+    fn queued_driving_frames_block_admission_and_usb_keeps_its_write_watchdog() -> Result<(), Error>
+    {
+        #[derive(Default)]
+        struct Probe(Vec<(u16, Duration)>);
+        impl Transport for Probe {
+            fn send(&mut self, bytes: &[u8], until: Deadline) -> Result<(), Error> {
+                let h = Header::decode(bytes[..32].try_into().unwrap())?;
+                self.0.push((h.kind, until.remaining()?));
+                Ok(())
+            }
+            fn receive(&mut self, _: Deadline) -> Result<Message, Error> {
+                Err(Error::Closed)
+            }
+            fn close(&mut self) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("openpilot/selfdrive/carrot/xiaoge/assets");
+        std::fs::create_dir_all(&folder)?;
+        let path = folder.join("lane.onnx");
+        std::fs::write(&path, [0; 8])?;
+        let hub = std::sync::Arc::new(crate::aux::Hub::default());
+        hub.set_link(true, true);
+        let _ = hub.run(&path, vec![], vec![1; 8], Duration::from_millis(50));
+        let mut c = Client::new(Probe::default());
+        c.set_aux(hub);
+        c.phase_enabled = true;
+        c.aux_live = true;
+        c.pump_aux(None)?;
+        c.pump_aux(Some(Deadline::after(Duration::from_millis(2))?))?;
+        assert!(c.transport.0.is_empty());
+        assert_eq!(c.sequence, 0);
+        c.pump_aux(Some(Deadline::after(Duration::from_millis(40))?))?;
+        assert_eq!(c.sequence, 1);
+        assert_eq!(c.transport.0[0].0, crate::aux::MSG_LOAD);
+        assert!(c.transport.0[0].1 > Duration::from_millis(150));
+        assert!(c.transport.0[0].1 <= Duration::from_millis(250));
+        Ok(())
     }
     fn app_wire(spec: &Value, version: u16) -> AppWire {
         let hello = json!({"protocol":version,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":spec["sha256"],"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});

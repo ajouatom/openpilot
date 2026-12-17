@@ -26,7 +26,7 @@ use std::{
 const FRAME_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub trait Backend: Send + 'static {
-    fn after_reply(&mut self) -> Result<(), Error> {
+    fn after_reply(&mut self, _aux_until: Option<Deadline>) -> Result<(), Error> {
         Ok(())
     }
     fn idle(&mut self) -> Result<(), Error> {
@@ -149,6 +149,22 @@ pub fn infer_request(
         response.extend(value.to_le_bytes());
     }
     Ok((response, deadline, exchange))
+}
+
+fn auxiliary_deadline(stream: &UnixStream, deadline: Deadline) -> Option<Deadline> {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    // A readable socket (including EOF) has priority over post-reply work.
+    let mut fds = [PollFd::new(stream, PollFlags::IN)];
+    let nowait = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if poll(&mut fds, Some(&nowait)).ok()? != 0 {
+        return None;
+    }
+    let time_after_target =
+        crate::runtime::FRAME_BUDGET_NS - crate::runtime::WARM_FRAME.as_nanos() as u64;
+    Some(Deadline(deadline.0.checked_sub(time_after_target)?))
 }
 
 fn thread_cpu_ms() -> f64 {
@@ -427,7 +443,7 @@ fn serve(
                         break;
                     }
                     let replied = Instant::now();
-                    backend.after_reply()?;
+                    backend.after_reply(auxiliary_deadline(&stream, deadline))?;
                     if let Some(logger) = &mut logger {
                         let ms = |from: Instant, to: Instant| {
                             to.saturating_duration_since(from).as_secs_f64() * 1000.0
@@ -465,6 +481,18 @@ fn serve(
 #[cfg(test)]
 mod frame_times_tests {
     use super::*;
+
+    #[test]
+    fn queued_primary_ipc_preempts_auxiliary_and_aux_never_owns_the_hard_budget() {
+        use std::io::Write;
+
+        let (owner, mut proxy) = UnixStream::pair().unwrap();
+        let hard = Deadline::after(Duration::from_nanos(crate::runtime::FRAME_BUDGET_NS)).unwrap();
+        let aux = auxiliary_deadline(&owner, hard).unwrap();
+        assert_eq!(hard.0 - aux.0, 100_000_000);
+        proxy.write_all(b"I").unwrap();
+        assert!(auxiliary_deadline(&owner, hard).is_none());
+    }
 
     #[test]
     fn metrics_use_carrots_names_and_add_the_peer_report_only_when_known() {
