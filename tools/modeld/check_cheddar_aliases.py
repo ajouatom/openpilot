@@ -1,4 +1,4 @@
-"""Compare actual compiled Cheddar aliases with separate state destinations."""
+"""Compare actual compiled Scarab aliases with separate state destinations."""
 import argparse
 from pathlib import Path
 
@@ -33,7 +33,7 @@ def check(path):
     for name, next_name in reference.state_pairs.items():
       reference.queues[name]._buffer().copy_from(reference.outputs[next_name]._buffer())
     np.testing.assert_array_equal(actual, expected, err_msg=f'recurrent frame {index}')
-  print('Cheddar actual model: 40 aliased and separately copied recurrent frames match exactly', flush=True)
+  print('Scarab actual model: 40 aliased and separately copied recurrent frames match exactly', flush=True)
 
 
 if __name__ == '__main__':

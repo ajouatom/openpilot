@@ -22,6 +22,22 @@ def test_constructor_never_prepares_gpu_or_connects(monkeypatch):
   assert m.warp_inputs is buffers
 
 
+def test_isolated_worker_primes_parent_before_first_local_output(monkeypatch):
+  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.modeld.parse_model_outputs', NS(Parser=lambda: None))
+  monkeypatch.setitem(sys.modules, 'openpilot.system.hardware', NS(HARDWARE=NS(get_device_type=lambda: 'mici')))
+  inputs = object()
+  calls = []
+  monkeypatch.setattr(model, 'make_warp_inputs', lambda: ({}, inputs))
+  monkeypatch.setattr(model, 'warm_parent_qcom', lambda *args: calls.append(args))
+  monkeypatch.setattr(model, 'WarpPreparation', lambda *a: pytest.fail('early Jetlink compilation'))
+  monkeypatch.setattr(model, 'ClientConnection', lambda: pytest.fail('early Jetlink connection'))
+  m = model.JoiningModel(NS(isolated_runtime=True), 1344, 760)
+  assert calls == [(1344, 760, inputs)]
+  assert m.warp is None and m.preparation is None and m.small_runs == 0
+  model.JoiningModel(NS(), 1344, 760)
+  assert len(calls) == 1
+
+
 def test_prepared_warp_never_discovers_default_gpu(monkeypatch):
   class Device:
     @property

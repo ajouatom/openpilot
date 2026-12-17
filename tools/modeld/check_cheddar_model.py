@@ -28,7 +28,7 @@ def check(path, width, height):
     inputs['desire_pulse'][:] = 0
     frames['img'].data[:] = 128
     np.testing.assert_array_equal(model.run(frames, transforms, inputs, False)['raw_pred'], first)
-    print(f'Cheddar {width}x{height}: warmup, changed input, full catch-up and reset PASS', flush=True)
+    print(f'Scarab {width}x{height}: warmup, changed input, full catch-up and reset PASS', flush=True)
   finally:
     model.close()
 

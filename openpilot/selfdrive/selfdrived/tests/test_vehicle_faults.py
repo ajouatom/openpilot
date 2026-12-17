@@ -133,6 +133,27 @@ def test_rolling_limit_includes_previously_recovered_time(recovered):
     assert confirmed == (i >= (68 if recovered else 20))
 
 
+def test_casper_fca_observation_does_not_start_or_release_a_confirmed_fault():
+  m = VehicleFaultMonitor()
+  assert not m.update_scc(False, 1.0, valid=True, fca_fault=True)
+  assert not m.update_scc(False, 1.0, valid=True, confirmed=True)  # duplicate
+  assert not m.update_scc(False, 1.01, valid=False, confirmed=True)
+  assert m.update_scc(False, 1.02, valid=True, confirmed=True)
+  for i in range(1, 251):
+    assert m.update_scc(False, 1.02 + i * .01, valid=True, fca_fault=i % 60 == 0)
+  assert m.update_scc(False, 3.6, valid=False)
+  for i in range(200):
+    assert m.update_scc(False, 3.61 + i * .01, valid=True)
+  assert not m.update_scc(False, 5.62, valid=True)
+
+
+def test_explicit_controller_failure_keeps_normal_confirmation():
+  m = VehicleFaultMonitor()
+  assert not m.update_scc(False, 1, valid=True)
+  for i in range(1, 11):
+    assert m.update_scc(True, 1 + i * .01, valid=True) == (i == 10)
+
+
 @pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault'])
 def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)

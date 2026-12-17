@@ -121,23 +121,29 @@ def test_second_atc_lane_rechecks_conditions_without_torque(drive, crossed, next
   assert drive.step(8) == (LCS.laneChangeStarting if crossed else LCS.preLaneChange)
 
 
-def test_three_atc_lanes_each_require_crossing_finish_and_new_admission(drive):
-  drive.cs.rightLaneLine = 15
-  assert drive.step(25) == LCS.laneChangeStarting
-  assert drive.h.atc_lane_change
-  for _ in range(2):
+def _finish_right_atc(drive, crossed=True):
+  assert drive.h.lane_change_state == LCS.laneChangeStarting
+  if crossed:
     drive.md.laneLines[2].y[0] = 0.3
     drive.step()
     drive.md.laneLines[2].y[0] = 2.1
     drive.step()
     drive.md.laneLines[2].y[0] = 1.8
+  for _ in range(50):
+    if drive.step(probability=0.) == LCS.preLaneChange:
+      break
+  assert drive.h.lane_change_state == LCS.preLaneChange
+  assert drive.h.next_lane_change and drive.h.atc_repeat_crossed == crossed
+  assert not drive.h.atc_lane_change
+
+
+def test_three_atc_lanes_each_require_crossing_finish_and_new_admission(drive):
+  drive.cs.rightLaneLine = 15
+  assert drive.step(25) == LCS.laneChangeStarting
+  assert drive.h.atc_lane_change
+  for _ in range(2):
     drive.cs.rightLaneLine = 10
-    for _ in range(50):
-      if drive.step(probability=0.) == LCS.preLaneChange:
-        break
-    assert drive.h.lane_change_state == LCS.preLaneChange
-    assert drive.h.next_lane_change and drive.h.atc_repeat_crossed
-    assert not drive.h.atc_lane_change
+    _finish_right_atc(drive)
     drive.cs.tbtRightRearBlocked = True
     assert drive.step(10) == LCS.preLaneChange
     drive.cs.tbtRightRearBlocked = False
@@ -290,8 +296,9 @@ def test_ev4_opposite_side_earlier_exit_does_not_block(drive):
   assert not h._earlier_exit(cs, nav)
 
 
-def test_automatic_atc_never_crosses_a_recent_solid_line(drive):
-  # 3d0 2026-12-05 21:44:39: the right line stayed solid 11 (its stamp stopped moving) and ATC still crossed it.
+@pytest.mark.parametrize('mode', [0, 1, 2])
+def test_atc_confirms_dashes_without_an_extra_solid_hold(drive, mode):
+  drive.h.laneLineCheck = mode
   drive.cs.rightLaneLine = 11
   drive.stale_line = True
   assert drive.step(40) == LCS.preLaneChange
@@ -302,23 +309,105 @@ def test_automatic_atc_never_crosses_a_recent_solid_line(drive):
     drive.cs.rightLaneLine = 11
     assert drive.step(4) == LCS.preLaneChange
   drive.cs.rightLaneLine = 10
-  assert drive.step(15) == LCS.preLaneChange
-  assert drive.step(15) == LCS.laneChangeStarting
+  assert drive.step(4) == LCS.preLaneChange
+  assert drive.step() == LCS.laneChangeStarting
   assert not drive.cs.steeringPressed
 
 
-def test_driver_torque_still_crosses_a_solid_line(drive):
+def _open_right_lane(drive, mode, line):
+  drive.h.laneLineCheck = mode
   drive.cs.rightLaneLine = 11
+  drive.md.laneLineProbs[3] = 0.0
+  drive.md.laneLines[3].y = drive.md.roadEdges[1].y = [2.8] * 33
+  assert drive.step(30) == LCS.preLaneChange
+  assert drive.h.auto_lane_change_enable
+  drive.cs.rightLaneLine = line
+  drive.md.laneLineProbs[3] = 1.0
+  drive.md.laneLines[3].y = [5.4] * 33
+  drive.md.roadEdges[1].y = [8.0] * 33
+
+
+@pytest.mark.parametrize('repeat', [False, True])
+@pytest.mark.parametrize('mode', [0, 1, 2])
+@pytest.mark.parametrize('line', [11, 14, 2, 21])
+def test_atc_new_lane_obeys_lane_line_check(drive, mode, line, repeat):
+  if repeat:
+    drive.cs.rightLaneLine = 10
+    assert drive.step(10) == LCS.laneChangeStarting
+    _finish_right_atc(drive)
+  _open_right_lane(drive, mode, line)
+  allowed = mode == 0 and line != 21
+  assert drive.step(10) == (LCS.laneChangeStarting if allowed else LCS.preLaneChange)
+  assert drive.h.right.lane_available_trigger
+  assert not drive.cs.steeringPressed
+  assert drive.h.atc_lane_change == allowed
+
+
+def test_new_lane_repeat_needs_crossing(drive):
+  _open_right_lane(drive, 0, 11)
+  assert drive.step(10) == LCS.laneChangeStarting
+  _finish_right_atc(drive, crossed=False)
+  _open_right_lane(drive, 0, 11)
+  assert drive.step(15) == LCS.preLaneChange
+  assert drive.h.right.lane_available_trigger
+
+
+def test_repeat_cannot_reuse_previous_opening(drive):
+  _open_right_lane(drive, 0, 11)
+  drive.md.roadEdges[1].y = [5.6] * 33
+  assert drive.step(10) == LCS.laneChangeStarting
+  _finish_right_atc(drive)
+  assert drive.h.right.lane_appeared
   assert drive.step(20) == LCS.preLaneChange
-  drive.cs.rightLaneLine = 10
+  _open_right_lane(drive, 0, 11)
+  assert drive.step(10) == LCS.laneChangeStarting
+
+
+def test_repeat_opening_keeps_dashed_confirmation(drive):
+  _open_right_lane(drive, 0, 11)
+  assert drive.step(10) == LCS.laneChangeStarting
+  _finish_right_atc(drive)
+  _open_right_lane(drive, 1, 10)
+  assert drive.step(6) == LCS.preLaneChange
+  assert drive.step(6) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('repeat', [False, True])
+@pytest.mark.parametrize('block', ['stale_line', 'rear', 'bsd', 'radar', 'inputs', 'front_gap', 'earlier_exit', 'torque_setting'])
+def test_atc_new_lane_still_requires_clear_inputs(drive, block, repeat):
+  if repeat:
+    drive.cs.rightLaneLine = 10
+    assert drive.step(10) == LCS.laneChangeStarting
+    _finish_right_atc(drive)
+  _open_right_lane(drive, 0, 11)
+  drive.stale_line = block == 'stale_line'
+  drive.cs.tbtRightRearBlocked = block == 'rear'
+  drive.cs.rightBlindspotOem = block == 'bsd'
+  drive.radar.radarErrors.radarFault = block == 'radar'
+  drive.valid = block != 'inputs'
+  if block == 'front_gap':
+    drive.radar.leadsRight = [{'status': True, 'dRel': 32.0, 'vRel': -10.0, 'vLead': 10.0}]
+  elif block == 'earlier_exit':
+    _, cs, nav = _fork(drive, 528, 2, 3, 11)
+    nav.atcType = 'fork right'
+    _exit_points(cs, MANJONG, 528)
+  elif block == 'torque_setting':
+    drive.h.laneChangeNeedTorque = 1
+  assert drive.step(15) == LCS.preLaneChange
+
+
+@pytest.mark.parametrize('mode', [1, 2])
+def test_atc_solid_line_torque_override_requires_mode_two(drive, mode):
+  _open_right_lane(drive, mode, 11)
+  assert drive.step(10) == LCS.preLaneChange
   drive.cs.steeringPressed, drive.cs.steeringTorque = True, -1.0
-  assert drive.step(8) == LCS.laneChangeStarting
+  assert drive.step(2) == (LCS.laneChangeStarting if mode == 2 else LCS.preLaneChange)
 
 
 def test_unverified_lamp_opposite_to_atc_needs_driver_torque(drive):
   # 3d1 2026-12-06 00:10:20: a left lamp nobody confirmed with the lever cancelled right ATC and changed left.
   drive.cs.leftLaneLine = drive.cs.rightLaneLine = 10
-  assert drive.step(10) == LCS.preLaneChange
+  assert drive.step(3) == LCS.preLaneChange  # Opposite lamp arrives during dashed confirmation.
   drive.cs.leftBlinker = True
   assert drive.step(40) == LCS.preLaneChange
   assert drive.h.atc_unverified_lamp != 0

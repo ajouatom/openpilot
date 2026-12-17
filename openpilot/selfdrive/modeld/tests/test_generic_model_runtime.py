@@ -120,6 +120,7 @@ def test_precompiled_only_boot_failure_skips_local_compilation(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize('manifest,expected', [
+  ({'runtime': {'sha256': 'f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf'}}, True),
   ({}, False), ({'runtime': None}, False), ({'runtime': []}, False),
   ({'runtime': {'sha256': 'c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac'}}, False),
   ({'runtime': {'sha256': '90970e01f2ba70d553294c0f9d5c6fe1678827f750705cab679a7b19b7bcb0b2'}}, False),

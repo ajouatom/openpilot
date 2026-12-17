@@ -16,6 +16,8 @@ def host_request(host, request, root):
     raise ValueError('unknown model identity')
   from openpilot.common.jetson_model import read_spec
   pinned = read_spec(root)['sha256']
+  # A signed host can pin a newly staged model before the web catalog ships.
+  specs.add(pinned)
   with host.lock:
     if host.job is not None and host.job.state == 'building':
       raise ValueError('model preparation in progress')
