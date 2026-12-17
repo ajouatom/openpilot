@@ -29,6 +29,33 @@ fn first_oem_after_periodic_send_does_not_double_send() {
 }
 
 #[test]
+fn periodic_view_waits_after_a_synchronized_reverse_request() {
+    for (reverse, side) in [(false, 1), (true, 0)] {
+        let mut sync = ReverseSync::default();
+        sync.observe(&[packet(388, 0, NX4_IDLE)], 389 * MS, true);
+        assert!(left(&mut sync, 390, 39).is_some());
+        // Exiting reverse or switching off the reverse override must not
+        // send the regular view just one controller tick later.
+        for (ms, frame, sent) in [(400, 40, false), (600, 60, true)] {
+            sync.observe(&[], ms * MS, reverse);
+            let got = scheduled_view(Some(&mut sync), ms * MS, frame, 0, (2, 10, side), reverse);
+            assert_eq!(got.map(|pkt| pkt.data[4]), sent.then_some(6));
+        }
+    }
+}
+
+#[test]
+fn reverse_sync_accepts_exact_age_and_gap_limits() {
+    let mut sync = ReverseSync::default();
+    sync.observe(&[packet(100, 0, NX4_IDLE)], 101 * MS, true);
+    assert!(left(&mut sync, 150, 15).is_some());
+    sync.observe(&[packet(290, 0, NX4_IDLE)], 291 * MS, true);
+    assert!(left(&mut sync, 299, 30).is_none());
+    sync.observe(&[packet(300, 0, NX4_IDLE)], 300 * MS, true);
+    assert!(left(&mut sync, 300, 31).is_some());
+}
+
+#[test]
 fn fresh_idle_once_per_cycle_on_the_first_apply() {
     let mut sync = ReverseSync::for_car("HYUNDAI_TUCSON_4TH_GEN", 0).unwrap();
     sync.observe(&[packet(100, 0, NX4_IDLE)], 101 * MS, false);

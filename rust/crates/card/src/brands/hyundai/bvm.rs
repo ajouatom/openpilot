@@ -20,6 +20,7 @@ pub(super) struct ReverseSync {
     outside_reverse: u64,
     pending: Option<u64>,
     quiet_until: u64,
+    resume_periodic_at: u64,
 }
 
 impl ReverseSync {
@@ -75,8 +76,14 @@ pub(super) fn scheduled_view(
         if now.checked_sub(pending?)? > MAX_AGE_NS || now < sync.quiet_until {
             return None;
         }
+        // A synchronized send can fall just before a periodic slot. Guard
+        // that transition without rescheduling normal views on OEM traffic.
+        sync.resume_periodic_at = now.saturating_add(MIN_GAP_NS);
         request(ecan_bus, reverse_value(reverse))
     } else {
+        if now < sync.resume_periodic_at {
+            return None;
+        }
         periodic()?
     };
     // Include sends before the first observed OEM frame in the gap guard.
