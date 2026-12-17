@@ -1,6 +1,6 @@
 use super::{
     commands::{git, Deadline, Options},
-    text,
+    shallow, text,
     upstream::{self, Selection},
     Failure, Repository,
 };
@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub(super) struct RepairOptions<'a> {
     pub remote: Option<&'a str>,
     pub upstream: bool,
+    pub pull: bool,
 }
 
 pub(super) fn run(
@@ -88,6 +89,13 @@ pub(super) fn run(
         heads: &heads,
     };
     let prepared = upstream::choose(repository, &selection, options.upstream)?;
+    let shallow = shallow::is_shallow(repository)?;
+    let scoped_fetch = shallow || options.pull;
+    if options.pull && prepared.target.is_empty() {
+        return Err(Failure::Caught(
+            "Select a branch with an upstream before pulling.".into(),
+        ));
+    }
     let key = format!("remote.{selected}.fetch");
     let specs = text::lines(&git(
         repository,
@@ -105,6 +113,32 @@ pub(super) fn run(
             ..Options::default()
         },
     )?);
+    let source = format!("refs/heads/{}", prepared.target);
+    let destination = format!("refs/remotes/{selected}/{}", prepared.target);
+    if scoped_fetch && !prepared.target.is_empty() {
+        if shallow::excluded(&specs, &source) {
+            return Err(Failure::Caught(format!(
+                "Branch {source} is excluded by the fetch configuration."
+            )));
+        }
+        let expected = &heads[&prepared.target];
+        let before = if options.pull {
+            Some(git(
+                repository,
+                &["rev-parse", "--verify", "HEAD"],
+                Options::default(),
+            )?)
+        } else {
+            None
+        };
+        shallow::fetch_branch(
+            repository,
+            selected,
+            &prepared.target,
+            expected,
+            before.as_deref(),
+        )?;
+    }
     let mut obsolete = Vec::new();
     for spec in &specs {
         let source = spec
@@ -140,7 +174,11 @@ pub(super) fn run(
         messages.push(format!("Removed obsolete fetch ref: {spec}"));
     }
     let wildcard = format!("+refs/heads/*:refs/remotes/{selected}/*");
-    if !specs.contains(&wildcard) {
+    let exact = format!("{source}:{destination}");
+    let has_exact = specs
+        .iter()
+        .any(|spec| spec.trim_start_matches('+') == exact);
+    if !specs.contains(&wildcard) && !has_exact && (!scoped_fetch || !prepared.target.is_empty()) {
         git(
             repository,
             &["config", "--local", "--add", &key, &wildcard],
@@ -148,24 +186,23 @@ pub(super) fn run(
         )?;
         messages.push(format!("Enabled remote branch tracking for {selected}."));
     }
-    let mut fetch = vec!["fetch", "--prune", "--no-recurse-submodules", selected];
-    let reference = format!(
-        "+refs/heads/{}:refs/remotes/{selected}/{}",
-        prepared.target, prepared.target
-    );
-    if !prepared.target.is_empty() {
-        fetch.push(&reference);
-    }
-    let output = git(
-        repository,
-        &fetch,
-        Options {
-            deadline: Deadline::Float(180),
-            ..Options::default()
-        },
-    )?;
-    if !output.is_empty() {
-        messages.push(output);
+    if !scoped_fetch {
+        let mut fetch = vec!["fetch", "--prune", "--no-recurse-submodules", selected];
+        let reference = format!("+{source}:{destination}");
+        if !prepared.target.is_empty() {
+            fetch.push(&reference);
+        }
+        let output = git(
+            repository,
+            &fetch,
+            Options {
+                deadline: Deadline::Float(180),
+                ..Options::default()
+            },
+        )?;
+        if !output.is_empty() {
+            messages.push(output);
+        }
     }
     if !prepared.target.is_empty() {
         messages.push(upstream::finish(repository, &selection, &prepared)?);
