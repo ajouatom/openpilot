@@ -714,6 +714,8 @@ class Session:
       'sleep_after': self.host.sleep_after,
     }
     if info.get('backend') == 'trt':
+      # inventory() excludes incompatible plans that still count toward pruning.
+      resp['cached_artifact_count'] = self.host.cache.artifact_count()
       # What the comma logged before there were backends. Kept for one
       # release, and only where it is true.
       resp['trt_version'] = info['runtime_version']

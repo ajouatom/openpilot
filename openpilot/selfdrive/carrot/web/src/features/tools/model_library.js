@@ -34,6 +34,8 @@ const EN = {
   ls2_failed: "Preparation failed. Check the USB connection and Orin storage while parked.",
   orin_download_failed: "LS2 download or verification failed. Check the internet connection and free space on the comma. Automatic retry on the next parked boot.",
   orin_cache_full: "Automatic installation stopped because Orin already has 6 or more engines. Your selection stays unchanged.",
+  ls2_cached: "Engine files found. Loading and initial inference still need verification.",
+  ls2_verify: "Verify and use LS2 on the next parked connection",
   ls2_ready: "Ready. Select manually while parked to apply on the next USB connection.",
   ls2_retry: "Initial inference failed. Reconfirm LS2 while parked to retry on the next USB connection.",
   ls2_confirm: "Retry LS2 on next connection",
@@ -56,6 +58,7 @@ const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522
 function orinModels(library) { return (library?.orin_models || ORIN_CHOICES).filter(model => model.id !== "scarab"); }
 function unavailableReason(model) {
   if (model.id === LS2) {
+    if (model.stage === "cached" && model.can_verify === true) return t("ls2_cached");
     if (model.preparation_error === "orin_download_failed") return t("orin_download_failed");
     if (model.blocked_reason === "orin_cache_full" || model.preparation_error === "orin_cache_full") return t("orin_cache_full");
     if (["downloading", "uploading", "building", "failed"].includes(model.stage)) return t(`ls2_${model.stage}`);
@@ -68,7 +71,7 @@ async function action(kind, model, host = null) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
     renderLibrary(response.library, true, host);
-    const savedMessage = { internal: "internal_saved", orin: "orin_saved", select: "saved" };
+    const savedMessage = { internal: "internal_saved", orin: "orin_saved", verify_ls2: "orin_saved", select: "saved" };
     if (typeof showAppToast === "function") showAppToast(t(savedMessage[kind]));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
@@ -285,6 +288,20 @@ export function renderLibrary(library, force = false, host = null) {
     if (ls2 && (orinChoice !== ls2 || retry)) {
       const ready = retry ? t("ls2_retry") : t("ls2_ready");
       editor.append(text("p", `${ls2.name} · ${selectable(ls2) ? ready : unavailableReason(ls2)}`));
+    }
+    if (ls2?.stage === "cached" && ls2.can_verify === true && orinChoice !== ls2) {
+      const verify = text("button", t("ls2_verify"));
+      verify.type = "button";
+      verify.className = "btn";
+      verify.addEventListener("click", async () => {
+        if (editor.dataset.busy) return;
+        editor.dataset.busy = "1";
+        verify.disabled = true;
+        await action("verify_ls2", LS2, host);
+        delete editor.dataset.busy;
+        verify.disabled = false;
+      });
+      editor.append(verify);
     }
     if (retry && orinChoice === ls2) {
       const confirm = text("button", t("ls2_confirm"));

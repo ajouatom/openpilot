@@ -105,6 +105,8 @@ window.CarrotTranslations.register("ko", {
     model_library_ls2_failed: "모델 준비 실패. 주차 중 USB 연결과 Orin 저장 공간을 확인하세요.",
     model_library_orin_download_failed: "LS2 다운로드 또는 검증에 실패했습니다. 콤마의 인터넷 연결과 저장 공간을 확인하세요. 다음 부팅 후 주차 상태에서 자동으로 재시도합니다.",
     model_library_orin_cache_full: "Orin에 엔진이 이미 6개 이상 있어 자동 설치를 중단했습니다. 기존 선택은 유지됩니다.",
+    model_library_ls2_cached: "엔진 파일이 있습니다. 로딩과 초기 추론 검증이 필요합니다.",
+    model_library_ls2_verify: "다음 주차 연결에서 LS2 검증 후 사용",
     model_library_ls2_ready: "준비 완료. 주차 중 직접 선택하면 다음 USB 연결부터 적용됩니다.",
     model_library_ls2_retry: "초기 추론 실패. 주차 중 LS2를 다시 저장하면 다음 USB 연결에서 재시도합니다.",
     model_library_ls2_confirm: "다음 연결에서 LS2 재시도",

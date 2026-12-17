@@ -161,7 +161,7 @@ pub fn ls2_blocked_reason(link: &Value, parked: bool) -> Option<&'static str> {
     {
         return None;
     }
-    error.or_else(|| (!stage.is_null() && stage != "ready").then_some("orin_engine_unavailable"))
+    error.or_else(|| (stage != "ready").then_some("orin_engine_unavailable"))
 }
 
 // Only LS2 wraps an existing Springbok choice. Upstream also stored a bare
@@ -195,6 +195,32 @@ pub fn save_ls2(cache: &Path, link: &Value, parked: bool) -> Result<(), Error> {
     if let Some(reason) = ls2_blocked_reason(link, parked) {
         return Err(Error::Contract(reason));
     }
+    store_ls2(cache)
+}
+
+// Inventory is not proof that TensorRT can load a plan. A separate explicit
+// request queues validation and warmup. It never grants driving approval.
+pub fn can_verify_ls2(link: &Value, parked: bool) -> bool {
+    parked
+        && ready_usb(link)
+        && link["orin_ls2_cached"] == true
+        && link["orin_ls2_stage"] == "cached"
+        && link["orin_ls2_error"].is_null()
+        && ls2_spec().is_ok()
+}
+
+pub fn request_ls2_verification(cache: &Path, link: &Value, parked: bool) -> Result<(), Error> {
+    if !can_verify_ls2(link, parked) {
+        return Err(Error::Contract(if parked {
+            "orin_engine_unavailable"
+        } else {
+            "orin_park_required"
+        }));
+    }
+    store_ls2(cache)
+}
+
+fn store_ls2(cache: &Path) -> Result<(), Error> {
     let saved = read_preference(cache)?;
     check_preference(&saved)?;
     let old = before_ls2(&saved);
@@ -497,6 +523,8 @@ mod tests {
             ("orin_ls2_cached", json!(false)),
             ("orin_ls2_error", json!("orin_engine_rejected")),
             ("orin_ls2_error", json!("unknown")),
+            ("orin_ls2_stage", json!("cached")),
+            ("orin_ls2_stage", Value::Null),
             ("orin_ls2_stage", json!("downloading")),
             ("orin_ls2_stage", json!("uploading")),
             ("orin_ls2_stage", json!("building")),

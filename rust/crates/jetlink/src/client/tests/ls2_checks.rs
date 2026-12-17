@@ -106,6 +106,7 @@ fn ls2_cache_hit_skips_auto_load_and_parked_manual_pick_rejoins_v2() {
     warmup(&mut client, 2, &old, 10);
     assert_eq!(client.connect().unwrap()["artifact_sha256"], KR_V8_SHA);
     assert_eq!(requested(&client), [KR_V8_SHA]);
+    assert_eq!(client.status.lock().unwrap()["orin_ls2_stage"], "cached");
     assert!(!cache.join("ls2-install-boot").exists());
     jetson_pick::save_ls2(cache, &link(), true).unwrap();
     client.idle_at = 0;
@@ -120,6 +121,7 @@ fn ls2_cache_hit_skips_auto_load_and_parked_manual_pick_rejoins_v2() {
         let mut client = usb(cache, peer, parked);
         warmup(&mut client, 2, &spec, 10);
         assert_eq!(client.connect().unwrap()["artifact_sha256"], LS2_SHA);
+        assert_eq!(client.status.lock().unwrap()["orin_ls2_stage"], "ready");
         assert_eq!(selection::approved(cache).unwrap().unwrap(), spec);
         assert_eq!(client.session_contract().packed_count(), 59);
         assert_eq!(requested(&client), [LS2_SHA]);
@@ -266,6 +268,155 @@ fn ls2_does_not_evict_a_full_cache_or_install_on_an_incompatible_or_unhealthy_pe
 }
 
 #[test]
+fn ls2_counts_hidden_plans_and_fails_closed_on_malformed_counts() {
+    for count in [
+        json!(5),
+        json!(6),
+        json!(7),
+        json!(-1),
+        json!("5"),
+        Value::Null,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut peer = hello(KR_V8_SHA, &[KR_V8_SHA]);
+        peer["cached_artifact_count"] = count.clone();
+        let mut client = usb(dir.path(), peer.clone(), false);
+        client.jetson_peer = true;
+        client.ensure_ls2(&mut peer, false).unwrap();
+        assert_eq!(client.app.as_ref().unwrap().ls2_pending, count == 5);
+        assert_eq!(
+            client.status.lock().unwrap()["orin_ls2_error"] == "orin_cache_full",
+            count != 5
+        );
+        assert!(client.transport.sent.is_empty());
+        assert!(!dir.path().join("ls2-install-boot").exists());
+    }
+}
+
+fn interrupted_build(cache: &Path, old: &ModelSpec) -> Value {
+    let mut peer = hello(&old.sha256, &[&old.sha256]);
+    let mut first = usb(cache, peer.clone(), true);
+    first.transport.replies.push_back(json_reply(
+        4,
+        2,
+        json!({"state":"building","sha256":LS2_SHA}),
+    ));
+    assert!(matches!(first.connect(), Err(Error::Closed)));
+    assert_eq!(requested(&first), [LS2_SHA]);
+    peer["loaded"] = Value::Null;
+    peer
+}
+
+#[test]
+fn ls2_reconnect_keeps_the_queued_pick_and_refreshes_inventory_after_success_or_failure() {
+    for (t6w5, cached) in [(true, true), (true, false), (false, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let old = if t6w5 {
+            jetson_pick::save(cache, "n16-kr-v8").unwrap();
+            jetson_pick::save_t6w5(cache, &link()).unwrap();
+            jetson_pick::t6w5_spec().unwrap()
+        } else {
+            ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap()
+        };
+        selection::remember(cache, &old).unwrap();
+        let peer = interrupted_build(cache, &old);
+        let mut client = usb(cache, peer, true);
+        let mut fresh = hello(&old.sha256, &[&old.sha256]);
+        if cached {
+            fresh["cached_models"] = json!([old.sha256, LS2_SHA]);
+        }
+        // EngineHost answers for the requested SHA even during the other
+        // build, then sends sequence zero when the queued engine loads.
+        client.transport.replies.extend([
+            json_reply(4, 2, json!({"state":"building","sha256":old.sha256})),
+            json_reply(7, 0, json!({"frac":0.8})),
+            json_reply(4, 0, json!({"state":"building","sha256":old.sha256})),
+            ready(0, &old),
+            json_reply(2, 3, fresh),
+        ]);
+        warmup(&mut client, 4, &old, 10);
+        assert_eq!(client.connect().unwrap()["artifact_sha256"], old.sha256);
+        assert_eq!(requested(&client), [old.sha256.as_str(); 2]);
+        assert_eq!(
+            Header::decode(client.transport.sent[2][..32].try_into().unwrap())
+                .unwrap()
+                .kind,
+            1
+        );
+        assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
+        assert_eq!(
+            jetson_pick::read(cache).unwrap(),
+            if t6w5 {
+                jetson_pick::T6W5_ID
+            } else {
+                "default"
+            }
+        );
+        let status = client.status.lock().unwrap();
+        assert_eq!(status["orin_ls2_cached"], cached);
+        assert_eq!(
+            status["orin_ls2_stage"],
+            if cached { "cached" } else { "failed" }
+        );
+        assert_eq!(status["orin_ls2_error"].is_null(), cached);
+    }
+}
+
+#[test]
+fn ls2_reconnect_has_one_build_budget_and_aborts_the_wait_on_shift() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Shift(AppWire, Arc<AtomicBool>);
+    impl Transport for Shift {
+        fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
+            self.0.send(bytes, deadline)
+        }
+        fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
+            let msg = self.0.receive(deadline)?;
+            if msg.header.kind == 7 {
+                self.1.store(false, Ordering::Release);
+            }
+            Ok(msg)
+        }
+        fn close(&mut self) {
+            self.0.close();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    jetson_pick::save_t6w5(cache, &link()).unwrap();
+    let old = jetson_pick::t6w5_spec().unwrap();
+    selection::remember(cache, &old).unwrap();
+    let peer = interrupted_build(cache, &old);
+    let mut probe = usb(cache, peer.clone(), true);
+    probe.jetson_peer = true;
+    let remaining = probe
+        .ls2_restore_deadline(&peer)
+        .unwrap()
+        .unwrap()
+        .remaining()
+        .unwrap();
+    assert!(remaining > Duration::from_secs(890) && remaining <= Duration::from_secs(900));
+    let parked = Arc::new(AtomicBool::new(true));
+    let mut wire = probe.transport;
+    wire.replies.extend([
+        json_reply(4, 2, json!({"state":"building","sha256":T6W5_SHA})),
+        json_reply(7, 0, json!({"frac":0.3})),
+        ready(0, &old),
+    ]);
+    let mut client = Client::app(Shift(wire, Arc::clone(&parked)), cache.to_owned());
+    client.app.as_mut().unwrap().parked = Arc::new(move || parked.load(Ordering::Acquire));
+    assert!(matches!(
+        client.connect(),
+        Err(Error::Contract("park until the Jetson model is prepared"))
+    ));
+    assert!(client.transport.0.closed);
+    assert_eq!(client.transport.0.sent.len(), 2);
+    assert_eq!(client.transport.0.replies.len(), 1);
+    assert_eq!(selection::approved(cache).unwrap().unwrap(), old);
+}
+
+#[test]
 fn ls2_timeout_closes_the_transport_and_reconnect_restores_the_default_without_rebuilding() {
     struct Timeout(AppWire);
     impl Transport for Timeout {
@@ -300,13 +451,27 @@ fn ls2_timeout_closes_the_transport_and_reconnect_restores_the_default_without_r
     for cached in [vec![], vec![LS2_SHA]] {
         let mut busy = hello(&old.sha256, &cached);
         busy["loaded"] = Value::Null;
-        let mut moving = usb(cache, busy, false);
-        assert!(moving.connect().is_err());
-        assert_eq!(
-            moving.transport.sent.len(),
-            1,
-            "do not queue a moving fallback"
-        );
+        for (field, value) in [
+            ("loaded", Value::Null),
+            ("telemetry", json!({"carrot_health":{"severity":"error"}})),
+            ("cached_models", Value::Null),
+            ("cached_models", json!("bad")),
+            ("stateful_v2", json!(false)),
+            ("carrot_nav_u8_v1", json!(false)),
+            ("device", Value::Null),
+            ("carrot_host", Value::Null),
+            ("backend", Value::Null),
+        ] {
+            let mut peer = busy.clone();
+            peer[field] = value;
+            let mut moving = usb(cache, peer, false);
+            assert!(moving.connect().is_err());
+            assert_eq!(
+                moving.transport.sent.len(),
+                1,
+                "moving fallback after bad {field}"
+            );
+        }
     }
     let mut reconnect = usb(cache, peer, true);
     warmup(&mut reconnect, 2, &old, 10);

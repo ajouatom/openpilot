@@ -14,8 +14,8 @@ use std::{
     time::Duration,
 };
 
-// EngineCache.prune on the installed Orin keeps six plans including the new
-// one. We cannot tell which old plan would be evicted, so never displace one.
+// Older hosts only list models with valid sidecars. That inventory cannot
+// reveal hidden .plan files, so also check the artifact count when offered.
 const KEEP_PLANS: usize = 6;
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -56,6 +56,80 @@ fn ls2_does_not_claim_an_attempt_while_moving_and_retries_on_a_new_boot() {
 }
 
 impl<T: Transport> Client<T> {
+    /// A build outlives USB teardown and unloads the driving engine. Check the
+    /// boot marker before any capability or health check can skip provisioning
+    /// and let a default ENGINE_REQ replace the pending model while moving.
+    pub(super) fn ls2_restore_deadline(
+        &mut self,
+        hello: &Value,
+    ) -> Result<Option<Deadline>, Error> {
+        let app = self.app.as_mut().ok_or(Error::Closed)?;
+        if hello["loaded"].as_str().is_some_and(super::valid_sha)
+            || !app.cache.join("ls2-install-boot").try_exists()?
+        {
+            return Ok(None);
+        }
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        if first_attempt(&app.cache, boot.trim(), false)? {
+            return Ok(None);
+        }
+        if !app.parked() {
+            return Err(Error::Contract("park before restoring the Orin model"));
+        }
+        if !self.jetson_peer
+            || hello["backend"] != "trt"
+            || !crate::physical::legacy_usb_peer(hello)
+            || !hello["cached_models"].is_array()
+        {
+            return Err(Error::Contract("invalid Orin recovery HELLO"));
+        }
+        app.parked_setup = true;
+        self.ls2_stage("building");
+        Ok(Some(Deadline::after(BUILD_TIMEOUT)?))
+    }
+
+    /// The worker reports the outcome for the queued driving model, even if
+    /// LS2 failed. Only a fresh inventory tells us whether the plan landed.
+    pub(super) fn refresh_ls2_cache(
+        &mut self,
+        payload: &[u8],
+        spec: &ModelSpec,
+        until: Deadline,
+    ) -> Result<(), Error> {
+        self.require_upload()?;
+        let deadline = Deadline(until.0.min(Deadline::after(Duration::from_secs(2))?.0));
+        let seq = self.send(1, payload, deadline)?;
+        let hello: Value = serde_json::from_slice(&self.expect_setup(2, seq, deadline)?.payload)?;
+        if hello["protocol"].as_u64() != Some(self.transport.version() as u64)
+            || hello["carrot_host"] != "jetson"
+            || hello["backend"] != "trt"
+            || !crate::physical::legacy_usb_peer(&hello)
+            || hello["carrot_boot_update_v1"] == true
+            || hello["loaded"] != spec.sha256
+            || !hello["cached_models"].is_array()
+        {
+            return Err(Error::Contract("invalid Orin recovery HELLO"));
+        }
+        if let Some(check) = &self.hello_check {
+            check(&hello)?;
+        }
+        let cached = jetson_pick::ls2_cached_on_peer(&hello);
+        if let Ok(mut status) = self.status.lock() {
+            status["orin_ls2_cached"] = json!(cached);
+            if status["orin_ls2_error"].is_null() {
+                status["orin_ls2_stage"] = json!(if cached { "cached" } else { "failed" });
+                status["orin_ls2_error"] = json!((!cached).then_some("orin_engine_unavailable"));
+            }
+        }
+        // Session._greet clears Session.request. Rebind only the confirmed
+        // resident engine before the first warmup frame, never restart LS2.
+        let state = self.request_parked_engine(spec, Some(until))?;
+        if !matches!(Self::verified_orin(state, spec)?, OrinEngine::Ready(_)) {
+            return Err(Error::Contract("Orin model changed after recovery HELLO"));
+        }
+        Ok(())
+    }
+
     pub(super) fn ls2_stage(&self, stage: &str) {
         if let Ok(mut status) = self.status.lock() {
             status["orin_ls2_stage"] = json!(stage);
@@ -98,18 +172,14 @@ impl<T: Transport> Client<T> {
             return Ok(None);
         }
         let cache = &self.app.as_ref().ok_or(Error::Closed)?.cache;
-        // A build survives USB teardown and unloads the old engine. In that
-        // window even the default Cinque request would queue a model switch.
-        if !parked && hello["loaded"].is_null() && cache.join("ls2-install-boot").exists() {
-            let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-            if !first_attempt(cache, boot.trim(), false)? {
-                return Err(Error::Contract("park before restoring the Orin model"));
-            }
-        }
         if jetson_pick::ls2_cached_on_peer(hello) {
             return Ok(None);
         }
-        if models.len() >= KEEP_PLANS {
+        if models.len() >= KEEP_PLANS
+            || hello
+                .get("cached_artifact_count")
+                .is_some_and(|n| n.as_u64().is_none_or(|count| count >= KEEP_PLANS as u64))
+        {
             self.ls2_failed("orin_cache_full");
             return Ok(None);
         }
@@ -169,21 +239,27 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    fn request_ls2(&mut self, spec: &ModelSpec) -> Result<Value, Error> {
+    fn request_parked_engine(
+        &mut self,
+        spec: &ModelSpec,
+        until: Option<Deadline>,
+    ) -> Result<Value, Error> {
         self.require_upload()?;
+        let deadline = Deadline::after(Duration::from_secs(60))?;
+        let deadline = until.map_or(deadline, |until| Deadline(until.0.min(deadline.0)));
         let request =
             json!({"sha256":spec.sha256,"nbytes":spec.nbytes,"frame_skip":spec.frame_skip});
         let seq = self.send(
             3,
             &serde_json::to_vec(&request)?,
-            Deadline::after(Duration::from_secs(2))?,
+            Deadline(deadline.0.min(Deadline::after(Duration::from_secs(2))?.0)),
         )?;
-        let reply = self.expect_setup(4, seq, Deadline::after(Duration::from_secs(60))?)?;
+        let reply = self.expect_setup(4, seq, deadline)?;
         Ok(serde_json::from_slice(&reply.payload)?)
     }
 
     pub(super) fn install_ls2(&mut self, spec: &ModelSpec, url: &str) -> Result<OrinEngine, Error> {
-        let mut state = self.request_ls2(spec)?;
+        let mut state = self.request_parked_engine(spec, None)?;
         let mut downloaded = None;
         let mut deadline = Deadline::after(BUILD_TIMEOUT)?;
         loop {
@@ -212,7 +288,7 @@ impl<T: Transport> Client<T> {
                     };
                     // Reconfirm after a long download. Never upload into a
                     // different request, or restart a build already in flight.
-                    state = self.request_ls2(spec)?;
+                    state = self.request_parked_engine(spec, None)?;
                     if state["sha256"] == spec.sha256 && state["state"] == "need_upload" {
                         self.ls2_stage("uploading");
                         state = self.upload_model(&path, spec, &state)?;

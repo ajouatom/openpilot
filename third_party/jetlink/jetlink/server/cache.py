@@ -124,6 +124,10 @@ class EngineCache:
     if _SHA256.fullmatch(value) is None:
       raise ValueError('model identity must be a lowercase SHA-256 digest')
 
+  def artifact_count(self) -> int:
+    """Count every artifact eligible for prune, including stale or broken sidecars."""
+    return sum(1 for _ in self.engines.glob(f'*{self.backend.suffix}'))
+
   def inventory(self) -> list[str]:
     """Model identities with artifacts this backend can load on this device."""
     found = []

@@ -441,6 +441,15 @@ test('LS2 preparation preserves V8 until a parked manual selection and a ready U
     await orin().events.change();
     assert.equal(orin().value, 'n16-kr-v8');
   }
+  Object.assign(ls2, { stage: 'cached', can_verify: true });
+  renderLibrary(library);
+  assert.match(lines(), /still need verification/);
+  assert.doesNotMatch(lines(), /Select manually/);
+  assert.equal(orin().children[1].disabled, true);
+  await editor.querySelector('button').events.click();
+  assert.deepEqual(calls.pop(), { action: 'verify_ls2', model: id });
+  assert.equal(orin().value, 'n16-kr-v8');
+  Object.assign(ls2, { stage: 'failed', can_verify: false });
   ls2.preparation_error = 'orin_download_failed';
   renderLibrary(library);
   assert.match(lines(), /download or verification failed/);

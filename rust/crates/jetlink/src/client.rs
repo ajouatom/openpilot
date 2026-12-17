@@ -307,7 +307,7 @@ impl<T: Transport> Client<T> {
                     self.transport.gadget() && crate::jetson_pick::ls2_cached_on_peer(peer);
                 value["orin_ls2_cached"] = json!(cached);
                 value["orin_ls2_error"] = Value::Null;
-                value["orin_ls2_stage"] = json!(cached.then_some("ready"));
+                value["orin_ls2_stage"] = json!(cached.then_some("cached"));
                 value["orin_springbok_error"] = Value::Null;
                 value["orin_springbok_cached"] = json!(
                     self.transport.gadget() && crate::jetson_pick::springbok_cached_on_peer(peer)
@@ -956,12 +956,13 @@ impl<T: Transport> Client<T> {
     fn prepare_orin(
         &mut self,
         pick: &crate::app_pick::AppPick,
-        timeout: Duration,
+        deadline: Deadline,
     ) -> Result<OrinEngine, Error> {
-        let deadline = Deadline::after(timeout)?;
         let request = json!({"sha256":pick.spec.sha256,"nbytes":pick.spec.nbytes,
             "frame_skip":pick.spec.frame_skip});
-        let write_until = if pick.spec.sha256 == crate::jetson_pick::LS2_SHA {
+        let write_until = if pick.spec.sha256 == crate::jetson_pick::LS2_SHA
+            || self.app.as_ref().is_some_and(|app| app.parked_setup)
+        {
             Deadline(deadline.0.min(Deadline::after(Duration::from_secs(2))?.0))
         } else {
             deadline
@@ -1070,6 +1071,11 @@ impl<T: Transport> Client<T> {
         let mut springbok_setup = false;
         let mut ls2_setup = false;
         let mut guarded_fallback = false;
+        let restore_until = if path == "usb" && !follows_app {
+            self.ls2_restore_deadline(&hello)?
+        } else {
+            None
+        };
         let orin = if path == "usb"
             && hello["carrot_host"] == "jetson"
             && hello["backend"] == "trt"
@@ -1083,7 +1089,12 @@ impl<T: Transport> Client<T> {
             app.orin_key = Some(crate::jetson_pick::read(&app.cache)?);
             // Reject an unreadable prior approval before switching engines.
             crate::selection::approved(&app.cache)?;
-            let mut installed = self.ensure_ls2(&mut hello, parked)?;
+            let mut installed = if restore_until.is_some() {
+                self.require_upload()?;
+                None
+            } else {
+                self.ensure_ls2(&mut hello, parked)?
+            };
             let app = self.app.as_mut().ok_or(Error::Closed)?;
             let choices = crate::jetson_pick::choices(&app.cache, &hello, parked)?;
             guarded_fallback = choices.springbok_requested
@@ -1110,14 +1121,18 @@ impl<T: Transport> Client<T> {
                     return Err(Error::Contract("park before preparing the Orin model"));
                 }
                 let ls2 = candidate.spec.sha256 == crate::jetson_pick::LS2_SHA;
-                let engine = if ls2 {
+                if ls2 {
                     self.ls2_stage("building");
-                    match installed.take() {
-                        Some(state) => OrinEngine::Ready(state),
-                        None => self.prepare_orin(&candidate, Duration::from_secs(60))?,
-                    }
+                }
+                let engine = if let Some(state) = installed.take().filter(|_| ls2) {
+                    OrinEngine::Ready(state)
                 } else {
-                    self.prepare_orin(&candidate, Duration::from_secs(60))?
+                    // EngineHost._serve_pending starts this exact request once
+                    // the outstanding build frees the GPU. Do not replace it
+                    // with another choice at the normal 60-second load limit.
+                    let deadline =
+                        restore_until.unwrap_or(Deadline::after(Duration::from_secs(60))?);
+                    self.prepare_orin(&candidate, deadline)?
                 };
                 match engine {
                     OrinEngine::Ready(state) => {
@@ -1132,6 +1147,9 @@ impl<T: Transport> Client<T> {
                         hello["loaded"] = json!(candidate.spec.sha256);
                         chosen = Some(candidate);
                         break;
+                    }
+                    OrinEngine::Unavailable("orin_engine_timeout") if restore_until.is_some() => {
+                        return Err(Error::Deadline);
                     }
                     OrinEngine::Unavailable(reason) => {
                         let field = if candidate.spec.sha256 == crate::jetson_pick::SPRINGBOK_SHA {
@@ -1256,11 +1274,16 @@ impl<T: Transport> Client<T> {
                     return Err(Error::Contract("park before preparing the Orin model"));
                 }
             }
-            let deadline = Deadline::after(Duration::from_secs(60))?;
+            let deadline = restore_until.unwrap_or(Deadline::after(Duration::from_secs(60))?);
+            let write_until = if restore_until.is_some() {
+                Deadline(deadline.0.min(Deadline::after(Duration::from_secs(2))?.0))
+            } else {
+                deadline
+            };
             let seq = self.send(
                 3,
                 &serde_json::to_vec(&json!({"sha256":selected,"nbytes":bytes,"frame_skip":4}))?,
-                deadline,
+                write_until,
             )?;
             serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?
         };
@@ -1287,7 +1310,7 @@ impl<T: Transport> Client<T> {
                 state = self.prepare_legacy_model(&fallback)?;
             }
         }
-        let deadline = Deadline::after(Duration::from_secs(900))?;
+        let deadline = restore_until.unwrap_or(Deadline::after(Duration::from_secs(900))?);
         loop {
             if self.jetson_peer && (uploading || (guarded_fallback && !preloaded)) {
                 self.require_upload()?;
@@ -1337,6 +1360,9 @@ impl<T: Transport> Client<T> {
         }
         if selected == fallback.sha256 && session.spec != fallback {
             return Err(Error::Contract("source Cinque v2 model contract changed"));
+        }
+        if let Some(until) = restore_until {
+            self.refresh_ls2_cache(&payload, &session.spec, until)?;
         }
         if ours.is_some() {
             // Loaded now at our request; the hello still names the old one.
@@ -2906,7 +2932,9 @@ mod tests {
         };
         let mut client = Client::app(wire, cache.path().to_owned());
         assert!(matches!(
-            client.prepare_orin(&pick, Duration::ZERO).unwrap(),
+            client
+                .prepare_orin(&pick, Deadline::after(Duration::ZERO).unwrap())
+                .unwrap(),
             OrinEngine::Unavailable("orin_engine_timeout")
         ));
     }

@@ -106,6 +106,20 @@ def test_bad_spec_can_use_original_model_revalidation(configured, monkeypatch):
   assert starts == []
 
 
+def test_prune_count_includes_hidden_plans(configured):
+  spec, cache, *_ = configured
+  for n in range(4):
+    entry = cache.entry(str(n) * 64)
+    entry.path.write_bytes(b'plan')
+    entry.write_meta({'spec': {'sha256': str(n) * 64}})
+  (cache.engines / 'other.trt-old.plan').touch()
+  (cache.engines / 'other.trt-old.json').write_text('broken')
+  (cache.engines / 'unrelated.bin').touch()
+  assert spec.sha256 in cache.inventory()
+  assert len(cache.inventory()) == 5
+  assert cache.artifact_count() == 6
+
+
 def test_bad_spec_without_model_stays_unavailable(configured):
   spec, cache, entry, host, starts = configured
   entry.meta_path.write_text(json.dumps({'spec': [1]}))

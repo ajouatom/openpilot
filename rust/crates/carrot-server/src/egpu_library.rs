@@ -188,6 +188,7 @@ fn orin_models(link: &serde_json::Value, parked: bool) -> serde_json::Value {
         {"id": jetson_pick::LS2_ID, "name": jetson_pick::LS2_NAME,
          "sha256": jetson_pick::LS2_SHA, "noo": true, "available": ls2.is_none(),
          "blocked_reason": ls2, "stage": link["orin_ls2_stage"],
+         "can_verify": jetson_pick::can_verify_ls2(link, parked),
          "preparation_error": link["orin_ls2_error"].as_str().filter(|reason|
              matches!(*reason, "orin_cache_full" | "orin_download_failed" | "orin_warmup_failed"))},
     ])
@@ -260,6 +261,18 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let library = Library::for_runtime(&repository);
         let key = body["model"].as_str().unwrap_or_default();
+        if body["action"] == "verify_ls2" && key == jetson_pick::LS2_ID {
+            jetson_pick::request_ls2_verification(
+                &jetlink_cache(),
+                &fresh_jetlink_status(),
+                orin_parked(),
+            )
+            .map_err(|e| match e {
+                openpilot_jetlink::Error::Contract(reason) => reason.to_owned(),
+                _ => e.to_string(),
+            })?;
+            return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
+        }
         if body["action"] == "orin" {
             save_orin(
                 &jetlink_cache(),
@@ -417,6 +430,18 @@ mod tests {
         full["orin_ls2_error"] = serde_json::json!("orin_download_failed");
         assert_eq!(entry(&full)["preparation_error"], "orin_download_failed");
         link["orin_ls2_cached"] = serde_json::json!(true);
+        link["orin_ls2_stage"] = serde_json::json!("cached");
+        assert_eq!(entry(&link)["available"], false);
+        assert_eq!(entry(&link)["can_verify"], true);
+        assert!(save_orin(dir, id, &link, true).is_err());
+        assert!(jetson_pick::request_ls2_verification(dir, &link, false).is_err());
+        let mut error = link.clone();
+        error["orin_ls2_error"] = serde_json::json!("orin_engine_error");
+        assert!(jetson_pick::request_ls2_verification(dir, &error, true).is_err());
+        assert_eq!(jetson_pick::read(dir).unwrap(), "n16-kr-v8");
+        let pending = tempfile::tempdir().unwrap();
+        jetson_pick::request_ls2_verification(pending.path(), &link, true).unwrap();
+        assert_eq!(jetson_pick::read(pending.path()).unwrap(), id);
         link["orin_ls2_stage"] = serde_json::json!("ready");
         assert_eq!(entry(&link)["available"], true);
         assert_eq!(entry(&link)["sha256"], jetson_pick::LS2_SHA);
