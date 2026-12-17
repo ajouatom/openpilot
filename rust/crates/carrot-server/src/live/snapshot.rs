@@ -33,6 +33,24 @@ pub(super) fn snapshot(name: &str, data: Reader<'_>) -> Value {
                 Value::integer(value::integer(value::field(data, "alertSize"))),
             ),
         ]),
+        "carState" => {
+            if !value::truth(value::field(data, "canValid")) {
+                return Value::Null;
+            }
+            let cruise = value::field(data, "cruiseState");
+            let number = |name| Value::Float(value::number(value::field(data, name), 0.));
+            let flag = |name| Value::Bool(value::truth(value::field(data, name)));
+            Value::object([
+                ("gap", number("pcmCruiseGap")),
+                ("scc", Value::Bool(value::truth(value::field(cruise, "enabled")))),
+                ("available", flag("vehicleNaviAvailable")),
+                ("active", flag("vehicleNaviActive")),
+                ("speed", number("vehicleNaviSpeed")),
+                ("junction", number("vehicleNaviJunctionType")),
+                ("side", number("vehicleNaviJunctionSide")),
+                ("distance", number("vehicleNaviJunctionDistance")),
+            ])
+        }
         "navInstructionCarrot" => Value::object([
             ("mainText", optional_text(value::field(data, "mainText"))),
             (

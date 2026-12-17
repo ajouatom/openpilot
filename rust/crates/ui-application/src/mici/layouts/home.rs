@@ -1,6 +1,9 @@
 //! Source: selfdrive/ui/mici/layouts/home.py (MIT).
 use crate::{context::Context, paint, params::Read, state::messages};
 use chrono::{Datelike, TimeZone};
+
+#[path = "../../../../../ka4_network.rs"]
+mod ka4_network;
 use openpilot_ui_framework::{
     assets::Texture,
     callback::Callback,
@@ -108,6 +111,7 @@ pub struct Home {
     pub version: Option<Version>,
     pub experimental: bool,
     pub address: String,
+    ip_worker: Option<std::thread::JoinHandle<String>>,
     mouse_down: Option<f64>,
     pub did_long_press: bool,
     pressed_previous: bool,
@@ -156,6 +160,7 @@ impl Home {
             version: None,
             experimental: false,
             address: "Offline".into(),
+            ip_worker: None,
             mouse_down: None,
             did_long_press: false,
             pressed_previous: false,
@@ -174,7 +179,7 @@ impl Home {
             version_label: label("", 30.0, Font::Regular, false),
             branch,
             date: label("", 30.0, Font::Regular, true),
-            ip: label("", 30.0, Font::Regular, true),
+            ip: label("", 24.0, Font::Regular, true),
             on_settings: None,
             on_carrot_web: None,
         })
@@ -250,15 +255,19 @@ impl Widget for Home {
             self.mouse_down = None;
             self.did_long_press = true;
         }
+        if self.ip_worker.as_ref().is_some_and(|job| job.is_finished()) {
+            if let Some(job) = self.ip_worker.take() {
+                self.address = job.join().unwrap_or_else(|_| "Offline".to_owned());
+            }
+        }
         if frame.now - self.last_refresh > 5.0 {
             self.version = self.read_version()?;
-            let address = self.context.memory.string("NetworkAddress")?;
-            let address = openpilot_ui_framework::text::trim(&address);
-            self.address = if address.is_empty() || address == "0.0.0.0" {
-                "Offline".into()
-            } else {
-                address.into()
-            };
+            if self.ip_worker.is_none() {
+                self.ip_worker = std::thread::Builder::new()
+                    .name("ka4-ip".into())
+                    .spawn(ka4_network::display)
+                    .ok();
+            }
             self.last_refresh = frame.now;
             self.refresh_params()?;
         }
@@ -309,7 +318,7 @@ impl Widget for Home {
             self.version_label.render(frame, draw)?;
             self.branch
                 .set_max_width(draw, Some(f64::from(rect.width) - 16.0));
-            self.branch.text = "TUNA_Rust".to_owned().into();
+            self.branch.text = "KA4-RUST".to_owned().into();
             self.branch.set_position(x, y + 67.0);
             self.branch.render(frame, draw)?;
             self.date.text = if release {

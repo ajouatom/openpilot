@@ -17,6 +17,8 @@ impl RealtimeParams {
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct CarConfig {
+    #[serde(default)]
+    pub ka4_stock: bool,
     pub alpha_longitudinal_available: bool,
     pub max_lateral_accel: f64,
     pub openpilot_longitudinal_control: bool,
@@ -27,6 +29,8 @@ impl CarConfig {
             capnp::serialize::read_message(&mut std::io::Cursor::new(bytes), Default::default())?;
         let cp = reader.get_root::<openpilot_cereal::car_capnp::car_params::Reader<'_>>()?;
         Ok(Self {
+            ka4_stock: cp.get_car_fingerprint()?.as_bytes() == b"KIA_CARNIVAL_4TH_GEN"
+                && cp.get_pcm_cruise() && !cp.get_openpilot_longitudinal_control(),
             alpha_longitudinal_available: cp.get_alpha_longitudinal_available(),
             max_lateral_accel: f64::from(cp.get_max_lateral_accel()),
             openpilot_longitudinal_control: cp.get_openpilot_longitudinal_control(),

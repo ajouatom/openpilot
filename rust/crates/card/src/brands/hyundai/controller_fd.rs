@@ -27,6 +27,7 @@ pub fn messages(
     let (cc, state) = input;
     let (command, model, captures) = context;
     let config = &state.config;
+    let stock = super::ka4::stock(&config.candidate);
     let camera = config.flags & f::CAMERA_SCC != 0;
     let hda2 = config.flags & f::HDA2 != 0;
     let extras = {
@@ -37,8 +38,8 @@ pub fn messages(
             .extras
             .observe(c.frame, set_kph, cc.get_enabled(), button);
         cluster_extras::ExtrasInput {
-            display: c.ccnc_keys.0,
-            probe: cluster_extras::Probe::from_debug(c.settings.debug),
+            display: !stock && c.ccnc_keys.0,
+            probe: if stock { None } else { cluster_extras::Probe::from_debug(c.settings.debug) },
             nav: model.nav,
             v_ego_kph: f64::from(cs.get_v_ego_cluster()) * 3.6,
             set_kph,
@@ -108,7 +109,7 @@ pub fn messages(
                 lfa: captures.get("lfa"),
                 mdps: captures.get("mdps"),
                 scc: captures.get("scc_control"),
-                auto_set: c.cluster.extras.auto_set(&extras, state.metric),
+                auto_set: if stock { None } else { c.cluster.extras.auto_set(&extras, state.metric) },
             },
         )?);
         if !camera {
@@ -137,7 +138,7 @@ pub fn messages(
     // Panda allows 0x400 on its bus 0 only (HDA1 / camera-SCC ECAN). An HDA2 harness puts ECAN on bus 1, where
     // every frame would be blocked, so the view is not sent there.
     let bvm_wanted = c.settings.bvm_view != 0 || matches!(c.settings.bvm_reverse, 1 | 2);
-    if (bvm_wanted || c.bvm_sync.is_some()) && config.bus.ecan % 4 == 0 {
+    if !stock && (bvm_wanted || c.bvm_sync.is_some()) && config.bus.ecan % 4 == 0 {
         let in_reverse = bvm_wanted
             && state
                 .out
@@ -159,7 +160,7 @@ pub fn messages(
             result.push(frame);
         }
     }
-    if matches!(c.settings.camera, 2 | 3) {
+    if !stock && matches!(c.settings.camera, 2 | 3) {
         c.buttons.toggle(cc, state)?;
     }
     if config.longitudinal {
@@ -337,7 +338,7 @@ pub fn messages(
                 c.accel_last = command.accel;
             }
         }
-    } else if c.settings.camera == 3 {
+    } else if !stock && c.settings.camera == 3 {
         let button = c.buttons.spam(input, &c.settings, c.frame)?;
         result.extend(canfd_buttons::forward(
             &mut c.writer,

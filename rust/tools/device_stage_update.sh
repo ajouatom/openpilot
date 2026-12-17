@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manual update entry point. Prepare a comma 4 release before switching source.
+# KA4 uses the on-device build. Preserve preflight for TUNA package targets.
 set -euo pipefail
 root= target= branch= mode=
 while [[ $# -gt 0 ]]; do
@@ -28,6 +28,10 @@ prepare_comma4() {
     local installer=$helper_dir/.tuna-tools/tuna_c4_install.py
     [[ -f $installer ]] || installer=$root/rust/tools/tuna_c4_install.py
     python3 -I -B "$installer" prepare --root "$root" --target "$commit"
+  elif git --no-replace-objects cat-file -e "$commit:rust/crates/card/src/brands/hyundai/ka4.rs" 2>/dev/null &&
+       git --no-replace-objects cat-file -e "$commit:rust/tools/device_build.sh" 2>/dev/null &&
+       git --no-replace-objects show "$commit:launch_openpilot.sh" | grep -Fq 'bash "$RUST_LAUNCH_ROOT/rust/tools/device_build.sh"'; then
+    return 0
   elif git --no-replace-objects cat-file -e "$commit:rust/tools/tuna_c4_install.py" 2>/dev/null ||
        { [[ $mode == --ff-only ]] && git --no-replace-objects cat-file -e "HEAD:$manifest" 2>/dev/null; }; then
     echo 'The selected commit has no comma 4 release manifest; source was left unchanged.' >&2

@@ -12,11 +12,15 @@ pub fn lines(
     params: &Builder<HeapAllocator>,
 ) -> Result<Vec<String>, Error> {
     let cp = params.get_root_as_reader::<car_params::Reader<'_>>()?;
-    let camera = setting_int(input.settings, "HyundaiCameraSCC")?;
-    let hda = setting_int(input.settings, "CanfdHDA2")? > 0;
+    let stock = super::ka4::stock(input.candidate);
+    let camera = if stock { 0 } else { setting_int(input.settings, "HyundaiCameraSCC")? };
+    let hda = !stock && setting_int(input.settings, "CanfdHDA2")? > 0;
     let bus = CanBus::fingerprint(input.fingerprints, hda, camera);
     let has = |channel, address| contains(input.fingerprints, channel, address);
     let mut lines = Vec::new();
+    if stock {
+        lines.push("KA4-RUST: HDA1 / stock radar SCC / Gen5W".into());
+    }
     if camera > 0 {
         lines.push("$$$CAMERA_SCC toggled...".into());
     }
@@ -97,7 +101,7 @@ pub fn lines(
             lines.push("$$$CAMERA_SCC".into());
         }
     }
-    let radar = setting_int(input.settings, "EnableRadarTracks")?;
+    let radar = if stock { 0 } else { setting_int(input.settings, "EnableRadarTracks")? };
     if cp.get_flags() & f::CAMERA_SCC != 0 || radar > 0 || radar == -2 {
         lines.push(format!(
             "$$$OenpilotLongitudinalControl = True, CAMERA_SCC({}) or RadarTracks{radar}",
@@ -106,7 +110,7 @@ pub fn lines(
     } else {
         lines.push(format!(
             "$$$OenpilotLongitudinalControl = {}",
-            boolean(input.alpha_long)
+            boolean(if stock { cp.get_openpilot_longitudinal_control() } else { input.alpha_long })
         ));
     }
     if cp.get_flags() & f::CANFD != 0 {

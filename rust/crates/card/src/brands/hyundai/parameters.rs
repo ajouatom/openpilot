@@ -53,15 +53,20 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     let mut message = vehicle_params::baseline(input.candidate)?;
     let platform = vehicle_params::platform(input.candidate)?;
     let mut cp = message.get_root::<car_params::Builder<'_>>()?;
+    let stock = super::ka4::stock(input.candidate);
+    // Filter at the input, before selecting the bus, ECU startup and safety model.
+    let setting = |key: &str| {
+        if stock { Ok(0) } else { setting_int(input.settings, key) }
+    };
     let mut detection = detect(DetectionInput {
         candidate: input.candidate,
         fingerprints: input.fingerprints,
         flags: cp.reborrow_as_reader().get_flags(),
         has_radar_dbc: platform.dbc_radar.is_some(),
-        camera_scc: setting_int(input.settings, "HyundaiCameraSCC")?,
-        hda2: setting_int(input.settings, "CanfdHDA2")?,
-        radar_tracks: setting_int(input.settings, "EnableRadarTracks")?,
-        alpha_long: input.alpha_long,
+        camera_scc: setting("HyundaiCameraSCC")?,
+        hda2: setting("CanfdHDA2")?,
+        radar_tracks: setting("EnableRadarTracks")?,
+        alpha_long: !stock && input.alpha_long,
     });
     if detection.flags & flags::CANFD != 0
         && detection.flags & flags::CAMERA_SCC != 0
@@ -74,7 +79,7 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     // protocol and harness, never the model name. Runtime CRC/counter/driver
     // checks still precede each new Kick request.
     let ecan_size = |address| super::bus::size(input.fingerprints, detection.bus.ecan, address);
-    let kick_setting = input.settings.get_bool("CanfdBlinkerKick")?;
+    let kick_setting = !stock && input.settings.get_bool("CanfdBlinkerKick")?;
     // CanfdBlinkerKickNoLever (opt-in, Tucson HDA1 11-26): the same stock
     // SPAS contract but no 0x3C1 lever message on ECAN. Never when a lever
     // message exists: then the verified-lever Kick above applies.
@@ -125,7 +130,8 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     }
     // carrot interface.py: opt-in SPAS indicators need both exact ECAN SPAS
     // messages and are exclusive with the HDA2 blinker path.
-    if detection.flags & flags::CANFD != 0
+    if !stock
+        && detection.flags & flags::CANFD != 0
         && input.settings.get_bool("CanfdBlinkerControl")?
         && {
             let size = |address| super::bus::size(input.fingerprints, detection.bus.ecan, address);
@@ -144,7 +150,7 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     cp.set_brand("hyundai");
     cp.set_flags(detection.flags);
     cp.set_ext_flags(detection.ext_flags);
-    cp.set_alpha_longitudinal_available(true);
+    cp.set_alpha_longitudinal_available(!stock);
     cp.set_enable_bsm(detection.bsm);
     let extra_safety = detection.flags & flags::CANFD != 0 && detection.bus.ecan >= 4;
     let mut configs = cp

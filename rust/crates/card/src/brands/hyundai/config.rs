@@ -34,11 +34,19 @@ impl CarConfig {
         )?;
         let cp = message.get_root::<car_params::Reader<'_>>()?;
         let flags = cp.get_flags();
+        let candidate = cp.get_car_fingerprint()?.to_str()?;
+        let stock = super::ka4::stock(candidate);
+        if stock && (cp.get_openpilot_longitudinal_control()
+            || !cp.get_pcm_cruise()
+            || flags & (f::CAMERA_SCC | f::HDA2 | f::CLUSTER_DIRECT_TX) != 0)
+        {
+            return Err(Error::Signal("KA4 requires stock HDA1 radar SCC".into()));
+        }
         let count = cp.get_safety_configs()?.len();
         let offset = u8::try_from(count.checked_sub(1).ok_or(Error::Numeric)? * 4)
             .map_err(|_| Error::Numeric)?;
         Ok(Self {
-            candidate: cp.get_car_fingerprint()?.to_str()?.to_owned(),
+            candidate: candidate.to_owned(),
             flags,
             ext_flags: cp.get_ext_flags(),
             bsm: cp.get_enable_bsm(),
@@ -63,7 +71,7 @@ impl CarConfig {
             bus: CanBus::with_offset(
                 offset,
                 flags & f::HDA2 != 0,
-                setting_int(settings, "HyundaiCameraSCC")?,
+                if stock { 0 } else { setting_int(settings, "HyundaiCameraSCC")? },
             ),
         })
     }

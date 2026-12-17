@@ -228,11 +228,21 @@ impl Hud {
                 Anchor::CenterBottom,
             )?;
         }
-        let gap = match self.context.params.integer("LongitudinalPersonality") {
-            Ok(value) => i64::from(value) + 1,
-            Err(_) => 8,
+        let gap = if self.context.ui.borrow().slow.car.is_some_and(|car| car.ka4_stock) {
+            let topic = messages.state.topic("carState").map_err(crate::Error::from)?;
+            let car = messages::car_state(&messages.state)?;
+            let bars = car.get_pcm_cruise_gap();
+            if topic.alive && topic.valid && car.get_can_valid() && (1..=4).contains(&bars) {
+                bars.to_string()
+            } else {
+                "–".to_owned()
+            }
+        } else {
+            match self.context.params.integer("LongitudinalPersonality") {
+                Ok(value) => (i64::from(value) + 1).to_string(),
+                Err(_) => "8".to_owned(),
+            }
         };
-        let gap = gap.to_string();
         let gap_center = [(x + width * 0.90).trunc(), (y + height * 0.82).trunc()];
         let gap_size = fit(draw, &gap, 28., 22., 35.);
         common::styled(draw, &gap, gap_center, gap_size, WHITE, Anchor::Center)?;

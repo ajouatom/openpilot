@@ -66,7 +66,10 @@ impl Buttons {
     ) -> Result<u8, Error> {
         let (cc, state) = input;
         let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
-        if cs.get_brake_pressed() || cs.get_brake_hold_active() || cs.get_parking_brake() {
+        // Leave speed and resume to the driver. The separate cancel path is unchanged.
+        if super::ka4::stock(&state.config.candidate)
+            || cs.get_brake_pressed() || cs.get_brake_hold_active() || cs.get_parking_brake()
+        {
             self.activation = 0;
             return Ok(0);
         }

@@ -77,13 +77,25 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         {
             state.main_enabled = true;
             cruise.set_available(true);
-            ret.set_pcm_cruise_gap(int16(clip(
-                state
-                    .inputs
-                    .signal(channel, "SCC_CONTROL", "DISTANCE_SETTING", now)?,
-                1.,
-                4.,
-            ))?);
+            if super::ka4::stock(&state.config.candidate) {
+                // Do not turn an unknown, expired or zero distance setting into a one-bar gap.
+                let latest = state.inputs.pt.last_update.max(state.inputs.cam.last_update);
+                let gap = super::canfd_signals::fresh_values(
+                    &state.inputs, channel, "SCC_CONTROL", 32, latest, 150_000_000,
+                )?
+                .and_then(|scc| scc.get("DISTANCE_SETTING").copied())
+                .filter(|gap| matches!(*gap, 1.0 | 2.0 | 3.0 | 4.0))
+                .unwrap_or(0.);
+                ret.set_pcm_cruise_gap(int16(gap)?);
+            } else {
+                ret.set_pcm_cruise_gap(int16(clip(
+                    state
+                        .inputs
+                        .signal(channel, "SCC_CONTROL", "DISTANCE_SETTING", now)?,
+                    1.,
+                    4.,
+                ))?);
+            }
         }
         let mut cruise = ret.reborrow().get_cruise_state()?;
         cruise.set_standstill(

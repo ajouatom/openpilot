@@ -1,4 +1,7 @@
 use super::wifi;
+
+#[path = "../../../../ka4_network.rs"]
+mod ka4_network;
 use crate::{params::Backend, Error, Value};
 use std::{
     path::PathBuf,
@@ -15,6 +18,8 @@ pub struct Network {
 pub struct Probe {
     wifi: Value,
     address: String,
+    display_address: String,
+    onepack: bool,
 }
 
 impl Default for Network {
@@ -89,6 +94,8 @@ impl Network {
         Probe {
             wifi: wifi::networks(&wifi),
             address: wifi::address(&address),
+            display_address: ka4_network::display(),
+            onepack: std::path::Path::new("/data/comma-network/comma-network-start.sh").is_file(),
         }
     }
 
@@ -96,6 +103,8 @@ impl Network {
         let mut value = Value::object([
             ("wifi", probe.wifi),
             ("ip_address", Value::text(&probe.address)),
+            ("ka4Address", Value::text(&probe.display_address)),
+            ("ka4Onepack", Value::Bool(probe.onepack)),
         ]);
         Self::parameters(&mut value, params);
         *self

@@ -15,6 +15,7 @@ pub fn matches(path: &str) -> bool {
             | "/api/set_default"
             | "/api/time_sync"
             | "/api/device_network"
+            | "/api/ka4_status"
             | "/api/calibration_status"
             | "/api/regulatory"
     )
@@ -82,7 +83,7 @@ pub async fn handle(
     let head = request.method() == Method::HEAD;
     let read = matches!(
         path.as_str(),
-        "/api/device_network" | "/api/calibration_status" | "/api/regulatory"
+        "/api/ka4_status" | "/api/device_network" | "/api/calibration_status" | "/api/regulatory"
     );
     if (read && !matches!(request.method(), &Method::GET | &Method::HEAD))
         || (!read && request.method() != Method::POST)

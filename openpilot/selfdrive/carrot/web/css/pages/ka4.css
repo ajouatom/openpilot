@@ -1,0 +1,56 @@
+#ka4Panel {
+  color-scheme: dark;
+  box-sizing: border-box;
+  width: min(94vw, 480px);
+  max-width: none;
+  max-height: 92dvh;
+  margin: auto;
+  padding: clamp(16px, 4vw, 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #151b23;
+  color: #f3f6fa;
+  border: 1px solid #394353;
+  border-radius: 22px;
+  font: 500 15px/1.5 system-ui, sans-serif;
+  text-align: left;
+}
+#ka4Panel::backdrop { background: #050912ba; }
+#ka4Panel [hidden], #ka4Panel:not([open]) { display: none !important; }
+#ka4Panel .ka4-header, #ka4Panel dl div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#ka4Panel small { color: #ffae73; font-size: 11px; font-weight: 750; letter-spacing: .12em; }
+#ka4Panel h2 { margin: 2px 0 0; font-size: 24px; }
+#ka4Panel h3 { margin: 18px 0 6px; font-size: 17px; }
+#ka4Panel p, #ka4Panel .ka4-note { color: #b4c1d1; font-size: 13px; margin: 6px 0 12px; }
+#ka4Panel .ka4-note { margin: 16px 0 0; }
+#ka4Panel button, #ka4Panel a, #ka4Panel input {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 9px 5px;
+  border: 1px solid #374252;
+  border-radius: 12px;
+  background: #242e3c;
+  color: inherit;
+  font: 650 14px/1.4 system-ui, sans-serif;
+  text-decoration: none;
+  text-align: center;
+  cursor: pointer;
+}
+#ka4Panel :focus-visible { outline: 2px solid #ffae73; outline-offset: 2px; }
+#ka4Panel #ka4Close { width: 44px; border-radius: 50%; }
+#ka4Panel .ka4-tabs, #ka4Panel .ka4-actions { display:grid; gap: 6px; }
+#ka4Panel .ka4-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 18px; }
+#ka4Panel .ka4-actions { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: 10px; }
+#ka4Panel [aria-pressed="true"], #ka4Panel a { background: #ffb37b; color: #301807; border-color: transparent; }
+#ka4Panel dl { margin: 14px 0; font-size: 14px; }
+#ka4Panel dl div { padding: 10px 0; border-bottom: 1px solid #303a48; }
+#ka4Panel dt { color: #bfd0df; flex-shrink: 0; }
+#ka4Panel dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align:right; }
+#ka4Panel input { width: 100%; margin: 8px 0 4px; padding-inline:12px; text-align:left; cursor:text; }
+@media (max-width: 480px) {
+  .topbar .nav-btn { padding-inline: 2px; }
+  .topbar .nav-btn > span:last-child { font-size: min(var(--fs-nav), 3.15vw); }
+}
+@media (min-aspect-ratio: 13/10) and (max-height: 400px) {
+  .topbar .nav-btn { min-height: 0; padding-block: 3px; }
+}

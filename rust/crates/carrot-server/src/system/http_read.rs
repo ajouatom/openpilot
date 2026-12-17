@@ -47,6 +47,31 @@ pub async fn handle(
                     .map_err(|_| Error::Source("Params lock poisoned".into()))?;
                 ("network", app.system.network.publish(probe, &params)?)
             }
+            "/api/ka4_status" => {
+                use openpilot_jetlink::status;
+                use std::path::Path;
+                // No scan, shell command, external HTTP request or model change on this route.
+                let network = {
+                    let params = app.params.lock()
+                        .map_err(|_| Error::Source("Params lock poisoned".into()))?;
+                    app.system.network.snapshot(&params)?
+                };
+                let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+                let now = time.tv_sec as f64 + time.tv_nsec as f64 * 1e-9;
+                let link = status::read_fresh(Path::new(status::LINK_STATUS), now);
+                let model = status::read_fresh(Path::new(status::MODEL_STATUS), now);
+                let state = link["state"].as_str().unwrap_or("");
+                let name = model["sha256"].as_str()
+                    .filter(|sha| sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit()))
+                    .map(status::model_name).unwrap_or_default();
+                ("ka4", Value::object([
+                    ("address", network.get("ka4Address").clone()),
+                    ("onepack", network.get("ka4Onepack").clone()),
+                    ("link", Value::text(state)),
+                    ("active", Value::Bool(model["active"] == true)),
+                    ("model", Value::text(&name)),
+                ]))
+            }
             "/api/calibration_status" => {
                 let params = app
                     .params

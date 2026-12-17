@@ -1,10 +1,10 @@
-# carrotpilot
+# KA4-RUST · 카니발 2022 개발 브랜치
 
-## TUNA-RUST · 투싼 NX4용 개인 배포 브랜치
+[KA4 설정과 기기 확인 방법](docs/KA4-RUST.md) · [기반 소스](https://github.com/ceramik/openpilot/tree/78e7e807b8feb1907bcd8ea678bf020b64b29fe1) · [TUNA 지도 안내](docs/TUNA-RUST/Map.md) · [Jetson 안내](docs/TUNA-RUST/Jetson.md)
 
-**[TUNA-RUST GitHub Wiki](https://github.com/TUNAISGOD/openpilot/wiki/TUNA-RUST)** · [브랜치별 문서](docs/TUNA-RUST/README.md) · [수동 업데이트](docs/TUNA-RUST/Updates.md) · [Mapbox와 순정 내비](docs/TUNA-RUST/Map.md) · [계기판과 감속](docs/TUNA-RUST/Driving.md) · [Jetson과 NOO](docs/TUNA-RUST/Jetson.md) · [영상과 로그](docs/TUNA-RUST/Logs.md)
+**콤마4 기기 빌드·부팅·실차 미검증.** 카니발 4세대 3.5 가솔린 HDA1, 카메라 하네스, 순정 레이더 SCC를 대상으로 합니다. 차량 인식은 기존 절차를 따릅니다. 동일한 차량 식별자를 쓰는 다른 연식·트림까지 구분하지는 않습니다.
 
-이 브랜치는 Rust 기반 carrotpilot에 NX4용 변경을 통합한 개인 배포판입니다. 처음 연결할 때 저장소와 브랜치를 확인하세요. 아래 원본 안내에 나오는 `carrot-wip` 설치 주소로는 `TUNA-RUST`가 설치되지 않습니다.
+당근웹 → **KA4**에서 차량·HUD, 순정 내비, Jetson 진단을 엽니다. 본 브랜치는 기기에서 소스를 빌드합니다. 아래 일반 안내의 `carrot-wip` 설치 주소와 TUNA의 사전 빌드 패키지 절차는 KA4용이 아닙니다.
 
 ---
 

@@ -143,6 +143,7 @@
   <link rel="stylesheet" href="/css/pages/carrot_navi.css" />
   <link rel="stylesheet" href="/css/components/mini_hud.css" />
   <link rel="stylesheet" href="/css/responsive.css" />
+  <link rel="stylesheet" href="/css/pages/ka4.css" />
   <link rel="stylesheet" href="/css/generated/intro.css" />
   <link rel="stylesheet" href="/css/vendor/plyr.css?v=3.7.8" />
 </head>
@@ -886,6 +887,9 @@
       </span>
       <span>Setting</span>
     </button>
+    <button id="btnKa4" type="button" class="nav-btn" aria-haspopup="dialog" aria-controls="ka4Panel">
+      <span>KA4</span>
+    </button>
     <button id="btnTools" class="nav-btn">
       <span class="nav-icon">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>
@@ -908,6 +912,64 @@
       <span>Terminal</span>
     </button>
   </nav>
+
+  <dialog id="ka4Panel" aria-labelledby="ka4Title">
+    <div class="ka4-header">
+      <div><small>KA4-RUST · COMMA FOUR</small><h2 id="ka4Title">카니발 설정</h2></div>
+      <button type="button" id="ka4Close" aria-label="닫기">✕</button>
+    </div>
+    <div class="ka4-tabs" role="group" aria-label="카니발 메뉴">
+      <button type="button" aria-pressed="true" data-ka4-pane="ka4Car">차량 · HUD</button>
+      <button type="button" aria-pressed="false" data-ka4-pane="ka4Map">순정 내비</button>
+      <button type="button" aria-pressed="false" data-ka4-pane="ka4Jet">Jetson 진단</button>
+    </div>
+    <section id="ka4Car">
+      <h3>2022 · 3.5 가솔린 · HDA1</h3>
+      <p>카메라 하네스 · 순정 레이더 SCC · 12.3인치 LCD</p>
+      <dl>
+        <div><dt>순정 SCC</dt><dd id="ka4Scc">–</dd></div>
+        <div><dt>순정 차간거리</dt><dd id="ka4Gap">–</dd></div>
+        <div><dt>콤마 IP</dt><dd id="ka4Ip">–</dd></div>
+        <div><dt>한방팩 파일</dt><dd id="ka4Pack">–</dd></div>
+      </dl>
+      <h3>콤마 화면 설정</h3>
+      <div class="ka4-actions">
+        <button type="button" data-ka4-setting="ShowLaneInfo">차선 정보</button>
+        <button type="button" data-ka4-setting="ShowRadarInfo">레이더 표시</button>
+        <button type="button" data-ka4-setting="ShowDateTime">날짜와 시각</button>
+        <button type="button" data-ka4-setting="ShowPathMode">주행 경로선</button>
+      </div>
+    </section>
+    <section id="ka4Map" hidden>
+      <h3>12.3인치 5세대 와이드</h3>
+      <dl>
+        <div><dt>순정 내비 신호</dt><dd id="ka4Signal">–</dd></div>
+        <div><dt>안내 속도</dt><dd id="ka4Speed">–</dd></div>
+        <div><dt>분기 · 합류</dt><dd id="ka4Junction">–</dd></div>
+      </dl>
+      <p>순정 안내가 유효할 때만 표시합니다. 실제 도로 표지와 순정 화면을 우선하세요.</p>
+      <div class="ka4-actions">
+        <button type="button" data-ka4-setting="ShowNavMap">지도 표시</button>
+        <button type="button" data-ka4-setting="MapboxStyle">지도 스타일</button>
+      </div>
+    </section>
+    <section id="ka4Jet" hidden>
+      <h3>Jetson Orin · JetLink</h3>
+      <dl>
+        <div><dt>연결 상태</dt><dd id="ka4Link">–</dd></div>
+        <div><dt>외부 모델</dt><dd id="ka4Model">–</dd></div>
+        <div><dt>콤마 IP</dt><dd id="ka4DeviceIp">–</dd></div>
+      </dl>
+      <label for="ka4Origin">진단 대시보드 HTTPS 주소</label>
+      <input id="ka4Origin" type="url" placeholder="https://…" autocomplete="off" spellcheck="false">
+      <p>한방팩의 진단 링크가 있으면 사용합니다. 변경한 주소는 이 브라우저에만 저장됩니다.</p>
+      <div class="ka4-actions">
+        <button type="button" id="ka4Save">주소 저장</button>
+        <a id="ka4Visit" hidden target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">진단 열기 ↗</a>
+      </div>
+    </section>
+    <div class="ka4-note" id="ka4Note" role="status">주차 중에 설정을 변경하세요.</div>
+  </dialog>
 
   <div id="appToastHost" class="app-toast-host" aria-live="polite" aria-atomic="true"></div>
 
@@ -1026,5 +1088,6 @@
 
   <script src="/js/generated/intro.js"></script>
   <script src="/js/app.js"></script>
+  <script src="/js/pages/ka4.js"></script>
 </body>
 </html>

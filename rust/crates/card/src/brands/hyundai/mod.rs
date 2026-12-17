@@ -32,6 +32,7 @@ mod fd_cruise;
 pub mod flags;
 mod float_number;
 pub mod jerk;
+mod ka4;
 pub mod kick;
 pub mod lead;
 pub mod legacy_acc;

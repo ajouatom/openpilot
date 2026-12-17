@@ -8,7 +8,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-const SERVICES: [&str; 3] = ["selfdriveState", "navInstructionCarrot", "navRoute"];
+const SERVICES: [&str; 4] = ["selfdriveState", "navInstructionCarrot", "navRoute", "carState"];
 const PARAMS: [&str; 15] = [
     "IsMetric",
     "LongitudinalPersonality",
@@ -78,7 +78,7 @@ impl Broker {
         }
         let all = self.snapshot.get("services");
         let services = Value::Object(
-            ["navInstructionCarrot", "navRoute"]
+            ["navInstructionCarrot", "navRoute", "carState"]
                 .into_iter()
                 .filter_map(|name| {
                     let value = all.get(name);
@@ -137,7 +137,7 @@ impl Broker {
                     missing_optional.push(Value::text(name));
                 }
             }
-            let payload = if topic.alive {
+            let payload = if topic.alive && (name != "carState" || topic.valid) {
                 topic
                     .data()
                     .map(|data| snapshot(name, data))
