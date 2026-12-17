@@ -102,6 +102,7 @@ pub enum Predicate {
     DriverMonitoringModel,
     SignalObserver,
     ShareData,
+    CcncLaneDisplay,
     WebRtc,
     C3xLite,
     ClusterHud,
@@ -170,6 +171,18 @@ impl Predicate {
                         .get_int("SignalAssistMode")
                         .is_ok_and(|mode| mode == 1 || mode == 2)
             }
+            CcncLaneDisplay => {
+                let mut enabled = false;
+                if started && !not_car {
+                    for key in openpilot_params::CCNC_LANE_OBSERVER_KEYS {
+                        if params.get_bool(key)? {
+                            enabled = true;
+                            break;
+                        }
+                    }
+                }
+                enabled
+            }
             ShareData => started && params.get_bool("ShareData")?,
             WebRtc => params.get_bool("CarrotVisionEnabled")?,
             C3xLite => started && params.get_bool("HardwareC3xLite")?,
@@ -191,5 +204,34 @@ impl Predicate {
                 false
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod ccnc_tests {
+    use super::*;
+
+    #[test]
+    fn lane_observer_requires_a_car_and_an_active_option() {
+        let root = tempfile::tempdir().unwrap();
+        let mut params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        let processes = catalog(ImportConfig::from_environment(false));
+        let lane = processes
+            .iter()
+            .find(|p| p.name == "ccnc_lane_type")
+            .unwrap();
+        assert!(lane.enabled);
+        for (display, block) in [(false, false), (true, false), (false, true), (true, true)] {
+            params.put_bool("CcncLaneMarkingDisplay", display).unwrap();
+            params.put_bool("CcncAutoLaneChangeBlock", block).unwrap();
+            params.put_bool("CcncBlueLaneDisplay", true).unwrap();
+            for (started, not_car) in [(false, false), (true, false), (true, true)] {
+                let active = lane
+                    .predicate
+                    .evaluate(State { started, not_car }, &mut params, &mut SystemGpsPaths)
+                    .unwrap();
+                assert_eq!(active, started && !not_car && (display || block));
+            }
+        }
     }
 }

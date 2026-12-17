@@ -535,6 +535,8 @@ pub fn run(
                     noo_turn_lines: None,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
+                    alc_block: bus::ccnc_alc_block(&subscribers.state, now)
+                        .unwrap_or([openpilot_desire::types::RemoteLaneBlock::None; 2]),
                     indicator: indicator::inputs(
                         &subscribers.state,
                         sources.control,

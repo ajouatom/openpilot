@@ -60,6 +60,51 @@ pub struct ClusterInput<'a> {
     pub extras: &'a super::cluster_extras::ExtrasInput,
 }
 
+fn apply_lane_markings(data: &mut Values, hud: &HudInput) {
+    use openpilot_carrot_state::lane_marking::Paint;
+    if hud.trailer || matches!(hud.desire, 3 | 4) {
+        return;
+    }
+    for (side, field) in ["LANELINE_LEFT", "LANELINE_RIGHT"].into_iter().enumerate() {
+        let Some(marking) = hud.ccnc.lane_markings[side] else {
+            continue;
+        };
+        if marking.paint == Paint::Yellow {
+            let lca_icon = if side == 0 {
+                "LCA_LEFT_ICON"
+            } else {
+                "LCA_RIGHT_ICON"
+            };
+            if data.get(lca_icon) == Some(&2.) {
+                data.insert(lca_icon.into(), 4.);
+            }
+        }
+        let Some(base) = data.get(field).copied() else {
+            continue;
+        };
+        // Leave warnings, blind spots and missing boundaries to the stock overlay.
+        if !(hud.lane_visible[side] && !hud.lane_depart[side] && !hud.blindspot[side])
+            || ![2., 6., 8., 10.].contains(&base)
+        {
+            continue;
+        }
+        let value = match marking.paint {
+            Paint::Yellow => 4., // Qualified4's yellow-line presentation uses OEM orange.
+            Paint::White if hud.ccnc.non_dbc_car => {
+                match (marking.dashed, base == 6. || base == 10.) {
+                    (true, false) => 8.,
+                    (true, true) => 10.,
+                    (false, false) => 2.,
+                    (false, true) => 6.,
+                }
+            }
+            // A verified blue code is unavailable for the stock cluster.
+            Paint::White | Paint::Blue => continue,
+        };
+        data.insert(field.into(), value);
+    }
+}
+
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
 /// Keep its MAIN available for OEM display objects independently of engagement.
 pub(super) fn keep_stock_scc_main(i: &ClusterInput<'_>, source: &ClusterMessages<'_>) -> bool {
@@ -182,6 +227,7 @@ pub fn messages(
             let counter = remove_counter(&mut data)?;
             cluster_hud::hud(&mut data, &i.hud, &mut state.display)?;
             super::cluster_extras::adrv161(&mut data, i.extras)?;
+            apply_lane_markings(&mut data, &i.hud);
             result.push(writer.frame("ADRV_0x161", i.bus.ecan, &data, counter)?);
         }
         if let Some(original) = source.adrv200 {
@@ -373,4 +419,60 @@ pub fn lfa_icon(
         &data,
         counter,
     )?])
+}
+
+#[cfg(test)]
+mod lane_marking_tests {
+    use super::*;
+    use openpilot_carrot_state::lane_marking::{Marking, Paint};
+
+    #[test]
+    fn preserve_departure_bsd_and_unseen_lane_indications() {
+        let mut hud = HudInput {
+            lane_visible: [true, true],
+            lane_depart: [true, false],
+            blindspot: [false, true],
+            ..Default::default()
+        };
+        hud.ccnc.lane_markings = [Some(Marking {
+            paint: Paint::Yellow,
+            dashed: true,
+        }); 2];
+        let mut data = Values::from([("LANELINE_LEFT".into(), 2.), ("LANELINE_RIGHT".into(), 6.)]);
+        let stock = data.clone();
+        apply_lane_markings(&mut data, &hud);
+        assert_eq!(data, stock);
+        hud.lane_depart = [false; 2];
+        hud.blindspot = [false; 2];
+        hud.lane_visible[0] = false;
+        apply_lane_markings(&mut data, &hud);
+        assert_eq!(data["LANELINE_LEFT"], 2.);
+        assert_eq!(data["LANELINE_RIGHT"], 4.);
+    }
+
+    #[test]
+    fn only_supported_clusters_show_white_dashes_and_none_show_blue() {
+        let mut hud = HudInput {
+            lane_visible: [true; 2],
+            ..Default::default()
+        };
+        hud.ccnc.lane_markings = [Paint::White, Paint::Blue].map(|paint| {
+            Some(Marking {
+                paint,
+                dashed: true,
+            })
+        });
+        let mut data = Values::from([("LANELINE_LEFT".into(), 6.), ("LANELINE_RIGHT".into(), 2.)]);
+        let stock = data.clone();
+        apply_lane_markings(&mut data, &hud);
+        assert_eq!(data, stock);
+        hud.ccnc.non_dbc_car = true;
+        hud.desire = 3;
+        apply_lane_markings(&mut data, &hud);
+        assert_eq!(data, stock);
+        hud.desire = 0;
+        apply_lane_markings(&mut data, &hud);
+        assert_eq!(data["LANELINE_LEFT"], 10.);
+        assert_eq!(data["LANELINE_RIGHT"], 2.);
+    }
 }

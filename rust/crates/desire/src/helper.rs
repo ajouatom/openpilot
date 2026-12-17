@@ -50,6 +50,11 @@ pub struct DesireHelper {
     pub keep_pulse_timer: f64,
     pub config: Config,
     pub prev_desire_enabled: bool,
+    /// A lane change just ended while its request (lever or ATC) is still on:
+    /// the request is spent, so a yellow flag clearing afterwards must not
+    /// re-arm it as a new one. Cleared when the request ends.
+    #[serde(skip)]
+    change_done_hold: bool,
     pub desire_log: String,
     pub lane_change_available_left: bool,
     pub lane_change_available_right: bool,
@@ -216,6 +221,7 @@ impl Default for DesireHelper {
             keep_pulse_timer: 0.0,
             config: Config::default(),
             prev_desire_enabled: false,
+            change_done_hold: false,
             desire_log: String::new(),
             lane_change_available_left: false,
             lane_change_available_right: false,
@@ -1236,10 +1242,35 @@ impl DesireHelper {
             2 => car.right_blindspot,
             _ => false,
         };
+        // Orange forbidden-zone gate (matches cluster/HUD orange: yellow boundary
+        // or active blindspot). Blocks both automatic and driver-blinker lane-change
+        // steering. Preserve the existing line checks and driver steering override.
+        let remote_yellow = self.config.ccnc_auto_lc_block
+            && match blinker {
+                1 => input.remote_lane_block[0] == crate::types::RemoteLaneBlock::Yellow,
+                2 => input.remote_lane_block[1] == crate::types::RemoteLaneBlock::Yellow,
+                _ => false,
+            };
+        let camera_yellow = self.config.ccnc_auto_lc_block
+            && side.is_some_and(|s| s.lane_line_info_raw.div_euclid(10) == 2);
+        let target_bsd_orange = self.config.ccnc_auto_lc_block
+            && self.config.bsd >= 0
+            && (side.is_some_and(|s| s.bsd_hold_counter > 0) || pocket_blindspot);
+        let orange_lc_reason: Option<&'static str> = if remote_yellow {
+            Some("YELLOW")
+        } else if camera_yellow {
+            Some("CAM_YELLOW")
+        } else if target_bsd_orange {
+            Some("BSD")
+        } else {
+            None
+        };
+        let orange_lc_blocked = orange_lc_reason.is_some();
         // 회전 단계(turn left/right)에서 회전 쪽에 포켓차로가 열리면 회전 desire 보다
         // 먼저 한 번 옮긴다. carrot 은 이 단계에서 직진 차로에 남은 채 회전했다.
         let pocket_request = atc_enabled
             && !driver_enabled
+            && !orange_lc_blocked
             && !trailer
             && !self.pocket_done
             && self.tesla.app_direction == 0
@@ -1408,8 +1439,13 @@ impl DesireHelper {
                 self.turn_direction = 0;
                 match self.lane_change_state {
                     State::Off => {
+                        if let Some(reason) = orange_lc_reason.filter(|_| enabled) {
+                            let side_label = if blinker == 1 { "LEFT" } else { "RIGHT" };
+                            self.desire_log = format!("CCNC_ORANGE_BLOCK:{side_label}_{reason}");
+                        }
                         if let Some(side) = side.filter(|_| {
                             enabled
+                                && !orange_lc_blocked
                                 && (!self.prev_desire_enabled
                                     || pocket_request
                                     || (driver_enabled
@@ -1459,8 +1495,14 @@ impl DesireHelper {
                                 self.auto_lane_change_enable = true;
                             }
                             if !enabled
+                                || orange_lc_blocked
                                 || (below_speed && !pocket && !remote_low && !pocket_request)
                             {
+                                if let Some(reason) = orange_lc_reason {
+                                    let side_label = if blinker == 1 { "LEFT" } else { "RIGHT" };
+                                    self.desire_log =
+                                        format!("CCNC_ORANGE_BLOCK:{side_label}_{reason}");
+                                }
                                 self.lane_change_state = State::Off;
                                 self.lane_change_direction = 0;
                             } else {
@@ -1505,6 +1547,7 @@ impl DesireHelper {
                                 let mut can_start = vehicle_ready
                                     && gate
                                     && start
+                                    && !orange_lc_blocked
                                     && !lever_undecided
                                     && signal_ready
                                     && (!below_speed
@@ -1578,7 +1621,35 @@ impl DesireHelper {
                             } else {
                                 car.steering_torque < 0.0
                             };
-                        if target_bsd && since < 0.0 && self.config.bsd >= 0 && !pushing {
+                        let dir_idx = if self.lane_change_direction == 1 {
+                            0
+                        } else {
+                            1
+                        };
+                        let dir_side = if dir_idx == 0 {
+                            &self.left
+                        } else {
+                            &self.right
+                        };
+                        // A yellow boundary (CCNC or camera) only blocks the START of a
+                        // change. Once the change is under way the yellow flag is not
+                        // checked: the observer flickered yellow mid-change (2026-12-12
+                        // 20:32:57) and the state fell back to Off while the car was
+                        // already moving over. Only the blind spot can still abort.
+                        let dir_orange_reason = if self.config.ccnc_auto_lc_block
+                            && self.config.bsd >= 0
+                            && (dir_side.bsd_hold_counter > 0 || target_bsd)
+                        {
+                            Some("BSD")
+                        } else {
+                            None
+                        };
+                        if let Some(reason) = dir_orange_reason.filter(|_| since < 0.0) {
+                            let side_label = if dir_idx == 0 { "LEFT" } else { "RIGHT" };
+                            self.desire_log = format!("CCNC_ORANGE_BLOCK:{side_label}_{reason}");
+                            self.lane_change_state = State::Off;
+                            self.lane_change_direction = 0;
+                        } else if target_bsd && since < 0.0 && self.config.bsd >= 0 && !pushing {
                             self.lane_change_state = State::PreLaneChange;
                             self.lane_change_ll_prob = 1.0;
                         }
@@ -1594,8 +1665,9 @@ impl DesireHelper {
                             .settled
                             .update(&input.model.lane_lines, &input.model.lane_line_probs)
                             .is_some_and(|s| s >= LANE_SETTLED_S);
-                        if (input.lane_change_prob < 0.02 && self.lane_change_ll_prob < 0.01)
-                            || settled
+                        if self.lane_change_state != State::Off
+                            && ((input.lane_change_prob < 0.02 && self.lane_change_ll_prob < 0.01)
+                                || settled)
                         {
                             self.lane_change_state = State::Finishing;
                             self.finishing_timer = 0.0;
@@ -1615,7 +1687,7 @@ impl DesireHelper {
                         self.lane_change_ll_prob = minimum(self.lane_change_ll_prob + DT, 1.0);
                         if self.lane_change_ll_prob > 0.99 {
                             self.lane_change_direction = 0;
-                            if enabled {
+                            if enabled && !orange_lc_blocked {
                                 self.lane_change_state = State::PreLaneChange;
                                 self.lane_change_direction = blinker;
                                 self.next_lane_change =
@@ -1641,7 +1713,18 @@ impl DesireHelper {
         };
         self.left.commit_last();
         self.right.commit_last();
-        self.prev_desire_enabled = enabled;
+        // A change already under way is not re-armed as a new request when the
+        // yellow flag drops after it, so the flag does not clear this memory then
+        // (nor in the frames after it ended while its request is still on).
+        let in_progress = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        if matches!(previous_state, State::Starting | State::Finishing) && !in_progress {
+            self.change_done_hold = true;
+        }
+        if !enabled {
+            self.change_done_hold = false;
+        }
+        self.prev_desire_enabled =
+            enabled && (!orange_lc_blocked || in_progress || self.change_done_hold);
         let against = car.steering_pressed
             && ((car.steering_torque < 0.0 && blinker == 1)
                 || (car.steering_torque > 0.0 && blinker == 2));
@@ -2956,6 +3039,8 @@ mod pocket_tests {
     #[test]
     fn sport_and_manual_gears_allow_lane_changes_and_turns() {
         let mut helper = DesireHelper::new(false, None);
+        // This case exercises a lever request followed by driver torque.
+        helper.config.need_torque = 1;
         let mut frame = middle_lane(60., "");
         frame.car.drive = false;
         run(&mut helper, &frame, 20);
@@ -3438,5 +3523,256 @@ mod turn_pulse_tests {
         }
         pulse.update(2, &state(2, false), 0.);
         assert!(!pulse.gap(), "a new turn starts its own interval");
+    }
+}
+
+#[cfg(test)]
+mod ccnc_alc_block_tests {
+    use super::DesireHelper;
+    use crate::types::{Config, Input, RemoteLaneBlock, State};
+
+    const N: usize = 33;
+
+    fn atc_input(atc: &str, block: [RemoteLaneBlock; 2]) -> Input {
+        let mut input = Input {
+            lateral_active: true,
+            remote_lane_block: block,
+            ..Input::default()
+        };
+        input.car.v_ego = 60. / 3.6;
+        input.car.drive = true;
+        input.car.can_valid = true;
+        input.car.turn_signal_driver_valid = true;
+        let line = |y: f64| vec![y; N];
+        input.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
+        input.model.lane_line_probs = [0.9, 0.9, 0.9, 0.9];
+        input.model.road_edges = [line(-7.0), line(7.0)];
+        input.model.orientation_rate_z = vec![0.; N];
+        input.navigation.atc_type = atc.to_owned();
+        input.navigation.x_dist_to_turn = 180.;
+        input.navigation.lane_count = 3;
+        input.navigation.current_lane = 2;
+        input.navigation.lanes_on_route = vec![1];
+        input.navigation.lane_distance = 180.;
+        input
+    }
+
+    #[test]
+    fn a_finished_change_is_not_rearmed_when_the_yellow_flag_clears_with_the_lever_still_on() {
+        let cfg = || Config {
+            atc_without_bsd: true,
+            ccnc_auto_lc_block: true,
+            ..Config::default()
+        };
+        let mut helper = DesireHelper::default();
+        helper.config = cfg();
+        let mut manual = atc_input("", [RemoteLaneBlock::None; 2]);
+        manual.car.left_blinker = true;
+        manual.car.turn_signal_driver_direction = 1;
+        manual.lane_change_prob = 1.0;
+        let mut started = false;
+        for _ in 0..120 {
+            helper.update(&manual, cfg, |_| None).expect("valid model");
+            if helper.lane_change_state == State::Starting {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "the lever change should start on a clear road");
+        // It ends while the yellow flag is on and the lever is still held.
+        let mut ended = manual.clone();
+        ended.remote_lane_block = [RemoteLaneBlock::Yellow, RemoteLaneBlock::None];
+        ended.lane_change_prob = 0.0;
+        for _ in 0..200 {
+            helper.update(&ended, cfg, |_| None).expect("valid model");
+        }
+        assert_eq!(helper.lane_change_state, State::Off);
+        // The flag clears: the spent request must not start another change.
+        let mut cleared = ended.clone();
+        cleared.remote_lane_block = [RemoteLaneBlock::None; 2];
+        for _ in 0..120 {
+            helper.update(&cleared, cfg, |_| None).expect("valid model");
+            assert_eq!(helper.lane_change_state, State::Off);
+        }
+    }
+
+    #[test]
+    fn blocks_auto_and_manual_blinker_on_yellow_and_resumes_when_clear() {
+        let cfg = || Config {
+            atc_without_bsd: true,
+            ccnc_auto_lc_block: true,
+            ..Config::default()
+        };
+        let mut helper = DesireHelper::default();
+        helper.config = cfg();
+        let blocked = atc_input("atc left", [RemoteLaneBlock::Yellow, RemoteLaneBlock::None]);
+        for _ in 0..140 {
+            helper.update(&blocked, cfg, |_| None).expect("valid model");
+            assert_eq!(helper.lane_change_state, State::Off);
+        }
+        assert_eq!(helper.desire_log, "CCNC_ORANGE_BLOCK:LEFT_YELLOW");
+
+        // Manual driver blinker is also blocked on yellow (orange) zone.
+        let mut manual_yellow = blocked.clone();
+        manual_yellow.car.left_blinker = true;
+        manual_yellow.car.turn_signal_driver_direction = 1;
+        for _ in 0..40 {
+            helper
+                .update(&manual_yellow, cfg, |_| None)
+                .expect("valid model");
+            assert_eq!(helper.lane_change_state, State::Off);
+        }
+
+        // Clearing yellow resumes lane change.
+        let mut cleared = blocked;
+        cleared.remote_lane_block = [RemoteLaneBlock::None; 2];
+        let mut started = false;
+        for _ in 0..80 {
+            helper.update(&cleared, cfg, |_| None).expect("valid model");
+            if helper.lane_change_state == State::Starting {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "lane change should resume once yellow clears");
+    }
+
+    #[test]
+    fn yellow_appearing_mid_change_does_not_abort_it_but_still_blocks_a_new_start() {
+        let cfg = || Config {
+            atc_without_bsd: true,
+            ccnc_auto_lc_block: true,
+            ..Config::default()
+        };
+        let mut helper = DesireHelper::default();
+        helper.config = cfg();
+        let mut clear = atc_input("atc left", [RemoteLaneBlock::None; 2]);
+        clear.lane_change_prob = 1.0; // the model keeps the change going
+        let mut started = false;
+        for _ in 0..120 {
+            helper.update(&clear, cfg, |_| None).expect("valid model");
+            if helper.lane_change_state == State::Starting {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "the change should start on a clear road");
+        let direction = helper.lane_change_direction;
+        assert_eq!(direction, 1);
+
+        // The observer turns yellow while the car has not yet crossed the line.
+        let mut yellow = clear.clone();
+        yellow.remote_lane_block = [RemoteLaneBlock::Yellow, RemoteLaneBlock::None];
+        for _ in 0..60 {
+            helper.update(&yellow, cfg, |_| None).expect("valid model");
+            assert_eq!(helper.lane_change_state, State::Starting);
+            assert_eq!(helper.lane_change_direction, direction);
+            assert!(!helper.desire_log.starts_with("CCNC_ORANGE_BLOCK"));
+        }
+
+        // The change finishes by itself and a new one is not armed by the flag.
+        let mut done = yellow.clone();
+        done.lane_change_prob = 0.0;
+        for _ in 0..200 {
+            helper.update(&done, cfg, |_| None).expect("valid model");
+            assert_ne!(helper.lane_change_state, State::PreLaneChange);
+        }
+        assert_eq!(helper.lane_change_state, State::Off);
+    }
+
+    #[test]
+    fn disabled_blue_cannot_override_the_existing_line_check() {
+        let cfg = || Config {
+            atc_without_bsd: true,
+            ccnc_auto_lc_block: true,
+            line_check: 1,
+            ..Config::default()
+        };
+        let mut helper = DesireHelper::default();
+        helper.config = cfg();
+        let mut settle = atc_input("", [RemoteLaneBlock::Blue, RemoteLaneBlock::None]);
+        settle.navigation.lane_count = 0;
+        settle.car.left_lane_line = 11; // white solid
+        for _ in 0..20 {
+            helper.update(&settle, cfg, |_| None).expect("valid model");
+        }
+        let mut manual = settle;
+        manual.car.left_blinker = true;
+        manual.car.turn_signal_driver_direction = 1;
+        let mut started = false;
+        for _ in 0..40 {
+            helper.update(&manual, cfg, |_| None).expect("valid model");
+            if helper.lane_change_state == State::Starting {
+                started = true;
+                break;
+            }
+        }
+        assert!(
+            !started,
+            "the existing line check must still protect a solid white line"
+        );
+    }
+
+    #[test]
+    fn block_is_directional_opt_in_and_respects_vehicle_warnings() {
+        use RemoteLaneBlock::{None as Clear, Yellow};
+        for (opt_in, flags, line, bsd, reason) in [
+            (false, [Yellow, Clear], 0, false, None),
+            (true, [Clear, Yellow], 0, false, None),
+            (true, [Clear; 2], 21, false, Some("CAM_YELLOW")),
+            (true, [Clear; 2], 0, true, Some("BSD")),
+        ] {
+            let cfg = || Config {
+                atc_without_bsd: true,
+                ccnc_auto_lc_block: opt_in,
+                ..Config::default()
+            };
+            let mut helper = DesireHelper::default();
+            helper.config = cfg();
+            let mut request = atc_input("atc left", flags);
+            request.car.left_lane_line = line;
+            request.car.left_blindspot = bsd;
+            let mut started = false;
+            for _ in 0..100 {
+                helper.update(&request, cfg, |_| None).unwrap();
+                started |= helper.lane_change_state == State::Starting;
+            }
+            if let Some(reason) = reason {
+                assert!(!started);
+                assert_eq!(
+                    helper.desire_log,
+                    format!("CCNC_ORANGE_BLOCK:LEFT_{reason}")
+                );
+            } else {
+                assert!(started);
+            }
+        }
+    }
+
+    #[test]
+    fn blind_spot_before_crossing_stops_assistance_even_if_model_finishes() {
+        let cfg = || Config {
+            atc_without_bsd: true,
+            ccnc_auto_lc_block: true,
+            ..Config::default()
+        };
+        let mut helper = DesireHelper::default();
+        helper.config = cfg();
+        let mut request = atc_input("atc left", [RemoteLaneBlock::None; 2]);
+        request.lane_change_prob = 1.;
+        for _ in 0..120 {
+            helper.update(&request, cfg, |_| None).unwrap();
+            if helper.lane_change_state == State::Starting {
+                break;
+            }
+        }
+        assert_eq!(helper.lane_change_state, State::Starting);
+        helper.lane_change_ll_prob = 0.;
+        request.lane_change_prob = 0.;
+        request.car.left_blindspot = true;
+        helper.update(&request, cfg, |_| None).unwrap();
+        assert_eq!(helper.lane_change_state, State::Off);
+        assert_eq!(helper.desire, 0);
+        assert_eq!(helper.desire_log, "CCNC_ORANGE_BLOCK:LEFT_BSD");
     }
 }

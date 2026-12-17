@@ -5,6 +5,7 @@ use super::{
     Error,
 };
 
+#[cfg_attr(test, derive(Default))]
 pub struct HudInput {
     pub frame: u32,
     pub dm_alert: u8,

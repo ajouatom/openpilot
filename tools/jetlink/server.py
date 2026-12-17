@@ -23,6 +23,7 @@ from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, Hos
 from hud_navi import PUMP_CAPABILITY
 from hud_wifi import CAPABILITY as HUD_WIFI_CAPABILITY, USB_CAPABILITY as HUD_USB_CAPABILITY
 from hud_wifi import REQUEST as HUD_WIFI_REQUEST, RESPONSE as HUD_WIFI_RESPONSE, Worker
+import ccnc_lane_aux
 from host_reader import ReadAheadTransport
 from host_health import health_worker
 from host_lpm import SessionLease
@@ -79,6 +80,7 @@ class CarrotSession(Session):
     if sys.platform == 'linux':
       self.t = ReadAheadTransport(self.t)
     self.telemetry = DisplayTelemetry(self.telemetry)
+    self.lane_aux = None
     self.blinker = BlinkerHost()
     self.telemetry.blinker = self.blinker
     self.navi = HostForwarder() if sys.platform == 'linux' and self.usb_display else None
@@ -96,6 +98,10 @@ class CarrotSession(Session):
              PUMP_CAPABILITY: legacy_display, WIFI_CAPABILITY: host == 'jetson', 'carrot_host': host,
              HUD_WIFI_CAPABILITY: self.hud_wifi_supported,
              HUD_USB_CAPABILITY: host == 'jetson' and legacy_display, LIBRARY_CAPABILITY: host == 'jetson'}
+      if host == 'jetson' and ccnc_lane_aux.LaneAux.available():
+        if self.lane_aux is None:
+          self.lane_aux = ccnc_lane_aux.LaneAux(self._send)
+        obj['carrot_aux_v1'] = obj['carrot_aux_v2'] = True
       if host == 'jetson' and self.blinker.supported():
         obj[BLINKER_CAPABILITY] = True
       if self.deferred_negotiated:
@@ -107,6 +113,11 @@ class CarrotSession(Session):
     return super()._send_json(msg_type, seq, obj, flags)
 
   def handle(self, msg):
+    if msg.msg_type in (ccnc_lane_aux.LOAD, ccnc_lane_aux.REQUEST) and self.lane_aux is not None:
+      if msg.seq > self.last_seq:
+        self.last_seq = msg.seq
+        self.lane_aux.handle(msg)
+      return
     if msg.msg_type == LIBRARY_REQUEST:
       if msg.seq <= self.last_seq:
         return
@@ -249,10 +260,20 @@ class CarrotSession(Session):
       self.deferred_maps.clear()
       self._send(P.Msg.INFER_RESP, msg.seq, (P.pack_infer_resp(0, P.Status.BAD_SHAPE, 0, 0, 0),))
       return
-    return super()._infer(loaded, msg)
+    lane_aux = getattr(self, 'lane_aux', None)
+    if lane_aux is None:
+      return super()._infer(loaded, msg)
+    lane_aux.driving_idle.clear()
+    try:
+      return super()._infer(loaded, msg)
+    finally:
+      lane_aux.driving_idle.set()
 
   def close(self):
     try:
+      if getattr(self, 'lane_aux', None) is not None:
+        self.lane_aux.close()
+        self.lane_aux = None
       if getattr(self, 'blinker', None) is not None:
         self.blinker.close()
       if self.hud_wifi is not None:

@@ -23,6 +23,7 @@ pub const TOPICS: &[&str] = &[
     "radarState",
     "livePose",
     "carrotNavi",
+    "customReservedRawData2",
     // xiaogeVision (Carrot recognizer): the stop line for the turn desire.
     "customReservedRawData0",
 ];
@@ -305,6 +306,65 @@ pub(crate) fn current_lane(
     }))
 }
 
+const CCNC_LANE_MAX_AGE_NS: u64 = 500_000_000;
+
+/// Fresh Jetlink CCNC yellow boundary block (`[left, right]`) for
+/// automatic lane-change gating only. Never used for steering or longitudinal.
+pub fn ccnc_alc_block(
+    state: &State,
+    now_ns: u64,
+) -> Result<[openpilot_desire::types::RemoteLaneBlock; 2], Error> {
+    use openpilot_desire::types::RemoteLaneBlock;
+    let topic = state.topic("customReservedRawData2")?;
+    if !(topic.seen && topic.valid) {
+        return Ok([RemoteLaneBlock::None; 2]);
+    }
+    let ev = topic.event()?;
+    if !ev.get_valid() {
+        return Ok([RemoteLaneBlock::None; 2]);
+    }
+    let Some(age) = now_ns
+        .checked_sub(ev.get_log_mono_time())
+        .filter(|age| *age <= CCNC_LANE_MAX_AGE_NS)
+    else {
+        return Ok([RemoteLaneBlock::None; 2]);
+    };
+    let event::CustomReservedRawData2(bytes) = ev.which()? else {
+        return Ok([RemoteLaneBlock::None; 2]);
+    };
+    let bytes = bytes?;
+    if bytes.len() > 8192 {
+        return Ok([RemoteLaneBlock::None; 2]);
+    }
+    let Ok(packet) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Ok([RemoteLaneBlock::None; 2]);
+    };
+    if packet["type"] != "ccncLaneMarking" || packet["version"] != 1 {
+        return Ok([RemoteLaneBlock::None; 2]);
+    }
+    let alc = &packet["alcBlock"];
+    if !alc.is_object() {
+        return Ok([RemoteLaneBlock::None; 2]);
+    }
+    Ok(["left", "right"].map(|side| {
+        let age_key = if side == "left" {
+            "leftAgeNs"
+        } else {
+            "rightAgeNs"
+        };
+        let Some(color_age) = alc[age_key].as_u64() else {
+            return RemoteLaneBlock::None;
+        };
+        if color_age > CCNC_LANE_MAX_AGE_NS - age {
+            return RemoteLaneBlock::None;
+        }
+        match alc[side].as_str() {
+            Some("yellow") => RemoteLaneBlock::Yellow,
+            _ => RemoteLaneBlock::None,
+        }
+    }))
+}
+
 #[cfg(test)]
 mod stop_line_tests {
     use super::ground_distance;
@@ -340,5 +400,43 @@ mod stop_line_tests {
         assert!(ground_distance(900.0, 1920, 1080, [0.0; 3]).is_none());
         assert!(ground_distance(1208., 1928, 1208, [0.; 3]).is_none());
         assert!(ground_distance(f64::NAN, 1928, 1208, [0.; 3]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod ccnc_tests {
+    use super::*;
+    use openpilot_desire::types::RemoteLaneBlock::{None as Clear, Yellow};
+    use openpilot_messaging::state::Options;
+
+    #[test]
+    fn only_fresh_control_evidence_can_block_a_lane_change() {
+        let mut state = State::new(TOPICS, Options::default()).unwrap();
+        let sent = 1_000_000_000;
+        assert_eq!(ccnc_alc_block(&state, sent).unwrap(), [Clear; 2]);
+        let publish = |state: &mut State, valid, payload: &[u8]| {
+            let mut msg = capnp::message::Builder::new_default();
+            let mut ev = msg.init_root::<event::Builder>();
+            ev.set_valid(valid);
+            ev.set_log_mono_time(sent);
+            ev.set_custom_reserved_raw_data2(payload);
+            state
+                .update(1., &[capnp::serialize::write_message_to_words(&msg)])
+                .unwrap();
+        };
+        let bytes = br#"{"type":"ccncLaneMarking","version":1,"right":{"color":"yellow"},
+          "alcBlock":{"left":"yellow","leftAgeNs":100000000,"right":"blue","rightAgeNs":0}}"#;
+        publish(&mut state, true, bytes);
+        assert_eq!(
+            ccnc_alc_block(&state, sent + 400_000_000).unwrap(),
+            [Yellow, Clear]
+        );
+        for now in [sent - 1, sent + 400_000_001, sent + 500_000_001] {
+            assert_eq!(ccnc_alc_block(&state, now).unwrap(), [Clear; 2]);
+        }
+        for (valid, payload) in [(false, bytes.as_slice()), (true, b"{"), (true, &[0; 8193])] {
+            publish(&mut state, valid, payload);
+            assert_eq!(ccnc_alc_block(&state, sent).unwrap(), [Clear; 2]);
+        }
     }
 }

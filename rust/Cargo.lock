@@ -2343,6 +2343,7 @@ dependencies = [
  "num-traits",
  "openpilot-blink",
  "openpilot-can",
+ "openpilot-carrot-state",
  "openpilot-cereal",
  "openpilot-control-policy",
  "openpilot-desire",
@@ -2535,7 +2536,28 @@ dependencies = [
  "capnp",
  "num-traits",
  "openpilot-cereal",
+ "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openpilot-ccnc-lane-type"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "libc",
+ "openpilot-carrot-state",
+ "openpilot-cereal",
+ "openpilot-messaging",
+ "openpilot-msgq",
+ "openpilot-opencv-runtime",
+ "openpilot-params",
+ "openpilot-xiaoge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
 ]
 
 [[package]]

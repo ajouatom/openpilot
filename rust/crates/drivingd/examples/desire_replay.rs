@@ -159,6 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         rs?,
                         ctl.get_lat_active(),
                         Indicator::default(),
+                        [openpilot_desire::types::RemoteLaneBlock::None; 2],
                     ) {
                         Ok(input) => input,
                         Err(_) => continue,

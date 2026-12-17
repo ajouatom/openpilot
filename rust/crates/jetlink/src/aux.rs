@@ -640,6 +640,9 @@ fn write_local(stream: &mut UnixStream, bytes: &[u8]) -> std::io::Result<()> {
 /// `round_ms`) and the outputs' float32 bytes, or `{"ok": false, ...}`.
 fn answer(hub: &Hub, request: &[u8]) -> Result<Vec<u8>, Error> {
     let (head, input) = decode(request)?;
+    if head["op"] == "available" {
+        return encode(&json!({"live": hub.live()}), &[]);
+    }
     let model = PathBuf::from(head["model"].as_str().unwrap_or_default());
     let outputs = head["outputs"]
         .as_array()
@@ -843,6 +846,20 @@ mod tests {
         }
         assert!(started.elapsed() < Duration::from_millis(100));
         assert!(hub.next_outbound().is_none());
+    }
+
+    #[test]
+    fn stripnet_probe_only_reports_a_negotiated_peer() {
+        let hub = Hub::default();
+        let query = encode(&json!({"op": "available"}), &[]).unwrap();
+        for live in [false, true, false] {
+            hub.set_link(live, true);
+            let reply = answer(&hub, &query).unwrap();
+            let (head, bytes) = decode(&reply).unwrap();
+            assert_eq!(head["live"], live);
+            assert!(bytes.is_empty());
+            assert!(hub.next_outbound().is_none());
+        }
     }
 
     #[test]

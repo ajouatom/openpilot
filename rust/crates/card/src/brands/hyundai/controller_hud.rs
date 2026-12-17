@@ -63,6 +63,13 @@ pub fn input(
                 .to_owned(),
             lat_hud: hud.get_lat_hud_state(),
             lane_probs: model.lane_probs,
+            lane_markings: if cs.get_can_valid()
+                && cs.get_gear_shifter()? == car_state::GearShifter::Drive
+            {
+                model.lane_markings
+            } else {
+                [None; 2]
+            },
             non_dbc_car: super::ccnc_display::non_dbc_car(candidate),
             lane_wip_car: super::ccnc_display::lane_wip_car(candidate),
         },

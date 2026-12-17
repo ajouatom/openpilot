@@ -2,7 +2,7 @@ mod blindspot;
 mod geometry;
 mod lane;
 mod recog;
-mod remote;
+use crate::remote;
 mod session;
 pub use blindspot::BlindspotModel;
 pub use geometry::Geometry;
