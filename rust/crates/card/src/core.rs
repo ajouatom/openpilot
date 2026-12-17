@@ -15,6 +15,20 @@ use openpilot_messaging::state::State;
 use openpilot_params::Params;
 
 pub type Message = Builder<HeapAllocator>;
+
+/// Replaces a cached `Message` with a fresh single-root arena.
+///
+/// Cap'n Proto `Builder` arenas are append-only, so calling `set_root` on a
+/// long-lived `Message` leaks every superseded root until the builder is dropped.
+pub fn replace_root<T: capnp::traits::Owned>(
+    slot: &mut Message,
+    value: impl capnp::traits::SetterInput<T>,
+) -> capnp::Result<()> {
+    let mut fresh = Message::new_default();
+    fresh.set_root(value)?;
+    *slot = fresh;
+    Ok(())
+}
 pub const SERVICES: [&str; 13] = [
     "pandaStates",
     "carControl",
@@ -310,5 +324,35 @@ impl Card {
             diagnostics: Diagnostics::default(),
             native_voice,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{replace_root, Message};
+    use openpilot_cereal::car_capnp::car_state;
+
+    #[test]
+    fn replace_root_keeps_arena_size_bounded() {
+        let mut slot = Message::new_default();
+        slot.init_root::<car_state::Builder>();
+
+        let mut first_words = 0;
+        for step in 0..1_000u32 {
+            let mut incoming = Message::new_default();
+            let mut cs = incoming.init_root::<car_state::Builder>();
+            cs.set_v_ego(step as f32);
+            cs.set_can_valid(step % 2 == 0);
+            replace_root(&mut slot, cs.into_reader()).unwrap();
+            if step == 0 {
+                first_words = slot.size_in_words();
+            }
+        }
+
+        assert_eq!(slot.size_in_words(), first_words);
+        assert_eq!(slot.get_segments_for_output().len(), 1);
+        let latest = slot.get_root_as_reader::<car_state::Reader>().unwrap();
+        assert_eq!(latest.get_v_ego(), 999.0);
+        assert!(!latest.get_can_valid());
     }
 }

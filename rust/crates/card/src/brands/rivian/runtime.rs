@@ -51,7 +51,7 @@ impl Rivian {
         self.controller.apply(&self.state, input)
     }
     pub fn commit_state(&mut self, state: car_state::Reader<'_>) -> Result<(), Error> {
-        self.state.out.set_root(state)?;
+        crate::core::replace_root(&mut self.state.out, state)?;
         Ok(())
     }
     pub fn set_soft_hold(&mut self, active: i16) {

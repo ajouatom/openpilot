@@ -298,7 +298,7 @@ impl State {
             self.pcm,
             ret.reborrow_as_reader().get_button_events()?,
         )?);
-        self.out.set_root(ret.into_reader())?;
+        crate::core::replace_root(&mut self.out, ret.into_reader())?;
         self.drain_logs();
         Ok(message)
     }
