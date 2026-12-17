@@ -9,9 +9,6 @@ pub const FRONT_GAP_MIN_M: f64 = 5.0;
 pub const FRONT_PREDICT_SEC: f64 = 3.0;
 /// The dashed right line stays admissible this long before ATC crosses it.
 pub const DASHED_CONFIRM_S: f64 = 0.2;
-/// A solid reading keeps automatic ATC from crossing this long (one-frame
-/// dashed flicker inside a solid line).
-pub const SOLID_HOLD_S: f64 = 1.0;
 /// The route exit's stub may sit this far from the TBT point (logs: -109..+14 m).
 const EARLIER_EXIT_ROUTE_WINDOW_M: f64 = 250.0;
 const EARLIER_EXIT_MIN_GAP_M: f64 = 100.0;
