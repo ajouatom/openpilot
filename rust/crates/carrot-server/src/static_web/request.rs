@@ -4,7 +4,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub(super) struct FileRequest {
+pub(crate) struct FileRequest {
     pub path: String,
     pub query: Option<String>,
     pub headers: HeaderMap,
@@ -135,7 +135,7 @@ fn timestamp(time: SystemTime) -> f64 {
     )
 }
 
-pub(super) fn condition(request: &FileRequest, etag: &str, modified: f64) -> Option<StatusCode> {
+pub(crate) fn condition(request: &FileRequest, etag: &str, modified: f64) -> Option<StatusCode> {
     let if_match = request
         .header(header::IF_MATCH)
         .filter(|value| !value.is_empty());
@@ -168,7 +168,7 @@ pub(super) fn condition(request: &FileRequest, etag: &str, modified: f64) -> Opt
     None
 }
 
-pub(super) fn byte_range(
+pub(crate) fn byte_range(
     request: &FileRequest,
     size: u64,
     modified: f64,

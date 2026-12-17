@@ -1,5 +1,6 @@
 import os
 import re
+import stat
 import threading
 from typing import Any
 
@@ -15,6 +16,8 @@ from .paths import (
 
 DASHCAM_SEGMENT_SECONDS = 60
 QCAMERA_UPLOAD_NAMES = ("qcamera.ts", "qcamera.mp4")
+ROAD_CAMERA_SOURCE_NAMES = ("fcamera.hevc", "fcamera.ts", "fcamera.mp4")
+WIDE_CAMERA_SOURCE_NAMES = ("ecamera.hevc", "ecamera.ts", "ecamera.mp4")
 RLOG_SOURCE_NAMES = ("rlog.zst", "rlog.bz2", "rlog")
 QLOG_SOURCE_NAMES = ("qlog.zst", "qlog.bz2", "qlog")
 UPLOAD_SOURCE_GROUPS = (
@@ -24,11 +27,11 @@ UPLOAD_SOURCE_GROUPS = (
 _MODERN_ROUTE_PATTERN = re.compile(r"^([0-9a-fA-F]{8})--([0-9a-fA-F]{10})$")
 
 # A finished segment's recording end time never changes, so once we've stat'd a
-# segment's qcamera file we can reuse the epoch on every later list view and
+# segment's source file we can reuse the epoch on every later list view and
 # pagination step (0 disk touches on repeat). The cache is dropped whenever the
 # route set changes (a segment added/removed) via invalidate_segment_time_cache,
 # which the route cache calls on every rebuild — that also clears the entry for
-# the one segment that was still recording when first seen. Missing/empty videos
+# the one segment that was still recording when first seen. Missing/empty sources
 # (epoch <= 0) are never cached so a just-created segment is re-checked cheaply.
 _end_epoch_cache: dict[str, int] = {}
 _end_epoch_cache_lock = threading.Lock()
@@ -39,17 +42,14 @@ def invalidate_segment_time_cache() -> None:
     _end_epoch_cache.clear()
 
 
-def source_video_end_epoch(segment_dir_path: str) -> int:
-  """Return the recording file's latest write time.
-
-  qcamera.ts is the canonical logger output. Prefer it over a later-created MP4
-  so browser conversion or other post-processing does not move the timestamp.
-  """
-  for name in ("qcamera.ts", "qcamera.mp4"):
+def segment_source_end_epoch(segment_dir_path: str) -> int:
+  """Use the qcamera time, or a native log/camera for partial exports."""
+  for name in (*QCAMERA_UPLOAD_NAMES, *RLOG_SOURCE_NAMES, *ROAD_CAMERA_SOURCE_NAMES, *WIDE_CAMERA_SOURCE_NAMES):
     path = os.path.join(segment_dir_path, name)
     try:
-      if os.path.isfile(path) and os.path.getsize(path) > 0:
-        return int(os.stat(path, follow_symlinks=False).st_mtime)
+      source = os.stat(path, follow_symlinks=False)
+      if stat.S_ISREG(source.st_mode) and source.st_size > 0:
+        return int(source.st_mtime)
     except OSError:
       continue
   return 0
@@ -179,8 +179,9 @@ def _segment_end_epoch_by_name(segment_name: str) -> int:
     cached = _end_epoch_cache.get(segment_name)
   if cached is not None:
     return cached
-  epoch = source_video_end_epoch(os.path.join(DASHCAM_ROOT, segment_name))
-  if epoch > 0:
+  folder = os.path.join(DASHCAM_ROOT, segment_name)
+  epoch = segment_source_end_epoch(folder)
+  if epoch > 0 and not os.path.lexists(os.path.join(folder, "rlog.lock")):
     with _end_epoch_cache_lock:
       _end_epoch_cache[segment_name] = epoch
   return epoch
@@ -195,9 +196,7 @@ def compute_segment_times(
   contiguity chain survives a page boundary). Cost is O(len(segments)) stats,
   independent of how much footage is stored on the device.
 
-  Segments whose video file is missing or empty (end epoch <= 0, e.g. a segment
-  still being recorded) are simply omitted from the result; callers already
-  tolerate a missing time entry.
+  Segments without a usable source timestamp are omitted.
   """
   times: dict[str, dict[str, int]] = {}
   previous_index: int | None = None
@@ -218,10 +217,12 @@ def compute_segment_times(
       continue
     contiguous = (
       previous_end > 0
-      and end_epoch >= previous_end
+      and 0 < end_epoch - previous_end <= DASHCAM_SEGMENT_SECONDS
       and previous_index is not None
       and index == previous_index + 1
     )
+    # An adjacent index can still follow a recording gap. Equal timestamps
+    # can occur in exports and do not give a usable duration by subtraction.
     start_epoch = previous_end if contiguous else end_epoch - DASHCAM_SEGMENT_SECONDS
     start_epoch = max(0, min(start_epoch, end_epoch))
     times[name] = {"startEpoch": start_epoch, "endEpoch": end_epoch}
@@ -231,19 +232,12 @@ def compute_segment_times(
 
 
 def route_time_bounds(segments_asc: list[str]) -> tuple[int, int]:
-  """(routeStartEpoch, routeEndEpoch) for a route using only its first and last
-  segment — two stats per route regardless of segment count. The first segment
-  is never contiguous, so its start is approximated as end - 60s (same rule the
-  full chain uses for a non-contiguous head)."""
-  if not segments_asc:
+  """Use the first and last timed sources for the route's displayed bounds."""
+  first_end = next((epoch for name in segments_asc if (epoch := _segment_end_epoch_by_name(name)) > 0), 0)
+  if not first_end:
     return 0, 0
-  first = segments_asc[0]
-  last = segments_asc[-1]
-  first_end = _segment_end_epoch_by_name(first)
-  last_end = first_end if last == first else _segment_end_epoch_by_name(last)
-  route_start = max(0, first_end - DASHCAM_SEGMENT_SECONDS) if first_end > 0 else 0
-  route_end = last_end if last_end > 0 else 0
-  return route_start, route_end
+  last_end = next((epoch for name in reversed(segments_asc) if (epoch := _segment_end_epoch_by_name(name)) > 0), first_end)
+  return max(0, first_end - DASHCAM_SEGMENT_SECONDS), last_end
 
 
 def segment_file_summary(segment_dir_path: str, include_all_files: bool = False) -> list[dict[str, Any]]:
