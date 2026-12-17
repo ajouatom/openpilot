@@ -4,6 +4,12 @@ use openpilot_params::{KeyInfo, Params, KEYS};
 pub trait Parameters {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Error>;
     fn put(&self, key: &str, value: &[u8]) -> Result<(), Error>;
+    fn put_if_absent(&self, key: &str, value: &[u8]) -> Result<(), Error> {
+        if self.get(key)?.is_none() {
+            self.put(key, value)?;
+        }
+        Ok(())
+    }
     fn remove(&self, key: &str) -> Result<(), Error>;
     fn clear(&self, flags: u32) -> Result<(), Error>;
     fn cast_failed(&self, info: &KeyInfo, value: &[u8]) -> Result<(), Error> {
@@ -31,6 +37,13 @@ impl Parameters for Params {
     fn put(&self, key: &str, value: &[u8]) -> Result<(), Error> {
         match Params::put(self, key, value) {
             Ok(()) | Err(openpilot_params::Error::Io(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+    fn put_if_absent(&self, key: &str, value: &[u8]) -> Result<(), Error> {
+        // Manager reads hide empty files. Check the raw key under the writer lock.
+        match self.put_if_unchanged(key, None, value) {
+            Ok(_) | Err(openpilot_params::Error::Io(_)) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -169,6 +182,20 @@ pub fn migrate_jetlink_join(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// Seed the stock camera time once, before defaults hide a missing key.
+pub fn migrate_vehicle_navi_speed_ctrl_end(params: &impl Parameters) -> Result<(), Error> {
+    const KEY: &str = "VehicleNaviSpeedCtrlEnd";
+    if params.get(KEY)?.is_none() {
+        let previous = params
+            .get("AutoNaviSpeedCtrlEnd")?
+            .and_then(|raw| std::str::from_utf8(&raw).ok()?.trim().parse::<u8>().ok());
+        if let Some(seconds @ 3..=20) = previous {
+            params.put_if_absent(KEY, seconds.to_string().as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn write_onroad(params: &impl Parameters, started: bool) -> Result<(), Error> {
     params.put_bool("IsOnroad", started)?;
     params.put_bool("IsOffroad", !started)
@@ -288,6 +315,45 @@ mod tests {
             Some(&b"44"[..])
         );
         assert_eq!(on.value("CenterToFrontRatio").as_deref(), Some(&b"44"[..]));
+    }
+
+    #[test]
+    fn stock_camera_time_inherits_only_a_valid_legacy_value_once() {
+        const EXTERNAL: &str = "AutoNaviSpeedCtrlEnd";
+        const STOCK: &str = "VehicleNaviSpeedCtrlEnd";
+        for seconds in ["3", "11", "20"] {
+            let params = Store::with(&[(EXTERNAL, seconds.as_bytes())]);
+            migrate_vehicle_navi_speed_ctrl_end(&params).unwrap();
+            set_defaults(&params, false).unwrap();
+            assert_eq!(params.value(STOCK).as_deref(), Some(seconds.as_bytes()));
+            params.put(EXTERNAL, b"9").unwrap();
+            migrate_vehicle_navi_speed_ctrl_end(&params).unwrap();
+            assert_eq!(params.value(STOCK).as_deref(), Some(seconds.as_bytes()));
+        }
+        let existing = Store::with(&[(EXTERNAL, b"10"), (STOCK, b"5")]);
+        migrate_vehicle_navi_speed_ctrl_end(&existing).unwrap();
+        assert_eq!(existing.value(STOCK).as_deref(), Some(&b"5"[..]));
+
+        for raw in ["", "2", "21", "9x", "3.5", "-1", "999999999999"] {
+            let params = Store::with(&[(EXTERNAL, raw.as_bytes())]);
+            migrate_vehicle_navi_speed_ctrl_end(&params).unwrap();
+            assert_eq!(params.value(STOCK), None);
+            assert_eq!(params.value(EXTERNAL).as_deref(), Some(raw.as_bytes()));
+        }
+        let fresh = Store::default();
+        migrate_vehicle_navi_speed_ctrl_end(&fresh).unwrap();
+        set_defaults(&fresh, false).unwrap();
+        assert_eq!(fresh.value(STOCK).as_deref(), Some(&b"7"[..]));
+    }
+
+    #[test]
+    fn an_empty_stock_camera_file_does_not_restart_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        params.put("AutoNaviSpeedCtrlEnd", b"15").unwrap();
+        params.put("VehicleNaviSpeedCtrlEnd", b"").unwrap();
+        migrate_vehicle_navi_speed_ctrl_end(&params).unwrap();
+        assert_eq!(params.get("VehicleNaviSpeedCtrlEnd").unwrap(), Some(vec![]));
     }
 
     #[test]

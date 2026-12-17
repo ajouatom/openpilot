@@ -9,6 +9,9 @@ const fn default_one() -> f64 {
 const fn default_three() -> f64 {
     3.0
 }
+const fn default_camera_end() -> f64 {
+    7.0
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
@@ -16,6 +19,8 @@ pub struct Settings {
     pub bump_time: f64,
     pub bump_end_distance: f64,
     pub control_end: f64,
+    #[serde(default = "default_camera_end")]
+    pub vehicle_control_end: f64,
     pub rear_hold_distance: f64,
     pub control_mode: i64,
     pub vehicle_can_control: i64,
@@ -91,6 +96,14 @@ impl Settings {
             num_traits::ToPrimitive::to_f64(&integer(key)?)
                 .ok_or(crate::Error::Contract("integer Params conversion"))
         };
+        let camera_end = |key: &str| -> Result<f64, crate::Error> {
+            let seconds = params.get_scalar_or_default(key, |raw| {
+                std::str::from_utf8(raw).ok()?.trim().parse::<u8>().ok()
+            })?;
+            Ok(seconds
+                .filter(|v| (3..=20).contains(v))
+                .map_or_else(default_camera_end, f64::from))
+        };
         let map_turn = params.get("MapTurnSpeedFactor")?.unwrap_or_default();
         let map_turn = openpilot_calibrationd::parameters::parse_float(&map_turn)
             .map_err(|_| crate::Error::Contract("invalid float Params"))?;
@@ -117,7 +130,8 @@ impl Settings {
             bump_speed: value("AutoNaviSpeedBumpSpeed")?,
             bump_time: value("AutoNaviSpeedBumpTime")?,
             bump_end_distance: value("AutoNaviSpeedBumpEndDistance")?.clamp(0., 5000.) * 0.01,
-            control_end: value("AutoNaviSpeedCtrlEnd")?,
+            control_end: camera_end("AutoNaviSpeedCtrlEnd")?,
+            vehicle_control_end: camera_end("VehicleNaviSpeedCtrlEnd")?,
             rear_hold_distance: value("AutoNaviRearCameraHoldDistance")?.clamp(0., 300.),
             control_mode: integer("AutoNaviSpeedCtrlMode")?,
             vehicle_can_control: integer("VehicleNaviCanControl")?.clamp(0, 3),
@@ -176,5 +190,33 @@ impl Settings {
             curve_factor: value("AutoCurveSpeedFactor")? * 0.01,
             language: language.into(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn camera_times_default_independently_for_missing_or_invalid_values() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        params.put("AutoCurveSpeedLowerLimit", b"30").unwrap();
+        let times = || {
+            let s = Settings::read(&params).unwrap();
+            (s.control_end, s.vehicle_control_end)
+        };
+        assert_eq!(times(), (7., 7.));
+        params.put("AutoNaviSpeedCtrlEnd", b"3").unwrap();
+        for raw in ["", "2", "21", "12s", "6.5", "999999999999"] {
+            params
+                .put("VehicleNaviSpeedCtrlEnd", raw.as_bytes())
+                .unwrap();
+            assert_eq!(times(), (3., 7.));
+        }
+        params.put("VehicleNaviSpeedCtrlEnd", b"20").unwrap();
+        assert_eq!(times(), (3., 20.));
+        params.put("AutoNaviSpeedCtrlEnd", b"\xff").unwrap();
+        assert_eq!(times(), (7., 20.));
     }
 }
