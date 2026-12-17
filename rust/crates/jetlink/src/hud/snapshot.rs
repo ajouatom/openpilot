@@ -323,7 +323,7 @@ pub(super) fn write_connected(connected: bool) {
     }
 }
 
-pub(super) fn run(shared: &Arc<Shared>, nav_map: bool) {
+pub(super) fn run(shared: &Arc<Shared>, nav_map: bool, log_dir: Option<std::path::PathBuf>) {
     let mut scheduler = DisplayScheduler::new();
     scheduler.update();
     let mut builder = None;
@@ -341,7 +341,10 @@ pub(super) fn run(shared: &Arc<Shared>, nav_map: bool) {
                 Ok(value) => builder = Some(value),
                 Err(error) => {
                     if started >= next_warning {
-                        eprintln!("Jetlink display snapshot unavailable: {error}");
+                        crate::diag::log_dedup(
+                            log_dir.as_deref(),
+                            format!("hud snapshot builder unavailable: {error}"),
+                        );
                         next_warning = started + Duration::from_secs(2);
                     }
                 }
@@ -361,7 +364,10 @@ pub(super) fn run(shared: &Arc<Shared>, nav_map: bool) {
                         *slot = None;
                     }
                     if started >= next_warning {
-                        eprintln!("Jetlink display snapshot unavailable: {error}");
+                        crate::diag::log_dedup(
+                            log_dir.as_deref(),
+                            format!("hud snapshot unavailable: {error}"),
+                        );
                         next_warning = started + Duration::from_secs(2);
                     }
                 }

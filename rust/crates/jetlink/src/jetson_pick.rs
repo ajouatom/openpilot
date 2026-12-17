@@ -105,8 +105,7 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
-    let key = read(cache)?;
+pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
     if key == "default" {
         return Ok(None);
     }
@@ -118,12 +117,16 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     spec.sha256 = model.sha256.into();
     spec.validate()?;
     Ok(Some(AppPick {
-        model: key,
+        model: model.key.into(),
         name: model.name.into(),
         url: model.url.into(),
         at: 1.,
         spec,
     }))
+}
+
+pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
+    resolve_key(&read(cache)?)
 }
 
 #[cfg(test)]
