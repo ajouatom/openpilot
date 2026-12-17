@@ -831,6 +831,12 @@ class DesireHelper:
             # A new lane can trigger ATC, but must pass the current LaneLineCheck policy.
             atc_geometry_release = atc_lane_change_only and auto_lane_change_trigger and side.lane_change_available_geom
             atc_line_release = (atc_driver_confirm or atc_geometry_release) and side_clear_without_line
+            # A fresh opening can also admit a repeat after a confirmed crossing. Keep
+            # dashed confirmation separate and never count a remote command as an opening.
+            atc_repeat_ready = atc_dashed_ready or (
+              atc_geometry_release and atc_inputs_clear and self.carrot_lane_change_count == 0 and
+              side.lane_line_info_mod not in (0, 5)
+            )
 
             # Arm automatic ATC only after this side has actually become the last lane.
             # Keep it latched so a newly appearing lane can start the maneuver later.
@@ -866,7 +872,7 @@ class DesireHelper:
                 elif bsd_active:
                   if torque_applied and (not block_lanechange_bsd):
                     can_start = True
-                elif self.laneChangeNeedTorque > 0 or (self.next_lane_change and not atc_dashed_ready):
+                elif self.laneChangeNeedTorque > 0 or (self.next_lane_change and not atc_repeat_ready):
                   if torque_applied:
                     can_start = True
                 elif driver_enabled and self.atc_unverified_lamp == blinker_state:
@@ -930,6 +936,9 @@ class DesireHelper:
               # made during finishing (same side as the lamp) is an explicit request and does not.
               self.next_lane_change = not (driver_enabled and self.queued_lane_change == blinker_state)
               self.atc_repeat_crossed = crossed
+              if right_atc_lane_change:
+                # Re-arm only at the new last lane. The previous opening may still be visible.
+                self.auto_lane_change_enable = False
               self.queued_wait = 0.0
             else:
               self.lane_change_state = LaneChangeState.off
