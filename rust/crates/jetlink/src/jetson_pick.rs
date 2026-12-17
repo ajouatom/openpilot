@@ -1,5 +1,6 @@
 //! A separate Orin preference: never sent in an Android/Mac HELLO.
 use crate::{app_pick::AppPick, model_spec::ModelSpec, Error};
+use serde_json::Value;
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -12,6 +13,75 @@ pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2
 pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 pub const LS2_NAV_V2_A0_SHA: &str =
     "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7";
+
+pub const SPRINGBOK_ID: &str = "springbok-1-0";
+pub const SPRINGBOK_NAME: &str = "Springbok 1.0";
+pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
+const SPRINGBOK_SPEC: &[u8] = include_bytes!("../data/springbok.json");
+const SPRINGBOK_PREFIX: &str = "springbok-1-0:";
+
+pub(crate) fn springbok_spec() -> Result<ModelSpec, Error> {
+    let spec = ModelSpec::parse(SPRINGBOK_SPEC)?;
+    if spec.sha256 != SPRINGBOK_SHA
+        || spec.nbytes != 766_137_036
+        || !spec.stateful()
+        || spec.navigation()
+        || spec.input_shapes.len() != 7
+        || spec.output_shapes.len() != 4
+        || spec.output_count()? != 18_452
+        || spec.range("action")? != [2062, 2066]
+        || spec.range("hidden_state")? != [2066, 18_450]
+        || spec.range("pad")? != [18_450, 18_452]
+    {
+        return Err(Error::Contract("Springbok source model contract"));
+    }
+    Ok(spec)
+}
+
+fn orin_peer(hello: &Value) -> bool {
+    hello["carrot_host"] == "jetson"
+        && hello["backend"] == "trt"
+        && crate::physical::legacy_usb_peer(hello)
+        && hello["device"]
+            .as_str()
+            .is_some_and(|device| device.to_ascii_lowercase().contains("orin"))
+        && hello["stateful_v2"] == true
+}
+
+fn cached(hello: &Value, sha: &str) -> bool {
+    hello["cached_models"]
+        .as_array()
+        .is_some_and(|models| models.iter().any(|value| value == sha))
+}
+
+pub(crate) fn springbok_cached_on_peer(hello: &Value) -> bool {
+    orin_peer(hello) && cached(hello, SPRINGBOK_SHA)
+}
+
+pub(crate) fn unhealthy(peer: &Value) -> bool {
+    let telemetry = &peer["telemetry"];
+    let health = if telemetry["carrot_health"].is_object() {
+        &telemetry["carrot_health"]
+    } else {
+        &peer["carrot_health"]
+    };
+    peer["severity"] == "error"
+        || telemetry["severity"] == "error"
+        || health["severity"] == "error"
+        || health
+            .get("age_s")
+            .is_some_and(|age| !age.as_f64().is_some_and(|v| (0.0..3.0).contains(&v)))
+}
+
+pub fn springbok_available(link: &Value, parked: bool) -> bool {
+    parked
+        && link["transport"] == "usb"
+        && link["state"] == "ready"
+        && link["orin_springbok_cached"] == true
+        && link["orin_health_hold"] != true
+        && !unhealthy(link)
+        && springbok_spec().is_ok()
+}
 
 struct OrinModel {
     key: &'static str,
@@ -58,10 +128,18 @@ const MODELS: &[OrinModel] = &[
 ];
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
-    spec.stateful() && spec.navigation() && MODELS.iter().any(|model| model.sha256 == spec.sha256)
+    spec.stateful()
+        && if spec.navigation() {
+            MODELS.iter().any(|model| model.sha256 == spec.sha256)
+        } else {
+            spec.sha256 == SPRINGBOK_SHA
+        }
 }
 
 pub fn model_name(sha256: &str) -> Option<&'static str> {
+    if sha256.eq_ignore_ascii_case(SPRINGBOK_SHA) {
+        return Some(SPRINGBOK_NAME);
+    }
     MODELS
         .iter()
         .find(|model| model.sha256.eq_ignore_ascii_case(sha256))
@@ -69,13 +147,16 @@ pub fn model_name(sha256: &str) -> Option<&'static str> {
 }
 
 pub fn hud_name(sha256: &str) -> Option<&'static str> {
+    if sha256.eq_ignore_ascii_case(SPRINGBOK_SHA) {
+        return Some("Springbok");
+    }
     MODELS
         .iter()
         .find(|model| model.sha256.eq_ignore_ascii_case(sha256))
         .map(|model| model.hud_name)
 }
 
-pub fn read(cache: &Path) -> std::io::Result<String> {
+fn preference(cache: &Path) -> std::io::Result<String> {
     match fs::read_to_string(cache.join(FILE)) {
         Ok(value) => {
             let trimmed = value.trim();
@@ -90,6 +171,30 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
     }
 }
 
+pub fn read(cache: &Path) -> std::io::Result<String> {
+    let key = preference(cache)?;
+    Ok(if key.starts_with(SPRINGBOK_PREFIX) {
+        SPRINGBOK_ID.into()
+    } else {
+        key
+    })
+}
+
+/// Keep the previous NAS/default choice alongside the cache-only selection.
+/// Neither the shared App pick nor the comma's internal model is changed.
+pub fn save_springbok(cache: &Path, link: &Value, parked: bool) -> Result<(), Error> {
+    if !springbok_available(link, parked) {
+        return Err(Error::Contract(
+            "Springbok requires a parked, ready USB Orin with a cached plan",
+        ));
+    }
+    let previous = preference(cache)?;
+    let fallback = previous.strip_prefix(SPRINGBOK_PREFIX).unwrap_or(&previous);
+    resolve_key(fallback)?;
+    store(cache, &format!("{SPRINGBOK_PREFIX}{fallback}"))?;
+    Ok(())
+}
+
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
     if key != "default" && !MODELS.iter().any(|model| model.key == key) {
         return Err(std::io::Error::new(
@@ -97,12 +202,31 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
             "unknown Orin model",
         ));
     }
+    store(cache, key)
+}
+
+fn store(cache: &Path, key: &str) -> std::io::Result<()> {
     fs::create_dir_all(cache)?;
     let mut file = tempfile::NamedTempFile::new_in(cache)?;
     file.write_all(key.as_bytes())?;
     file.as_file().sync_all()?;
     file.persist(cache.join(FILE))?;
-    Ok(())
+    fs::File::open(cache)?.sync_all()
+}
+
+pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
+    let key = preference(cache)?;
+    resolve_key(key.strip_prefix(SPRINGBOK_PREFIX).unwrap_or(&key))
+}
+
+pub(crate) fn springbok_pick() -> Result<AppPick, Error> {
+    Ok(AppPick {
+        model: SPRINGBOK_ID.into(),
+        name: SPRINGBOK_NAME.into(),
+        url: String::new(),
+        at: 1.,
+        spec: springbok_spec()?,
+    })
 }
 
 pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
@@ -123,10 +247,6 @@ pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
         at: 1.,
         spec,
     }))
-}
-
-pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
-    resolve_key(&read(cache)?)
 }
 
 #[cfg(test)]

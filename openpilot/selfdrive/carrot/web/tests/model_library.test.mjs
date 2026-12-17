@@ -223,3 +223,19 @@ test('USB selection updates immediately while the host still serves the old mode
   });
   assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
 });
+
+test('Springbok needs a live parked USB cache and never claims navigation', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  const entry = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0]
+    .children.find(e => e.value === 'springbok-1-0');
+  const library = { ...data, orin_model: 'n16-kr-v9' };
+  renderLibrary(library);
+  assert.equal(entry().disabled, true);
+  renderLibrary({ ...library, orin_springbok_available: true });
+  assert.equal(entry().disabled, false);
+  const host = { sha256: '833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432', state: 'ready' };
+  renderLibrary({ ...library, orin_model: 'springbok-1-0' }, false, host);
+  assert.ok(editor.children.some(e => e.textContent.includes('Springbok 1.0 · NOO not supported')));
+});

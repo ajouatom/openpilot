@@ -274,6 +274,11 @@ reconnect the choice reads "waiting for reconnect". On the comma four driving sc
 clock show the connected model (green), the frame latency (green up to 50 ms, red above) and the comma CPU
 temperature and usage.
 
+Springbok 1.0 has no navigation inputs. Select it while parked with a healthy USB Orin that already has the cached engine.
+It has no NAS download. The previous Orin preference and the internal comma model are preserved.
+While parked, engine memory failures allow up to three retries after 3, 5 and 8 seconds.
+After an interrupted build the comma checks the current selection while parked and waits for warmup before connecting.
+
 ### Navigation map and destination search (`/navigation`)
 
 Open it with **Nav Map / 지도 검색** on the main page. With a Mapbox Public key saved under Settings → Network,

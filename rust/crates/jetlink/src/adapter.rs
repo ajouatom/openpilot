@@ -159,6 +159,32 @@ mod n16_tests {
     use super::*;
 
     #[test]
+    fn springbok_sends_no_navigation_and_reads_the_entire_graph() {
+        let spec = crate::jetson_pick::springbok_spec().unwrap();
+        let mut adapter = Adapter::for_spec(&spec).unwrap();
+        let warped = vec![0; contract::WARPED_BYTES];
+        let pack = |a: &mut Adapter, nav, size| {
+            a.prepare_session(
+                &warped,
+                [0.; 8],
+                [1., 0.],
+                [0.2, 0.],
+                &[nav; crate::model_spec::NAVIGATION_FLOATS],
+                size,
+            )
+        };
+        let first = pack(&mut adapter, 0., 12).unwrap();
+        assert_eq!(first.len(), 12);
+        adapter.reset();
+        assert_eq!(pack(&mut adapter, 1., 12).unwrap(), first);
+        assert!(pack(&mut adapter, 1., 59).is_err());
+        let output = vec![0.01; spec.output_count().unwrap()];
+        let deadline = Deadline::after(std::time::Duration::from_secs(1)).unwrap();
+        assert!(adapter.parse(&output, deadline).unwrap().noo_aux.is_none());
+        assert!(adapter.parse(&output[..2066], deadline).is_err());
+    }
+
+    #[test]
     fn rejected_frames_leave_the_next_desire_pulse_intact() {
         let mut adapter = Adapter::new().unwrap();
         let warped = vec![0; contract::WARPED_BYTES];

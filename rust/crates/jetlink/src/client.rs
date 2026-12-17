@@ -16,6 +16,7 @@ use std::{
 mod aux_schedule;
 mod boot;
 mod model_cache;
+mod orin;
 mod upload;
 
 pub struct Message {
@@ -30,6 +31,9 @@ pub trait Transport: Send + 'static {
         true
     }
     fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error>;
+    fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
+        self.send(&parts.concat(), deadline)
+    }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error>;
     fn close(&mut self);
 }
@@ -42,6 +46,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn send(&mut self, bytes: &[u8], deadline: Deadline) -> Result<(), Error> {
         (**self).send(bytes, deadline)
+    }
+    fn send_parts(&mut self, parts: [&[u8]; 3], deadline: Deadline) -> Result<(), Error> {
+        (**self).send_parts(parts, deadline)
     }
     fn receive(&mut self, deadline: Deadline) -> Result<Message, Error> {
         (**self).receive(deadline)
@@ -57,6 +64,7 @@ pub const NAV_MAP_FLAG: u32 = 1 << 3;
 pub struct Client<T: Transport> {
     transport: T,
     sequence: u32,
+    infer_tx: Vec<u8>,
     last_frame: Option<u32>,
     ready: bool,
     dead: bool,
@@ -103,11 +111,7 @@ struct AppSelection {
     /// Active Jetson Orin preference key (`"default"`, `"n16-kr-v8"`, ...) for
     /// this session; changing it while parked triggers a reconnect.
     orin_key: Option<String>,
-}
-fn parked() -> bool {
-    let read = |name: &str| std::fs::read_to_string(format!("/data/params/d/{name}"));
-    read("IsOffroad").is_ok_and(|value| value.trim() == "1")
-        && !read("IsOnroad").is_ok_and(|value| value.trim() == "1")
+    parked_setup: bool,
 }
 /// `at` of the pick named in the last hello of this process, as f64 bits;
 /// 0 for none. In P (`crate::park`) only a pick not named yet rejoins, so
@@ -161,6 +165,7 @@ impl<T: Transport> Client<T> {
         Self {
             transport,
             sequence: 0,
+            infer_tx: Vec::new(),
             last_frame: None,
             ready: false,
             dead: false,
@@ -192,10 +197,11 @@ impl<T: Transport> Client<T> {
         client.app = Some(AppSelection {
             cache,
             connected: std::sync::Arc::new(|| true),
-            parked: std::sync::Arc::new(parked),
+            parked: std::sync::Arc::new(crate::park::offroad),
             released: false,
             pick_at: None,
             orin_key: None,
+            parked_setup: false,
         });
         client
     }
@@ -273,6 +279,9 @@ impl<T: Transport> Client<T> {
                                 .collect(),
                         ),
                     );
+                }
+                if self.app.as_ref().is_some_and(|app| app.orin_key.is_some()) {
+                    orin::update_health(&mut value, telemetry);
                 }
                 let mut tel = serde_json::Map::new();
                 tel.insert("carrot_health".into(), Value::Object(compact));
@@ -491,7 +500,15 @@ impl<T: Transport> Client<T> {
         if !(app.connected)() {
             return Err(Error::Closed);
         }
-        Ok(())
+        if app.orin_key.is_some()
+            && self
+                .status
+                .lock()
+                .is_ok_and(|status| status["orin_health_hold"] == true)
+        {
+            return Err(Error::Contract("Orin host unhealthy during setup"));
+        }
+        app.guard_parked_setup()
     }
     fn receive_setup(&mut self, deadline: Deadline) -> Result<Message, Error> {
         loop {
@@ -745,20 +762,68 @@ impl<T: Transport> Client<T> {
         deadline: Deadline,
         append: impl FnOnce(&mut Vec<u8>),
     ) -> Result<u32, Error> {
-        self.sequence = self
-            .sequence
-            .checked_add(1)
-            .ok_or(Error::Contract("sequence exhausted"))?;
+        let sequence = self.next_sequence()?;
         let bytes = wire::frame_with(
             kind,
-            self.sequence,
+            sequence,
             payload_len,
             self.transport.gadget(),
             self.transport.version(),
             append,
         )?;
         self.transport.send(&bytes, deadline)?;
+        Ok(sequence)
+    }
+    fn next_sequence(&mut self) -> Result<u32, Error> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or(Error::Contract("sequence exhausted"))?;
         Ok(self.sequence)
+    }
+    fn send_inference(
+        &mut self,
+        payload_len: usize,
+        frame: u32,
+        flags: u32,
+        warped: &[u8],
+        deadline: Deadline,
+        append: impl FnOnce(&mut Vec<u8>),
+    ) -> Result<u32, Error> {
+        let sequence = self.next_sequence()?;
+        let gadget = self.transport.gadget();
+        let (header, pad) =
+            wire::frame_layout(8, sequence, payload_len, gadget, self.transport.version())?;
+        // Borrow the camera plane for the synchronous USB write. Only the
+        // prefix, controls, optional map, navigation and padding need staging.
+        let direct = self.phase_enabled && gadget;
+        let staged = wire::HEADER_SIZE + payload_len - if direct { warped.len() } else { 0 };
+        let bytes = &mut self.infer_tx;
+        bytes.clear();
+        bytes.reserve_exact(staged + pad);
+        bytes.extend_from_slice(&header);
+        bytes.extend(frame.to_le_bytes());
+        bytes.extend(flags.to_le_bytes());
+        let prefix = bytes.len();
+        if !direct {
+            bytes.extend_from_slice(warped);
+        }
+        append(bytes);
+        if bytes.len() != staged {
+            return Err(Error::Contract("wire payload length"));
+        }
+        bytes.resize(staged + pad, 0);
+        let sent = if direct {
+            self.transport
+                .send_parts([&bytes[..prefix], warped, &bytes[prefix..]], deadline)
+        } else {
+            self.transport.send(bytes, deadline)
+        };
+        if self.infer_tx.capacity() > 1 << 20 {
+            self.infer_tx = Vec::new();
+        }
+        sent?;
+        Ok(sequence)
     }
     fn expect(&mut self, kind: u16, sequence: u32, deadline: Deadline) -> Result<Message, Error> {
         loop {
@@ -783,6 +848,11 @@ impl<T: Transport> Client<T> {
             if message.header.kind == 13 {
                 let state: Value = serde_json::from_slice(&message.payload)?;
                 self.observe_hud(&state);
+                if self.app.as_ref().is_some_and(|app| app.orin_key.is_some()) {
+                    if let Ok(mut status) = self.status.lock() {
+                        orin::update_health(&mut status, &state);
+                    }
+                }
                 if let Some(session) = &self.session {
                     crate::selection::check_loaded(&session.spec, &state)?;
                 }
@@ -953,13 +1023,7 @@ impl<T: Transport> Client<T> {
             && crate::physical::legacy_usb_peer(&hello);
         let mut orin_default_n16 = false;
         let orin = if is_orin {
-            let app = self
-                .app
-                .as_mut()
-                .ok_or(Error::Contract("missing Orin selection"))?;
-            let key = crate::jetson_pick::read(&app.cache)?;
-            let explicit = crate::jetson_pick::resolve_key(&key)?;
-            app.orin_key = Some(key);
+            let explicit = self.orin_choice(&hello)?;
             if explicit.is_some() {
                 explicit
             } else if hello["stateful_v2"] == true
@@ -983,7 +1047,8 @@ impl<T: Transport> Client<T> {
         if let Some(model) = &orin {
             let short = &model.spec.sha256[..12];
             if self.transport.version() == wire::Version::V2
-                && (hello["stateful_v2"] != true || hello["carrot_nav_u8_v1"] != true)
+                && (hello["stateful_v2"] != true
+                    || (model.spec.navigation() && hello["carrot_nav_u8_v1"] != true))
             {
                 crate::diag::log_dedup(
                     cache_dir.as_deref(),
@@ -1064,6 +1129,22 @@ impl<T: Transport> Client<T> {
             value["model"] = json!(crate::status::model_name(&selected));
         }
         let preloaded = hello["loaded"] == selected;
+        if selected == crate::jetson_pick::SPRINGBOK_SHA && !is_orin {
+            return Err(Error::Contract(
+                "Springbok requires a verified Orin USB selection",
+            ));
+        }
+        let recovering = if is_orin
+            && !preloaded
+            && (orin.is_some()
+                || app.parked_setup
+                || app.orin_key.as_deref() == Some(crate::jetson_pick::SPRINGBOK_ID)
+                || app.parked())
+        {
+            self.begin_orin(&selected)?
+        } else {
+            false
+        };
         if !preloaded {
             self.require_setup()?;
         }
@@ -1083,14 +1164,14 @@ impl<T: Transport> Client<T> {
         } else {
             0
         };
+        let request = json!({"sha256":selected,"nbytes":bytes,"frame_skip":4});
         let deadline = Deadline::after(Duration::from_secs(60))?;
-        let seq = self.send(
-            3,
-            &serde_json::to_vec(&json!({"sha256":selected,"nbytes":bytes,"frame_skip":4}))?,
-            deadline,
-        )?;
+        let seq = self.send(3, &serde_json::to_vec(&request)?, deadline)?;
         let mut state: Value =
             serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?;
+        if is_orin && state["sha256"] != selected {
+            return Err(Error::Contract("Orin engine response identity"));
+        }
         crate::diag::log(
             cache_dir.as_deref(),
             format!(
@@ -1101,7 +1182,17 @@ impl<T: Transport> Client<T> {
                 state["detail"].as_str().unwrap_or(""),
             ),
         );
+        if is_orin
+            && !self.app.as_ref().is_some_and(|app| app.parked_setup)
+            && (preloaded || state["state"] == "need_upload")
+            && state["state"] != "ready"
+        {
+            self.begin_orin(&selected)?;
+        }
         if state["state"] == "need_upload" {
+            if selected == crate::jetson_pick::SPRINGBOK_SHA {
+                return Err(Error::Contract("Springbok requires a cached Orin engine"));
+            }
             if let Some(pick) = &ours {
                 if orin_default_n16
                     && !self.app.as_ref().is_some_and(|app| (app.parked)())
@@ -1135,7 +1226,21 @@ impl<T: Transport> Client<T> {
         let deadline = Deadline::after(Duration::from_secs(900))?;
         let mut progress_stage = String::new();
         let mut progress_bucket = -1;
+        let mut retries = 0;
         loop {
+            self.require_setup()?;
+            if is_orin {
+                if state["sha256"] != selected {
+                    return Err(Error::Contract("Orin engine response identity"));
+                }
+                if state["state"] == "failed" {
+                    if let Some(next) = self.retry_oom(&state, &request, retries, deadline)? {
+                        retries += 1;
+                        state = next;
+                        continue;
+                    }
+                }
+            }
             match state["state"].as_str() {
                 Some("ready") => break,
                 Some(bad @ ("failed" | "need_upload")) => {
@@ -1168,7 +1273,14 @@ impl<T: Transport> Client<T> {
             }
             self.require_setup()?;
             let message = self.receive_setup(deadline)?;
-            if message.header.kind == 11 {
+            if is_orin && message.header.kind == 13 {
+                let telemetry: Value = serde_json::from_slice(&message.payload)?;
+                if let Ok(mut status) = self.status.lock() {
+                    orin::update_health(&mut status, &telemetry);
+                }
+                continue;
+            }
+            if message.header.kind == 11 || (is_orin && message.header.kind == 7) {
                 self.observe_progress(
                     &message.payload,
                     Some(&selected),
@@ -1187,7 +1299,7 @@ impl<T: Transport> Client<T> {
             }
             if message.header.kind == 4 {
                 let candidate: Value = serde_json::from_slice(&message.payload)?;
-                if candidate["sha256"].is_null() || candidate["sha256"] == selected {
+                if (candidate["sha256"].is_null() && !is_orin) || candidate["sha256"] == selected {
                     crate::diag::log(
                         cache_dir.as_deref(),
                         format!(
@@ -1200,6 +1312,9 @@ impl<T: Transport> Client<T> {
                     state = candidate;
                 }
             }
+        }
+        if recovering {
+            state = self.rebind_orin(&payload, &request, orin.as_ref(), deadline)?;
         }
         self.report("loading", "engine", None, Some(&state));
         let session = crate::session_contract::SessionContract::parse(
@@ -1252,7 +1367,9 @@ impl<T: Transport> Client<T> {
             .app
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
-        crate::selection::remember(&app.cache, &session.spec)?;
+        if !is_orin {
+            crate::selection::remember(&app.cache, &session.spec)?;
+        }
         let mut identity = Identity::new();
         for key in [
             "device_model",
@@ -1295,6 +1412,9 @@ impl<T: Transport> Client<T> {
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
         for frame in 0..10 {
+            if is_orin {
+                self.require_setup()?;
+            }
             self.infer_inner(
                 frame,
                 &warped,
@@ -1302,6 +1422,12 @@ impl<T: Transport> Client<T> {
                 Deadline::after(Duration::from_secs(3))?,
                 true,
             )?;
+        }
+        if is_orin {
+            self.require_setup()?;
+            let app = self.app.as_ref().ok_or(Error::Closed)?;
+            crate::selection::remember(&app.cache, &self.session_contract().spec)?;
+            self.finish_orin()?;
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
@@ -1470,10 +1596,7 @@ impl<T: Transport> Client<T> {
         };
         let send_started = Instant::now();
         let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
-        let seq = self.send_with(8, size, deadline, |bytes| {
-            bytes.extend(frame.to_le_bytes());
-            bytes.extend(flags.to_le_bytes());
-            bytes.extend_from_slice(warped);
+        let seq = self.send_inference(size, frame, flags, warped, deadline, |bytes| {
             for value in controls {
                 bytes.extend(value.to_le_bytes());
             }
@@ -1713,6 +1836,7 @@ fn orin_contract_mismatch(
 
 #[cfg(test)]
 mod tests {
+    mod orin_recovery;
     use super::*;
     use std::collections::VecDeque;
     struct WireFixture {
@@ -1863,6 +1987,45 @@ mod tests {
             self.closed = true;
         }
     }
+    #[test]
+    fn jetson_camera_write_matches_the_contiguous_v2_and_v3_wire() -> Result<(), Error> {
+        let mut client = Client::new(AppWire {
+            version: wire::Version::V2,
+            replies: VecDeque::new(),
+            sent: vec![],
+            closed: false,
+        });
+        let camera = vec![137; contract::WARPED_BYTES];
+        for version in [wire::Version::V2, wire::Version::V3] {
+            client.transport.version = version;
+            for n in [48, 48 + 65536 + 12] {
+                let tail = vec![91; n];
+                for direct in [false, true] {
+                    client.phase_enabled = direct;
+                    client.sequence = 0;
+                    client.send_inference(
+                        8 + camera.len() + n,
+                        6373,
+                        9,
+                        &camera,
+                        Deadline::after(Duration::from_secs(1))?,
+                        |out| out.extend_from_slice(&tail),
+                    )?;
+                    let staged = client.infer_tx.len();
+                    assert_eq!(
+                        staged + if direct { camera.len() } else { 0 },
+                        client.transport.sent.last().unwrap().len()
+                    );
+                }
+                assert_eq!(client.transport.sent[0], client.transport.sent[1]);
+                client.transport.sent.clear();
+            }
+        }
+        assert!(client.sideband_allowed(Duration::from_micros(3195)));
+        assert!(!client.sideband_allowed(Duration::from_micros(120809)));
+        Ok(())
+    }
+
     #[test]
     fn v3_preserves_outputs_on_both_sides_of_the_omitted_state() -> Result<(), Error> {
         use crate::session_contract::SessionContract;

@@ -83,6 +83,7 @@ window.CarrotTranslations.register("ko", {
     model_library_no_noo: "NOO 미지원",
     model_library_orin_label: "Jetson Orin USB · 주차 후 재연결",
     model_library_orin_default: "기존 연결 방식",
+    model_library_orin_cached_only: "주차 중 USB Orin에 저장된 엔진 필요",
     model_library_orin_trial: "시험",
     model_library_orin_pending: "재연결 대기",
     model_library_shared: "N16은 내비 경로 입력을 지원합니다. Flip Flop, Light speed, Light speed 2는 지원하지 않습니다.",

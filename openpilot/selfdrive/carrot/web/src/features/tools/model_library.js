@@ -13,6 +13,7 @@ const EN = {
   app_pick_failed: "download or preparation failed; choose it again to retry",
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
+  orin_cached_only: "parked USB Orin with cached engine required",
   orin_trial: "trial", orin_pending: "waiting for reconnect",
 
 };
@@ -24,6 +25,7 @@ const ORIN_CHOICES = [
   ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
   ["n16-kr-v9", "N16 KR v9", "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a"],
   ["ls2-nav-v2-a0", "LS2 Nav v2 A0", "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7"],
+  ["springbok-1-0", "Springbok 1.0", "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432"],
 ];
 const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
 
@@ -51,7 +53,9 @@ function hostModel(library, host) {
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
   const known = library.models.find(model => model.jetson_sha256 === sha);
-  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
+  const orin = ORIN_CHOICES.find(([, , hash]) => hash === sha);
+  if (orin?.[0] === "springbok-1-0") return `${name} · ${t("no_noo")}`;
+  const noo = orin || known?.noo;
   return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
 }
 function progressText(preparation) {
@@ -124,7 +128,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
+    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, library.orin_springbok_available, internal,
     host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
@@ -185,6 +189,10 @@ export function renderLibrary(library, force = false, host = null) {
     for (const [id, name] of ORIN_CHOICES) {
       const trial = id === "n16-kr-v8" || id === "n16-kr-v9" || id === "ls2-nav-v2-a0";
       const option = text("option", id === "default" ? t("orin_default") : trial ? `${name} (${t("orin_trial")})` : name);
+      if (id === "springbok-1-0") {
+        option.disabled = library.orin_springbok_available !== true;
+        option.textContent = [name, t("no_noo"), option.disabled && t("orin_cached_only")].filter(Boolean).join(" · ");
+      }
       option.value = id;
       orin.append(option);
     }

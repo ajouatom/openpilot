@@ -3,6 +3,7 @@
 use crate::http::{Body, RequestBody};
 use http_body_util::BodyExt;
 use hyper::{Method, Request, Response, StatusCode};
+use openpilot_jetlink::{jetson_pick, park, status as jetlink_status};
 use openpilot_usbgpu::library::Library;
 use std::path::Path;
 
@@ -127,14 +128,25 @@ fn select_internal(key: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn orin_context() -> (serde_json::Value, bool) {
+    let link = jetlink_status::read_fresh(Path::new(jetlink_status::LINK_STATUS), monotonic());
+    (link, park::offroad() || park::in_park())
+}
+
+fn add_orin_status(value: &mut serde_json::Value) {
+    let (link, parked) = orin_context();
+    value["orin_model"] = serde_json::json!(jetson_pick::read(&jetlink_cache()).ok());
+    value["orin_springbok_available"] =
+        serde_json::json!(jetson_pick::springbok_available(&link, parked));
+}
+
 /// `model_library.status()` for the status payload, with the App pick.
 pub fn status(repository: &Path) -> serde_json::Value {
     let mut value = Library::for_runtime(repository)
         .status(monotonic())
         .unwrap_or_else(|error| serde_json::json!({"error": error.to_string()}));
     value["internal_model"] = internal_status(repository);
-    value["orin_model"] =
-        serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
+    add_orin_status(&mut value);
     let cache = jetlink_cache();
     if let Some(pick) = openpilot_jetlink::app_pick::read(&cache) {
         let failed = openpilot_jetlink::app_pick::current(&cache).is_none();
@@ -179,16 +191,21 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         let library = Library::for_runtime(&repository);
         let key = body["model"].as_str().unwrap_or_default();
         if body["action"] == "orin" {
-            openpilot_jetlink::jetson_pick::save(&jetlink_cache(), key)
-                .map_err(|e| e.to_string())?;
+            if key == jetson_pick::SPRINGBOK_ID {
+                // Recheck the live USB inventory and park signal at POST time.
+                let (link, parked) = orin_context();
+                jetson_pick::save_springbok(&jetlink_cache(), &link, parked)
+                    .map_err(|e| e.to_string())?;
+            } else {
+                jetson_pick::save(&jetlink_cache(), key).map_err(|e| e.to_string())?;
+            }
             return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
         }
         if body["action"] == "internal" {
             select_internal(key)?;
             let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
             status["internal_model"] = internal_status(&repository);
-            status["orin_model"] =
-                serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
+            add_orin_status(&mut status);
             return Ok(serde_json::json!({"ok": true, "library": status}));
         }
         let available = library.available().map_err(|e| e.to_string())?;
@@ -202,8 +219,7 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         }
         let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
         status["internal_model"] = internal_status(&repository);
-        status["orin_model"] =
-            serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
+        add_orin_status(&mut status);
         if app_pick.is_ok() {
             status["app_pick"] = serde_json::json!({"model": key});
         }
@@ -228,6 +244,7 @@ pub fn start_maintenance(repository: &Path, params: Option<openpilot_params::Par
     let Some(params) = params else {
         return;
     };
+    park::spawn();
     let library = Library::for_runtime(repository);
     let _ = std::thread::Builder::new()
         .name("model-library".into())
@@ -239,4 +256,32 @@ pub fn start_maintenance(repository: &Path, params: Option<openpilot_params::Par
             library.reconcile_retired(&offroad);
             std::thread::sleep(std::time::Duration::from_secs(30));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn springbok_needs_a_parked_healthy_cached_usb_session_and_keeps_the_nas_choice() {
+        let cache = tempfile::tempdir().unwrap();
+        let path = cache.path();
+        jetson_pick::save(path, "n16-kr-v9").unwrap();
+        let link = json!({"transport":"usb","state":"ready","orin_springbok_cached":true});
+        for field in ["transport", "state", "orin_springbok_cached", "severity"] {
+            let mut bad = link.clone();
+            bad[field] = json!("error");
+            assert!(!jetson_pick::springbok_available(&bad, true));
+            assert!(jetson_pick::save_springbok(path, &bad, true).is_err());
+        }
+        assert!(jetson_pick::save_springbok(path, &link, false).is_err());
+        assert_eq!(jetson_pick::read(path).unwrap(), "n16-kr-v9");
+        jetson_pick::save_springbok(path, &link, true).unwrap();
+        assert_eq!(jetson_pick::read(path).unwrap(), jetson_pick::SPRINGBOK_ID);
+        assert_eq!(
+            jetson_pick::resolve(path).unwrap().unwrap().spec.sha256,
+            jetson_pick::KR_V9_SHA
+        );
+    }
 }
