@@ -2555,31 +2555,37 @@
       "group": "시작",
       "name": "CanfdBlinkerKickMode",
       "title": "Panda/SPAS 송신 방식",
-      "descr": "0: 주차 ECU 응답과 순정 송신 중단을 확인한 뒤 송신함.\n1: 응답이 없으면 순정 신호 직후에 송신함(피기백).",
+      "descr": "0: 주차 ECU 응답과 순정 송신 중단을 확인한 뒤 송신함.\n1: 응답이 없으면 순정 신호 직후에 송신함(피기백).\n2·3: 25·100 Hz 직접 송신. CAN 오류가 날 수 있음.",
       "related": ["CanfdBlinkerKick"],
       "egroup": "START",
       "etitle": "Panda/SPAS Send Mode",
-      "edescr": "0: Require parking ECU response and stock transmission stop\n1: If no response, send just after the stock signal (piggyback)",
+      "edescr": "0: Require parking ECU response and stock transmission stop\n1: If no response, send just after the stock signal (piggyback)\n2·3: Direct send at 25·100 Hz. May cause CAN errors.",
       "cgroup": "启动设置",
       "ctitle": "Panda/SPAS 发送方式",
-      "cdescr": "0: 泊车 ECU 响应且原车停止发送后才发送\n1: 无响应时紧跟原车信号发送",
+      "cdescr": "0: 泊车 ECU 响应且原车停止发送后才发送\n1: 无响应时紧跟原车信号发送\n2·3: 25·100 Hz 直接发送，可能导致 CAN 错误。",
       "min": 0,
-      "max": 1,
+      "max": 3,
       "default": 1,
       "unit": 1,
       "control": "select",
       "options": {
         "ko": [
           "ECU 응답 필수",
-          "피기백 허용"
+          "피기백 허용",
+          "직접 25 Hz",
+          "직접 100 Hz"
         ],
         "en": [
           "ECU reply required",
-          "Allow piggyback"
+          "Allow piggyback",
+          "Direct 25 Hz",
+          "Direct 100 Hz"
         ],
         "zh": [
           "必须有ECU应答",
-          "允许搭载发送"
+          "允许搭载发送",
+          "直接 25 Hz",
+          "直接 100 Hz"
         ]
       }
     },
