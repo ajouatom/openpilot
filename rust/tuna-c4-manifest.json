@@ -1,7 +1,7 @@
 {
   "archive": {
-    "sha256": "beca3ae0f8e6e3ec1efb214d6f883e855d09765453db976ae4f9e466f64e6017",
-    "size": 261308449
+    "sha256": "d0095710747b702e8453443b3a34e7bda68d2f1dd11a8c7d79ec041fa6270d5e",
+    "size": 261309364
   },
   "binaries": {
     "bridge": {
@@ -105,7 +105,7 @@
       "size": 22224288
     },
     "openpilot-controlsd": {
-      "sha256": "458dd8d87a5b9186a72c90931b8a4de85541f27af272c2541a2e517e977f07dd",
+      "sha256": "50bb9e7bf0a1a151ea957a379ecd1dabcedfb7021922481064d7115c3406aa32",
       "size": 8272040
     },
     "openpilot-cweb-push": {
@@ -261,8 +261,8 @@
       "size": 776456
     },
     "openpilot-selfdrived": {
-      "sha256": "8aa4f1c4ba927e5df46e6dd5a79710e1cae565d82e124343ffd890fdb0b21977",
-      "size": 9373488
+      "sha256": "a888a147bb3d545744370ee1bd179bb682730b9ea19f6d340fb1ee9c32668118",
+      "size": 9373584
     },
     "openpilot-sensord": {
       "sha256": "0b4e00b360fb6bc744937fc00d321e24876e039b21d8ff352485280fd6af02f7",
@@ -373,7 +373,7 @@
   "device": "comma4-agnos",
   "device_inputs_sha256": "25f10cbca45ea2330bf08466eb40c5ac65675a89f3c3a837ad4f6d1b98a6fbf3",
   "schema": 1,
-  "source_commit": "dbfdda5320ce91bd94d81266be352001c0f675be",
+  "source_commit": "227839276c28a9b9b0a1ecdc1e2af42c12021cef",
   "target": "aarch64-unknown-linux-gnu",
-  "url": "https://github.com/TUNAISGOD/openpilot/releases/download/tuna-c4-dbfdda5320ce91bd94d81266be352001c0f675be/tuna-c4.tar.gz"
+  "url": "https://github.com/TUNAISGOD/openpilot/releases/download/tuna-c4-227839276c28a9b9b0a1ecdc1e2af42c12021cef/tuna-c4.tar.gz"
 }
