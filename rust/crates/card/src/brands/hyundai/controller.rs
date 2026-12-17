@@ -36,6 +36,7 @@ pub struct Controller {
     pub ccnc_keys: (bool, bool),
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
+    pub hda1_map_display: bool,
     pub stopping: Option<CanfdStopping>,
     /// Frame of the last standstill; None until one is seen (no departure boost right after start-up).
     pub standstill_frame: Option<u32>,
@@ -71,6 +72,7 @@ impl Controller {
             cluster: super::canfd_cluster::ClusterState::default(),
             ccnc_keys: (false, false),
             front_radar_side: 0,
+            hda1_map_display: false,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {
                 Some(CanfdStopping::default())
             } else {
@@ -233,6 +235,7 @@ impl Controller {
                 self,
                 (cc, state),
                 (&command, &model, &captures),
+                &input,
             )?);
         } else {
             can.extend(super::controller_legacy::messages(

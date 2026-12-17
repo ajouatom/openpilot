@@ -521,6 +521,7 @@
             "CanfdBvmReverse",
             "HDPuse",
             "CcncClusterDisplay",
+            "CcncHda1MapDisplay",
             "CcncTrafficBackground",
             "CcncFrontRadarSide"
           ]
@@ -2518,6 +2519,23 @@
       "max": 2,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "CcncHda1MapDisplay",
+      "title": "주변 차량 5슬롯 표시 (HDA1)",
+      "descr": "0: 끔(기본), 1: 켬. 전방·좌전·우전·좌후·우후(FF/LF/RF/LR/RR) 슬롯을 레이더·차선 모델·사각지대(BSD) 정보로 표시합니다. 주변 차량은 회색 또는 흰색 승용차 아이콘으로 표시됩니다.",
+      "egroup": "START",
+      "etitle": "Five-slot Surrounding Vehicles (HDA1)",
+      "edescr": "0: Off (default), 1: On. Front, front-left, front-right, rear-left and rear-right slots use radar, lane-model and blind-spot data. Surrounding vehicles appear as gray or white passenger-car icons.",
+      "cgroup": "启动设置",
+      "ctitle": "周边车辆5槽位显示（HDA1）",
+      "cdescr": "0 关闭（默认），1 开启。根据雷达、车道模型和盲区监测信息，在前方和左右前后方五个槽位显示灰色或白色车辆图标。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",
