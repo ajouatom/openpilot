@@ -13,7 +13,7 @@ enum State {
 pub(crate) struct Handoff {
     state: State,
     previous_source: Option<Source>,
-    last_external: Option<SteeringSample>,
+    last_steering: Option<(Source, u64, SteeringSample)>,
     corner: Option<Corner>,
 }
 
@@ -54,7 +54,7 @@ fn opposite(a: f64, b: f64) -> bool {
 
 impl Corner {
     // A zero command or repeated 100 Hz control tick cannot clear the
-    // direction of the last accepted external frame. Never replay its torque.
+    // direction of the last accepted frame. Never replay its torque.
     fn accepts(&mut self, current: SteeringSample, speed: f64, time: u64) -> bool {
         if !current.finite() || !self.before.finite() || !speed.is_finite() || time < self.last {
             return false;
@@ -124,6 +124,17 @@ impl Handoff {
     pub(crate) fn limit(&mut self, input: &Inputs, permitted: bool, rearm_allowed: bool) -> bool {
         let model = &input.model;
         let source = model.source;
+        // controlsd starts with Model::default() until the first modelV2
+        // update. Withhold steering without latching a false Jetlink loss.
+        if source.is_none()
+            && self.previous_source.is_none()
+            && !input.startup.services.model.seen
+            && !model.jetlink_lost
+            && !model.jetlink_latched
+            && matches!(self.state, State::Normal)
+        {
+            return false;
+        }
         // This protocol cannot attest a same-frame standby prediction.
         // Only a healthy, planned bench transition may keep steering.
         let was_external = self.previous_source == Some(Source::Jetlink);
@@ -135,12 +146,19 @@ impl Handoff {
             && model.preparing_with_peer
             && input.model_checks
             && input.model_fresh
-            && !input.inhibit_handoff;
+            && !input.inhibit_handoff
+            && (!permitted || (normal_engagement(input) && handoff_inputs_ready(input)));
         let loss = model.jetlink_latched
             || model.jetlink_lost
+            || source.is_none()
+            || (self.corner.is_some()
+                && (!input.model_checks || !input.model_fresh || input.inhibit_handoff))
             || (left_jetlink && !planned)
             || (source == Some(Source::Jetlink)
-                && (!input.model_checks || !input.model_fresh || !model.jetlink_validated));
+                && (!input.model_checks
+                    || !input.model_fresh
+                    || !model.jetlink_validated
+                    || !model.desired_curvature.is_finite()));
         if matches!(self.state, State::Normal) && !loss {
             return permitted;
         }
@@ -188,15 +206,26 @@ impl Handoff {
     }
 
     pub(crate) fn accept_steering(&mut self, input: &Inputs, sample: SteeringSample) -> bool {
-        let external = input.model.source == Some(Source::Jetlink);
-        if input.model.source == Some(Source::Native) {
-            if let Some(before) = self.last_external.take() {
-                self.corner = Some(Corner {
+        let Some(source) = input.model.source else {
+            self.state = State::AwaitingDisengagement;
+            return false;
+        };
+        if let Some((previous, time, before)) = self.last_steering {
+            if previous != source {
+                // Warm joins can also change direction. A rapid rejoin must
+                // keep the pre-exit reference even if the interim command is zero.
+                if input.model_time <= time {
+                    self.state = State::AwaitingDisengagement;
+                    return false;
+                }
+                let corner = self.corner.get_or_insert(Corner {
                     before,
                     start: input.model_time,
                     last: input.model_time,
                     straight_frames: 0,
                 });
+                corner.start = input.model_time;
+                corner.straight_frames = 0;
             }
         }
         if let Some(corner) = &mut self.corner {
@@ -208,15 +237,13 @@ impl Handoff {
                 self.corner = None;
             }
         }
-        if external && input.model.jetlink_validated {
-            self.last_external = Some(sample);
-        }
+        self.last_steering = Some((source, input.model_time, sample));
         true
     }
 
     pub(crate) fn record(&mut self, lateral: bool) {
         if !lateral {
-            self.last_external = None;
+            self.last_steering = None;
             self.corner = None;
         }
     }
@@ -336,6 +363,87 @@ mod tests {
         let lateral = handoff.limit(input, true, true) && handoff.accept_steering(input, sample);
         handoff.record(lateral);
         lateral
+    }
+
+    #[test]
+    fn startup_before_first_model_does_not_require_a_jetlink_rearm() {
+        let mut h = Handoff::default();
+        let mut input = Inputs::default();
+        for _ in 0..3 {
+            assert!(!step(&mut h, &input, false));
+            assert!(!h.blocked());
+        }
+        input.startup.services.model.seen = true;
+        input.model.source = Some(Source::Native);
+        assert!(h.limit(&input, true, false));
+        assert!(h.accept_steering(&input, curve(0.002)));
+        input.model.source = None;
+        assert!(!step(&mut h, &input, true));
+        assert!(h.blocked());
+    }
+
+    #[test]
+    fn native_only_never_changes_ordinary_lateral_permission() {
+        let mut h = Handoff::default();
+        let mut input = Inputs::default();
+        input.model.source = Some(Source::Native);
+        for permitted in [true, true, false, true] {
+            assert_eq!(h.limit(&input, permitted, false), permitted);
+            if permitted {
+                assert!(h.accept_steering(&input, curve(0.002)));
+                assert!(h.accept_steering(&input, curve(-0.002)));
+            }
+            h.record(permitted);
+            assert!(!h.blocked());
+        }
+    }
+
+    #[test]
+    fn planned_exit_requires_current_unobstructed_steering_inputs() {
+        for fault in 0..5 {
+            let mut h = Handoff::default();
+            let mut input = active_model();
+            assert!(frame(&mut h, &input, curve(0.002)));
+            planned_exit(&mut input);
+            match fault {
+                0 => input.selfdrive.fresh = false,
+                1 => input.car.steering_pressed = true,
+                2 => input.startup.pose[0] = false,
+                3 => input.car.brake = true,
+                _ => selfdrive(&mut input, OpenpilotState::SoftDisabling),
+            }
+            assert!(!frame(&mut h, &input, curve(0.002)));
+            assert!(h.blocked());
+        }
+    }
+
+    #[test]
+    fn warm_join_and_rejoin_reject_reversal_or_reused_timestamp() {
+        for rejoin in [false, true] {
+            for stale in [false, true] {
+                let mut h = Handoff::default();
+                let mut input = active_model();
+                if rejoin {
+                    assert!(frame(&mut h, &input, curve(0.003)));
+                }
+                planned_exit(&mut input);
+                assert!(frame(
+                    &mut h,
+                    &input,
+                    curve(if rejoin { 0. } else { 0.003 })
+                ));
+                input.model.source = Some(Source::Jetlink);
+                if !stale {
+                    input.model_time += 50_000_000;
+                }
+                assert!(!frame(
+                    &mut h,
+                    &input,
+                    curve(if stale { 0.003 } else { -0.003 })
+                ));
+                assert!(h.blocked());
+            }
+        }
     }
 
     #[test]

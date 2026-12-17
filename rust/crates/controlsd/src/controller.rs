@@ -274,6 +274,12 @@ impl Controls {
         let rearm_allowed =
             lateral_ready && cs.lat_enabled && !self.suspend.active && !impact_reboot;
         let mut lateral = self.handoff.limit(input, lateral, rearm_allowed);
+        if self.handoff.blocked() {
+            // Discard the previous controller seed even when loss was detected
+            // before computing a steering sample.
+            self.lateral_started = false;
+            self.desired = self.curvature;
+        }
         let longitudinal = input.selfdrive.enabled
             && !input.override_long
             && !input.vehicle_fault

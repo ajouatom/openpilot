@@ -121,7 +121,8 @@ fn jetlink_delay(subscriber: &SubMaster, now: f64, now_ns: u64) -> Option<Jetlin
     let event::Which::ModelV2(model) = topic.event().ok()?.which().ok()? else {
         return None;
     };
-    let status = model.ok()?.get_jetlink().ok()?;
+    let model = model.ok()?;
+    let status = model.get_jetlink().ok()?;
     Some(JetlinkDelay {
         generation: status.get_generation().ok()?.to_str().ok()?,
         model_time: topic.log_mono_time,
@@ -130,6 +131,8 @@ fn jetlink_delay(subscriber: &SubMaster, now: f64, now_ns: u64) -> Option<Jetlin
             == Ok(openpilot_cereal::log_capnp::jetlink_frame_status::Source::Jetlink)
             && status.get_phase().ok()?.as_bytes() == b"ACTIVE"
             && status.get_validated()
+            && !status.get_loss_latched()
+            && status.get_frame_id() == model.get_frame_id()
             && status.get_execution_ms().is_finite()
             && status.get_execution_ms() >= 50.
         {
@@ -298,12 +301,15 @@ mod tests {
     fn only_fresh_valid_active_packets_report_delays() {
         let mut model = SubMaster::detached(&["modelV2"], Options::default()).unwrap();
         assert!(jetlink_delay(&model, 10., 10_000_000_000).is_none());
-        let packet = |valid, stamp, source, ms| {
+        let packet = |valid, stamp, source, ms, frame_id| {
             let mut packet = capnp::message::Builder::new_default();
             let mut root = packet.init_root::<event::Builder>();
             root.set_valid(valid);
             root.set_log_mono_time(stamp);
-            let mut status = root.init_model_v2().init_jetlink();
+            let mut model = root.init_model_v2();
+            model.set_frame_id(42);
+            let mut status = model.init_jetlink();
+            status.set_frame_id(frame_id);
             status.set_source(source);
             status.set_phase("ACTIVE");
             status.set_validated(true);
@@ -321,6 +327,7 @@ mod tests {
                         stamp,
                         jetlink_frame_status::Source::Jetlink,
                         50.,
+                        42,
                     )],
                 )
                 .unwrap();
@@ -335,6 +342,7 @@ mod tests {
                     10_000_000_000,
                     jetlink_frame_status::Source::Jetlink,
                     50.,
+                    42,
                 )],
             )
             .unwrap();
@@ -344,10 +352,11 @@ mod tests {
             ("peer", 10_000_000_000)
         );
         use jetlink_frame_status::Source;
-        for (i, (source, ms)) in [
-            (Source::Jetlink, 49.9),
-            (Source::Jetlink, f32::NAN),
-            (Source::Native, 60.),
+        for (i, (source, ms, frame_id)) in [
+            (Source::Jetlink, 49.9, 42),
+            (Source::Jetlink, 60., 41),
+            (Source::Jetlink, f32::NAN, 42),
+            (Source::Native, 60., 42),
         ]
         .into_iter()
         .enumerate()
@@ -356,7 +365,7 @@ mod tests {
             let now = stamp as f64 / 1e9;
             model
                 .state
-                .update(now, &[packet(true, stamp, source, ms)])
+                .update(now, &[packet(true, stamp, source, ms, frame_id)])
                 .unwrap();
             assert_eq!(jetlink_delay(&model, now, stamp).unwrap().delay_time, 0);
         }

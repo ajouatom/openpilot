@@ -44,7 +44,9 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         desired_curvature: f64::from(model.get_action()?.get_desired_curvature()),
         jetlink_latched: jetlink.get_loss_latched(),
         jetlink_lost: jetlink_phase == Some(b"LOST"),
-        jetlink_validated: jetlink_phase == Some(b"ACTIVE") && jetlink.get_validated(),
+        jetlink_validated: jetlink_phase == Some(b"ACTIVE")
+            && jetlink.get_validated()
+            && jetlink.get_frame_id() == model.get_frame_id(),
         preparing_with_peer: jetlink_phase == Some(b"PREPARING") && jetlink.get_validated(),
         source: jetlink.get_source().ok(),
         // An unknown phase inhibits centering but cannot request a lamp.
@@ -407,6 +409,26 @@ mod tests {
         state.update(1.61, &[invalid]).unwrap();
         let input = decode(&state, 1.61).unwrap();
         assert!(!input.model_checks && !input.model_fresh);
+    }
+
+    #[test]
+    fn active_peer_status_must_match_the_published_model_frame() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_valid(true);
+        root.set_log_mono_time(1_000_000_000);
+        let mut model = root.init_model_v2();
+        model.set_frame_id(42);
+        let mut status = model.init_jetlink();
+        status.set_source(log_capnp::jetlink_frame_status::Source::Jetlink);
+        status.set_phase("ACTIVE");
+        status.set_validated(true);
+        status.set_frame_id(41);
+        state
+            .update(1., &[capnp::serialize::write_message_to_words(&message)])
+            .unwrap();
+        assert!(!decode_model(&state, false).unwrap().jetlink_validated);
     }
 
     #[test]
