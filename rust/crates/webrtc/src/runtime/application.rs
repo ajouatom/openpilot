@@ -4,6 +4,7 @@ use crate::{
     network::Network,
     request::StreamRequest,
     session::{Publishers, Session},
+    video::ipc::Camera,
     Error,
 };
 use hyper::StatusCode;
@@ -30,32 +31,45 @@ impl Application {
             } else {
                 None
             },
-            active: Cell::new(None),
+            active_camera: Cell::new(None),
             shutting_down: Cell::new(false),
         };
-        app.set_active(false);
+        app.write_active_camera(None)?;
         Ok(app)
     }
 
-    fn set_active(&self, active: bool) {
-        let Some(params) = &self.params else { return };
-        if self.active.replace(Some(active)) != Some(active) {
-            if let Err(error) = params.put_bool("CarrotVisionActive", active) {
-                eprintln!("WebRTC Params update failed: {error}");
-            }
+    fn write_active_camera(&self, camera: Option<Camera>) -> Result<(), Error> {
+        let Some(params) = &self.params else {
+            return Ok(());
+        };
+        params.put(
+            "CarrotVisionStreamCamera",
+            camera.map_or("", Camera::name).as_bytes(),
+        )?;
+        if camera.is_none() || self.active_camera.get().is_none() {
+            params.put_bool("CarrotVisionActive", camera.is_some())?;
         }
+        self.active_camera.set(camera);
+        Ok(())
     }
 
-    fn sync_active(&self) {
-        let active = self.streams.borrow().iter().any(|session| session.road);
-        self.set_active(active);
+    fn sync_active_camera(&self) -> Result<(), Error> {
+        let camera = self
+            .streams
+            .borrow()
+            .iter()
+            .filter(|session| session.vision_started.get())
+            .find_map(|session| session.vision_camera);
+        if self.active_camera.get() != camera {
+            self.write_active_camera(camera)?;
+        }
+        Ok(())
     }
 
     fn remove(&self, identifier: &str) {
         self.streams
             .borrow_mut()
             .retain(|session| session.identifier != identifier);
-        self.sync_active();
     }
 
     async fn prune(&self) {
@@ -69,11 +83,22 @@ impl Application {
                 self.remove(&identifier);
             }
         }
+        self.report_active_camera();
+    }
+
+    fn report_active_camera(&self) {
+        if let Err(error) = self.sync_active_camera() {
+            eprintln!("WebRTC Params update failed: {error}");
+        }
     }
 
     pub(super) async fn stream(&self, text: &str, remote: SocketAddr) -> Reply {
         let request = match StreamRequest::parse(text, self.carrot) {
             Ok(request) => request,
+            Err(error) => return internal(&error),
+        };
+        let vision_camera = match request.vision_camera(self.carrot) {
+            Ok(camera) => camera,
             Err(error) => return internal(&error),
         };
         let _lock = self.stream_lock.lock().await;
@@ -89,11 +114,10 @@ impl Application {
             self.prune().await;
         }
         let key = request.key(&remote.ip().to_string());
-        let road = self.carrot && request.cameras.contains(&crate::video::ipc::Camera::Road);
         let mut old = Vec::new();
         let mut foreign = Vec::new();
         for session in self.streams.borrow().iter() {
-            if road && session.road {
+            if vision_camera.is_some() && session.vision_camera.is_some() {
                 if session.client_key == key {
                     old.push(Rc::clone(session));
                 } else {
@@ -103,7 +127,7 @@ impl Application {
                 old.push(Rc::clone(session));
             }
         }
-        if road && !foreign.is_empty() && !request.takeover {
+        if !foreign.is_empty() && !request.takeover {
             return reply(StatusCode::CONFLICT, "{\"ok\": false, \"code\": \"carrot_vision_busy\", \"error\": \"Carrot Vision is already active on another client\"}".to_owned(), true, false);
         }
         let session = match Session::new(
@@ -131,12 +155,15 @@ impl Application {
         let session = Rc::new(SessionHandle {
             identifier: identifier.clone(),
             client_key: session.client_key.clone(),
-            road: session.road,
+            vision_camera,
+            vision_started: Cell::new(false),
             value: Mutex::new(session),
         });
         self.streams.borrow_mut().push(Rc::clone(&session));
-        self.sync_active();
-        let answer = session.value.lock().await.answer(&self.network).await;
+        let answer = match self.sync_active_camera() {
+            Ok(()) => session.value.lock().await.answer(&self.network).await,
+            Err(error) => Err(error),
+        };
         match answer {
             Ok(answer) => reply(
                 StatusCode::OK,
@@ -147,6 +174,9 @@ impl Application {
             Err(error) => {
                 session.value.lock().await.close().await;
                 self.remove(&identifier);
+                if let Err(error) = self.sync_active_camera() {
+                    eprintln!("WebRTC Params cleanup failed: {error}");
+                }
                 internal(&error)
             }
         }
@@ -170,19 +200,37 @@ impl Application {
             };
             let should_prune = should_prune && (!self.carrot || prune_lock.is_some());
             let streams = self.streams.borrow().clone();
-            for session in streams {
-                let Ok(mut session) = session.value.try_lock() else {
+            let mut active_changed = false;
+            for handle in streams {
+                let Ok(mut session) = handle.value.try_lock() else {
                     continue;
                 };
                 if let Err(error) = session.drive(&mut self.publishers.borrow_mut(), &mut buffer) {
                     eprintln!("WebRTC session update failed: {error}");
+                }
+                // Enable the encoder after the video transport can forward its first keyframe.
+                if handle.vision_camera.is_some()
+                    && !handle.vision_started.get()
+                    && session.video_connected()
+                {
+                    handle.vision_started.set(true);
+                    active_changed = true;
                 }
                 if session.reclaim(Instant::now(), should_prune) {
                     let identifier = session.identifier.clone();
                     session.close().await;
                     drop(session);
                     self.remove(&identifier);
+                    active_changed |= handle.vision_started.get();
                 }
+            }
+            let update_lock = if active_changed && prune_lock.is_none() {
+                self.stream_lock.try_lock().ok()
+            } else {
+                None
+            };
+            if prune_lock.is_some() || update_lock.is_some() {
+                self.report_active_camera();
             }
         }
     }
@@ -197,6 +245,8 @@ impl Application {
             session.value.lock().await.close().await;
         }
         self.streams.borrow_mut().clear();
-        self.set_active(false);
+        if let Err(error) = self.write_active_camera(None) {
+            eprintln!("WebRTC Params cleanup failed: {error}");
+        }
     }
 }

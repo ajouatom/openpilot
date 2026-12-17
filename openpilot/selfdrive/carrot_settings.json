@@ -545,6 +545,7 @@
             "DriverMonitoringEnabled",
             "DriverMonitoringMode",
             "CarrotVisionEnabled",
+            "CarrotVisionCamera",
             "MuteDoor",
             "MuteSeatbelt"
           ]
@@ -2669,6 +2670,28 @@
         ]
       },
       "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CarrotVisionCamera",
+      "title": "당근비전 기본 카메라",
+      "descr": "영상 화면에서 이 기기의 기본값을 따를 때 사용할 카메라입니다.",
+      "egroup": "START",
+      "etitle": "Default Carrot Vision camera",
+      "edescr": "Camera used when the viewer follows this device's default.",
+      "cgroup": "启动设置",
+      "ctitle": "Carrot Vision 默认摄像头",
+      "cdescr": "观看页面跟随设备默认设置时使用的摄像头。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": ["로드캠", "와이드캠", "실내캠"],
+        "en": ["Road camera", "Wide camera", "Driver camera"],
+        "zh": ["道路摄像头", "广角摄像头", "车内摄像头"]
+      }
     },
     {
       "group": "시작",

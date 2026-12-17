@@ -684,7 +684,7 @@ function showCarrotVisionBadgeHint(el) {
 }
 
 async function fetchCarrotDeviceRuntimeState() {
-  const r = await fetch("/api/params_bulk?names=CarrotVisionEnabled,ClusterHud,IsOffroad,IsOnroad", { cache: "no-store" });
+  const r = await fetch("/api/params_bulk?names=CarrotVisionEnabled,CarrotVisionCamera,ClusterHud,IsOffroad,IsOnroad", { cache: "no-store" });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
   const changed = updateCarrotDeviceRuntimeState({
@@ -693,6 +693,7 @@ async function fetchCarrotDeviceRuntimeState() {
     isOffroad: j.values?.IsOffroad,
     isOnroad: j.values?.IsOnroad,
   });
+  window.CarrotVisionCamera?.setDefault(j.values?.CarrotVisionCamera);
   syncCarrotVisionEnvironmentState("device runtime");
   return { ...CARROT_DEVICE_RUNTIME_STATE, changed };
 }
@@ -837,6 +838,9 @@ window.CarrotVisionStart = async function() {
 };
 
 function rtcInitAuto() {
+  const camera = document.getElementById("carrotVisionCamera");
+  if (camera) camera.onchange = () => window.CarrotVisionCamera.select(camera.value);
+  syncCarrotVisionCameraControl();
   const btn = document.getElementById("btnStartVision");
   if (btn) btn.onclick = window.CarrotVisionStart;
   const stopButton = document.getElementById("btnVisionStop");
@@ -859,10 +863,27 @@ function rtcInitAuto() {
 }
 
 window.addEventListener("carrot:paramchange", (ev) => {
-  if (!["CarrotVisionEnabled", "ClusterHud", "IsOffroad", "IsOnroad"].includes(ev?.detail?.name)) return;
+  if (!["CarrotVisionEnabled", "CarrotVisionCamera", "ClusterHud", "IsOffroad", "IsOnroad"].includes(ev?.detail?.name)) return;
   syncCarrotVisionAvailability().catch(() => {});
 });
 
+function syncCarrotVisionCameraControl() {
+  const camera = document.getElementById("carrotVisionCamera");
+  if (!camera) return;
+  camera.hidden = !CARROT_VISION_STATE.available;
+  camera.value = window.CarrotVisionCamera?.override() || "";
+  document.getElementById("carrotStage")?.classList.toggle(
+    "is-road-projection-blocked", window.CarrotVisionCamera?.canProjectRoad() === false,
+  );
+}
+
+window.addEventListener("carrot:visioncamerachange", (event) => {
+  syncCarrotVisionCameraControl();
+  if (event.detail?.cameraChanged && _carrotVisionRealtimeActive && shouldRunCarrotVisionRealtime()) {
+    void rtcConnectOnce({ force: true });
+  }
+});
+window.addEventListener("carrot:visionstatechange", syncCarrotVisionCameraControl);
 window.addEventListener("carrot:visionchange", syncCarrotVisionStartOverlay);
 window.addEventListener("carrot:visionstatechange", syncCarrotVisionStartOverlay);
 

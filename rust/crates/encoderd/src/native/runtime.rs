@@ -29,6 +29,10 @@ pub fn run(mode: Mode, recording: Recording, segment_length: i32) -> Result<(), 
     ] {
         signal_hook::flag::register(signal, Arc::clone(&exit))?;
     }
+    let cameras = profile::cameras(mode, recording);
+    if mode == Mode::CarrotVision {
+        return run_carrot_vision(&cameras, exit, segment_length);
+    }
     let streams = loop {
         if exit.load(Ordering::Relaxed) {
             return Ok(());
@@ -39,7 +43,6 @@ pub fn run(mode: Mode, recording: Recording, segment_length: i32) -> Result<(), 
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let cameras = profile::cameras(mode, recording);
     let synchronization = Arc::new(Mutex::new(Synchronization::new(0)));
     let mut threads = Vec::new();
     for stream in streams {
@@ -57,13 +60,7 @@ pub fn run(mode: Mode, recording: Recording, segment_length: i32) -> Result<(), 
         let synchronization = Arc::clone(&synchronization);
         let exit = Arc::clone(&exit);
         threads.push(std::thread::spawn(move || {
-            if let Err(error) = camera(
-                info,
-                synchronization,
-                exit,
-                mode == Mode::CarrotVision,
-                segment_length,
-            ) {
+            if let Err(error) = camera(info, synchronization, exit, None, segment_length) {
                 fatal(error);
             }
         }));
@@ -76,21 +73,61 @@ pub fn run(mode: Mode, recording: Recording, segment_length: i32) -> Result<(), 
     Ok(())
 }
 
+fn selected_camera(params: &Params) -> Result<Option<Camera>, Error> {
+    if !params.get_bool("CarrotVisionActive")? {
+        return Ok(None);
+    }
+    Ok(Camera::carrot_vision(
+        params.get("CarrotVisionStreamCamera")?.as_deref(),
+    ))
+}
+
+fn run_carrot_vision(
+    cameras: &[CameraInfo],
+    exit: Arc<AtomicBool>,
+    segment_length: i32,
+) -> Result<(), Error> {
+    let params = Params::for_runtime()?;
+    while !exit.load(Ordering::Relaxed) {
+        let Some(selected) = selected_camera(&params)? else {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        };
+        let info = cameras
+            .iter()
+            .find(|info| info.camera == selected)
+            .ok_or(Error::Contract("missing Carrot Vision encoder profile"))?;
+        // The current encoder drains and closes before another camera opens.
+        // A fresh codec starts the new stream with codec headers and a keyframe.
+        camera(
+            info.clone(),
+            Arc::new(Mutex::new(Synchronization::new(1))),
+            Arc::clone(&exit),
+            Some(&params),
+            segment_length,
+        )?;
+    }
+    Ok(())
+}
+
 fn camera(
     info: CameraInfo,
     synchronization: Arc<Mutex<Synchronization>>,
     exit: Arc<AtomicBool>,
-    on_demand: bool,
+    vision_params: Option<&Params>,
     segment_length: i32,
 ) -> Result<(), Error> {
     platform::name(info.thread)?;
     let mut encoders = Vec::new();
     let mut client = VisionClient::new("camerad", camera_stream(info.camera), false)?;
-    let params = Params::for_runtime()?;
+    let still_selected = || match vision_params {
+        Some(params) => Ok(selected_camera(params)? == Some(info.camera)),
+        None => Ok::<_, Error>(true),
+    };
     let mut jpeg = None;
     let mut mappings = HashMap::new();
-    let mut lifecycle = Lifecycle::new(on_demand, segment_length);
-    while !exit.load(Ordering::Relaxed) {
+    let mut lifecycle = Lifecycle::new(vision_params.is_some(), segment_length);
+    while !exit.load(Ordering::Relaxed) && still_selected()? {
         if !client.connect()? {
             std::thread::sleep(Duration::from_millis(5));
             continue;
@@ -124,7 +161,7 @@ fn camera(
             }
         }
         lifecycle.lagging = false;
-        while !exit.load(Ordering::Relaxed) {
+        while !exit.load(Ordering::Relaxed) && still_selected()? {
             let Some(frame) = client.receive_retained(Duration::from_millis(100))? else {
                 continue;
             };
@@ -158,7 +195,7 @@ fn camera(
             if !synced {
                 continue;
             }
-            if exit.load(Ordering::Relaxed) {
+            if exit.load(Ordering::Relaxed) || !still_selected()? {
                 break;
             }
             let decision = lifecycle.matching_frame(Frame {
@@ -166,7 +203,7 @@ fn camera(
                 frame_id: extra.frame_id,
                 synced: true,
                 exit: false,
-                session_active: !on_demand || params.get_bool("CarrotVisionActive")?,
+                session_active: true,
                 start_frame_id,
             });
             for encoder in &encoders {
