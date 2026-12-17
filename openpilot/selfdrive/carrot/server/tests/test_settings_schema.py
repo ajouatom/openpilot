@@ -88,10 +88,12 @@ def test_navigation_camera_completion_times_are_adjacent_and_source_specific(set
                for section in group["sections"] if section["id"] == "SPEED_CAMERA")
   external, stock = "AutoNaviSpeedCtrlEnd", "VehicleNaviSpeedCtrlEnd"
   assert items.index(stock) == items.index(external) + 1
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   for name, default in ((external, 6), (stock, 7)):
     param = by_name[name]
     assert (param["min"], param["max"], param["unit"], param["display_unit"], param["default"]) == (3, 20, 1, "timeSec", default)
     assert items.count(name) == 1
+    assert f'{{"{name}", {{PERSISTENT, INT, "7"}}}}' in registry
   for prefix, label in (("", "외부내비"), ("e", "External"), ("c", "外部")):
     assert label in by_name[external][prefix + "title"]
     assert "vNAVI" in by_name[stock][prefix + "title"]
