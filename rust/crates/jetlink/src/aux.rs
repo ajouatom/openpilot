@@ -52,7 +52,7 @@ pub const SOCKET: &str = "/dev/shm/carrot-jetlink-aux.sock";
 /// Upload piece: one per driving frame. 1 MB pieces pushed the driving
 /// round trip from 30 to 45-57 ms on a Tab S9 Ultra (drive 00000d0e) and
 /// tripped commIssue; 128 KB keeps it near nothing (110 MB in ~45 s).
-const CHUNK: usize = 128 << 10;
+pub(crate) const CHUNK: usize = 128 << 10;
 /// Largest local message (a 2 MB input or output and its JSON).
 const MAX_LOCAL: usize = 16 << 20;
 /// Largest model uploaded: the carrot recognizer (lane colour/type, stop line,
@@ -292,6 +292,40 @@ impl Hub {
         self.changed.notify_all();
     }
 
+    pub(crate) fn may_transmit(&self, kind: u16, payload: &[u8]) -> bool {
+        let inner = self.lock();
+        inner.live
+            && (kind != MSG_REQ
+                || decode(payload)
+                    .ok()
+                    .and_then(|(head, _)| head["id"].as_u64())
+                    .is_some_and(|id| inner.sent.contains_key(&id)))
+    }
+
+    // The upload was prepared but never put on the wire. Allow ready work
+    // to use the next slot, and retry exactly the same offset later.
+    pub(crate) fn defer_upload(&self, kind: u16, payload: &[u8]) {
+        let Ok((head, _)) = decode(payload) else {
+            return;
+        };
+        let mut inner = self.lock();
+        let Some(model) = head["sha256"]
+            .as_str()
+            .and_then(|sha| inner.models.get_mut(sha))
+        else {
+            return;
+        };
+        match kind {
+            MSG_LOAD if model.state == State::Asked => model.state = State::Unknown,
+            MSG_CHUNK if matches!(model.state, State::Uploading(_) | State::Loading) => {
+                if let Some(offset) = head["offset"].as_u64() {
+                    model.state = State::Uploading(offset);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn live(&self) -> bool {
         self.lock().live
     }
@@ -459,6 +493,10 @@ impl Hub {
     /// The one message to send after this driving reply, if any: a model's
     /// AUX_LOAD, the next upload piece, else the oldest job for a ready model.
     pub fn next_outbound(&self) -> Option<(u16, Vec<u8>)> {
+        self.next_for_slot(true)
+    }
+
+    pub(crate) fn next_for_slot(&self, bulk: bool) -> Option<(u16, Vec<u8>)> {
         let mut inner = self.lock();
         if !inner.live {
             return None;
@@ -481,7 +519,7 @@ impl Hub {
                     let head = json!({"sha256": sha, "nbytes": model.nbytes});
                     return encode(&head, &[]).ok().map(|bytes| (MSG_LOAD, bytes));
                 }
-                State::Uploading(offset) => {
+                State::Uploading(offset) if bulk => {
                     let piece = (|| -> std::io::Result<Vec<u8>> {
                         let mut file = File::open(&model.path)?;
                         file.seek(SeekFrom::Start(offset))?;
