@@ -1,5 +1,5 @@
 use crate::{
-    atc::{earlier_exit, front_clear, DashedConfirm, SOLID_HOLD_S},
+    atc::{earlier_exit, front_clear, DashedConfirm},
     double_tap::DoubleTap,
     indicator::{
         boundary::BoundaryIndicator,
@@ -57,14 +57,11 @@ pub struct DesireHelper {
     /// nor turnSignalDriverDirection confirmed; its change needs torque.
     pub atc_unverified_lamp: u8,
     /// The last ATC change crossed its line before it finished: the next one
-    /// may start on the dashed confirmation without torque.
+    /// may start without torque on the dashed confirmation or a fresh opening.
     pub atc_repeat_crossed: bool,
     /// This frame's driver lamp that cancelled the ATC request.
     #[serde(skip)]
     atc_lamp_conflict: u8,
-    /// Last time each side's line read solid [left, right] (`time.monotonic()`).
-    #[serde(skip)]
-    atc_solid_time: [f64; 2],
     #[serde(skip)]
     pub atc_dashed: DashedConfirm,
     #[serde(skip)]
@@ -195,7 +192,6 @@ impl Default for DesireHelper {
             atc_unverified_lamp: 0,
             atc_repeat_crossed: false,
             atc_lamp_conflict: 0,
-            atc_solid_time: [-1e9; 2],
             atc_dashed: DashedConfirm::default(),
             stalk_counts: None,
             queued_lane_change: 0,
@@ -952,15 +948,6 @@ impl DesireHelper {
             input.navigation.x_dist_to_turn,
             [car.left_lane_line, car.right_lane_line],
         );
-        for (time, side) in self
-            .atc_solid_time
-            .iter_mut()
-            .zip([&self.left, &self.right])
-        {
-            if side.lane_line_info_mod == 1 {
-                *time = now;
-            }
-        }
         let (atc, atc_enabled) = self.atc_blinker(&input.navigation, driver, remote.as_deref());
         let confirmed_driver = lever != 0
             || physical_stalk_press != 0
@@ -1004,7 +991,7 @@ impl DesireHelper {
             car.right_blindspot || input.atc.right_rear_blocked
         };
         let line_stamp = car.lane_line_info_mono_time as f64 * 1e-9;
-        let dashed_clear = right_atc
+        let inputs_clear = right_atc
             && self.lane_change_state == State::PreLaneChange
             && self.config.need_torque == 0
             && (!self.next_lane_change || self.atc_repeat_crossed)
@@ -1022,11 +1009,8 @@ impl DesireHelper {
             && !car.steer_fault_permanent
             && line_stamp > 0.
             && (0. ..0.35).contains(&(now - line_stamp))
-            // Hyundai type 0 is an ordinary dashed line, type 5 DLM inner-dashed;
-            // colour 0 is unknown: both dashed types for known white/blue lines.
             && side.is_some_and(|side| {
-                matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35)
-                    && side.lane_change_available
+                side.lane_change_available
                     && side.bsd_hold_counter == 0
                     && !side.side_object_detected
             })
@@ -1038,6 +1022,11 @@ impl DesireHelper {
                     .iter()
                     .chain(std::iter::once(&input.leads[target])),
             );
+        // Only known white/blue dashed lines qualify for the continuous retry:
+        // Hyundai type 0 is an ordinary dashed line, type 5 DLM inner-dashed;
+        // colour 0 is unknown.
+        let dashed_clear = inputs_clear
+            && side.is_some_and(|side| matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35));
         let dashed_ready = self.atc_dashed.update(now, dashed_clear);
         let retry_blocked =
             atc_only && side.is_some_and(|side| !matches!(side.lane_line_info_mod, 0 | 5));
@@ -1205,13 +1194,25 @@ impl DesireHelper {
                             let clear = (side.lane_available || side.edge_available)
                                 && !side.side_object_detected
                                 && !bsd_active;
+                            // A new lane can trigger ATC, but must pass the
+                            // current LaneLineCheck policy.
+                            let geometry_release =
+                                atc_only && auto_trigger && side.lane_change_available_geom;
                             // In a tunnel announced as no-lane-change, or just
                             // after a roundabout sign, nothing starts without
                             // the driver's own steering torque.
                             let line_release = ((atc_requested && driver_enabled)
-                                || (atc_only && auto_trigger))
+                                || geometry_release)
                                 && clear
                                 && !car.lane_change_banned;
+                            // A fresh opening can also admit a repeat after a
+                            // confirmed crossing, apart from the dashed
+                            // confirmation; a remote command is never an opening.
+                            let repeat_ready = dashed_ready
+                                || (geometry_release
+                                    && inputs_clear
+                                    && self.carrot_lane_change_count == 0
+                                    && !matches!(side.lane_line_info_mod, 0 | 5));
                             // Arm automatic ATC only once this side is the last
                             // lane, and keep it so a lane appearing later starts it.
                             if atc_only && last_lane(side) {
@@ -1243,12 +1244,12 @@ impl DesireHelper {
                                 } else if bsd_active {
                                     torque && self.config.bsd != 1
                                 } else if self.config.need_torque > 0
-                                    || (self.next_lane_change && !dashed_ready)
+                                    || (self.next_lane_change && !repeat_ready)
                                     || car.lane_change_banned
                                 {
                                     // A held blinker's next lane needs torque;
                                     // ATC's next lane after a crossing may go on
-                                    // the dashed confirmation.
+                                    // the dashed confirmation or a fresh opening.
                                     torque
                                 } else if driver_enabled && self.atc_unverified_lamp == blinker {
                                     torque && available
@@ -1275,24 +1276,20 @@ impl DesireHelper {
                                     && start
                                     && !lever_undecided
                                     && signal_ready;
-                                // The line-edge and last-lane shortcuts must not
-                                // bypass the dashed confirmation. Raw 0 (no OEM
-                                // lane type) keeps the geometry admission.
-                                if can_start
-                                    && right_atc
-                                    && !torque
-                                    && (side.lane_line_info_mod == 5
-                                        || matches!(side.lane_line_info_raw, 10 | 30))
-                                {
-                                    can_start = dashed_ready;
-                                }
                                 // Automatic ATC never starts beside the car's own
-                                // BSD, within SOLID_HOLD_S of a solid reading of
-                                // that line, or into an earlier exit.
-                                if can_start && atc_only && !driver_enabled && !torque {
-                                    can_start = !earlier_exit
-                                        && !input.atc.blindspot_oem[target]
-                                        && now - self.atc_solid_time[target] >= SOLID_HOLD_S;
+                                // BSD or into an earlier exit. Right ATC across an
+                                // OEM-typed line needs the dashed confirmation on a
+                                // dashed line and fresh inputs on any other; raw 0
+                                // (no OEM lane type) keeps the geometry admission.
+                                if can_start && atc_only && !torque {
+                                    can_start = !earlier_exit && !input.atc.blindspot_oem[target];
+                                    if right_atc && side.lane_line_info_raw != 0 {
+                                        can_start &= if matches!(side.lane_line_info_mod, 0 | 5) {
+                                            dashed_ready
+                                        } else {
+                                            inputs_clear
+                                        };
+                                    }
                                 }
                                 // NooLaneLineGuard: the NOO model sees a solid or yellow
                                 // line on that side; the change waits for a dashed one.
@@ -1380,6 +1377,11 @@ impl DesireHelper {
                                 self.next_lane_change =
                                     !(driver_enabled && self.queued_lane_change == blinker);
                                 self.atc_repeat_crossed = crossed;
+                                if right_atc {
+                                    // Re-arm only at the new last lane: the
+                                    // previous opening may still be visible.
+                                    self.auto_lane_change_enable = false;
+                                }
                                 self.queued_wait = 0.0;
                             } else {
                                 self.lane_change_state = State::Off;
@@ -1784,6 +1786,56 @@ mod atc_tests {
             panic!("the change never finished");
         }
 
+        /// `_open_right_lane`: the car settles in the last lane (the right line
+        /// solid white, the road edge on it), then a lane opens beyond `line`.
+        fn open_right_lane(&mut self, mode: i32, line: i32) {
+            self.configure(|c| c.line_check = mode);
+            self.input.car.right_lane_line = 11;
+            self.input.model.lane_line_probs[3] = 0.;
+            self.input.model.lane_lines[3] = vec![2.8; N];
+            self.input.model.road_edges[1] = vec![2.8; N];
+            assert_eq!(self.step(30), State::PreLaneChange);
+            assert!(self.helper.auto_lane_change_enable);
+            self.input.car.right_lane_line = line;
+            self.input.model.lane_line_probs[3] = 1.;
+            self.input.model.lane_lines[3] = vec![5.4; N];
+            self.input.model.road_edges[1] = vec![8.; N];
+        }
+
+        /// `_finish_right_atc`: the started right change ends, after crossing
+        /// its line when `crossed`, and waits for the next lane.
+        fn finish_right(&mut self, crossed: bool) {
+            assert_eq!(self.helper.lane_change_state, State::Starting);
+            if crossed {
+                self.cross_right();
+            }
+            self.finish();
+            assert!(self.helper.next_lane_change);
+            assert_eq!(self.helper.atc_repeat_crossed, crossed);
+            assert!(!self.helper.atc_lane_change);
+        }
+
+        /// 만종 JCT 12-05 (`test_atc_dashed_lane.py` MANJONG): lane 2 of 3 on a
+        /// highway, `xd` m before the route's fork.
+        fn manjong(&mut self, xd: f64) {
+            self.input.navigation.x_dist_to_turn = xd;
+            self.input.atc.controlled_access_road = true;
+            (self.input.atc.current_lane, self.input.atc.lane_count) = (2, 3);
+            for (source, side, rel, length) in [
+                (2, 0, -681., 154.),
+                (1, 2, -395., 0.),
+                (2, 0, -245., 129.),
+                (1, 2, -4., 0.),
+            ] {
+                self.input.atc.exit_points.push(crate::atc::ExitPoint {
+                    source,
+                    side,
+                    distance: xd + rel,
+                    length,
+                });
+            }
+        }
+
         /// A right ATC change started on its own dashed confirmation.
         fn started_right() -> Self {
             let mut drive = Self::new();
@@ -1918,11 +1970,8 @@ mod atc_tests {
         assert_eq!(d.step(25), State::Starting);
         assert!(d.helper.atc_lane_change);
         for lane in 0..2 {
-            d.cross_right();
             d.input.car.right_lane_line = 10;
-            d.finish();
-            assert!(d.helper.next_lane_change && d.helper.atc_repeat_crossed);
-            assert!(!d.helper.atc_lane_change);
+            d.finish_right(true);
             d.input.atc.right_rear_blocked = true;
             assert_eq!(d.step(10), State::PreLaneChange, "lane {lane}");
             d.input.atc.right_rear_blocked = false;
@@ -2010,36 +2059,191 @@ mod atc_tests {
     }
 
     /// 3d0 2026-12-05 21:44:39: the right line stayed solid (its stamp stopped
-    /// moving) and ATC still crossed it.
+    /// moving) and ATC still crossed it. carrot-wip 61cd4b89f: no extra hold
+    /// after a solid reading, whatever LaneLineCheck; the dashed confirmation
+    /// alone filters a one-frame flicker.
     #[test]
-    fn automatic_atc_never_crosses_a_recently_solid_line() {
-        let mut d = Drive::new();
-        d.input.car.right_lane_line = 11;
-        d.stale_line = true;
-        assert_eq!(d.step(40), State::PreLaneChange);
-        d.stale_line = false;
-        for _ in 0..5 {
-            // one-frame dashed flicker inside a solid line
-            d.input.car.right_lane_line = 10;
-            d.step(1);
+    fn atc_confirms_dashes_without_an_extra_solid_hold() {
+        for mode in [0, 1, 2] {
+            let mut d = Drive::new();
+            d.configure(|c| c.line_check = mode);
             d.input.car.right_lane_line = 11;
-            assert_eq!(d.step(4), State::PreLaneChange);
+            d.stale_line = true;
+            assert_eq!(d.step(40), State::PreLaneChange, "{mode}");
+            d.stale_line = false;
+            for _ in 0..5 {
+                // one-frame dashed flicker inside a solid line
+                d.input.car.right_lane_line = 10;
+                d.step(1);
+                d.input.car.right_lane_line = 11;
+                assert_eq!(d.step(4), State::PreLaneChange, "{mode}");
+            }
+            d.input.car.right_lane_line = 10;
+            assert_eq!(d.step(4), State::PreLaneChange, "{mode}");
+            assert_eq!(d.step(1), State::Starting, "{mode}");
+            assert!(!d.input.car.steering_pressed);
         }
-        d.input.car.right_lane_line = 10;
-        assert_eq!(d.step(15), State::PreLaneChange);
-        assert_eq!(d.step(15), State::Starting);
-        assert!(!d.input.car.steering_pressed);
     }
 
+    /// carrot-wip 61cd4b89f, 44540dd5e: a lane opening beside the last lane
+    /// starts right ATC without torque only across a line LaneLineCheck allows
+    /// (`0`: not yellow; `1`, `2`: dashed only), also as the next change after
+    /// a crossed and finished one.
     #[test]
-    fn driver_torque_still_crosses_a_solid_line() {
+    fn a_new_lane_obeys_lane_line_check() {
+        for repeat in [false, true] {
+            for mode in [0, 1, 2] {
+                for line in [11, 14, 2, 21] {
+                    let why = format!("repeat {repeat} mode {mode} line {line}");
+                    let mut d = Drive::new();
+                    if repeat {
+                        d.input.car.right_lane_line = 10;
+                        assert_eq!(d.step(10), State::Starting, "{why}");
+                        d.finish_right(true);
+                    }
+                    d.open_right_lane(mode, line);
+                    let allowed = mode == 0 && line != 21;
+                    let expected = if allowed {
+                        State::Starting
+                    } else {
+                        State::PreLaneChange
+                    };
+                    assert_eq!(d.step(10), expected, "{why}");
+                    assert!(d.helper.right.lane_available_trigger, "{why}");
+                    assert!(!d.input.car.steering_pressed);
+                    assert_eq!(d.helper.atc_lane_change, allowed, "{why}");
+                }
+            }
+        }
+    }
+
+    /// carrot-wip 44540dd5e: a new lane admits the next change only after the
+    /// previous one crossed its line.
+    #[test]
+    fn a_new_lane_repeat_needs_a_crossing() {
         let mut d = Drive::new();
-        d.input.car.right_lane_line = 11;
+        d.open_right_lane(0, 11);
+        assert_eq!(d.step(10), State::Starting);
+        d.finish_right(false);
+        d.open_right_lane(0, 11);
+        assert_eq!(d.step(15), State::PreLaneChange);
+        assert!(d.helper.right.lane_available_trigger);
+    }
+
+    /// carrot-wip 44540dd5e: the lane that opened for the previous change and
+    /// is still in view is not a new opening; ATC re-arms at the new last lane.
+    #[test]
+    fn a_repeat_cannot_reuse_the_previous_opening() {
+        let mut d = Drive::new();
+        d.open_right_lane(0, 11);
+        d.input.model.road_edges[1] = vec![5.6; N];
+        assert_eq!(d.step(10), State::Starting);
+        d.finish_right(true);
+        assert!(d.helper.right.lane_appeared);
         assert_eq!(d.step(20), State::PreLaneChange);
-        d.input.car.right_lane_line = 10;
-        d.input.car.steering_pressed = true;
-        d.input.car.steering_torque = -1.;
-        assert_eq!(d.step(8), State::Starting);
+        d.open_right_lane(0, 11);
+        assert_eq!(d.step(10), State::Starting);
+    }
+
+    /// carrot-wip 44540dd5e: a repeat into a lane opening beyond a dashed line
+    /// still waits for the dashed confirmation.
+    #[test]
+    fn a_repeat_opening_keeps_the_dashed_confirmation() {
+        let mut d = Drive::new();
+        d.open_right_lane(0, 11);
+        assert_eq!(d.step(10), State::Starting);
+        d.finish_right(true);
+        d.open_right_lane(1, 10);
+        assert_eq!(d.step(6), State::PreLaneChange);
+        assert_eq!(d.step(6), State::Starting);
+    }
+
+    /// carrot-wip 61cd4b89f, 44540dd5e: a new lane still needs a fresh line
+    /// type, a clear rear, no OEM BSD, the radar, valid inputs, the front gap,
+    /// no earlier exit and LaneChangeNeedTorque 0, also on a repeat.
+    #[test]
+    fn a_new_lane_still_needs_clear_inputs() {
+        for repeat in [false, true] {
+            for block in [
+                "stale_line",
+                "rear",
+                "bsd",
+                "radar",
+                "inputs",
+                "front_gap",
+                "earlier_exit",
+                "torque_setting",
+            ] {
+                let why = format!("repeat {repeat} {block}");
+                let mut d = Drive::new();
+                if repeat {
+                    d.input.car.right_lane_line = 10;
+                    assert_eq!(d.step(10), State::Starting, "{why}");
+                    d.finish_right(true);
+                }
+                d.open_right_lane(0, 11);
+                d.stale_line = block == "stale_line";
+                d.input.atc.right_rear_blocked = block == "rear";
+                d.input.atc.blindspot_oem[1] = block == "bsd";
+                d.input.atc.radar_error = block == "radar";
+                d.input.indicator.atc_valid = block != "inputs";
+                match block {
+                    "front_gap" => {
+                        d.input.objects[1] = vec![Lead {
+                            status: true,
+                            d_rel: 32.,
+                            v_rel: Some(-10.),
+                            v_lead: Some(10.),
+                            ..Lead::default()
+                        }]
+                    }
+                    "earlier_exit" => d.manjong(528.),
+                    "torque_setting" => d.configure(|c| c.need_torque = 1),
+                    _ => {}
+                }
+                assert_eq!(d.step(15), State::PreLaneChange, "{why}");
+            }
+        }
+    }
+
+    /// joongyu01/carrot-wip-dev 51d48c898 keeps the tunnel / roundabout hold
+    /// beside carrot-wip's repeat admission: there a lane opening, also on a
+    /// repeat, starts nothing without the driver's torque.
+    #[test]
+    fn a_new_lane_where_lane_changes_are_banned_waits_for_torque() {
+        for repeat in [false, true] {
+            let mut d = Drive::new();
+            if repeat {
+                d.input.car.right_lane_line = 10;
+                assert_eq!(d.step(10), State::Starting);
+                d.finish_right(true);
+            }
+            d.open_right_lane(0, 11);
+            d.input.car.lane_change_banned = true;
+            assert_eq!(d.step(15), State::PreLaneChange, "{repeat}");
+            d.input.car.steering_pressed = true;
+            d.input.car.steering_torque = -1.;
+            assert_eq!(d.step(1), State::Starting, "{repeat}");
+        }
+    }
+
+    /// carrot-wip 61cd4b89f: at a lane opening beyond a solid line the driver's
+    /// torque overrides the block with LaneLineCheck 2 only.
+    #[test]
+    fn a_solid_line_torque_override_needs_lane_line_check_two() {
+        for mode in [1, 2] {
+            let mut d = Drive::new();
+            d.open_right_lane(mode, 11);
+            assert_eq!(d.step(10), State::PreLaneChange, "{mode}");
+            d.input.car.steering_pressed = true;
+            d.input.car.steering_torque = -1.;
+            let expected = if mode == 2 {
+                State::Starting
+            } else {
+                State::PreLaneChange
+            };
+            assert_eq!(d.step(2), expected, "{mode}");
+        }
     }
 
     /// 3d1 2026-12-06 00:10:20: a left lamp nobody confirmed with the lever
@@ -2049,7 +2253,8 @@ mod atc_tests {
         let mut d = Drive::new();
         d.input.car.left_lane_line = 10;
         d.input.car.right_lane_line = 10;
-        assert_eq!(d.step(10), State::PreLaneChange);
+        // the opposite lamp arrives during the dashed confirmation
+        assert_eq!(d.step(3), State::PreLaneChange);
         d.input.car.left_blinker = true;
         assert_eq!(d.step(40), State::PreLaneChange);
         assert_ne!(d.helper.atc_unverified_lamp, 0);
@@ -2074,23 +2279,7 @@ mod atc_tests {
     #[test]
     fn an_earlier_exit_holds_an_automatic_fork_until_the_driver_steers() {
         let mut d = Drive::new();
-        let xd = 528.;
-        d.input.navigation.x_dist_to_turn = xd;
-        d.input.atc.controlled_access_road = true;
-        (d.input.atc.current_lane, d.input.atc.lane_count) = (2, 3);
-        for (source, side, rel, length) in [
-            (2, 0, -681., 154.),
-            (1, 2, -395., 0.),
-            (2, 0, -245., 129.),
-            (1, 2, -4., 0.),
-        ] {
-            d.input.atc.exit_points.push(crate::atc::ExitPoint {
-                source,
-                side,
-                distance: xd + rel,
-                length,
-            });
-        }
+        d.manjong(528.);
         d.input.car.right_lane_line = 15;
         assert_eq!(d.step(40), State::PreLaneChange);
         d.input.car.steering_pressed = true;

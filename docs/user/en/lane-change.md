@@ -147,9 +147,9 @@ Vehicle BSD is an assistive signal. It cannot cover every fast-closing vehicle, 
 The conditions when automatic turn control (ATC) moves into the neighbouring lane before a turn or a fork. There is no setting for them.
 
 - To the **left** (`fork left`, `atc left`) it starts only on the driver's steering torque toward that side.
-- To the **right** without torque, the right line must read as a white or blue dashed line (vehicle values `10`, `15`, `30`, `35`) for more than 0.2 s, with the line information under 0.35 s old, no right vehicle BSD or rear-corner warning (and the BSD input alive), no car alongside or BSD hold, and every car ahead in the target lane more than 5 m away now and 3 s from now.
-- ATC without torque does not start within 1 s of that line reading solid, while that side's OEM BSD is on, or, at a highway fork, inside a same-side exit that leaves before the route's exit (when the stock navigation reports its exits).
-- A change into the next lane starts on the same dashed check only when the previous change crossed its line before it finished; otherwise it needs steering torque.
+- To the **right** without torque, the right line must read as a white or blue dashed line (vehicle values `10`, `15`, `30`, `35`) for more than 0.2 s, with the line information under 0.35 s old, no right vehicle BSD or rear-corner warning (and the BSD input alive), no car alongside or BSD hold, and every car ahead in the target lane more than 5 m away now and 3 s from now. When a new lane opens to the right of the rightmost lane, ATC also starts across a line that `LaneLineCheck` (below) allows, under the same conditions; a dashed line still needs the 0.2 s check.
+- ATC without torque does not start while that side's OEM BSD is on or, at a highway fork, inside a same-side exit that leaves before the route's exit (when the stock navigation reports its exits).
+- A change into the next lane starts on the same dashed check, or on a newly opened lane, only when the previous change crossed its line before it finished; otherwise it needs steering torque.
 - An ATC request starts once. The driver steering against it or the fork cancel cue ends it at once, and it does not start again while the same guidance lasts. A change that has started goes on until the model ends it.
 - Below 30 km/h no lane change starts or waits. The turn desire comes as soon as the maneuver is classified as a turn (the road edge on that side more than 4 m away, or within 20 m of an ATC turn below 35 km/h with no lane beside the car). Past 80° of steering with the model's turn easing, the turn desire is off for 10 s.
 
@@ -216,6 +216,10 @@ The BSD classifier preserves the annotated area's aspect ratio by padding it to 
 | `0` | Use lane-color information supplied by the vehicle and block yellow markings |
 | `1` | Judge using broken/solid marking types |
 | `2` | Judge using marking types, but allow driver steering torque to override a solid-line block |
+
+ATC has no extra one-second wait after detecting a solid line. When a new lane opens on the right, `0` blocks yellow markings but can allow an automatic lane change at a white solid line or a marking of unknown color if other conditions are met. Both `1` and `2` block automatic starts at solid lines. When the marking becomes dashed, ATC still checks the marking and surrounding traffic for about 0.2 seconds.
+
+Right ATC applies the same setting to a new lane that opens after a lane change. It must confirm the previous crossing and completion, detect the rightmost lane again, and recheck traffic and blind spots as the new lane opens. An opening that remains visible from the previous maneuver does not count as a new one.
 
 The camera or vehicle can misclassify markings, and value `2` does not make crossing a solid line safe or legal. The driver must verify road markings and applicable traffic rules.
 
