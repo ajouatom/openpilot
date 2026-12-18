@@ -38,6 +38,10 @@ pub struct Settings {
     /// camera and section targets mean true speed. 0 = targets unchanged.
     #[serde(default)]
     pub gps_speed_ratio: f64,
+    /// VehicleNaviSectionAvgControl: card already gives an unlocked section
+    /// allowance in cluster speed, so gps_speed_ratio leaves the section alone.
+    #[serde(default)]
+    pub section_avg_control: bool,
     pub deceleration: f64,
     pub countdown_mode: i64,
     pub turn_speed_mode: i64,
@@ -153,6 +157,7 @@ impl Settings {
             } else {
                 0.
             },
+            section_avg_control: params.get_bool("VehicleNaviSectionAvgControl")?,
             deceleration: value("AutoNaviSpeedDecelRate")? * 0.01,
             countdown_mode: integer("AutoNaviCountDownMode")?,
             turn_speed_mode: integer("TurnSpeedControlMode")?,
