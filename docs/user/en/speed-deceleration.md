@@ -274,7 +274,8 @@ For `-1`, a non-negative offset selects limit + offset; a negative offset select
 
 Starts cruise at the road speed limit when it engages. Off by default.
 
-- Engaging with RES/+ starts at the limit when the set speed would be below it.
+- The first RES/+ engage of a drive starts at the limit when the set speed would be below it.
+- Later RES/+ engages return to the previous set speed, with or without this setting.
 - Engaging with SET/- starts at the limit instead of the current speed.
 - After engaging, the limit is not followed; `AutoRoadSpeedAdjust` decides what happens when the limit changes.
 
