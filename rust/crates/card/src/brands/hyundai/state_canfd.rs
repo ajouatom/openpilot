@@ -13,6 +13,15 @@ pub(super) fn pt(state: &mut State, input: (&str, &str), now: u64) -> Result<f64
     state.inputs.signal(Channel::Pt, input.0, input.1, now)
 }
 
+/// joongyu01 carstate.py paddlePause: under a held paddle (+0.3 s bridge)
+/// the camera SCC message goes out with ACCMode 0 and the car brakes on
+/// regen, so our accel is not applied; controlsd runs LoC off meanwhile.
+/// Moving only: at a standstill LoC is in stopping and must keep the
+/// stop-lead filter and StopReq it has there.
+fn paddle_pause(flags: u32, paddle_hold: u8, standstill: bool) -> bool {
+    flags & f::CAMERA_SCC != 0 && paddle_hold > 0 && !standstill
+}
+
 pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> Result<(), Error> {
     let flags = state.config.flags;
     let observation = state.steering_touch.update_parser(&mut state.inputs.pt)?;
@@ -330,14 +339,8 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     let speed = pt(state, ("CRUISE_BUTTONS_ALT", "CLU_SPEED"), now)? / 3.6;
     state_fields::cluster_speed(state, ret.reborrow(), speed)?;
     let events = super::fd_buttons::events(state, previous_main, now)?;
-    // joongyu01 carstate.py paddlePause: under a held paddle (+0.3 s bridge)
-    // the camera SCC message goes out with ACCMode 0 and the car brakes on
-    // regen, so our accel is not applied; controlsd runs LoC off meanwhile.
-    // Moving only: at a standstill LoC is in stopping and must keep the
-    // stop-lead filter and StopReq it has there.
-    let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_hold > 0;
     let standstill = ret.reborrow_as_reader().get_standstill();
-    ret.set_paddle_pause(paddle_gate && !standstill);
+    ret.set_paddle_pause(paddle_pause(flags, state.paddle_hold, standstill));
     let accel_rising = events
         .iter()
         .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);
@@ -346,4 +349,20 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         .navigation_policy
         .filter_buttons(events, state.navigation_long_press);
     state_fields::button_list(ret, &events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_paddle_pauses_long_control_only_while_moving_on_camera_scc() {
+        let camera_scc = f::CANFD | f::CAMERA_SCC;
+        assert!(paddle_pause(camera_scc, 30, false));
+        assert!(paddle_pause(camera_scc, 1, false), "the 0.3 s bridge");
+        // At a stop LoC must stay in stopping and keep StopReq.
+        assert!(!paddle_pause(camera_scc, 30, true));
+        assert!(!paddle_pause(camera_scc, 0, false), "paddle released");
+        assert!(!paddle_pause(f::CANFD, 30, false), "not camera SCC");
+    }
 }

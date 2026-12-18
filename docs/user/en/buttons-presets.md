@@ -105,6 +105,8 @@ A **long LFA press** temporarily toggles the speed condition used by lane mode, 
 
 Vehicles that do not report paddle events will not respond. In modes `1` and `3` the left and right paddles act the same. In mode `2` only the left (−) paddle requests a stop; the right (+) paddle cancels that request and does nothing when no stop request is pending.
 
+A moving car ahead does not cancel a stop request (the − paddle in mode `2`, the Bluetooth remote's Paddle deceleration button, `LfaButtonMode` `1`, or SET/- while Ready). A red-light stop or a stopped car ahead takes it over, and the set speed comes back afterwards. On motorways the Bluetooth Paddle deceleration button is ignored as well.
+
 ### Common long-press behavior
 
 | Button | Long press |
