@@ -85,6 +85,9 @@ def integrated_release(image, compressed, metadata, validation=None, owner_boot=
       if value['storage_format'] == 2:
         release['version'] = 'v0.7.0-super-auto-sd-nvme-preview'
         release['validation_checks']['portable_boot'] = True
+        if value.get('sd_early_read_sha256') == '78b4bb5cef2ac1e9e04bb6eee02dfb6b75e9dca36c7d0d77f409b9c17563c890':
+          release['version'] = 'v0.8.0-super-sd-early-read-preview'
+          release['sd_early_read_sha256'] = value['sd_early_read_sha256']
   elif owner_boot is not None:
     evidence = json.loads(owner_boot.read_text(encoding='utf-8'))
     if (evidence.get('image_sha256') != value['image_sha256']
@@ -114,7 +117,7 @@ def integrated_release(image, compressed, metadata, validation=None, owner_boot=
 
 def candidate_guide(text, release):
   """Keep the bilingual layout; never link a private candidate to the old download."""
-  if release['version'] in ('v0.4.0-protected-preview', 'v0.4.0-boot-preview', 'v0.5.0-super-preview', 'v0.6.0-super-auto-preview', 'v0.7.0-super-auto-sd-nvme-preview'):
+  if release['version'] in ('v0.4.0-protected-preview', 'v0.4.0-boot-preview', 'v0.5.0-super-preview', 'v0.6.0-super-auto-preview', 'v0.7.0-super-auto-sd-nvme-preview', 'v0.8.0-super-sd-early-read-preview'):
     button = (f'<a class="download" href="https://upload.shind0.synology.me/downloads/jetson/{release["version"]}/carrot-jetson-windows.zip">'
               f'설치파일 받기<span class="en" lang="en">Download installer · {release["compressed_bytes"] / 1e9:.1f} GB</span></a>')
     if release.get('automatic_super_firmware'):
@@ -155,6 +158,11 @@ def candidate_guide(text, release):
                         '동일 이미지를 기록한 SD와 SSD는 하나만 장착하세요.</p>'
                         '<p lang="en">Write the SSD using a USB NVMe enclosure, then install it in the Jetson M.2 slot. '
                         'Connect only one SD or SSD containing this image.</p></body>')
+  if release.get('sd_early_read_sha256'):
+    text = text.replace('</body>', '<p>v0.8 · microSD 부팅 중 저장된 모델을 미리 읽습니다. '
+                        '기존 NVIDIA 펌웨어 경로를 유지합니다. 첫 엔진 생성과 NVMe에는 적용되지 않습니다.</p>'
+                        '<p lang="en">v0.8 · Early model reads on compatible microSD boots with a cached engine. '
+                        'Standard NVIDIA firmware path. No early read on NVMe or during the first engine build.</p></body>')
   return text.replace('Image checks, extraction and the USB-C fix', 'Image checks, extraction and final verification')
 
 

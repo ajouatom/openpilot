@@ -6,26 +6,23 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import urllib.request
 
-from refresh_sd_image import audit_unprovisioned, digest, refresh, run
-from update_host import fetch, verify_signature
+from refresh_sd_image import audit_unprovisioned, digest, run
+from update_host import verify_signature
 
-BASE_URL = 'https://upload.shind0.synology.me/downloads/jetson/v0.4.0-boot-preview/carrot-jetson.img.zst'
-BASE_SHA = 'b277f3c6318d5b3210eee6e6aa4e74e492f73ffe2f9a669e108822a7ceb6c614'
-RAW_SHA = 'b11f5601d3a713ad0de23315ee90daddf5452f8e548f2c87c8eeec28d321e55f'
-CACHED_SHA = '34312ff6d9ea216a947f725b80059cc140952992d0282391e50c6dea6796d36c'
-CACHED_RAW_SHA = 'b2645ce45a6e20a6932ae11338dd9cbf95af52309ebaf8e3a0131a962249886f'
+BASE_URL = 'https://upload.shind0.synology.me/downloads/jetson/v0.7.0-super-auto-sd-nvme-preview/carrot-jetson.img.zst'
+BASE_SHA = '771644c507b72e96ed5bd69967f8d24bc757b1bf0d7aaff84efab01244fa6743'
+RAW_SHA = 'fd73ab80fc635a02a6884ec422497f6be986d60535170f58254c20bbdaf2dfd9'
 
 
 def unpack_base(work, cached=None):
   import zstandard
   compressed = work / 'base.img.zst'
   if cached is None:
-    urllib.request.urlretrieve(BASE_URL, compressed)
+    run('curl', '-fsSL', '--speed-limit', '4096', '--speed-time', '60', '--retry', '5', '--retry-all-errors', '-C', '-', '-o', compressed, BASE_URL)
   else:
     shutil.copyfile(cached, compressed)
-  if digest(compressed) != (BASE_SHA if cached is None else CACHED_SHA):
+  if digest(compressed) != BASE_SHA:
     raise ValueError('Public R2 compressed image hash mismatch')
   image = work / 'carrot-jetson.img'
   h = hashlib.sha256()
@@ -38,7 +35,7 @@ def unpack_base(work, cached=None):
         else:
           target.write(block)
       target.truncate()
-  if image.stat().st_size != 40 * (1 << 30) or h.hexdigest() != (RAW_SHA if cached is None else CACHED_RAW_SHA):
+  if image.stat().st_size != 40 * (1 << 30) or h.hexdigest() != RAW_SHA:
     raise ValueError('Public R2 raw image hash mismatch')
   compressed.unlink()
   return image
@@ -50,11 +47,6 @@ def rebuild(work, manifest, cached=None):
   verify_signature(manifest)
   work.mkdir(parents=True)
   image = unpack_base(work, cached)
-  bundle = work / 'runtime.tar.gz'
-  model = work / 'model.onnx'
-  if cached is None:
-    fetch(manifest['bundle']['url'], bundle, manifest['bundle']['sha256'], manifest['bundle']['size'], None)
-    fetch(manifest['model']['url'], model, manifest['model']['sha256'], manifest['model']['size'], None)
   layout = json.loads(subprocess.check_output(['sfdisk', '--json', str(image)]))['partitiontable']
   parts = layout['partitions']
   if (layout['label'] != 'gpt' or len(parts) != 17 or parts[0]['start'] != 3188736
@@ -74,43 +66,38 @@ def rebuild(work, manifest, cached=None):
       mounted.append(path)
     if (data / 'identity').exists() or (setup / 'identity').exists():
       raise ValueError('Personal identity in base image')
-    if cached is None:
-      marker = refresh(root, setup, bundle)
-    else:
-      audit_unprovisioned(root, setup)
-      marker = json.loads((root / 'etc/carrot-jetlink-image.json').read_text())
-      if marker['source_commit'] != manifest['source_commit']:
-        raise ValueError('Cached image runtime differs from the signed manifest')
-      cached_model = root / 'opt/carrot-jetlink/cache/models' / (manifest['model']['sha256'][:16] + '.onnx')
-      if cached_model.stat().st_size != manifest['model']['size'] or digest(cached_model) != manifest['model']['sha256']:
-        raise ValueError('Cached model differs from the signed manifest')
-      shutil.copyfile(cached_model, model)
+    audit_unprovisioned(root, setup)
+    marker = json.loads((root / 'etc/carrot-jetlink-image.json').read_text())
+    if marker['source_commit'] != manifest['source_commit'] or marker['storage_format'] != 2:
+      raise ValueError('Expected the protected v0.7 Super image with the signed N16 runtime')
     source = Path(__file__).resolve().parent
-    from portable_initrd import configure as configure_portable, APP_UUID
+    from portable_initrd import APP_UUID
     if parts[0]['uuid'].lower() != APP_UUID:
       raise ValueError('Unexpected portable APP partition identity')
-    configure_portable(root, source)
-    from install_super_bootstrap import configure as configure_super
-    configure_super(root, source, work)
-    from install_boot_display import configure as configure_boot_display
-    configure_boot_display(root, source)
-    shutil.copyfile(source / 'protected_storage.py', root / 'usr/lib/carrot-jetlink-storage/protected_storage.py')
     runtime = root / 'opt/carrot-jetlink'
     from model_pin import read_spec
     spec = read_spec(runtime / 'current')
-    if spec['sha256'] != manifest['model']['sha256'] or spec['nbytes'] != model.stat().st_size:
-      raise ValueError('Image runtime and model contract differ')
-    # Only the new, mounted output image is changed. Discard reference-board
-    # TensorRT caches so the recipient builds for its own GPU at first startup.
-    cache = runtime / 'cache'
-    shutil.rmtree(cache)
-    (cache / 'models').mkdir(parents=True)
-    shutil.copyfile(model, cache / 'models' / (spec['sha256'][:16] + '.onnx'))
-    run('chown', '-R', '1000:1000', cache)
-    shutil.rmtree(data / 'runtime')
-    run('cp', '-a', runtime, data / 'runtime')
-    (data / 'runtime/protected-runtime.json').write_text(json.dumps({
-      'format': 1, 'preloaded_model': {'sha256': spec['sha256'], 'bytes': spec['nbytes']}}) + '\n')
+    if spec['sha256'] != manifest['model']['sha256'] or spec['nbytes'] != manifest['model']['size']:
+      raise ValueError('Image runtime and signed model differ')
+    hook = (source / 'sd_early_read.py').read_bytes() + b'\n'
+    if hashlib.sha256(hook).hexdigest() != '78b4bb5cef2ac1e9e04bb6eee02dfb6b75e9dca36c7d0d77f409b9c17563c890':
+      raise ValueError('Unexpected early read hook')
+    for tree in (runtime, data / 'runtime'):
+      target = tree / 'updater/update_host.py'
+      if not (tree / 'boot-update-required').is_file() or target.is_symlink():
+        raise ValueError('Unexpected updater layout')
+      if digest(target) != '551d1a4cc8ec7fa20f481093746dde9cb217a4a9d5e95e8fd052c7014e1291b9':
+        raise ValueError('Unrecognized updater')
+      raw = target.read_bytes()
+      cut = raw.index(b'\n"""\n') + 5
+      result = raw[:cut] + hook + raw[cut:]
+      compile(result, str(target), 'exec')
+      target.write_bytes(result)
+      if digest(target) != '768cd6745f6687b0a875883c006cf6a59efe5444087f565c3ea52ef6e59295b3':
+        raise ValueError('Early read hook not installed')
+    run('chroot', root, '/usr/bin/python3', '-I', '-B', '-S',
+        '/opt/carrot-jetlink/updater/update_host.py', '--read-cache-only')
+    marker['sd_early_read_sha256'] = hashlib.sha256(hook).hexdigest()
     marker.update(state='PROTECTED_CANDIDATE_NOT_BOOT_TESTED', storage_format=2,
                   boot_media=['microSD', 'M.2 NVMe'],
                   builder_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
@@ -175,7 +162,7 @@ def rebuild(work, manifest, cached=None):
   compressed = image.with_suffix('.img.zst')
   run('zstd', '-T2', '-3', image, '-o', compressed)
   marker.update(image_sha256=digest(image), compressed_bytes=compressed.stat().st_size,
-                compressed_sha256=digest(compressed), base_raw_sha256=RAW_SHA if cached is None else CACHED_RAW_SHA,
+                compressed_sha256=digest(compressed), base_raw_sha256=RAW_SHA,
                 bundle_sha256=manifest['bundle']['sha256'],
                 offline_checks={'runtime_imports': True, 'model_hashes': True, 'privacy': True,
                                 'filesystems': True, 'gpt': True, 'systemd_units': True,
