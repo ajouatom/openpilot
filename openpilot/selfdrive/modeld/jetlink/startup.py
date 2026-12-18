@@ -47,6 +47,23 @@ def initial_connection_wait(error, *, elapsed, ready_once, preparing):
           and (isinstance(error, (TimeoutError, LinkTimeout)) or no_reader))
 
 
+def same_signed_release(peer):
+  # Scheduling hint only. The boot gate still verifies the full signed
+  # manifest and the runtime still has to provide the requested model.
+  if peer.get('carrot_host') != 'jetson':
+    return False
+  key = 'usb_source_commit' if peer.get(CAPABILITY) is True else 'carrot_source_commit'
+  commit = peer.get(key)
+  if not isinstance(commit, str) or len(commit) != 40:
+    return False
+  try:
+    manifest = selected_release(RELEASE, required=True)
+    return (isinstance(manifest, dict) and not manifest.get('delivery') and
+            bool(manifest.get('signature')) and manifest.get('source_commit') == commit)
+  except (OSError, ValueError, KeyError, TypeError):
+    return False
+
+
 def wait_for_boot_update(client, peer, wifi, connected, publish, sleep=time.sleep):
   if peer.get('carrot_host') != 'jetson' or peer.get(CAPABILITY) is not True:
     return

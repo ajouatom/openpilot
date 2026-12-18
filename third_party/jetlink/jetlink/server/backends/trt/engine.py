@@ -79,8 +79,15 @@ class TrtEngine:
     if device is not None:
       cudart.set_device(device)
     self.runtime = trt.Runtime(self.logger)
+    from jetlink import plan_warmup
+    plan_warmup.stop.set()
+    started = time.monotonic()
     with open(plan_path, 'rb') as f:
-      self.engine = self.runtime.deserialize_cuda_engine(f.read())
+      plan = f.read()
+    read = time.monotonic()
+    self.engine = self.runtime.deserialize_cuda_engine(plan)
+    del plan
+    logging.getLogger('jetlink.trt').info('jetlink_boot plan_read=%.3f deserialize=%.3f', read-started, time.monotonic()-read)
     if self.engine is None:
       raise RuntimeError(f"failed to deserialize engine {plan_path}")
     self.context = self.engine.create_execution_context()
