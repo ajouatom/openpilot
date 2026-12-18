@@ -17,6 +17,7 @@ impl Update {
         stopped: watch::Receiver<bool>,
     ) -> Result<(bool, bool, String), UpdateFailure> {
         let unchanged = || (false, false, String::new());
+        let _git_status = self.pull.service.preempt_and_hold().await;
         let repository = self.pull.service.repository();
         let lock = Arc::new(
             OpenOptions::new()
@@ -35,6 +36,7 @@ impl Update {
                 )
             },
         )?;
+        drop(_git_status);
         if !(self.policy.ready)() {
             return Ok(unchanged());
         }

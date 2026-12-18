@@ -93,7 +93,7 @@ impl Vehicle for Mock {
         state.set_v_ego(speed);
         state.set_v_ego_raw(speed);
         state.reborrow().init_cruise_state();
-        self.out.set_root(state.into_reader())?;
+        crate::core::replace_root(&mut self.out, state.into_reader())?;
         Ok(message)
     }
     fn init(&mut self, _: &mut impl StartupIo) -> Result<(), Error> {
@@ -108,7 +108,7 @@ impl Vehicle for Mock {
         })
     }
     fn commit_state(&mut self, state: car_state::Reader<'_>) -> Result<(), Error> {
-        self.out.set_root(state)?;
+        crate::core::replace_root(&mut self.out, state)?;
         Ok(())
     }
     fn set_soft_hold(&mut self, _: i16) {}

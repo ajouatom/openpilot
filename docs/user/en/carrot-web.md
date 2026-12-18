@@ -270,6 +270,8 @@ driving only the engine already loaded on the Jetson is used; another model is p
 (the driving screen shows `jetSON 시동 끄고 모델 준비 필요`). On the C3 and the comma four the driving screen badge
 reads `jetSON 사용 중` (green) while the Jetson drives and `jetSON 모델 전환 대기` while it is ready and waits to
 take over.
+Connection and preparation failures are also recorded in `/data/jetlink/jetlink.log` and tmux
+diagnostic uploads.
 
 ### Navigation map and destination search (`/navigation`)
 

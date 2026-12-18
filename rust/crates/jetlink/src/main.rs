@@ -201,6 +201,7 @@ impl Link {
 fn publish_link(
     socket: &Path,
     link: Option<&Link>,
+    fallback_status: Option<&serde_json::Value>,
     configured: TransportMode,
     state: &str,
     detail: &str,
@@ -208,6 +209,7 @@ fn publish_link(
 ) -> Result<(), Error> {
     let mut value = link
         .and_then(|link| link.status.lock().ok().map(|value| value.clone()))
+        .or_else(|| fallback_status.cloned())
         .unwrap_or_else(|| serde_json::json!({}));
     let transport = if link.is_some_and(|link| link.tcp.load(Ordering::Acquire)) {
         "ios"
@@ -289,8 +291,9 @@ fn run() -> Result<(), EntryError> {
                 "USB input-current helper requires root",
             ));
         }
-        let cut = jetlink_power::cut_input(
+        let cut = jetlink_power::cut_input_with_supply(
             Path::new(jetlink_power::POWER_ROLE),
+            Some(Path::new(jetlink_power::SUPPLY_VOLTAGE_MV)),
             Path::new(jetlink_power::VOTER),
         )?;
         std::process::exit(if cut == jetlink_power::Cut::Applied {
@@ -428,12 +431,25 @@ fn run() -> Result<(), EntryError> {
     let mut failed = false;
     let mut failure_detail = String::new();
     let mut count = 0;
+    openpilot_jetlink::diag::log(
+        Some(&cache),
+        format!(
+            "jetlinkd start: transport={transport_mode:?} protocol={protocol_setting} orin_pick={} cache={}",
+            openpilot_jetlink::jetson_pick::read(&cache).unwrap_or_else(|_| "?".into()),
+            cache.display()
+        ),
+    );
     while !stop.load(Ordering::Acquire) {
         // Carrot: no setting gates the link; a USB host attaching starts it.
         if agnos {
             let now = clock.elapsed().as_secs_f64();
             let power = physical::role(Path::new(jetlink_power::POWER_ROLE));
-            input_power.step(now, power.as_deref(), cut_input);
+            input_power.step_with_supply(
+                now,
+                power.as_deref(),
+                jetlink_power::read_voltage_mv(Path::new(jetlink_power::SUPPLY_VOLTAGE_MV)),
+                cut_input,
+            );
             // A phone that powers the port leaves the comma as host; ask for the device role.
             let data = physical::role(Path::new(physical::DATA_ROLE));
             match device_role.step(
@@ -476,6 +492,20 @@ fn run() -> Result<(), EntryError> {
                 .as_ref()
                 .and_then(|server| server.error.lock().ok().map(|error| error.clone()))
                 .unwrap_or_default();
+            if !error.is_empty() {
+                openpilot_jetlink::diag::log_dedup(
+                    Some(&cache),
+                    format!(
+                        "session lost (proto=v{}, hello_failed={hello_failed}): {error}",
+                        protocol.version as u16
+                    ),
+                );
+            } else {
+                openpilot_jetlink::diag::log_dedup(
+                    Some(&cache),
+                    "usb cable detached; tearing down session",
+                );
+            }
             if attached && !error.is_empty() {
                 let now = openpilot_jetlink::now_ns() as f64 / 1e9;
                 let stage = if error.ends_with(openpilot_jetlink::client::RUNTIME_HANDOFF) {
@@ -524,7 +554,15 @@ fn run() -> Result<(), EntryError> {
                     usb_mode = false;
                     grace = Duration::from_secs(5);
                 } else if hello_failed && !selected_tcp {
+                    let prev_proto = protocol.version as u16;
                     protocol.handshake_failed();
+                    let next_proto = protocol.version as u16;
+                    if prev_proto != next_proto {
+                        openpilot_jetlink::diag::log_dedup(
+                            Some(&cache),
+                            format!("hello failed on v{prev_proto}; switching to v{next_proto}"),
+                        );
+                    }
                     usb_probes += 1;
                     grace = if transport_mode == TransportMode::Auto {
                         next_grace(&mut usb_probes, protocol_setting == "auto")
@@ -568,6 +606,7 @@ fn run() -> Result<(), EntryError> {
                     publish_link(
                         &socket,
                         None,
+                        None,
                         transport_mode,
                         "connecting",
                         "",
@@ -593,6 +632,7 @@ fn run() -> Result<(), EntryError> {
                         if effective_transport.composite() {
                             publish_link(
                                 &socket,
+                                None,
                                 None,
                                 transport_mode,
                                 "connecting",
@@ -641,6 +681,10 @@ fn run() -> Result<(), EntryError> {
         if let Err(error) = result {
             failed = true;
             failure_detail = error.to_string();
+            openpilot_jetlink::diag::log_dedup(
+                Some(&cache),
+                format!("setup error: {failure_detail}"),
+            );
             reconnect_at = Instant::now() + setup_backoff(&failure_detail);
             if transport_mode == TransportMode::Auto
                 && effective_transport.composite()
@@ -675,6 +719,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                None,
                 transport_mode,
                 if failed { "blocked" } else { "retrying" },
                 &failure_detail,
@@ -724,6 +769,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                None,
                 transport_mode,
                 state,
                 &detail,
@@ -734,6 +780,7 @@ fn run() -> Result<(), EntryError> {
             publish_link(
                 &socket,
                 link.as_ref(),
+                None,
                 transport_mode,
                 "blocked",
                 &failure_detail,

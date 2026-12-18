@@ -132,11 +132,25 @@ pub enum Outcome {
     Failed { code: String, detail: String },
 }
 
+/// Raw reply handed off by the driving loop so half-precision decoding runs on
+/// the auxiliary caller thread rather than stalling driving frames.
+enum PendingOutcome {
+    Done {
+        head: Value,
+        blob: Vec<u8>,
+        half: bool,
+    },
+    Failed {
+        code: String,
+        detail: String,
+    },
+}
+
 struct Job {
     id: u64,
     sha256: String,
-    outputs: Vec<String>,
-    input: Vec<u8>,
+    /// Pre-encoded `MSG_REQ` payload built off the driving thread.
+    payload: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -150,7 +164,7 @@ struct Inner {
     hashes: HashMap<PathBuf, (u64, SystemTime, String)>,
     waiting: VecDeque<Job>,
     sent: HashMap<u64, Instant>,
-    results: HashMap<u64, Outcome>,
+    results: HashMap<u64, PendingOutcome>,
     next_id: u64,
 }
 
@@ -160,21 +174,35 @@ pub struct Hub {
     changed: Condvar,
 }
 
+const U8_TO_F32: [f32; 256] = {
+    let mut table = [0.0f32; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = (i as f32) / 255.0;
+        i += 1;
+    }
+    table
+};
+
 /// `input` (float32 bytes) as uint8 when every value is a byte / 255, as
 /// xiaoge prepares its images; None when any is not, so it goes as float32.
 fn exact_u8(input: &[u8]) -> Option<Vec<u8>> {
     if input.len() % 4 != 0 {
         return None;
     }
-    input
-        .chunks_exact(4)
-        .map(|b| {
-            let value = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            let byte = (value * 255.0).round();
-            ((0.0..=255.0).contains(&byte) && f32::from(byte as u8) / 255.0 == value)
-                .then_some(byte as u8)
-        })
-        .collect()
+    let mut out = Vec::with_capacity(input.len() / 4);
+    for b in input.chunks_exact(4) {
+        let value = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if !(0.0..=1.0).contains(&value) {
+            return None;
+        }
+        let byte = (value * 255.0 + 0.5) as usize;
+        if byte > 255 || U8_TO_F32[byte] != value {
+            return None;
+        }
+        out.push(byte as u8);
+    }
+    Some(out)
 }
 
 /// IEEE half to single precision, every value (subnormals, infinities, NaN).
@@ -208,6 +236,13 @@ fn f16_to_f32_bytes(blob: &[u8]) -> Vec<u8> {
 
 fn failed(code: &str, detail: impl Into<String>) -> Outcome {
     Outcome::Failed {
+        code: code.into(),
+        detail: detail.into(),
+    }
+}
+
+fn pending_failed(code: &str, detail: impl Into<String>) -> PendingOutcome {
+    PendingOutcome::Failed {
         code: code.into(),
         detail: detail.into(),
     }
@@ -250,7 +285,7 @@ impl Hub {
             for id in ids {
                 inner
                     .results
-                    .insert(id, failed("unavailable", "the App link closed"));
+                    .insert(id, pending_failed("unavailable", "the App link closed"));
             }
         }
         drop(guard);
@@ -342,6 +377,36 @@ impl Hub {
             // until then each frame runs on the comma.
             _ => return failed("loading", "the App is getting the model"),
         }
+        let compact = inner.compact;
+        inner.next_id += 1;
+        let id = inner.next_id;
+        drop(inner);
+
+        // Encode (and compact float32 -> uint8) on the caller thread, outside
+        // the mutex, so the driving thread's `after_reply` never burns CPU
+        // scanning megabyte camera tensors.
+        let mut head = json!({"id": id, "sha256": sha, "outputs": outputs});
+        let bytes = compact.then(|| exact_u8(&input)).flatten();
+        if compact {
+            head["outputs_dtype"] = json!("f16");
+        }
+        if bytes.is_some() {
+            head["input"] = json!("u8");
+        }
+        let payload = match encode(&head, &[bytes.as_deref().unwrap_or(&input)]) {
+            Ok(bytes) => bytes,
+            Err(error) => return failed("encode", error.to_string()),
+        };
+
+        let mut inner = self.lock();
+        if !inner.live || inner.compact != compact {
+            return failed("unavailable", "the App link closed");
+        }
+        match inner.models.get(&sha).map(|m| &m.state) {
+            Some(State::Failed(detail)) => return failed("model_failed", detail.clone()),
+            Some(State::Ready) => {}
+            _ => return failed("loading", "the App is getting the model"),
+        }
         // One job per model: a newer frame replaces one not sent yet.
         let mut superseded = Vec::new();
         inner.waiting.retain(|job| {
@@ -351,23 +416,31 @@ impl Hub {
             }
             keep
         });
-        for id in superseded {
+        for old_id in superseded {
             inner
                 .results
-                .insert(id, failed("superseded", "a newer frame replaced it"));
+                .insert(old_id, pending_failed("superseded", "a newer frame replaced it"));
         }
-        inner.next_id += 1;
-        let id = inner.next_id;
         inner.waiting.push_back(Job {
             id,
             sha256: sha,
-            outputs,
-            input,
+            payload,
         });
         self.changed.notify_all();
         loop {
-            if let Some(outcome) = inner.results.remove(&id) {
-                return outcome;
+            if let Some(pending) = inner.results.remove(&id) {
+                drop(inner);
+                return match pending {
+                    PendingOutcome::Done { head, blob, half } => Outcome::Done {
+                        head,
+                        blob: if half {
+                            f16_to_f32_bytes(&blob)
+                        } else {
+                            blob
+                        },
+                    },
+                    PendingOutcome::Failed { code, detail } => Outcome::Failed { code, detail },
+                };
             }
             let now = Instant::now();
             if now >= deadline {
@@ -451,30 +524,7 @@ impl Hub {
             .position(|job| ready(&inner, &job.sha256))?;
         let job = inner.waiting.remove(index)?;
         inner.sent.insert(job.id, Instant::now());
-        let mut head = json!({"id": job.id, "sha256": job.sha256, "outputs": job.outputs});
-        // xiaoge's inputs are bytes / 255 in float32: as uint8 they are a
-        // quarter of the bytes and the App rebuilds the same floats. Outputs
-        // in float16 halve the lane model's 2 MB reply; the App's GPU runs
-        // in float16 anyway.
-        let bytes = inner.compact.then(|| exact_u8(&job.input)).flatten();
-        if inner.compact {
-            head["outputs_dtype"] = json!("f16");
-        }
-        if bytes.is_some() {
-            head["input"] = json!("u8");
-        }
-        match encode(&head, &[bytes.as_deref().unwrap_or(&job.input)]) {
-            Ok(bytes) => Some((MSG_REQ, bytes)),
-            Err(error) => {
-                inner.sent.remove(&job.id);
-                inner
-                    .results
-                    .insert(job.id, failed("encode", error.to_string()));
-                drop(inner);
-                self.changed.notify_all();
-                None
-            }
-        }
+        Some((MSG_REQ, job.payload))
     }
 
     /// AUX_STATE or AUX_RESP from the App.
@@ -515,7 +565,7 @@ impl Hub {
                     for id in ids {
                         inner
                             .results
-                            .insert(id, failed("model_failed", detail.clone()));
+                            .insert(id, pending_failed("model_failed", detail.clone()));
                     }
                 }
             }
@@ -533,16 +583,13 @@ impl Hub {
                     if let Some(fields) = head.as_object_mut() {
                         fields.remove("outputs_dtype");
                     }
-                    Outcome::Done {
+                    PendingOutcome::Done {
                         head,
-                        blob: if half {
-                            f16_to_f32_bytes(blob)
-                        } else {
-                            blob.to_vec()
-                        },
+                        blob: blob.to_vec(),
+                        half,
                     }
                 } else {
-                    failed(
+                    pending_failed(
                         head["error"].as_str().unwrap_or("failed"),
                         head["detail"].as_str().unwrap_or_default(),
                     )
@@ -690,6 +737,10 @@ mod tests {
         let mut odd = image.clone();
         odd[..4].copy_from_slice(&0.123f32.to_le_bytes());
         assert!(exact_u8(&odd).is_none());
+        // Out-of-range and non-finite inputs also stay float32.
+        for bad in [-0.1f32, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(exact_u8(&bad.to_le_bytes()).is_none());
+        }
         for (half, value) in [
             (0x3c00u16, 1.0f32),
             (0xc000, -2.0),
@@ -705,6 +756,71 @@ mod tests {
             f16_to_f32_bytes(&0x3c00u16.to_le_bytes()),
             1.0f32.to_le_bytes()
         );
+    }
+
+    #[test]
+    fn compact_job_encodes_u8_and_decodes_f16_off_driving_thread() {
+        let (_dir, path) = model();
+        let hub = Arc::new(Hub::default());
+        hub.set_link(true, true);
+        let _ = hub.run(&path, vec![], vec![0; 4], Duration::from_millis(1));
+        let (_, load) = hub.next_outbound().unwrap();
+        let sha = decode(&load).unwrap().0["sha256"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        hub.deliver(MSG_STATE, &state(&sha, "ready"));
+
+        let input: Vec<u8> = [0u8, 128, 255]
+            .into_iter()
+            .flat_map(|b| (f32::from(b) / 255.0).to_le_bytes())
+            .collect();
+        let worker = {
+            let hub = Arc::clone(&hub);
+            let path = path.clone();
+            thread::spawn(move || {
+                hub.run(&path, vec!["out".into()], input, Duration::from_secs(2))
+            })
+        };
+        let request = loop {
+            if let Some(message) = hub.next_outbound() {
+                break message;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(request.0, MSG_REQ);
+        let (head, payload_input) = decode(&request.1).unwrap();
+        assert_eq!(head["input"], "u8");
+        assert_eq!(head["outputs_dtype"], "f16");
+        assert_eq!(payload_input, [0u8, 128, 255]);
+
+        // Reply in float16 (1.0 = 0x3c00, -2.0 = 0xc000); Hub::run restores float32.
+        let half_blob: Vec<u8> = [0x3c00u16, 0xc000]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let reply = encode(
+            &json!({
+                "id": head["id"],
+                "ok": true,
+                "outputs_dtype": "f16",
+                "outputs": [{"name": "out", "shape": [2]}]
+            }),
+            &[&half_blob],
+        )
+        .unwrap();
+        hub.deliver(MSG_RESP, &reply);
+        match worker.join().unwrap() {
+            Outcome::Done { head, blob } => {
+                assert!(head.get("outputs_dtype").is_none());
+                let expected: Vec<u8> = [1.0f32, -2.0]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect();
+                assert_eq!(blob, expected);
+            }
+            other => panic!("{other:?}"),
+        }
     }
     #[test]
     fn payload_round_trips() {

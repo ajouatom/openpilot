@@ -241,9 +241,37 @@ impl<T: Transport> Client<T> {
                     }
                 }
                 if let Some(addresses) = health["addresses"].as_array() {
-                    compact.insert("addresses".into(), Value::Array(addresses.iter().take(8).filter_map(|entry| entry["address"].as_str()).map(|address| json!({"address":address.chars().take(80).collect::<String>()})).collect()));
+                    compact.insert(
+                        "addresses".into(),
+                        Value::Array(
+                            addresses
+                                .iter()
+                                .take(8)
+                                .filter_map(|entry| {
+                                    let address = entry["address"].as_str()?;
+                                    let mut item = serde_json::Map::new();
+                                    item.insert(
+                                        "address".into(),
+                                        json!(address.chars().take(80).collect::<String>()),
+                                    );
+                                    if let Some(iface) = entry["interface"].as_str() {
+                                        item.insert(
+                                            "interface".into(),
+                                            json!(iface.chars().take(32).collect::<String>()),
+                                        );
+                                    }
+                                    Some(Value::Object(item))
+                                })
+                                .collect(),
+                        ),
+                    );
                 }
-                value["telemetry"] = json!({"carrot_health":compact});
+                let mut tel = serde_json::Map::new();
+                tel.insert("carrot_health".into(), Value::Object(compact));
+                if let Some(connected) = telemetry["carrot_hud_connected"].as_bool() {
+                    tel.insert("carrot_hud_connected".into(), json!(connected));
+                }
+                value["telemetry"] = Value::Object(tel);
                 value["telemetry_updated"] = json!(crate::now_ns() as f64 / 1e9);
             }
         }
@@ -294,14 +322,17 @@ impl<T: Transport> Client<T> {
         self.report("ready", "ready", None, Some(&state));
         Ok(())
     }
-    /// A pick made on the comma that the App has not heard, while in P,
+    /// A pick made on the comma that the App or Jetson has not heard, while in P,
     /// stopped and disengaged (`crate::park`): the link rejoins so the next
     /// hello carries it. Only a pick not named before counts.
     fn picked_in_park(&self) -> bool {
         let Some(app) = &self.app else {
             return false;
         };
-        if self.transport.version() != wire::Version::V3 || !crate::park::in_park() {
+        if !crate::park::in_park() {
+            return false;
+        }
+        if self.transport.version() != wire::Version::V3 {
             return false;
         }
         let picked = crate::app_pick::current(&app.cache).map(|pick| pick.at);
@@ -423,14 +454,22 @@ impl<T: Transport> Client<T> {
         loop {
             match state["state"].as_str() {
                 Some("ready") => break,
-                Some("failed" | "need_upload") => {
-                    return Err(Error::Contract("App engine unavailable"))
+                Some(bad @ ("failed" | "need_upload")) => {
+                    let detail = state["detail"].as_str().unwrap_or("").trim();
+                    if !detail.is_empty() {
+                        return Err(Error::Peer(format!(
+                            "engine {bad}: {}",
+                            crate::diag::sanitize(detail)
+                        )));
+                    }
+                    return Err(Error::Contract("App engine unavailable"));
                 }
                 _ => {}
             }
             let message = self.receive_setup(deadline)?;
             if message.header.kind == 14 {
-                return Err(Error::Contract("App engine error"));
+                let detail = peer_error_detail(&message.payload);
+                return Err(Error::Peer(format!("App engine error: {detail}")));
             }
             if message.header.kind == 4 {
                 let candidate: Value = serde_json::from_slice(&message.payload)?;
@@ -458,11 +497,33 @@ impl<T: Transport> Client<T> {
     /// greeted us; a display failure never affects the model link.
     fn start_hud(&mut self, hello: &Value) {
         self.hud = None;
+        let cache = self.app.as_ref().map(|app| app.cache.as_path());
+        let caps = format!(
+            "hud_v1={} hud_usb_v2={} hud_wifi_v1={} navi_v1={} navi_pump_v1={}",
+            hello[crate::hud::CAPABILITY] == true,
+            hello[crate::hud::USB_CAPABILITY] == true,
+            hello[crate::hud::WIFI_CAPABILITY] == true,
+            hello[crate::hud::navi::CAPABILITY] == true,
+            hello[crate::hud::navi::PUMP_CAPABILITY] == true,
+        );
         if let Some(policy) = crate::hud::policy(hello) {
-            match crate::hud::Hud::spawn(policy) {
-                Ok(hud) => self.hud = Some(hud),
-                Err(error) => eprintln!("jetlink HUD unavailable: {error}"),
+            match crate::hud::Hud::spawn_with_log(policy, cache.map(std::path::Path::to_path_buf)) {
+                Ok(hud) => {
+                    crate::diag::log(
+                        cache,
+                        format!(
+                            "hud started: navi={} nav_map={} early_media={} tail={:?} ({caps})",
+                            policy.navi, policy.nav_map, policy.early_media, policy.tail
+                        ),
+                    );
+                    self.hud = Some(hud);
+                }
+                Err(error) => {
+                    crate::diag::log(cache, format!("hud spawn failed: {error} ({caps})"));
+                }
             }
+        } else if hello["carrot_host"] == "jetson" || hello[crate::hud::CAPABILITY] == true {
+            crate::diag::log(cache, format!("hud disabled by policy ({caps})"));
         }
     }
     fn observe_hud(&mut self, state: &Value) {
@@ -608,7 +669,10 @@ impl<T: Transport> Client<T> {
                 }
             }
             if message.header.kind == 14 {
-                return Err(Error::Contract("peer error"));
+                let detail = peer_error_detail(&message.payload);
+                let cache = self.app.as_ref().map(|app| app.cache.as_path());
+                crate::diag::log(cache, format!("peer ERROR (expect kind={kind}): {detail}"));
+                return Err(Error::Peer(format!("peer error: {detail}")));
             }
             // Progress, engine notifications, and replies abandoned by an earlier call do not acquire this request's identity.
         }
@@ -619,14 +683,70 @@ impl<T: Transport> Client<T> {
         sequence: u32,
         deadline: Deadline,
     ) -> Result<Message, Error> {
+        let mut last_stage = String::new();
+        let mut last_bucket = -1;
         loop {
             let message = self.receive_setup(deadline)?;
             if message.header.kind == kind && message.header.sequence == sequence {
                 return Ok(message);
             }
-            if message.header.kind == 14 {
-                return Err(Error::Contract("preparation peer error"));
+            if message.header.kind == 11 {
+                self.observe_progress(&message.payload, None, &mut last_stage, &mut last_bucket);
             }
+            if message.header.kind == 14 {
+                let detail = peer_error_detail(&message.payload);
+                let cache = self.app.as_ref().map(|app| app.cache.as_path());
+                crate::diag::log(
+                    cache,
+                    format!("peer preparation ERROR (expect kind={kind}): {detail}"),
+                );
+                return Err(Error::Peer(format!("preparation peer error: {detail}")));
+            }
+        }
+    }
+    fn observe_progress(
+        &self,
+        payload: &[u8],
+        selected: Option<&str>,
+        last_stage: &mut String,
+        last_bucket: &mut i32,
+    ) {
+        let Ok(progress) = serde_json::from_slice::<Value>(payload) else {
+            return;
+        };
+        let stage = progress["stage"].as_str().unwrap_or("").trim();
+        if stage.is_empty() {
+            return;
+        }
+        let frac = progress["frac"].as_f64().filter(|v| v.is_finite());
+        let msg = progress["msg"].as_str().unwrap_or("").trim();
+        let label = if msg.is_empty() { stage } else { msg };
+        if let Ok(mut value) = self.status.lock() {
+            value["state"] = json!("loading");
+            if let Some(sha) = selected {
+                value["sha256"] = json!(sha);
+                value["model"] = json!(crate::status::model_name(sha));
+            }
+            value["preparation"] = json!({
+                "stage": stage.chars().take(40).collect::<String>(),
+                "fraction": frac.map(|v| v.clamp(0.0, 1.0)),
+                "message": label.chars().take(200).collect::<String>(),
+            });
+        }
+        let bucket = frac.map_or(-1, |v| ((v.clamp(0.0, 1.0) * 100.0) as i32) / 25);
+        if stage != last_stage.as_str() || bucket > *last_bucket {
+            *last_stage = stage.to_owned();
+            *last_bucket = bucket;
+            let cache = self.app.as_ref().map(|app| app.cache.as_path());
+            let pct = frac.map_or_else(String::new, |v| {
+                format!(" {:.0}%", v.clamp(0.0, 1.0) * 100.0)
+            });
+            let detail = if msg.is_empty() {
+                String::new()
+            } else {
+                format!(" ({msg})")
+            };
+            crate::diag::log(cache, format!("peer progress: {stage}{pct}{detail}"));
         }
     }
     fn connect_inner(&mut self) -> Result<Identity, Error> {
@@ -672,6 +792,27 @@ impl<T: Transport> Client<T> {
         } else {
             "tcp"
         };
+        let cache_dir = self.app.as_ref().map(|app| app.cache.clone());
+        let loaded_short = hello["loaded"]
+            .as_str()
+            .map(|sha| sha.chars().take(12).collect::<String>())
+            .unwrap_or_else(|| "none".into());
+        let commit_short = hello["carrot_source_commit"]
+            .as_str()
+            .map(|sha| sha.chars().take(12).collect::<String>())
+            .unwrap_or_else(|| "none".into());
+        crate::diag::log(
+            cache_dir.as_deref(),
+            format!(
+                "hello: path={path} proto=v{} host={} commit={commit_short} backend={} device={} loaded={loaded_short} stateful_v2={} nav_u8={}",
+                self.transport.version() as u16,
+                hello["carrot_host"].as_str().unwrap_or("none"),
+                hello["backend"].as_str().unwrap_or("?"),
+                hello["device"].as_str().unwrap_or("?"),
+                hello["stateful_v2"] == true,
+                hello["carrot_nav_u8_v1"] == true,
+            ),
+        );
         let follows_app = crate::peer::classify(&hello, path).is_some()
             && self.transport.version() == wire::Version::V3;
         if self.transport.version() == wire::Version::V3
@@ -682,6 +823,8 @@ impl<T: Transport> Client<T> {
                 "select and prepare a driving model in the App",
             ));
         }
+        let fallback =
+            crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes())?;
         // The App answers with the newer of its pick and ours; when that is
         // ours, ask for it whatever the App has loaded (hot swap), else
         // follow the App's own choice. A Jetson runs the model library's
@@ -704,6 +847,15 @@ impl<T: Transport> Client<T> {
                 && (hello["stateful_v2"] != true
                     || model.spec.navigation() && hello["carrot_nav_u8_v1"] != true)
             {
+                crate::diag::log_dedup(
+                    cache_dir.as_deref(),
+                    format!(
+                        "orin refused ({}): host lacks v2 stateful support (stateful_v2={}, nav_u8={})",
+                        model.name,
+                        hello["stateful_v2"] == true,
+                        hello["carrot_nav_u8_v1"] == true
+                    ),
+                );
                 return Err(Error::Contract("Orin host lacks v2 stateful support"));
             }
             // carrot's prepare_jetson: onroad only a resident engine is used; a
@@ -728,6 +880,17 @@ impl<T: Transport> Client<T> {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
+            crate::diag::log(
+                cache_dir.as_deref(),
+                format!(
+                    "orin select: {} ({}, {}, {} MB) loaded={}",
+                    model.name,
+                    model.model,
+                    &model.spec.sha256[..12],
+                    model.spec.nbytes >> 20,
+                    hello["loaded"] == model.spec.sha256
+                ),
+            );
         }
         let ours = orin
             .as_ref()
@@ -757,8 +920,6 @@ impl<T: Transport> Client<T> {
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
         crate::selection::approved(&app.cache)?;
-        let fallback =
-            crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes())?;
         let selected = if let Some(pick) = &ours {
             pick.spec.sha256.clone()
         } else if follows_app {
@@ -771,6 +932,10 @@ impl<T: Transport> Client<T> {
         };
         if !valid_sha(&selected) {
             return Err(Error::Contract("App loaded model identity"));
+        }
+        if let Ok(mut value) = self.status.lock() {
+            value["sha256"] = json!(selected);
+            value["model"] = json!(crate::status::model_name(&selected));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -800,6 +965,16 @@ impl<T: Transport> Client<T> {
         )?;
         let mut state: Value =
             serde_json::from_slice(&self.expect_setup(4, seq, deadline)?.payload)?;
+        crate::diag::log(
+            cache_dir.as_deref(),
+            format!(
+                "engine_req {} ({}): state={} detail={}",
+                crate::status::model_name(&selected),
+                &selected[..12],
+                state["state"].as_str().unwrap_or("?"),
+                state["detail"].as_str().unwrap_or(""),
+            ),
+        );
         if state["state"] == "need_upload" {
             if let Some(pick) = &ours {
                 if orin.is_some() {
@@ -813,6 +988,10 @@ impl<T: Transport> Client<T> {
                     // A cable pulled mid-way is not the pick's fault.
                     Err(Error::Closed) => return Err(Error::Closed),
                     Err(error) => {
+                        crate::diag::log(
+                            cache_dir.as_deref(),
+                            format!("upload_picked_model failed for {}: {error}", pick.name),
+                        );
                         if let (None, Some(app)) = (&orin, &self.app) {
                             crate::app_pick::failed(&app.cache, pick);
                         }
@@ -825,12 +1004,34 @@ impl<T: Transport> Client<T> {
             }
         }
         let deadline = Deadline::after(Duration::from_secs(900))?;
+        let mut progress_stage = String::new();
+        let mut progress_bucket = -1;
         loop {
             match state["state"].as_str() {
                 Some("ready") => break,
-                Some("failed" | "need_upload") => {
+                Some(bad @ ("failed" | "need_upload")) => {
                     if let (None, Some(pick), Some(app)) = (&orin, &ours, &self.app) {
                         crate::app_pick::failed(&app.cache, pick);
+                    }
+                    let detail = state["detail"].as_str().unwrap_or("").trim();
+                    crate::diag::log(
+                        cache_dir.as_deref(),
+                        format!(
+                            "engine {} ({}) state={bad}: {}",
+                            crate::status::model_name(&selected),
+                            &selected[..12],
+                            if detail.is_empty() {
+                                "no detail"
+                            } else {
+                                detail
+                            }
+                        ),
+                    );
+                    if !detail.is_empty() {
+                        return Err(Error::Peer(format!(
+                            "engine {bad}: {}",
+                            crate::diag::sanitize(detail)
+                        )));
                     }
                     return Err(Error::Contract("App engine unavailable"));
                 }
@@ -838,12 +1039,35 @@ impl<T: Transport> Client<T> {
             }
             self.require_setup()?;
             let message = self.receive_setup(deadline)?;
+            if message.header.kind == 11 {
+                self.observe_progress(
+                    &message.payload,
+                    Some(&selected),
+                    &mut progress_stage,
+                    &mut progress_bucket,
+                );
+                continue;
+            }
             if message.header.kind == 14 {
-                return Err(Error::Contract("App engine error"));
+                let detail = peer_error_detail(&message.payload);
+                crate::diag::log(
+                    cache_dir.as_deref(),
+                    format!("peer ERROR while preparing {}: {detail}", &selected[..12]),
+                );
+                return Err(Error::Peer(format!("App engine error: {detail}")));
             }
             if message.header.kind == 4 {
                 let candidate: Value = serde_json::from_slice(&message.payload)?;
                 if candidate["sha256"].is_null() || candidate["sha256"] == selected {
+                    crate::diag::log(
+                        cache_dir.as_deref(),
+                        format!(
+                            "engine update {}: state={} detail={}",
+                            &selected[..12],
+                            candidate["state"].as_str().unwrap_or("?"),
+                            candidate["detail"].as_str().unwrap_or(""),
+                        ),
+                    );
                     state = candidate;
                 }
             }
@@ -860,21 +1084,27 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("a stateful v2 graph requires a Jetson"));
         }
         if session.spec.sha256 != selected || bytes != 0 && session.spec.nbytes != bytes {
+            crate::diag::log(
+                cache_dir.as_deref(),
+                format!(
+                    "engine identity mismatch: got {} ({} B), expected {} ({bytes} B)",
+                    &session.spec.sha256[..12.min(session.spec.sha256.len())],
+                    session.spec.nbytes,
+                    &selected[..12]
+                ),
+            );
             return Err(Error::Contract("App engine identity/extent changed"));
         }
         if let Some(model) = &orin {
             // Sidecars may encode full Python slices with a third null step.
-            if session.spec.input_shapes != model.spec.input_shapes
-                || session.spec.output_shapes != model.spec.output_shapes
-                || session.spec.checkpoint != model.spec.checkpoint
-                || session.spec.output_slices.len() != model.spec.output_slices.len()
-                || model
-                    .spec
-                    .output_slices
-                    .keys()
-                    .any(|k| session.spec.range(k).ok() != model.spec.range(k).ok())
-            {
-                return Err(Error::Contract("Orin N16 graph contract mismatch"));
+            if let Some(diff) = orin_contract_mismatch(&session.spec, &model.spec) {
+                crate::diag::log(
+                    cache_dir.as_deref(),
+                    format!("orin graph contract mismatch for {}: {diff}", model.name),
+                );
+                return Err(Error::Peer(format!(
+                    "Orin graph contract mismatch ({diff})"
+                )));
             }
         }
         if selected == fallback.sha256 && session.spec != fallback {
@@ -925,6 +1155,9 @@ impl<T: Transport> Client<T> {
                 .take(200)
                 .collect(),
         );
+        let output_count = session.spec.output_count()?;
+        let has_noo_aux = session.spec.output_slices.contains_key("noo_aux");
+        let ready_sha = session.spec.sha256.clone();
         let packed = vec![0.; session.packed_count()];
         self.session = Some(session);
         self.ready = true;
@@ -951,6 +1184,15 @@ impl<T: Transport> Client<T> {
         self.telemetry_at = 0;
         self.idle_at = crate::now_ns().saturating_add(2_000_000_000);
         self.report("ready", "ready", None, None);
+        crate::diag::log(
+            cache_dir.as_deref(),
+            format!(
+                "ready: {} ({}) proto=v{} outputs={output_count} noo_aux={has_noo_aux}",
+                crate::status::model_name(&ready_sha),
+                &ready_sha[..12],
+                self.transport.version() as u16
+            ),
+        );
         Ok(identity)
     }
     fn connect_legacy(&mut self) -> Result<Identity, Error> {
@@ -1272,6 +1514,58 @@ fn valid_sha(value: &str) -> bool {
         && value
             .bytes()
             .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+}
+
+fn peer_error_detail(payload: &[u8]) -> String {
+    if let Ok(value) = serde_json::from_slice::<Value>(payload) {
+        let code = value["error"].as_str().unwrap_or("").trim();
+        let detail = value["detail"].as_str().unwrap_or("").trim();
+        let combined = match (code.is_empty(), detail.is_empty()) {
+            (false, false) => format!("{code}: {detail}"),
+            (false, true) => code.to_owned(),
+            (true, false) => detail.to_owned(),
+            (true, true) => String::new(),
+        };
+        if !combined.is_empty() {
+            return crate::diag::sanitize(&combined);
+        }
+    }
+    let raw = String::from_utf8_lossy(payload);
+    let clean = crate::diag::sanitize(&raw);
+    if clean.is_empty() {
+        format!("empty error ({} bytes)", payload.len())
+    } else {
+        clean
+    }
+}
+
+fn orin_contract_mismatch(
+    actual: &crate::model_spec::ModelSpec,
+    expected: &crate::model_spec::ModelSpec,
+) -> Option<String> {
+    let mut diffs = Vec::new();
+    if actual.input_shapes != expected.input_shapes {
+        diffs.push("input_shapes".to_owned());
+    }
+    if actual.output_shapes != expected.output_shapes {
+        diffs.push(format!(
+            "output_shapes({:?}!={:?})",
+            actual.output_shapes.get("outputs"),
+            expected.output_shapes.get("outputs")
+        ));
+    }
+    if actual.checkpoint != expected.checkpoint {
+        diffs.push("checkpoint".to_owned());
+    }
+    if actual.output_slices.len() != expected.output_slices.len()
+        || expected
+            .output_slices
+            .keys()
+            .any(|k| actual.range(k).ok() != expected.range(k).ok())
+    {
+        diffs.push("output_slices".to_owned());
+    }
+    (!diffs.is_empty()).then(|| diffs.join(", "))
 }
 
 #[cfg(test)]
@@ -2055,6 +2349,43 @@ mod tests {
         assert_eq!(
             crate::selection::approved(cache.path()).unwrap().unwrap(),
             crate::model_spec::ModelSpec::parse(&serde_json::to_vec(&next).unwrap()).unwrap()
+        );
+    }
+    #[test]
+    fn report_preserves_hud_connected_and_address_interface() {
+        let cache = tempfile::tempdir().unwrap();
+        let client = Client::app(
+            AppWire {
+                version: wire::Version::V2,
+                replies: VecDeque::new(),
+                sent: vec![],
+                closed: false,
+            },
+            cache.path().to_owned(),
+        );
+        client.report(
+            "ready",
+            "ready",
+            None,
+            Some(&json!({
+                "carrot_hud_connected": true,
+                "carrot_health": {
+                    "age_s": 0.1,
+                    "severity": "ok",
+                    "temp_c": 45.0,
+                    "addresses": [{"interface": "wlan0", "address": "192.168.1.50"}]
+                }
+            })),
+        );
+        let snapshot = client.status.lock().unwrap().clone();
+        assert_eq!(snapshot["telemetry"]["carrot_hud_connected"], true);
+        assert_eq!(
+            snapshot["telemetry"]["carrot_health"]["addresses"][0]["interface"],
+            "wlan0"
+        );
+        assert_eq!(
+            snapshot["telemetry"]["carrot_health"]["addresses"][0]["address"],
+            "192.168.1.50"
         );
     }
 }

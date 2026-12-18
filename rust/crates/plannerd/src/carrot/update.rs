@@ -7,6 +7,22 @@ use crate::{
 };
 use openpilot_control_policy::math::{maximum, minimum};
 
+/// Camera frames (20 Hz) a red stop outlives its last red reading. Without
+/// a limit one red frame held its line for good: route 0000001b seg 8
+/// (KIA EV6 PE, 599d846) crawled through an empty parking aisle at 7 km/h,
+/// the plan end (10.8 km/h) counted as a stop for one frame, the line then
+/// stayed 10 s without another red, a 3.6 s green could not release it below
+/// 3 m/s, and the car stopped 4 m short of nothing. Over 12 h of IONIQ 5 logs
+/// (TrafficLightDetectMode 2) the longest red-free stretch before a real stop
+/// more than 5 m from the line was 40 frames (00000cf5 seg 83: the model read
+/// green at 7 m from a red light); this limit keeps all 43 stops the hold
+/// kept and drops only the parking aisle. Past it the stop behaves as before
+/// 2026-12-13: released on Off, set again by the next red frame.
+pub(super) const RED_EVIDENCE_FRAMES: u64 = 60;
+/// A slow roll this close to the line keeps the stop without a fresh red:
+/// carrot 00d9cae3b, the model planned "go" 2 m before a red line.
+pub(super) const SLOW_ROLL_LINE: f64 = 5.;
+
 impl CarrotPlanner {
     pub fn update(
         &mut self,
@@ -121,7 +137,6 @@ impl CarrotPlanner {
         // model planned "go" 2 m before a red line and the car accelerated
         // 1.4 -> 10 km/h). Once stopped, a green starts the car as before.
         let approaching = self.x_state == XState::E2eStop;
-        let slow_roll = approaching && input.car.v_ego < 3.;
         if self.signal_detection_suspended {
             self.traffic_state = TrafficState::Off;
             self.stop_sign_count = 0;
@@ -133,14 +148,26 @@ impl CarrotPlanner {
         if !detect {
             self.traffic_state = TrafficState::Off;
         }
+        // Counted from the model's own reading, before the start guard below
+        // can force Red: a guard hold must not keep these holds alive.
+        if self.traffic_state == TrafficState::Red {
+            self.frames_since_red = 0;
+        } else if self.model_updated {
+            self.frames_since_red = self.frames_since_red.saturating_add(1);
+        }
+        let red_recent = self.frames_since_red <= RED_EVIDENCE_FRAMES;
+        let near_line = self.stop_distance <= SLOW_ROLL_LINE;
+        let slow_roll = approaching && input.car.v_ego < 3. && (red_recent || near_line);
         // Off can mean an inconclusive frame or an unconfirmed start.
-        // Neither should move an active line or remove it from the MPC.
+        // Neither should move an active line or remove it from the MPC,
+        // as long as the model read red within the last three seconds.
         let hold_line = approaching
             && detect
             && !self.signal_detection_suspended
             && self.stop_distance < 300.
             && self.traffic_state != TrafficState::Red
-            && (slow_roll || self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES);
+            && (slow_roll
+                || (red_recent && self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES));
         // A paddle stop keeps its target the same way (joongyu01).
         let stop_hold = self.paddle.stop || slow_roll || hold_line;
         let position = *input

@@ -207,7 +207,7 @@ impl State {
             }
         }
         ret.set_button_enable(enable);
-        self.out.set_root(ret.into_reader())?;
+        crate::core::replace_root(&mut self.out, ret.into_reader())?;
         self.drain_logs();
         Ok(())
     }

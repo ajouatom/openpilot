@@ -142,10 +142,14 @@ mod tests {
             include_bytes!("../data/n16.json"),
         )
         .unwrap();
-        // pin's pinned Cinque v2 release names a different model.
+        // A signed release for another model: pin's host_release.json now
+        // names N16 Nav itself, so its model is changed here.
+        let mut other: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../data/host_release.json")).unwrap();
+        other["model"]["sha256"] = serde_json::json!("0".repeat(64));
         std::fs::write(
             directory.path().join("other.json"),
-            include_bytes!("../data/host_release.json"),
+            serde_json::to_vec(&other).unwrap(),
         )
         .unwrap();
         let library = Library {

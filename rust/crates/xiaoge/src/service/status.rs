@@ -50,6 +50,7 @@ impl State {
         };
         let mut status = fields([
             ("bsdEnabled", Value::Bool(self.bsd_enabled)),
+            ("recognizerEnabled", Value::Bool(self.recognizer_enabled)),
             ("standalone", Value::Bool(false)),
             ("integrated", Value::Bool(true)),
             (

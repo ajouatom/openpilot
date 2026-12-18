@@ -4,7 +4,11 @@ if [[ $(uname -m) == aarch64 ]]; then
   # This also protects the first upgrade, before a launcher with the native
   # boot helper has been installed. Match upstream cmd_boot and voter order.
   JETLINK_BOOT_MODE=$(cat /data/params/d/JetlinkMode 2>/dev/null)
-  if [[ -f /AGNOS && -n "$JETLINK_BOOT_MODE" && "$JETLINK_BOOT_MODE" != 0 ]]; then
+  JETLINK_OBDC_MV=$(cat /sys/class/hwmon/hwmon1/in1_input 2>/dev/null | tr -d '[:space:]')
+  if [[ -f /AGNOS ]] && {
+    [[ -n "$JETLINK_BOOT_MODE" && "$JETLINK_BOOT_MODE" != 0 ]] ||
+    [[ "$JETLINK_OBDC_MV" =~ ^[0-9]+$ && $((10#$JETLINK_OBDC_MV)) -ge 9000 ]]
+  }; then
     if ! { printf '0\n' | sudo -n tee /sys/kernel/debug/pmic-votable/USB_ICL/force_val >/dev/null &&
            printf '1\n' | sudo -n tee /sys/kernel/debug/pmic-votable/USB_ICL/force_active >/dev/null; }; then
       echo 'Jetlink early USB power setup failed; the native launcher will retry after installation.' >&2

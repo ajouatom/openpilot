@@ -4,6 +4,7 @@ pub mod app_pick;
 pub mod aux;
 pub mod client;
 pub mod contract;
+pub mod diag;
 pub mod fault;
 pub mod ffs;
 pub mod gadget;

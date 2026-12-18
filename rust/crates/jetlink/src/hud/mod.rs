@@ -17,6 +17,7 @@ pub mod snapshot;
 
 use serde_json::Value;
 use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         mpsc, Arc, Mutex,
@@ -122,6 +123,10 @@ pub struct Hud {
 }
 impl Hud {
     pub fn spawn(policy: Policy) -> std::io::Result<Self> {
+        Self::spawn_with_log(policy, None)
+    }
+
+    pub fn spawn_with_log(policy: Policy, log_dir: Option<PathBuf>) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             packet: Mutex::new(None),
@@ -131,7 +136,7 @@ impl Hud {
         let worker = Arc::clone(&shared);
         let snapshot = thread::Builder::new()
             .name("jetlink-hud".into())
-            .spawn(move || snapshot::run(&worker, policy.nav_map))?;
+            .spawn(move || snapshot::run(&worker, policy.nav_map, log_dir))?;
         let mut hud = Self {
             policy,
             shared,

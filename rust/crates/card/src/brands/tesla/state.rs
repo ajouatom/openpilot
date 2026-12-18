@@ -884,7 +884,7 @@ impl State {
         if let Some(traffic) = &self.traffic_control {
             traffic.publish(ret.reborrow().init_tesla_traffic_control(), now);
         }
-        self.out.set_root(ret.into_reader())?;
+        crate::core::replace_root(&mut self.out, ret.into_reader())?;
         self.drain_parsers();
         Ok(message)
     }
