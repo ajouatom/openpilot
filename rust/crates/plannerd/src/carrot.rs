@@ -795,6 +795,8 @@ mod stop_release_tests {
         ] {
             let mut planner = CarrotPlanner::new(&mut Settings)?;
             planner.x_state = XState::E2eStop;
+            // E2eStop is entered from a red frame (pin's red-evidence rule).
+            planner.frames_since_red = 0;
             planner.actual_stop_distance = 25.;
             planner.stop_distance = 25.;
             planner.x_stop = 25.;
@@ -861,6 +863,8 @@ mod stop_release_tests {
         for explicit_loss in [false, true] {
             let mut planner = CarrotPlanner::new(&mut Settings)?;
             planner.x_state = XState::E2eStop;
+            // E2eStop is entered from a red frame (pin's red-evidence rule).
+            planner.frames_since_red = 0;
             planner.actual_stop_distance = 40.;
             planner.stop_distance = 40.;
             planner.x_stop = 40.;
