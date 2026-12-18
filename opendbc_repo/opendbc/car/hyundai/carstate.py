@@ -1175,6 +1175,8 @@ class CarState(CarStateBase):
     self.speedcamSectionAvgControl = self.op_params.get_bool("VehicleNaviSectionAvgControl")
     # The existing section cap is limit x AutoNaviSpeedSafetyFactor (carrot_serv); unlock only above it.
     self.speedcamSafetyFactor = self.op_params.get_int("AutoNaviSpeedSafetyFactor") * 0.01
+    # joongyu01: carrot_serv converts section targets with GpsSpeedRatio (speed_calib.camera_target_kph); see _apply_section_average
+    self.speedcamGpsRatio = self.op_params.get_float("GpsSpeedRatio") if self.op_params.get_bool("GpsSpeedCalib") else 0.0
     self.speedcamLongPressFrames = self.op_params.get_int("CruiseButtonLongDelay")  # cruise.py long press
 
   def _update_speedcam_decel_long_press(self):
@@ -1288,6 +1290,11 @@ class CarState(CarStateBase):
         desired_cluster_kph = min(desired_cluster_kph, self.speedcam_v_cruise)
       navi_speed = desired_cluster_kph / safety_factor
       if navi_speed > section_speed:
+        # joongyu01: this unlocked target is already cluster km/h, but carrot_serv treats every section target as true speed
+        # and divides by GpsSpeedRatio x vCluRatio (GpsSpeedCalib on). Pre-multiply so that conversion cancels; else ~6% fast.
+        gps_ratio = getattr(self, "speedcamGpsRatio", 0.0)
+        if gps_ratio > 0.0 and ret.vCluRatio > 0.5:
+          navi_speed *= gps_ratio * ret.vCluRatio
         ret.vehicleNaviSpeed = float(navi_speed)
 
     # Preserve spot deceleration for start, intermediate, and end cameras so cameras are passed

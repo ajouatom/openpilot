@@ -44,8 +44,12 @@ class FakeParams:
               "AutoNaviSpeedBumpEndDistance": 200, "AutoNaviSpeedDecelRate": 120}[key]
     raise KeyError(key)
 
+  def get_float(self, key):
+    assert key == "GpsSpeedRatio"
+    return 0.0
+
   def get_bool(self, key):
-    if key in ("VehicleNaviDecelCancel", "VehicleNaviSectionAvgControl"):
+    if key in ("VehicleNaviDecelCancel", "VehicleNaviSectionAvgControl", "GpsSpeedCalib"):
       return False
     if key in ("VehicleNaviDecelCancelBox", "VehicleNaviDecelCancelMobileZone", "VehicleNaviDecelCancelBump",
                "VehicleNaviDecelCancelUnknown",
@@ -1482,6 +1486,28 @@ def test_section_always_auto_unlocks_and_spends_banked_time_up_to_cruise():
   state._apply_section_average(ret, False, False, False)
   assert ret.vehicleNaviSpeed * state.speedcamSafetyFactor == pytest.approx(105.0)
   assert ret.speedLimitDistance == pytest.approx(1500.0)    # end camera spot deceleration preserved
+
+
+def test_section_unlocked_target_survives_gps_speed_calib_conversion():
+  """joongyu01: an unlocked (banked) target is cluster km/h; carrot_serv's GpsSpeedCalib conversion must not apply twice."""
+  from openpilot.selfdrive.carrot.speed_calib import camera_target_kph
+  state = _section_state()
+  state.speedcamSafetyFactor = 1.10
+  state.speedcam_v_cruise = 105.0
+  state.speedcamGpsRatio = TRUE_OVER_VEGO * 1.05
+  state._apply_section_average(_section_ret(), False, False, False)
+  state.speedcam_time += 60.0
+  ret = _section_ret()
+  state._apply_section_average(ret, False, False, False)
+  # carrot_serv: _camera_target_kph(CS.vehicleNaviSpeed * AutoNaviSpeedSafetyFactor) -> cluster target = cruise 105
+  served = camera_target_kph(ret.vehicleNaviSpeed * state.speedcamSafetyFactor, state.speedcamGpsRatio, ret.vCluRatio)
+  assert served == pytest.approx(105.0)
+  # Locked (no bank) target stays the raw limit, converted once by carrot_serv as before.
+  state2 = _section_state()
+  state2.speedcamGpsRatio = state.speedcamGpsRatio
+  ret2 = _section_ret()
+  state2._apply_section_average(ret2, False, False, False)
+  assert ret2.vehicleNaviSpeed == 80.0
 
 
 def test_section_never_exceeds_cruise_set_speed_or_intercepts_cruise_buttons():
