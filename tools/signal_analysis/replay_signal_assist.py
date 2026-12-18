@@ -59,6 +59,8 @@ def planner_class(source):
             TrafficStopModelLeadMatcher=stop.TrafficStopModelLeadMatcher,
             is_traffic_stop_entry_allowed=stop.is_traffic_stop_entry_allowed)
   ns.update({n: getattr(helpers, n) for n in dir(helpers) if not n.startswith('_')})
+  from openpilot.common.stop_go_params import DEFAULT_STRENGTH, read_stop_go_strengths  # joongyu01 StopGo strengths (PR #625) used by CarrotPlanner
+  ns.update(DEFAULT_STRENGTH=DEFAULT_STRENGTH, read_stop_go_strengths=read_stop_go_strengths)
   nodes = [n for n in ast.parse(source).body if isinstance(n, (ast.ClassDef, ast.FunctionDef))]
   exec(compile(ast.Module(nodes, type_ignores=[]), 'carrot_source_replay', 'exec'), ns)
   cls = ns['CarrotPlanner']
