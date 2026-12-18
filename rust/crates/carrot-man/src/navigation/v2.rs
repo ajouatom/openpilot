@@ -365,6 +365,7 @@ impl NavigationRuntime {
                 Vec::new()
             },
             off_route,
+            guidance_active,
             status_present: payload.navigation_status.meta.present,
             status_received_mono_s: payload.navigation_status.meta.present.then_some(times[7]),
             position_present: position,

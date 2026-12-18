@@ -122,6 +122,8 @@ pub struct Control {
     pub remaining_distance_m: f64,
     pub remaining_time_s: f64,
     pub off_route: bool,
+    /// carrotNavi navigationStatus.guidanceActive (route guidance in progress).
+    pub guidance_active: bool,
     pub status_present: bool,
     pub status_received_mono_s: Option<f64>,
     pub destination: Option<(f64, f64)>,

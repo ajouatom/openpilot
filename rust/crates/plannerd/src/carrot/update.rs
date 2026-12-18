@@ -55,10 +55,12 @@ impl CarrotPlanner {
         self.signal_policy(input, suspended);
         self.signal_lead_present = input.traffic_lead();
         self.parameters_update(parameters)?;
-        // Guidance older than 1 s limits nothing.
+        // Guidance older than 1 s limits nothing. An idle app permits the
+        // stock junction display but still blocks the assist.
         let navigation = input.current_navigation(mono_clock);
         self.vehicle_navi_junction_accel_limited = navigation.is_some_and(|nav| {
             self.config.vehicle_navi_junction_assist
+                && !nav.external_navigation_connected
                 && matches!(nav.vehicle_navi_junction_type, 1 | 2)
                 && (0..=300).contains(&nav.vehicle_navi_junction_distance)
                 && input.car.v_ego > 10.0
