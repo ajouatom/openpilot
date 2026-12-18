@@ -279,7 +279,7 @@ impl Kick {
         Self {
             configured,
             bus,
-            owner: Owner::new("CANFD Kick"),
+            owner: Owner::new("CANFD Kick").nonblocking_acquire(),
             contract: Session::new(bus.ecan),
             contract_admitted: false,
             next_update: 0.,
