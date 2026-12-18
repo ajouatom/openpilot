@@ -404,11 +404,18 @@ impl CruiseCarrot {
     pub(super) fn auto_speed_up(&mut self, mut speed: Number) -> Number {
         if !self.s._pause_auto_speed_up && self.s.apply_model_speed != 0. {
             let model = self.s.model_v_kph * self.s.apply_model_speed.abs();
+            // joongyu01 bc8ab1bf6: the live navi/car limit, else the cluster sign;
+            // carrot's last value (may be stale) only when both are unknown.
+            let cap = if self.s.speed_up_limit > 0. {
+                self.s.speed_up_limit
+            } else {
+                self.s.n_road_limit_speed
+            };
             // carrot capped with `nRoadLimitSpeed * 1.1` unconditionally; with no
             // road limit (0) a negative ApplyModelSpeed set the cruise speed to 0,
             // i.e. the minimum. Without a limit only the model speed applies.
-            let apply = if self.s.n_road_limit_speed > 0. {
-                model.min(self.s.n_road_limit_speed * 1.1)
+            let apply = if cap > 0. {
+                model.min(cap * 1.1)
             } else if self.s.apply_model_speed < 0. {
                 model
             } else {

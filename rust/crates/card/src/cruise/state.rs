@@ -67,7 +67,8 @@ pub(super) struct CruiseState {
     #[serde(rename = "nRoadLimitSpeed_last")]
     pub n_road_limit_speed_last: f64,
     /// joongyu01/carrot-wip-dev `_road_limit_live`: the navigation app or
-    /// KISA refreshed the limit recently (carrotMan.activeCarrot >= 2).
+    /// KISA refreshed the limit recently (carrotMan.activeCarrot 1 or 2,
+    /// or an external route).
     /// carrot keeps the last limit (boot 30) after its source goes quiet.
     #[serde(skip)]
     pub road_limit_live: bool,
@@ -81,6 +82,10 @@ pub(super) struct CruiseState {
     pub cluster_limit_kph: f64,
     #[serde(skip)]
     pub cluster_limit_hold_m: f64,
+    /// bc8ab1bf6 `_speed_up_limit`: the live road limit, else the cluster
+    /// sign (0 unknown); it caps the model speed-up.
+    #[serde(skip)]
+    pub speed_up_limit: f64,
     pub carrot_cmd_index_last: i32,
     pub carrot_cmd_index: i32,
     pub carrot_cmd: String,
@@ -187,6 +192,7 @@ impl CruiseState {
             auto_road_speed_on_engage: false,
             cluster_limit_kph: 0.,
             cluster_limit_hold_m: 0.,
+            speed_up_limit: 0.,
             carrot_cmd_index_last: 0,
             carrot_cmd_index: 0,
             carrot_cmd: String::new(),

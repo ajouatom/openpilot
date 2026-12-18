@@ -59,13 +59,21 @@ fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
         speed.value - 10. + (-remainder).rem_euclid(10.)
     })
 }
+/// joongyu01 bc8ab1bf6 `_road_limit_live`: the navigation app (1, 2 with
+/// SDI) or KISA (2) keeps carrot's limit fresh, and so does an external
+/// route. 3-6 are stock-navi events (decel, section, bump, limit) that
+/// leave carrot's last value in place: tester route 505 held boot 30 under
+/// a bump event while the sign showed 50, and an old 60 on a 30 road.
+pub(super) fn road_limit_live(active_carrot: i32, external_route_active: bool) -> bool {
+    matches!(active_carrot, 1 | 2) || external_route_active
+}
 impl CruiseCarrot {
     /// joongyu01/carrot-wip-dev `_live_road_limit`: the road limit only
     /// while a source is live (the car reports one this cycle, or the
     /// navigation app / KISA does). A stale value once engaged SET- at 30
     /// from 100 km/h. Otherwise the sign the cluster shows: on LinkClass
     /// 0/5 roads the car reports no road limit at all (0 without a sign).
-    fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
+    pub(super) fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
         let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
         if live && self.s.n_road_limit_speed > 0. {
             self.s.n_road_limit_speed
@@ -708,6 +716,55 @@ mod tests {
             50.,
             "the road limit went stale"
         );
+    }
+
+    /// joongyu01 test_only_navigation_or_kisa_make_carrot_road_limit_live.
+    #[test]
+    fn only_navigation_or_kisa_make_the_carrot_road_limit_live() {
+        for (active, external, live) in [
+            (0, false, false),
+            (1, false, true), // navigation app (1, 2 with SDI) / KISA (2)
+            (2, false, true),
+            (3, false, false), // stock-navi events keep an old value
+            (4, false, false),
+            (5, false, false),
+            (6, false, false),
+            (5, true, true), // an external route owns the limit during a bump event
+        ] {
+            assert_eq!(
+                super::road_limit_live(active, external),
+                live,
+                "{active} {external}"
+            );
+        }
+    }
+
+    /// joongyu01 test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign
+    /// (tester route 505, ApplyModelSpeed 110).
+    #[test]
+    fn the_model_speed_cap_uses_the_live_limit_or_the_cluster_sign() {
+        let mut message = capnp::message::Builder::new_default();
+        let cs = message.init_root::<super::car_state::Builder<'_>>();
+        for (road, sign, live, expected) in [
+            (30., 50., false, 55.), // a bump event kept boot 30, the sign shows 50 (was 33)
+            (60., 30., false, 33.), // an old 60 on a 30 road (was 66)
+            (60., 0., false, 66.),  // nothing else known: carrot's value as before
+            (40., 60., true, 44.),  // a live navi/car limit stays first
+        ] {
+            let mut c = super::super::pedals::tests::cruise();
+            c.s.n_road_limit_speed_last = road;
+            c.s.n_road_limit_speed = road;
+            c.s.apply_model_speed = 1.1;
+            c.s.model_v_kph = 100.;
+            c.s.road_limit_live = live;
+            c.s.cluster_limit_kph = sign;
+            c.s.speed_up_limit = c.live_road_limit(cs.reborrow_as_reader());
+            let speed = c.auto_speed_up(Number::float(20.)).value;
+            assert!(
+                (speed - expected).abs() < 1e-9,
+                "{road} {sign} {live}: {speed}"
+            );
+        }
     }
 
     #[test]
