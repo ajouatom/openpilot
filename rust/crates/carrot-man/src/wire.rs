@@ -119,6 +119,8 @@ pub fn carrot(
     let owner = selection.and_then(|s| s.snapshot.as_ref());
     carrot.set_navi_owner(owner.map_or("", |s| s.source.name()));
     carrot.set_external_route_active(external_route_connected(state));
+    // The planner's junction assist stays off while any app is connected.
+    carrot.set_external_navigation_connected(state.speed.external_active);
     carrot.set_navi_session_id(owner.map_or("", |s| s.session_id.as_str()));
     carrot.set_navi_sequence(owner.map_or(0, |s| s.sequence));
     carrot.set_navi_owner_age_ms(

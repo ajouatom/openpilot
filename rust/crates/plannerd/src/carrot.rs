@@ -56,6 +56,7 @@ pub struct Navigation {
     pub desired_speed: f64,
     pub vehicle_navi_junction_type: u8,
     pub vehicle_navi_junction_distance: i32,
+    pub external_navigation_connected: bool,
 }
 
 pub struct Input<'a> {

@@ -43,9 +43,12 @@ impl CarrotServ {
         };
         self.gps.bearing = self.update_gps(&input.gps, (v_ego, input.now));
         self.nav.speed_distance = (self.nav.speed_distance - delta).max(-1000.);
-        if self.settings.control_mode <= 0
-            || (self.nav.speed_type == 22 && self.settings.control_mode < 2)
-            || (self.nav.speed_type == 7 && self.settings.control_mode < 3)
+        // Waze (100/101) keeps its own alert lifetime outside the Carrot SDI
+        // mode (carrot_serv `_external_sdi_active`).
+        if !matches!(self.nav.speed_type, 100 | 101)
+            && (self.settings.control_mode <= 0
+                || (self.nav.speed_type == 22 && self.settings.control_mode < 2)
+                || (self.nav.speed_type == 7 && self.settings.control_mode < 3))
         {
             self.disabled_safety = self.safety_identity();
             self.nav.speed_type = -1;
@@ -180,10 +183,7 @@ impl CarrotServ {
             self.nav.next_turn_info = -1;
         }
         let mut sdi_speed = 250.;
-        let legacy = self.speed.external_active
-            && self.nav.speed_limit > 0.
-            && (self.nav.speed_distance > 0. || matches!(self.nav.speed_type, 100 | 101))
-            && self.nav.active_carrot > 0
+        let legacy = self.external_sdi()
             && (self.nav.speed_type != 22 || self.bump_active(self.nav.speed_distance));
         if legacy {
             let safe_sec = if self.nav.speed_type == 22 {
@@ -577,7 +577,11 @@ impl CarrotServ {
 #[cfg(test)]
 mod camera_tests {
     use super::{current_speed, CarrotServ, TickInput};
-    use crate::serv::{settings::Settings, CarState};
+    use crate::{
+        navigation::Projected,
+        serv::{settings::Settings, CarState},
+        sources::{Control, Instruction, Lifecycle, SafetyItem, Selection, Snapshot, Source},
+    };
 
     #[test]
     fn camera_time_follows_the_active_hazard_during_release_and_reacquisition() {
@@ -643,6 +647,285 @@ mod camera_tests {
         let next_external = s.tick(input);
         assert_eq!(next_external.source, "cam");
         assert_eq!(next_external.desired_speed, external.desired_speed);
+    }
+
+    /// carrot's test_external_navigation_priority fixture, without ATC.
+    fn fixture(control_end: f64) -> CarrotServ {
+        CarrotServ::new(serde_json::from_value(serde_json::json!({"bump_speed":22.,"bump_time":5.,"bump_end_distance":6.,"control_end":control_end,"rear_hold_distance":100.,"control_mode":2,"vehicle_can_control":1,"school_control":true,"camera_control_mode":1,"safety_factor":1.,"deceleration":1.35,"countdown_mode":2,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":30.,"is_metric":true,"road_limit_offset":-1.,"curve_factor":0.,"language":"en"})).unwrap())
+    }
+
+    fn run(s: &mut CarrotServ, car: &CarState, traveled: f64) -> super::Decision {
+        s.tick(TickInput {
+            now: 1.,
+            car: Some(car.clone()),
+            selfdrive_alive: true,
+            distance_traveled: traveled,
+            vision_speed: 250.,
+            route_speed: 250.,
+            gps: Default::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+            path_bend: None,
+        })
+    }
+
+    /// A legacy packet's timers and SDI (carrot_serv.update).
+    fn legacy(s: &mut CarrotServ, (kind, limit, distance): (i64, f64, f64)) {
+        (s.nav.active_count, s.nav.active_sdi_count) = (80, 200);
+        (s.nav.speed_type, s.nav.speed_limit, s.nav.speed_distance) = (kind, limit, distance);
+    }
+
+    fn owner(source: Source, sequence: u64, control: Control) -> Projected {
+        Projected {
+            selection: Selection {
+                snapshot: Some(Snapshot {
+                    source,
+                    session_id: "camera".into(),
+                    sequence,
+                    lifecycle: Lifecycle::Guiding,
+                    received_mono_s: 0.,
+                    activation_epoch: 0,
+                    control,
+                    owner_received_mono_s: None,
+                    original_json: None,
+                }),
+                reason: "",
+                owner_age_s: None,
+                safety_age_s: None,
+                road_category_age_s: None,
+                projection_revision: 0,
+                transport_loss_age_s: None,
+                secondary_safety_age_s: None,
+            },
+            session_id: "camera".into(),
+            sequences: [sequence, 0, 0, 0, 0, 0],
+        }
+    }
+
+    /// A 60 km/h camera `distance` m ahead, none at 0.
+    fn camera(distance: f64) -> Option<SafetyItem> {
+        (distance > 0.).then(|| {
+            serde_json::from_value(serde_json::json!({"type": 1, "distance_m": distance, "speed_limit_kph": 60., "received_mono_s": 0.})).unwrap()
+        })
+    }
+
+    /// test_connected_rear_hold_blocks_stock_camera_until_its_endpoint and
+    /// test_connected_external_warning_blocks_lower_stock_camera_until_clear
+    #[test]
+    fn an_external_warning_or_rear_hold_keeps_the_stock_camera_off_until_clear() {
+        let car = CarState {
+            v_ego: 22. / 3.6,
+            speed_limit: 30.,
+            speed_limit_distance: 10.,
+            vehicle_navi_active: true,
+            ..CarState::default()
+        };
+        let mut s = fixture(10.);
+        legacy(&mut s, (75, 60., 20.));
+        assert_eq!(run(&mut s, &car, 0.).source, "cam");
+        legacy(&mut s, (-1, 0., 0.));
+        let d = run(&mut s, &car, 119.);
+        assert_eq!((d.source.as_str(), d.desired_speed), ("cam", 60.));
+        assert_eq!(s.speed.left_speed_seconds, 100);
+        assert!(!d.vehicle_display.0);
+        let d = run(&mut s, &car, 120.);
+        assert_eq!(
+            (d.source.as_str(), d.desired_speed, d.vehicle_display.0),
+            ("hda", 30., true)
+        );
+        for kind in [4, 7, 22, 100, 101] {
+            let mut s = fixture(10.);
+            s.settings.control_mode = 3;
+            legacy(&mut s, (kind, 60., 20.));
+            let d = run(&mut s, &car, 0.);
+            assert!(d.desired_speed == 60. && !d.vehicle_display.0, "{kind}");
+            if matches!(kind, 100 | 101) {
+                assert_eq!(run(&mut s, &car, 250.).desired_speed, 60.);
+            }
+            let d = run(&mut s, &car, 271.);
+            assert_eq!((d.source.as_str(), d.desired_speed), ("hda", 30.), "{kind}");
+        }
+    }
+
+    /// test_waze_camera_still_has_priority_with_carrot_sdi_off
+    #[test]
+    fn a_waze_camera_keeps_priority_with_the_carrot_sdi_off() {
+        let mut s = fixture(6.);
+        (s.settings.control_mode, s.settings.vehicle_can_control) = (0, 0);
+        let car = CarState {
+            v_ego: 20.,
+            speed_limit: 30.,
+            speed_limit_distance: 10.,
+            ..CarState::default()
+        };
+        // native::kisa: a 60 km/h road and a Waze camera 50 m ahead
+        s.nav.active_kisa_count = 100;
+        s.nav.road_limit = 60.;
+        (s.nav.speed_type, s.nav.speed_limit, s.nav.speed_distance) = (101, 60., 50.);
+        let d = run(&mut s, &car, 0.);
+        assert_eq!((d.source.as_str(), d.desired_speed), ("waze", 60.));
+        let d = run(&mut s, &car, 301.);
+        assert_eq!((d.source.as_str(), d.desired_speed), ("hda", 30.));
+    }
+
+    /// test_camera_time_follows_hazard_during_guidance_and_reacquisition
+    #[test]
+    fn stock_camera_and_junction_follow_the_external_hazard_and_route() {
+        for source in [Source::TmapLegacy, Source::CarrotNaviV2] {
+            let legacy = source == Source::TmapLegacy;
+            // legacy guidance is nGoPosDist, carrotNavi's guidanceActive
+            let send = |s: &mut CarrotServ, sequence, sdi, guiding| {
+                s.project(owner(
+                    source,
+                    sequence,
+                    Control {
+                        safety: camera(sdi),
+                        speed_present: true,
+                        route_present: legacy,
+                        remaining_distance_m: if legacy && guiding { 3000. } else { 0. },
+                        guidance_active: !legacy && guiding,
+                        status_present: !legacy,
+                        ..Control::default()
+                    },
+                ));
+            };
+            let mut s = fixture(3.);
+            s.settings.vehicle_control_end = 12.;
+            s.settings.rear_hold_distance = 0.;
+            let mut car = CarState {
+                v_ego: 20.,
+                speed_limit: 60.,
+                speed_limit_distance: 180.,
+                vehicle_navi_active: true,
+                vehicle_navi_speed: 60.,
+                vehicle_navi_junction_type: 1,
+                vehicle_navi_junction_side: 2,
+                vehicle_navi_junction_distance: 130.,
+                ..CarState::default()
+            };
+            // At 60 km/h the 12 s stock margin is 200 m, the 3 s external one 50 m.
+            send(&mut s, 1, 0., false);
+            let d = run(&mut s, &car, 0.);
+            assert!(s.speed.external_active);
+            assert_eq!(d.vehicle_junction_display, (1, 2, 130));
+            assert_eq!(
+                (d.source.as_str(), d.desired_speed, d.vehicle_display),
+                ("hda", 60., (true, 60, false))
+            );
+            send(&mut s, 2, 180., true);
+            let d = run(&mut s, &car, 0.);
+            assert_eq!(d.vehicle_junction_display.0, 0);
+            assert_eq!((d.source.as_str(), d.desired_speed.trunc()), ("cam", 90.));
+            assert!(!d.vehicle_display.0);
+            let d = run(&mut s, &car, 180.);
+            assert!(s.speed.external_active && crate::wire::external_route_connected(&s));
+            assert_eq!((d.source.as_str(), d.desired_speed), ("hda", 60.));
+            assert_eq!(s.speed.left_speed_seconds, 8);
+            s.settings.control_end = 5.;
+            assert_eq!(run(&mut s, &car, 180.).desired_speed, 60.);
+            car.speed_limit_distance = 0.;
+            assert_eq!(run(&mut s, &car, 180.).source, "road");
+            car.speed_limit_distance = 180.;
+            s.settings.vehicle_control_end = 10.;
+            let d = run(&mut s, &car, 180.);
+            assert_eq!((d.source.as_str(), d.desired_speed.trunc()), ("hda", 63.));
+            send(&mut s, 3, 190., true);
+            let d = run(&mut s, &car, 180.);
+            assert_eq!((d.source.as_str(), d.desired_speed.trunc()), ("cam", 85.));
+            send(&mut s, 4, 0., false);
+            let d = run(&mut s, &car, 180.);
+            assert_eq!(
+                (d.source.as_str(), d.vehicle_junction_display.0),
+                ("hda", 1)
+            );
+        }
+    }
+
+    /// test_off_route_restores_stock_camera_and_junction_while_connected
+    #[test]
+    fn off_route_restores_the_stock_camera_and_junction_while_connected() {
+        let mut s = fixture(6.);
+        s.settings.vehicle_control_end = 12.;
+        let car = CarState {
+            v_ego: 20.,
+            speed_limit: 30.,
+            speed_limit_distance: 10.,
+            vehicle_navi_junction_type: 1,
+            vehicle_navi_junction_distance: 120.,
+            ..CarState::default()
+        };
+        for (off_route, expected) in [(false, ("cam", 0)), (true, ("hda", 1))] {
+            s.project(owner(
+                Source::CarrotNaviV2,
+                1,
+                Control {
+                    safety: camera(20.),
+                    speed_present: true,
+                    guidance_active: true,
+                    status_present: true,
+                    off_route,
+                    ..Control::default()
+                },
+            ));
+            let d = run(&mut s, &car, 0.);
+            assert!(s.speed.external_active);
+            assert_eq!((d.source.as_str(), d.vehicle_junction_display.0), expected);
+        }
+    }
+
+    /// test_junction_returns_when_only_legacy_turn_expires
+    #[test]
+    fn the_junction_returns_when_only_the_legacy_turn_expires() {
+        let mut s = fixture(6.);
+        let car = CarState {
+            v_ego: 20.,
+            vehicle_navi_junction_type: 2,
+            vehicle_navi_junction_distance: 150.,
+            ..CarState::default()
+        };
+        let turn = Instruction {
+            present: true,
+            turn_type: 12,
+            distance_m: 100.,
+            ..Instruction::default()
+        };
+        s.project(owner(
+            Source::TmapLegacy,
+            1,
+            Control {
+                current: turn,
+                speed_present: true,
+                ..Control::default()
+            },
+        ));
+        assert_eq!(run(&mut s, &car, 0.).vehicle_junction_display.0, 0);
+        let d = run(&mut s, &car, 151.);
+        assert!(s.speed.external_active);
+        assert_eq!(d.vehicle_junction_display.0, 2);
+    }
+
+    /// test_stock_camera_reloads_its_own_margin_on_pedal_release
+    #[test]
+    fn the_stock_camera_resumes_with_its_own_margin_after_the_pedal() {
+        let mut s = fixture(3.);
+        s.settings.vehicle_control_end = 12.;
+        s.settings.camera_control_mode = 3;
+        let mut car = CarState {
+            v_ego: 20.,
+            speed_limit: 60.,
+            speed_limit_distance: 180.,
+            ..CarState::default()
+        };
+        legacy(&mut s, (-1, 0., 0.)); // connected without an SDI
+        assert_eq!(run(&mut s, &car, 0.).desired_speed, 60.);
+        car.gas_pressed = true;
+        assert_ne!(run(&mut s, &car, 0.).source, "hda");
+        (s.settings.control_end, s.settings.vehicle_control_end) = (12., 3.);
+        car.gas_pressed = false;
+        let d = run(&mut s, &car, 0.);
+        assert_eq!((d.source.as_str(), d.desired_speed.trunc()), ("hda", 90.));
+        s.settings.camera_control_mode = 0;
+        assert_ne!(run(&mut s, &car, 0.).source, "hda");
     }
 }
 
@@ -784,6 +1067,6 @@ mod camera_target_tests {
             speed_limit_distance: 10.,
             ..CarState::default()
         };
-        assert_eq!(desired(0., &car), (100., "hda_section".to_owned()));
+        assert_eq!(desired(0., false, &car), (100., "hda_section".to_owned()));
     }
 }

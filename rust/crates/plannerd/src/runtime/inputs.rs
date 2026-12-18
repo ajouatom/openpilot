@@ -59,6 +59,7 @@ impl Decoded {
                     desired_speed: f64::from(navigation.get_desired_speed()),
                     vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
                     vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
+                    external_navigation_connected: navigation.get_external_navigation_connected(),
                 })
             } else {
                 None
