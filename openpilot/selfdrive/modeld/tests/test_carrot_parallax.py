@@ -31,6 +31,7 @@ def state():
 
 
 def test_local_experiment_uses_exact_boot_pin(tmp_path, monkeypatch):
+  monkeypatch.setattr(catalog, 'parallax_requested', lambda: False)
   monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
   monkeypatch.setattr(catalog, 'boot_id', lambda: 'a')
   catalog.select('springbock')
