@@ -34,7 +34,8 @@ def address(value):
 
 def read_json(path, default=None):
   try:
-    return json.loads(Path(path).read_text(encoding='utf-8'))
+    with open(path, 'rb') as stream:
+      return json.loads(stream.read().decode('utf-8'))
   except (OSError, ValueError):
     return default
 
@@ -324,6 +325,8 @@ class CommandReader:
   """Read at most once, reject startup leftovers and expired commands."""
   def __init__(self, channel, root=RUNTIME):
     self.path = Path(root) / f'{channel}.json'
+    self.learning_path = self.path.parent / 'learn.json'
+    self.cancelled_path = self.path.parent / 'cancelled.json'
     self.started = time.monotonic()
     self.last_id = None
     self.seen = deque(maxlen=128)
@@ -342,8 +345,7 @@ class CommandReader:
     messages = payload.get('events', [payload])
     if not isinstance(messages, list):
       return None
-    learning = read_json(self.path.parent / 'learn.json', {})
-    cancelled = read_json(self.path.parent / 'cancelled.json', {})
+    checked = False
     for message in messages[-64:]:
       if not isinstance(message, dict) or not isinstance(message.get('id'), str) or message['id'] in self.seen:
         continue
@@ -352,6 +354,12 @@ class CommandReader:
       created = message.get('time', 0)
       if not isinstance(created, (int, float)) or not self.started <= created <= now or now - created > COMMAND_TTL:
         continue
+      # Most polls are empty or already consumed. Never reuse permission
+      # information across polls, even for repeated presses from one device.
+      if not checked:
+        learning = read_json(self.learning_path, {})
+        cancelled = read_json(self.cancelled_path, {})
+        checked = True
       cutoff = cancelled.get(message.get('address'), 0) if isinstance(cancelled, dict) else 0
       if isinstance(cutoff, (int, float)) and created <= cutoff:
         continue
