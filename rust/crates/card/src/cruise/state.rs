@@ -52,6 +52,14 @@ pub(super) struct CruiseState {
     /// (0 = none) and frames without a stop request since (carrot PR580).
     pub _paddle_resume_kph: f64,
     pub _paddle_resume_cnt: u32,
+    /// `_paddle_highway`: navigation says motorway, so paddle stop requests
+    /// are ignored.
+    #[serde(skip)]
+    pub paddle_highway: bool,
+    /// `_last_engaged_kph`: the set speed last used while engaged (0 none);
+    /// a RES+ engage returns to it.
+    #[serde(skip)]
+    pub last_engaged_kph: Number,
     pub carrot_cruise_active: bool,
     #[serde(rename = "xState")]
     pub x_state: i32,
@@ -180,6 +188,8 @@ impl CruiseState {
             _paddle_decel_active: false,
             _paddle_resume_kph: 0.,
             _paddle_resume_cnt: 0,
+            paddle_highway: false,
+            last_engaged_kph: Number::int(0.),
             carrot_cruise_active: false,
             x_state: 0,
             traffic_state: 0,
