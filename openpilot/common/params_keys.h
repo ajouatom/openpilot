@@ -218,6 +218,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RecordRoadCam", {PERSISTENT, INT, "0"}},
     {"HDPuse", {PERSISTENT, INT, "0"}},
     {"CcncClusterDisplay", {PERSISTENT, INT, "0"}},
+    {"CcncHda1MapDisplay", {PERSISTENT, BOOL, "0"}},
     {"CcncTrafficBackground", {PERSISTENT, INT, "0"}},
     {"CcncFrontRadarSide", {PERSISTENT, INT, "0"}},
 

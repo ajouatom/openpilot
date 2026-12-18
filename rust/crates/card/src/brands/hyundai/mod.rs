@@ -11,6 +11,7 @@ pub mod canfd_maintenance;
 pub mod canfd_signals;
 pub mod canfd_steering;
 pub mod ccnc_display;
+mod ccnc_map_cluster;
 pub mod cgw_kick;
 pub mod cluster_extras;
 pub mod cluster_fields;

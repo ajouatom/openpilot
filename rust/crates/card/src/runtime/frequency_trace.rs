@@ -210,7 +210,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("admission.jsonl");
         let mut trace = FrequencyTrace::open(&path, None, 3).unwrap();
-        let mut state = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let mut state = State::new(crate::core::SERVICES, Default::default()).unwrap();
         let mut message = capnp::message::Builder::new_default();
         let mut event = message.init_root::<openpilot_cereal::log_capnp::event::Builder>();
         event.set_log_mono_time(123_456);
@@ -299,7 +299,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("trace.jsonl");
         let mut trace = FrequencyTrace::open(&path, None, 2).unwrap();
-        let state = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let state = State::new(crate::core::SERVICES, Default::default()).unwrap();
         for _ in 0..2 {
             trace
                 .record(TraceInput {
@@ -330,7 +330,7 @@ mod tests {
         for row in rows {
             let topics = row["admission"].as_array().unwrap();
             assert_eq!(topics.len(), crate::core::SERVICES.len());
-            for (topic, name) in topics.iter().zip(crate::core::SERVICES) {
+            for (topic, name) in topics.iter().zip(crate::core::SERVICES.iter().copied()) {
                 assert_eq!(topic["name"], name);
                 assert_eq!(topic["seen"], false);
                 assert_eq!(topic["updated"], false);

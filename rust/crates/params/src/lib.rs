@@ -50,6 +50,9 @@ pub struct KeyInfo {
 
 include!(concat!(env!("OUT_DIR"), "/keys.rs"));
 
+/// Local HDA1 five-slot display in card.
+pub const CCNC_HDA1_MAP_DISPLAY_KEY: &str = "CcncHda1MapDisplay";
+
 pub fn metadata(key: &str) -> Option<&'static KeyInfo> {
     KEYS.binary_search_by_key(&key, |info| info.name)
         .ok()

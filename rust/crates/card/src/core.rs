@@ -29,7 +29,7 @@ pub fn replace_root<T: capnp::traits::Owned>(
     *slot = fresh;
     Ok(())
 }
-pub const SERVICES: [&str; 13] = [
+pub const SERVICES: &[&str] = &[
     "pandaStates",
     "carControl",
     "onroadEvents",
@@ -41,6 +41,7 @@ pub const SERVICES: [&str; 13] = [
     "customReservedRawData0",
     "liveParameters",
     "livePose",
+    "liveTracks",
     "selfdriveState",
     "lateralPlan",
 ];

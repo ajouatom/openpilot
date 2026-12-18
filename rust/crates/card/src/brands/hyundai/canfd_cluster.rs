@@ -1,7 +1,7 @@
 use super::{
     bus::CanBus,
     camera_sync::{CameraSync, SyncInput},
-    cluster_fields,
+    ccnc_map_cluster, cluster_fields,
     cluster_hud::{self, HudInput},
     flags as f,
     lead::Lead,
@@ -28,6 +28,7 @@ pub struct ClusterState {
     pub sync: CameraSync,
     pub display: super::ccnc_display::CcncDisplay,
     pub side_radar: super::side_radar::SideRadar,
+    local_map: Option<Box<ccnc_map_cluster::MapLink>>,
     pub extras: super::cluster_extras::Extras,
 }
 
@@ -56,6 +57,7 @@ pub struct ClusterInput<'a> {
     /// CcncFrontRadarSide and the radar side leads it draws.
     pub front_radar_side: super::side_radar::Mode,
     pub side_leads: [Option<super::side_radar::SideLead>; 2],
+    pub(super) ccnc_map: Option<ccnc_map_cluster::Input<'a>>,
     /// CcncClusterDisplay extras and the CanfdDebug probe.
     pub extras: &'a super::cluster_extras::ExtrasInput,
 }
@@ -222,10 +224,27 @@ pub fn messages(
                 data.insert("FF_DETECT".into(), front + 2.);
             }
             cluster_fields::front_lead(&mut data, (i.leads, i.path, i.hud.enabled, i.hud_lateral))?;
-            state
-                .side_radar
-                .apply(&mut data, i.front_radar_side, i.side_leads, i.speed)?;
+            let local_map = i.ccnc_map.filter(ccnc_map_cluster::Input::usable);
+            let local_ready = if let Some(input) = local_map {
+                state
+                    .local_map
+                    .get_or_insert_with(Default::default)
+                    .draw(&mut data, input)
+            } else {
+                state.local_map = None;
+                false
+            };
+            if local_ready {
+                state.side_radar = Default::default();
+            } else {
+                state
+                    .side_radar
+                    .apply(&mut data, i.front_radar_side, i.side_leads, i.speed)?;
+            }
             super::cluster_extras::ccnc162(&mut data, i.extras)?;
+            if local_map.is_some() {
+                ccnc_map_cluster::finalize_slots(&mut data);
+            }
             if (i.lane_warnings[0] && !i.hud.blinker[0])
                 || (i.lane_warnings[1] && !i.hud.blinker[1])
             {
