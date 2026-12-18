@@ -1,0 +1,68 @@
+"""Jetlink v2 payload for the pinned stateful Big + Parallax graph."""
+import hashlib
+import logging
+import time
+
+import numpy as np
+
+from jetlink.output_projection import canonical
+
+CAPABILITY = 'carrot_parallax_v1'
+MODEL_SHA = 'f32156fd66b07441d87dff7f2a0777c05dfbec21f8d578634d80c8d0844cff20'
+SPEC_SHA = '27dd446e9039a6cd002cd0bb7d8fe5eea4f96068c3d4294b3a3441f38b89e543'
+MOTION = 10
+PREFIX = 2066
+REPLY = PREFIX + 4
+
+
+def validate(spec):
+  if spec.sha256 != MODEL_SHA or hashlib.sha256(canonical(spec.to_dict()).encode()).hexdigest() != SPEC_SHA:
+    raise ValueError('Parallax requires the pinned graph and tensor contract')
+
+
+def motion(mode, speed, curvature, left, right, frame_id, eof):
+  # Every uint16 limb is exactly representable in the shared float32 buffer.
+  if not 0 <= frame_id < 2**32 or not 0 <= eof < 2**64:
+    raise ValueError('Invalid camera counter')
+  return np.array([mode, speed, curvature, int(left) + 2 * int(right), frame_id >> 16, frame_id & 65535,
+                   eof >> 48, eof >> 32 & 65535, eof >> 16 & 65535, eof & 65535], np.float32)
+
+
+class HostPolicy:
+  """One engine, reset on session handover, disabled cruise and queue reset."""
+
+  def __init__(self, spec):
+    validate(spec)
+    from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
+    from openpilot.selfdrive.modeld.parallax.context.runtime import Context
+    self.runner = ParallaxRunner(context=Context(max_bridge=1))
+    self.next_log = 0.
+
+  def reset(self):
+    self.runner.reset()
+
+  def reply(self, row, sample):
+    # The caller validates the entire row and updates recurrent state before projection.
+    result = np.zeros(REPLY, np.float32)
+    result[:PREFIX] = row[:PREFIX]
+    if sample[0] == 0:
+      if self.runner.context.last_frame_id is not None:
+        self.reset()
+      return result
+    try:
+      mode, speed, curvature, blinkers, hi, lo, a, b, c, d = sample.tolist()
+      if (mode not in (1, 2) or blinkers not in range(4) or not np.isfinite(sample).all() or
+          any(not x.is_integer() or not 0 <= x <= 65535 for x in (hi, lo, a, b, c, d))):
+        raise ValueError('Invalid Parallax motion sample')
+      frame = int(hi) << 16 | int(lo)
+      eof = int(a) << 48 | int(b) << 32 | int(c) << 16 | int(d)
+      pred = self.runner.step_output(frame, eof, speed, curvature, bool(int(blinkers) & 1), bool(int(blinkers) & 2), row)
+      if pred is not None:
+        result[PREFIX:] = mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
+    except Exception:
+      self.reset()
+      result[PREFIX:] = 0.
+      if time.monotonic() >= self.next_log:
+        logging.getLogger(__name__).exception('Discarding Parallax frame')
+        self.next_log = time.monotonic() + 10
+    return result

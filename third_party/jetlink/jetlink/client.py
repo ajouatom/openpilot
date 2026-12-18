@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from jetlink import protocol as P
+from jetlink import parallax_wire as px
 from jetlink import output_projection as projection
 from jetlink.spec import CHUNK, DEFAULT_FRAME_SKIP, ModelSpec
 from jetlink.transport.base import LinkError, LinkTimeout, Message, Transport
@@ -111,6 +112,7 @@ class JetlinkClient:
     self.last_request_bytes = 0
     self._allow_request_chunks = allow_request_chunks
     self._allow_output_projection = allow_output_projection
+    self._parallax_negotiated = False
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -244,6 +246,7 @@ class JetlinkClient:
     for layer in _transport_layers(self.t):
       if hasattr(type(layer), '_send_bounded_request'):
         layer.request_chunks_enabled = False
+    self._parallax_negotiated = False
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -253,6 +256,7 @@ class JetlinkClient:
     client = {'nonce': self.nonce, 'name': self.name}
     from jetlink import deferred_map
     if version == 2:
+      client[px.CAPABILITY] = px.SPEC_SHA
       client[deferred_map.CAPABILITY] = deferred_map.descriptor()
     if version == 2 and self._allow_output_projection:
       client[projection.CAPABILITY] = projection.descriptor()
@@ -274,6 +278,7 @@ class JetlinkClient:
     if selected != version:
       raise LinkError(f"server selected protocol {selected!r}, transport speaks protocol {version}")
     self._stateful_v2 = selected == 2 and response.get('stateful_v2') is True
+    self._parallax_negotiated = self._stateful_v2 and response.get(px.CAPABILITY) == px.SPEC_SHA
     self._projection_negotiated = (self._allow_output_projection and self._stateful_v2 and
                                   projection.matches(response.get(projection.CAPABILITY)))
     from jetlink.packed_codec import CAPABILITY
@@ -360,6 +365,10 @@ class JetlinkClient:
 
     self._await_ready(build_timeout)
     spec = self._engine_spec(sha256, frame_skip, expected_nbytes=nbytes if nbytes else None)
+    if sha256 == px.MODEL_SHA:
+      if not self._parallax_negotiated:
+        raise LinkError('Jetson Parallax v1 unavailable')
+      px.validate(spec)
     self.spec = spec
     return spec
 
@@ -460,8 +469,10 @@ class JetlinkClient:
     version = self._protocol_version()
     if self.spec.stateful and version == 2 and not self._stateful_v2:
       raise LinkError("stateful models require protocol 3 or explicit stateful_v2 host support")
+    if self.spec.sha256 == px.MODEL_SHA and (version != 2 or not self._parallax_negotiated):
+      raise LinkError('Jetson Parallax v1 unavailable')
     warped = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
-    packed = _as_bytes(packed, self.spec.packed_nbytes, 'packed')
+    packed = _as_bytes(packed, self.spec.wire_packed_nbytes, 'packed')
     if version == 3:
       packed = _protocol3_packed(self.spec, packed)
     seq = self._next_seq()
@@ -544,7 +555,7 @@ class JetlinkClient:
     if projected and msg.flags & ~(projection.FLAG | int(P.Flag.PADDED)):
       self.dead = True
       raise LinkError('invalid projected response flags')
-    count = projection.COUNT if projected else self.spec.output_nelem
+    count = projection.COUNT if projected else self.spec.wire_output_nelem
     end = P.INFER_RESP_SIZE + count * 4
     if msg.payload.nbytes < end:
       self.dead = True

@@ -146,6 +146,9 @@ class Client:
       self.sock.connect(path)
       hello = json.loads(receive(self.sock, time.monotonic() + timeout))
       self.spec = validate_model_spec(ModelSpec.from_dict(hello['spec']))
+      from jetlink import parallax_wire as px
+      if self.spec.sha256 == px.MODEL_SHA and hello.get(px.CAPABILITY) != px.SPEC_SHA:
+        raise ValueError('Jetlink daemon lacks Parallax support')
       self.project_output = (os.getenv('JETLINK_COMPACT_REPLY', '1') != '0' and
                              not os.getenv('SEND_RAW_PRED') and projection.eligible(self.spec) and
                              projection.matches(hello.get(projection.IPC_CAPABILITY)))
@@ -159,7 +162,7 @@ class Client:
       self.sock.close()
       raise
     self.timings = (0, 0, 0)
-    self.reader = PacketReader(REPLY.size + self.spec.output_nbytes)
+    self.reader = PacketReader(REPLY.size + self.spec.wire_output_nelem * 4)
 
   def image_buffer(self):
     return self.shared.begin() if self.shared is not None else None
@@ -175,7 +178,7 @@ class Client:
   def _infer(self, image, packed, frame, reset=False, source_sof=0, nav_metadata=None):
     if image.dtype != np.uint8 or image.shape != self.spec.warped_shape or not image.flags.c_contiguous:
       raise ValueError('invalid warped image')
-    if packed.dtype != np.float32 or packed.size != self.spec.packed_nelem or not packed.flags.c_contiguous or not np.all(np.isfinite(packed)):
+    if packed.dtype != np.float32 or packed.size != self.spec.wire_packed_nelem or not packed.flags.c_contiguous or not np.all(np.isfinite(packed)):
       raise ValueError('invalid recurrent input')
     deadline = time.monotonic() + self.timeout
     self.sock.settimeout(self.timeout)
@@ -191,7 +194,7 @@ class Client:
     else:
       send_parts(self.sock, REQUEST.pack(frame, request_flags, source_sof), image, packed, *map_parts, deadline=deadline)
     reply = self.reader.receive(self.sock, deadline)
-    count = projection.COUNT if self.project_output else self.spec.output_nelem
+    count = projection.COUNT if self.project_output else self.spec.wire_output_nelem
     if len(reply) != REPLY.size + count * 4:
       raise ValueError('invalid inference reply size')
     fid, *self.timings = REPLY.unpack_from(reply)

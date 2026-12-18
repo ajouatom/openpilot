@@ -1,0 +1,202 @@
+"""Causal 20 Hz Parallax v3 inputs in the original simulator's camera and signal convention."""
+from bisect import bisect_right
+from collections import deque
+from functools import lru_cache
+import hashlib
+from pathlib import Path
+
+import numpy as np
+from .bank import PoseBank
+from ..heads.geometry import cells_from_slots, from_grid, prepare_slot
+
+STATS_SHA256 = '75df9cc2c3107c1a177a6254d5ae681059bda940781046ddd92026487b5f9199'
+POWERS = np.array([1., 2., 3., 5.])[:, None] ** np.arange(5)
+DERIV = POWERS[:, :4] * np.arange(1, 5)
+MOTION = np.delete(np.arange(48), [19, 20, 21, 22, 43, 44, 45, 46])
+SLOTS_S = np.array([3., 8., 20.])
+SLOTS_M = np.array([15., 40., 80.])
+TTL = 300.
+RATE = 20
+
+
+@lru_cache(maxsize=1)
+def statistics():
+  path = Path(__file__).with_name('stats.npz')
+  if hashlib.sha256(path.read_bytes()).hexdigest() != STATS_SHA256:
+    raise ValueError('Unexpected v3 normalization data')
+  with np.load(path, allow_pickle=False) as archive:
+    return dict(archive)
+
+
+def project(summary):
+  s = statistics()
+  row = (np.asarray(summary, dtype=float) - s['mean']) / s['std']
+  return (row.clip(-6., 6.) @ s['proj']).clip(-6., 6.).astype(np.float32)
+
+
+class History:
+  def __init__(self):
+    self.times, self.stations, self.memory = [], [], []
+    self.distance = 0.
+    self.tick = -1
+
+  def update(self, speed, summary):
+    self.tick += 1
+    self.now = self.tick / RATE
+    self.station = self.distance
+    if self.tick % 4 == 0:
+      self.times.append(self.now)
+      self.stations.append(self.station)
+      self.memory.append(project(summary))
+    while self.now - self.times[0] > 20.215 and (
+        self.now - self.times[0] > TTL or self.station - self.stations[0] > 88.):
+      for buffer in (self.times, self.stations, self.memory):
+        buffer.pop(0)
+    self.distance += min(45., max(0., speed)) * .05
+
+  def context(self):
+    # Look up six slots directly. Rebuilding a 300 s history as arrays on every
+    # camera tick is particularly expensive in stop-and-go traffic.
+    older = np.zeros((6, 72), np.float32)
+    valid = np.zeros(6, bool)
+    if self.now - self.times[-1] <= .215:
+      for i in range(6):
+        j = (bisect_right(self.times, self.now - SLOTS_S[i]) if i < 3 else
+             bisect_right(self.stations, self.station - SLOTS_M[i-3])) - 1
+        if j < 0 or self.times[j] * RATE + 1 < 136:
+          continue
+        age, distance = self.now - self.times[j], self.station - self.stations[j]
+        if age < 2. or (age > SLOTS_S[i] + .215 if i < 3 else age > TTL or distance > SLOTS_M[i-3] + 8.):
+          continue
+        valid[i] = True
+        older[i, :64] = self.memory[j]
+        older[i, 64+i] = 1.
+        older[i, 70:] = np.log1p(age) / 3., np.log1p(distance) / 5.
+    return older, valid
+
+
+class Context:
+  """One instance per camera stream. Feed each consecutive Big inference exactly once.
+
+  max_bridge: skipped frames filled with the last inputs instead of a reset (0 for offline replay,
+  where Big restarts with the context)."""
+
+  def __init__(self, max_bridge=0):
+    self.stats = statistics()
+    self.max_bridge = max_bridge
+    self.reset()
+
+  def reset(self):
+    self.last_frame_id = self.timestamp_ns = None
+    self.history = History()
+    self.snap = PoseBank(max_age=TTL)
+    self.frames = {}
+    self.views = deque(maxlen=4)
+    self.motion = deque(maxlen=27)
+    self.tokens = deque(maxlen=31)
+    self.side = self.lamp_ticks = 0
+    self.lamp_distance = self.previous_speed = 0.
+    self.source_frame = self.source_timestamp_ns = None
+    self.last_inputs = None
+
+  def _observe(self, v, k, left, right, lanes, poly):
+    side = int(right) - int(left)
+    if side and side == self.side:
+      self.lamp_ticks += 1
+      self.lamp_distance += (self.previous_speed + max(0., v)) / (2 * RATE)
+    else:
+      self.lamp_ticks = 0
+      self.lamp_distance = 0.
+    self.side, self.previous_speed = side, max(0., v)
+    lamps = [side, float(side != 0), np.log1p(self.lamp_ticks / RATE), np.log1p(self.lamp_distance)]
+    self.motion.append([v, k * v])
+    motion = np.asarray(self.motion)
+    velocity_change = v - motion[-21, 0] if len(motion) > 20 else 0.
+    dh = 0.
+    if len(motion) == 27:
+      yaw = motion[:-6, 1]
+      dh = np.sum((1 / RATE) * (yaw[1:] + yaw[:-1]) / 2.)
+    velocity = DERIV @ poly[:, 1:].T
+    path = np.column_stack((POWERS[:, 1:] @ poly[1, 1:], np.linalg.norm(velocity, axis=1) - v,
+                            np.degrees(np.arctan2(velocity[:, 1], np.maximum(velocity[:, 0], 1.)))))
+    self.tokens.append(np.concatenate(([v, velocity_change, np.degrees(dh)], lanes, path.ravel(), lamps, [v * dh])))
+
+  def _inputs(self):
+    states = np.asarray([self.tokens[j] for j in (30, 20, 10, 0)])
+    s = self.stats
+    x = np.column_stack(((states - s['center']) / s['scale'],
+                         (states[0] - states - s['diffmean']) / s['diffstd'])).clip(-6., 6.).astype(np.float32)
+    raw = states[:, 19:23]
+    lamps = np.column_stack((raw[:, 0] < 0, raw[:, 0] > 0, raw[:, 2] / 3., raw[:, 3] / 5.)).astype(np.float32)
+    self.source_frame, self.source_timestamp_ns, grid, summary, (idx, mask, delta) = self.views[0]
+    visual = (grid - s['grid_mean']) / s['grid_std']
+    older, available = self.history.context()
+    cells = cells_from_slots([self.frames[int(j)] for j in idx], delta)
+    base = (x[:, MOTION], np.ones(4, bool), lamps, project(summary), visual, older, available)
+    return tuple(np.ascontiguousarray(v[None]) for v in base) + (cells, mask[None])
+
+  def discontinuous(self, frame_id, timestamp_ns):
+    if type(frame_id) is bool or type(timestamp_ns) is bool or not isinstance(frame_id, (int, np.integer)) or not isinstance(timestamp_ns, (int, np.integer)):
+      raise ValueError('Expected integer frame ID and timestamp')
+    frame_id, timestamp_ns = int(frame_id), int(timestamp_ns)
+    if frame_id < 0 or timestamp_ns < 0:
+      raise ValueError('Negative camera sample')
+    if self.last_frame_id is None:
+      return False
+    if frame_id <= self.last_frame_id or timestamp_ns <= self.timestamp_ns:
+      raise ValueError('Duplicate or out-of-order camera sample')
+    step = frame_id - self.last_frame_id
+    bridge = self.max_bridge if self.last_inputs is not None else 0
+    return not (step <= bridge + 1 and 35_000_000 * step <= timestamp_ns - self.timestamp_ns <= 65_000_000 * step)
+
+  def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False):
+    """Use frame IDs for continuity and the nominal 20 Hz step for all historical cutoffs.
+
+    Speed is in m/s. Curvature is positive right. Lane order is leftY, rightY, leftProb, rightProb.
+    Path holds the two drivingModelData polynomials in x then y order. Optional prefix advances
+    visual and summary history before the ordinary 100-frame camera warmup.
+    """
+    try:
+      if self.discontinuous(frame_id, timestamp_ns):
+        self.reset()
+    except ValueError:
+      self.reset()
+      raise
+    frame_id, timestamp_ns = int(frame_id), int(timestamp_ns)
+    if prefix and self.tokens:
+      raise ValueError('Extra prefix must precede the main sequence')
+    v, k = float(speed), float(curvature)
+    grid = np.asarray(visual, dtype=np.float32).reshape(32, 512).copy()
+    summary = np.asarray(off_summary).reshape(512).copy()
+    stage = np.asarray(early).reshape(128, 24).astype(np.float16)
+    if not (np.isfinite([v, k]).all() and np.isfinite(stage).all() and np.isfinite(grid).all() and np.isfinite(summary).all()):
+      self.reset()
+      raise ValueError('Nonfinite motion or image taps')
+    poly = lines = None
+    if not prefix:
+      poly = np.asarray(path, dtype=float).reshape(2, 5)
+      lines = np.asarray(lanes, dtype=float).reshape(4)
+      if left not in (0, 1) or right not in (0, 1) or not np.isfinite(poly).all() or not np.isfinite(lines).all():
+        self.reset()
+        raise ValueError('Invalid lane, path or signal data')
+    if self.last_frame_id is not None and frame_id > self.last_frame_id + 1:
+      # a short gap: repeat the last inputs on the 20 Hz grid so the history keeps going
+      first_id, first_ts, missing = self.last_frame_id, self.timestamp_ns, frame_id - self.last_frame_id
+      for j in range(1, missing):
+        self._advance(first_id + j, first_ts + (timestamp_ns - first_ts) * j // missing, *self.last_inputs, False)
+    return self._advance(frame_id, timestamp_ns, v, k, left, right, lines, poly, grid, summary, stage, prefix)
+
+  def _advance(self, frame_id, timestamp_ns, v, k, left, right, lines, poly, grid, summary, stage, prefix):
+    self.last_frame_id, self.timestamp_ns = frame_id, timestamp_ns
+    self.history.update(v, summary)
+    i = self.history.tick
+    item = self.snap.step(i, i / RATE, max(0., v), v * k, decision_t=(i + 3) / RATE)
+    # store each frame's frame-only cell data once, instead of rebuilding it for every history slot each step
+    self.frames[i] = prepare_slot(stage.astype(np.float32), from_grid(grid))
+    self.frames.pop(i - int(TTL * RATE) - 6, None)
+    self.views.append((frame_id, timestamp_ns, grid, summary, item))
+    if prefix:
+      return None
+    self.last_inputs = (v, k, left, right, lines, poly, grid, summary, stage)
+    self._observe(v, k, left, right, lines, poly)
+    return self._inputs() if len(self.tokens) == 31 else None

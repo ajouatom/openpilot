@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "delivery": "local",
+  "profile": "parallax-jetson-v1-f32156fd66b0",
+  "model": {
+    "sha256": "f32156fd66b07441d87dff7f2a0777c05dfbec21f8d578634d80c8d0844cff20",
+    "size": 766236295
+  }
+}

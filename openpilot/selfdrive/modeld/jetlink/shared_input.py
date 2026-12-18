@@ -26,7 +26,7 @@ def supported():
 
 
 def size_for(spec):
-  size = spec.warped_nbytes + spec.packed_nbytes
+  size = spec.warped_nbytes + spec.wire_packed_nbytes
   if not 0 < size <= MAX_BYTES or spec.warped_nbytes % 4:
     raise ValueError('invalid shared input size')
   return size
@@ -41,7 +41,7 @@ class Mapping:
   def __init__(self, mapping, spec, nonce):
     self.mapping, self.spec, self.nonce = mapping, spec, nonce
     self.image = np.frombuffer(mapping, np.uint8, spec.warped_nbytes).reshape(spec.warped_shape)
-    self.packed = np.frombuffer(mapping, np.float32, spec.packed_nelem, offset=spec.warped_nbytes)
+    self.packed = np.frombuffer(mapping, np.float32, spec.wire_packed_nelem, offset=spec.warped_nbytes)
     self.generation = 0
     self.closed = False
 
