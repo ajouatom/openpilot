@@ -154,6 +154,10 @@ impl CruiseCarrot {
         self.add_log("");
         self.update_params(is_metric)?;
         self.s.frame += 1;
+        self.update_cluster_limit(
+            f64::from(cs.get_cluster_speed_limit()),
+            f64::from(cs.get_v_ego()),
+        );
         if cs.get_gear_shifter()? != car_state::GearShifter::Drive {
             self.s.auto_cruise_control_cancel_timer = 2000;
         } else {

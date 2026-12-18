@@ -92,11 +92,52 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
     Ok(())
 }
 
+/// joongyu01/carrot-wip-dev carstate `_cluster_speed_limit`: the road-limit
+/// sign the cluster shows (0x162 SPEEDLIMIT) in km/h, 0 when blank, stale or
+/// unknown. The cached values outlive the message, so a frame from the last
+/// second is required. Read only by AutoRoadSpeedOnEngage.
+pub fn cluster_speed_limit(state: &State, now: u64) -> Result<f64, Error> {
+    let Some(&(channel, name)) = state.inputs.captures.get("ccnc_0x162") else {
+        return Ok(0.);
+    };
+    if !state
+        .inputs
+        .message_fresh(channel, name, 32, now, 1_000_000_000)
+    {
+        return Ok(0.);
+    }
+    let raw = state
+        .inputs
+        .captured("ccnc_0x162")?
+        .and_then(|data| data.get("SPEEDLIMIT").copied())
+        .unwrap_or(0.);
+    Ok(sign_kph(raw, state.metric))
+}
+
+/// 0 and 255 are no sign; an imperial cluster shows mph.
+fn sign_kph(raw: f64, metric: bool) -> f64 {
+    if !(0. < raw && raw < 255.) {
+        0.
+    } else if metric {
+        raw
+    } else {
+        raw * 1.609344
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const ON: [bool; 2] = [true, true];
+
+    #[test]
+    fn the_cluster_sign_is_blank_at_0_and_255_and_mph_on_an_imperial_cluster() {
+        assert_eq!(sign_kph(0., true), 0.);
+        assert_eq!(sign_kph(255., true), 0.);
+        assert_eq!(sign_kph(50., true), 50.);
+        assert!((sign_kph(30., false) - 48.28032).abs() < 1e-9);
+    }
 
     #[test]
     fn a_roundabout_sign_holds_for_twenty_seconds_below_60_kph() {

@@ -62,14 +62,30 @@ fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
 impl CruiseCarrot {
     /// joongyu01/carrot-wip-dev `_live_road_limit`: the road limit only
     /// while a source is live (the car reports one this cycle, or the
-    /// navigation app / KISA does), else 0. A stale value once engaged SET-
-    /// at 30 from 100 km/h.
+    /// navigation app / KISA does). A stale value once engaged SET- at 30
+    /// from 100 km/h. Otherwise the sign the cluster shows: on LinkClass
+    /// 0/5 roads the car reports no road limit at all (0 without a sign).
     fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
         let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
         if live && self.s.n_road_limit_speed > 0. {
             self.s.n_road_limit_speed
         } else {
-            0.
+            self.s.cluster_limit_kph
+        }
+    }
+
+    /// `_update_cluster_limit`, every 10 ms. The cluster blanks its limit
+    /// sign at pull-outs and junctions while the road is the same, so the
+    /// last sign is kept for 150 m of travel; a stop never expires it.
+    pub(super) fn update_cluster_limit(&mut self, sign: f64, v_ego: f64) {
+        if sign > 0. {
+            self.s.cluster_limit_kph = sign.round_ties_even();
+            self.s.cluster_limit_hold_m = 150.;
+        } else if self.s.cluster_limit_hold_m > 0. {
+            self.s.cluster_limit_hold_m -= v_ego.max(0.) * 0.01;
+            if self.s.cluster_limit_hold_m <= 0. {
+                self.s.cluster_limit_kph = 0.;
+            }
         }
     }
 
@@ -681,6 +697,38 @@ mod tests {
         );
         c.s.n_road_limit_speed = 0.;
         assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 0.);
+        // No live source: the sign the cluster shows; live sources stay first.
+        c.s.cluster_limit_kph = 50.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 50.);
+        c.s.n_road_limit_speed = 60.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 60.);
+        cs.set_speed_limit(0.);
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            50.,
+            "the road limit went stale"
+        );
+    }
+
+    #[test]
+    fn the_cluster_sign_is_held_150_m_after_it_blanks_and_not_by_time() {
+        let mut c = super::super::pedals::tests::cruise();
+        c.update_cluster_limit(50., 10.);
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..1000 {
+            c.update_cluster_limit(0., 0.); // a stop never expires the sign
+        }
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..1490 {
+            c.update_cluster_limit(0., 10.); // 149 m at 10 m/s, 100 Hz
+        }
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..20 {
+            c.update_cluster_limit(0., 10.); // past 150 m
+        }
+        assert_eq!(c.s.cluster_limit_kph, 0.);
+        c.update_cluster_limit(40., 10.); // a new sign replaces it at once
+        assert_eq!(c.s.cluster_limit_kph, 40.);
     }
 }
 
