@@ -38,6 +38,7 @@ ACTIVE_UDC = None
 SESSION_DETACHED = False
 log = logging.getLogger('carrot.jetlink')
 LAST_STATUS_EVENT = None
+LAST_MODEL_NAME = None
 sys.path.insert(0, str(VENDOR.parents[1] / 'tools/jetlink'))
 from hud_protocol import Publisher, HUD_MESSAGE
 from hud_wifi import publisher as display_publisher, USB_CAPABILITY as HUD_USB_CAPABILITY
@@ -133,8 +134,16 @@ def _role_attached():
 
 
 def publish(status, spec=None, **extra):
-  global LAST_STATUS_EVENT
-  record = dict(state=status, updated=time.monotonic(), model=model_name(spec) if spec else 'App selection',
+  global LAST_STATUS_EVENT, LAST_MODEL_NAME
+  if spec:
+    key = (spec.sha256, spec.checkpoint)
+    if LAST_MODEL_NAME is None or LAST_MODEL_NAME[0] != key:
+      LAST_MODEL_NAME = (key, model_name(spec))
+    model = LAST_MODEL_NAME[1]
+  else:
+    LAST_MODEL_NAME = None
+    model = 'App selection'
+  record = dict(state=status, updated=time.monotonic(), model=model,
                 sha256=spec.sha256 if spec else None,
                 transport=SESSION_MODE if TRANSPORT_MODE == 'auto' else TRANSPORT_MODE,
                 configured_transport=TRANSPORT_MODE, **extra)

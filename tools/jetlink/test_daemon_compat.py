@@ -296,3 +296,47 @@ def test_parallax_usb_prefers_compatible_boot_protocol(monkeypatch):
   monkeypatch.delenv('JETLINK_PROTOCOL')
   monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256='other'))
   assert daemon.initial_protocol('usb').version == 3
+
+
+def test_publish_caches_model_name_until_spec_or_disconnect(tmp_path, monkeypatch):
+  import json
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', SimpleNamespace(cloudlog=SimpleNamespace(event=lambda *a, **kw: None)))
+  status = tmp_path / 'status.json'
+  monkeypatch.setattr(daemon, 'STATUS', status)
+  monkeypatch.setattr(daemon, 'LAST_STATUS_EVENT', None)
+  monkeypatch.setattr(daemon, 'LAST_MODEL_NAME', None, raising=False)
+  calls = []
+
+  def fake_name(spec):
+    calls.append((spec.sha256, spec.checkpoint))
+    if spec.sha256 == 'bad':
+      raise RuntimeError('transient')
+    return f'{spec.sha256}:{spec.checkpoint}'
+
+  monkeypatch.setattr(daemon, 'model_name', fake_name)
+  spec_a = SimpleNamespace(sha256='aaa', checkpoint='c1')
+  spec_b = SimpleNamespace(sha256='aaa', checkpoint='c2')
+  spec_c = SimpleNamespace(sha256='bbb', checkpoint='c2')
+
+  daemon.publish('ready', spec=spec_a)
+  daemon.publish('ready', spec=spec_a)
+  assert json.loads(status.read_text())['model'] == 'aaa:c1'
+  assert calls == [('aaa', 'c1')]
+
+  daemon.publish('ready', spec=spec_b)
+  assert json.loads(status.read_text())['model'] == 'aaa:c2'
+  daemon.publish('ready', spec=spec_c)
+  assert json.loads(status.read_text())['model'] == 'bbb:c2'
+
+  # Disconnecting (spec=None) clears the cached name so reconnect re-resolves.
+  daemon.publish('waiting')
+  assert json.loads(status.read_text())['model'] == 'App selection'
+  daemon.publish('ready', spec=spec_c)
+  assert calls == [('aaa', 'c1'), ('aaa', 'c2'), ('bbb', 'c2'), ('bbb', 'c2')]
+
+  # Exceptions are not cached.
+  bad = SimpleNamespace(sha256='bad', checkpoint=None)
+  with pytest.raises(RuntimeError, match='transient'):
+    daemon.publish('ready', spec=bad)
+  with pytest.raises(RuntimeError, match='transient'):
+    daemon.publish('ready', spec=bad)

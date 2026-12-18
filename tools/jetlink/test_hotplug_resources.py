@@ -215,3 +215,58 @@ def test_daemon_freezes_startup_graph_but_new_session_cycles_are_collected():
     assert old_ref() is not None and new_ref() is None
   ''')
   subprocess.run([sys.executable, '-c', script], check=True, timeout=15, capture_output=True)
+
+
+def test_joining_model_caches_model_name_per_spec(tmp_path, monkeypatch):
+  import json
+  status = tmp_path / 'model.json'
+  monkeypatch.setattr(model, 'MODEL_STATUS', status)
+  monkeypatch.setattr(model, 'state', lambda: {'state': 'waiting'})
+  monkeypatch.setattr(model, 'may_join', lambda *a: False)
+  calls = []
+
+  def fake_name(spec):
+    calls.append((spec.sha256, spec.checkpoint))
+    if spec.sha256 == 'bad':
+      raise RuntimeError('transient')
+    return f'{spec.sha256}:{spec.checkpoint}'
+
+  monkeypatch.setattr(model, 'model_name', fake_name)
+  m = joining_model(monkeypatch)
+  m.phase_enabled = False
+  class _SM(dict):
+    valid = dict.fromkeys(('carState', 'selfdriveState', 'carControl'), True)
+    alive = dict.fromkeys(('carState', 'selfdriveState', 'carControl'), True)
+    recv_time = dict.fromkeys(('carState', 'selfdriveState', 'carControl'), 0.)
+
+  sm = _SM(carState=None, selfdriveState=None, carControl=None)
+  meta = NS(timestamp_sof=0)
+  clock = [10.]
+  monkeypatch.setattr(model.time, 'monotonic', lambda: clock[0])
+
+  m.spec = NS(sha256='aaa', checkpoint='c1', input_shapes={})
+  m.update(sm, meta)
+  clock[0] = 11.
+  m.update(sm, meta)
+  assert json.loads(status.read_text())['model'] == 'aaa:c1'
+  assert calls == [('aaa', 'c1')]
+
+  m.spec = NS(sha256='aaa', checkpoint='c2', input_shapes={})
+  clock[0] = 12.
+  m.update(sm, meta)
+  assert json.loads(status.read_text())['model'] == 'aaa:c2'
+
+  m.spec = NS(sha256='bbb', checkpoint='c2', input_shapes={})
+  clock[0] = 13.
+  m.update(sm, meta)
+  assert json.loads(status.read_text())['model'] == 'bbb:c2'
+  assert calls == [('aaa', 'c1'), ('aaa', 'c2'), ('bbb', 'c2')]
+
+  # Exceptions are not cached.
+  m.spec = NS(sha256='bad', checkpoint=None, input_shapes={})
+  clock[0] = 14.
+  with pytest.raises(RuntimeError, match='transient'):
+    m.update(sm, meta)
+  clock[0] = 15.
+  with pytest.raises(RuntimeError, match='transient'):
+    m.update(sm, meta)
