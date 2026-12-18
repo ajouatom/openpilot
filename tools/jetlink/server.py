@@ -12,12 +12,18 @@ if __name__ == '__main__' and not CHECK_IMPORTS:
     from install_updates import migrate_running_release
     migrate_running_release()
   from boot_update import wait_for_runtime
+  print(f'jetlink_boot gate_wait_at={time.monotonic():.3f}', flush=True)
   wait_for_runtime()
+  print(f'jetlink_boot approved_at={time.monotonic():.3f}', flush=True)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == '__main__' and not CHECK_IMPORTS and Path('/etc/nv_tegra_release').is_file():
+  from jetlink import plan_warmup
+  if '--cache' in sys.argv and sys.argv.index('--cache')+1 < len(sys.argv):
+    plan_warmup.start(sys.argv[sys.argv.index('--cache')+1], ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json')
 from hud_protocol import HUD_CAPABILITY, HUD_MESSAGE, MAX_HUD_BYTES, HUD_PACKET, HEADER
 from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, HostForwarder
 from hud_navi import PUMP_CAPABILITY
@@ -107,6 +113,11 @@ class CarrotSession(Session):
     return super()._send_json(msg_type, seq, obj, flags)
 
   def handle(self, msg):
+    # A boot-only manifest may already be queued when the approved runtime
+    # takes over USB. It has no reply of its own. Never process it here.
+    # A subsequent STATE_REQ receives runtime state and triggers a fresh HELLO.
+    if msg.msg_type == 0x4003 and not self.client:
+      return
     if msg.msg_type == LIBRARY_REQUEST:
       if msg.seq <= self.last_seq:
         return
@@ -274,7 +285,9 @@ if __name__ == '__main__':
     raise SystemExit(0)
   if Path('/etc/nv_tegra_release').is_file():
     from blink_driver import prepare_optional
+    print(f'jetlink_boot imports_at={time.monotonic():.3f}', flush=True)
     prepare_optional()
+    print(f'jetlink_boot adapters_at={time.monotonic():.3f}', flush=True)
     health_worker()
   server.Session = CarrotSession
   raise SystemExit(server.main())

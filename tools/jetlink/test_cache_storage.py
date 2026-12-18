@@ -58,7 +58,9 @@ def build_function():
            '_Monitor': lambda *args: NS(), '_load_timing_cache': lambda *args: None,
            '_save_timing_cache': lambda *args: None}
   future = ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)
-  module = ast.fix_missing_locations(ast.Module(body=[future, node], type_ignores=[]))
+  constants = [item for item in tree.body if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
+               and item.targets[0].id in ('MIN_WORKSPACE_BYTES', 'PARALLAX_ONNX')]
+  module = ast.fix_missing_locations(ast.Module(body=[future, *constants, node], type_ignores=[]))
   exec(compile(module, str(path), 'exec'), names)
   return names['build_engine']
 

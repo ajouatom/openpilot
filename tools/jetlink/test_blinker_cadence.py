@@ -57,7 +57,8 @@ def test_inference_frame_one_requests_fresh_health_only_for_indicator_channel(mo
     def __enter__(self):return self
     def __exit__(self,*args):return False
     def settimeout(self,value):timeout.append(value)
-  spec=NS(warped_nbytes=4, packed_nbytes=4, warped_shape=(4,), packed_nelem=1, to_dict=lambda:{})
+  spec=NS(sha256='0'*64, warped_nbytes=4, packed_nbytes=4, wire_packed_nbytes=4, warped_shape=(4,),
+          packed_nelem=1, wire_packed_nelem=1, to_dict=lambda:{})
   def infer(*args, **kwargs):
     requested.append(kwargs['want_state'])
     raise ReachedInference

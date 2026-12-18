@@ -72,6 +72,8 @@ def _serve(cache: EngineCache, open_transport, sleeper: Sleeper | None = None,
                       sleep_after=sleeper.after if sleeper is not None else 0.0)
   # before accepting anything, so two callers cannot race to start GPU loads
   host.preload()
+  # Poll briefly for USB re-enumeration during the boot-gate handoff.
+  quick_until = time.monotonic() + 15 if getattr(open_transport, 'boot_usb', False) else 0.
   waiting_detail = getattr(open_transport, 'waiting_detail', 'waiting for a client')
   link = ''
   try:
@@ -83,7 +85,7 @@ def _serve(cache: EngineCache, open_transport, sleeper: Sleeper | None = None,
           host.emit('link', {'state': 'waiting', 'detail': waiting_detail, 'peer': None})
         if sleeper is not None and sleeper.idle():
           continue  # just woke up; look for the gadget right away
-        time.sleep(2.0)
+        time.sleep(.25 if time.monotonic() < quick_until else 2.0)
         continue
       if sleeper is not None:
         sleeper.touch()
@@ -211,6 +213,7 @@ def _usb_opener(args, sleeper: Sleeper | None = None):
       # escapes it turns a retry into a container crash loop.
       waiting("could not open the gadget: %s", e)
       return None
+  open_transport.boot_usb = True
   open_transport.waiting_detail = f"waiting for a jetlink gadget at {args.vid:04x}:{args.pid:04x}"
   return open_transport
 

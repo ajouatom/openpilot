@@ -56,9 +56,9 @@ def cable(monkeypatch, scratch):
   ({}, 'auto'), ({'JETLINK_TRANSPORT': 'auto'}, 'auto'), ({'JETLINK_TRANSPORT': 'usb'}, 'usb'),
   ({'JETLINK_TRANSPORT': 'android'}, 'android'), ({'JETLINK_TRANSPORT': 'ios'}, 'ios'),
 ])
-def test_explicit_mode(env, expected):
-  assert mobile.transport_mode(env) == expected
-  assert mobile.mode(env) == expected
+def test_explicit_mode(env, expected, scratch):
+  assert mobile.transport_mode(env, scratch / 'missing') == expected
+  assert mobile.mode(env, scratch / 'missing') == expected
 
 
 @pytest.mark.parametrize('value', ['auto', 'usb', 'android', 'ios'])
@@ -105,7 +105,9 @@ def test_invalid_mode_fails(mode):
   ('usb', ('setup_gadget.sh',)), ('android', ('setup_gadget.sh',)), ('ios', ('setup_mobile.sh', 'gadget')),
   ('auto', ('setup_mobile.sh', 'gadget')),
 ])
-def test_setup_before_binding_preserves_default(monkeypatch, mode, call):
+def test_setup_before_binding_preserves_default(monkeypatch, mode, call, scratch):
+  # A live comma may already own an NCM function. Exercise the clean gadget case here.
+  monkeypatch.setattr(mobile, "GADGET", scratch / "gadget")
   root = Mock()
   monkeypatch.setattr(mobile, '_root', root)
   assert mobile.setup_gadget(mode) == mode

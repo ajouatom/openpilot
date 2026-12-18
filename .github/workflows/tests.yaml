@@ -116,6 +116,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      # uv 0.14 rejects the capnpc-c++ entry point in the locked capnproto wheel.
+      - name: Install the compatible release builder
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/build-tools" uv==0.13.17
+          echo "$RUNNER_TEMP/build-tools/bin" >> "$GITHUB_PATH"
       - run: ./tools/op.sh setup
       - name: Build openpilot
         run: scons

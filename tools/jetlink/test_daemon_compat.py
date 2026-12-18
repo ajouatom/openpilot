@@ -279,3 +279,20 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
       assert len(blocked) == 1 and 'Unsafe Jetlink cleanup' in blocked[0]['error']
   else:
     assert 'cable.start' not in calls and 'teardown' not in calls
+
+
+def test_parallax_usb_prefers_compatible_boot_protocol(monkeypatch):
+  from jetlink.parallax_wire import MODEL_SHA
+  monkeypatch.delenv('JETLINK_PROTOCOL', raising=False)
+  monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256=MODEL_SHA))
+  choice = daemon.initial_protocol('usb')
+  assert choice.automatic and choice.version == 2
+  choice.handshake_failed()
+  assert choice.version == 3
+  for mode in ('auto', 'ios', 'android'):
+    assert daemon.initial_protocol(mode).version == 3
+  monkeypatch.setenv('JETLINK_PROTOCOL', '3')
+  assert daemon.initial_protocol('usb').version == 3
+  monkeypatch.delenv('JETLINK_PROTOCOL')
+  monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256='other'))
+  assert daemon.initial_protocol('usb').version == 3

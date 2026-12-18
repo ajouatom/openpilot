@@ -45,6 +45,7 @@ WORKSPACE_FRACTION = 0.4
 # build from 254 s to 173 s. Keyed like the plans, because a timing from another
 # version or chip is not one. Advisory, so every path here fails open.
 TIMING_CACHE = 'timing'
+PARALLAX_ONNX = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 
 
 def workspace_bytes() -> int:
@@ -191,6 +192,11 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
   """
   onnx_path, out_path = Path(onnx_path), Path(out_path)
   report = report or (lambda *_: None)
+  parallax = (meta_extra or {}).get('spec', {}).get('sha256') == PARALLAX_ONNX
+  # The augmented graph exhausted Orin Nano memory with the standard builder.
+  if parallax:
+    optimization_level = 1
+    workspace = MIN_WORKSPACE_BYTES
   workspace = workspace_bytes() if workspace is None else workspace
   t0 = time.time()
   log.info("building with a %d MB workspace (%d MB available)",
@@ -218,6 +224,21 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
     if not parser.parse_from_file(str(patched)):
       errs = [str(parser.get_error(i)) for i in range(parser.num_errors)]
       raise RuntimeError("onnx parse failed:\n" + "\n".join(errs))
+    if parallax:
+      # Parser owns the weights now. Reclaim only this build's temporary copy.
+      patched.unlink()
+      import ctypes
+      import gc
+      gc.collect()
+      trim = getattr(ctypes.CDLL(None), 'malloc_trim', None)
+      if trim is not None:
+        trim(0)
+      if hasattr(os, 'posix_fadvise'):
+        try:
+          with onnx_path.open('rb') as source:
+            os.posix_fadvise(source.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+          log.debug('Model page cache hint unavailable', exc_info=True)
     report('parse', 1.0, f'{network.num_layers} layers')
 
     config = builder.create_builder_config()

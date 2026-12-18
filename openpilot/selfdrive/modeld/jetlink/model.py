@@ -12,6 +12,7 @@ from openpilot.selfdrive.modeld.jetlink.prepare import WarpPreparation
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name, parse_outputs
 from openpilot.selfdrive.modeld.jetlink.inputs import fill_inputs
 from openpilot.selfdrive.modeld.model_join import may_join
+from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
 
 MODEL_STATUS = Path('/dev/shm/carrot-jetlink-model.json')
 
@@ -152,9 +153,12 @@ class Warp:
 
 
 class JoiningModel:
+  warp_cache_enabled = False
+  refresh_warp_cache = False
   def __init__(self, small, width, height):
     from openpilot.selfdrive.modeld.parse_model_outputs import Parser
     from openpilot.system.hardware import HARDWARE
+    self.warp_cache_enabled = HARDWARE.get_device_type() == 'mici' and os.getenv('JETLINK_WARP_CACHE', '1') == '1'
     self.phase_enabled = HARDWARE.get_device_type() == 'mici'
     self.source_sof = 0
     self.small = small
@@ -171,6 +175,7 @@ class JoiningModel:
     self.active = False
     self.usbgpu = False
     self.vision_input_names = ['img', 'big_img']
+    self.parallax_input = None
     self.packed = np.zeros(SPEC.packed_nelem, np.float32)
     self.spec = SPEC
     self.views = {name: a.reshape(shape) for (name, shape), a in zip(
@@ -198,7 +203,7 @@ class JoiningModel:
                 'error': self.error, 'updated': now, 'warp_preparing': self.preparation is not None,
                 'execution': {'cpu_overlap': os.getenv('JETLINK_CPU_OVERLAP', '1') != '0',
                               'shared_input': getattr(self.client, 'shared', None) is not None,
-                              'compact_reply': bool(getattr(self.client, 'project_output', False))}}
+                              'compact_reply': self.spec.sha256 == PARALLAX_SHA or bool(getattr(self.client, 'project_output', False))}}
       tmp = MODEL_STATUS.with_suffix('.tmp')
       tmp.write_text(json.dumps(record))
       os.replace(tmp, MODEL_STATUS)
@@ -228,17 +233,23 @@ class JoiningModel:
       try:
         if self.preparation is None:
           cloudlog.warning('Jetlink warp preparation starting after %d internal outputs', self.small_runs)
-          self.preparation = WarpPreparation(*self.warp_size)
+          self.preparation = WarpPreparation(*self.warp_size, use_cache=self.warp_cache_enabled,
+                                            refresh_cache=self.refresh_warp_cache)
         if self.preparation.future.done():
           prepared, seconds = self.preparation.future.result()
           started = time.monotonic()
           self.warp = Warp(*self.warp_size, prepared=prepared, input_buffers=self.warp_inputs)
+          cache_status = self.preparation.cache_status
           self.preparation = None
-          cloudlog.warning('Jetlink warp prepared in %.3fs; installed in %.3fs', seconds, time.monotonic() - started)
+          self.refresh_warp_cache = False
+          cloudlog.warning('Jetlink warp prepared in %.3fs; installed in %.3fs; cache=%s',
+                           seconds, time.monotonic() - started, cache_status)
           cloudlog.warning('Jetlink warp install input/restore/cpu seconds: %s', getattr(self.warp, 'init_timings', ()))
       except Exception as exc:
         cloudlog.exception('Jetlink warp preparation failed; retaining internal model')
         if self.preparation is not None:
+          if self.preparation.cache_status == 'hit':
+            self.refresh_warp_cache = True
           self.preparation.close()
           self.preparation = None
         self.error = str(exc)
@@ -255,9 +266,9 @@ class JoiningModel:
           self.client = self.connection.future.result()
           self.connection = None
           self.spec = self.client.spec
-          self.packed = np.zeros(self.spec.packed_nelem, np.float32)
-          self.views = {name: a.reshape(shape) for (name, shape), a in zip(
-            self.spec.packed_shapes.items(), np.split(self.packed, np.cumsum(self.spec.packed_sizes[:-1])), strict=True)}
+          self.packed = np.zeros(self.spec.wire_packed_nelem, np.float32)
+          fields = np.split(self.packed[:self.spec.packed_nelem], np.cumsum(self.spec.packed_sizes[:-1]))
+          self.views = {name: a.reshape(shape) for (name, shape), a in zip(self.spec.packed_shapes.items(), fields, strict=True)}
           self.prev_desire[:] = 0
           self.reset = True
       except Exception as exc:
@@ -270,6 +281,9 @@ class JoiningModel:
         started = time.monotonic()
         # Same-frame CPU context only; Warp drains this submission even if
         # preparation fails, before the existing local-model fallback runs.
+        if self.spec.sha256 == PARALLAX_SHA:
+          self.packed[self.spec.packed_nelem:] = 0 if self.parallax_input is None else self.parallax_input
+          self.parallax_input = None
         prepare = lambda: fill_inputs(self.views, inputs, self.prev_desire)
         if os.getenv('JETLINK_CPU_OVERLAP', '1') == '0':
           prepare()

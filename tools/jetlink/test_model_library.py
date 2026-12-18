@@ -259,3 +259,32 @@ def test_retired_alias_never_deletes_available_flip_onnx(store, monkeypatch):
   wire.Client({wire.CAPABILITY: True})._exchange(client)
   assert sent[-1][2] == {'delete': []}
   assert C.read_json(store / 'jetson-delete.json')['models'] == []
+
+
+@pytest.mark.parametrize('mode', [0, 1, 2, 3])
+def test_parallax_signed_boot_selection(store, monkeypatch, mode):
+  from openpilot.common import jetson_model as jet
+  from update_host import validate_manifest, verify_signature
+  from pathlib import Path
+  original = Path.is_file
+  monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or original(path))
+  setting = [mode]
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', SimpleNamespace(
+    Params=lambda: SimpleNamespace(get_int=lambda key: setting[0] if key == 'CarrotCruiseMode' else 0)))
+  assert C.freeze_boot() == 'n16'
+  assert C.parallax_profile() is None
+  C.select('springbock')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'spring')
+  C.freeze_boot()
+  setting[0] = 0 if mode in (1, 2) else 2
+  C.freeze_boot()
+  pin = jet.selected_release(store / 'host_release.json', required=True)
+  validate_manifest(pin)
+  verify_signature(pin)
+  assert pin['model']['sha256'] == jet.read_spec()['sha256']
+  assert pin['model']['size'] == jet.read_spec()['nbytes']
+  assert (C.parallax_profile() is not None) == (mode in (1, 2))
+  assert pin == C.read_json(C.DIRECTORY / ('parallax-release.json' if mode in (1, 2) else 'springbock-release.json'))
+  monkeypatch.setattr(C, 'boot_id', lambda: 'next')
+  C.freeze_boot()
+  assert (C.parallax_profile() is not None) == (setting[0] == 2)

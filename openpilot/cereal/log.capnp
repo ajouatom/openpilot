@@ -1164,6 +1164,11 @@ struct ModelDataV2 {
     desiredAcceleration @1 :Float32;
     shouldStop @2 :Bool;
     desiredVelocity @3 :Float32;
+    # Optional control candidate. Preserve the stock action for fallback and planners.
+    parallaxMode @4 :UInt8;
+    parallaxAcceleration @5 :Float32;
+    parallaxCurvature @6 :Float32;
+    parallaxShouldStop @7 :Bool;
   }
 
   deprecated :group {

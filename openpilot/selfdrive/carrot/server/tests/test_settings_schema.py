@@ -915,3 +915,12 @@ def test_current_hda1_ccnc_reads_car_params():
   assert not current_hda1_ccnc(params_for("hyundai", HyundaiFlags.CANFD))  # radar SCC, no CCNC
   assert not current_hda1_ccnc(params_for("toyota", hda1))
   assert not current_hda1_ccnc(type("P", (), {"get": lambda self, key: None})())  # unknown car
+
+
+def test_carrot_cruise_mode(params):
+  item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
+  assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 2, 1)
+  assert item['related'] == ['CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  for key in ('descr', 'edescr', 'cdescr'):
+    assert [line[:2] for line in item[key].splitlines()[1:4]] == ['0:', '1:', '2:']
+    assert 'Jetson' in item[key] and 'Parallax' in item[key]

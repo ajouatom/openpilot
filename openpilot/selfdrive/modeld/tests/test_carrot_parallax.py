@@ -1,0 +1,171 @@
+"""Real NumPy head, Jetlink parsing, mode selection and loss of eligibility."""
+from types import SimpleNamespace as NS
+import json
+
+import numpy as np
+import pytest
+
+from jetlink import parallax_wire as px
+from openpilot.cereal import log
+from openpilot.common import big_model_catalog as catalog
+from openpilot.selfdrive.controls.lib.carrot_cruise import candidate, longitudinal_targets
+from openpilot.selfdrive.modeld.jetlink.contracts import ModelSpec, parse_outputs, validate_model_spec
+from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA, policy
+from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
+from openpilot.selfdrive.modeld.parse_model_outputs import Parser
+
+
+class State(dict):
+  def tick(self, now):
+    self.logMonoTime = {k: int(now * 1e9) for k in self}
+    self.recv_time = dict.fromkeys(self, now)
+    self.valid = self.alive = dict.fromkeys(self, True)
+
+
+def state():
+  cs = NS(carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, softHoldActive=0)
+  sm = State(carState=cs, modelV2=log.ModelDataV2.new_message(), longitudinalPlan=None, controlsState=NS(curvature=0.), liveCalibration=None)
+  sm.tick(20.)
+  sm['modelV2'].timestampEof = 20_000_000_000
+  return sm
+
+
+def test_local_experiment_uses_exact_boot_pin(tmp_path, monkeypatch):
+  monkeypatch.setattr(catalog, 'parallax_requested', lambda: False)
+  monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
+  monkeypatch.setattr(catalog, 'boot_id', lambda: 'a')
+  catalog.select('springbock')
+  catalog.freeze_boot()
+  spec = validate_model_spec(ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text())))
+  assert spec.sha256 == PARALLAX_SHA and spec.output_nelem == 22040
+  assert spec.output_slices == ModelSpec.from_dict(catalog.model_spec('springbock')).output_slices
+  profile = json.loads((catalog.DIRECTORY / 'parallax-local.json').read_text())
+  assert profile['model'] == {'sha256': spec.sha256, 'size': spec.nbytes}
+  catalog.atomic_json(tmp_path / 'parallax-jetson.json', profile)
+  assert catalog.parallax_profile() is None
+  monkeypatch.setattr(catalog, 'boot_id', lambda: 'b')
+  catalog.freeze_boot()
+  assert catalog.parallax_profile() == profile
+  from openpilot.common import jetson_model
+  original = jetson_model.Path.is_file
+  monkeypatch.setattr(jetson_model.Path, 'is_file', lambda x: x.as_posix() == '/TICI' or original(x))
+  assert jetson_model.read_spec() == spec.to_dict()
+  assert jetson_model.selected_release(tmp_path / 'host_release.json') == profile
+  assert policy.prepare(None)
+  catalog.select('n16')
+  monkeypatch.setattr(catalog, 'boot_id', lambda: 'c')
+  catalog.freeze_boot()
+  assert catalog.parallax_profile() is None
+  assert jetson_model.read_spec() == catalog.model_spec('n16')
+  assert not policy.prepare(None)
+
+
+@pytest.mark.parametrize('mode', [0, 1, 2, 3])
+def test_real_policy(monkeypatch, mode):
+  sm = state()
+  reference = ParallaxRunner()
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  host = px.HostPolicy(spec)
+  rng = np.random.default_rng(19)
+  clock = NS(monotonic=lambda: now)
+  monkeypatch.setattr(policy, 'time', clock)
+  for i in range(33):
+    now = 20.06 + i * .05
+    sm.tick(now)
+    ts = 20_000_000_000 + i * 50_000_000
+    meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
+    row = rng.normal(0., .1, spec.output_nelem).astype(np.float32)
+    pred = reference.step_output(i, ts, 13., 0., False, False, row)
+    sample = policy.request(mode, sm, meta, meta, True, now)
+    reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32), np.array([1., 0.]))
+    np.testing.assert_array_equal(reply[:px.PREFIX], row[:px.PREFIX])
+    outputs = parse_outputs(Parser(), spec, reply)
+    assert 'hidden_state' not in outputs
+    action = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=.5)
+    policy.publish(outputs, action, mode, sm, meta, meta, True, now - .035)
+    assert action.desiredAcceleration == .5 and action.desiredCurvature == pytest.approx(.001)
+    if mode in (1, 2) and i >= 30:
+      assert action.parallaxMode == mode
+      assert action.parallaxAcceleration == pytest.approx(pred.acceleration)
+      assert action.parallaxCurvature == pytest.approx(pred.curvature if mode == 2 else 0.)
+      assert action.parallaxShouldStop == pred.should_stop
+    else:
+      assert action.parallaxMode == 0
+  action = log.ModelDataV2.Action()
+  policy.publish({}, action, mode, sm, meta, meta, True, now)
+  assert action.parallaxMode == 0
+  assert host.reply(row, np.zeros(px.MOTION, np.float32), np.array([1., 0.]))[-4] == 0
+  assert host.runner.context.last_frame_id is None
+
+
+@pytest.mark.parametrize('condition', ['off', 'pedal', 'hold', 'stale', 'late', 'invalid', 'nan', 'no_long', 'changed', 'good'])
+def test_controls_gate(condition):
+  sm = state()
+  cs, action = sm['carState'], sm['modelV2'].action
+  action.parallaxMode = 2
+  action.parallaxAcceleration = -.6
+  if condition == 'off':
+    cs.carrotCruise = 0
+  if condition == 'pedal':
+    cs.gasPressed = True
+  if condition == 'hold':
+    cs.softHoldActive = 1
+  if condition == 'stale':
+    sm.logMonoTime['longitudinalPlan'] -= 300_000_000
+  if condition == 'late':
+    sm['modelV2'].timestampEof -= 300_000_000
+  if condition == 'invalid':
+    sm.valid['modelV2'] = False
+  if condition == 'nan':
+    action.parallaxCurvature = float('nan')
+  result = candidate(sm, cs, condition != 'no_long', 20., NS(get_int=lambda _: 0 if condition == 'changed' else 2))
+  assert (result is not None) == (condition == 'good')
+
+
+def test_longitudinal_limits():
+  action = NS(parallaxAcceleration=-1., parallaxShouldStop=False)
+  assert longitudinal_targets(None, 10., .4, 11., False) == (.4, 11., False)
+  assert longitudinal_targets(action, 10., .4, 11., False) == (-1., 9.95, False)
+  assert longitudinal_targets(action, 10., -2., 8., True) == (-2., 8., True)
+  action.parallaxShouldStop = True
+  assert longitudinal_targets(action, 0., .1, .01, False) == (-1., 0., True)
+
+
+@pytest.mark.parametrize('fault', ['skew', 'calibration', 'budget', 'deadline', 'pedal', 'lost', 'cruise_off', 'bad_row'])
+def test_no_stale_command(monkeypatch, fault):
+  sm = state()
+  monkeypatch.setattr(policy, 'time', NS(monotonic=lambda: 20.02 if fault == 'deadline' else 20.))
+  main = NS(frame_id=31, timestamp_eof=19_950_000_000, timestamp_sof=19_930_000_000)
+  extra = NS(timestamp_sof=main.timestamp_sof + (11_000_000 if fault == 'skew' else 0))
+  sm['carState'].brakePressed = fault == 'pedal'
+  sm['carState'].carrotCruise = int(fault != 'cruise_off')
+  outputs = {}
+  if fault != 'lost':
+    outputs['_parallax'] = [2., .25, np.nan if fault == 'bad_row' else .001, 0.]
+  action = log.ModelDataV2.Action()
+  policy.publish(outputs, action, 2, sm, main, extra, fault != 'calibration', 19.949 if fault == 'budget' else 19.965)
+  assert action.parallaxMode == 0
+
+
+def test_wire_contract():
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  assert spec.wire_packed_nbytes == spec.packed_nbytes + 40
+  assert spec.wire_output_nelem * 4 == 8280 and spec.output_nbytes == 88160
+  host = px.HostPolicy(spec)
+  row = np.zeros(22040, np.float32)
+  frame, ts = 2**32 - 2, 2**58 + 1234567
+  sample = px.motion(2, 20., .001, True, False, frame, ts)
+  assert host.reply(row, sample, np.array([0., 1.]))[-4] == 0.
+  assert host.runner.context.rhd
+  assert (host.runner.context.last_frame_id, host.runner.context.timestamp_ns) == (frame, ts)
+  assert not host.reply(row, sample, np.array([1., 1.]))[-4:].any()
+  assert host.runner.context.last_frame_id is None
+  sample[-1] = .5
+  assert not host.reply(row, sample, np.array([1., 0.]))[-4:].any()
+  assert host.runner.context.last_frame_id is None
+  for size in (2066, 22040, 2069, 2071):
+    with pytest.raises(ValueError):
+      parse_outputs(Parser(), spec, row[:size])
+  spec.output_slices['pad'] = slice(18450, 18453)
+  with pytest.raises(ValueError):
+    validate_model_spec(spec)
