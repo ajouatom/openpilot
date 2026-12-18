@@ -410,3 +410,124 @@ fn moderate_turn_and_low_speed_relabel() {
     // at any speed (its Python test flipped the same assertion).
     assert!(!manual_turn(1, "fast_relabel").is_empty());
 }
+
+/// `drive` with `gate` applied to the model after each frame is prepared.
+fn drive_gated(
+    b: &mut BoundaryIndicator,
+    car: &mut Car,
+    model: &mut Model,
+    direction: u8,
+    gate: &dyn Fn(i32, &mut Model),
+) -> Vec<(f64, u8, f64)> {
+    let mut seen = Vec::new();
+    for i in 0..65 {
+        let t = 10. + f64::from(i) * 0.05;
+        let y = 1.8 - f64::from((i - 30).max(0)) * 0.04;
+        model.frame_id = i as u32;
+        let (left, right) = if direction == 1 {
+            (-y, 3.6 - y)
+        } else {
+            (-(3.6 - y), y)
+        };
+        prepare(car, model, t, left, right);
+        gate(i, model);
+        b.update(t, car, model, true, true, false);
+        if b.request_direction != 0 {
+            seen.push((t, b.request_direction, b.request_time));
+        }
+    }
+    seen
+}
+
+/// The real manual detector: intent is tracked on either side, the right
+/// road edge is checked only when the request is emitted.
+fn manual_detector() -> BoundaryIndicator {
+    BoundaryIndicator::new(
+        None,
+        super::lane::manual_boundary,
+        MANUAL_INDICATOR_MIN_SPEED,
+    )
+}
+
+/// Sets the right road edge `gap` m beyond the right lane line at `index`.
+fn right_gap(model: &mut Model, index: usize, gap: f64) {
+    model.road_edges[1][index] = model.lane_lines[2][index] + gap;
+}
+
+/// carrot 72eebd8f0 `test_manual_right_requires_usable_clearance_at_all_three_points`.
+#[test]
+fn manual_right_requires_usable_clearance_at_all_three_points() {
+    let (mut car, mut model) = scene(2);
+    let open = drive_gated(&mut manual_detector(), &mut car, &mut model, 2, &|_, _| {});
+    assert!(!open.is_empty(), "7.2 m of room signals");
+    for index in [0, 4, 8] {
+        for gap in [2.49, f64::NAN] {
+            let (mut car, mut model) = scene(2);
+            let seen = drive_gated(&mut manual_detector(), &mut car, &mut model, 2, &|_, m| {
+                right_gap(m, index, gap);
+            });
+            assert!(seen.is_empty(), "gap {gap} at point {index}");
+        }
+    }
+    let (mut car, mut model) = scene(2);
+    let seen = drive_gated(&mut manual_detector(), &mut car, &mut model, 2, &|_, m| {
+        m.road_edges[1].truncate(5);
+    });
+    assert!(seen.is_empty(), "missing edge points");
+    // Left requests never look at the right road edge.
+    let (mut car, mut model) = scene(1);
+    let seen = drive_gated(&mut manual_detector(), &mut car, &mut model, 1, &|_, m| {
+        for index in [0, 4, 8] {
+            right_gap(m, index, 0.6);
+        }
+    });
+    assert!(!seen.is_empty() && seen.iter().all(|v| v.1 == 1));
+}
+
+/// carrot 72eebd8f0 `test_manual_right_close_edge_blocks_approach_after_driver_releases_torque`.
+#[test]
+fn manual_right_close_edge_blocks_a_continuing_approach() {
+    let (mut car, mut model) = scene(2);
+    let seen = drive_gated(
+        &mut manual_detector(),
+        &mut car,
+        &mut model,
+        2,
+        &|frame, m| {
+            if frame >= 44 {
+                for (index, gap) in [(0, 0.636), (4, 0.621), (8, 0.652)] {
+                    right_gap(m, index, gap);
+                }
+            }
+        },
+    );
+    assert!(seen.is_empty());
+}
+
+/// carrot 72eebd8f0 `test_right_indication_waits_for_clearance_without_losing_recent_steering`.
+#[test]
+fn right_indication_waits_for_clearance_without_losing_recent_steering() {
+    let (mut car, mut model) = scene(2);
+    let natural = drive_gated(&mut manual_detector(), &mut car, &mut model, 2, &|_, _| {});
+    let opened = 10. + 52. * 0.05;
+    assert!(
+        natural[0].0 < opened,
+        "the approach is ready before the room opens"
+    );
+    let (mut car, mut model) = scene(2);
+    let seen = drive_gated(
+        &mut manual_detector(),
+        &mut car,
+        &mut model,
+        2,
+        &|frame, m| {
+            let gap = if frame < 52 { 2.499 } else { 2.51 };
+            for index in 0..m.road_edges[1].len() {
+                right_gap(m, index, gap);
+            }
+        },
+    );
+    assert!(!seen.is_empty(), "signals once the room opens");
+    assert_eq!(seen[0].0, opened);
+    assert_eq!(seen[0].1, 2);
+}
