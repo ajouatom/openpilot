@@ -7,6 +7,7 @@ use openpilot_jetlink::{
         config::Mode as TransportMode,
     },
     owner::{GadgetOwner, Server},
+    physical::{self, DeviceRole},
     Error,
 };
 use openpilot_params::Params;
@@ -40,8 +41,9 @@ enum EntryError {
     Jetlink(#[from] Error),
 }
 
-/// Runs the root cut helper; Ok(true) when the zero-current vote was applied.
-fn cut_input() -> std::io::Result<bool> {
+/// Runs a root helper mode of this binary: Ok(true) on exit 0 (applied),
+/// Ok(false) on exit 3 (nothing to do).
+fn root_helper(arg: &str, what: &str) -> std::io::Result<bool> {
     let mut command = if rustix::process::geteuid().is_root() {
         Command::new(env::current_exe()?)
     } else {
@@ -49,14 +51,14 @@ fn cut_input() -> std::io::Result<bool> {
         command.arg("-n").arg(env::current_exe()?);
         command
     };
-    let mut child = command.arg("--usb-power").stdin(Stdio::null()).spawn()?;
+    let mut child = command.arg(arg).stdin(Stdio::null()).spawn()?;
     let until = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.try_wait()? {
             return match status.code() {
                 Some(0) => Ok(true),
                 Some(3) => Ok(false),
-                _ => Err(std::io::Error::other("USB input-current helper failed")),
+                _ => Err(std::io::Error::other(format!("{what} failed"))),
             };
         }
         if Instant::now() >= until {
@@ -64,11 +66,21 @@ fn cut_input() -> std::io::Result<bool> {
             child.wait()?;
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "USB input-current helper exceeded 5s",
+                format!("{what} exceeded 5s"),
             ));
         }
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Runs the root cut helper; Ok(true) when the zero-current vote was applied.
+fn cut_input() -> std::io::Result<bool> {
+    root_helper("--usb-power", "USB input-current helper")
+}
+
+/// Runs the root device-role helper; Ok(true) when it asked for the device role.
+fn request_device_role() -> std::io::Result<bool> {
+    root_helper("--usb-device-role", "USB device-role helper")
 }
 
 fn setup_backoff(detail: &str) -> Duration {
@@ -287,6 +299,20 @@ fn run() -> Result<(), EntryError> {
             3
         });
     }
+    if helper_args == ["--usb-device-role"] {
+        if !rustix::process::geteuid().is_root() {
+            return Err(EntryError::Arguments(
+                "USB device-role helper requires root",
+            ));
+        }
+        let requested = physical::request_device_role(
+            Path::new(physical::DATA_ROLE),
+            Path::new(jetlink_power::POWER_ROLE),
+            Path::new(physical::ROLE_MODE),
+            Path::new(physical::USB_DEVICES),
+        )?;
+        std::process::exit(if requested { 0 } else { 3 });
+    }
     if helper_args == ["--wifi-publisher"] {
         openpilot_jetlink::wifi::run()?;
         return Ok(());
@@ -387,6 +413,7 @@ fn run() -> Result<(), EntryError> {
     let mut reconnect_at = Instant::now();
     let mut owner = GadgetOwner::default();
     let mut input_power = InputPower::default();
+    let mut device_role = DeviceRole::default();
     let clock = Instant::now();
     let agnos = Path::new("/AGNOS").is_file();
     let mut link: Option<Link> = None;
@@ -404,14 +431,24 @@ fn run() -> Result<(), EntryError> {
     while !stop.load(Ordering::Acquire) {
         // Carrot: no setting gates the link; a USB host attaching starts it.
         if agnos {
-            input_power.step(
-                clock.elapsed().as_secs_f64(),
-                fs::read_to_string(jetlink_power::POWER_ROLE)
-                    .ok()
-                    .as_deref()
-                    .map(str::trim),
-                cut_input,
-            );
+            let now = clock.elapsed().as_secs_f64();
+            let power = physical::role(Path::new(jetlink_power::POWER_ROLE));
+            input_power.step(now, power.as_deref(), cut_input);
+            // A phone that powers the port leaves the comma as host; ask for the device role.
+            let data = physical::role(Path::new(physical::DATA_ROLE));
+            match device_role.step(
+                now,
+                data.as_deref(),
+                physical::host_powered(data.as_deref(), power.as_deref()),
+                || physical::host_needed(Path::new(physical::USB_DEVICES)),
+                request_device_role,
+            ) {
+                Some(Ok(true)) => eprintln!(
+                    "Jetlink: the USB port is host to a partner that powers it; asked for the device role"
+                ),
+                Some(Err(error)) => eprintln!("Jetlink: USB device-role request failed: {error}"),
+                _ => {}
+            }
         }
         if failed && Instant::now() >= reconnect_at {
             failed = false;
