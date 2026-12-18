@@ -162,6 +162,19 @@ def test_waze_limit_and_camera_coexist_with_mapbox_turn(navigation, metric):
   assert sm['navInstruction'].speedLimit == pytest.approx(80 / 3.6)  # never mutate the input
 
 
+def test_waze_camera_still_has_priority_with_carrot_sdi_off(navigation):
+  serv, sm, values, update = navigation
+  values.update(VehicleSpeedCameraControlMode=1, AutoNaviSpeedCtrlMode=0)
+  cs = sm["carState"]
+  cs.speedLimit, cs.speedLimitDistance = 30, 10
+  serv.update_kisa({"kisawazeroadspdlimit": 60, "kisawazereportid": "camera", "kisawazealertdist": "50"})
+  result = update()[0]
+  assert (result.desiredSource, result.desiredSpeed) == ("waze", 60)
+  sm["selfdriveState"].distanceTraveled = 301
+  result = update()[0]
+  assert (result.desiredSource, result.desiredSpeed) == ("hda", 30)
+
+
 def test_waze_disconnect_resumes_mapbox_speed_without_losing_turn(navigation):
   serv, _, _, update = navigation
   serv.update_kisa({'kisawazeroadspdlimit': 60})
@@ -224,6 +237,104 @@ def test_carrot_owns_guidance_with_or_without_a_turn(navigation, source, guidanc
   assert result.nRoadLimitSpeed == 80 and inst.valid
   serv.update_kisa({'kisawazeroadspdlimit': 60})
   assert update()[0].nRoadLimitSpeed == 60
+
+
+@pytest.mark.parametrize("source", ["legacy", "v2"])
+def test_camera_time_follows_hazard_during_guidance_and_reacquisition(navigation, source):
+  serv, sm, values, update = navigation
+  values.update(AutoNaviSpeedCtrlEnd=3, VehicleNaviSpeedCtrlEnd=12, AutoNaviSpeedDecelRate=135,
+                VehicleSpeedCameraControlMode=1, VehicleNaviCanControl=1, AutoNaviCountDownMode=2)
+  cs = sm["carState"]
+  cs.speedLimit = cs.vehicleNaviSpeed = 60
+  cs.speedLimitDistance = 180
+  cs.vehicleNaviActive = True
+  cs.vehicleNaviJunctionType, cs.vehicleNaviJunctionSide, cs.vehicleNaviJunctionDistance = 1, 2, 130
+
+  def send(sequence, distance, guiding=True):
+    if source == "legacy":
+      serv.update({"nRoadLimitSpeed": 80, "nGoPosDist": 3000 if guiding else 0,
+                   "nSdiType": 1 if distance else -1, "nSdiDist": distance, "nSdiSpeedLimit": 60})
+    else:
+      meta = {"present": True, "sequence": sequence}
+      sm["carrotNavi"] = {"schemaVersion": 1, "connected": True, "sessionId": "camera",
+                          "navigationStatus": {"meta": meta, "guidanceActive": guiding},
+                          "speed": {"meta": meta, "sdiPresent": bool(distance), "sdiType": 1,
+                                    "sdiDistanceM": distance, "sdiSpeedLimitKph": 60}}
+      sm.alive["carrotNavi"] = sm.valid["carrotNavi"] = sm.updated["carrotNavi"] = True
+    return update()[0]
+
+  # At 60 km/h the 12 s stock margin is 200 m. The 3 s external margin is 50 m.
+  result = send(1, 0, False)
+  assert result.externalNavigationConnected
+  assert (result.vehicleNaviJunctionType, result.vehicleNaviJunctionSide, result.vehicleNaviJunctionDistance) == (1, 2, 130)
+  assert (result.desiredSource, result.desiredSpeed, result.vehicleNaviSpeed) == ("hda", 60, 60)
+  result = send(2, 180)
+  assert result.vehicleNaviJunctionType == 0
+  assert (result.desiredSource, result.desiredSpeed, result.vehicleNaviActive) == ("cam", 90, False)
+  sm["selfdriveState"].distanceTraveled = 180
+  result = update()[0]
+  assert result.externalNavigationConnected and result.externalRouteActive
+  assert (result.desiredSource, result.desiredSpeed, result.xSpdCountDown) == ("hda", 60, 8)
+  values["AutoNaviSpeedCtrlEnd"] = 5
+  assert update()[0].desiredSpeed == 60
+  cs.speedLimitDistance = 0
+  assert update()[0].desiredSource == "road"
+  cs.speedLimitDistance = 180
+  values["VehicleNaviSpeedCtrlEnd"] = 10
+  result = update()[0]
+  assert (result.desiredSource, result.desiredSpeed) == ("hda", 63)
+  result = send(3, 190)
+  assert (result.desiredSource, result.desiredSpeed) == ("cam", 85)
+  result = send(4, 0, False)
+  assert (result.desiredSource, result.vehicleNaviJunctionType) == ("hda", 1)
+
+
+def test_junction_returns_when_only_legacy_turn_expires(navigation):
+  serv, sm, _, update = navigation
+  cs = sm["carState"]
+  cs.vehicleNaviJunctionType, cs.vehicleNaviJunctionDistance = 2, 150
+  serv.update({"nRoadLimitSpeed": 80, "nTBTTurnType": 12, "nTBTDist": 100})
+  assert update()[0].vehicleNaviJunctionType == 0
+  sm["selfdriveState"].distanceTraveled = 151
+  result = update()[0]
+  assert result.externalNavigationConnected and result.vehicleNaviJunctionType == 2
+
+
+def test_off_route_restores_stock_camera_and_junction_while_connected(navigation):
+  _, sm, values, update = navigation
+  values.update(VehicleSpeedCameraControlMode=1, VehicleNaviSpeedCtrlEnd=12)
+  cs = sm["carState"]
+  cs.vehicleNaviJunctionType, cs.vehicleNaviJunctionDistance = 1, 120
+  cs.speedLimit, cs.speedLimitDistance = 30, 10
+  meta = {"present": True, "sequence": 1}
+  sm["carrotNavi"] = {"schemaVersion": 1, "connected": True, "sessionId": "off-route",
+                      "navigationStatus": {"meta": meta, "guidanceActive": True},
+                      "speed": {"meta": meta, "sdiPresent": True, "sdiType": 1, "sdiDistanceM": 20, "sdiSpeedLimitKph": 60}}
+  sm.alive["carrotNavi"] = sm.valid["carrotNavi"] = sm.updated["carrotNavi"] = True
+  result = update()[0]
+  assert (result.desiredSource, result.vehicleNaviJunctionType) == ("cam", 0)
+  sm["carrotNavi"]["navigationStatus"]["offRoute"] = True
+  result = update()[0]
+  assert result.externalNavigationConnected
+  assert (result.desiredSource, result.vehicleNaviJunctionType) == ("hda", 1)
+
+
+def test_stock_camera_reloads_its_own_margin_on_pedal_release(navigation):
+  serv, sm, values, update = navigation
+  values.update(VehicleSpeedCameraControlMode=3, AutoNaviSpeedCtrlEnd=3, VehicleNaviSpeedCtrlEnd=12,
+                AutoNaviSpeedDecelRate=135)
+  cs = sm["carState"]
+  cs.speedLimit, cs.speedLimitDistance = 60, 180
+  serv.update({"nRoadLimitSpeed": 80})
+  assert update()[0].desiredSpeed == 60
+  cs.gasPressed = True
+  assert update()[0].desiredSource != "hda"
+  values.update(AutoNaviSpeedCtrlEnd=12, VehicleNaviSpeedCtrlEnd=3)
+  cs.gasPressed = False
+  result = update()[0]
+  assert (result.desiredSource, result.desiredSpeed) == ("hda", 90)
+  values["VehicleSpeedCameraControlMode"] = 0
+  assert update()[0].desiredSource != "hda"
 
 
 def test_route_geometry_follows_guidance_owner(navigation):

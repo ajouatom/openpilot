@@ -385,10 +385,12 @@ def test_carrot_serv_curve_gates_scaling_and_external_nav_priority():
   assert serv._vehicle_navi_curve_display_speed(CS) == 0.0
   CS.vehicleNaviCurveRoadAllowed = True
 
-  # External navigation active -> supersedes both curve and junction display
+  # App connection suppresses curves. Only route guidance suppresses the junction display.
   serv.external_navigation_active = True
   assert serv._vehicle_navi_curve_speed(CS) == 250.0
   assert serv._vehicle_navi_curve_display_speed(CS) == 0.0
+  assert serv._vehicle_navi_junction_display(CS) == (1, 2, 180)
+  serv.active_count, serv.active_sdi_count, serv.nGoPosDist = 80, 200, 3000
   assert serv._vehicle_navi_junction_display(CS) == (0, 0, 0)
 
 
@@ -565,7 +567,7 @@ def test_same_address_wrong_length_cannot_authorize_curve(monkeypatch, bad_name,
   assert _step(cs, parsers, 1.0, frames).vehicleNaviCurveSpeed == 0
 
 
-@pytest.mark.parametrize('fault', ['external', 'dead', 'invalid', 'gas', 'disabled', 'old', 'unseen', 'none'])
+@pytest.mark.parametrize('fault', ['external', 'idle_app', 'dead', 'invalid', 'gas', 'disabled', 'old', 'unseen', 'none'])
 def test_junction_accel_uses_navigation_priority_and_live_service(fault):
   class SM(dict):
     valid = {'carrotMan': fault != 'invalid'}
@@ -576,7 +578,7 @@ def test_junction_accel_uses_navigation_priority_and_live_service(fault):
   planner.vehicle_navi_junction_assist = fault != 'disabled'
   cs = SimpleNamespace(vEgo=25, gasPressed=fault == 'gas', vehicleNaviJunctionType=1, vehicleNaviJunctionDistance=100)
   sm = SM(carrotMan=SimpleNamespace(desiredSpeed=100, vehicleNaviJunctionType=0 if fault == 'external' else 1,
-                                    vehicleNaviJunctionDistance=100))
+                                    vehicleNaviJunctionDistance=100, externalNavigationConnected=fault == 'idle_app'))
   planner._update_vehicle_navi_junction_assist(sm, cs)
   assert planner.vehicle_navi_junction_accel_limited == (fault == 'none')
 

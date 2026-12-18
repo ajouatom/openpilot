@@ -46,6 +46,14 @@ def get_default_params_key():
   #return all_keys
 
 
+def migrate_vehicle_navi_speed_ctrl_end(params: Params) -> None:
+  # Params.get also returns None for empty/malformed INT files. Only seed a missing key.
+  if not os.path.exists(params.get_param_path("VehicleNaviSpeedCtrlEnd")):
+    previous = params.get("AutoNaviSpeedCtrlEnd")
+    if isinstance(previous, int) and 3 <= previous <= 20:
+      params.put("VehicleNaviSpeedCtrlEnd", previous)
+
+
 def write_supported_cars_files() -> None:
   params_path = Params().get_param_path()
   for brand, filename in (
@@ -88,6 +96,7 @@ def manager_init() -> UpdateStatus:
   configure_monitoring(params)
   migrate_atc_params(params)
   migrate_lateral_geometry_params(params)
+  migrate_vehicle_navi_speed_ctrl_end(params)
 
   # set unset params to their default value
   for k in params.all_keys():

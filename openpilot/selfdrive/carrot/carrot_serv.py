@@ -347,11 +347,20 @@ class CarrotServ:
       self._params_stamp = stamp
       self._params_refresh_at = now + 0.5
 
+  def _camera_control_end(self, key):
+    # Typed Params.get rejects partial integers such as "12s" which get_int can truncate.
+    try:
+      seconds = int(self.params.get(key))
+    except (UnknownKeyName, KeyError, TypeError, ValueError, OverflowError):
+      return 7.0
+    return float(seconds) if 3 <= seconds <= 20 else 7.0
+
   def update_params(self):
     self.autoNaviSpeedBumpSpeed = float(self.params.get_int("AutoNaviSpeedBumpSpeed"))
     self.autoNaviSpeedBumpTime = float(self.params.get_int("AutoNaviSpeedBumpTime"))
     self.autoNaviSpeedBumpEndDistance = float(min(5000, max(0, self.params.get_int("AutoNaviSpeedBumpEndDistance")))) * 0.01
-    self.autoNaviSpeedCtrlEnd = float(self.params.get_int("AutoNaviSpeedCtrlEnd"))
+    self.autoNaviSpeedCtrlEnd = self._camera_control_end("AutoNaviSpeedCtrlEnd")
+    self.vehicleNaviSpeedCtrlEnd = self._camera_control_end("VehicleNaviSpeedCtrlEnd")
     self.autoNaviRearCameraHoldDistance = float(min(300, max(0, self.params.get_int("AutoNaviRearCameraHoldDistance"))))
     self.autoNaviSpeedCtrlMode = self.params.get_int("AutoNaviSpeedCtrlMode")
     self.vehicleNaviCanControl = min(3, max(0, self.params.get_int("VehicleNaviCanControl")))
@@ -522,6 +531,16 @@ class CarrotServ:
     # Waze supplies speed/hazard data, not TBT or route geometry.
     return self.carrot_navi_active or self.active_count > 0
 
+  def _external_route_active(self):
+    # Keep route ownership (Mapbox arbitration) separate from actual junction guidance.
+    if self.carrot_navi_active:
+      navi = self.carrot_navi_control
+      return (navi is not None and not navi.off_route and
+              (navi.guidance_active or navi.current.present or navi.next.present or
+               navi.route.remaining_distance_m > 0 or len(navi.route.polyline) >= 2))
+    return (self.active_count > 0 and self.active_sdi_count > 0 and
+            (self.nGoPosDist > 0 or self.xTurnInfo >= 0 or self.xTurnInfoNext >= 0))
+
   def _update_navigation_source(self):
     external_active = self._external_navigation_connected()
     changed = external_active != self.external_navigation_active
@@ -565,9 +584,24 @@ class CarrotServ:
     event = min(self.rear_camera_events, key=lambda event: event["speed"])
     return event["speed"], max(0.0, event["target"] + hold_distance - self.totalDistance)
 
+  def _external_sdi_active(self):
+    if not self.external_navigation_active or self.xSpdType < 0 or self.xSpdLimit <= 0:
+      return False
+    # Waze has its own alert lifetime and does not use the Carrot SDI mode.
+    if self.xSpdType in (100, 101):
+      return self.xSpdDist >= -250
+    if self.carrot_navi_off_route or self.autoNaviSpeedCtrlMode <= 0:
+      return False
+    if (self.xSpdType == 22 and self.autoNaviSpeedCtrlMode < 2) or (self.xSpdType == 7 and self.autoNaviSpeedCtrlMode < 3):
+      return False
+    return self.xSpdDist > 0
+
   def _vehicle_speed_camera_enabled(self, CS):
-    return (not self.external_navigation_active and
-            self.vehicleSpeedCameraControlMode > 0 and CS.speedLimit > 0 and CS.speedLimitDistance > 0 and
+    # A connected app still owns bumps, sections and school zones. Only spot cameras can fall back.
+    # _rear_camera_speed has already discarded expired holds for this tick.
+    if self.external_navigation_active and (self._external_sdi_active() or self.rear_camera_events or CS.schoolZoneActive):
+      return False
+    return (self.vehicleSpeedCameraControlMode > 0 and CS.speedLimit > 0 and CS.speedLimitDistance > 0 and
             not (CS.schoolZoneActive and self.school_zone_suppressed) and
             not (self.vehicleSpeedCameraControlMode == 3 and CS.gasPressed))
 
@@ -691,7 +725,7 @@ class CarrotServ:
     return speed
 
   def _vehicle_navi_junction_display(self, CS):
-    if self.external_navigation_active or CS is None:
+    if CS is None or self._external_route_active():
       return 0, 0, 0
     jtype = int(getattr(CS, "vehicleNaviJunctionType", 0))
     if jtype not in (1, 2):
@@ -718,12 +752,16 @@ class CarrotServ:
             not (self.vehicleSpeedCameraControlMode == 3 and CS.gasPressed))
 
   def _vehicle_navigation_display(self, CS):
-    if self.external_navigation_active or CS is None or not self.vehicleNaviCanControl or not getattr(CS, "vehicleNaviActive", False):
+    if CS is None or not self.vehicleNaviCanControl or not getattr(CS, "vehicleNaviActive", False):
       return False, 0, False
+    if self.external_navigation_active and not self._vehicle_speed_camera_enabled(CS):
+      return False, 0, False
+    # With an app connected, use the camera limit even if vehicleNaviSpeed holds a section allowance.
+    limit = CS.speedLimit if self.external_navigation_active else getattr(CS, "vehicleNaviSpeed", 0)
     if CS.schoolZoneActive:
       speed = 30
-    elif getattr(CS, "vehicleNaviSpeed", 0) > 0:
-      speed = int(CS.vehicleNaviSpeed * self.autoNaviSpeedSafetyFactor)
+    elif limit > 0:
+      speed = int(limit * self.autoNaviSpeedSafetyFactor)
       v_cruise = int(getattr(CS, "vCruiseCluster", 0))
       # an unlocked section overwrites vehicleNaviSpeed with its bank allowance (up to 250 km/h); 0 = paddle decel
       if v_cruise > 0 and CS.cruiseState.enabled:
@@ -732,16 +770,16 @@ class CarrotServ:
       speed = int(self.autoNaviSpeedBumpSpeed)
     else:
       speed = 0
-    return speed > 0, speed, bool(getattr(CS, "vehicleNaviSectionActive", False))
+    return speed > 0, speed, not self.external_navigation_active and bool(getattr(CS, "vehicleNaviSectionActive", False))
 
   def _speed_countdown_distance(self, CS):
-    distances = []
-    legacy_bump_suppressed = self.xSpdType == 22 and self.autoNaviCountDownMode == 1
-    if self.external_navigation_active and self.xSpdDist > 0 and not legacy_bump_suppressed:
-      distances.append(self.xSpdDist)
+    vehicle_navi_active = CS is not None and self.vehicleNaviCanControl and getattr(CS, "vehicleNaviActive", False)
+    if self.external_navigation_active:
+      if self._external_sdi_active():
+        return 0 if self.xSpdType == 22 and self.autoNaviCountDownMode == 1 else max(0, self.xSpdDist)
+      return CS.speedLimitDistance if vehicle_navi_active and self._vehicle_speed_camera_enabled(CS) else 0
 
-    vehicle_navi_active = (not self.external_navigation_active and CS is not None and self.vehicleNaviCanControl and
-                           getattr(CS, "vehicleNaviActive", False))
+    distances = []
     if vehicle_navi_active:
       camera_distance = getattr(CS, "speedLimitDistance", 0)
       if camera_distance > 0:
@@ -2053,9 +2091,7 @@ class CarrotServ:
     ### 과속카메라, 사고방지턱
     # Use the configured rate and completion margin directly. Fixed extra lead
     # and rate scaling change existing camera/bump settings on every platform.
-    legacy_sdi_active = (self.external_navigation_active and
-                         self.xSpdLimit > 0 and (self.xSpdDist > 0 or self.xSpdType in [100, 101]) and
-                         self.active_carrot > 0 and
+    legacy_sdi_active = (self._external_sdi_active() and
                          (self.xSpdType != 22 or self._speed_bump_control_active(self.xSpdDist)))
     if legacy_sdi_active:
       safe_sec = self.autoNaviSpeedBumpTime if self.xSpdType == 22 else self.autoNaviSpeedCtrlEnd
@@ -2069,7 +2105,7 @@ class CarrotServ:
     if vehicle_speed_camera_active:
       vehicle_camera_speed = self.calculate_current_speed(CS.speedLimitDistance,
                                                           self._camera_target_kph(CS.speedLimit * self.autoNaviSpeedSafetyFactor, CS),
-                                                          self.autoNaviSpeedCtrlEnd,
+                                                          self.vehicleNaviSpeedCtrlEnd,
                                                           self.autoNaviSpeedDecelRate)
       #self.active_carrot = 6
 
@@ -2207,6 +2243,7 @@ class CarrotServ:
     msg.valid = True
     msg.carrotMan.activeCarrot = self.active_carrot
     msg.carrotMan.externalRouteActive = self._external_route_connected()
+    msg.carrotMan.externalNavigationConnected = self.external_navigation_active
     msg.carrotMan.nRoadLimitSpeed = int(self.nRoadLimitSpeed)
     msg.carrotMan.remote = remote_ip
     msg.carrotMan.xSpdType = int(self.xSpdType)

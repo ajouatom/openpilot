@@ -453,13 +453,12 @@ class OpenpilotLiveSource:
         else:
             vehicle_navi_curve_speed_kph = min(raw_curve_speed, VEHICLE_NAVI_CURVE_SPEED_MAX_KPH)
         vehicle_navi_curve_is_ramp = bool(vehicle_navi_curve_speed_kph is not None and safe_get(carrot_man, "vehicleNaviCurveIsRamp", False))
-        vehicle_navi_junction_badge = ""
-        if not external_nav_active:
-            vehicle_navi_junction_badge = format_vehicle_navi_junction(
-                int(safe_get(carrot_man, "vehicleNaviJunctionType", 0) or 0),
-                int(safe_get(carrot_man, "vehicleNaviJunctionSide", 0) or 0),
-                float(safe_get(carrot_man, "vehicleNaviJunctionDistance", 0) or 0),
-            )
+        # CarrotServ clears the junction during external guidance. An idle app still permits the badge.
+        vehicle_navi_junction_badge = format_vehicle_navi_junction(
+            int(safe_get(carrot_man, "vehicleNaviJunctionType", 0) or 0),
+            int(safe_get(carrot_man, "vehicleNaviJunctionSide", 0) or 0),
+            float(safe_get(carrot_man, "vehicleNaviJunctionDistance", 0) or 0),
+        )
         if state.cruise_kph is not None and state.cruise_display_state != "off":
             # Keep this priority and the thresholds in sync with mici's SetSpeedOverride.
             longitudinal_plan = self._service_data("longitudinalPlan")

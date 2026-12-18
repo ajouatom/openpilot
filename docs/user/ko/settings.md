@@ -120,11 +120,11 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 전체 설정 지도
 
-현재 `carrot_settings.json`에는 **256개 파라미터**가 있습니다. 이 브랜치 전용 `Joongyu Lab` 메뉴의 35개를 뺀 221개 중 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다.
+현재 `carrot_settings.json`에는 **260개 파라미터**가 있습니다. 이 브랜치 전용 `Joongyu Lab` 메뉴의 37개를 뺀 223개 중 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다.
 
 | 대분류 | 항목 수 | 중분류 |
 |---|---:|---|
-| 주행 제어 | 143 | 시작·오토, Tesla, 버튼·프리셋, 차량 조향, 속도·감속, 순정 내비 (vNAVI), 크루즈·차간 |
+| 주행 제어 | 145 | 시작·오토, Tesla, 버튼·프리셋, 차량 조향, 속도·감속, 순정 내비 (vNAVI), 크루즈·차간 |
 | ATC · 자동회전 | 14 | 공통 ATC, 순정 내비 ATC |
 | 차량·하드웨어 | 21 | 현대·기아, CANFD·HDA, 레이더, 운전자 모니터링, 차량 보조, 기기 하드웨어 |
 | 화면 표시 | 34 | 정보 표시, 경로 표시, 밝기·주행화면, 외부 HUD |
@@ -143,7 +143,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 주행 제어
 
-주행 제어는 주행 동작에 영향을 줄 수 있는 상위 131개(상세·검색 전용 포함 143개) 항목입니다. 한 번에 여러 값을 변경하지 마세요.
+주행 제어는 주행 동작에 영향을 줄 수 있는 상위 133개(상세·검색 전용 포함 145개) 항목입니다. 한 번에 여러 값을 변경하지 마세요.
 
 <a id="start-auto"></a>
 ### 시작·오토 — 9개; Tesla — 6개
@@ -226,7 +226,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 힘 센서의 추세는 손 접촉 해제나 운전자의 인계 동의를 뜻하지 않습니다. 기존 `steeringPressed` 판정과 운전자 감시는 그대로이며, 기본 적용이 모든 차량에서 동일한 조향감을 보장하지는 않습니다.
 
-### 속도·감속 — 21개
+### 속도·감속 — 22개
 
 아래 표의 **세부 구역 제목을 누르면** 카메라 감속 계산, 제한속도 연동과 커브·신호 로직을 설명한 페이지로 이동합니다. 순정 내비(`vNAVI`) 전용 설정은 아래 [순정 내비 (vNAVI)](#vnavi) 카드에 별도로 모여 있습니다.
 
@@ -253,16 +253,18 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 `TrafficLightDetectMode`는 `0` 미사용, `1` 정지만 감지, `2` 정지와 출발을 모두 감지합니다. 모델 판단에 의존하므로 운전자가 항상 직접 확인해야 합니다.
 
 <a id="vnavi"></a>
-### 순정 내비 (vNAVI) — 상위 12개 + 감속 취소 상세 5개
+### 순정 내비 (vNAVI) — 상위 13개 + 감속 취소 상세 5개
 
 순정 내비의 카메라·구간·커브 감속은 이 카드에서 관리합니다. 경로주행과 회전 안내 설정은 **설정 → ATC · 자동회전 → 순정 내비 ATC**에서 엽니다.
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
-| [단속·스쿨존·방지턱](speed-deceleration.md#speed-camera) | `VehicleNaviCanControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`, `VehicleNaviSectionAvgControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`) | 동일 CAN 형식의 차종 공통 지원, 순정 카메라 거리 연결·가상거리, EV4 카메라·방지턱·구간단속 지원, PV5 단속 유지·해제 및 감속 취소 세부 항목 |
+| [카메라·구간·스쿨존](speed-deceleration.md#speed-camera) | `VehicleNaviCanControl`, `VehicleSpeedCameraControlMode`, `VehicleNaviSpeedCtrlEnd`, `VehicleSpeedCameraDistanceTime`, `VehicleNaviSectionAvgControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`) | 동일 CAN 형식의 차종 공통 지원, 순정 카메라 거리 연결·가상거리, EV4 카메라·방지턱·구간단속 지원, PV5 단속 유지·해제 및 감속 취소 세부 항목 |
 | [커브·램프·분기](speed-deceleration.md#curve-turn) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | 순정 내비 본선 커브·조건부 진출 램프 사전 감속 및 분기·합류 보조 |
 
-외부 내비 연결 중에는 감속·카운트다운·내비 속도 표시에 외부 내비만 사용합니다. 외부 내비의 안내 항목이 없어도 순정 내비는 제외하며, 연결 종료 또는 수신 시간 초과가 확인되면 순정 내비 설정을 다시 적용합니다.
+**카메라·구간·스쿨존**에서 순정 카메라 감속 완료 시간(`VehicleNaviSpeedCtrlEnd`)을, **속도·감속 → 과속카메라**에서 외부 내비 완료 시간(`AutoNaviSpeedCtrlEnd`)을 각각 3~20초로 조절합니다. 순정 기본값은 7초입니다. 업데이트 후 첫 시작 때 순정 값이 없으면 기존 유효한 완료 시간을 한 번만 가져옵니다.
+
+외부 내비 안전 경고와 후면단속 유지가 우선합니다. 둘 다 없으면 앱이 경로를 안내하는 중에도 감속 조건을 갖춘 순정 카메라에 순정 시간을 적용합니다. 외부 경로 안내가 없으면 순정 분기·합류 표시가 유지됩니다.
 
 `VehicleNaviRouteDrive`는 명시적인 TBT가 없는 차량에서도 호환되는 ADASIS의 실제 안내 경로에 포함된 뚜렷한 좌·우회전을 ATC에 전달할 수 있습니다. 목적지 없는 예상 경로는 제외하며, 재탐색·안내 종료·수신 만료 때 후보를 버립니다. 지원 범위와 회전 판정 제한은 [ATC 상세 설명](lane-change.md)을 참고하세요.
 
