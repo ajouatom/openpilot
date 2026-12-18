@@ -1,4 +1,4 @@
-"""Parallax V3 both. Personal V3 data, seed 43, 250 ms steering-wheel target, lane-change-only inputs."""
+"""Parallax Personal v3.5. Fleet v3.1 20h plus a fine-tune on the personal rows, seed 11, 250 ms wheel target, lane-change-only inputs, traffic-side input."""
 from functools import lru_cache
 import hashlib
 import io
@@ -7,12 +7,12 @@ from pathlib import Path
 import numpy as np
 
 WEIGHTS = Path(__file__).with_name("parallax_v2.npz")
-SHA256 = "1bbeab6cc6f97ea9d150ecf917aaee9209701ca0a80a15edc1ef62ceb26751e8"
-SIGNATURE = "c930f74c591f9714784950247b9efe047f36e9ff31ab46c0403fbb18349eb804"
-SEEDS = (43,)
+SHA256 = "4a7925cb1f4925a976c864e0732889f4c92d394e34855d60a9c524cf20dfbdd1"
+SIGNATURE = "5e7887fa704608950516f2cfb870e329c01344d7d3dd578ab324b58684176d00"
+SEEDS = (11,)
 OUTPUTS = ("accel", "yawrate", "lateral", "side", "dv", "heading")
 INPUTS = ("x", "valid", "sig", "summary", "grid", "older", "available", "cells", "history")
-SHAPES = ((4, 40), (4,), (4, 4), (64,), (32, 512), (6, 72), (6,), (8, 128, 36), (8,))
+SHAPES = ((4, 40), (4,), (4, 5), (64,), (32, 512), (6, 72), (6,), (8, 128, 36), (8,))
 
 
 @lru_cache(maxsize=1)
@@ -68,7 +68,7 @@ def _inputs(args):
 class Head:
   """One observation per call. The leading dimension inside the network indexes ensemble seeds.
 
-  seeds: which of SEEDS to run and average. This bundle contains only seed 43."""
+  seeds: which of SEEDS to run and average. This bundle contains only seed 11."""
   def __init__(self, seeds=SEEDS):
     p = weights()
     idx = [SEEDS.index(seed) for seed in seeds]

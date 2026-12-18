@@ -8,8 +8,8 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 CAPABILITY = 'carrot_parallax_v1'
-MODEL_SHA = 'f32156fd66b07441d87dff7f2a0777c05dfbec21f8d578634d80c8d0844cff20'
-SPEC_SHA = '27dd446e9039a6cd002cd0bb7d8fe5eea4f96068c3d4294b3a3441f38b89e543'
+MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
+SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 MOTION = 10
 PREFIX = 2066
 REPLY = PREFIX + 4
@@ -41,7 +41,7 @@ class HostPolicy:
   def reset(self):
     self.runner.reset()
 
-  def reply(self, row, sample):
+  def reply(self, row, sample, traffic):
     # The caller validates the entire row and updates recurrent state before projection.
     result = np.zeros(REPLY, np.float32)
     result[:PREFIX] = row[:PREFIX]
@@ -54,6 +54,12 @@ class HostPolicy:
       if (mode not in (1, 2) or blinkers not in range(4) or not np.isfinite(sample).all() or
           any(not x.is_integer() or not 0 <= x <= 65535 for x in (hi, lo, a, b, c, d))):
         raise ValueError('Invalid Parallax motion sample')
+      # The stock camera graph already receives driverMonitoringState.isRHD
+      # as the two traffic-convention floats. Reuse the exact same frame.
+      side = traffic.reshape(-1).tolist()
+      if side not in ([1., 0.], [0., 1.]):
+        raise ValueError('Invalid traffic convention')
+      self.runner.context.rhd = bool(side[1])
       frame = int(hi) << 16 | int(lo)
       eof = int(a) << 48 | int(b) << 32 | int(c) << 16 | int(d)
       pred = self.runner.step_output(frame, eof, speed, curvature, bool(int(blinkers) & 1), bool(int(blinkers) & 2), row)

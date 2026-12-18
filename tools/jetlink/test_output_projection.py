@@ -336,12 +336,14 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   packed = np.zeros(spec.wire_packed_nelem, np.float32)
   client._lz4 = compressed and client._lz4
   outputs['outputs'][0, :px.PREFIX] = .125
+  packed[8:10] = [0., 1.]
   for i in range(32):
     packed[-px.MOTION:] = px.motion(2, 13., .001, False, True, i, 20_000_000_000 + i * 50_000_000)
     result = client.infer(image, packed, i, reset=(i in (0, 31)), want_state=True)
     assert result.shape == (2070,) and (result[:px.PREFIX] == .125).all()
     assert client.last_state == {'temperature': 42}
     assert (client.last_request_bytes < spec.infer_req_nbytes) == client._lz4
+    assert loaded.policy.runner.context.rhd
     assert result[px.PREFIX] == (2 if i == 30 else 0)
   session._parallax_negotiated = False
   with pytest.raises(LinkError, match='BAD_SHAPE'):

@@ -77,7 +77,7 @@ def test_real_policy(monkeypatch, mode):
     row = rng.normal(0., .1, spec.output_nelem).astype(np.float32)
     pred = reference.step_output(i, ts, 13., 0., False, False, row)
     sample = policy.request(mode, sm, meta, meta, True, now)
-    reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32))
+    reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32), np.array([1., 0.]))
     np.testing.assert_array_equal(reply[:px.PREFIX], row[:px.PREFIX])
     outputs = parse_outputs(Parser(), spec, reply)
     assert 'hidden_state' not in outputs
@@ -94,7 +94,7 @@ def test_real_policy(monkeypatch, mode):
   action = log.ModelDataV2.Action()
   policy.publish({}, action, mode, sm, meta, meta, True, now)
   assert action.parallaxMode == 0
-  assert host.reply(row, np.zeros(px.MOTION, np.float32))[-4] == 0
+  assert host.reply(row, np.zeros(px.MOTION, np.float32), np.array([1., 0.]))[-4] == 0
   assert host.runner.context.last_frame_id is None
 
 
@@ -155,10 +155,13 @@ def test_wire_contract():
   row = np.zeros(22040, np.float32)
   frame, ts = 2**32 - 2, 2**58 + 1234567
   sample = px.motion(2, 20., .001, True, False, frame, ts)
-  assert host.reply(row, sample)[-4] == 0.
+  assert host.reply(row, sample, np.array([0., 1.]))[-4] == 0.
+  assert host.runner.context.rhd
   assert (host.runner.context.last_frame_id, host.runner.context.timestamp_ns) == (frame, ts)
+  assert not host.reply(row, sample, np.array([1., 1.]))[-4:].any()
+  assert host.runner.context.last_frame_id is None
   sample[-1] = .5
-  assert not host.reply(row, sample)[-4:].any()
+  assert not host.reply(row, sample, np.array([1., 0.]))[-4:].any()
   assert host.runner.context.last_frame_id is None
   for size in (2066, 22040, 2069, 2071):
     with pytest.raises(ValueError):
