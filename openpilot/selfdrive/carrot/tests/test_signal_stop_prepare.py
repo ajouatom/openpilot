@@ -351,6 +351,8 @@ def test_final_output_cap_after_coasting(reset,lead,gas,brake):
 @pytest.mark.parametrize('yaw,age,calibrated,expected', [(0.,0.,True,True), (4.,0.,True,False),
   (0.,.3,True,False),(0.,0.,False,False)])
 def test_runtime_pose_camera_and_calibration(monkeypatch,yaw,age,calibrated,expected):
+  from openpilot.selfdrive.carrot import signal_mode
+  monkeypatch.setattr(signal_mode, 'signal_mode', lambda: 2)
   from openpilot.cereal import log
   from openpilot.selfdrive.carrot.signal_stop_prepare_runtime import SignalPrepareRuntime
   from openpilot.selfdrive.carrot.signal_assist_runtime import SignalAssistRuntime
@@ -374,6 +376,10 @@ def test_runtime_pose_camera_and_calibration(monkeypatch,yaw,age,calibrated,expe
   runtime.prepare=SignalStopPrepare()
   _,ctx=runtime.read(sm,1.)
   assert (ctx['valid'] and not ctx['turning'])==expected
+  assert (runtime.course_observation is not None) == (calibrated and age <= .2)
+  monkeypatch.setattr(signal_mode, 'signal_mode', lambda: 1)
+  runtime.read(sm,1.)
+  assert runtime.course_observation is None
   if expected:
     distance = ctx['geometry']([667,260,707,270])
     assert distance is not None
