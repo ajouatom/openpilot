@@ -10,6 +10,8 @@ from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel, prepare
 CONFIRM_S = 0.5
 MAX_GAP_S = 0.16
 REPORT_S = 0.5
+MISMATCH_GRACE_S = 0.25
+MAX_MISMATCH_KPH = 8.
 
 
 class _Trial:
@@ -62,18 +64,23 @@ class SignalModelShadow:
   """Observe both replay policies on the model clock. The only output is a log event."""
   def __init__(self, emit):
     self.emit = emit
+    self.failed = False
+    self._reset()
+
+  def _reset(self):
     self.trials = (_Trial('all_red'), _Trial('bend'))
+    self.grace = _Trial('bend_grace')
+    self.last_match = None
+    self.grace_frames = 0
     self.last_ns = 0
     self.previous = 0.
-    self.failed = False
 
   def record(self, sm, carrot, target, should_stop):
     try:
       self._record(sm, carrot, float(target), should_stop)
     except Exception:
       # A malformed optional input or a failed diagnostic must not interrupt planning.
-      self.trials = (_Trial('all_red'), _Trial('bend'))
-      self.last_ns = 0
+      self._reset()
       if not self.failed:
         self.failed = True
         try:
@@ -91,7 +98,7 @@ class SignalModelShadow:
     self.last_ns = ns
     self.previous = target if math.isfinite(target) else 0.
     color = carrot.signal_observation_color
-    if color != 1 and all(trial.since is None for trial in self.trials):
+    if color != 1 and self.grace.since is None and all(trial.since is None for trial in self.trials):
       return
 
     runtime = carrot._prepare_runtime
@@ -142,10 +149,29 @@ class SignalModelShadow:
 
     enter = not reason and state == 'e2eCruise' and not carrot.prepare_control_active and v0-v3 >= 4 and v0-v5 >= 8
     bend = (y is not None and abs(y) >= 5) or (yaw is not None and abs(yaw) > 1.5)
-    for trial in self.trials:
-      event = trial.step(now, dt, previous, self.previous, enter and (trial.name == 'all_red' or bend), reason)
+    # Independent comparison only. A mismatch cannot start or confirm a
+    # trial. Both the model and the measured speed must still imply slowing.
+    grace_reason = reason
+    if not reason:
+      self.last_match = now
+    elif (reason == 'speed_mismatch' and self.grace.start is not None and self.last_match is not None
+          and now - self.last_match <= MISMATCH_GRACE_S + 1e-9 and abs(v0 - cs.vEgo*3.6) <= MAX_MISMATCH_KPH
+          and min(v0, cs.vEgo*3.6) - v3 >= 2 and min(v0, cs.vEgo*3.6) - v5 >= 4):
+      grace_reason = ''
+      self.grace_frames += 1
+
+    for trial in (*self.trials, self.grace):
+      comparison = trial is self.grace
+      event = trial.step(now, dt, previous, self.previous, enter and (trial.name == 'all_red' or bend),
+                         grace_reason if comparison else reason)
       if event is not None:
-        self.emit('signalModelShadow', **event, model_mono_ns=ns, frame_id=model.frameId, color=color,
+        if comparison:
+          event['mismatch_frames'] = self.grace_frames
+        self.emit('signalModelShadowGrace' if comparison else 'signalModelShadow', **event,
+                  model_mono_ns=ns, frame_id=model.frameId, color=color,
                   v0_kph=v0, v3_kph=v3, v5_kph=v5, y_end_m=y, yaw_deg_s=yaw, x_state=state,
                   ego_kph=cs.vEgo*3.6 if math.isfinite(cs.vEgo) else None, target_a=target if math.isfinite(target) else None,
                   prepare_reason=getattr(carrot.prepare_decision, 'reason', None))
+    if grace_reason:
+      self.grace_frames = 0
+      self.last_match = None
