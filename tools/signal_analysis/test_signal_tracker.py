@@ -1,7 +1,23 @@
 import unittest
 import cv2
 import numpy as np
-from signal_tracker import SignalTracker, night_proposals, day_proposals, small_percentile
+from signal_tracker import SignalTracker, night_proposals, day_proposals, small_percentile, housing_proposals
+
+
+class TestHousingMasks(unittest.TestCase):
+  def test_threshold_boundaries_strided_pixels_and_borders(self):
+    from unittest.mock import patch  # noqa: TID251 - also run via unittest discovery without pytest
+    rng = np.random.default_rng(186)
+    gray = rng.choice(np.array([0, 44, 45, 69, 70, 99, 100, 129, 130, 255], np.uint8), (91, 139))[:, :125]
+    rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+    kernel = np.ones((2, 3), np.uint8)
+    for forward, region in [(False, gray[:54]), (True, gray[7:47, 31:100])]:
+      with patch.object(cv2, 'findContours', return_value=([], None)) as contours:
+        housing_proposals(rgb, forward_only=forward, gray=gray)
+      self.assertEqual(contours.call_count, 4)
+      for call, threshold in zip(contours.call_args_list, (45, 70, 100, 130), strict=True):
+        previous = cv2.morphologyEx(cv2.compare(region, threshold, cv2.CMP_LT), cv2.MORPH_OPEN, kernel)
+        np.testing.assert_array_equal(call.args[0], previous)
 
 
 def detection(state, box=None):
