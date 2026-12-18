@@ -311,7 +311,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
     with connection:
       connection.settimeout(.1 if blinker is not None else .5)
       from jetlink import deferred_map
-      reader = PacketReader(REQUEST.size + spec.warped_nbytes + spec.packed_nbytes + deferred_map.META.size)
+      reader = PacketReader(REQUEST.size + spec.warped_nbytes + spec.wire_packed_nbytes + deferred_map.META.size)
       from openpilot.selfdrive.modeld.jetlink import shared_input
       shared = None
       first_request = True
@@ -326,6 +326,9 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
         compact_reply = client.output_projection_available
         deferred_available = bool(getattr(client, 'deferred_map_available', False))
         hello = {'spec': spec.to_dict(), 'peer': peer, shared_input.CAPABILITY: shared_input.supported()}
+        from jetlink import parallax_wire as px
+        if spec.sha256 == px.MODEL_SHA:
+          hello[px.CAPABILITY] = px.SPEC_SHA
         if compact_reply:
           hello[projection.IPC_CAPABILITY] = projection.descriptor()
         if deferred_available:
@@ -367,7 +370,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
           first_request = False
           wire_request_bytes = 4 + len(request)
           nav_meta = None
-          base_sizes = [REQUEST.size + spec.warped_nbytes + spec.packed_nbytes]
+          base_sizes = [REQUEST.size + spec.warped_nbytes + spec.wire_packed_nbytes]
           if shared is not None:
             base_sizes.append(shared_input.TOKEN.size)
           for base_size in base_sizes:
@@ -379,11 +382,11 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
           if shared_request:
             frame, reset, source_sof, images, packed = shared.read(request)
           else:
-            if len(request) != REQUEST.size + spec.warped_nbytes + spec.packed_nbytes:
+            if len(request) != REQUEST.size + spec.warped_nbytes + spec.wire_packed_nbytes:
               raise ValueError('invalid local inference request')
             frame, reset, source_sof = REQUEST.unpack_from(request)
             images = np.frombuffer(request, np.uint8, spec.warped_nbytes, REQUEST.size).reshape(spec.warped_shape)
-            packed = np.frombuffer(request, np.float32, spec.packed_nelem, REQUEST.size + spec.warped_nbytes)
+            packed = np.frombuffer(request, np.float32, spec.wire_packed_nelem, REQUEST.size + spec.warped_nbytes)
           if (reset not in range(8) or (reset & projection.IPC_FLAG and not compact_reply) or
               bool(reset & deferred_map.IPC_FLAG) != (nav_meta is not None) or
               (nav_meta is not None and not deferred_available)):
@@ -672,7 +675,7 @@ def main():
         # Warm independently of camera/modeld; every real session resets state.
         usb_priority.start(peer, bulk_usb=transport is owner)
         for frame in range(10):
-          client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
+          client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.wire_packed_nelem, np.float32), frame, reset=True)
         log.info('Jetlink ready: %s', peer)
         startup.ready_once = True
         serve_local(listener, client, peer, wifi)

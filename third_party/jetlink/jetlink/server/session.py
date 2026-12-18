@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from jetlink import protocol as P
+from jetlink import parallax_wire as px
 from jetlink import output_projection as projection
 from jetlink.server.backends.base import ArtifactInvalid
 from jetlink.server.cache import CacheEntry, EngineCache
@@ -59,6 +60,7 @@ class Loaded:
   engine: object
   queues: object
   host_inputs: dict
+  policy: px.HostPolicy | None = None
 
 
 @dataclass
@@ -496,7 +498,8 @@ class EngineHost:
     queues.step_into(warped, packed, host_inputs)
     log.info("%s", engine.warm())
     queues.reset()
-    return Loaded(spec.sha256, spec, engine, queues, host_inputs)
+    policy = px.HostPolicy(spec) if spec.sha256 == px.MODEL_SHA else None
+    return Loaded(spec.sha256, spec, engine, queues, host_inputs, policy)
 
   def unload(self) -> None:
     """Release the engine on a client's say-so. The job thread uses _unload."""
@@ -581,6 +584,8 @@ class Session:
     self.last_seq = seq
     self.request: Request | None = None
     self.frames = 0
+    self._parallax_negotiated = False
+    self._policy = None
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -679,9 +684,11 @@ class Session:
   def _greet(self, msg: Message) -> None:
     """Start the session over for whoever just said hello."""
     who = ''
+    offered_px = None
     offered_projection = None
     try:
       d = json.loads(bytes(msg.payload) or b'{}').get('client') or {}
+      offered_px = d.get(px.CAPABILITY)
       offered_projection = d.get(projection.CAPABILITY)
       who = f"{d.get('name') or 'client'}/{d.get('nonce') or '?'}"
     except (ValueError, AttributeError):
@@ -690,6 +697,7 @@ class Session:
       log.info("session handed from %s to %s", self.client, who or 'an unnamed client')
     self.client = who
     self._reset(msg.seq)
+    self._parallax_negotiated = self.t.protocol_version == 2 and offered_px == px.SPEC_SHA
     self._projection_negotiated = (self.t.protocol_version == 2 and projection.matches(offered_projection))
     log.info("hello from %s (seq %d)", who or 'an unnamed client', msg.seq)
 
@@ -717,6 +725,8 @@ class Session:
       # What the comma logged before there were backends. Kept for one
       # release, and only where it is true.
       resp['trt_version'] = info['runtime_version']
+    if self._parallax_negotiated:
+      resp[px.CAPABILITY] = px.SPEC_SHA
     if self._projection_negotiated:
       resp[projection.CAPABILITY] = projection.descriptor()
     self._send_json(P.Msg.HELLO_RESP, msg.seq, resp)
@@ -784,12 +794,15 @@ class Session:
   def _infer(self, loaded: Loaded, msg: Message) -> None:
     t0 = time.perf_counter()
     spec = loaded.spec
+    policy = loaded.policy if spec.sha256 == px.MODEL_SHA else None
     from jetlink.packed_codec import decode, FLAG
     from jetlink.block_codec import decode as decode_block, FLAG as LZ4_FLAG
     try:
       if msg.payload.nbytes < P.INFER_REQ_SIZE:
         raise ValueError('Incomplete frame')
       frame_id, flags = P.unpack_infer_req(msg.payload)
+      if spec.sha256 == px.MODEL_SHA and (policy is None or not self._parallax_negotiated or self.t.protocol_version != 2):
+        raise ValueError('Parallax motion/reply contract unavailable')
       projected = bool(flags & projection.FLAG)
       if projected:
         if spec is not self._projection_spec:
@@ -803,7 +816,7 @@ class Session:
       if flags & FLAG and 'nav_map' not in spec.packed_shapes:
         raise ValueError('Missing compact map contract')
       if flags & LZ4_FLAG:
-        expected = spec.warped_nbytes + spec.packed_nbytes - (3 * 65536 if flags & FLAG else 0)
+        expected = spec.warped_nbytes + spec.wire_packed_nbytes - (3 * 65536 if flags & FLAG else 0)
         frame = memoryview(decode_block(frame, expected))
       off = spec.warped_nbytes
       if len(frame) < off:
@@ -812,15 +825,18 @@ class Session:
       if flags & FLAG:
         context = direct_map.validate_size(frame[off:]) if direct_map is not None else decode(frame[off:], spec)
       else:
-        if len(frame) != spec.warped_nbytes + spec.packed_nbytes:
+        if len(frame) != spec.warped_nbytes + spec.wire_packed_nbytes:
           raise ValueError('Invalid frame size')
         context = frame[off:]
     except ValueError:
       self._send(P.Msg.INFER_RESP, msg.seq,
                  (P.pack_infer_resp(0, P.Status.BAD_SHAPE, 0, 0, 0),))
       return
-    if flags & P.Flag.RESET_QUEUES:
+    if flags & P.Flag.RESET_QUEUES or policy is not self._policy:
       loaded.queues.reset()
+      self._policy = policy
+      if policy is not None:
+        policy.reset()
     warped = np.frombuffer(frame, np.uint8, spec.warped_nbytes).reshape(spec.warped_shape)
 
     # Stage into the engine-owned input buffers. The optional compact path
@@ -840,7 +856,7 @@ class Session:
     # openpilot drops to the small model on a non-finite output either way, so
     # checking here saves the comma rescanning 18452 floats to find out.
     out32 = np.asarray(out, dtype=np.float32)
-    if projected and out32.size != spec.output_nelem:
+    if (projected or policy is not None) and out32.size != spec.output_nelem:
       loaded.queues.reset()
       raise ValueError('Full output size changed before projection')
     status = P.Status.OK if np.all(np.isfinite(out32)) else P.Status.NOT_FINITE
@@ -852,6 +868,13 @@ class Session:
     except FloatingPointError:
       status = P.Status.NOT_FINITE
 
+    if policy is not None:
+      if status == P.Status.OK:
+        sample = np.frombuffer(context, np.float32, px.MOTION, spec.packed_nbytes)
+        out32 = policy.reply(out32, sample)
+      else:
+        policy.reset()
+        out32 = np.empty(0, np.float32)
     total_us = int((time.perf_counter() - t0) * 1e6)
     # Do not trim before full output validation and queues.feedback above.
     # Omitted features and next_state tensors remain checked on the host.

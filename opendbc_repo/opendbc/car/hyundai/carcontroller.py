@@ -998,7 +998,7 @@ class HyundaiJerk:
     if carrot_cruise_atc_decel >= 0 and 0 < hud_control.atcDistance < 500:
       carrot_cruise_decel = max(carrot_cruise_decel, carrot_cruise_atc_decel)
     self.carrot_cruise = 0
-    if CS.out.carrotCruise > 0 and not CC.cruiseControl.override:
+    if CS.out.carrotCruise > 0 and not CC.cruiseControl.override and not (CC.longActive and CC.actuators.parallaxActive):
       if CS.softHoldActive == 0 and not stopping:
         if CS.out.vEgo > 10/3.6:
           if carrot_cruise_decel < 0:

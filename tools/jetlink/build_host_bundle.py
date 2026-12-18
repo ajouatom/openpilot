@@ -16,6 +16,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'openpilot/selfdrive/carrot/lead_brake_lights.py',
          'openpilot/selfdrive/navigation/preview.py',
          'openpilot/selfdrive/controls/lib', 'openpilot/selfdrive/modeld/constants.py',
+         'openpilot/selfdrive/modeld/parallax', 'openpilot/selfdrive/modeld/parse_model_outputs.py',
          'openpilot/selfdrive/modeld/model_catalog', 'openpilot/selfdrive/modeld/jetlink/cinque_v2.json',
          'openpilot/selfdrive/modeld/jetlink/jetson_model.json', 'openpilot/selfdrive/assets',
          'openpilot/system/hardware', 'openpilot/system/version.py',
@@ -23,7 +24,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'third_party/jetlink', 'tools/jetlink']
 
 
-def export_members(source, target, model_spec=None):
+def export_members(source, target, model_spec=None, *, local_experiment=False):
   # Installed bootstrap revisions read this legacy filename before running
   # any candidate code. Give them the selected pin too; the checkout keeps
   # the historical Cinque spec for Mac/phone compatibility and regression tests.
@@ -37,6 +38,16 @@ def export_members(source, target, model_spec=None):
     sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
     from jetlink.spec import ModelSpec
     ModelSpec.from_dict(json.load(source.extractfile(model_spec)))
+  if local_experiment:
+    if model_spec != 'openpilot/selfdrive/modeld/model_catalog/parallax.json':
+      raise ValueError('Local experiment requires the Parallax spec')
+    data = source.extractfile('openpilot/selfdrive/modeld/model_catalog/parallax-local.json').read()
+    pin = json.load(source.extractfile(model_spec))
+    if json.loads(data)['model'] != {'sha256': pin['sha256'], 'size': pin['nbytes']}:
+      raise ValueError('Parallax model identity mismatch')
+    entry = tarfile.TarInfo('openpilot/selfdrive/modeld/jetlink/local_host_release.json')
+    entry.size = len(data)
+    target.addfile(entry, io.BytesIO(data))
   for member in source:
     if ((model_spec is not None and member.name in (legacy, selected)) or
         (member.name == legacy and selected in source.getnames())):
@@ -51,6 +62,7 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('output', type=Path)
   parser.add_argument('--model-spec', help='Committed model_catalog spec to pin in this bundle only')
+  parser.add_argument('--local-experiment', action='store_true', help='Include the local bench registration pin instead of a public build')
   args = parser.parse_args()
   git = ['git', '-c', f'safe.directory={ROOT.as_posix()}', '-C', str(ROOT)]
   subprocess.run([*git, 'diff', '--quiet', 'HEAD', '--', *PATHS], check=True)
@@ -63,7 +75,7 @@ def main():
   archive = subprocess.check_output([*git, '-c', 'core.autocrlf=false', '-c', 'core.eol=lf',
                                      'archive', 'HEAD', *PATHS])
   with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as source, tarfile.open(args.output, 'w:gz') as target:
-    export_members(source, target, args.model_spec)
+    export_members(source, target, args.model_spec, local_experiment=args.local_experiment)
     entry = tarfile.TarInfo('SOURCE_COMMIT')
     entry.size = len(commit)
     target.addfile(entry, io.BytesIO(commit))

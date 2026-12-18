@@ -383,3 +383,17 @@ def test_classic_can_jerk_limits_are_unchanged():
 
   assert controller.jerk_u == pytest.approx(0.5)
   assert controller.jerk_l == pytest.approx(1.0)
+
+
+def test_carrot_cruise_fixed_decel_only_yields_to_active_parallax():
+  jerk = HyundaiJerk.__new__(HyundaiJerk)
+  jerk.params = SimpleNamespace(get_float=lambda key: 50.)
+  jerk.carrot_cruise_accel = 0.
+  cs = SimpleNamespace(out=SimpleNamespace(carrotCruise=1, vEgo=15., aEgo=0.), softHoldActive=0)
+  cc = SimpleNamespace(cruiseControl=SimpleNamespace(override=False), longActive=True,
+                       actuators=SimpleNamespace(parallaxActive=False))
+  for active, long_active, expected in [(False, True, 2), (True, True, 0), (True, False, 2), (False, True, 2)]:
+    cc.actuators.parallaxActive = active
+    cc.longActive = long_active
+    jerk.check_carrot_cruise(cc, cs, SimpleNamespace(atcDistance=0), False, .3, .3)
+    assert jerk.carrot_cruise == expected

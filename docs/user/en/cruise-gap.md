@@ -360,6 +360,14 @@ Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
+### Carrot Cruise Mode (CarrotCruiseMode)
+
+While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature.
+
+Select Springbock and save mode 1 or 2. While parked, reboot both the comma and the Jetson. A Jetson with boot updates and internet access automatically prepares the signed server and dedicated model. Wait for preparation to finish. Mode 0 stops policy requests immediately and restores regular Springbock after both devices reboot. N16 Nav and eGPU operation are unchanged. Warm-up, invalid or late results restore standard behavior. This setting cannot engage controls.
+
+Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
+
 ### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:

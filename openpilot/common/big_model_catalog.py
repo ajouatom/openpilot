@@ -124,14 +124,53 @@ def effective_id():
   return value['selected'] if value.get('boot') == boot_id() and isinstance(value.get('selected'), str) and value['selected'] in catalog() else DEFAULT
 
 
+def parallax_requested():
+  # Sample the persistent setting only at boot, after Params has been built.
+  if not Path('/TICI').is_file():
+    return False
+  try:
+    from openpilot.common.params import Params
+    return Params().get_int('CarrotCruiseMode') in (1, 2)
+  except (ImportError, KeyError, OSError, RuntimeError, ValueError):
+    return False
+
+
+def signed_parallax():
+  release = read_json(DIRECTORY / 'parallax-release.json')
+  spec = read_json(DIRECTORY / 'parallax.json')
+  model = release.get('model')
+  # Match a committed pin here. The Jetson authenticates the entire manifest.
+  if (release.get('signature') and 'delivery' not in release and isinstance(model, dict)
+      and model.get('sha256') == spec.get('sha256') and model.get('size') == spec.get('nbytes')
+      and spec.get('sha256') and spec.get('nbytes')):
+    return release
+  return None
+
+
 @synchronized
 def freeze_boot():
   path = storage() / 'boot-selection.json'
   value = read_json(path)
   if value.get('boot') != boot_id() or not isinstance(value.get('selected'), str) or value['selected'] not in catalog():
     value = {'boot': boot_id(), 'selected': preferences()['selected'], 'internal': internal_id(pending=True)}
+    # A locally provisioned experiment must never replace another selection
+    # or change the protocol halfway through a boot.
+    if value['selected'] == 'springbock':
+      local = read_json(storage() / 'parallax-jetson.json')
+      if local and local == read_json(DIRECTORY / 'parallax-local.json'):
+        value['parallax'] = local
+      elif not local and parallax_requested() and (release := signed_parallax()):
+        value['parallax'] = release
     atomic_json(path, value)
   return value['selected']
+
+
+def parallax_profile():
+  boot = read_json(storage() / 'boot-selection.json')
+  if boot.get('boot') == boot_id() and boot.get('selected') == 'springbock' and boot.get('parallax'):
+    if boot['parallax'] == read_json(DIRECTORY / 'parallax-local.json') or boot['parallax'] == signed_parallax():
+      return boot['parallax']
+  return None
 
 
 def selected():

@@ -17,6 +17,7 @@ import hashlib
 import math
 from dataclasses import dataclass
 
+from jetlink import parallax_wire as px
 from jetlink.onnx_meta import OnnxMeta, parse_file
 from jetlink.protocol import INFER_REQ_SIZE, INFER_RESP_SIZE
 
@@ -140,12 +141,24 @@ class ModelSpec:
 
   # --- wire sizes ---
   @property
+  def wire_packed_nelem(self) -> int:
+    return self.packed_nelem + (px.MOTION if self.sha256 == px.MODEL_SHA else 0)
+
+  @property
+  def wire_packed_nbytes(self) -> int:
+    return self.wire_packed_nelem * 4
+
+  @property
+  def wire_output_nelem(self) -> int:
+    return px.REPLY if self.sha256 == px.MODEL_SHA else self.output_nelem
+
+  @property
   def infer_req_nbytes(self) -> int:
-    return INFER_REQ_SIZE + self.warped_nbytes + self.packed_nbytes
+    return INFER_REQ_SIZE + self.warped_nbytes + self.wire_packed_nbytes
 
   @property
   def infer_resp_nbytes(self) -> int:
-    return INFER_RESP_SIZE + self.output_nbytes
+    return INFER_RESP_SIZE + self.wire_output_nelem * 4
 
   # -- the wire form of a spec ---------------------------------------------
   # One encoder and one decoder: both ends and the bench need this, and copies

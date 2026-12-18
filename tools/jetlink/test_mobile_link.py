@@ -105,7 +105,9 @@ def test_invalid_mode_fails(mode):
   ('usb', ('setup_gadget.sh',)), ('android', ('setup_gadget.sh',)), ('ios', ('setup_mobile.sh', 'gadget')),
   ('auto', ('setup_mobile.sh', 'gadget')),
 ])
-def test_setup_before_binding_preserves_default(monkeypatch, mode, call):
+def test_setup_before_binding_preserves_default(monkeypatch, mode, call, scratch):
+  # A live comma may already own an NCM function. Exercise the clean gadget case here.
+  monkeypatch.setattr(mobile, "GADGET", scratch / "gadget")
   root = Mock()
   monkeypatch.setattr(mobile, '_root', root)
   assert mobile.setup_gadget(mode) == mode
