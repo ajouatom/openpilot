@@ -1,39 +1,33 @@
 //! Carrot Web > Tools > OBD 진단기(시험중): the HTTP front of obdd's file queue (server/features/obd_diag.py).
 //!
 //! obdd owns the BLE dongle (one central only), so this never opens it: requests go to DIAG_DIR and obdd answers
-//! between its polls. Requests are diag::check()-ed here and again in obdd. A DTC clear also needs carState P and
-//! standstill here and in obdd, and backs the ECU's DTC list up to BACKUP_DIR before it is sent.
+//! between its polls. Requests are diag::check()-ed here and again in obdd: reads only, never a DTC clear.
 use crate::{
     http::{Body, RequestBody},
     http_response::{error_response, json_response, text},
 };
 use http_body_util::BodyExt;
 use hyper::{header, Method, Request, Response, StatusCode};
-use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
-use openpilot_messaging::{runtime::SubMaster, state::Options};
 use openpilot_obdd::{
-    diag::{self, CLEAR, ECUS, NO_CLEAR},
+    diag::{self, ECUS},
     diag_decode::{self, dids, DIAG_DIR, IDENT_DIDS, MODE01_ECU, QUICK_DIDS},
     queue,
 };
 use serde_json::{json, Map, Value};
 use std::{
     path::{Path, PathBuf},
-    sync::{mpsc, Mutex},
     time::{Duration, Instant},
 };
 
-const BACKUP_DIR: &str = "/data/media/0/obd_diag";
 const LIVE_STALE_S: f64 = 5.0;
 const TIMEOUT_S: f64 = 20.0;
 const LIVE: &str = "/api/obd/live";
 const REQUEST: &str = "/api/obd/request";
-const CLEAR_ROUTE: &str = "/api/obd/clear";
 /// shortcut: the original took aiohttp's 1 MiB; a request is a few dozen bytes.
 const BODY_LIMIT: usize = 4096;
 
 pub fn matches(path: &str) -> bool {
-    [LIVE, REQUEST, CLEAR_ROUTE].contains(&path)
+    [LIVE, REQUEST].contains(&path)
 }
 
 /// An HTTP error: status and its plain-text body.
@@ -47,30 +41,23 @@ fn conflict(message: impl Into<String>) -> Failure {
     (StatusCode::CONFLICT, message.into())
 }
 
-type Ask = tokio::sync::oneshot::Sender<bool>;
-
 pub struct Service {
     /// One request at a time, like the original's app lock.
     lock: tokio::sync::Mutex<()>,
     dir: PathBuf,
-    backup: PathBuf,
     params: Option<openpilot_params::Params>,
-    /// carState for the clear's park check, opened on the first clear: one msgq reader for the process.
-    car: Mutex<Option<mpsc::Sender<Ask>>>,
 }
 
 impl Service {
     pub fn original(params: Option<openpilot_params::Params>) -> Self {
-        Self::at(DIAG_DIR.into(), BACKUP_DIR.into(), params)
+        Self::at(DIAG_DIR.into(), params)
     }
 
-    pub fn at(dir: PathBuf, backup: PathBuf, params: Option<openpilot_params::Params>) -> Self {
+    pub fn at(dir: PathBuf, params: Option<openpilot_params::Params>) -> Self {
         Self {
             lock: tokio::sync::Mutex::new(()),
             dir,
-            backup,
             params,
-            car: Mutex::new(None),
         }
     }
 
@@ -90,7 +77,7 @@ impl Service {
         let message = if running {
             ""
         } else if !enabled {
-            "Joongyu Lab › 기기 › ObdBleDongle을 켜세요"
+            "차량·하드웨어 › 기기 하드웨어 › OBD 동글(BLE) 수집·타이어 표시를 켜세요"
         } else if !onroad {
             "시동을 켜세요"
         } else {
@@ -179,117 +166,16 @@ impl Service {
     async fn request_one(&self, body: &Map<String, Value>) -> Result<Value, Failure> {
         let ecu = parse_ecu(body.get("ecu"));
         let req = request_text(body.get("req"));
-        if req == CLEAR {
-            return Err(bad("clear goes through /api/obd/clear"));
-        }
-        let ecu = check(ecu, &req, false).map_err(bad)?;
+        let ecu = check(ecu, &req).map_err(bad)?;
         let _one = self.lock.lock().await;
         self.ask(ecu, &req).await
-    }
-
-    async fn clear(&self, body: &Map<String, Value>) -> Result<Value, Failure> {
-        let ecu = parse_ecu(body.get("ecu"));
-        let _one = self.lock.lock().await;
-        if !self.parked_now().await {
-            return Err(conflict("P단 정차 상태에서만 지울 수 있습니다"));
-        }
-        let ecu = check(ecu, CLEAR, true).map_err(bad)?;
-        let before = self.ask(ecu, "1902FF").await?;
-        if before["ok"] != true {
-            let why = before["error"].as_str().unwrap_or("None");
-            return Err(conflict(format!(
-                "고장코드를 먼저 읽지 못해 지우지 않았습니다: {why}"
-            )));
-        }
-        let dtcs = before
-            .get("decoded")
-            .and_then(|decoded| decoded.get("dtcs"))
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
-        let path = self
-            .backup
-            .join(format!("diag_before_clear_{ecu:03X}_{stamp}.json"));
-        let name = ECUS
-            .iter()
-            .find(|entry| entry.0 == ecu)
-            .map_or("", |entry| entry.1);
-        let backup = json!({"ecu": format!("{ecu:03X}"), "name": name, "time": stamp, "raw": before["raw"],
-            "dtcs": dtcs});
-        std::fs::create_dir_all(&self.backup)
-            .and_then(|()| write_json(&path, &backup))
-            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        let res = self.ask(ecu, CLEAR).await?;
-        let ok = res["ok"] == true;
-        let response = if ok {
-            json!("54 (지움 완료)")
-        } else {
-            res["error"].clone()
-        };
-        Ok(
-            json!({"ok": ok, "response": response, "raw": res["raw"], "backup": path.to_string_lossy(),
-            "before": dtcs}),
-        )
-    }
-
-    /// `parked_now`: a carState from the last second says P and standstill.
-    async fn parked_now(&self) -> bool {
-        let (ask, answer) = tokio::sync::oneshot::channel();
-        let sent = self
-            .car
-            .lock()
-            .is_ok_and(|mut reader| reader.get_or_insert_with(car_reader).send(ask).is_ok());
-        sent && answer.await.unwrap_or(false)
-    }
-}
-
-fn car_reader() -> mpsc::Sender<Ask> {
-    let (sender, asks) = mpsc::channel::<Ask>();
-    let spawned = std::thread::Builder::new()
-        .name("obd-diag-car".into())
-        .spawn(move || {
-            let mut sm = SubMaster::for_runtime(&["carState"], Options::default())
-                .map_err(|error| eprintln!("OBD diag carState: {error}"))
-                .ok();
-            for ask in asks {
-                let _sent = ask.send(sm.as_mut().is_some_and(parked));
-            }
-        });
-    if let Err(error) = spawned {
-        eprintln!("OBD diag carState: {error}");
-    }
-    sender
-}
-
-/// A carState arriving within a second, valid, in P and at standstill (diag.is_parked).
-fn parked(sm: &mut SubMaster) -> bool {
-    let end = Instant::now() + Duration::from_secs(1);
-    loop {
-        if sm.update(Duration::from_millis(100)).is_err() {
-            return false;
-        }
-        let Ok(topic) = sm.state.topic("carState") else {
-            return false;
-        };
-        if topic.updated {
-            let car = match topic.event().ok().and_then(|event| event.which().ok()) {
-                Some(event::CarState(Ok(car))) => car,
-                _ => return false,
-            };
-            return topic.valid
-                && car.get_standstill()
-                && car.get_gear_shifter() == Ok(car_state::GearShifter::Park);
-        }
-        if Instant::now() >= end {
-            return false;
-        }
     }
 }
 
 /// diag.check with the original's handling of a missing or unknown ECU.
-fn check(ecu: Option<u16>, req: &str, parked: bool) -> Result<u16, String> {
+fn check(ecu: Option<u16>, req: &str) -> Result<u16, String> {
     let ecu = ecu.ok_or("unknown ECU None")?;
-    diag::check(ecu, req, parked)?;
+    diag::check(ecu, req)?;
     Ok(ecu)
 }
 
@@ -327,8 +213,7 @@ fn meta() -> Value {
                 .iter()
                 .map(|did| format!("{did:04X}"))
                 .collect();
-            json!({"ecu": format!("{address:03X}"), "name": name, "desc": desc, "dids": known,
-                "clear": !NO_CLEAR.contains(address)})
+            json!({"ecu": format!("{address:03X}"), "name": name, "desc": desc, "dids": known})
         })
         .collect();
     let ident: Map<String, Value> = IDENT_DIDS
@@ -419,8 +304,7 @@ pub async fn handle(request: Request<RequestBody>, service: &Service) -> Respons
         Ok(service.live(watch_query(request.uri().query())))
     } else {
         match body_of(request).await {
-            Ok(body) if path == REQUEST => service.request_one(&body).await,
-            Ok(body) => service.clear(&body).await,
+            Ok(body) => service.request_one(&body).await,
             Err(failure) => Err(failure),
         }
     };
@@ -435,7 +319,7 @@ pub async fn handle(request: Request<RequestBody>, service: &Service) -> Respons
 
 #[cfg(test)]
 mod tests {
-    //! server/features/obd_diag.py behaviour that needs no obdd and no carState.
+    //! server/features/obd_diag.py behaviour that needs no obdd.
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
@@ -461,8 +345,9 @@ mod tests {
         assert_eq!(parse_ecu(None), None);
         assert_eq!(request_text(Some(&json!("1902ff"))), "1902FF");
         assert_eq!(request_text(Some(&Value::Null)), "");
-        assert_eq!(check(None, "220101", false), Err("unknown ECU None".into()));
-        assert!(check(Some(0x7E4), CLEAR, false).is_err());
+        assert_eq!(check(None, "220101"), Err("unknown ECU None".into()));
+        assert!(check(Some(0x7E4), "14FFFFFF").is_err()); // read-only: no DTC clear
+        assert!(matches(REQUEST) && !matches("/api/obd/clear"));
         assert_eq!(watch_query(Some("watch=7D1&x=1")), Some(0x7D1));
         assert_eq!(watch_query(Some("x=1")), None);
     }
@@ -473,7 +358,7 @@ mod tests {
         assert_eq!(meta["ecus"].as_array().unwrap().len(), 15);
         let bms = &meta["ecus"][3];
         assert!(bms["ecu"] == "7E4" && bms["name"] == "BMS" && bms["desc"] == "고전압 배터리");
-        assert!(bms["dids"].as_array().unwrap().len() == 23 && bms["clear"] == true);
+        assert_eq!(bms["dids"].as_array().unwrap().len(), 23);
         assert!(meta["ecus"][0]["dids"].as_array().unwrap().is_empty()); // ECM: Mode 01 only
         assert_eq!(meta["ident"]["F190"], "차대번호");
         assert!(
@@ -485,12 +370,13 @@ mod tests {
     #[test]
     fn live_says_why_obdd_is_not_running() {
         let dir = scratch("stopped");
-        let service = Service::at(dir.clone(), dir.join("backup"), None);
+        let service = Service::at(dir.clone(), None);
         std::fs::write(dir.join("watch.json"), "{}").unwrap();
         let state = service.live(Some(0x7D1));
         assert!(
             state["running"] == false
-                && state["message"] == "Joongyu Lab › 기기 › ObdBleDongle을 켜세요"
+                && state["message"]
+                    == "차량·하드웨어 › 기기 하드웨어 › OBD 동글(BLE) 수집·타이어 표시를 켜세요"
         );
         assert!(state["live"] == json!({}) && state.get("ecuData").is_none());
         assert!(!dir.join("watch.json").exists()); // the tab's watch is dropped at once
@@ -501,7 +387,7 @@ mod tests {
     fn live_watches_the_open_ecu_and_decodes_its_dids() {
         let dir = scratch("watch");
         fresh_live(&dir);
-        let service = Service::at(dir.clone(), dir.join("backup"), None);
+        let service = Service::at(dir.clone(), None);
         let state = service.live(Some(0x7B3));
         assert!(state["running"] == true && state["live"]["state"] == "polling");
         assert!(state["live"].get("dids").is_none() && state["meta"]["ecus"].is_array());
@@ -525,7 +411,7 @@ mod tests {
     async fn a_request_goes_through_obdd_and_comes_back_decoded() {
         let dir = scratch("ask");
         fresh_live(&dir);
-        let service = Service::at(dir.clone(), dir.join("backup"), None);
+        let service = Service::at(dir.clone(), None);
         let obdd = {
             let dir = dir.clone();
             std::thread::spawn(move || {
@@ -551,27 +437,25 @@ mod tests {
         obdd.join().unwrap();
         assert!(answer["ok"] == true && answer["decoded"]["dtcs"][0]["code"] == "U0101");
         assert!(queue::oldest(&dir).is_none() && std::fs::read_dir(&dir).unwrap().count() == 1); // live.json
-        let clear = json!({"ecu": "7E4", "req": CLEAR})
-            .as_object()
-            .cloned()
-            .unwrap();
-        let refused = service.request_one(&clear).await.unwrap_err();
-        assert_eq!(refused, bad("clear goes through /api/obd/clear"));
-        let write = json!({"ecu": "7E4", "req": "2E0101AA"})
-            .as_object()
-            .cloned()
-            .unwrap();
-        assert_eq!(
-            service.request_one(&write).await.unwrap_err().0,
-            StatusCode::BAD_REQUEST
-        );
+                                                                                                 // read-only: a DTC clear (UDS 14 FF FF FF, OBD Mode 04) or a write is refused before it is queued
+        for req in ["14FFFFFF", "04", "2E0101AA"] {
+            let body = json!({"ecu": "7E4", "req": req})
+                .as_object()
+                .cloned()
+                .unwrap();
+            assert_eq!(
+                service.request_one(&body).await.unwrap_err().0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert!(queue::oldest(&dir).is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
-    async fn stopped_obdd_and_moving_car_refuse_before_anything_is_queued() {
+    async fn stopped_obdd_refuses_before_anything_is_queued() {
         let dir = scratch("refuse");
-        let service = Service::at(dir.clone(), dir.join("backup"), None);
+        let service = Service::at(dir.clone(), None);
         let body = json!({"ecu": "7E4", "req": "1902FF"})
             .as_object()
             .cloned()
@@ -580,10 +464,7 @@ mod tests {
             service.request_one(&body).await.unwrap_err().0,
             StatusCode::CONFLICT
         );
-        // no carState in a test: never parked, nothing backed up or queued
-        let refused = service.clear(&body).await.unwrap_err();
-        assert_eq!(refused, conflict("P단 정차 상태에서만 지울 수 있습니다"));
-        assert!(queue::oldest(&dir).is_none() && !dir.join("backup").exists());
+        assert!(queue::oldest(&dir).is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

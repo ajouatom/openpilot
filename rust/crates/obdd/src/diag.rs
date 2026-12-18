@@ -1,7 +1,7 @@
 //! Request policy and reply parsing shared by obdd and the Carrot Web OBD tool (obd/diag.py check() and parse()).
 //!
-//! The web may only send what `check` allows: 0x22 one-DID reads, 0x19 ReadDTCInformation, OBD Mode 01 reads, and
-//! 0x14 FF FF FF (clear all DTCs) only while parked. Never 0x2E/0x2F/0x31/0x11/0x27/0x10.
+//! The web may only send what `check` allows: 0x22 one-DID reads, 0x19 ReadDTCInformation and OBD Mode 01 reads.
+//! Read-only: never a DTC clear (UDS 0x14, OBD Mode 04), never 0x2E/0x2F/0x31/0x11/0x27/0x10.
 
 /// Request address -> (name, description); replies come from address + 8. Owner's measured ECU map.
 pub const ECUS: [(u16, &str, &str); 15] = [
@@ -21,9 +21,6 @@ pub const ECUS: [(u16, &str, &str); 15] = [
     (0x7D4, "MDPS", "전동 조향"),
     (0x730, "ADAS", "주행 보조 제어기"),
 ];
-/// Owner 12-08: airbag (7D2) clear allowed too; same park gate as every ECU.
-pub const NO_CLEAR: [u16; 0] = [];
-pub const CLEAR: &str = "14FFFFFF";
 
 const NRC: [(u8, &str); 19] = [
     (0x10, "일반 거부"),
@@ -63,19 +60,10 @@ pub(crate) fn is_did_read(req: &str) -> bool {
     req.len() == 6 && req.starts_with("22") && is_read(req)
 }
 
-/// Err unless the web may send `req` to `ecu`. `parked`: carState says P and standstill (clear only).
-pub fn check(ecu: u16, req: &str, parked: bool) -> Result<(), String> {
-    let Some((_, name, _)) = ECUS.iter().find(|(address, _, _)| *address == ecu) else {
+/// Err unless the web may send `req` to `ecu`: one of the reads above, nothing else.
+pub fn check(ecu: u16, req: &str) -> Result<(), String> {
+    if !ECUS.iter().any(|(address, _, _)| *address == ecu) {
         return Err(format!("unknown ECU {ecu}"));
-    };
-    if req == CLEAR {
-        if NO_CLEAR.contains(&ecu) {
-            return Err(format!("{name}: 고장코드 지우기 금지"));
-        }
-        if !parked {
-            return Err("P단 정차 상태에서만 지울 수 있습니다".into());
-        }
-        return Ok(());
     }
     if !is_read(req) {
         let head: String = req.chars().take(16).collect();
@@ -199,7 +187,7 @@ mod tests {
             (0x7E3, "0100"),
             (0x7E3, "01A6"),
         ] {
-            assert_eq!(check(ecu, req, false), Ok(()), "{ecu:X} {req}");
+            assert_eq!(check(ecu, req), Ok(()), "{ecu:X} {req}");
         }
     }
 
@@ -213,26 +201,20 @@ mod tests {
             (0x7E4, "2701"),
             (0x7E4, "1003"),
             (0x7E4, "14FFFF00"),
+            (0x7E4, "14FFFFFF"), // read-only: no DTC clear, UDS 0x14 or OBD Mode 04
+            (0x7E0, "04"),
             (0x7E4, "22C00B\rATMA"),
             (0x7E4, "0101FF"),
             (0x7E4, "22c00b"), // lower case never reaches the dongle either
             (0x7E4, ""),
             (0x123, "220101"),
         ] {
-            assert!(check(ecu, req, true).is_err(), "{ecu:X} {req:?}");
+            assert!(check(ecu, req).is_err(), "{ecu:X} {req:?}");
         }
         assert_eq!(
-            check(0x7E4, "22C00B\rATMA", false),
+            check(0x7E4, "22C00B\rATMA"),
             Err("허용되지 않는 요청 '22C00B\\rATMA'".into())
         );
-    }
-
-    #[test]
-    fn clear_needs_park_airbag_included() {
-        assert!(check(0x7E4, CLEAR, false).is_err());
-        assert_eq!(check(0x7E4, CLEAR, true), Ok(()));
-        assert!(check(0x7D2, CLEAR, false).is_err());
-        assert_eq!(check(0x7D2, CLEAR, true), Ok(()));
     }
 
     #[test]
@@ -240,15 +222,10 @@ mod tests {
         let data = parse(DTC_REPLY, "1902FF").unwrap();
         assert_eq!(data, [0xFF, 0xC1, 0x01, 0x00, 0x2F, 0xD1, 0x8A, 0x01, 0x08]); // total 0x00B trims the AA padding
         assert_eq!(
-            parse("7F1422", CLEAR),
-            Err("거부 22: 지금 조건에서는 안 됨".into())
-        );
-        assert_eq!(
             parse("7F2231", "22C00B"),
             Err("거부 31: 범위 밖 요청".into())
         );
         assert_eq!(parse("7F22AB", "22C00B"), Err("거부 AB: 알 수 없음".into()));
-        assert_eq!(parse("54", CLEAR), Ok(vec![]));
         assert_eq!(
             parse("4100BE1FA813", "0100"),
             Ok(vec![0xBE, 0x1F, 0xA8, 0x13])

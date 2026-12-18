@@ -2,8 +2,8 @@
 //!
 //! Request invariant: Elm sends AT commands (to the dongle itself), UDS 0x22 ReadDataByIdentifier from `read`, OBD
 //! Mode 01 reads from `read_pid` (engine ECU, non-EV Hyundai/Kia), and from `request` only what `diag::check`
-//! allows (0x22/0x19/Mode 01 reads, 0x14 FF FF FF while parked); anything else is refused before it reaches the car.
-use crate::diag::{self, hex_body, unhex, CLEAR};
+//! allows (0x22/0x19/Mode 01 reads); anything else, a DTC clear included, is refused before it reaches the car.
+use crate::diag::{self, hex_body, unhex};
 
 /// echo/linefeed/spaces/headers off, ISO 15765-4 11 bit 500k
 pub const INIT: [&str; 7] = ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6", "ATCAF1"];
@@ -94,7 +94,7 @@ impl Elm {
                 req.escape_debug()
             )));
         }
-        Ok(payload(&self.send(link, ecu, req, wait, true)?, req))
+        Ok(payload(&self.send(link, ecu, req, wait)?, req))
     }
 
     /// SAE J1979 Mode 01 (current data) from an engine-side ECU (7E0..7E7) -> bytes after '41 pid', empty when absent.
@@ -111,20 +111,19 @@ impl Elm {
             )));
         }
         let req = format!("01{pid:02X}");
-        Ok(diag::parse(&self.send(link, ecu, &req, wait, true)?, &req).unwrap_or_default())
+        Ok(diag::parse(&self.send(link, ecu, &req, wait)?, &req).unwrap_or_default())
     }
 
-    /// Carrot Web diagnostic request -> raw reply text (`diag::parse` reads it). A clear is never re-sent.
+    /// Carrot Web diagnostic request -> raw reply text (`diag::parse` reads it).
     pub fn request(
         &mut self,
         link: &mut dyn Link,
         ecu: u16,
         req: &str,
         wait: f64,
-        parked: bool,
     ) -> Result<String, Error> {
-        diag::check(ecu, req, parked).map_err(Error::Refused)?;
-        self.send(link, ecu, req, wait, req != CLEAR)
+        diag::check(ecu, req).map_err(Error::Refused)?;
+        self.send(link, ecu, req, wait)
     }
 
     fn send(
@@ -133,7 +132,6 @@ impl Elm {
         ecu: u16,
         req: &str,
         wait: f64,
-        retry: bool,
     ) -> Result<String, Error> {
         if self.header != Some(ecu) {
             link.cmd(&format!("ATSH{ecu:03X}"), 0.8)?;
@@ -142,7 +140,7 @@ impl Elm {
         }
         let mut reply = link.cmd(req, wait)?;
         // seen on the first query after a header switch: retry once
-        if retry && reply.replace(' ', "").to_uppercase().contains("CANERROR") {
+        if reply.replace(' ', "").to_uppercase().contains("CANERROR") {
             reply = link.cmd(req, wait)?;
         }
         Ok(reply)
@@ -227,8 +225,8 @@ mod tests {
     #[test]
     fn elm_request_refuses_before_sending() {
         let mut link = FakeLink::new(r0924());
-        for req in ["2E0101AA", "1101", CLEAR] {
-            let refused = Elm::default().request(&mut link, 0x7E4, req, 2.5, false);
+        for req in ["2E0101AA", "1101", "14FFFFFF", "04"] {
+            let refused = Elm::default().request(&mut link, 0x7E4, req, 2.5);
             assert!(matches!(refused, Err(Error::Refused(_))), "{req}");
         }
         assert!(link.sent.is_empty());

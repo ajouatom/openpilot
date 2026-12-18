@@ -5,7 +5,7 @@
 //! (param off, process stop) so the phone app can connect again.
 use crate::{
     decode::{decode_all, tires, Key, Values, ENGINE_ECU, PID_BASE, TIRES},
-    diag::{self, CLEAR},
+    diag,
     diag_decode::hex,
     elm327::{Elm, Error, Link},
     queue::{self, Stats, EXTRA_PER_CYCLE},
@@ -124,10 +124,6 @@ pub trait Host {
     /// Which read set the car needs; None until card has written CarParams.
     fn profile(&mut self) -> Option<Profile>;
     fn send(&mut self, snapshot: &Snapshot);
-    /// carState says P and standstill (diag.is_parked): the only state a web DTC clear is sent in.
-    fn parked(&mut self) -> bool {
-        false
-    }
 }
 
 /// Everything but the link, so the link can report its progress while it is being opened.
@@ -439,16 +435,15 @@ impl<L: Link, H: Host> Obdd<L, H> {
     /// One web request on the link: ok, the raw reply, and the payload hex or why the ECU refused.
     fn ask(&mut self, ecu: u16, req: &str) -> Result<Value, Error> {
         let (link, core) = (&mut self.link, &mut self.core);
-        let parked = req == CLEAR && core.host.parked();
         let Some(elm) = core.elm.as_mut() else {
             return Err(Error::Link("not connected".into()));
         };
-        let mut raw = elm.request(link, ecu, req, 2.5, parked)?;
+        let mut raw = elm.request(link, ecu, req, 2.5)?;
         core.nq += 1;
         let mut parsed = diag::parse(&raw, req);
-        if req != CLEAR && parsed.as_ref().is_err_and(|why| why.starts_with("거부 78")) {
-            // response pending: ask a read again, never a clear
-            raw = elm.request(link, ecu, req, 5.0, false)?;
+        if parsed.as_ref().is_err_and(|why| why.starts_with("거부 78")) {
+            // response pending: ask once more (every web request is a read)
+            raw = elm.request(link, ecu, req, 5.0)?;
             core.nq += 1;
             parsed = diag::parse(&raw, req);
         }
@@ -486,7 +481,6 @@ mod tests {
         on: bool,
         kind: Option<Profile>,
         out: Vec<Snapshot>,
-        parked: bool,
     }
 
     impl Host for FakeHost {
@@ -505,9 +499,6 @@ mod tests {
         fn send(&mut self, snapshot: &Snapshot) {
             self.out.push(snapshot.clone());
         }
-        fn parked(&mut self) -> bool {
-            self.parked
-        }
     }
 
     type Daemon = Obdd<FakeLink, FakeHost>;
@@ -519,7 +510,6 @@ mod tests {
             on: true,
             kind,
             out: Vec::new(),
-            parked: false,
         };
         Obdd::new(link, host)
     }
@@ -788,22 +778,18 @@ mod tests {
     }
 
     #[test]
-    fn queue_round_trip_and_clear_gate() {
-        let replies = [("1902FF", DTC_REPLY), (CLEAR, "54"), ("220101", "NO DATA")];
+    fn queue_round_trip_and_read_only_gate() {
+        let replies = [("1902FF", DTC_REPLY), ("220101", "NO DATA")];
         let replies = replies.map(|(req, reply)| ((0x7E4, req.to_owned()), reply.to_owned()));
         let (mut d, dir) = queue("round-trip", replies.to_vec());
         let res = ask(&mut d, &dir, "01", (0x7E4, "1902FF"), 3);
         assert!(res["ok"] == true && res["hex"].as_str().unwrap().starts_with("FFC10100"));
         assert!(!dir.join("req_01.json").exists());
-        let res = ask(&mut d, &dir, "02", (0x7E4, CLEAR), 3);
-        // obdd re-checks park itself
-        assert!(res["ok"] == false && res["error"].as_str().unwrap().contains("P단"));
-        assert_eq!(count(&d, CLEAR), 0);
-        let res = ask(&mut d, &dir, "03", (0x7E4, "2E0101AA"), 3);
-        assert!(res["ok"] == false && count(&d, "2E0101AA") == 0);
-        d.core.host.parked = true;
-        let res = ask(&mut d, &dir, "04", (0x7E4, CLEAR), 3);
-        assert!(res["ok"] == true && count(&d, CLEAR) == 1);
+        // read-only: a DTC clear (UDS 14 FF FF FF, OBD Mode 04) or a write never reaches the dongle
+        for (id, req) in [("02", "14FFFFFF"), ("03", "04"), ("04", "2E0101AA")] {
+            let res = ask(&mut d, &dir, id, (0x7E4, req), 3);
+            assert!(res["ok"] == false && count(&d, req) == 0, "{req}");
+        }
         let live = read(&dir.join("live.json")).unwrap();
         assert!(
             live["state"] == "polling" && live.get("time").is_some() && live.get("raw").is_none()
@@ -811,20 +797,15 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// obd/obdd.py serve: 7F xx 78 (response pending) asks a read once more, and never re-sends a clear.
+    /// obd/obdd.py serve: 7F xx 78 (response pending) asks a read once more.
     #[test]
-    fn response_pending_asks_a_read_again_but_never_a_clear() {
+    fn response_pending_asks_a_read_again() {
         let mut d = make(r0924(), Some(Profile::Ev));
         d.step(); // connect
         d.link.queued = ["7F1978".to_owned(), DTC_REPLY.to_owned()].into();
         let res = d.ask(0x7E4, "1902FF").unwrap();
         assert!(res["ok"] == true && res["hex"].as_str().unwrap().starts_with("FFC10100"));
         assert_eq!(count(&d, "1902FF"), 2);
-        d.core.host.parked = true;
-        d.link.queued = ["7F1478".to_owned()].into();
-        let res = d.ask(0x7E4, CLEAR).unwrap();
-        assert!(res["ok"] == false && res["error"].as_str().unwrap().starts_with("거부 78"));
-        assert_eq!(count(&d, CLEAR), 1);
     }
 
     #[test]

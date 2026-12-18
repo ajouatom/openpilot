@@ -1,14 +1,8 @@
 //! obdd: BLE ELM327 OBD dongle -> cereal obdData (~1 Hz, logged). The manager runs it onroad while ObdBleDongle
 //! is on (obd/obdd.py main).
-use openpilot_cereal::{
-    car_capnp::{car_params, car_state},
-    log_capnp::event,
-};
+use openpilot_cereal::car_capnp::car_params;
 use openpilot_managed_entry::StepError;
-use openpilot_messaging::{
-    runtime::{PubMaster, SubMaster},
-    state::Options,
-};
+use openpilot_messaging::runtime::PubMaster;
 use openpilot_obdd::{
     diag_decode::DIAG_DIR,
     link::BleLink,
@@ -43,8 +37,6 @@ fn monotonic() -> f64 {
 struct Device {
     params: Arc<Params>,
     publisher: PubMaster,
-    /// carState for the web DTC clear's park check.
-    car: SubMaster,
     stop: Arc<AtomicBool>,
 }
 
@@ -93,24 +85,6 @@ impl Host for Device {
             eprintln!("obdd: publish failed: {error}");
         }
     }
-
-    /// diag.is_parked on a live, valid carState: P and standstill.
-    fn parked(&mut self) -> bool {
-        if self.car.update(Duration::ZERO).is_err() {
-            return false;
-        }
-        let Ok(topic) = self.car.state.topic("carState") else {
-            return false;
-        };
-        let car = match topic.event().ok().and_then(|event| event.which().ok()) {
-            Some(event::CarState(Ok(car))) => car,
-            _ => return false,
-        };
-        topic.alive
-            && topic.valid
-            && car.get_standstill()
-            && car.get_gear_shifter() == Ok(car_state::GearShifter::Park)
-    }
 }
 
 /// Returns only when SIGINT/SIGTERM arrives, after the dongle is released and the radio is back as it was.
@@ -132,7 +106,6 @@ fn run(stop: &Arc<AtomicBool>) -> Result<(), Error> {
     let host = Device {
         params,
         publisher: PubMaster::for_runtime(&["obdData"])?,
-        car: SubMaster::for_runtime(&["carState"], Options::default())?,
         stop: Arc::clone(stop),
     };
     // the Carrot Web OBD tool's file queue
