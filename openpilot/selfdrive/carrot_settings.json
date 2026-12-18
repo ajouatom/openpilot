@@ -130,6 +130,7 @@
               "params": [
                 "CruiseButtonMode",
                 "CancelButtonMode",
+                "ModeLimiterSync",
                 "LfaButtonMode",
                 "PaddleMode"
               ]
@@ -1968,6 +1969,23 @@
       "max": 1,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "버튼설정",
+      "name": "ModeLimiterSync",
+      "title": "MODE 리미트 동기화(0)",
+      "descr": "일반 CAN 현대·기아 롱컨 차량에서 MODE 버튼으로 순정 속도 제한(리미트)을 고르면 크루즈 메인도 함께 끕니다.\nMODE 가 순정처럼 크루즈 → 리미트 → 일반 → 크루즈로 순환하지 않고 리미트에서 빠져나오지 못할 때 켭니다.\n0:사용안함 1:사용",
+      "egroup": "BUTN",
+      "etitle": "MODE Limiter Sync(0)",
+      "edescr": "On legacy-CAN Hyundai/Kia cars with openpilot longitudinal control, turn cruise main off when the MODE button selects the stock speed limiter.\nUse it when MODE no longer follows the stock cruise → limiter → off → cruise cycle and stays stuck in the limiter.\n0:Off 1:On",
+      "cgroup": "按键设置",
+      "ctitle": "MODE 限速器同步(0)",
+      "cdescr": "在使用 openpilot 纵向控制的传统 CAN 现代·起亚车辆上，用 MODE 按钮选择原车限速器时同时关闭巡航主开关。\n当 MODE 无法像原车一样按 巡航 → 限速器 → 关闭 → 巡航 循环、停在限速器时启用。\n0:关闭 1:开启",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "버튼설정",
