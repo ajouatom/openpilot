@@ -281,7 +281,13 @@ impl CarrotServ {
                 self.nav.active_carrot = 6;
             }
             if self.vehicle_section(car) {
-                section = camera_target(car.vehicle_navi_speed * self.settings.safety_factor);
+                let target = car.vehicle_navi_speed * self.settings.safety_factor;
+                // card's section average already converts its allowance
+                section = if self.settings.section_avg_control {
+                    target
+                } else {
+                    camera_target(target)
+                };
                 self.nav.active_carrot = 4;
             }
         }
@@ -520,10 +526,11 @@ fn cluster_kph(car: &super::types::CarState) -> f64 {
 mod camera_target_tests {
     use crate::serv::{settings::Settings, CarState, CarrotServ, GpsInput, TickInput};
 
-    fn desired(gps_speed_ratio: f64, car: &CarState) -> (f64, String) {
+    fn desired(gps_speed_ratio: f64, section_avg_control: bool, car: &CarState) -> (f64, String) {
         let mut settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":30.,"bump_time":2.,"bump_end_distance":0.,"control_end":6.,"rear_hold_distance":0.,"control_mode":2,"vehicle_can_control":1,"school_control":false,"camera_control_mode":1,"safety_factor":1.,"deceleration":1.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
         assert_eq!(settings.gps_speed_ratio, 0.);
         settings.gps_speed_ratio = gps_speed_ratio;
+        settings.section_avg_control = section_avg_control;
         let decision = CarrotServ::new(settings).tick(TickInput {
             now: 1.,
             car: Some(car.clone()),
@@ -563,13 +570,18 @@ mod camera_target_tests {
             speed_bump_distance: 10.,
             ..car
         };
+        // VehicleNaviSectionAvgControl: card already converts the section
+        // target, so only the camera is converted here.
+        assert_eq!(desired(k, true, &section), (100., "hda_section".to_owned()));
+        let (speed, _) = desired(k, true, &camera);
+        assert!((speed - 106.3).abs() < 1e-9, "{speed}");
         for (car, source, off, on) in [
             (section, "hda_section", 100., 106.3),
             (camera, "hda", 100., 106.3),
             (bump, "hda_bump", 30., 30.),
         ] {
-            assert_eq!(desired(0., &car), (off, source.to_owned()));
-            let (speed, from) = desired(k, &car);
+            assert_eq!(desired(0., false, &car), (off, source.to_owned()));
+            let (speed, from) = desired(k, false, &car);
             assert!((speed - on).abs() < 1e-9, "{source}: {speed}");
             assert_eq!(from, source);
         }
@@ -586,6 +598,6 @@ mod camera_target_tests {
             speed_limit_distance: 10.,
             ..CarState::default()
         };
-        assert_eq!(desired(0., &car), (100., "hda_section".to_owned()));
+        assert_eq!(desired(0., false, &car), (100., "hda_section".to_owned()));
     }
 }
