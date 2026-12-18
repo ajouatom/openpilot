@@ -127,7 +127,7 @@ def test_manual_left_marking_classification_does_not_veto_indication(code):
 
 
 @pytest.mark.parametrize('failure', ['edge', 'edge_ahead', 'nan', 'truncated'])
-def test_manual_right_road_edge_does_not_veto_indication(failure):
+def test_manual_right_requires_usable_clearance_at_all_three_points(failure):
   def gate(cs, md, now, frame):
     if failure == 'edge':
       md.roadEdges[1].y = [v + 1.5 for v in md.laneLines[2].y]
@@ -137,7 +137,15 @@ def test_manual_right_road_edge_does_not_veto_indication(failure):
       md.roadEdges[1].y[4] = float('nan')
     if failure == 'truncated':
       md.roadEdges[1].y = [5.4]
-  assert maneuver(2, gate=gate)
+  assert not maneuver(2, gate=gate)
+
+
+def test_manual_right_close_edge_blocks_approach_after_driver_releases_torque():
+  def gate(cs, md, now, frame):
+    if frame >= 44:
+      for index, gap in zip((0, 4, 8), (.636, .621, .652), strict=True):
+        md.roadEdges[1].y[index] = md.laneLines[2].y[index] + gap
+  assert not maneuver(2, gate=gate)
 
 
 @pytest.mark.parametrize('age', [.3, -.1, 10])
@@ -170,6 +178,15 @@ def test_right_clearance_is_measured_beyond_target_boundary(clearance, expected)
   cs, md = scene(2)
   md.roadEdges[1].y = [y+clearance for y in md.laneLines[2].y]
   assert adjacent_lane(cs, md, 2, 10.) == expected
+
+
+def test_right_indication_waits_for_clearance_without_losing_recent_steering():
+  def gate(cs, md, now, frame):
+    gap = 2.499 if frame < 52 else 2.51
+    md.roadEdges[1].y = [v + gap for v in md.laneLines[2].y]
+  requests = maneuver(2, gate=gate)
+  assert requests and requests[0][0] == 10 + 52 * .05
+  assert not requests[0][3]
 
 
 def test_manual_centreline_change_preserves_remembered_intent():

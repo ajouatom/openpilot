@@ -62,6 +62,10 @@ def test_localized_setting_summaries_and_related_controls(params):
   assert distance["name"] in atc["related"]
   assert {"AutoBlinkerControl", "LaneChangeNeedTorque"} <= set(distance["related"])
   assert all(term in distance["descr"] for term in ("0m", "500m", "30km/h", "안전 조건"))
+  manual = by_name["ManualLaneChangeIndicator"]
+  for key, side in (("descr", "우측"), ("edescr", "Right"), ("cdescr", "右侧")):
+    assert side in manual[key] and "2.5" in manual[key]
+  assert "AutoBlinkerControl" in manual["related"]
 
 
 def test_tesla_switches_have_a_dedicated_browser_group(settings):

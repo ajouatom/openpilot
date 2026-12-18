@@ -6,7 +6,7 @@ MANUAL_INDICATOR_MIN_SPEED = 5 / 3.6
 
 
 def manual_boundary(cs, md, direction, now):
-  """Manual lamp observation does not classify centre lines or road edges."""
+  """Track intent on either side. Right road-edge clearance is checked at emission."""
   return direction in (1, 2)
 
 

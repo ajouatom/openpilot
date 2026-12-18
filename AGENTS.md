@@ -1,5 +1,15 @@
 # Repository memory
 
+- 2026-12-18: Restore only the manual right lane indication's 2.5 m clearance
+  from right boundary to road edge at samples 0/4/8. Check at request time,
+  preserving intent and active holds. Full approach gating lost 12 requests
+  versus 5 with this check. Fixed-input replay of 527 segments/68 routes:
+  native 471->466, delayed 470->465, external 472->467. Suppresses owner
+  12a1/4+0.86 curb case. Video confirms a lost right-turn-lane entry at
+  11f5/8+24.29 (2.32 m), and four manual starts delayed 0.30..0.65 s.
+  Not all video available, no closed-loop or physical lamp proof. No vehicle
+  writes. Private .analysis/scratch/2026-12-18-indicator-edge.
+
 - 2026-12-13: Owner wants route slowing 1–2 s earlier, ATC lane change and
   indicator cancellation on countersteer, and external-only bump control when
   connected. Extend route response by up to 2 s, using at most half of the
