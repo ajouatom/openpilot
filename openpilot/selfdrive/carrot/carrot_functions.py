@@ -264,13 +264,13 @@ class CarrotPlanner:
     return accel
 
   def _update_vehicle_navi_junction_assist(self, sm, carstate):
-    # CarrotServ owns external-navigation priority. Raw carState intentionally
-    # retains stock observations even while external navigation is connected.
+    # An idle external app permits the stock junction display, but still blocks acceleration assist.
     junction = get_carrot_man(sm)
     jtype = int(getattr(junction, "vehicleNaviJunctionType", 0))
     jdist = float(getattr(junction, "vehicleNaviJunctionDistance", -1.0))
     self.vehicle_navi_junction_accel_limited = bool(
-      self.vehicle_navi_junction_assist and jtype in (1, 2) and 0.0 <= jdist <= 300.0 and
+      self.vehicle_navi_junction_assist and not getattr(junction, "externalNavigationConnected", False) and
+      jtype in (1, 2) and 0.0 <= jdist <= 300.0 and
       carstate.vEgo > 10.0 and not carstate.gasPressed
     )
 

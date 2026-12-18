@@ -287,7 +287,8 @@ def test_live_alert_reports_startup_wait_after_five_seconds(monkeypatch) -> None
     (62.0, True, 2, 1, 0, False, 62.0, True, "<- MERGE NOW"),
     (250.0, False, 0, 0, 0, False, None, False, ""),
     (0.0, False, 0, 0, 0, False, None, False, ""),
-    (75.0, True, 1, 2, 150, True, None, False, ""),
+    (75.0, True, 1, 2, 150, True, None, False, "FORK -> 150m"),
+    (75.0, True, 0, 0, 0, True, None, False, ""),
   ),
 )
 def test_live_hud_exposes_conditional_vehicle_curve_ramp_and_junction(

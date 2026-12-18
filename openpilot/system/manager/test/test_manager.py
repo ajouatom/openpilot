@@ -16,6 +16,42 @@ MAX_STARTUP_TIME = 3
 BLACKLIST_PROCS = ['manage_athenad', 'pandad', 'pigeond']
 
 
+@pytest.mark.parametrize("seconds", [3, 11, 20])
+def test_stock_camera_time_inherits_legacy_setting_once(tmp_path, seconds):
+  params = Params(str(tmp_path))
+  params.put("AutoNaviSpeedCtrlEnd", seconds)
+  manager.migrate_vehicle_navi_speed_ctrl_end(params)
+  assert params.get("VehicleNaviSpeedCtrlEnd") == seconds
+  params.put("AutoNaviSpeedCtrlEnd", 9)
+  manager.migrate_vehicle_navi_speed_ctrl_end(params)
+  assert params.get("VehicleNaviSpeedCtrlEnd") == seconds
+  params.put("VehicleNaviSpeedCtrlEnd", 5)
+  manager.migrate_vehicle_navi_speed_ctrl_end(params)
+  assert params.get("VehicleNaviSpeedCtrlEnd") == 5
+  assert params.get("AutoNaviSpeedCtrlEnd") == 9
+
+
+@pytest.mark.parametrize("raw", [None, b"", b"2", b"21", b"9x", b"3.5", b"\xff"])
+def test_invalid_or_missing_camera_time_leaves_stock_default(tmp_path, raw):
+  params = Params(str(tmp_path))
+  if raw is not None:
+    with open(params.get_param_path("AutoNaviSpeedCtrlEnd"), "wb") as f:
+      f.write(raw)
+  manager.migrate_vehicle_navi_speed_ctrl_end(params)
+  assert params.get("VehicleNaviSpeedCtrlEnd") is None
+  assert params.get("VehicleNaviSpeedCtrlEnd", return_default=True) == 7
+
+
+@pytest.mark.parametrize("raw", [b"", b"bad"])
+def test_corrupt_stock_time_does_not_restart_migration(tmp_path, raw):
+  params = Params(str(tmp_path))
+  params.put("AutoNaviSpeedCtrlEnd", 15)
+  with open(params.get_param_path("VehicleNaviSpeedCtrlEnd"), "wb") as f:
+    f.write(raw)
+  manager.migrate_vehicle_navi_speed_ctrl_end(params)
+  assert params.get("VehicleNaviSpeedCtrlEnd", return_default=True) == 7
+
+
 class TestManager:
   def setup_method(self):
     HARDWARE.set_power_save(False)
@@ -142,6 +178,15 @@ class TestManager:
   def test_blacklisted_procs(self):
     # TODO: ensure there are blacklisted procs until we have a dedicated test
     assert len(BLACKLIST_PROCS), "No blacklisted procs to test not_run"
+
+  @pytest.mark.parametrize("legacy", [None, 14])
+  def test_camera_time_defaults_at_manager_start(self, monkeypatch, legacy):
+    params = Params()
+    if legacy is not None:
+      params.put("AutoNaviSpeedCtrlEnd", legacy)
+    monkeypatch.setenv("PREPAREONLY", "1")
+    manager.main()
+    assert params.get("VehicleNaviSpeedCtrlEnd") == params.get("AutoNaviSpeedCtrlEnd") == (legacy or 7)
 
   def test_set_params_with_default_value(self):
     params = Params()

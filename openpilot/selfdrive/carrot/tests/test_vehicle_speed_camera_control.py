@@ -9,6 +9,7 @@ def _serv(mode):
   serv = CarrotServ.__new__(CarrotServ)
   serv.external_navigation_active = False
   serv.carrot_navi_active = False
+  serv.carrot_navi_off_route = False
   serv.active_count = serv.active_kisa_count = 0
   serv.vehicleSpeedCameraControlMode = mode
   serv.vehicleNaviCanControl = True
@@ -19,7 +20,7 @@ def _serv(mode):
   serv.autoNaviSpeedBumpEndDistance = 2
   serv.autoNaviSpeedCtrlMode = 2
   serv.autoCurveSpeedLowerLimit = 30
-  serv.autoNaviSpeedCtrlEnd = 6
+  serv.vehicleNaviSpeedCtrlEnd = 6
   serv.autoNaviSpeedDecelRate = 2.0
   serv.gas_override_speed = 0
   serv.gas_pressed_state = False
@@ -472,12 +473,12 @@ def test_vehicle_section_mode_two_uses_accelerator_speed_floor():
 
 
 @pytest.mark.parametrize("connection", ("active_count", "active_kisa_count", "carrot_navi_active"))
-def test_external_connection_excludes_all_stock_navigation_until_disconnect(connection):
+def test_connected_external_allows_only_stock_camera_without_a_hazard(connection):
   serv = _serv(1)
   serv.vehicleNaviSchoolZoneControl = True
   serv.autoNaviCountDownMode = 2
   serv.xSpdType = -1
-  serv.xSpdDist = 0  # Connected without an external hazard must still exclude stock data.
+  serv.xSpdDist = 0
   CS = _car_state(distance=30)
   CS.vehicleNaviActive = CS.vehicleNaviSectionActive = CS.schoolZoneActive = True
   CS.vehicleNaviSpeed = 50
@@ -493,7 +494,17 @@ def test_external_connection_excludes_all_stock_navigation_until_disconnect(conn
   assert serv._vehicle_navigation_display(CS) == (False, 0, False)
   assert serv._speed_countdown_distance(CS) == 0
 
-  serv.xSpdType, serv.xSpdDist = 22, 13
+  CS.schoolZoneActive = False
+  CS.vehicleNaviSpeed = 90  # Section allowance must not override the spot camera.
+  assert serv._vehicle_speed_camera_enabled(CS)
+  assert serv._vehicle_navigation_display(CS) == (True, 52, False)
+  CS.vCruiseCluster, CS.cruiseState.enabled = 45, True
+  assert serv._vehicle_navigation_display(CS) == (True, 45, False)
+  CS.vCruiseCluster, CS.cruiseState.enabled, CS.vehicleNaviSpeed = 0, False, 50
+  assert serv._speed_countdown_distance(CS) == 30  # The closer stock bump stays excluded.
+  CS.schoolZoneActive = True
+
+  serv.xSpdType, serv.xSpdDist, serv.xSpdLimit = 22, 13, 25
   assert serv._speed_countdown_distance(CS) == 13
   serv.autoNaviCountDownMode = 1
   assert serv._speed_countdown_distance(CS) == 0
@@ -541,7 +552,7 @@ def test_section_source_wins_tie_over_spot_camera_source():
 
   cam_speed = serv.calculate_current_speed(
     CS.speedLimitDistance, CS.speedLimit * serv.autoNaviSpeedSafetyFactor,
-    serv.autoNaviSpeedCtrlEnd, serv.autoNaviSpeedDecelRate,
+    serv.vehicleNaviSpeedCtrlEnd, serv.autoNaviSpeedDecelRate,
   )
   sec_speed = CS.vehicleNaviSpeed * serv.autoNaviSpeedSafetyFactor
   assert cam_speed == pytest.approx(sec_speed)

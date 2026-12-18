@@ -141,6 +141,29 @@ def test_gap_cycle_setting_is_registered_and_in_gap_menu(settings):
   assert section["items"].index("CruiseGapLevels") < section["items"].index("TFollowGap1")
 
 
+def test_camera_completion_times_are_separate_and_linked(settings):
+  _, by_name, _ = group_index(settings)
+  driving = next(c for c in build_menu_categories(settings, by_name) if c["id"] == "DRIVING")
+  sections = {section["id"]: section["items"] for group in driving["groups"] for section in group["sections"]}
+  external, stock = "AutoNaviSpeedCtrlEnd", "VehicleNaviSpeedCtrlEnd"
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for key, section, default in ((external, "SPEED_CAMERA", 6), (stock, "VNAVI_CAMERA", 7)):
+    item = by_name[key]
+    assert (item["min"], item["max"], item["unit"], item["display_unit"], item["default"]) == (3, 20, 1, "timeSec", default)
+    assert sections[section].count(key) == 1
+    assert f'{{"{key}", {{PERSISTENT, INT, "7"}}}}' in registry
+  assert stock in by_name[external]["related"]
+  assert {external, "VehicleSpeedCameraControlMode", "VehicleSpeedCameraDistanceTime"} <= set(by_name[stock]["related"])
+  assert stock in by_name["VehicleSpeedCameraControlMode"]["related"]
+  for prefix, title, app, alert in (("", "외부 내비", "티맵", "안전 경고"), ("e", "External", "TMAP", "safety alert"), ("c", "外部", "TMAP", "安全提醒")):
+    assert title in by_name[external][prefix + "title"]
+    assert app in by_name[external][prefix + "descr"]
+    assert "vNAVI" in by_name[stock][prefix + "title"]
+    assert "vNAVI" in by_name[stock][prefix + "descr"]
+    for key in (stock, "VehicleNaviCanControl", "VehicleSpeedCameraControlMode"):
+      assert alert in by_name[key][prefix + "descr"]
+
+
 def test_rear_camera_hold_uses_meter_values_and_persistent_default(settings, params):
   hold = next(p for p in params if p["name"] == "AutoNaviRearCameraHoldDistance")
   assert (hold["min"], hold["max"], hold["default"], hold["unit"]) == (0, 300, 100, 10)

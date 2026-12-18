@@ -7,7 +7,7 @@
 
 This page explains all **speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
 
-Shared camera and speed bump settings are under **Settings → Driving → Speed & Decel**. Carrot navigation ATC settings are under **Settings → Driving → Steering**. The first switch in the **Stock Navi (vNAVI)** card selects dedicated vNAVI ATC values when on and Carrot navigation ATC values when off.
+In Carrot Web, open **Settings → Driving**. Use **Speed & Decel → Speed Camera** for external apps and **Stock Navi (vNAVI) → Camera, Section & School Zone** for stock cameras. Speed bumps are under **Speed & Decel** and turn guidance is under **Settings → ATC · Auto Turn**.
 
 ### Speed and distance units
 
@@ -34,7 +34,7 @@ The code collects several candidates and selects their minimum as `desired_speed
 
 | Candidate | Representative setting/input |
 |---|---|
-| Camera, average-speed zone, speed bump | Safety-event input, `AutoNaviSpeed*` |
+| Camera, average-speed zone, speed bump | Safety-event input, `AutoNaviSpeed*`, `VehicleNaviSpeedCtrlEnd` |
 | Road limit plus offset | `AutoRoadSpeedLimitOffset` |
 | Vision curve | `AutoCurveSpeedFactor`, `TurnSpeedControlMode` |
 | Route turn | `MapTurnSpeedFactor`, `TurnSpeedControlMode` |
@@ -59,7 +59,7 @@ Record the value currently shown on the device before changing anything.
 <a id="speed-camera"></a>
 ## 1. Speed cameras
 
-The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
+The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `VehicleNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -74,9 +74,11 @@ The event type, limit, and distance must all be valid. An average-speed zone ret
 
 ### Stock-navigation CAN control
 
-When external navigation is connected, deceleration and countdowns use external navigation only. Stock cameras, bumps, sections, 30 km/h zone caps, and stock-navigation speed displays are excluded even if external navigation has no current guidance or enforcement item. After disconnection or receive timeout is detected, stock navigation becomes available again according to its settings.
+Active external safety alerts take priority. When the alert and any rear-camera hold clear, an eligible stock camera uses its own completion time even if the app stays connected and continues route guidance. A new external camera switches back to the external time.
 
-`VehicleNaviCanControl` selects when exact camera and speed-bump distances from stock navigation are used on supported Hyundai/Kia CAN-FD vehicles. The modes below apply only without an external navigation connection. Always apply in mode `1` means independent of stock route guidance.
+Only stock cameras can take over while the app is connected. Stock bumps, section speed caps and 30 km/h zone limits resume according to their settings after disconnection or a receive timeout.
+
+`VehicleNaviCanControl` selects when exact camera and speed-bump distances from stock navigation are used on supported Hyundai/Kia CAN-FD vehicles. Mode `1` applies regardless of stock route guidance.
 
 Hyundai/Kia/Genesis CAN-FD vehicles receiving the same stock-navigation distance format use this support regardless of model name. The alternate address confirmed on the GV80 shares the existing policy, including route requirements and the PV5 current-warning requirement.
 
@@ -176,9 +178,13 @@ External disconnection, off-route status, a new navigation session, a traveled-d
 
 This does not guarantee speedometer error or any legal tolerance. A wrong input limit produces a wrong target.
 
-### `AutoNaviSpeedCtrlEnd`
+### External and stock camera completion times
 
-This is not time spent decelerating after an event. It creates a distance margin at the target speed:
+Carrot Navi, TMAP and other external apps use `AutoNaviSpeedCtrlEnd`. Stock navigation (vNAVI) cameras use `VehicleNaviSpeedCtrlEnd`. Each accepts 3–20 seconds in one-second steps. Speed bumps, curves and virtual camera distance have separate settings.
+
+At the first startup after an update, a missing stock setting inherits the previous valid completion time once. The two settings then change independently. Both start at 7 seconds on a fresh installation. The external catalog default remains 6 seconds. A missing or invalid value at runtime falls back to 7 seconds for that source alone.
+
+The completion time sets a distance margin at the target speed.
 
     completion margin = target speed (m/s) × completion time (s)
 
@@ -202,7 +208,7 @@ The important direction is: **a lower value starts deceleration earlier**. The s
 
     allowed_speed² = target_speed² + 2 × rate × (remaining_distance - completion_margin)
 
-If slowing begins too late, lower this value one step. If it begins too early, raise it. Do not change `CtrlEnd` at the same time.
+If slowing begins too late, lower this value one step. If it begins too early, raise it. Keep the corresponding camera completion time unchanged while adjusting the rate.
 
 ### `AutoNaviCountDownMode`
 
@@ -212,7 +218,7 @@ If slowing begins too late, lower this value one step. If it begins too early, r
 | `1` | Turn points and speed events, excluding bumps |
 | `2` | Turn points, speed events, and bumps |
 
-The countdown uses only external-navigation distances while connected, and stock-navigation distances otherwise. Changing the connection state resets the previous countdown. It estimates seconds from distance and current speed and does not alter the deceleration calculation.
+When external alerts and rear-camera holds are clear and stock CAN navigation is active, the speed display and countdown can use an eligible stock camera even with an app connected. Changing the connection state resets the previous countdown. It estimates seconds from distance and current speed and does not alter the deceleration calculation.
 
 Recommended tuning order: validate event data, set the target with `SafetyFactor`, set the completion position with `CtrlEnd`, and finally tune the approach curve with `DecelRate`.
 
@@ -293,7 +299,9 @@ There are three distinct sources:
 
 ### Stock-navigation curve, ramp and junction assistance
 
-Shared by vehicles receiving the supported Hyundai/Kia/Genesis CAN-FD stock-navigation formats. External navigation takes priority. Curve control releases on route recalculation, expiry or loss of road information, and operates only on highways and ramps. A model name alone does not establish support.
+Stock fork and merge indicators remain visible when an external app is connected without route guidance. Active external guidance hides them. Stock curve control and junction acceleration assistance remain inactive throughout the connection.
+
+Shared by vehicles receiving the supported Hyundai/Kia/Genesis CAN-FD stock-navigation formats. Curve control releases on route recalculation, expiry or loss of road information, and operates only on highways and ramps. A model name alone does not establish support.
 
 | Setting | Behavior |
 |---|---|
