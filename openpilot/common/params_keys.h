@@ -304,6 +304,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MyDrivingMode", {PERSISTENT, INT, "3"}},
     {"MyDrivingModeAuto", {PERSISTENT, INT, "0"}},
     {"TrafficLightDetectMode", {PERSISTENT, INT, "2"}},
+    {"PaddleSignalPriority", {PERSISTENT, INT, "1"}},
 
     {"SteerActuatorDelay", {PERSISTENT, INT, "0"}},
     {"CenterToFrontRatioEnabled", {PERSISTENT, BOOL}},  // Retired: migration only

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 mod config;
 mod desire;
 mod navigation;
+mod paddle;
 mod signal;
 mod traffic;
 mod update;
@@ -136,6 +137,7 @@ pub struct CarrotPlanner {
     signal_stop_owned: bool,
     stop_prepare: crate::signal::prepare::Prepare,
     pub vehicle_navi_junction_accel_limited: bool,
+    paddle: paddle::PaddleStop,
 }
 
 impl CarrotPlanner {
@@ -207,6 +209,7 @@ impl CarrotPlanner {
             signal_stop_owned: false,
             stop_prepare: crate::signal::prepare::Prepare::default(),
             vehicle_navi_junction_accel_limited: false,
+            paddle: paddle::PaddleStop::default(),
         })
     }
 
