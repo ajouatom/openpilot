@@ -9,6 +9,17 @@ from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
 from openpilot.selfdrive.carrot.tests.test_signal_model_shadow import Inputs, mismatch
 
 
+@pytest.mark.parametrize('fingerprint', ['HYUNDAI_IONIQ_5_PE', 'TOYOTA_RAV4', 'TESLA_MODEL_3', 'OTHER'])
+def test_vehicle_capability_independent_of_fingerprint(fingerprint):
+  from openpilot.cereal import car
+  cp = car.CarParams.new_message(carFingerprint=fingerprint, openpilotLongitudinalControl=True)
+  assert isinstance(course.CourseSession.for_vehicle(cp, None, None), course.CourseSession)
+  for field, value in [('openpilotLongitudinalControl', False), ('passive', True), ('notCar', True)]:
+    setattr(cp, field, value)
+    assert course.CourseSession.for_vehicle(cp, None, None) is None
+    setattr(cp, field, not value)
+
+
 @pytest.fixture
 def rig():
   path = Path(__file__).parents[2] / 'controls/lib/longitudinal_planner.py'
@@ -185,6 +196,15 @@ def test_normal_prepare_owns_handover_without_stacking_caps(rig):
   assert rig.step() == pytest.approx(-.025)
   assert not rig.planner._model_course_active and rig.session.run is None
   assert rig.events[-1]['reason'] == 'planner'
+
+
+@pytest.mark.parametrize('field', ['active', 'warn', 'fault'])
+def test_vehicle_traffic_control_has_priority(rig, field):
+  rig.planner.tesla_traffic_decision = NS(active=False, warn=False, fault=False)
+  activate(rig)
+  setattr(rig.planner.tesla_traffic_decision, field, True)
+  assert rig.step() == 0.
+  assert not rig.planner._model_course_active and rig.session.run is None
 
 
 def test_yaw_only_entry_and_temporary_speed_mismatch_expiry(rig):

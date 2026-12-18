@@ -89,6 +89,12 @@ class BendRun:
 
 class CourseSession:
   """Recheck the switch on every enabled cycle. Require a new approach after each intervention."""
+  @classmethod
+  def for_vehicle(cls, cp, params, emit):
+    if not cp.openpilotLongitudinalControl or cp.passive or cp.notCar:
+      return None
+    return cls(params, emit)
+
   def __init__(self, params, emit):
     self.params, self.emit = params, emit
     self.run = None
