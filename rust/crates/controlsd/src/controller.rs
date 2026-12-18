@@ -292,7 +292,10 @@ impl Controls {
         let starting = lateral && !self.lateral_started;
         self.desired = curvature_seed(self.desired, self.curvature, starting);
         self.lateral_started |= lateral;
-        if !longitudinal {
+        // joongyu01 controlsd.py: LoC runs as off under a held paddle
+        // (carState.paddlePause); CC.longActive itself is unchanged.
+        let loc_active = crate::longitudinal::active(longitudinal, cs);
+        if !loc_active {
             self.longitudinal.reset();
         }
         let limits = self.interface.identity.accel_limits(
@@ -302,7 +305,7 @@ impl Controls {
         )?;
         let [accel, target, jerk] =
             self.longitudinal
-                .update(&self.config, params, longitudinal, input, limits)?;
+                .update(&self.config, params, loc_active, input, limits)?;
         let finite_target = input.model.desired_curvature.is_finite();
         let model_current = current_model(input);
         let service = input.startup.services.lane;
