@@ -20,7 +20,7 @@ class KickOutput:
     self.params = params
     self.update_timing = PhaseTiming()
     self.event = event
-    self.owner = Owner('CANFD Kick')
+    self.owner = Owner('CANFD Kick', nonblocking_acquire=True)
     self.bus = CanBus(cp).ECAN if self.configured else None
     self.stalk_address = ALT_STALK if getattr(cp, 'extFlags', 0) & HyundaiExtFlags.CANFD_ALT_BLINKER_STALKS else CLASSIC_STALK
     self.contract = StockMonitor(self.bus)

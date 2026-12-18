@@ -16,7 +16,7 @@ def output(monkeypatch):
   params = NS(get_bool=lambda key: values.get(key, False))
   cp = NS(brand='hyundai', flags=0, passive=False, safetyConfigs=[NS(safetyParam=32768)])
   owner = NS(held=False, renewed=10., acquire=lambda ready: setattr(owner, 'held', ready))
-  monkeypatch.setattr(kick, 'Owner', lambda name: owner)
+  monkeypatch.setattr(kick, 'Owner', lambda name, *, nonblocking_acquire: owner)
   return kick.KickOutput(cp, params), values
 
 
@@ -471,7 +471,7 @@ def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path,
   gate, values = output
   clock = [10.]
   external = Owner(external_name, tmp_path, lambda: clock[0])
-  gate.owner = Owner('CANFD Kick', tmp_path, lambda: clock[0])
+  gate.owner = Owner('CANFD Kick', tmp_path, lambda: clock[0], nonblocking_acquire=True)
   assert external.acquire(True)
   assert not gate.update(True, clock[0])
   external.release()

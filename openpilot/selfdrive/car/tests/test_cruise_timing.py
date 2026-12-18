@@ -13,7 +13,7 @@ from openpilot.selfdrive.car.tests.test_toyota_pcm_mode0 import full_helper, mak
 @pytest.mark.parametrize('brand', ['hyundai', 'toyota'])
 def test_full_cruise_localizes_wait_and_clears_previous_frame(full_helper, monkeypatch, tmp_path, phase, brand):  # noqa: F811
   helper = full_helper
-  helper.assistant_speed.root = tmp_path / 'assistant'
+  helper.assistant_speed = cruise.AssistantSpeed(tmp_path / 'assistant')
   helper.CP.brand = brand
   helper.CP.pcmCruise = brand == 'toyota'
   elapsed = [0, 0]
