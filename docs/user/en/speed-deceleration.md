@@ -270,6 +270,18 @@ At 50%, a current set speed of 100 and new limit of 60 produces 80 km/h. This 1�
 
 For `-1`, a non-negative offset selects limit + offset; a negative offset selects limit × camera safety factor. Immediate synchronization is especially sensitive to incorrect road-limit input.
 
+### `AutoRoadSpeedOnEngage`
+
+Starts cruise at the road speed limit when it engages. Off by default.
+
+- Engaging with RES/+ starts at the limit when the set speed would be below it.
+- Engaging with SET/- starts at the limit instead of the current speed.
+- After engaging, the limit is not followed; `AutoRoadSpeedAdjust` decides what happens when the limit changes.
+
+The limit comes first from the navigation app, an external route or the car. Without one, the road-limit sign shown on the cluster is used, and the last sign is kept for 150 m of travel after it disappears. The cluster sign is read only on Hyundai-group CAN-FD cars whose cluster sends it. With no known limit, engaging starts at the current or previous speed, as when the setting is off.
+
+The cluster sign also caps the `ApplyModelSpeed` model speed-up (limit × 1.1), with or without this setting: a live limit first, else the cluster sign, else the last limit received.
+
 <a id="speed-bump"></a>
 ## 3. Speed bumps
 
@@ -420,6 +432,7 @@ Adjust by 100 (1 m) at a time under comparable no-lead signal stops, because the
 | Slowing starts too late for a camera | Event distance → lower `DecelRate` → raise `CtrlEnd` |
 | Camera target is unexpected | Received limit, `SafetyFactor`, other lower candidates |
 | No response to a changed road limit | Valid limit, auto-increase setting, adjust dependency |
+| Cruise starts at the road limit when engaged | `AutoRoadSpeedOnEngage` |
 | No speed-bump slowing | Mode 2+, event type, road category |
 | Curve slowing on a straight road | Which of vision, route, or model selected the minimum |
 | Slowing with turn mode 0 | Future-model speed, applied-model speed, separate ATC |

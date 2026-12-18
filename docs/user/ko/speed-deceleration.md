@@ -247,7 +247,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 <a id="road-speed-limit"></a>
 ## 2. 도로 제한속도
 
-관련 설정은 `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`입니다. 카메라 이벤트 감속과 달리 도로의 현재 제한속도를 크루즈 설정속도 또는 최종 속도 후보에 반영합니다.
+관련 설정은 `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoRoadSpeedOnEngage`, `AutoSpeedUptoRoadSpeedLimit`입니다. 카메라 이벤트 감속과 달리 도로의 현재 제한속도를 크루즈 설정속도 또는 최종 속도 후보에 반영합니다.
 
 ### `AutoRoadSpeedLimitOffset`
 
@@ -296,6 +296,18 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
 - `AutoRoadSpeedLimitOffset >= 0`: 제한속도 + 오프셋
 - `AutoRoadSpeedLimitOffset < 0`: 제한속도 × 카메라 안전비율
+
+### `AutoRoadSpeedOnEngage`
+
+크루즈를 켤 때의 시작 속도를 도로 제한속도에 맞춥니다. 기본값은 꺼짐입니다.
+
+- RES(+)로 켤 때 설정속도가 제한속도보다 낮으면 제한속도로 시작합니다.
+- SET(−)로 켤 때는 현재 속도 대신 제한속도로 시작합니다.
+- 켠 뒤에는 제한속도를 따라가지 않습니다. 제한속도가 바뀔 때의 동작은 `AutoRoadSpeedAdjust`가 정합니다.
+
+제한속도는 내비 앱·외부 경로·차량이 지금 보내는 값을 먼저 씁니다. 그런 값이 없으면 계기판에 보이는 제한속도 표지판 값을 쓰고, 표지판이 사라진 뒤에도 150m를 더 갈 때까지 마지막 값을 씁니다. 표지판 값은 계기판이 이 값을 보내는 현대 계열 CAN-FD 차량에서만 읽습니다. 제한속도를 모르면 끈 것처럼 현재·직전 속도로 시작합니다.
+
+계기판 표지판 값은 이 설정과 관계없이 `ApplyModelSpeed`의 모델 속도 올림 상한(제한속도 × 1.1)에도 쓰입니다. 지금 받는 제한속도가 먼저이고, 없으면 표지판 값, 둘 다 없으면 마지막으로 받은 제한속도를 씁니다.
 
 ### 세 설정을 함께 보는 예
 
@@ -526,6 +538,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 | 카메라 앞에서 너무 늦게 감속 | 이벤트 거리 → `DecelRate` 낮춤 → `CtrlEnd` 높임 |
 | 카메라 목표속도가 예상과 다름 | 수신 제한속도, `SafetyFactor`, 다른 최저속도 후보 |
 | 제한속도 변경에 반응하지 않음 | 유효한 도로 속도, `AutoSpeedUptoRoadSpeedLimit`, `AutoRoadSpeedAdjust` 의존성 |
+| 크루즈를 켜면 제한속도로 시작함 | `AutoRoadSpeedOnEngage` |
 | 방지턱 감속이 없음 | 모드 2 이상, 이벤트 종류, 도로 범주 |
 | 직선에서 커브 감속 | 최종 소스가 비전·경로·모델 중 무엇인지 확인 |
 | 턴 모드 0인데 감속 | `ApplyModelSpeed`, 별도 ATC 확인 |
