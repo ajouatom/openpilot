@@ -30,6 +30,7 @@ from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
+from openpilot.selfdrive.carrot.signal_model_course import CourseSession
 from openpilot.selfdrive.controls.lib.cruise_coasting import CruiseCoastingPlan, coasting_percent, no_coasting_lead
 from openpilot.selfdrive.controls.lib.tesla_traffic_stop import STOP_BUFFER, create_tesla_traffic_stop
 
@@ -91,10 +92,7 @@ class LongitudinalPlanner:
 
     self.params = Params()
     self._model_course_active = False
-    self._model_course = None
-    if CP.openpilotLongitudinalControl and getattr(CP, 'carFingerprint', '') == 'HYUNDAI_IONIQ_5_PE':
-      from openpilot.selfdrive.carrot.signal_model_course import CourseSession
-      self._model_course = CourseSession(self.params, cloudlog.event)
+    self._model_course = CourseSession.for_vehicle(CP, self.params, cloudlog.event)
     self.coasting = CruiseCoastingPlan()
     self.coasting_percent = 0
     self.coasting_param_time = 1.0
@@ -447,7 +445,9 @@ class LongitudinalPlanner:
     self._model_course_active = False
     course = getattr(self, '_model_course', None)
     if course is not None:
+      traffic = getattr(self, 'tesla_traffic_decision', None)
       blocked = (active or reset_state or self.output_should_stop or self.fcw or self.mpc.mode != 'acc'
+                 or (traffic is not None and (traffic.active or traffic.warn or traffic.fault))
                  or self.mpc.solution_status != 0 or self.mpc.source != 'cruise' or self.coasting_target > 0
                  or not 0 < elapsed <= .16)
       self.output_a_target = course.limit(sm, carrot, self.output_a_target, previous, now, blocked)

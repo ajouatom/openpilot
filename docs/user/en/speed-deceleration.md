@@ -390,7 +390,7 @@ Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`),
 
 ### Model Speed Deceleration Assist (Trial) `ModelVSignalDecel`
 
-**For closed-course trials on the IONIQ 5 PE with openpilot longitudinal control only.** Under Driving → Speed & Decel → Traffic Light, select Signal Assistance Mode 2 and traffic light detection 1 or 2, then enable the separate switch. It defaults to off, resets when the drive ends or the manager restarts, and is excluded from backups and profiles.
+**For closed-course trials on any vehicle with openpilot longitudinal control.** Stock cruise alone and passive mode do not support this feature. Valid forward signal tracking and camera calibration are required. Existing Tesla traffic stop control and its warnings take priority. Under Driving → Speed & Decel → Traffic Light, select Signal Assistance Mode 2 and traffic light detection 1 or 2, then enable the separate switch. It defaults to off, resets when the drive ends or the manager restarts, and is excluded from backups and profiles.
 
 - In D with normal ACC at 25 to under 82 km/h, a forward red light, a bend and predicted slowing must coincide for at least 0.5 seconds. Relative to its current speed estimate, the model must predict a drop of at least 4 km/h at three seconds and 8 km/h at five seconds.
 - A bend requires a predicted path endpoint at least 5 m off center or an absolute yaw rate above 1.5 degrees per second. The trial cannot start on a straight approach. A steering angle of 50 degrees or more in either direction or a lead within 50 m prevents assistance.
