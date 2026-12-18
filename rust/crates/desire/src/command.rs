@@ -76,13 +76,29 @@ impl CommandReader {
             },
             None => vec![payload],
         };
-        let root = self.path.parent()?;
-        let learning = read_json(&root.join("learn.json"));
-        let cancelled = read_json(&root.join("cancelled.json"));
+        let root = self.path.parent()?.to_path_buf();
+        // carrot 3796df645: most passes hold only seen or expired messages.
+        // Read the permission files once a fresh unseen command exists, and
+        // never reuse them across reads.
+        let mut permissions: Option<(Option<JsonValue>, Option<JsonValue>)> = None;
         for message in messages.iter().skip(messages.len().saturating_sub(64)) {
-            if let Some(action) =
-                self.consume(message, allowed, now, learning.as_ref(), cancelled.as_ref())
-            {
+            let Some(created) = self.fresh(message, now) else {
+                continue;
+            };
+            let (learning, cancelled) = permissions.get_or_insert_with(|| {
+                (
+                    read_json(&root.join("learn.json")),
+                    read_json(&root.join("cancelled.json")),
+                )
+            });
+            if let Some(action) = self.admit(
+                message,
+                created,
+                allowed,
+                now,
+                learning.as_ref(),
+                cancelled.as_ref(),
+            ) {
                 // carrot reads the file again 20 ms later and takes the next
                 // unseen message. Remembering the stamp here would skip every
                 // message after this one until the file is written again.
@@ -93,14 +109,8 @@ impl CommandReader {
         None
     }
 
-    fn consume(
-        &mut self,
-        message: &JsonValue,
-        allowed: bool,
-        now: f64,
-        learning: Option<&JsonValue>,
-        cancelled: Option<&JsonValue>,
-    ) -> Option<String> {
+    /// Marks `message` seen; its creation time when it is new and current.
+    fn fresh(&mut self, message: &JsonValue, now: f64) -> Option<f64> {
         let id = message.get("id")?;
         let JsonView::Text(points) = id.view() else {
             return None;
@@ -119,6 +129,19 @@ impl CommandReader {
         if !(self.started <= created && created <= now) || now - created > 0.4 {
             return None;
         }
+        Some(created)
+    }
+
+    /// A fresh command that was not cancelled or learned and is allowed.
+    fn admit(
+        &mut self,
+        message: &JsonValue,
+        created: f64,
+        allowed: bool,
+        now: f64,
+        learning: Option<&JsonValue>,
+        cancelled: Option<&JsonValue>,
+    ) -> Option<String> {
         let address = message.get("address");
         let cutoff = cancelled
             .and_then(|value| lookup(value, address.as_ref()))
