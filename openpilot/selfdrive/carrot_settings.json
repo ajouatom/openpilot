@@ -1259,7 +1259,7 @@
       "group": "크루즈",
       "name": "CarrotCruiseMode",
       "title": "당근크루즈모드",
-      "descr": "당근크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\nSpringbock 선택 후 콤마와 Jetson을 모두 재부팅하세요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
+      "descr": "당근크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\nSpringbock 선택 후 콤마와 Jetson 모두 재부팅 필요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
       "related": [
         "CarrotCruiseDecel",
         "CarrotCruiseAtcDecel"
