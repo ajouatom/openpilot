@@ -347,6 +347,7 @@
               "params": [
                 "TrafficLightDetectMode",
                 "SignalAssistMode",
+                "ModelVSignalDecel",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
               ]
@@ -4267,6 +4268,25 @@
       "max": 2,
       "default": 0,
       "unit": 1,
+      "risk": "high"
+    },
+    {
+      "group": "감속제어",
+      "name": "ModelVSignalDecel",
+      "title": "모델 속도 감속 보조 (시험)",
+      "descr": "커브에서 적색 신호와 모델 감속 예측이 겹치면 최대 3초 감속 보조.\n아이오닉 5 PE 폐쇄 코스 전용. 신호보조 2와 신호감지 켜기 필요.\n오감속 가능. 정지는 직접 제동 필요. 주행 종료 시 꺼짐.",
+      "related": ["SignalAssistMode", "TrafficLightDetectMode"],
+      "egroup": "SPEED",
+      "etitle": "Model Speed Deceleration Assist (Trial)",
+      "edescr": "Helps slow for up to 3 seconds on bends when a red light and predicted slowing coincide.\nIONIQ 5 PE on closed courses only. Requires Signal Assist 2 and traffic light detection.\nMay slow unnecessarily. Brake to stop. Turns off at the end of the drive.",
+      "cgroup": "速度控制",
+      "ctitle": "模型车速减速辅助（试验）",
+      "cdescr": "弯道上同时检测到红灯且模型预测减速时，辅助减速最多 3 秒。\n仅限 IONIQ 5 PE 在封闭场地试用。需开启信号辅助模式 2 和红绿灯检测。\n可能误减速，停车需自行制动。行程结束后自动关闭。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {

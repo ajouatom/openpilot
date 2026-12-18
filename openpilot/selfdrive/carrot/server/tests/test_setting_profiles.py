@@ -20,6 +20,7 @@ CATALOG = {
   "TFollowDecelBoost": {"default": 50, "min": 0, "max": 100},
   "CruiseSpeed1": {"default": 30, "min": 0, "max": 160},
   "DriverMonitoringEnabled": {"default": 1, "search_only": True},
+  "ModelVSignalDecel": {"default": 0},
 }
 
 
@@ -37,6 +38,7 @@ def profile_store(tmp_path, monkeypatch):
                         "ApplyModelSpeed": 0,
                         "TFollowDecelBoost": 50,
                         "DriverMonitoringEnabled": 0,
+                        "ModelVSignalDecel": 1,
                       })
   return path
 
@@ -81,6 +83,7 @@ def test_snapshot_does_not_read_search_only_parameters(profile_store, monkeypatc
   values = setting_profiles.snapshot_current_setting_values()
 
   assert "DriverMonitoringEnabled" not in requested
+  assert "ModelVSignalDecel" not in requested
   assert "DriverMonitoringEnabled" not in values
 
 
