@@ -23,6 +23,14 @@ pub enum Maneuver {
     LaneChange,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum RemoteLaneBlock {
+    #[default]
+    None,
+    Yellow,
+    Blue,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Config {
     pub need_torque: i32,
@@ -34,6 +42,9 @@ pub struct Config {
     /// BlinkerLatchedTurn in m/s, 0 = off.
     pub latched_turn: f64,
     pub lever_wait: bool,
+    /// CcncAutoLaneChangeBlock: block automatic lane changes across Jetlink-confirmed yellow markings.
+    #[serde(default)]
+    pub ccnc_auto_lc_block: bool,
     /// NooLaneLineGuard: 0 off, 1 automatic lane changes wait for a dashed line
     /// on the NOO aux head's side, 2 the driver's too.
     #[serde(default)]
@@ -278,6 +289,8 @@ pub struct Input {
     pub lateral_active: bool,
     pub lane_change_prob: f64,
     pub indicator: Indicator,
+    /// Fresh Jetlink CCNC color block per side (`[left, right]`): blue detection is disabled.
+    pub remote_lane_block: [RemoteLaneBlock; 2],
 }
 
 /// Inputs of the physical-indicator observers (carrot's `indicator_*`
@@ -330,6 +343,7 @@ impl Default for Input {
             lateral_active: true,
             lane_change_prob: 0.1,
             indicator: Indicator::default(),
+            remote_lane_block: [RemoteLaneBlock::None; 2],
         }
     }
 }

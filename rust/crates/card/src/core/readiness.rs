@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn final_boundary_sanitizes_only_lateral_until_its_independent_latch_then_never_rearms() {
         let mut state = State::new(
-            &crate::core::SERVICES,
+            crate::core::SERVICES,
             Options {
                 simulation: true,
                 ..Options::default()

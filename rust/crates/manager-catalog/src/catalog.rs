@@ -86,6 +86,7 @@ impl Descriptor {
 
 fn availability(name: &str) -> RustAvailability {
     let (package, binary) = match name {
+        "ccnc_lane_type" => ("openpilot-ccnc-lane-type", "openpilot-ccnc-lane-type"),
         "xiaoge_data" => ("openpilot-xiaoge", "openpilot-xiaoge"),
         "carrot_cluster" => ("openpilot-cluster", "openpilot-cluster-autorun"),
         "_pandad" => ("openpilot-pandad", "openpilot-pandad"),
@@ -701,6 +702,16 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
             ClusterHud,
             true,
             true,
+        ),
+        Descriptor::new(
+            "ccnc_lane_type",
+            SourceProcess::Native {
+                cwd: ".",
+                argv: &["openpilot-ccnc-lane-type"],
+            },
+            CcncLaneDisplay,
+            true,
+            false,
         ),
         Descriptor::new(
             "xiaoge_data",

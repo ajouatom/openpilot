@@ -14,6 +14,7 @@ pub struct Model {
     pub lane_pair: Option<[f64; 2]>,
     /// laneLineProbs[1], [2] (CcncClusterDisplay).
     pub lane_probs: Option<[f64; 2]>,
+    pub lane_markings: [Option<openpilot_carrot_state::lane_marking::Marking>; 2],
     pub blinker_hold: u8,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
     pub sides: [Option<SideLead>; 2],

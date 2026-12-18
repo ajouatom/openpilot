@@ -1,0 +1,29 @@
+[package]
+name = "openpilot-ccnc-lane-type"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+capnp = "=0.27.2"
+libc = "0.2"
+openpilot-carrot-state = { path = "../carrot-state" }
+openpilot-params = { path = "../params" }
+openpilot-cereal = { path = "../cereal" }
+openpilot-messaging = { path = "../messaging" }
+openpilot-msgq = { path = "../msgq" }
+rustix = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "=0.10.9"
+signal-hook = "0.3"
+openpilot-xiaoge = { path = "../xiaoge" }
+openpilot-opencv-runtime = { path = "../opencv-runtime", default-features = false }
+
+# camerad shares frames as ION buffers on the device. Ask for ION here so the
+# binary can map them however it is built; a build of this package without
+# camerad's features otherwise rejects every frame descriptor.
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+openpilot-msgq = { path = "../msgq", features = ["visionipc-ion"] }

@@ -169,6 +169,21 @@ impl Controller {
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());
         let mut model = Model::read(input.model, input.radar)?;
+        if self.frame.is_multiple_of(5)
+            && state.config.flags & (f::CANFD | f::CAMERA_SCC) == (f::CANFD | f::CAMERA_SCC)
+        {
+            model.lane_markings = input
+                .subscribers
+                .and_then(|state| {
+                    state
+                        .topic(openpilot_carrot_state::lane_marking::SERVICE)
+                        .ok()
+                })
+                .and_then(|topic| topic.event().ok())
+                .map_or([None; 2], |event| {
+                    openpilot_carrot_state::lane_marking::read(event, input.now_ns)
+                });
+        }
         model.nav = input.subscribers.and_then(|subscribers| {
             super::cluster_extras::NavLimit::read(
                 subscribers,

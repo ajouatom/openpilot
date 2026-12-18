@@ -93,7 +93,7 @@ impl NativeIo {
             openpilot_messaging::state::Error::Configuration("SIMULATION must be an integer")
         })? != 0;
         let state = State::new(
-            &SERVICES,
+            SERVICES,
             Options {
                 simulation,
                 ..Options::default()

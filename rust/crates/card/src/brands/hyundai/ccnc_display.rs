@@ -106,6 +106,7 @@ pub struct CcncInput {
     pub lat_hud: u8,
     /// laneLineProbs[1], [2] when the model has them.
     pub lane_probs: Option<[f64; 2]>,
+    pub lane_markings: [Option<openpilot_carrot_state::lane_marking::Marking>; 2],
     pub non_dbc_car: bool,
     pub lane_wip_car: bool,
 }
