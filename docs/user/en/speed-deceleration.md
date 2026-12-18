@@ -74,7 +74,7 @@ Record the value currently shown on the device before changing anything.
 <a id="speed-camera"></a>
 ## 1. Speed cameras
 
-The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
+The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -188,6 +188,16 @@ External disconnection, off-route status, a new navigation session, a traveled-d
 | 100 km/h | 95% | 95 km/h |
 
 This does not guarantee speedometer error or any legal tolerance. A wrong input limit produces a wrong target.
+
+### `GpsSpeedCalib`
+
+GPS true speed calibration. Off by default. It learns the difference between the wheel-measured vehicle speed and the GPS speed to find the true speed. Learning continues on every drive whether this setting is on or off; the setting only decides whether the learned value is used.
+
+When on, the C4 driving screen shows the true speed in small digits under the current speed, and until learning is done a `속도 보정 중 N%` (calibrating) badge appears at the top right. Speed-camera and section slowdowns aim at the true speed, so the speed when passing a camera rises (for example about 6%; with `AutoNaviSpeedSafetyFactor` at 105% the true speed is 105% of the limit). Cruise, curve and speed-bump targets do not change, and slowdowns stay as before until learning is done.
+
+It learns only with good GPS reception (accuracy within 5 m), at 36 km/h or faster, while driving steady (within ±0.3 m/s²), straight (steering within 5°) and flat (grade within 2%). A value appears from 300 samples (about 5 minutes of steady highway driving); it is saved every minute and all drives add up. After a tire or tire-pressure change it moves to the new value after about 6 hours of driving.
+
+Check the learning state and the error in Carrot Web's Calibration Status dialog. This has not been verified on the road yet; after turning it on, check the speed at the next cameras yourself.
 
 ### `AutoNaviSpeedCtrlEnd`
 

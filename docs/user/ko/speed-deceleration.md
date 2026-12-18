@@ -74,7 +74,7 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 <a id="speed-camera"></a>
 ## 1. 과속카메라
 
-관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
+관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -190,6 +190,16 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 | 100km/h | 95% | 95km/h |
 
 이 값은 계기판 오차나 법적 허용 범위를 보장하는 설정이 아닙니다. 제한속도 정보 자체가 잘못되면 계산 결과도 잘못됩니다.
+
+### `GpsSpeedCalib`
+
+GPS 실제 속도 보정입니다. 기본값은 꺼짐입니다. 바퀴로 잰 차량 속도와 GPS 속도의 차이를 학습해 실제 속도를 구합니다. 학습은 이 설정과 관계없이 주행할 때마다 이어지고, 이 설정은 학습한 값을 쓸지만 정합니다.
+
+켜면 C4 주행 화면의 현재 속도 아래에 실제 속도를 작게 표시하고, 학습이 끝나기 전에는 오른쪽 위에 `속도 보정 중 N%` 배지를 띄웁니다. 과속카메라·구간단속 감속은 실제 속도가 목표속도가 되도록 맞춥니다. 그래서 카메라를 지나는 속도가 올라갑니다(예: 약 6%, `AutoNaviSpeedSafetyFactor`가 105%면 실제 속도로 105%). 크루즈·커브·과속방지턱 목표는 바뀌지 않으며, 학습이 끝나기 전에는 감속도 그대로입니다.
+
+학습은 GPS가 잘 잡히는 곳(정확도 5m 이내)에서 36km/h 이상으로 정속(가감속 ±0.3m/s² 이내)·직선(조향 5° 이내)·평지(경사 2% 이내) 주행할 때만 합니다. 샘플 300개(고속 정속 약 5분)부터 값이 생기고, 1분마다 저장되며 모든 주행이 누적됩니다. 타이어나 공기압이 바뀌면 약 6시간 주행 뒤 새 값으로 넘어갑니다.
+
+학습 상태와 오차는 Carrot Web의 캘리브레이션 상태 창에서 확인합니다. 실차 검증 전 기능이므로 켠 뒤에는 카메라 앞 감속 속도를 직접 확인하세요.
 
 ### `AutoNaviSpeedCtrlEnd`
 
