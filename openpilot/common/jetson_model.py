@@ -13,7 +13,7 @@ def read_spec(root=None):
     profile = parallax_profile()
     if profile is not None:
       spec = json.loads((DIRECTORY / 'parallax.json').read_text())
-      if profile['model'] != {'sha256': spec['sha256'], 'size': spec['nbytes']}:
+      if (profile['model'].get('sha256'), profile['model'].get('size')) != (spec['sha256'], spec['nbytes']):
         raise ValueError('Parallax profile and Jetson graph disagree')
       return spec
     return model_spec(effective_id())
