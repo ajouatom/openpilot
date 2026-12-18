@@ -45,7 +45,7 @@ WORKSPACE_FRACTION = 0.4
 # build from 254 s to 173 s. Keyed like the plans, because a timing from another
 # version or chip is not one. Advisory, so every path here fails open.
 TIMING_CACHE = 'timing'
-PARALLAX_ONNX = 'f32156fd66b07441d87dff7f2a0777c05dfbec21f8d578634d80c8d0844cff20'
+PARALLAX_ONNX = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 
 
 def workspace_bytes() -> int:

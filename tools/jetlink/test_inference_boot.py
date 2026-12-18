@@ -101,3 +101,19 @@ def test_bad_header_or_source_disables_cache(tmp_path, monkeypatch):
   assert not driver.cache_supported(tmp_path, tmp_path)
   (tmp_path/'sources.json').write_text('{}')
   assert not driver.cache_supported(tmp_path, tmp_path)
+
+
+def test_pending_boot_selection_ignored_only_before_runtime_hello(monkeypatch):
+  from types import SimpleNamespace as NS
+  from jetlink.server.session import Session
+  from server import CarrotSession
+  session = object.__new__(CarrotSession)
+  session.client = ''
+  calls = []
+  monkeypatch.setattr(Session, 'handle', lambda self, msg: calls.append(msg.msg_type))
+  msg = NS(msg_type=0x4003)
+  session.handle(msg)
+  assert not calls
+  session.client = 'connected'
+  session.handle(msg)
+  assert calls == [0x4003]

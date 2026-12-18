@@ -113,6 +113,11 @@ class CarrotSession(Session):
     return super()._send_json(msg_type, seq, obj, flags)
 
   def handle(self, msg):
+    # A boot-only manifest may already be queued when the approved runtime
+    # takes over USB. It has no reply of its own. Never process it here.
+    # A subsequent STATE_REQ receives runtime state and triggers a fresh HELLO.
+    if msg.msg_type == 0x4003 and not self.client:
+      return
     if msg.msg_type == LIBRARY_REQUEST:
       if msg.seq <= self.last_seq:
         return

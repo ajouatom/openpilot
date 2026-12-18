@@ -871,7 +871,7 @@ class Session:
     if policy is not None:
       if status == P.Status.OK:
         sample = np.frombuffer(context, np.float32, px.MOTION, spec.packed_nbytes)
-        out32 = policy.reply(out32, sample)
+        out32 = policy.reply(out32, sample, loaded.host_inputs['traffic_convention'])
       else:
         policy.reset()
         out32 = np.empty(0, np.float32)

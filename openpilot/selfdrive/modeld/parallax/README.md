@@ -1,6 +1,6 @@
-# Parallax V3 for Carrot Cruise
+# Parallax Personal v3.5 for Carrot Cruise
 
-The NumPy model, projection, history and weights come from [commaai/openpilot a468daf568](https://github.com/commaai/openpilot/tree/a468daf56871bea1cef860e6094380dd0a7b4400/openpilot/selfdrive/modeld/parallax) under the repository MIT license. This checkpoint uses seed 43. The filenames follow upstream. No vehicle-specific training is included.
+The NumPy model, projection, history and weights come from [commaai/openpilot 6563ce6679](https://github.com/commaai/openpilot/tree/6563ce667980c0b7c8ef346bc1205df4d04dee14/openpilot/selfdrive/modeld/parallax) under the repository MIT license. This checkpoint uses seed 11 after Fleet v3.1 and personal fine-tuning. The host uses the existing traffic_convention input from driver monitoring for the fifth signal feature, with no change to USB payload size. The filenames follow upstream. No vehicle-specific training is included.
 
 ## Signed release
 
