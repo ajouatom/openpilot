@@ -492,13 +492,23 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
     last_ping = time.monotonic()
 
 
+def initial_protocol(mode):
+  # The pinned Parallax server and its boot updater both speak v2. Avoid a
+  # failed v3 HELLO and USB re-enumeration, retaining normal retry negotiation.
+  from jetlink.parallax_wire import MODEL_SHA
+  choice = ProtocolChoice()
+  if mode == 'usb' and choice.automatic and JETSON_SPEC.sha256 == MODEL_SHA:
+    choice.version = 2
+  return choice
+
+
 def main():
   global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, SESSION_DETACHED
   logging.basicConfig(level=logging.INFO)
   TRANSPORT_MODE = transport_mode()
   SESSION_MODE = TRANSPORT_MODE
   ACTIVE_UDC, SESSION_DETACHED = None, False
-  protocol = ProtocolChoice()
+  protocol = initial_protocol(TRANSPORT_MODE)
   if TRANSPORT_MODE in ('ios', 'android'):
     if protocol.version != 3:
       raise ValueError('Phone Jetlink mode requires protocol 3')
@@ -551,7 +561,7 @@ def main():
         mobile_unavailable = False
         ACTIVE_UDC, SESSION_DETACHED = None, False
         # Forget a previous host's wire choice after a physical detach.
-        protocol = ProtocolChoice()
+        protocol = initial_protocol(TRANSPORT_MODE)
         if TRANSPORT_MODE in ('ios', 'android'):
           protocol.automatic = False
         if cleanup_error:

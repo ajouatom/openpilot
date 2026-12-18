@@ -56,9 +56,9 @@ def cable(monkeypatch, scratch):
   ({}, 'auto'), ({'JETLINK_TRANSPORT': 'auto'}, 'auto'), ({'JETLINK_TRANSPORT': 'usb'}, 'usb'),
   ({'JETLINK_TRANSPORT': 'android'}, 'android'), ({'JETLINK_TRANSPORT': 'ios'}, 'ios'),
 ])
-def test_explicit_mode(env, expected):
-  assert mobile.transport_mode(env) == expected
-  assert mobile.mode(env) == expected
+def test_explicit_mode(env, expected, scratch):
+  assert mobile.transport_mode(env, scratch / 'missing') == expected
+  assert mobile.mode(env, scratch / 'missing') == expected
 
 
 @pytest.mark.parametrize('value', ['auto', 'usb', 'android', 'ios'])
