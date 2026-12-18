@@ -4,7 +4,7 @@ This observes a manual maneuver; it never supplies a lane-change desire.
 """
 
 import math
-from openpilot.selfdrive.controls.lib.desire_lib.boundary_lane import manual_boundary
+from openpilot.selfdrive.controls.lib.desire_lib.boundary_lane import adjacent_lane, manual_boundary
 
 
 TRACK_SEC = 1.0  # Brief confidence loss during a continuous driver crossing.
@@ -191,6 +191,9 @@ class BoundaryIndicator:
       threshold = min(1.2, .9 + .3 * max(0., self.rates[i]))
       if (episode['initial'] - y[i] >= .15 and y[i] < threshold and self.rates[i] > 0.4 and
           self.rates[1 - i] < -0.4 and abs(sum(self.rates)) < 0.35):
+        # Check space at the actual request, not during earlier steering or an active hold.
+        if direction == 2 and not adjacent_lane(cs, md, direction, now):
+          return
         self.request_direction, self.request_time = direction, now
         self.own(now, direction)
     except (AttributeError, IndexError, TypeError, ValueError):
