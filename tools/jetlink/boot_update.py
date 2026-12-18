@@ -40,7 +40,7 @@ def runtime_ready():
 
 def wait_for_runtime():
   while enabled() and not runtime_ready():
-    time.sleep(.5)
+    time.sleep(.1)
 
 
 def receive_wifi(payload):
