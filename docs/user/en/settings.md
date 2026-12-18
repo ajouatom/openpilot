@@ -120,12 +120,12 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **217 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
+The current `carrot_settings.json` contains **218 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
 
 | Category | Count | Groups |
 |---|---:|---|
 | Driving control | 142 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
-| Vehicle and hardware | 32 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
+| Vehicle and hardware | 33 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 34 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, network/map, sound, software |
 
@@ -312,7 +312,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC/front radar (including supported Bosch passive reception), front-track orientation, corner radar, and Carrot Radar processing and cut-in sensitivity |
 | Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
 | Vehicle assistance | `MaxAngleFrames`, `SpeedFromPCM` | Steering-angle frames and stock-SCC speed control |
-| Device hardware | `CommaPedalEnabled`, `HardwareC3xLite` | Comma Pedal permission for vehicles without ACC, and C3X Lite hardware configuration |
+| Device hardware | `CommaPedalEnabled`, `HardwareC3xLite`, `ObdBleDongle` | Comma Pedal permission for vehicles without ACC, C3X Lite hardware configuration, and OBD dongle (BLE) logging and display |
 
 `CanfdBvmView` (cluster blind-spot camera) sends 0x400 (SVM_STATUS) at the stock 5 Hz on CAN FD cars to show a side camera in the cluster. `0` off (default, back to `0` after a reboot), `1` left, `2` right, `3` the stock view value 7, `4` alternate sides (`CanfdBvmAltTime`, 0.1 s units, default 1.0 s, at least 0.2 s), `11–16` send the stock values 1–6 as-is (1–3 left, 4–6 right). `CanfdBvmReverse` shows `1` left or `2` right first while in reverse. Panda passes only the values 1–7, and nothing is sent on an HDA2 harness where ECAN is bus 1. Some cars have a stock SVM sending the same ID, so set it back to `0` if the cluster shows anything odd or warns. The panda safety code changed, so the panda firmware is updated after this update.
 
@@ -388,6 +388,8 @@ In modes `EnableRadarTracks=1`–`3`, a confirmed departing front lead can recei
 A saved change takes effect at the **next vehicle-parameter initialization**; it does not switch the running control path immediately. Comma Pedal operation on CarrotPilot has not yet been validated in a vehicle. Pedal firmware and voltage calibration are unchanged. See the [Comma Pedal diagnostic guide](../../comma_pedal.md) for the observations required at each stage.
 
 `HardwareC3xLite` must remain off on standard C3 and C3X hardware. Enable it only on a C3X Lite, then reboot the device. The setting skips the unavailable amplifier so startup is not delayed by I2C retries, uses the GPIO buzzer for alerts, disables `micd`, `soundd`, and `loggerd`, and turns off `RecordAudio`. Normal route logging is unavailable while this hardware mode is enabled.
+
+`ObdBleDongle` (OBD dongle (BLE) logging & tire display) is off by default. Turn it on only when a Bluetooth (BLE) ELM327 dongle is plugged into the car's OBD port. In Carrot Web, open Tools > Bluetooth connections, scan, and press ‘Use as OBD2 dongle’ on your dongle. While the car is on, the device then reads battery, motor and tire values from the dongle and writes them to the drive log (rlog). Tire pressure and temperature, and on EVs the battery voltage, power and temperature, show in the black column on the right of the C4 screen and on the Carrot Web drive view. While it is on, the phone app cannot connect to the dongle. The OBD diagnostic tool under Carrot Web Tools (OBD 진단기) shows live values and fault codes; it only reads and never clears fault codes. It does not change driving control. This has not been tested on a device or in a car yet.
 
 <a id="display"></a>
 ## Display
