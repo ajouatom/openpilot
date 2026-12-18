@@ -7,6 +7,7 @@ CONFIRM_NS = 100_000_000
 LOSS_LIMIT_NS = 200_000_000
 WINDOW_NS = 1_000_000_000
 REACQUIRE_NS = 400_000_000
+STABLE_EMPTY_NS = 400_000_000  # normal no-target evidence required on both sides of an interruption
 FROZEN_NS = 1_500_000_000
 
 
@@ -23,7 +24,40 @@ class CasperSccMonitor:
     self.loss_limit = LOSS_LIMIT_NS
     self.losses = deque()
     self.unavailable = False
+    self._reset_empty_recovery()
     self._reset_track()
+
+  def _reset_empty_recovery(self):
+    self.empty_since = None
+    self.empty_loss = None
+    self.empty_paired = False
+
+  def _update_empty_recovery(self, stamp, obj, fca, ret, eligible):
+    # Only retire a single, unconfirmed no-target interruption. Never clear
+    # the rolling history of a tracked lead, a stale stream or a confirmed fault.
+    if (not eligible or ret.stockSccFault or ret.stockFcaFaultConfirmed or ret.stockSccLeadUnavailable or
+        ret.stockSccLeadFrozen or obj["ObjValid"] or fca["FCA_Status"] not in (2, 3) or fca["FCA_Failinfo"] not in (0, 3)):
+      self._reset_empty_recovery()
+      return
+
+    raw = (obj["ACC_ObjStatus"], round(obj["ACC_ObjDist"] * 10), round(obj["ACC_ObjRelSpd"] * 10))
+    if raw == (2, 2047, 2395):
+      if self.empty_since is not None and self.loss_since == stamp:
+        self.empty_loss = stamp if stamp - self.empty_since >= STABLE_EMPTY_NS else None
+        self.empty_paired = False
+      self.empty_since = None
+      self.empty_paired |= fca["FCA_Failinfo"] == 3
+    elif raw == (0, 2046, 2394):
+      if ret.stockFcaFault:
+        self.empty_since = None  # FCA11 can trail SCC11 by one frame
+      elif self.empty_since is None:
+        self.empty_since = stamp
+      elif self.empty_loss is not None and stamp - self.empty_since >= STABLE_EMPTY_NS:
+        if self.empty_paired and self.losses and self.losses[-1][0] == self.empty_loss:
+          self.losses.pop()
+        self.empty_loss = None
+    else:
+      self._reset_empty_recovery()
 
   def _reset_track(self):
     self.track = None
@@ -55,6 +89,7 @@ class CasperSccMonitor:
       return
     if self.last_object and stamp - self.last_object > FRESH_NS:
       self._reset_track()
+      self._reset_empty_recovery()
       self.loss_since = None
     self.last_object = stamp
     if obj["AliveCounterACC"] == self.last_counter:
@@ -117,9 +152,10 @@ class CasperSccMonitor:
     if (fresh and fca["FCA_Failinfo"] == 3 and obj["ACC_ObjStatus"] == 2 and
         round(obj["ACC_ObjDist"] * 10) == 2047 and round(obj["ACC_ObjRelSpd"] * 10) == 2395):
       self.last_paired = now
+    warning = acc["TakeOverReq"] or acc["AEB_CmdAct"] or fca["CF_VSM_Warn"] or fca["FCA_CmdAct"] or fca["CF_VSM_DecCmdAct"]
     paired = (fresh and self.last_paired is not None and now - self.last_paired <= FRESH_NS and
-              fca["FCA_Failinfo"] in (0, 3) and not (acc["TakeOverReq"] or acc["AEB_CmdAct"] or fca["CF_VSM_Warn"] or
-                                                    fca["FCA_CmdAct"] or fca["CF_VSM_DecCmdAct"]))
+              fca["FCA_Failinfo"] in (0, 3) and not warning)
     limit = LOSS_LIMIT_NS if paired else CONFIRM_NS
     ret.stockFcaFaultConfirmed = (acc["AEB_Failinfo"] != 0 or
                                   (self.fca_since is not None and now - self.fca_since >= limit))
+    self._update_empty_recovery(stamp, obj, fca, ret, fresh and stamp == self.counter_stamp and not warning)
