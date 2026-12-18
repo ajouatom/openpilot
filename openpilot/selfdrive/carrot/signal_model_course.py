@@ -1,4 +1,4 @@
-"""Optional, per-drive red-light speed assistance for closed-course trials."""
+"""Optional red-light speed assistance for closed-course trials."""
 import math
 
 from openpilot.selfdrive.carrot.signal_model_evidence import CONFIRM_S, MAX_GAP_S, model_evidence

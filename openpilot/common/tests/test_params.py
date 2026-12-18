@@ -23,6 +23,18 @@ def test_always_lateral_manager_preserves_existing_default_and_saved_choice(tmp_
   assert params.get("AlwaysLateral") == (1 if saved is None else saved)
 
 
+def test_model_v_signal_decel_retains_explicit_choice(tmp_path):
+  path = str(tmp_path / "params")
+  params = Params(path)
+  assert not params.get_bool("ModelVSignalDecel")
+  for enabled in (True, False):
+    params.put_bool("ModelVSignalDecel", enabled)
+    for flag in (ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION, ParamKeyFlag.CLEAR_ON_MANAGER_START,
+                 ParamKeyFlag.CLEAR_ON_IGNITION_ON, ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION):
+      params.clear_all(flag)
+      assert Params(path).get("ModelVSignalDecel", return_default=False) == enabled
+
+
 class TestParams:
   def setup_method(self):
     self.params = Params()

@@ -79,9 +79,9 @@ def test_model_v_signal_trial_is_an_opt_in_speed_switch(settings):
   assert (item["control"], item["default"], item["risk"]) == ("toggle", 0, "high")
   assert item["related"] == ["SignalAssistMode", "TrafficLightDetectMode"]
   assert {name, *item["related"]} <= set(traffic["items"])
-  for prefix, warning, reset in (("", "폐쇄 코스", "꺼짐"), ("e", "Closed courses", "Turns off"), ("c", "封闭场地", "自动关闭")):
-    assert item[prefix + "title"] and all(s in item[prefix + "descr"] for s in (warning, reset, "openpilot", "2", "3"))
-  assert '{"ModelVSignalDecel", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for prefix, warning, saved in (("", "폐쇄 코스", "직접 끌 때까지"), ("e", "Closed courses", "until switched off"), ("c", "封闭场地", "手动关闭")):
+    assert item[prefix + "title"] and all(s in item[prefix + "descr"] for s in (warning, saved, "openpilot", "2", "3"))
+  assert '{"ModelVSignalDecel", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert name not in filter_param_backup_values({name: 1})
 
 
