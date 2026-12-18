@@ -274,6 +274,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoNaviSpeedBumpEndDistance", {PERSISTENT, INT, "200"}},
     {"AutoNaviSpeedDecelRate", {PERSISTENT, INT, "120"}},
     {"AutoNaviSpeedSafetyFactor", {PERSISTENT, INT, "105"}},
+    {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
+    {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},  // learned GPS speed / vEgo (carrot-man speed_calib.rs), 0 = not learned
+    {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},
+    {"GpsSpeedHist", {PERSISTENT, JSON}},  // cumulative {bin: count} of GPS/vEgo ratios (carrot-man speed_calib.rs)
     {"AutoNaviCountDownMode", {PERSISTENT, INT, "2"}},
     {"TurnSpeedControlMode", {PERSISTENT, INT, "1"}},
 

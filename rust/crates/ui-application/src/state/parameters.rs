@@ -68,6 +68,11 @@ pub struct SlowParams {
     pub show_model_view: i32,
     pub share_data: bool,
     pub show_camera_with_cluster: bool,
+    /// GpsSpeedCalib (carrot-man speed_calib.rs): the toggle, then the
+    /// learned true speed / vEgo and the stored samples (both 0 while off).
+    pub gps_speed_calib: bool,
+    pub gps_speed_ratio: f64,
+    pub gps_speed_samples: f64,
     pub usbgpu_present: bool,
     pub usbgpu_compiled: bool,
     pub usbgpu_compile_pending: bool,
@@ -123,6 +128,15 @@ impl SlowParams {
         self.show_model_view = params.integer("ShowModelView")?;
         self.share_data = params.boolean("ShareData")?;
         self.show_camera_with_cluster = params.integer("ShowCameraWithCluster")? == 1;
+        self.gps_speed_calib = params.boolean("GpsSpeedCalib")?;
+        (self.gps_speed_ratio, self.gps_speed_samples) = if self.gps_speed_calib {
+            (
+                params.float("GpsSpeedRatio").unwrap_or(0.0),
+                params.float("GpsSpeedRatioWeight").unwrap_or(0.0),
+            )
+        } else {
+            (0.0, 0.0)
+        };
         self.usbgpu_present = params.boolean("UsbGpuPresent")?;
         self.usbgpu_compiled = models.compiled;
         self.usbgpu_compile_pending = models.compile_pending;

@@ -1,12 +1,13 @@
 use super::{
     clock,
     config::Config,
-    parameters::{self, Writes},
+    parameters::{self, Write, Writes},
 };
 use crate::{
     curve::VisionCurveSpeed,
     geos::Geos,
     owner::{packet, Owner},
+    speed_calib::{GpsSpeedCalib, Stored},
     Error,
 };
 use openpilot_messaging::{
@@ -99,6 +100,8 @@ pub fn run(config: Config) -> Result<(), Error> {
     let mut sub = SubMaster::for_runtime(&topics, Options::default())?;
     let mut publisher = PubMaster::for_runtime(&["carrotMan", "navRoute", "navInstructionCarrot"])?;
     let mut vision = VisionCurveSpeed::default();
+    // Learns GpsSpeedRatio every drive, toggle or not.
+    let mut calib = GpsSpeedCalib::default();
     let geos = config
         .geos_library
         .as_ref()
@@ -143,6 +146,11 @@ pub fn run(config: Config) -> Result<(), Error> {
                 network_connected: &network_connected,
                 broadcast: &mut broadcast,
                 gps,
+            })
+            .and_then(|()| {
+                let sample = super::bus::speed_calib(&sub.state, gps)?;
+                let saved = calib.update(&sample, || Stored::read(&params));
+                saved.map_or(Ok(()), |saved| writes.send(Write::Calib(saved)))
             });
             if let Err(error) = result {
                 eprintln!("carrot_man broadcast loop: {error}");
@@ -159,6 +167,10 @@ pub fn run(config: Config) -> Result<(), Error> {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+    }
+    // Manager stop mid-drive: keep this drive's samples.
+    if let Some(saved) = calib.finish() {
+        writes.send(Write::Calib(saved))?;
     }
     Ok(())
 }
