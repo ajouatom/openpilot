@@ -65,6 +65,8 @@ pub struct SlowParams {
     pub show_date_time: i32,
     pub show_radar_info: i32,
     pub show_brightness_ratio: f64,
+    /// ScreenOn = 0 (screen_on.rs; the C4 gate is in device.rs).
+    pub screen_off: bool,
     pub show_model_view: i32,
     pub share_data: bool,
     pub show_camera_with_cluster: bool,
@@ -125,6 +127,7 @@ impl SlowParams {
         self.show_date_time = params.integer("ShowDateTime")?;
         self.show_radar_info = params.integer("ShowRadarInfo")?;
         self.show_brightness_ratio = f64::from(params.integer("ShowCustomBrightness")?) / 100.0;
+        self.screen_off = crate::screen_on::param_off(params.bytes("ScreenOn")?.as_deref());
         self.show_model_view = params.integer("ShowModelView")?;
         self.share_data = params.boolean("ShareData")?;
         self.show_camera_with_cluster = params.integer("ShowCameraWithCluster")? == 1;
