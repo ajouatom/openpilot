@@ -22,8 +22,12 @@ def current(record, now):
 
 
 class Owner:
-  def __init__(self, name, directory=DIRECTORY, clock=time.monotonic):
+  def __init__(self, name, directory=DIRECTORY, clock=time.monotonic, *, nonblocking_acquire=False):
     self.name, self.directory, self.clock = name, directory, clock
+    self.nonblocking_acquire = nonblocking_acquire
+    self.path = directory / 'indicator-owner.json'
+    self.temporary = self.path.with_suffix('.tmp')
+    self.lock_path = directory / 'indicator-owner.lock'
     self.token = secrets.token_hex(16)
     self.held, self.renewed = False, 0.
 
@@ -52,14 +56,21 @@ class Owner:
 
   def _update(self, release):
     import fcntl
-    self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = self.directory/'indicator-owner.json'
-    with (self.directory/'indicator-owner.lock').open('a') as lock:
-      fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+      lock = open(self.lock_path, 'ab', buffering=0)
+    except FileNotFoundError:
+      self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+      lock = open(self.lock_path, 'ab', buffering=0)
+    with lock:
+      # A busy acquisition/renewal must not block card or grant permission.
+      # Explicit release still serializes the full receiver handover grace.
+      flags = fcntl.LOCK_NB if self.nonblocking_acquire and not release else 0
+      fcntl.flock(lock, fcntl.LOCK_EX | flags)
       now = self.clock()
       try:
-        record = json.loads(path.read_text())
-      except (OSError, ValueError):
+        with open(self.path, 'rb') as stream:
+          record = json.loads(stream.read().decode('utf-8'))
+      except (FileNotFoundError, ValueError):
         record = {}
       ours = isinstance(record, dict) and record.get('token') == self.token
       if release:
@@ -71,8 +82,8 @@ class Owner:
           self.held = False
           return False
         value = {'name':self.name, 'token':self.token, 'until':now+GRACE}
-      temporary = path.with_suffix('.tmp')
-      temporary.write_text(json.dumps(value, separators=(',', ':')))
-      os.replace(temporary, path)
+      with open(self.temporary, 'wb') as stream:
+        stream.write(json.dumps(value, separators=(',', ':')).encode('utf-8'))
+      os.replace(self.temporary, self.path)
       self.held, self.renewed = not release, now
       return self.held

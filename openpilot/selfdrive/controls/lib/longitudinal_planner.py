@@ -33,6 +33,7 @@ from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
+from openpilot.selfdrive.carrot.signal_model_course import CourseSession
 from openpilot.selfdrive.controls.lib.cruise_coasting import CruiseCoastingPlan, coasting_percent, no_coasting_lead
 from openpilot.selfdrive.controls.lib.tesla_traffic_stop import STOP_BUFFER, create_tesla_traffic_stop
 
@@ -94,6 +95,8 @@ class LongitudinalPlanner:
     self.v_cruise_kph = 0.0
 
     self.params = Params()
+    self._model_course_active = False
+    self._model_course = CourseSession.for_vehicle(CP, self.params, cloudlog.event)
     self.coasting = CruiseCoastingPlan()
     self.coasting_percent = 0
     self.coasting_param_time = 1.0
@@ -481,6 +484,17 @@ class LongitudinalPlanner:
     previous = cs.aEgo if self._signal_prepare_previous is None else self._signal_prepare_previous
     uncapped = self.output_a_target
     self.output_a_target = self._signal_prepare_accel.apply(self.output_a_target, previous, elapsed, active)
+    self._model_course_active = False
+    course = getattr(self, '_model_course', None)
+    if course is not None:
+      traffic = getattr(self, 'tesla_traffic_decision', None)
+      blocked = (active or reset_state or self.output_should_stop or self.fcw or self.mpc.mode != 'acc'
+                 or (traffic is not None and (traffic.active or traffic.warn or traffic.fault))
+                 or self.mpc.solution_status != 0 or self.mpc.source != 'cruise' or self.coasting_target > 0
+                 or not 0 < elapsed <= .16)
+      self.output_a_target = course.limit(sm, carrot, self.output_a_target, previous, now, blocked)
+      self._model_course_active = not active and self.output_a_target < uncapped
+      active = active or self._model_course_active
     self._signal_prepare_previous = self.output_a_target
     if active:
       # Coasting must not cancel the requested gentle deceleration downstream.
@@ -599,7 +613,7 @@ class LongitudinalPlanner:
     longitudinalPlan.signalDetectionSuspended = carrot.signal_detection_suspended
     longitudinalPlan.signalObservationColor = carrot.signal_observation_color
     longitudinalPlan.signalAssistAction = (1 if carrot.start_decision and carrot.start_decision.hold else
-                                          2 if carrot.prepare_control_active else
+                                          2 if carrot.prepare_control_active or self._model_course_active else
                                           3 if carrot.signal_green_active else 0)
     longitudinalPlan.cruiseTarget = self.v_cruise_kph
     longitudinalPlan.cruiseCoastingTarget = self.coasting_target

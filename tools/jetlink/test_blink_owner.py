@@ -14,6 +14,37 @@ def test_lease_rejects_invalid_or_unbounded_deadlines():
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='Real fcntl ownership')
+def test_busy_kick_renewal_fails_closed_without_overwriting_lease(tmp_path, monkeypatch):
+  import fcntl
+  root = tmp_path / 'runtime'
+  clock = [10.]
+  kick = Owner('CANFD Kick', root, lambda: clock[0], nonblocking_acquire=True)
+  peer = Owner('USB CAN', root, lambda: clock[0])
+  assert kick.acquire(True)
+  before = kick.path.read_bytes()
+  with kick.lock_path.open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    original = fcntl.flock
+
+    def checked(fd, flags):
+      assert flags == fcntl.LOCK_EX | fcntl.LOCK_NB
+      return original(fd, flags)
+
+    with monkeypatch.context() as patch:
+      patch.setattr(fcntl, 'flock', checked)
+      clock[0] += .05
+      assert not kick.acquire(True) and not kick.held
+      assert kick.path.read_bytes() == before and kick.renewed == 10.
+  assert not peer.acquire(True)
+  assert kick.acquire(True)
+  kick.release()
+  assert not peer.acquire(True)
+  clock[0] += GRACE + .01
+  assert peer.acquire(True)
+  assert not kick.acquire(True)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Real fcntl ownership')
 @pytest.mark.parametrize('first', ['S3 BLE', 'CANable 2.0', 'PEAK PCAN-USB'])
 def test_first_ready_owns_and_departure_waits_for_old_receiver_expiry(tmp_path, first):
   clock = [10.]

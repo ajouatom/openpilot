@@ -120,17 +120,8 @@ def test_mode_two_uses_measured_housing_backend_with_egpu():
 
 def test_catalog_menu_default_and_registration():
   catalog=json.loads((REPO/'openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf-8'))
-  def find(obj):
-    if isinstance(obj,dict):
-      if obj.get('name')==policy.PARAM:return obj
-      for v in obj.values():
-        result=find(v)
-        if result:return result
-    if isinstance(obj,list):
-      for v in obj:
-        result=find(v)
-        if result:return result
-  item=find(catalog)
+  item, = [p for p in catalog['params'] if p.get('name') == policy.PARAM]
   assert (item['min'],item['max'],item['default'])==(0,2,0)
-  assert (REPO/'openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf-8').count('"SignalAssistMode"')==2
+  # Cross-links in related settings are not additional menu registrations.
+  assert json.dumps(catalog['menu']).count(json.dumps(policy.PARAM)) == 1
   assert '{"SignalAssistMode", {PERSISTENT, INT, "0"}}' in (REPO/'openpilot/common/params_keys.h').read_text()

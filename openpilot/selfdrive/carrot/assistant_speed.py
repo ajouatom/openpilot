@@ -10,6 +10,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import ROOT, IDE
 class AssistantSpeed:
   def __init__(self, root=ROOT / 'speed', clock=time.monotonic):
     self.root, self.clock = Path(root), clock
+    self.request_path = self.root / 'request.json'
     self.started = clock()
     self.seen = deque(maxlen=128)
     self.active = None
@@ -31,7 +32,7 @@ class AssistantSpeed:
   def read(self, *, allowed, current, minimum, maximum, gap_state=None):
     if self.active is not None:
       return None
-    command = read_json(self.root / 'request.json', {})
+    command = read_json(self.request_path, {})
     if not isinstance(command, dict) or not IDENTITY.fullmatch(str(command.get('id', ''))) or command['id'] in self.seen:
       return None
     self.seen.append(command['id'])

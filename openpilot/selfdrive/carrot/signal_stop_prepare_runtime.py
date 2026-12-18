@@ -35,12 +35,14 @@ class SignalPrepareRuntime(SignalAssistRuntime):
     self.prepare = SignalStopPrepare()
     self.extra = None
     self.last_prepare_log = None
+    self.course_observation = None
     self.yaw_deg_s = None
     self.mode = None
     self.mode_since = -math.inf
 
   def read(self, sm, now=None):
     self.yaw_deg_s = None
+    self.course_observation = None
     obs, context = super().read(sm, now)
     from openpilot.selfdrive.carrot.signal_mode import signal_mode
     mode = signal_mode()
@@ -95,7 +97,8 @@ class SignalPrepareRuntime(SignalAssistRuntime):
         return obs, context
       yaw = math.degrees((rot_from_euler(rpy).T @ omega)[2])
       self.yaw_deg_s = yaw if math.isfinite(yaw) else None
-      context['turning'] = abs(yaw) > 1.5 or math.degrees(np.linalg.norm(std)) > 2.
+      rate_uncertain = math.degrees(np.linalg.norm(std)) > 2.
+      context['turning'] = abs(yaw) > 1.5 or rate_uncertain
       model = sm['modelV2']
       context['geometry'] = lambda box: housing_range(
         box, config.fcam.focal_length, rpy, model.roadEdges, model.roadEdgeStds,
@@ -106,6 +109,9 @@ class SignalPrepareRuntime(SignalAssistRuntime):
       context['night_geometry'] = lambda box: night_lamp_support(
         box, config.fcam.focal_length, rpy, model.roadEdges, model.roadEdgeStds,
         model.laneLines, model.laneLineProbs, model.laneLineStds)
+      if (mode == 2 and context['enabled'] and context['valid'] and context['drive']
+          and self.yaw_deg_s is not None and not rate_uncertain):
+        self.course_observation = obs
     except (AttributeError, KeyError, TypeError, ValueError, IndexError):
       context['valid'] = False
     return obs, context

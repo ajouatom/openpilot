@@ -520,6 +520,7 @@
               "params": [
                 "TrafficLightDetectMode",
                 "SignalAssistMode",
+                "ModelVSignalDecel",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
               ]
@@ -1811,14 +1812,14 @@
       "group": "Joongyu Lab",
       "name": "ManualLaneChangeIndicator",
       "title": "수동 차선변경 깜박이(시험)",
-      "descr": "5km/h 이상에서 운전자 조향과 차선 접근을 감지해 깜박이만 켬.\n중앙선이나 도로 가장자리에서도 켜질 수 있음.",
+      "descr": "5km/h 이상에서 운전자 조향과 차선 접근을 감지해 깜박이만 켬.\n우측은 차선 밖 도로 가장자리까지 2.5m 이상 필요.\n좌측은 중앙선에서도 켜질 수 있음.",
       "related": ["AutoBlinkerControl"],
       "egroup": "LATSET",
       "etitle": "Manual lane-change indicator (trial)",
-      "edescr": "Signal only when steering toward a lane line at 5 km/h or more.\nMay also trigger near the centerline or road edge.",
+      "edescr": "Signal only when steering toward a lane line at 5 km/h or more.\nRight signals require at least 2.5 m from the right lane line to the road edge.\nLeft signals may activate at the centerline.",
       "cgroup": "转向设置",
       "ctitle": "手动变道转向灯（试验）",
-      "cdescr": "车速达到 5 km/h 且驾驶员转向靠近车道线时，仅亮灯。\n靠近中心线或路缘时也可能触发。",
+      "cdescr": "车速达到 5 km/h 且驾驶员转向靠近车道线时，仅亮灯。\n右侧车道线到道路边缘至少需 2.5 米。\n靠近中央线时也可能亮左转向灯。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -4849,6 +4850,25 @@
       "max": 2,
       "default": 0,
       "unit": 1,
+      "risk": "high"
+    },
+    {
+      "group": "감속제어",
+      "name": "ModelVSignalDecel",
+      "title": "모델 속도 감속 보조 (시험)",
+      "descr": "커브에서 적색 신호와 모델 감속 예측이 겹치면 최대 3초 감속 보조.\n폐쇄 코스 전용. openpilot 가감속 제어, 신호보조 2, 신호감지 켜기 필요.\n직접 끌 때까지 다음 주행에도 유지. 공도 진입 전 끄기.\n오감속 가능. 정지는 직접 제동 필요.",
+      "related": ["SignalAssistMode", "TrafficLightDetectMode"],
+      "egroup": "SPEED",
+      "etitle": "Model Speed Deceleration Assist (Trial)",
+      "edescr": "Helps slow for up to 3 seconds on bends when a red light and predicted slowing coincide.\nClosed courses only. Requires openpilot longitudinal control, Signal Assist 2 and traffic light detection.\nStays on across drives until switched off. Turn off before public roads.\nMay slow unnecessarily. Brake to stop.",
+      "cgroup": "速度控制",
+      "ctitle": "模型车速减速辅助（试验）",
+      "cdescr": "弯道上同时检测到红灯且模型预测减速时，辅助减速最多 3 秒。\n仅限封闭场地试用。需由 openpilot 控制加减速，并开启信号辅助模式 2 和红绿灯检测。\n下次行驶仍保持开启，直到手动关闭。驶入公共道路前请关闭。\n可能误减速，停车需自行制动。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {

@@ -111,9 +111,11 @@ def housing_proposals(rgb, *, forward_only=False, conservative_green=False, gray
   gray = cv2.cvtColor(rgb[:y_end], cv2.COLOR_RGB2GRAY) if gray is None else gray[:y_end]
   ox, oy, ex, ey = (int(width*.25), int(height*.08), int(width*.80), int(height*.52)) if forward_only else (0,0,width,y_end)
   candidates = []
+  # A strict dark threshold reverses min and max. Closing grayscale once
+  # gives the same masks as opening each binary image with this kernel.
+  closed = cv2.morphologyEx(gray[oy:ey,ox:ex], cv2.MORPH_CLOSE, np.ones((2, 3), np.uint8))
   for threshold in (45, 70, 100, 130):
-    dark = cv2.compare(gray[oy:ey,ox:ex], threshold, cv2.CMP_LT)
-    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((2, 3), np.uint8))
+    dark = cv2.compare(closed, threshold, cv2.CMP_LT)
     contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for contour in contours:
       x, y, w, h = cv2.boundingRect(contour)
@@ -260,7 +262,7 @@ def day_proposals(rgb, *, conservative_green=False, gray=None):
   h, w = rgb.shape[:2]
   ox, oy, ex, ey = int(.25*w), int(.08*h), int(.80*w), int(.52*h)
   hsv = cv2.cvtColor(rgb[oy:ey, ox:ex], cv2.COLOR_RGB2HSV)
-  val = hsv[:, :, 2]
+  val = cv2.extractChannel(hsv, 2)
   bright = cv2.compare(cv2.morphologyEx(val, cv2.MORPH_TOPHAT, np.ones((15, 15), np.uint8)), 70, cv2.CMP_GE)
   red = cv2.bitwise_and(cv2.bitwise_or(cv2.inRange(hsv, (0, 90, 140), (12, 255, 255)),
                                      cv2.inRange(hsv, (170, 90, 140), (179, 255, 255))), bright)

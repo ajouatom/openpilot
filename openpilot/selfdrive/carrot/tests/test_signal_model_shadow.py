@@ -20,12 +20,17 @@ class Inputs(dict):
                      myDrivingMode=NS(name='Normal'), xState=NS(name='e2eCruise'), trafficState=NS(name='green'), mode='acc',
                      prepare_control_active=False, prepare_decision=NS(reason='no_red'), signal_observation_color=1)
     self.events = []
+    self.grace_events = []
     self.observer = shadow.SignalModelShadow(self.emit)
     self.clock = 100.
 
   def emit(self, name, **event):
-    assert name == 'signalModelShadow'
     json.dumps(event, allow_nan=False)
+    if name == 'signalModelShadowGrace':
+      assert event['rule'] == 'bend_grace'
+      self.grace_events.append(event)
+      return
+    assert name == 'signalModelShadow'
     self.events.append(event)
 
   def run(self, n=1, target=0., step=.05):
@@ -153,3 +158,72 @@ def test_diagnostic_failure_cannot_escape(sm):
   sm.run(15)
   assert sm.observer.failed
   assert not sm.carrot.prepare_control_active
+
+
+def mismatch(sm, offset=6., slope=1.5):
+  model = sm['modelV2']
+  model.velocity.x = [20 + offset/3.6 - slope*t for t in model.velocity.t]
+
+
+def test_comparison_never_arms_during_mismatch(sm):
+  sm['modelV2'].position.y[-1] = -12.
+  sm.run(9)
+  mismatch(sm)
+  sm.run(30)
+  mismatch(sm, 0.)
+  sm.run(10)
+  assert not sm.grace_events and not sm.events
+  sm.run()
+  assert sm.grace_events[0]['frame_id'] == sm.events[-1]['frame_id']
+
+
+def test_short_offset_only_extends_the_active_bend_comparison(sm):
+  sm.carrot._prepare_runtime.yaw_deg_s = 2.
+  sm.run(15)
+  mismatch(sm)
+  sm.run(5)
+  assert [e['reason'] for e in sm.events[-2:]] == ['speed_mismatch']*2
+  assert len(sm.grace_events) == 1
+  mismatch(sm, 0.)
+  sm.run(3)
+  sm.carrot.signal_observation_color = 2
+  sm.run()
+  end = sm.grace_events[-1]
+  assert (end['phase'], end['reason'], end['mismatch_frames']) == ('end', 'green', 5)
+  assert end['target_delta_kph'] > sm.events[-1]['target_delta_kph']
+  sm.carrot.signal_observation_color = 1
+  sm.run(11)
+  assert sm.grace_events[-1]['mismatch_frames'] == 0
+
+
+@pytest.mark.parametrize('offset,slope,frames', [(6., 1.5, 6), (-6., 1.5, 6), (8.1, 1.5, 1), (6., .5, 1), (-6., .1, 1)])
+def test_comparison_rejects_prolonged_large_or_recovered_offsets(sm, offset, slope, frames):
+  sm['modelV2'].position.y[-1] = 8.
+  sm.run(11)
+  mismatch(sm, offset, slope)
+  sm.run(frames)
+  assert sm.grace_events[-1]['reason'] == 'speed_mismatch'
+  assert sm.grace_events[-1]['mismatch_frames'] == frames - 1
+
+
+@pytest.mark.parametrize('reason', ['lost_red', 'brake', 'lead', 'model_gap', 'planner_handover', 'lane_change', 'invalid_input'])
+def test_mismatch_never_delays_other_exits(sm, reason):
+  sm['modelV2'].position.y[-1] = 8.
+  sm.run(11)
+  mismatch(sm)
+  sm.run()
+  if reason == 'lost_red':
+    sm.carrot.signal_observation_color = 0
+  elif reason == 'brake':
+    sm['carState'].brakePressed = True
+  elif reason == 'lead':
+    sm['radarState'].leadOne = NS(status=True, dRel=20.)
+  elif reason == 'planner_handover':
+    sm.carrot.xState.name = 'e2eStop'
+  elif reason == 'lane_change':
+    sm['carState'].rightBlinker = True
+  elif reason == 'invalid_input':
+    sm.valid['modelV2'] = False
+  sm.run(step=.2 if reason == 'model_gap' else .05)
+  assert sm.grace_events[-1]['reason'] == reason
+  assert sm.observer.grace.since is None
