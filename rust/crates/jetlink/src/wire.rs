@@ -102,6 +102,49 @@ pub(crate) fn frame_with(
     version: Version,
     append: impl FnOnce(&mut Vec<u8>),
 ) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    frame_into(
+        &mut bytes,
+        kind,
+        sequence,
+        payload_len,
+        gadget,
+        version,
+        append,
+    )?;
+    Ok(bytes)
+}
+
+pub(crate) fn frame_into(
+    bytes: &mut Vec<u8>,
+    kind: u16,
+    sequence: u32,
+    payload_len: usize,
+    gadget: bool,
+    version: Version,
+    append: impl FnOnce(&mut Vec<u8>),
+) -> Result<(), Error> {
+    bytes.clear();
+    let (header, pad) = frame_layout(kind, sequence, payload_len, gadget, version)?;
+    let total = HEADER_SIZE + payload_len;
+    bytes.reserve_exact(total + pad);
+    bytes.extend_from_slice(&header);
+    append(bytes);
+    if bytes.len() != total {
+        bytes.clear();
+        return Err(Error::Contract("wire payload length"));
+    }
+    bytes.resize(total + pad, 0);
+    Ok(())
+}
+
+pub(crate) fn frame_layout(
+    kind: u16,
+    sequence: u32,
+    payload_len: usize,
+    gadget: bool,
+    version: Version,
+) -> Result<([u8; HEADER_SIZE], usize), Error> {
     let length = u32::try_from(payload_len).map_err(|_| Error::Contract("wire length"))?;
     let total = HEADER_SIZE + payload_len;
     let pad = if gadget {
@@ -117,14 +160,7 @@ pub(crate) fn frame_with(
         length,
         reserved: 0,
     };
-    let mut bytes = Vec::with_capacity(total + pad);
-    bytes.extend_from_slice(&header.encode_version(version));
-    append(&mut bytes);
-    if bytes.len() != total {
-        return Err(Error::Contract("wire payload length"));
-    }
-    bytes.resize(total + pad, 0);
-    Ok(bytes)
+    Ok((header.encode_version(version), pad))
 }
 pub fn descriptors() -> Vec<u8> {
     let mut body = Vec::new();

@@ -19,6 +19,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The same manager state is used for saving a Jetson choice and applying it.
+/// It also works with the ignition off, when carState is not published.
+pub fn offroad() -> bool {
+    let read = |name: &str| std::fs::read_to_string(format!("/data/params/d/{name}"));
+    read("IsOffroad").is_ok_and(|value| value.trim() == "1")
+        && !read("IsOnroad").is_ok_and(|value| value.trim() == "1")
+}
+
 /// Older than this, a carState or selfdriveState says nothing.
 const FRESH: Duration = Duration::from_millis(500);
 

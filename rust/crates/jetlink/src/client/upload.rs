@@ -21,6 +21,7 @@ impl<T: Transport> Client<T> {
             &cache,
             spec,
             move || {
+                app.guard_parked_setup()?;
                 if !(connected)() {
                     return Err(Error::Closed);
                 }
@@ -49,6 +50,9 @@ impl<T: Transport> Client<T> {
         )?;
         let state: Value =
             serde_json::from_slice(&self.expect_setup(4, sequence, deadline)?.payload)?;
+        if self.app.as_ref().is_some_and(|app| app.parked_setup) && state["sha256"] != spec.sha256 {
+            return Err(Error::Contract("Orin upload request changed"));
+        }
         if state["state"] != "need_upload" {
             return Ok(state);
         }
@@ -94,6 +98,7 @@ impl<T: Transport> Client<T> {
             &pick.spec,
             &pick.url,
             move || {
+                app.guard_parked_setup()?;
                 if !(connected)() {
                     return Err(Error::Closed);
                 }
@@ -125,6 +130,11 @@ impl<T: Transport> Client<T> {
         )?;
         let state: Value =
             serde_json::from_slice(&self.expect_setup(4, sequence, deadline)?.payload)?;
+        if self.app.as_ref().is_some_and(|app| app.parked_setup)
+            && state["sha256"] != pick.spec.sha256
+        {
+            return Err(Error::Contract("Orin upload request changed"));
+        }
         if state["state"] != "need_upload" {
             diag::log(
                 Some(&cache),

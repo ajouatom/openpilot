@@ -123,8 +123,11 @@ impl MobileBackend {
     }
 }
 impl Backend for MobileBackend {
-    fn after_reply(&mut self) -> Result<(), Error> {
-        self.client.as_mut().ok_or(Error::Closed)?.after_reply()
+    fn after_reply(&mut self, aux_until: Option<Deadline>) -> Result<(), Error> {
+        self.client
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .after_reply(aux_until)
     }
     fn idle(&mut self) -> Result<(), Error> {
         self.client.as_mut().ok_or(Error::Closed)?.idle()
