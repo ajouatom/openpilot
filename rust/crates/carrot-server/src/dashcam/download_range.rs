@@ -17,6 +17,58 @@ pub(super) struct Query {
     pub(super) filename: String,
 }
 
+/// The web page sends each boundary with its browser's UTC offset
+/// (`2026-12-11T13:24:00+09:00`). Without one (an older cached page) the time
+/// is KST, as that page labels it.
+fn kst() -> FixedOffset {
+    FixedOffset::east_opt(9 * 3600).expect("valid KST offset")
+}
+
+fn utc_offset(value: &str) -> Option<FixedOffset> {
+    let bytes = value.as_bytes();
+    // `+` arrives as a space when a client sends it unescaped in a query.
+    let sign = match bytes.first()? {
+        b'+' | b' ' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    if bytes.len() != 6 || bytes[3] != b':' {
+        return None;
+    }
+    let digits = |range: std::ops::Range<usize>| -> Option<i32> {
+        let text = value.get(range)?;
+        text.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| text.parse().ok())?
+    };
+    let (hours, minutes) = (digits(1..3)?, digits(4..6)?);
+    if hours > 14 || minutes >= 60 {
+        return None;
+    }
+    FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))
+}
+
+fn boundary(value: &str) -> Option<(NaiveDateTime, FixedOffset)> {
+    match value.len() {
+        16 | 19 => Some((local_time(value)?, kst())),
+        22 | 25 => {
+            let (time, offset) = value.split_at(value.len() - 6);
+            Some((local_time(time)?, utc_offset(offset)?))
+        }
+        _ => None,
+    }
+}
+
+fn zone_label(offset: FixedOffset) -> String {
+    if offset == kst() {
+        return "KST".into();
+    }
+    let seconds = offset.local_minus_utc();
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("UTC{sign}{:02}{:02}", minutes / 60, minutes % 60)
+}
+
 fn local_time(value: &str) -> Option<NaiveDateTime> {
     let format = match value.len() {
         16 => "%Y-%m-%dT%H:%M",
@@ -58,12 +110,16 @@ impl Query {
             }
         }
         let (Some(start), Some(end)) = (
-            start.as_deref().and_then(local_time),
-            end.as_deref().and_then(local_time),
+            start.as_deref().and_then(boundary),
+            end.as_deref().and_then(boundary),
         ) else {
-            return Err(Failure::http(400, "invalid KST date or time"));
+            return Err(Failure::http(400, "invalid date or time"));
         };
-        if start >= end {
+        let (start_epoch, end_epoch) = (
+            start.0.and_local_timezone(start.1).unwrap().timestamp(),
+            end.0.and_local_timezone(end.1).unwrap().timestamp(),
+        );
+        if start_epoch >= end_epoch {
             return Err(Failure::http(400, "end must be after start"));
         }
         let kinds: Vec<_> = RANGE_KINDS
@@ -74,17 +130,17 @@ impl Query {
         if bad_kind || kinds.is_empty() {
             return Err(Failure::http(400, "choose road, wide or rlog"));
         }
-        let kst = FixedOffset::east_opt(9 * 3600).expect("valid KST offset");
         Ok(Self {
             requested: Bounds {
-                start_epoch: start.and_local_timezone(kst).unwrap().timestamp(),
-                end_epoch: end.and_local_timezone(kst).unwrap().timestamp(),
+                start_epoch,
+                end_epoch,
             },
             kinds,
             filename: format!(
-                "carrot-{}_{}-KST.tar",
-                start.format("%Y%m%d-%H%M%S"),
-                end.format("%Y%m%d-%H%M%S")
+                "carrot-{}_{}-{}.tar",
+                start.0.format("%Y%m%d-%H%M%S"),
+                end.0.format("%Y%m%d-%H%M%S"),
+                zone_label(start.1)
             ),
         })
     }

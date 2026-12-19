@@ -1,4 +1,8 @@
-"""Preview and stream original dashcam files for a KST time range."""
+"""Preview and stream original dashcam files for a local time range.
+
+The web page sends each boundary with its browser's UTC offset; a boundary
+without one (an older cached page) is KST, as that page labels it.
+"""
 
 import asyncio
 from collections import Counter
@@ -33,7 +37,25 @@ KST = timezone(timedelta(hours=9))
 CHUNK_SIZE = 1024 * 1024
 DOWNLOAD_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 SEGMENT_NAME = re.compile(r"[A-Za-z0-9_.-]+--[0-9]+")
-LOCAL_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?")
+LOCAL_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:[+ -](?:0[0-9]|1[0-4]):[0-5][0-9])?")
+
+
+def _boundary(value: str) -> datetime:
+  """`+` arrives as a space when a client sends it unescaped in a query."""
+  if not LOCAL_TIMESTAMP.fullmatch(value):
+    raise ValueError
+  text = value[:-6] + "+" + value[-5:] if len(value) in (22, 25) and value[-6] == " " else value
+  moment = datetime.fromisoformat(text)
+  return moment if moment.tzinfo else moment.replace(tzinfo=KST)
+
+
+def _zone_label(moment: datetime) -> str:
+  offset = moment.utcoffset()
+  if offset == KST.utcoffset(None):
+    return "KST"
+  minutes = int(offset.total_seconds()) // 60
+  sign = "-" if minutes < 0 else "+"
+  return f"UTC{sign}{abs(minutes) // 60:02d}{abs(minutes) % 60:02d}"
 
 
 def _segment_folder(segment: str) -> Path:
@@ -160,14 +182,14 @@ async def download_artifact(request: web.Request) -> web.StreamResponse:
 def _range_query(request: web.Request) -> tuple[int, int, tuple[str, ...]]:
   def epoch(key: str) -> int:
     values = request.query.getall(key, ())
-    if len(values) != 1 or not LOCAL_TIMESTAMP.fullmatch(values[0]):
+    if len(values) != 1:
       raise ValueError
-    return int(datetime.fromisoformat(values[0]).replace(tzinfo=KST).timestamp())
+    return int(_boundary(values[0]).timestamp())
 
   try:
     start, end = epoch("start"), epoch("end")
   except (ValueError, OverflowError, OSError):
-    raise web.HTTPBadRequest(text="invalid KST date or time") from None
+    raise web.HTTPBadRequest(text="invalid date or time") from None
   if start >= end:
     raise web.HTTPBadRequest(text="end must be after start")
   requested = set(request.query.getall("kind", ()))
@@ -290,12 +312,12 @@ async def download_range(request: web.Request, routes) -> web.StreamResponse:
   if not paths:
     raise web.HTTPNotFound(text="no recordings available for this range")
   # Reuse the validated local dates even at the lower UTC conversion boundary.
-  start = datetime.fromisoformat(request.query["start"])
-  end = datetime.fromisoformat(request.query["end"])
+  start = _boundary(request.query["start"])
+  end = _boundary(request.query["end"])
   response = web.StreamResponse(headers={
     **DOWNLOAD_HEADERS,
     "Content-Type": "application/x-tar",
-    "Content-Disposition": f'attachment; filename="carrot-{start.year:04d}{start:%m%d-%H%M%S}_{end.year:04d}{end:%m%d-%H%M%S}-KST.tar"',
+    "Content-Disposition": f'attachment; filename="carrot-{start.year:04d}{start:%m%d-%H%M%S}_{end.year:04d}{end:%m%d-%H%M%S}-{_zone_label(start)}.tar"',
   })
   await response.prepare(request)
   omitted = []

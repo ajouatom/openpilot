@@ -1,13 +1,32 @@
-const KST_OFFSET_SECONDS = 9 * 60 * 60;
 const DOWNLOAD_KINDS = [
   ["road", "dashcam_download_road", "Front video (fcamera)"],
   ["wide", "dashcam_download_wide", "Wide video (ecamera)"],
   ["rlog", "dashcam_download_rlog", "Full log (rlog)"],
 ];
 
+const pad = (value) => String(value).padStart(2, "0");
+
+// Times are entered and shown in this browser's time zone. Each boundary is
+// sent with its own UTC offset, so the device's time zone setting does not
+// matter (a range across a DST change keeps both offsets).
 export function dashcamDownloadFields(epochSeconds) {
-  const local = new Date((epochSeconds + KST_OFFSET_SECONDS) * 1000).toISOString();
-  return { date: local.slice(0, 10), time: local.slice(11, 19) };
+  const local = new Date(epochSeconds * 1000);
+  return {
+    date: `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`,
+    time: `${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`,
+  };
+}
+
+export function dashcamUtcOffset(date) {
+  const minutes = -date.getTimezoneOffset();
+  const sign = minutes < 0 ? "-" : "+";
+  return `${sign}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`;
+}
+
+/** `YYYY-MM-DDTHH:MM[:SS]` in this browser's zone -> the same text with its offset, or null. */
+export function dashcamDownloadBoundary(localText) {
+  const date = new Date(localText);
+  return Number.isNaN(date.getTime()) ? null : { text: `${localText}${dashcamUtcOffset(date)}`, epoch: date.getTime() };
 }
 
 export function dashcamDownloadBounds(ranges) {
@@ -38,7 +57,9 @@ export function openDashcamDownload({ bounds, source, selectedCount = 0 } = {}) 
   const t = (key, fallback, vars) => getUIText(key, fallback, vars);
   const label = (key, fallback) => escapeHtml(t(key, fallback));
   const kindLabels = Object.fromEntries(DOWNLOAD_KINDS.map(([kind, key, fallback]) => [kind, t(key, fallback)]));
-  const midnight = Date.parse(`${dashcamDownloadFields(Math.floor(Date.now() / 1000)).date}T00:00:00+09:00`) / 1000;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const midnight = today.getTime() / 1000;
   const start = dashcamDownloadFields(bounds?.startEpoch ?? midnight);
   const end = dashcamDownloadFields(bounds?.endEpoch ?? midnight + 24 * 60 * 60);
   const dialog = document.createElement("dialog");
@@ -49,7 +70,7 @@ export function openDashcamDownload({ bounds, source, selectedCount = 0 } = {}) 
       <h2 id="dashcamDownloadTitle" tabindex="-1" autofocus>${escapeHtml(dashcamDownloadLabel())}</h2>
       ${source ? `<p class="dashcam-download-source">${escapeHtml(source)}</p>` : ""}
       ${bounds && selectedCount > 1 ? `<p>${label("dashcam_download_between_selected", "The suggested time range also includes any recordings between the selected segments.")}</p>` : ""}
-      <p>${label("dashcam_download_kst", "Korea Standard Time (KST, UTC+9)")}</p>
+      <p>${escapeHtml(t("dashcam_download_timezone", "Times are in this browser's time zone (UTC{offset})", { offset: dashcamUtcOffset(new Date()) }))}</p>
       <fieldset>
         <legend>${label("dashcam_download_start", "Start")}</legend>
         <div class="dashcam-download-fields">
@@ -100,9 +121,9 @@ export function openDashcamDownload({ bounds, source, selectedCount = 0 } = {}) 
   const checkFiles = async () => {
     invalidate();
     const fields = new FormData(form);
-    const from = `${fields.get("startDate")}T${fields.get("startTime")}`;
-    const until = `${fields.get("endDate")}T${fields.get("endTime")}`;
-    if (!(Date.parse(`${from}+09:00`) < Date.parse(`${until}+09:00`))) {
+    const from = dashcamDownloadBoundary(`${fields.get("startDate")}T${fields.get("startTime")}`);
+    const until = dashcamDownloadBoundary(`${fields.get("endDate")}T${fields.get("endTime")}`);
+    if (!(from && until && from.epoch < until.epoch)) {
       show("status", t("dashcam_download_invalid_time", "The end must be after the start."));
       return;
     }
@@ -111,7 +132,7 @@ export function openDashcamDownload({ bounds, source, selectedCount = 0 } = {}) 
       show("status", t("dashcam_download_pick_file", "Select at least one file type."));
       return;
     }
-    const query = new URLSearchParams({ start: from, end: until });
+    const query = new URLSearchParams({ start: from.text, end: until.text });
     for (const kind of kinds) query.append("kind", kind);
     const controller = new AbortController();
     previewRequest = controller;
@@ -129,10 +150,10 @@ export function openDashcamDownload({ bounds, source, selectedCount = 0 } = {}) 
         ? t("dashcam_download_count", "{segments} segments · {files} files · {size}", { segments, files: plan.fileCount, size })
         : t("dashcam_download_empty", "No selected files are available in this range."));
       if (plan.included.length) {
-        show("included", `${t("dashcam_download_included", "Included recording ranges (KST)")}\n${rangeLabels(plan.included)}`);
+        show("included", `${t("dashcam_download_included", "Included recording ranges")}\n${rangeLabels(plan.included)}`);
       }
       if (plan.gaps.length) {
-        show("gaps", `${t("dashcam_download_gaps", "Uncovered requested times (KST)")}\n${rangeLabels(plan.gaps)}`);
+        show("gaps", `${t("dashcam_download_gaps", "Uncovered requested times")}\n${rangeLabels(plan.gaps)}`);
       }
       const missing = kinds.filter((kind) => plan.missing[kind]).map((kind) => t(
         "dashcam_download_missing_kind", "{kind} ({count} segments)", { kind: kindLabels[kind], count: plan.missing[kind] },

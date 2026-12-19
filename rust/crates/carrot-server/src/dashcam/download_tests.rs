@@ -587,3 +587,48 @@ fn locked_camera_does_not_cache_an_in_progress_timestamp() {
     fs::remove_file(root.join("route--0/fcamera.lock")).unwrap();
     assert_eq!(build().file_count, 1);
 }
+
+#[test]
+fn boundaries_carry_the_browser_offset_and_default_to_kst() {
+    use super::download_range::Query;
+    let kst = Query::parse("start=2026-12-11T13:22&end=2026-12-11T13:24:30&kind=rlog").unwrap();
+    assert_eq!(
+        (kst.requested.start_epoch, kst.requested.end_epoch),
+        (epoch("13:22:00"), epoch("13:24:30"))
+    );
+    assert_eq!(
+        kst.filename,
+        "carrot-20261211-132200_20261211-132430-KST.tar"
+    );
+    // The same wall times in New York (UTC-5) are 14 hours later.
+    let ny = Query::parse("start=2026-12-11T13:22-05:00&end=2026-12-11T13:24:30%2D05:00&kind=road")
+        .unwrap();
+    assert_eq!(ny.requested.start_epoch, epoch("13:22:00") + 14 * 3600);
+    assert_eq!(
+        ny.filename,
+        "carrot-20261211-132200_20261211-132430-UTC-0500.tar"
+    );
+    // `%2B09:00` and an unescaped `+` (a space after decoding) both mean +09:00.
+    for raw in [
+        "start=2026-12-11T13:22%2B09:00&end=2026-12-11T13:24+09:00&kind=rlog",
+        "start=2026-12-11T13:22:00%2B09:00&end=2026-12-11T13:24:00%2B09:00&kind=rlog",
+    ] {
+        let query = Query::parse(raw).unwrap();
+        assert_eq!(query.requested.start_epoch, epoch("13:22:00"), "{raw}");
+        assert!(query.filename.ends_with("-KST.tar"));
+    }
+    // A DST change: the end is earlier than the start once both offsets apply.
+    assert!(
+        Query::parse("start=2026-11-01T01:50-04:00&end=2026-11-01T01:10-05:00&kind=rlog").is_ok()
+    );
+    assert!(
+        Query::parse("start=2026-11-01T01:50-04:00&end=2026-11-01T00:40-05:00&kind=rlog").is_err()
+    );
+    for bad in ["+9:00", "+15:00", "+09:60", "*09:00", "+09-00"] {
+        let raw = format!(
+            "start=2026-12-11T13:22{}&end=2026-12-11T13:24&kind=rlog",
+            bad.replace('+', "%2B")
+        );
+        assert!(Query::parse(&raw).is_err(), "{bad}");
+    }
+}

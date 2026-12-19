@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -353,3 +353,16 @@ def test_camera_lock_never_caches_the_in_progress_timestamp(recordings):
   os.utime(folder / "fcamera.hevc", (end, end))
   (folder / "fcamera.lock").unlink()
   assert downloads.range_plan(routes_index, start, end, ("road",))[1] == [(folder / "fcamera.hevc", "road")]
+
+
+def test_boundaries_carry_the_browser_offset_and_default_to_kst():
+  kst = downloads._boundary("2026-12-11T13:22")
+  assert kst.utcoffset() == timedelta(hours=9) and downloads._zone_label(kst) == "KST"
+  plus = downloads._boundary("2026-12-11T13:22:00 09:00")
+  assert plus == kst and downloads._zone_label(plus) == "KST"
+  new_york = downloads._boundary("2026-12-11T13:22-05:00")
+  assert new_york.timestamp() - kst.timestamp() == 14 * 3600
+  assert downloads._zone_label(new_york) == "UTC-0500"
+  for bad in ("2026-12-11T13:22+9:00", "2026-12-11T13:22+15:00", "2026-12-11T13:22+09:60", "2026-12-11T13:22*09:00"):
+    with pytest.raises(ValueError):
+      downloads._boundary(bad)
