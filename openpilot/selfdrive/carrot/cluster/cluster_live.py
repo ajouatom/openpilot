@@ -44,6 +44,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
     deceleration_source_presentation,
     external_navigation_connected,
     format_vehicle_navi_junction,
+    maneuver_presentation,
 )
 VEHICLE_NAVI_CURVE_SPEED_MAX_KPH = 250.0
 
@@ -471,11 +472,16 @@ class OpenpilotLiveSource:
             else:
                 desired_speed = safe_optional_float(carrot_man, "desiredSpeed")
                 if desired_speed is not None and 0.0 < desired_speed < 200.0 and desired_speed < state.cruise_kph:
-                    cruise_override_kph = desired_speed
-                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(
-                        desired_source,
-                        vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
+                    maneuver = maneuver_presentation(
+                        desired_source, safe_get(carrot_man, "xTurnInfo"), safe_get(carrot_man, "atcType", ""),
                     )
+                    received = self._service_receive_time("carrotMan")
+                    if maneuver is None or received is None or 0 <= now - received < 1.0:
+                        cruise_override_kph = desired_speed
+                        cruise_override_label, cruise_override_color_mode = maneuver or deceleration_source_presentation(
+                            desired_source,
+                            vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
+                        )
 
         return replace(
             state,

@@ -59,6 +59,31 @@ def deceleration_source_presentation(source: str | None, *, vehicle_navi_active:
   return DECELERATION_SOURCE_LABELS.get(normalized, normalized[:8]), 2
 
 
+def maneuver_presentation(source: str, turn_info: int | None, atc_type: str = "") -> tuple[str, int] | None:
+  """Match the web HUD, using only the winning speed constraint for the reason."""
+  source = source.strip().lower()
+  base = source[:-2] if source.endswith((":n", ":v", ":c")) else source
+  mode = 3 if source.endswith(":v") else 4 if source.endswith(":n") else 2
+  if base in ("atc", "hda_atc"):
+    label = {1: "turn", 2: "turn", 3: "fork", 4: "fork", 7: "uturn"}.get(turn_info, "atc")
+    if turn_info is None:
+      parts = str(atc_type or "").lower().split()
+      if parts[:1] == ["uturn"]:
+        label = "uturn"
+      elif len(parts) >= 2 and parts[1] in ("left", "right"):
+        label = {"turn": "turn", "atc": "turn", "fork": "fork"}.get(parts[0], "atc")
+    return label, 3 if base == "hda_atc" else 4 if source == "atc" else mode
+  if base == "atc2":  # xTurnInfo describes only the current maneuver.
+    return "atc2", 4
+  if base in ("stock_turn", "stock_ramp", "hda_curve", "hda_ramp"):
+    return base.split("_", 1)[1], 3
+  if base in ("vturn", "model"):
+    return base, 2
+  if base in ("curve", "ramp", "turn", "route"):
+    return base, 4 if source == "route" else mode
+  return None
+
+
 def format_vehicle_navi_junction(junction_type: int, side: int, distance_m: int | float) -> str:
   """Return compact HUD/cluster label for stock-navi fork/merge guidance, or empty string."""
   jtype = int(junction_type or 0)

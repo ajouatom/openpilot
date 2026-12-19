@@ -20,6 +20,13 @@
       "singleton": true
     },
     {
+      "id": "mapbox",
+      "labelKey": "drive_mapbox_title",
+      "supportedSlots": ["secondary"],
+      "supportedSources": ["live"],
+      "singleton": true
+    },
+    {
       "id": "drive_insights",
       "labelKey": "web_drive_layout_content_drive_insights",
       "supportedSlots": ["primary", "secondary"],

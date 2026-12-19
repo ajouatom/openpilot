@@ -203,6 +203,11 @@ import { setWebSettingByKey, setWebSettingsByKeys } from "./state.js";
     select.value = content;
   }
 
+  function canSwapContents(layout) {
+    return listContentOptions("area1Content").some(({ id }) => id === layout.area2Content)
+      && listContentOptions("area2Content").some(({ id }) => id === layout.area1Content);
+  }
+
   function sync(root) {
     const layout = readLayout();
     if (!layout) {
@@ -231,8 +236,12 @@ import { setWebSettingByKey, setWebSettingsByKeys } from "./state.js";
     syncArea(root, "area_2", layout.area2Content);
     syncContentSelect(root, "area1Content", layout.area1Content, layout.area2Content);
     syncContentSelect(root, "area2Content", layout.area2Content, layout.area1Content);
-    const swapIcon = root.querySelector("[data-drive-layout-swap] span");
-    if (swapIcon) swapIcon.textContent = layout.orientation === spec.ORIENTATION.VERTICAL ? "⇅" : "⇄";
+    const swapButton = root.querySelector("[data-drive-layout-swap]");
+    if (swapButton) {
+      swapButton.disabled = !canSwapContents(layout);
+      const swapIcon = swapButton.querySelector("span");
+      if (swapIcon) swapIcon.textContent = layout.orientation === spec.ORIENTATION.VERTICAL ? "⇅" : "⇄";
+    }
     setPressed(root, "orientation", layout.orientation);
     setPressed(root, "mode", layout.mode);
   }
@@ -296,7 +305,7 @@ import { setWebSettingByKey, setWebSettingsByKeys } from "./state.js";
         if (pending) return;
         const keys = spec.keysFor(selectedOrientation);
         const layout = readLayout();
-        if (!layout) {
+        if (!layout || !canSwapContents(layout)) {
           sync(component);
           return;
         }
