@@ -57,7 +57,9 @@ impl Commands for NativeCommands {
                 slot.to_string().into(),
             ])?
             .spawn_inherited()?;
-        child.process.wait()?;
+        if !child.process.wait()?.success() {
+            return Err(Error::Contract("abctl --set_unbootable failed".into()));
+        }
         Ok(())
     }
 }
@@ -66,7 +68,11 @@ pub fn target_slot(commands: &mut dyn Commands) -> Result<u32, Error> {
     if !success {
         return Err(Error::Contract("abctl --boot_slot failed".into()));
     }
-    Ok(if slot.trim() == "_a" { 1 } else { 0 })
+    match slot.trim() {
+        "_a" => Ok(1),
+        "_b" => Ok(0),
+        _ => Err(Error::Contract("Unknown current AGNOS boot slot".into())),
+    }
 }
 pub fn verify(paths: &Paths, manifest: &Path, slot: u32) -> Result<bool, Error> {
     for partition in manifest::load(manifest)? {
@@ -158,4 +164,29 @@ pub fn swap(
         "Failed to switch boot slot after 5 attempts: {}",
         last.trim()
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct BootSlot(&'static str);
+    impl Commands for BootSlot {
+        fn abctl(&mut self, args: &[&str], _: bool) -> Result<(bool, String), Error> {
+            assert_eq!(args, ["--boot_slot"]);
+            Ok((true, self.0.into()))
+        }
+        fn set_unbootable(&mut self, _: u32) -> Result<(), Error> {
+            panic!("slot detection must be read-only");
+        }
+    }
+
+    #[test]
+    fn requires_an_unambiguous_inactive_slot() {
+        assert_eq!(target_slot(&mut BootSlot("_a\n")).unwrap(), 1);
+        assert_eq!(target_slot(&mut BootSlot("_b")).unwrap(), 0);
+        for invalid in ["", "_c", "0", "_a _b"] {
+            assert!(target_slot(&mut BootSlot(invalid)).is_err());
+        }
+    }
 }

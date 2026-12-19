@@ -210,6 +210,35 @@ pub fn main() -> Result<(), Error> {
     if overlay::activate(&paths.repository, &paths.data.join("safe_staging"))?
         == overlay::Outcome::Activated
     {
+        // Source updates may have a missing or stale rust/bin. Build while we
+        // still own the lock, before the timed child handoff starts.
+        let build = paths.repository.join("rust/tools/device_build.sh");
+        if paths.system.join("AGNOS").is_file()
+            && build.is_file()
+            && !paths
+                .repository
+                .join("rust/runtime-manifest.json")
+                .is_file()
+        {
+            let child = Command::new("bash")
+                .arg(build)
+                .current_dir(&paths.repository)
+                .spawn()?;
+            let status = Server(child).finish(&stopped)?;
+            if stopped.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            if !status.success() {
+                recovery(&paths);
+                error_screen(
+                    &paths,
+                    "Updated source build failed. See build.log.",
+                    &stopped,
+                );
+                wait(&stopped);
+                return Ok(());
+            }
+        }
         let temporary = tempfile::NamedTempFile::new_in(&paths.temporary)?;
         serde_json::to_writer(temporary.as_file(), &paths)?;
         let mut command = Command::new(paths.binary("openpilot-launch"));

@@ -9,3 +9,7 @@
 /.runtime-install-journal.json
 /.runtime-install-rollback/
 __pycache__/
+/.prebuilt-pending
+/.prebuilt-previous/
+/.prebuilt-download/
+/.device-built.tmp

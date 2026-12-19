@@ -1,0 +1,109 @@
+name: Joongyu ARM64 prebuilt
+on:
+  push:
+    branches: ['joongyu01/test01']
+
+permissions: {}
+concurrency:
+  group: joongyu-prebuilt-${{ github.sha }}
+  cancel-in-progress: false
+env:
+  GIT_LFS_SKIP_SMUDGE: '1'
+  ZIP_19: openpilot-bin-${{ github.sha }}-aarch64.zip
+  ZIP_20: openpilot-bin-${{ github.sha }}-20.8-carrot-bt1-aarch64.zip
+
+jobs:
+  build:
+    if: github.repository == 'ajouatom/openpilot' && github.ref == 'refs/heads/joongyu01/test01' && !github.event.deleted
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      checksum: ${{ steps.package.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          lfs: false
+      - name: Verify full device inputs
+        working-directory: device-inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = aarch64
+          test -d usbgpu-models
+          diff -u <(cut -c67- MANIFEST | LC_ALL=C sort) <(printf '%s\n' *.tar.zst.* | LC_ALL=C sort)
+          sha256sum --strict --check MANIFEST
+      - name: Install native toolchain dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc-13 g++-13 clang-18 libclang-18-dev cmake pkg-config \
+            libdbus-1-dev liblzma-dev zlib1g-dev zstd util-linux
+          test "$(gcc -dumpmachine)" = aarch64-linux-gnu
+          test -x /usr/bin/aarch64-linux-gnu-gcc-13
+          test -e /usr/lib/llvm-18/lib/libclang.so
+      - name: Build and package both AGNOS variants
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OPENPILOT_BUILD_STORE="$RUNNER_TEMP/openpilot-build"
+          bash rust/tools/device_build.sh --ci-prebuilt
+          python3 -I rust/tools/device_prebuilt.py pack \
+            "$OPENPILOT_BUILD_STORE/target/aarch64-unknown-linux-gnu/release" "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          test -s "$ZIP_19"
+          test -s "$ZIP_20"
+          sha256sum "$ZIP_19" "$ZIP_20" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          checksum=$(sha256sum "$ZIP_19" "$ZIP_20" | sha256sum | cut -d' ' -f1)
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: joongyu-bin-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/out/${{ env.ZIP_19 }}
+            ${{ runner.temp }}/out/${{ env.ZIP_20 }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.repository == 'ajouatom/openpilot' && vars.JOONGYU_PREBUILT_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: joongyu-bin-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+      - name: Create a new prerelease without replacing existing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          checksum=$(sha256sum "$ZIP_19" "$ZIP_20" | sha256sum | cut -d' ' -f1)
+          test "$checksum" = "$EXPECTED_CHECKSUM"
+          tag="joongyu-bin-$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Leaving existing release $tag unchanged"
+            exit 0
+          fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<<"$refs"; then
+            echo "Refusing to reuse existing tag $tag" >&2
+            exit 1
+          fi
+          gh release create "$tag" "$ZIP_19" "$ZIP_20" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "$tag" \
+            --notes "ARM64 binaries for $GITHUB_SHA (AGNOS 19.8 and 20.8-carrot-bt1)."

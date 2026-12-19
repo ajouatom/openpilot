@@ -162,6 +162,17 @@ fn availability(name: &str) -> RustAvailability {
     RustAvailability::Candidate { package, binary, limitation: "Isolated host candidate; native external dependencies remain; manager selection, complete startup/upload and AGNOS/device acceptance pending. See rust/port-status.json for component-specific limits." }
 }
 
+// The 20.8 test image ships its own AT/PPP service. Check the unit file
+// rather than its current PID so the two supervisors cannot race at boot.
+fn system_modem(root: &std::path::Path) -> bool {
+    root.join("AGNOS").is_file()
+        && std::fs::read_to_string(root.join("VERSION"))
+            .is_ok_and(|v| v.trim_end_matches('\n') == "20.8-carrot-bt1")
+        && root
+            .join("etc/systemd/system/multi-user.target.wants/modem.service")
+            .is_file()
+}
+
 /// All registered entries, in source order, including disabled and unported
 /// processes. SourceProcess must never be used to launch a Python fallback.
 pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
@@ -569,7 +580,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
                 module: "openpilot.system.hardware.tici.modem",
             },
             Always,
-            config.tici,
+            config.tici && !system_modem(std::path::Path::new("/")),
             false,
         ),
         Descriptor::new(
@@ -743,6 +754,32 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_enabled_20_8_modem_unit_replaces_the_native_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let version = root.join("VERSION");
+        std::fs::write(root.join("AGNOS"), "").unwrap();
+        for prefix in ["usr/lib", "lib"] {
+            let unit = root.join(prefix).join("systemd/system/modem.service");
+            std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+            std::fs::write(&version, "20.8-carrot-bt1\n").unwrap();
+            assert!(!system_modem(root));
+            std::fs::write(&unit, "[Service]\n").unwrap();
+            assert!(!system_modem(root));
+            let enabled = root.join("etc/systemd/system/multi-user.target.wants/modem.service");
+            std::fs::create_dir_all(enabled.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&unit, &enabled).unwrap();
+            assert!(system_modem(root));
+            for old in ["19.8-carrot-bt1", "20.8-carrot-bt10", ""] {
+                std::fs::write(&version, old).unwrap();
+                assert!(!system_modem(root));
+            }
+            std::fs::remove_file(enabled).unwrap();
+            std::fs::remove_file(unit).unwrap();
+        }
+    }
 
     #[test]
     fn carrot_man_candidate_keeps_source_registration() {

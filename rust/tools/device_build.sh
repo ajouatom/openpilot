@@ -1,15 +1,42 @@
 #!/usr/bin/env bash
 # Follows carrot's system/manager/build.py: show the spinner, compile in place,
 # retry with fewer jobs when memory runs out, show an error window on failure.
-# Everything needed is received with the Git branch, so no network is used here.
+# A matching prebuilt replaces only the Cargo step. The offline path is self-contained.
 set -uo pipefail
 
 root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root" || exit 1
+# Avoid simultaneous staging from two launch attempts.
+exec 9<rust || exit 1
+flock -n 9 || exit 1
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
-if [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
-  exit 0
+ci=false
+prebuilt=${OPENPILOT_PREBUILT:-1}
+if [[ ${1:-} == --ci-prebuilt ]]; then
+  [[ ! -e /AGNOS && $(uname -m) == aarch64 && -n ${OPENPILOT_BUILD_STORE:-} ]] || exit 2
+  ci=true
+elif [[ $# != 0 ]]; then
+  exit 2
+else
+  # A trial that never reached manager initialization must not be retried.
+  if [[ -e rust/.prebuilt-pending || -d rust/.prebuilt-previous || -d rust/.prebuilt-download ]]; then
+    [[ ! -e rust/.prebuilt-pending ]] || prebuilt=0
+    if [[ -f /AGNOS && -f rust/bin/.prebuilt-os && -f $stamp &&
+          ! -e rust/.prebuilt-pending && -d rust/.prebuilt-previous ]]; then
+      # The manager acknowledged startup. Retire only the confirmed overlay backup.
+      bash rust/tools/device_cleanup.sh confirmed "$root" "${OPENPILOT_BUILD_STORE:-/data/openpilot-build}" ||
+        echo 'Previous overlay cleanup skipped' >&2
+    fi
+    python3 -I rust/tools/device_prebuilt.py recover || exit 1
+  fi
+  if [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
+    if [[ ! -f rust/bin/.prebuilt-os && $prebuilt != local ]] ||
+       [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /VERSION && -f rust/bin/.prebuilt-os &&
+          $(<rust/bin/.prebuilt-os) == "$(< /VERSION)" ]]; then
+      exit 0
+    fi
+  fi
 fi
 
 # Earlier builds hid the unpacked models with skip-worktree. Git then refused
@@ -50,7 +77,7 @@ stop_ui() {
   recovery=
 }
 start_ui() {
-  [[ -z $ui && -x rust/bin/openpilot-spinner ]] || return 0
+  [[ $ci == false && -z $ui && -x rust/bin/openpilot-spinner ]] || return 0
   local fifo=$store/spinner.fifo
   rm -f "$fifo" && mkfifo "$fifo" || return 0
   : > "$status_file"
@@ -69,6 +96,10 @@ status() {
 }
 fail() {
   status "$1"
+  if $ci; then
+    tail -n 80 "$log" >&2
+    exit 1
+  fi
   [[ -n $feeder ]] && kill "$feeder" 2>/dev/null
   [[ -n $ui ]] && kill "$ui" 2>/dev/null
   ui=
@@ -107,7 +138,7 @@ set_cpu_limit() {
 # there failed and the device stayed on this branch. Updates are plain Git.
 install_update_helper() {
   [[ -d rust/bin && ! -L rust/bin ]] || return 0
-  install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install
+  install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install || fail "Could not install update helper"
 }
 install_update_helper
 start_ui
@@ -148,15 +179,6 @@ unpack() {  # bundle destination
   cat device-inputs/"$name".tar.zst.* | zstd -dc -T0 | tar -x -C "$destination"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
-# The path stays the same across SDK updates so cargo reuses what did not change.
-sdk=$store/sdk
-sdk_id=$(bundle_id sdk)
-if [[ ! -f $sdk/.id || $(<"$sdk/.id") != "$sdk_id" ]]; then
-  status 'Preparing build tools'
-  rm -rf "$sdk"
-  unpack sdk "$sdk" || fail 'Could not unpack build tools'
-  echo "$sdk_id" > "$sdk/.id"
-fi
 assets_id=$(bundle_id assets)
 assets_stamp=rust/bin/.assets
 if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]]; then
@@ -220,6 +242,40 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
+# card and radarcan read DBCs from the installed companion, which no update
+# refreshed: a DBC change in the checkout never reached them (Tucson 12-08,
+# card looped on NEW_MSG_4B7). Copy the checkout's DBC files over it.
+if [[ -d rust/bin/radarcan-dbc ]]; then
+  for dbc in opendbc_repo/opendbc/dbc/*.dbc; do
+    name=${dbc##*/}
+    cp "$dbc" "rust/bin/radarcan-dbc/.$name.tmp" &&
+      mv "rust/bin/radarcan-dbc/.$name.tmp" "rust/bin/radarcan-dbc/$name" ||
+      fail "Could not install $name"
+  done
+fi
+
+if ! $ci && [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /AGNOS ]]; then
+  status 'Checking for a matching prebuilt'
+  python3 -I rust/tools/device_prebuilt.py install "$head" >> "$log" 2>&1
+  case $? in
+    0)
+      status "Build complete in $(($(uptime_s) - started))s: prebuilt for ${head:0:9}"
+      exit 0
+      ;;
+    10) status 'Prebuilt unavailable, compiling locally' ;;
+    *) fail 'Prebuilt activation interrupted. Restart to recover.' ;;
+  esac
+fi
+
+# The path stays the same across SDK updates so cargo reuses what did not change.
+sdk=$store/sdk
+sdk_id=$(bundle_id sdk)
+if [[ ! -f $sdk/.id || $(<"$sdk/.id") != "$sdk_id" ]]; then
+  status 'Preparing build tools'
+  rm -rf "$sdk"
+  unpack sdk "$sdk" || fail 'Could not unpack build tools'
+  echo "$sdk_id" > "$sdk/.id"
+fi
 export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
 export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
@@ -310,8 +366,12 @@ compile() {
         ;;
     esac
   done < <(
-    echo 1000 > /proc/self/oom_score_adj
-    exec taskset -c 0-7 cargo --config 'source.crates-io.replace-with="device-vendor"' \
+    runner=()
+    if ! $ci; then
+      echo 1000 > /proc/self/oom_score_adj
+      runner=(taskset -c 0-7)
+    fi
+    exec "${runner[@]}" cargo --config 'source.crates-io.replace-with="device-vendor"' \
       --config "source.device-vendor.directory=\"$sdk/vendor\"" \
       build --manifest-path rust/Cargo.toml --locked --offline --release \
       --message-format=json-render-diagnostics \
@@ -325,7 +385,9 @@ compile() {
 
 built=
 compiled=0
-for jobs in 6 4 3 2; do
+attempts=(6 4 3 2)
+if $ci; then attempts=(4); fi
+for jobs in "${attempts[@]}"; do
   if compile "$jobs"; then
     built=1
     break
@@ -334,7 +396,14 @@ for jobs in 6 4 3 2; do
 done
 [[ -n $built ]] || fail 'Compilation failed'
 
+if $ci; then
+  status 'Compiled prebuilt binaries'
+  exit 0
+fi
+
 status 'Installing'
+[[ $(git rev-parse HEAD) == "$head" ]] || fail 'Checkout changed while building'
+rm -f "$stamp" || fail 'Could not invalidate build stamp'
 output=$store/target/aarch64-unknown-linux-gnu/release
 for binary in "${binaries[@]}"; do
   cp "$output/$binary" "rust/bin/.$binary.tmp" && mv "rust/bin/.$binary.tmp" "rust/bin/$binary" ||
@@ -342,22 +411,11 @@ for binary in "${binaries[@]}"; do
 done
 install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install ||
   fail 'Could not install the update helper'
-# card and radarcan read DBCs from the installed companion, which no update
-# refreshed: a DBC change in the checkout never reached them (Tucson 12-08,
-# card looped on NEW_MSG_4B7). Copy the checkout's DBC files over it.
-if [[ -d rust/bin/radarcan-dbc ]]; then
-  for dbc in opendbc_repo/opendbc/dbc/*.dbc; do
-    name=${dbc##*/}
-    cp "$dbc" "rust/bin/radarcan-dbc/.$name.tmp" &&
-      mv "rust/bin/radarcan-dbc/.$name.tmp" "rust/bin/radarcan-dbc/$name" ||
-      fail "Could not install $name"
-  done
-fi
-
 # A previous packaged runtime is no longer referenced by anything after this point.
 rm -rf rust/.runtime-packages rust/.runtime-active rust/.runtime-bootstrap \
   rust/.runtime-install-rollback rust/.runtime-install-journal.json rust/runtime-manifest.json
-echo "$head" > "$stamp"
+rm -f rust/bin/.prebuilt-os
+echo "$head" > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || fail 'Could not commit build stamp'
 # One line the startup report carries (carrot_man appends this log's status
 # lines): an update that kept its build cache compiles only what changed.
 status "Build complete in $(($(uptime_s) - started))s: $compiled crates compiled for ${head:0:9}"

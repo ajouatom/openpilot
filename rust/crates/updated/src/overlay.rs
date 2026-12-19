@@ -256,6 +256,13 @@ impl Updater<'_> {
             return Ok(());
         }
         common::set_consistent_flag(paths, &paths.finalized(), false)?;
+        // A pre-trial checkout would also request 19.8 at the next boot.
+        // Stop before both the background flash and overlay finalization.
+        if current.as_deref() == Some("20.8-carrot-bt1") && updated == "19.8-carrot-bt1" {
+            return Err(Error::Contract(
+                "Incoming checkout would downgrade the 20.8 trial to 19.8",
+            ));
+        }
         report::info(
             self.context.logger,
             &format!("Beginning background installation for AGNOS {updated}"),

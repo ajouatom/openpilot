@@ -180,5 +180,60 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
         loop_time: Duration::ZERO,
         xiaoge_startup: Default::default(),
     };
+    if let Err(error) = confirm_prebuilt(&installation.root) {
+        eprintln!("Could not acknowledge prebuilt startup: {error}");
+    }
     lifecycle::run(&params, &mut runtime, &environment)
+}
+
+// Only a manager started from the newly exchanged bin can confirm it. An
+// older process still finishing startup must leave the recovery marker alone.
+fn confirm_prebuilt(root: &Path) -> std::io::Result<()> {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let rust = root.join("rust");
+    let pending = rust.join(".prebuilt-pending");
+    let expected = match fs::read_to_string(&pending) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let bin = rust.join("bin");
+    let running = fs::metadata("/proc/self/exe")?;
+    let installed = fs::metadata(bin.join("openpilot-manager"))?;
+    if (running.dev(), running.ino()) == (installed.dev(), installed.ino())
+        && expected.trim() == fs::metadata(&bin)?.ino().to_string()
+    {
+        fs::remove_file(pending)?;
+        fs::File::open(rust)?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod prebuilt_tests {
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    #[test]
+    fn only_the_matching_manager_can_confirm_startup() {
+        let temp = tempfile::tempdir().unwrap();
+        let rust = temp.path().join("rust");
+        let bin = rust.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let pending = rust.join(".prebuilt-pending");
+        let manager = bin.join("openpilot-manager");
+        let ino = fs::metadata(&bin).unwrap().ino().to_string();
+        fs::write(&pending, &ino).unwrap();
+        fs::write(&manager, b"old executable").unwrap();
+        super::confirm_prebuilt(temp.path()).unwrap();
+        assert!(pending.exists());
+        fs::remove_file(&manager).unwrap();
+        std::os::unix::fs::symlink("/proc/self/exe", manager).unwrap();
+        fs::write(&pending, "0").unwrap();
+        super::confirm_prebuilt(temp.path()).unwrap();
+        assert!(pending.exists());
+        fs::write(&pending, &ino).unwrap();
+        super::confirm_prebuilt(temp.path()).unwrap();
+        assert!(!pending.exists());
+        super::confirm_prebuilt(temp.path()).unwrap();
+    }
 }

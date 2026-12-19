@@ -120,6 +120,16 @@ pub fn execute(
     }
 }
 pub fn run() -> Result<bool, Error> {
+    // This check must never reach the updater lock, abctl or a partition.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--check-c4-kit") {
+        if args.len() != 2 {
+            return Err(Error::Contract("Expected --check-c4-kit DIRECTORY".into()));
+        }
+        manifest::check_c4_kit(Path::new(&args[1]))?;
+        println!("20.8-carrot-bt1 C4 kit verified (7 images, no device changes)");
+        return Ok(true);
+    }
     let mut config = Config::default();
     let mut verify = false;
     let mut swap = false;
@@ -138,7 +148,7 @@ pub fn run() -> Result<bool, Error> {
                 config = serde_json::from_slice(&std::fs::read(path)?)?;
             }
             "--help" | "-h" => {
-                println!("openpilot-agnos [--verify] [--swap] [--retry-network] [--config PATH] MANIFEST\nFlash and verify AGNOS update. Config overrides support owned offline fixtures; defaults address device partitions.");
+                println!("openpilot-agnos --check-c4-kit DIRECTORY (read only)\nopenpilot-agnos [--verify] [--swap] [--retry-network] [--config PATH] MANIFEST\nFlash and verify AGNOS update. --verify can switch the boot slot. Config overrides support owned offline fixtures; defaults address device partitions.");
                 return Ok(true);
             }
             _ if argument.starts_with('-') => {

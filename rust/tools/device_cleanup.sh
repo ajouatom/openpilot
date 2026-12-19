@@ -13,7 +13,7 @@
 #       branch, old reflogs and LFS objects, then a repack.
 set -uo pipefail
 mode=${1:-} root=${2:-} store=${3:-}
-[[ -n $mode && -d $root && -d $store ]] || { echo 'usage: device_cleanup.sh now|git|staging ROOT STORE' >&2; exit 2; }
+[[ -n $mode && -d $root && -d $store ]] || { echo 'usage: device_cleanup.sh now|git|staging|confirmed ROOT STORE' >&2; exit 2; }
 log=$store/cleanup.log
 free_mb() { df -Pm "$root" | awk 'NR == 2 {print $4}'; }
 note() { echo "[$(date '+%F %T')] $*" >> "$log"; }
@@ -94,6 +94,13 @@ trim_git() {
 }
 
 case $mode in
+  confirmed)
+    # Preserve any newer update staged since the first prebuilt boot.
+    staging=${UPDATER_STAGING_ROOT:-/data/safe_staging}
+    if [[ ! -e $staging/.runtime-update-journal.json && -d $staging/old_openpilot/.git ]]; then
+      remove "$staging/old_openpilot"
+    fi
+    ;;
   now)
     # One update's record: the startup report shows it until the next update.
     : > "$log"

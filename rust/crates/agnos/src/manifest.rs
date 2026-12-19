@@ -87,6 +87,34 @@ impl Default for Paths {
 pub fn load(path: &Path) -> Result<Vec<Partition>, Error> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
+/// Read-only preflight for the seven local images from prepare_agnos208.py.
+/// The pinned manifest, not a checksum file next to the download, identifies the build.
+pub fn check_c4_kit(directory: &Path) -> Result<(), Error> {
+    const OFFLINE_SHA: &str = "37eef0e30654adb33d754be0623d0e89faef95f894f207961edcf9d97ac6c33e";
+    let manifest = fs::read(directory.join("agnos-offline.json"))?;
+    if format!("{:x}", Sha256::digest(&manifest)) != OFFLINE_SHA {
+        return Err(Error::Contract("Unexpected C4 trial manifest".into()));
+    }
+    let cache = directory.join("cache");
+    if !cache.symlink_metadata()?.is_dir() {
+        return Err(Error::Contract("Expected a local image directory".into()));
+    }
+    for partition in serde_json::from_slice::<Vec<Partition>>(&manifest)? {
+        let digest = partition
+            .compressed_hash
+            .ok_or_else(|| Error::Contract("Missing image checksum".into()))?;
+        let file = cache.join(format!("{}-{digest}.img.xz", partition.name));
+        let metadata = file.symlink_metadata()?;
+        if !metadata.is_file()
+            || Some(metadata.len()) != partition.compressed_size
+            || file_checksum(&file)? != digest
+        {
+            return Err(Error::Contract(format!("Invalid {} image", partition.name)));
+        }
+    }
+    Ok(())
+}
+
 pub fn file_checksum(path: &Path) -> Result<String, Error> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();

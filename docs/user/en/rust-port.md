@@ -11,16 +11,23 @@ The Python that prepares models, the existing C/C++ libraries and the Panda firm
 
 ## Getting and building on the device
 
-At start the device compiles what changed and then runs it. There is no separate binary download.
+On `joongyu01/test01` the device looks for ARM64 executables matching the full commit and installed AGNOS version. It still prepares models, camera libraries, DBCs and Panda firmware. Missing or invalid packages fall back to local compilation. If the new manager fails to initialize, the next launch restores the previous executables and builds the current checkout locally. Set `OPENPILOT_PREBUILT=0` to select local compilation.
 
 1. With the car stopped, update `/data/openpilot` on the device to the commit you want.
-2. Restart openpilot; compilation starts. Progress is shown on screen and in `/data/openpilot-build/build.log`.
-3. `Build complete` in the log means it is done. It takes from a few minutes to more than ten depending on what changed, and longer on a first install.
+2. Restart openpilot to install or compile the executables. Progress is shown on screen and in `/data/openpilot-build/build.log`.
+3. Look for `Build complete` and `prebuilt for` together in the log to confirm a prebuilt install. Local builds can take several minutes or longer on a first install.
 4. Do not cut power or update again before compilation finishes. Running `sync` right after an update is the safe habit.
 
 If the compiler is stopped for lack of memory, the build continues with fewer parallel jobs: 6, then 4, 3 and 2. `Compile stopped with 6 jobs` in the log is normal when `Build complete` follows. If every attempt fails, the screen shows the error with the end of the log and openpilot does not start. Read the same log; if a recovery service was built earlier it is reachable on port 6999.
 
 The CPU sampling tool (`cpu-sample`) described in earlier guides has been removed.
+
+### Private device trial
+
+- The `Joongyu ARM64 prebuilt` workflow builds once per commit and packs the same executables with separate 19.8 and 20.8 metadata. Only `JOONGYU_PREBUILT_PUBLISH=true` in repository variables enables prerelease publication.
+- For a private trial, copy the matching ZIP with its original name into `/data/openpilot-prebuilt/`. With the car parked and the previous instance stopped, set `OPENPILOT_PREBUILT=local` and `OPENPILOT_PREBUILT_SHA256=<digest from the build summary>` in the launch environment. This mode skips GitHub requests.
+- The OS target stays at `19.8-carrot-bt1`. C4 and C3X devices already on `20.8-carrot-bt1` keep it. A Git update does not install the trial image. Prepare the local files with `python3 -I rust/tools/prepare_agnos208.py <original-zip> --firmware-dir <five-firmware-files-dir> --output <new-dir>`.
+- `rust/bin/openpilot-agnos --check-c4-kit <new-dir>` only reads the seven images and the manifest. The existing `--verify` option can switch boot slots on success. Installation and switching slots are separate operations.
 
 ## Phone and Jetson external model
 

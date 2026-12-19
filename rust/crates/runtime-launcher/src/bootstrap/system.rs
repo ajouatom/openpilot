@@ -57,6 +57,15 @@ pub(super) fn enable_recovery_ssh(paths: &Paths) -> Result<(), Error> {
     Ok(())
 }
 
+// Keep this in sync with launch_env.sh, used by the background updater.
+fn installed_agnos_supported(version: &str, model: &str) -> bool {
+    match version.trim_end_matches('\n') {
+        "19.8-carrot-bt1" => true,
+        "20.8-carrot-bt1" => matches!(model, "mici" | "c4" | "tizi" | "c3x"),
+        _ => false,
+    }
+}
+
 pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
     if !paths.system.join("AGNOS").is_file() {
         return Ok(());
@@ -87,20 +96,22 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         .status();
     let confirmation = env::var_os("AGNOS_UPDATE_CONFIRMATION_FILE")
         .map_or_else(|| paths.data.join("agnos-update-confirmed"), Into::into);
-    if fs::read_to_string(paths.system.join("VERSION"))
-        .unwrap_or_default()
-        .trim_end_matches('\n')
-        == "19.8-carrot-bt1"
-    {
-        let _ = fs::remove_file(confirmation);
-        return Ok(());
-    }
     let model =
         fs::read(paths.system.join("sys/firmware/devicetree/base/model")).unwrap_or_default();
     let model = String::from_utf8_lossy(&model)
         .replace(['\0', '\r', '\n'], "")
         .to_lowercase();
     let model = model.strip_prefix("comma ").unwrap_or(&model);
+    let version = fs::read_to_string(paths.system.join("VERSION")).unwrap_or_default();
+    if installed_agnos_supported(&version, model) {
+        let _ = fs::remove_file(confirmation);
+        return Ok(());
+    }
+    if version.trim() == "20.8-carrot-bt1" && model.is_empty() {
+        return Err(Error::Configuration(
+            "Device model unavailable on AGNOS 20.8; refusing automatic OS replacement".into(),
+        ));
+    }
     let filename = if matches!(model, "c3" | "tici") {
         "agnos-tici.json"
     } else {
@@ -150,4 +161,23 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         pause(Duration::from_secs(2), stopped);
     }
     Err(Error::Configuration("AGNOS automatic updater stopped three times; inspect agnos-updater-ui.log and use recovery port 6999".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::installed_agnos_supported;
+
+    #[test]
+    fn only_supported_models_keep_the_installed_20_8_test_image() {
+        for model in ["mici", "c4", "tizi", "c3x", "tici", "c3", "", "c3x-lite"] {
+            assert!(installed_agnos_supported("19.8-carrot-bt1\n", model));
+            assert_eq!(
+                installed_agnos_supported("20.8-carrot-bt1\n", model),
+                matches!(model, "mici" | "c4" | "tizi" | "c3x")
+            );
+            for other in ["20.8", "20.8-carrot-bt10", "20.8-carrot-bt1-dev", ""] {
+                assert!(!installed_agnos_supported(other, model));
+            }
+        }
+    }
 }
