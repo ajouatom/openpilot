@@ -1030,9 +1030,27 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.stockSccFault: {
-    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Front Safety System Fault"),
-    ET.NO_ENTRY: NoEntryAlert("Front Safety System Fault: Check Vehicle"),
-    ET.PERMANENT: NormalPermanentAlert("Front Safety System Fault: Check Vehicle"),
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Controller Fault"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Controller Fault"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Controller Fault"),
+  },
+
+  EventName.stockSccLeadFrozen: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Lead Data Frozen"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Lead Data Frozen"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Lead Data Frozen"),
+  },
+
+  EventName.stockSccLeadUnavailable: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Lead Data Unavailable"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Lead Data Unavailable"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Lead Data Unavailable"),
+  },
+
+  EventName.stockFcaFault: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Forward Collision-Avoidance Fault"),
+    ET.NO_ENTRY: NoEntryAlert("Forward Collision-Avoidance Fault"),
+    ET.PERMANENT: NormalPermanentAlert("Forward Collision-Avoidance Fault"),
   },
 
   EventName.controlsMismatch: {

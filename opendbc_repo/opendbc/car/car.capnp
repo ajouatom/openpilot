@@ -328,6 +328,7 @@ struct CarState {
   stockFcaFaultConfirmed @145 :Bool; # persistent FCA failure or explicit AEB failure
   stockSccLeadUnavailable @146 :Bool; # sustained or repeated loss of SCC11 data
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
+  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
