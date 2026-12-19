@@ -79,7 +79,7 @@
     return { kind, name: kind.toUpperCase() };
   }
 
-  function build(payload, rawState, liveState) {
+  function build(payload, rawState, liveState, { maneuverFresh = true } = {}) {
     // carrotMan reaches us on two paths: the raw HUD stream (rawState, ~20Hz,
     // realtime) and the /api/live_runtime poll (liveState, slow). The raw stream
     // carries the fast-changing fields (desiredSpeed / desiredSource / xSpdType /
@@ -108,7 +108,9 @@
     // decelerating) so the compact HUD always shows the winning source label.
     const desiredSpeed = finite(carrotMan?.desiredSpeed);
     const vSetKph = finite(payload?.vSetKph);
-    const tempVisible = desiredSpeed != null && desiredSpeed > 0 && desiredSpeed < 200;
+    const maneuver = window.CarrotHudDataBridge?.maneuverReason?.(rawFast || carrotMan);
+    const tempVisible = desiredSpeed != null && desiredSpeed > 0 && desiredSpeed < 200
+      && (!maneuver || maneuverFresh);
     const providerPrefix = { naver_v1: "N ", tmap_legacy: "T " }[carrotMan.decelProvider] || "";
 
     return {
@@ -128,7 +130,8 @@
       gap: displayGap(payload?.tfGap ?? payload?.tfBars),
       temp: {
         visible: tempVisible,
-        label: tempVisible ? providerPrefix + String(carrotMan?.desiredSource || "").trim() : "",
+        label: tempVisible ? (maneuver?.label || providerPrefix + String(carrotMan?.desiredSource || "").trim()) : "",
+        maneuver: tempVisible && Boolean(maneuver),
         speed: tempVisible ? displaySpeed(desiredSpeed, isMetric) : "",
         decel: tempVisible && vSetKph != null && desiredSpeed < vSetKph,
       },
