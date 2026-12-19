@@ -43,6 +43,7 @@ def screen():
   view.rect = SimpleNamespace(x=0, y=0, width=540, height=960)
   view._fade_texture = object()
   view._plot_mode = 0
+  view._side_shown = False
   view._alert_renderer.will_render.return_value = (None, False)
   view._render_diagnostics = Mock()
   view._render_diagnostics.values = {}
