@@ -42,9 +42,10 @@
   const CAMERA_STORAGE_KEY = "carrot_vision_camera";
   const ROAD_CAMERA = "road";
   const WIDE_CAMERA = "wideRoad";
-  const DRIVER_CAMERA = "driver";
+  // Carrot Vision has no login, so the driver camera is not offered; an old
+  // saved "driver" choice falls back to the device default.
   const normalizeCamera = (camera) => (
-    camera === ROAD_CAMERA || camera === WIDE_CAMERA || camera === DRIVER_CAMERA ? camera : null
+    camera === ROAD_CAMERA || camera === WIDE_CAMERA ? camera : null
   );
   let cameraOverride = null;
   let defaultCamera = ROAD_CAMERA;
@@ -108,11 +109,7 @@
     selected: () => CARROT_VISION_STATE.camera,
     presented: () => CARROT_VISION_STATE.presentedCamera,
     setDefault(value) {
-      const camera = (value === 1 || value === "1")
-        ? WIDE_CAMERA
-        : (value === 2 || value === "2")
-          ? DRIVER_CAMERA
-          : ROAD_CAMERA;
+      const camera = (value === 1 || value === "1") ? WIDE_CAMERA : ROAD_CAMERA;
       if (defaultCamera === camera) return;
       defaultCamera = camera;
       if (!cameraOverride) {

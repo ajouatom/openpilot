@@ -579,9 +579,9 @@ def test_every_setting_is_reachable_from_the_menu(settings, params):
 def test_carrot_vision_camera_defaults_to_road_and_follows_enable_switch(settings):
   _, by_name, _ = group_index(settings)
   camera = by_name["CarrotVisionCamera"]
-  assert (camera["control"], camera["min"], camera["max"], camera["default"]) == ("select", 0, 2, 0)
-  assert camera["options"]["en"] == ["Road camera", "Wide camera", "Driver camera"]
-  assert all(len(camera["options"][lang]) == 3 for lang in ("ko", "zh"))
+  assert (camera["control"], camera["min"], camera["max"], camera["default"]) == ("select", 0, 1, 0)
+  assert camera["options"]["en"] == ["Road camera", "Wide camera"]
+  assert all(len(camera["options"][lang]) == 2 for lang in ("ko", "zh"))
   assert '{"CarrotVisionCamera", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   categories = build_menu_categories(settings, by_name)
   items = next(section["items"] for category in categories for group in category["groups"]

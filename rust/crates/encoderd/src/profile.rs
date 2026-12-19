@@ -181,8 +181,8 @@ mod tests {
             ),
             (
                 Some(b"driver".as_slice()),
-                Camera::Driver,
-                "livestreamDriverEncodeData",
+                Camera::Road,
+                "livestreamRoadEncodeData",
             ),
         ] {
             assert_eq!(Camera::carrot_vision(selection), camera);

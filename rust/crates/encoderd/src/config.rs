@@ -34,8 +34,9 @@ pub enum Camera {
 impl Camera {
     pub fn carrot_vision(selection: Option<&[u8]>) -> Self {
         match selection {
+            // Carrot Vision never encodes the cabin camera (#637 review):
+            // a "driver" selection is the road camera.
             Some(b"wideRoad") => Self::WideRoad,
-            Some(b"driver") => Self::Driver,
             _ => Self::Road,
         }
     }

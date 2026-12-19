@@ -924,7 +924,6 @@ window.CarrotTranslations.register("en", {
     vision_camera_default: "Device default",
     vision_camera_road: "Road camera",
     vision_camera_wide: "Wide camera",
-    vision_camera_driver: "Driver camera",
     vision_step_recovering: "Reconnecting video",
     vision_stream_busy: "Carrot Vision is active on another device",
     vision_step_failed: "Connection failed",

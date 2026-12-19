@@ -953,7 +953,6 @@ window.CarrotTranslations.register("ko", {
     vision_camera_default: "기기 기본값",
     vision_camera_road: "로드캠",
     vision_camera_wide: "와이드캠",
-    vision_camera_driver: "실내캠",
     vision_step_recovering: "영상 재연결 중",
     vision_stream_busy: "다른 기기에서 당근비전 사용 중",
     vision_step_failed: "연결 실패",

@@ -103,6 +103,20 @@ impl StreamRequest {
         .iter()
         .map(|camera| Camera::parse(camera))
         .collect::<Result<Vec<_>, _>>()?;
+        // Carrot Vision has no login, so anyone on the network could watch the
+        // cabin. It serves the road camera instead (#637 review); the reply's
+        // "camera" field tells the page what it got.
+        let cameras = if carrot {
+            cameras
+                .into_iter()
+                .map(|camera| match camera {
+                    Camera::Driver => Camera::Road,
+                    other => other,
+                })
+                .collect()
+        } else {
+            cameras
+        };
         let client = if carrot {
             normalize(input.get("client_id"))?
         } else {
@@ -169,10 +183,7 @@ mod tests {
 
     #[test]
     fn missing_camera_falls_back_before_creating_the_subscriber() -> Result<(), Error> {
-        for (name, stream) in [
-            ("driver", VisionStream::Driver),
-            ("wideRoad", VisionStream::WideRoad),
-        ] {
+        for (name, stream) in [("wideRoad", VisionStream::WideRoad)] {
             let mut request =
                 StreamRequest::parse(&format!(r#"{{"sdp":"","cameras":["{name}"]}}"#), true)?;
             let expected = Camera::parse(name)?;
@@ -209,8 +220,12 @@ mod tests {
             r#"{"sdp":"","cameras":["driver"],"device_id":"viewer"}"#,
             true,
         )?;
-        assert_eq!(driver.vision_camera(true)?, Some(Camera::Driver));
+        assert_eq!(driver.vision_camera(true)?, Some(Camera::Road));
+        assert_eq!(driver.cameras, [Camera::Road]);
         assert!(road.key("10.0.0.1") == driver.key("10.0.0.3"));
+        // Outside Carrot Vision (the comma stream) the driver camera is kept.
+        let stream = StreamRequest::parse(r#"{"sdp":"","cameras":["driver"]}"#, false)?;
+        assert_eq!(stream.cameras, [Camera::Driver]);
 
         let road_driver = StreamRequest::parse(r#"{"sdp":"","cameras":["road","driver"]}"#, true)?;
         assert!(road_driver.vision_camera(true).is_err());

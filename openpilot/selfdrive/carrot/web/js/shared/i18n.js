@@ -286,7 +286,6 @@ function renderUIText() {
   setText("carrotVisionCameraDefault", s.vision_camera_default || "Device default");
   setText("carrotVisionCameraRoad", s.vision_camera_road || "Road camera");
   setText("carrotVisionCameraWide", s.vision_camera_wide || "Wide camera");
-  setText("carrotVisionCameraDriver", s.vision_camera_driver || "Driver camera");
   setText("btnVisionStop", s.vision_stop || "Stop");
   if (typeof applyRecordFabState === "function") applyRecordFabState();
   window.DriveVisionFacade?.lifecycle?.renderText?.();

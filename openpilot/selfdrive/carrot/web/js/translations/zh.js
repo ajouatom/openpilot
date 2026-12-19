@@ -835,7 +835,6 @@ window.CarrotTranslations.register("zh", {
     vision_camera_default: "设备默认",
     vision_camera_road: "道路摄像头",
     vision_camera_wide: "广角摄像头",
-    vision_camera_driver: "车内摄像头",
     vision_step_recovering: "重新连接视频",
     vision_stream_busy: "另一台设备正在使用 Carrot Vision",
     vision_step_failed: "连接失败",
