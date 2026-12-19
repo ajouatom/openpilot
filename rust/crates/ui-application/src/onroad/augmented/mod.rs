@@ -537,8 +537,10 @@ impl Widget for Road {
                 if self.recording.get() {
                     draw.circle(
                         Point {
-                            x: content.x + compact::layout::SPEED - 7.,
-                            y: content.y + 8.,
+                            // Separate the screen recording dot from both the gear
+                            // badge and the cabin recording mark on the right.
+                            x: content.x + compact::layout::SPEED - 40.,
+                            y: content.y + 7.,
                         },
                         4.0,
                         color(255, 0, 0, 220),

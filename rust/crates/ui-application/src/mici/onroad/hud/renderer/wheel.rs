@@ -1,45 +1,17 @@
 use super::*;
+use crate::mici::onroad::layout::SPEED_HEADER;
 use crate::onroad::model_renderer::math;
 use crate::{
     onroad::{hud::common::WHITE, model_renderer::hsv},
     paint::{color, Image},
 };
-use openpilot_ui_framework::{
-    draw::Ring,
-    geometry::{Point, Rect},
-};
+use openpilot_ui_framework::geometry::{Point, Rect};
 
 const DIM: u32 = color(124, 145, 159, 255);
 const BLINK: u32 = color(55, 239, 120, 255);
 const BLINK_DIM: u32 = color(33, 143, 77, 255);
 const PAUSE: u32 = color(255, 110, 90, 255);
 const UNKNOWN: u32 = color(255, 196, 102, 255);
-
-fn dial(draw: &mut dyn Draw, rect: Rect, active: bool) -> Result<(), Error> {
-    let ink = if active {
-        color(105, 226, 188, 255)
-    } else {
-        DIM
-    };
-    let at = |dx, dy| Point {
-        x: rect.x + 97. + dx,
-        y: rect.y + 17. + dy,
-    };
-    draw.ring(Ring {
-        center: at(0., 0.),
-        inner: 7.8,
-        outer: 9.6,
-        start: 145.,
-        end: 395.,
-        segments: 24,
-        color: ink,
-    })?;
-    for (dx, dy) in [(-6., -6.), (0., -8.), (6., -6.)] {
-        draw.line(at(dx, dy), at(dx * 0.75, dy * 0.75), 1.5, ink)?;
-    }
-    draw.line(at(0., 1.5), at(5., -2.5), 1.65, ink)?;
-    draw.circle(at(0., 1.5), 2.1, ink)
-}
 
 impl Hud {
     pub(super) fn draw_wheel(
@@ -53,13 +25,13 @@ impl Hud {
             self.wheel
         };
         let rect = self.state.rect;
-        let x = rect.x + 42.;
-        let y = rect.y + 16.5 + math::float(self.wheel_y.x);
+        let x = rect.x + 40.;
+        let y = rect.y + SPEED_HEADER * 0.5 + math::float(self.wheel_y.x);
         // The original intent animation needs its own space below the fork
         // notice. It is a request, independent of the two vehicle lamps.
         self.turn.set_rect(Rect {
             x: rect.x + 174.,
-            y: rect.y + 112.,
+            y: rect.y + 129.,
             width: 50.,
             height: 20.,
         });
@@ -67,7 +39,7 @@ impl Hud {
         let alpha = math::byte(self.wheel_alpha.x)?;
         let tint = if self.context.ui.borrow().lat_active {
             hsv::blend(
-                color(0, 255, 0, alpha),
+                color(66, 239, 136, alpha),
                 color(255, 115, 0, alpha),
                 math::clip((self.torque.x.abs() - 0.75) * 4.0, 0.0, 1.0),
             )?
@@ -76,8 +48,8 @@ impl Hud {
         };
         let messages = self.context.messages.borrow();
         let rotation = -messages::car_state(&messages.state)?.get_steering_angle_deg();
-        // Preserve rotation and torque emphasis within the 33 px header.
-        let size = math::float(math::interp(self.torque.x.abs(), &[0.5, 1.0], &[31., 33.])?);
+        // Preserve rotation and torque emphasis within the dedicated speed header.
+        let size = math::float(math::interp(self.torque.x.abs(), &[0.5, 1.0], &[35., 37.])?);
         for (texture, ink) in [(wheel, tint), (self.wheel_cap, WHITE)] {
             paint::image(
                 draw,
@@ -104,7 +76,7 @@ impl Hud {
                 Image {
                     texture: self.exclamation,
                     rect: Rect {
-                        x: x + 17.,
+                        x: x + 18.,
                         y: y - 10.,
                         width: 5.,
                         height: 20.,
@@ -122,10 +94,10 @@ impl Hud {
                 Image {
                     texture: self.wheel_lane,
                     rect: Rect {
-                        x: x - 23.,
-                        y: y - 13.,
-                        width: 46.,
-                        height: 26.,
+                        x: x - 24.,
+                        y: y - 15.75,
+                        width: 48.,
+                        height: 31.5,
                     },
                     tint,
                     rotation: 0.,
@@ -133,11 +105,7 @@ impl Hud {
                 },
             )?;
         }
-        dial(
-            draw,
-            rect,
-            self.engaged && self.cruise_set && !self.critical,
-        )
+        Ok(())
     }
 }
 
@@ -171,7 +139,7 @@ pub(super) fn cancel_arrows(
     } else {
         BLINK_DIM
     };
-    for (x, dir, active) in [(10.5_f32, 1_f32, left), (74., -1., right)] {
+    for (x, dir, active) in [(8_f32, -1_f32, left), (72., 1., right)] {
         let ink = if car.is_none() {
             DIM
         } else if active {
@@ -181,14 +149,14 @@ pub(super) fn cancel_arrows(
         };
         let at = |dx, dy| Point {
             x: rect.x + x + dir * dx,
-            y: rect.y + 16.5 + dy,
+            y: rect.y + SPEED_HEADER * 0.5 + dy,
         };
-        line(at(-3., 0.), at(6., 0.), 4.6, ink)?;
+        line(at(-5., 0.), at(5., 0.), 5., ink)?;
         // Fill the arrowhead from the tip toward the stem.
-        for n in 0u8..6 {
-            let dx = f32::from(n) - 5.;
-            let dy = (f32::from(n) + 0.5) * 0.93;
-            line(at(dx, -dy), at(dx, dy), 1.2, ink)?;
+        for n in 0u8..7 {
+            let dx = 7. - f32::from(n);
+            let dy = f32::from(n) + 0.4;
+            line(at(dx, -dy), at(dx, dy), 1.1, ink)?;
         }
     }
     let point = |x, y| Point {
@@ -196,24 +164,24 @@ pub(super) fn cancel_arrows(
         y: rect.y + y,
     };
     if paused {
-        for x in [7.7, 12.8] {
-            line(point(x, 25.), point(x, 29.), 2.2, PAUSE)?;
+        for x in [5.5, 10.5] {
+            line(point(x, 31.), point(x, 37.), 2.2, PAUSE)?;
         }
     }
     if car.is_none() {
         let mark = [
-            (72., 25.),
-            (73., 24.),
-            (75., 24.),
-            (76., 25.),
-            (76., 26.),
-            (74., 27.),
-            (74., 28.),
+            (70., 32.),
+            (71., 31.),
+            (73., 31.),
+            (74., 32.),
+            (74., 33.),
+            (72., 34.),
+            (72., 35.),
         ];
         for p in mark.windows(2) {
             line(point(p[0].0, p[0].1), point(p[1].0, p[1].1), 1.25, UNKNOWN)?;
         }
-        line(point(74., 29.), point(74., 30.5), 1.4, UNKNOWN)?;
+        line(point(72., 36.), point(72., 37.5), 1.4, UNKNOWN)?;
     }
     Ok(())
 }
@@ -235,8 +203,8 @@ mod tests {
                 ..Rect::default()
             };
             cancel_arrows(sm, top_icons, rect, now, |a, _, width, ink| {
-                assert!((rect.x..rect.x + 119.).contains(&a.x));
-                assert!((rect.y..rect.y + 33.).contains(&a.y));
+                assert!((rect.x..rect.x + 83.).contains(&a.x));
+                assert!((rect.y..rect.y + SPEED_HEADER).contains(&a.y));
                 lines.push((width, ink));
                 Ok(())
             })
@@ -246,7 +214,7 @@ mod tests {
         let stems = |lines: &[(f32, u32)]| {
             lines
                 .iter()
-                .filter_map(|&(width, ink)| (width == 4.6).then_some(ink))
+                .filter_map(|&(width, ink)| (width == 5.).then_some(ink))
                 .collect::<Vec<_>>()
         };
         assert_eq!(stems(&draw(&sm, true, 0.)), [DIM, DIM]);

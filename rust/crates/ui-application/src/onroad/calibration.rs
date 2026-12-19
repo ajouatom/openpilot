@@ -238,31 +238,46 @@ mod tests {
 
     #[test]
     fn c4_camera_and_world_stay_registered_at_both_focal_lengths() -> Result<(), Error> {
-        let mut calibration = Calibration::default();
-        for x in [0., -214., 95.] {
-            let view = layout::viewport(Rect {
-                x,
-                y: 8.,
-                width: 476.,
-                height: 240.,
-            });
-            for (stream, focal) in [(VisionStream::Road, 2648.), (VisionStream::WideRoad, 567.)] {
-                for speed in [0., 20., 36.] {
-                    let (frame, model) = calibration.matrices(view, stream, speed, false)?;
-                    let (w, h) = (f64::from(view.width), f64::from(view.height));
-                    let scale_x = frame[0][0] * w / 1928.;
-                    let scale_y = frame[1][1] * h / 1208.;
-                    assert!((scale_x - scale_y).abs() < 1e-9);
-                    // A point 20 m ahead and 1 m right, through both independent
-                    // paths (the camera's destination rect and model projection).
-                    let p = model.map(|[a, b, c]| 20. * a + b + 0.5 * c);
-                    for (axis, (start, size, delta)) in
-                        [(view.x, w, 1.), (view.y, h, 0.5)].into_iter().enumerate()
-                    {
-                        let camera_pixel = f64::from(start)
-                            + size * 0.5 * (1. + frame[axis][2])
-                            + scale_x * focal * delta / 20.;
-                        assert!((camera_pixel - p[axis] / p[2]).abs() < 1e-6);
+        for (sensor_w, sensor_h, focals) in [
+            (1928., 1208., [2648., 567.]),
+            (1344., 760., [1522. * 0.75, 567. * 0.75]),
+        ] {
+            let mut calibration = Calibration {
+                cameras: Some(focals.map(|focal| Intrinsic {
+                    width: sensor_w,
+                    height: sensor_h,
+                    focal,
+                })),
+                ..Calibration::default()
+            };
+            for x in [0., -214., 95.] {
+                let view = layout::viewport(Rect {
+                    x,
+                    y: 8.,
+                    width: 476.,
+                    height: 240.,
+                });
+                for (stream, focal) in [VisionStream::Road, VisionStream::WideRoad]
+                    .into_iter()
+                    .zip(focals)
+                {
+                    for speed in [0., 20., 36.] {
+                        let (frame, model) = calibration.matrices(view, stream, speed, false)?;
+                        let (w, h) = (f64::from(view.width), f64::from(view.height));
+                        let scale_x = frame[0][0] * w / sensor_w;
+                        let scale_y = frame[1][1] * h / sensor_h;
+                        assert!((scale_x - scale_y).abs() < 1e-9);
+                        // A point 20 m ahead and 1 m right, through both independent
+                        // paths (the camera's destination rect and model projection).
+                        let p = model.map(|[a, b, c]| 20. * a + b + 0.5 * c);
+                        for (axis, (start, size, delta)) in
+                            [(view.x, w, 1.), (view.y, h, 0.5)].into_iter().enumerate()
+                        {
+                            let camera_pixel = f64::from(start)
+                                + size * 0.5 * (1. + frame[axis][2])
+                                + scale_x * focal * delta / 20.;
+                            assert!((camera_pixel - p[axis] / p[2]).abs() < 1e-6);
+                        }
                     }
                 }
             }

@@ -16,30 +16,32 @@ pub(super) fn road_and_route(text: &str) -> (&str, Option<String>) {
     }
 }
 
+pub(super) const CLOCK_WIDTH: f32 = 60.;
+
 pub(super) struct Row {
-    pub x: f64,
-    pub scale: f64,
-    pub bars_x: f64,
+    pub x: f32,
+    pub scale: f32,
+    pub bars_x: f32,
 }
 
-/// Normal: 125..307, followed by 8 CPU and one GPU bar. With the clock,
-/// the readouts move to 177..334. Reserve space for actual reported cores.
-pub(super) fn row(left: f64, right: f64, clock: bool, route: bool, cpus: u32) -> Option<Row> {
-    let x = left + if clock { 52.0 } else { 0.0 };
-    let width = if route { 182.0 } else { 128.0 };
-    let preferred: f64 = if clock { 157.0 / 182.0 } else { 1.0 };
+/// At x=114 the full grid ends at x=301. A clock shifts the grid right and
+/// narrows its cells horizontally while keeping both lines at full height.
+pub(super) fn row(left: f32, right: f32, clock: bool, route: bool, cpus: u32) -> Option<Row> {
+    let x = left + if clock { CLOCK_WIDTH } else { 0. };
+    let width = if route { 187. } else { 124. };
+    let preferred = if clock && route { 155. } else { width };
     let space = right - x;
     if space < width * 0.65 {
         return None;
     }
-    // In a very tight layout, keep the readings and omit bars that do not fit.
+    // Preserve the readings before sacrificing a field to an undersized graph.
     let room = space - usage_bars::min_width(cpus);
     let available = if room >= width * 0.65 { room } else { space };
-    let scale = preferred.min(available / width);
+    let used = available.min(preferred);
     Some(Row {
         x,
-        scale,
-        bars_x: x + width * scale,
+        scale: used / width,
+        bars_x: x + used,
     })
 }
 
@@ -75,15 +77,20 @@ mod tests {
 
     #[test]
     fn link_icons_only_change_the_bars() {
-        for right in [381., 390., 408., 417.] {
-            let plain = row(125., right, false, true, 8).unwrap();
-            assert_eq!((plain.x, plain.bars_x), (125., 307.));
-            let clock = row(125., right, true, true, 8).unwrap();
-            assert_eq!((clock.x, clock.bars_x), (177., 334.));
+        for offset in [-536., 0., 73., 536.] {
+            for right in [406., 410., 415., 419., 435., 439.] {
+                for (clock, route, start, bars) in [
+                    (false, true, 114., 301.),
+                    (true, true, 174., 329.),
+                    (false, false, 114., 238.),
+                    (true, false, 174., 298.),
+                ] {
+                    let r = row(offset + 114., offset + right, clock, route, 8).unwrap();
+                    assert_eq!((r.x, r.bars_x), (offset + start, offset + bars));
+                    assert!(r.bars_x + usage_bars::min_width(8) <= offset + right);
+                }
+            }
         }
-        // A translated HUD and a missing route still use the same grid.
-        let road_only = row(145., 401., false, false, 8).unwrap();
-        assert_eq!((road_only.x, road_only.bars_x), (145., 273.));
-        assert!(row(125., 200., true, true, 8).is_none());
+        assert!(row(114., 200., true, true, 8).is_none());
     }
 }

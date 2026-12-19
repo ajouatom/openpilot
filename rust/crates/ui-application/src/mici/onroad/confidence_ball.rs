@@ -126,12 +126,12 @@ pub(super) fn circle_gradient(
         [top, bottom, bottom, top],
     )?;
     // The black mask around the square gradient extends past its corners.
-    // Keep it inside the rail, clear of both the road and the battery icon.
+    // Clip at the bottom of the ball, before the first voltage digits.
     draw.scissor(Some(Rect {
         x: float(x - 30.),
         y: float(y - 30.),
         width: 60.,
-        height: 60.,
+        height: float(30. + radius + 1.),
     }))?;
     let result = draw.ring(Ring {
         center: Point {

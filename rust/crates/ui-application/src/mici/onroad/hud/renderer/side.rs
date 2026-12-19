@@ -1,49 +1,40 @@
-use super::*;
-use crate::{onroad::model_renderer::math, paint::color, params::Read};
+use super::{side_fit, usage_bars, Hud, TrafficInfo};
+use crate::{
+    mici::onroad::layout::{self, fit_text},
+    onroad::model_renderer::math,
+    paint::color,
+    params::Read,
+    state::messages,
+};
 use chrono::Datelike;
 use openpilot_ui_framework::{
-    draw::TextDraw,
+    draw::Draw,
     geometry::{Point, Rect},
     text::Font,
-    text_layout,
+    text_layout, Error,
 };
 
-const WHITE: u32 = color(246, 250, 251, 255);
-const SOFT: u32 = color(182, 197, 207, 255);
+const WHITE: u32 = color(248, 251, 255, 255);
+const SOFT: u32 = color(195, 211, 221, 255);
 
-/// Header slots are in C4 display pixels. Fit only the overflowing field so
-/// other values do not jump when, e.g., the temperature gains another digit.
-fn field(
-    draw: &mut dyn Draw,
-    value: &str,
-    [left, y, width]: [f64; 3],
-    size: f64,
-    tint: u32,
-) -> Result<(), Error> {
-    if width <= 0. || value.is_empty() {
-        return Ok(());
-    }
-    let measure = draw.measure(Font::Display, value, math::float(size), 0.);
-    let scale = width / f64::from(measure.x).max(width);
-    draw.text(TextDraw {
-        text: value,
-        font: Font::Display,
-        position: Point {
-            x: math::float(left + (width - f64::from(measure.x) * scale) / 2.),
-            y: math::float(y - f64::from(measure.y) * scale / 2.),
+fn divider(draw: &mut dyn Draw, x: f32, top: f32) -> Result<(), Error> {
+    draw.line(
+        Point { x, y: top + 6. },
+        Point {
+            x,
+            y: top + layout::HEADER - 6.,
         },
-        size: math::float(size * scale),
-        spacing: 0.,
-        color: tint,
-    })
+        1.,
+        color(51, 68, 80, 255),
+    )
 }
 
 impl Hud {
     pub(super) fn side(&self, draw: &mut dyn Draw) -> Result<(), Error> {
         let rect = self.state.rect;
-        let left = f64::from(rect.x) + 125.;
-        let y = f64::from(rect.y) + 16.;
-        let right = self.badges_left.min(f64::from(rect.x + rect.width) - 6.);
+        let left = rect.x + layout::SPEED;
+        let mid = rect.y + layout::HEADER / 2.;
+        let right = math::float(self.badges_left).min(rect.x + rect.width - 6.);
         let ui = self.context.ui.borrow();
         let mode = ui.slow.show_date_time;
         let debug = ui.slow.show_debug_ui;
@@ -52,32 +43,40 @@ impl Hud {
         if clock {
             let now = (self.context.now_wall)();
             let stacked = mode == 1;
+            let width = side_fit::CLOCK_WIDTH - 6.;
             if mode != 3 {
                 let time = now.format("%H:%M").to_string();
-                field(
+                fit_text(
                     draw,
                     &time,
-                    [left, if stacked { y - 6. } else { y }, 46.],
-                    if stacked { 15. } else { 18. },
+                    [left + 3., if stacked { mid - 10. } else { mid }, width],
+                    if stacked { 20. } else { 23. },
+                    -0.5,
                     WHITE,
+                    false,
                 )?;
             }
             if mode != 2 {
                 let weekdays = ["월", "화", "수", "목", "금", "토", "일"];
                 let day = now.weekday().num_days_from_monday() as usize;
                 let date = format!("{}({})", now.format("%m-%d"), weekdays[day]);
-                field(
+                fit_text(
                     draw,
                     &date,
-                    [left, if stacked { y + 8. } else { y }, 46.],
-                    if stacked { 10. } else { 13. },
+                    [left + 3., if stacked { mid + 10. } else { mid }, width],
+                    if stacked { 13. } else { 16. },
+                    -0.4,
                     SOFT,
+                    false,
                 )?;
+            }
+            if self.traffic.is_some() || debug != 0 {
+                divider(draw, left + side_fit::CLOCK_WIDTH - 0.5, rect.y)?;
             }
         }
         if let Some((lamp, remain, _)) = &self.traffic {
-            let x = left + if clock { 52. } else { 0. };
-            return traffic(draw, [x, y, right], lamp, remain);
+            let x = left + if clock { side_fit::CLOCK_WIDTH } else { 0. };
+            return traffic(draw, [x + 5., mid, right], lamp, remain);
         }
         if debug == 0 {
             return Ok(());
@@ -93,11 +92,7 @@ impl Hud {
             .map_err(crate::Error::from)?;
         let (road, route) = side_fit::road_and_route(road);
         if !road.is_empty() && !self.lane_notice {
-            road_name(
-                draw,
-                road,
-                [f64::from(rect.x) + 127., f64::from(rect.y) + 75.],
-            )?;
+            road_name(draw, road, [left + 5., rect.y + 97.])?;
         }
         let Some(row) = side_fit::row(left, right, clock, route.is_some(), usage.len()) else {
             return Ok(());
@@ -107,32 +102,36 @@ impl Hud {
         let cpu = if temps.is_empty() || !mean.is_finite() {
             "--".into()
         } else {
-            format!("{mean:.0}°")
+            format!("{mean:.0}")
         };
         let ratio = format!(
             "{:.1}",
             messages::live_parameters(&messages.state)?.get_steer_ratio()
         );
-        let mut cell = |value: &str, offset: f64, width: f64, size: f64, tint| {
-            field(
-                draw,
-                value,
-                [row.x + row.scale * offset, y, width * row.scale],
-                size * row.scale,
-                tint,
-            )
+        divider(draw, row.x + 53.5 * row.scale, rect.y)?;
+        if route.is_some() {
+            divider(draw, row.x + 116.5 * row.scale, rect.y)?;
+        }
+        // Fixed column centers keep short and three-digit readings aligned.
+        let mut cell = |label: &str, value: &str, center: f32, widths: [f32; 2], spacing| {
+            let slot = |y, width: f32| {
+                [
+                    row.x + (center - width / 2.) * row.scale,
+                    rect.y + y,
+                    width * row.scale,
+                ]
+            };
+            fit_text(draw, label, slot(9.5, widths[0]), 16., spacing, SOFT, false)?;
+            fit_text(draw, value, slot(32.5, widths[1]), 24., -0.65, WHITE, false)
         };
-        cell("CPU", 0., 25., 12., SOFT)?;
-        cell(&cpu, 29., 29., 15., WHITE)?;
-        cell("SR", 68., 17., 12., SOFT)?;
-        cell(&ratio, 89., 30., 15., WHITE)?;
+        cell("CPU", &cpu, 26.56, [42., 44.], 0.)?;
+        cell("SR", &ratio, 85.36, [50., 50.], 0.)?;
         if let Some(route) = route {
-            cell("rte", 127., 17., 12.5, SOFT)?;
-            cell(&route, 148., 25., 15., WHITE)?;
+            cell("Route", &route, 148.6, [48., 44.], -0.4)?;
         }
         usage_bars::paint(
             draw,
-            [row.bars_x, y - 9.],
+            [row.bars_x, rect.y + 4.],
             right,
             usage,
             device.get_gpu_usage_percent(),
@@ -211,35 +210,36 @@ impl Hud {
     }
 }
 
-fn road_name(draw: &mut dyn Draw, road: &str, [x, y]: [f64; 2]) -> Result<(), Error> {
+fn road_name(draw: &mut dyn Draw, road: &str, [x, y]: [f32; 2]) -> Result<(), Error> {
+    // 119..310, below the turn badge and clear of the driver monitor.
     let font = 13.;
     let road = text_layout::elide(
         draw,
         Font::Display,
         road,
-        font / draw.font_scale(),
+        f64::from(font) / draw.font_scale(),
         0.,
-        170.,
+        179.,
         false,
     );
-    let width = f64::from(draw.measure(Font::Display, &road, math::float(font), 0.).x).min(170.);
+    let width = draw.measure(Font::Display, &road, font, 0.).x.min(179.);
     draw.rounded(
         Rect {
-            x: math::float(x),
-            y: math::float(y),
-            width: math::float(width + 12.),
+            x,
+            y,
+            width: width + 12.,
             height: 18.,
         },
         0.4,
         color(9, 18, 25, 225),
     )?;
-    field(draw, &road, [x + 6., y + 9., width], font, WHITE)
+    fit_text(draw, &road, [x + 6., y + 9., width], font, 0., WHITE, false)
 }
 
 /// A live countdown takes the debug row, never the status icons or the clock.
 fn traffic(
     draw: &mut dyn Draw,
-    [x, y, right]: [f64; 3],
+    [x, y, right]: [f32; 3],
     lamp: &str,
     remain: &str,
 ) -> Result<(), Error> {
@@ -252,41 +252,47 @@ fn traffic(
         "uturn" => ("유턴", Some("U"), color(255, 220, 80, 255)),
         _ => return Ok(()),
     };
-    let scale = ((right - x) / 132.).clamp(0., 1.);
+    let scale = ((right - x) / 166.).clamp(0., 1.);
     if scale <= 0. {
         return Ok(());
     }
     if let Some(mark) = mark {
-        field(draw, mark, [x, y, 21. * scale], 21. * scale, tint)?;
+        fit_text(draw, mark, [x, y, 28. * scale], 26., 0., tint, false)?;
     } else {
         draw.circle(
             Point {
-                x: math::float(x + 10. * scale),
-                y: math::float(y),
+                x: x + 14. * scale,
+                y,
             },
-            math::float(8. * scale),
+            10. * scale,
             tint,
         )?;
     }
-    field(
+    fit_text(
         draw,
         label,
-        [x + 23. * scale, y, 44. * scale],
-        15. * scale,
+        [x + 30. * scale, y, 56. * scale],
+        19.,
+        0.,
         WHITE,
+        false,
     )?;
-    field(
+    fit_text(
         draw,
         remain,
-        [x + 70. * scale, y, 44. * scale],
-        23. * scale,
+        [x + 90. * scale, y, 54. * scale],
+        29.,
+        -0.65,
         tint,
+        false,
     )?;
-    field(
+    fit_text(
         draw,
         "초",
-        [x + 116. * scale, y, 16. * scale],
-        14. * scale,
+        [x + 146. * scale, y, 20. * scale],
+        17.,
+        0.,
         SOFT,
+        false,
     )
 }

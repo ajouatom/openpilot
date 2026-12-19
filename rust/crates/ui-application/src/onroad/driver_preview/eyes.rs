@@ -249,7 +249,7 @@ pub fn shapes(frame: &Frame, [x, y, width, height]: [f64; 4], compact: bool) -> 
     // Keep the existing eye size in the shallower C4 slot. Only the
     // unused space above/below the eyes and label changes.
     let (scale, center) = if compact {
-        ((width / 154.).min((height - label_h) / 84.), 0.54)
+        ((width / 146.).min((height - label_h) / 84.), 0.54)
     } else {
         ((width / 154.).min((height - label_h - 8.) / 90.), 0.47)
     };
@@ -439,10 +439,10 @@ mod tests {
         let [x, y, w, h] = policy::rect(300.0, 30.0, 1830.0, 1020.0, false);
         assert!(x + w < 300.0 + 350.0 && y > 30.0 + 190.0 && y + h < 30.0 + 600.0);
         let [x, y, w, h] = policy::rect(536.0, 0.0, 536.0, 240.0, true);
-        assert_eq!((w, h), (84., 64.));
-        assert_eq!(x + w * 0.5, 536. + 433.);
+        assert_eq!((w, h), (76., 62.));
+        assert_eq!(x + w * 0.5, 536. + 438.);
         assert!(x + w <= 536. + 476.);
-        assert_eq!((y, y + h), (33., 97.));
+        assert_eq!((y, y + h), (46., 108.));
     }
 
     #[test]

@@ -112,14 +112,14 @@ pub fn styled(
 
 /// Small C4 status marks. The OBD strip and edge warnings keep their own space.
 pub(crate) fn status_box(hud: Rect, next: Option<Rect>) -> Rect {
-    // Centres on C4: x=445 (phone), 421 (NOO), 397 (Wi-Fi).
-    // No placeholder for absent badges. Leave the last 20px for recording.
-    let right = next.map_or(hud.x + hud.width - 22., |r| r.x - 6.);
+    // From the right: recording (x=467), phone (453), route (435).
+    // A missing phone frees a slot for the route badge.
+    let right = next.map_or(hud.x + hud.width - 15., |r| r.x - 2.);
     Rect {
-        x: right - 18.,
-        y: hud.y + 7.,
-        width: 18.,
-        height: 18.,
+        x: right - 16.,
+        y: hud.y + crate::mici::onroad::layout::HEADER * 0.5 - 8.,
+        width: 16.,
+        height: 16.,
     }
 }
 
@@ -397,11 +397,12 @@ mod tests {
         };
         let phone = super::status_box(hud, None);
         let route = super::status_box(hud, Some(phone));
-        let wifi = super::status_box(hud, Some(route));
+        assert_eq!(
+            (phone.x + 8., phone.y + 8., route.x + 8.),
+            (453., 23., 435.)
+        );
         assert_eq!(phone.y, route.y);
-        assert_eq!(wifi.y, route.y);
-        assert!(wifi.x + wifi.width < route.x && wifi.x > 330.);
-        assert!(route.x + route.width < phone.x && phone.x + phone.width <= 454.);
+        assert!(route.x + route.width < phone.x && phone.x + phone.width <= 461.);
         assert!(super::phone_mark("Android", "active", false));
         assert!(super::phone_mark("Android READY", "ready", false));
         assert!(!super::phone_mark("Android HOT", "loading", false));

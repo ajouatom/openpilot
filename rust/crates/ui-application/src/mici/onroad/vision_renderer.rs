@@ -193,9 +193,9 @@ impl Widget for VisionRenderer {
                 draw.rounded_segments(
                     Rect {
                         x: float(x),
-                        y: float(f64::from(rect.y) + 64.0),
+                        y: rect.y + 70.,
                         width: 6.0,
-                        height: 56.0,
+                        height: 54.,
                     },
                     0.8,
                     6,
@@ -207,7 +207,7 @@ impl Widget for VisionRenderer {
                 } else {
                     f64::from(rect.x) + f64::from(rect.width) - 45.0
                 };
-                Self::text(draw, "BSD", x, f64::from(rect.y) + 66.0, tint, 12.0, 110.0)?;
+                Self::text(draw, "BSD", x, f64::from(rect.y) + 71., tint, 13., 32.)?;
             }
         }
         if !ui.slow.share_data {
@@ -216,7 +216,7 @@ impl Widget for VisionRenderer {
         let state = self.display_state();
         // Keep both BSD edges clear and leave the driver's eyes in the upper right.
         let card = Rect {
-            x: rect.x + 8.,
+            x: rect.x + 12.,
             y: rect.y + rect.height - 85.,
             width: 84.0,
             height: 78.0,

@@ -18,7 +18,6 @@ impl Alerts {
         layout: &Layout,
     ) -> Result<(), Error> {
         use super::super::layout::{HEADER, LANE_GUIDANCE, SPEED};
-        use openpilot_ui_framework::{draw::TextDraw, geometry::Point, text::Font};
         let rect = Rect {
             x: self.state.rect.x + SPEED,
             y: self.state.rect.y + HEADER,
@@ -42,22 +41,15 @@ impl Alerts {
             (&alert.text1, if subtitle { 18. } else { 30. }, 22.),
             (&alert.text2, 43., 16.),
         ] {
-            if value.is_empty() {
-                continue;
-            }
-            let measured = draw.measure(Font::Display, value, px, 0.);
-            let factor = width / measured.x.max(width);
-            draw.text(TextDraw {
-                font: Font::Display,
-                text: value,
-                position: Point {
-                    x,
-                    y: rect.y + dy - measured.y * factor * 0.5,
-                },
-                size: px * factor,
-                spacing: 0.,
-                color: color(255, 255, 255, alpha),
-            })?;
+            super::super::layout::fit_text(
+                draw,
+                value,
+                [x, rect.y + dy, width],
+                px,
+                0.,
+                color(255, 255, 255, alpha),
+                false,
+            )?;
         }
         Ok(())
     }

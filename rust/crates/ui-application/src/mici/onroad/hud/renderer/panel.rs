@@ -1,30 +1,27 @@
-//! Fixed 119 × 240 C4 speed rail. Road notices live in camera coordinates,
-//! to the right of this rail and below the diagnostics row.
+//! C4 speed rail. TGT changes the layout only when its number is shown.
+//! The navigation notice uses the camera area below the diagnostic row.
 use super::*;
 use crate::{
-    mici::onroad::layout::{HEADER, SPEED},
-    onroad::hud::{
-        common::WHITE,
-        presentation::{self, SetSpeed},
-        slots,
-    },
+    mici::onroad::layout::{fit_text, HEADER, LANE_GUIDANCE, SPEED, SPEED_HEADER},
+    onroad::hud::presentation::{self, SetSpeed},
     paint::color,
     params::Read,
 };
-use openpilot_ui_framework::{
-    draw::TextDraw,
-    geometry::{Point, Rect},
-    text::Font,
-};
+use openpilot_ui_framework::geometry::{Point, Rect};
 
 const INK: u32 = color(9, 18, 25, 255);
-const SOFT: u32 = color(182, 197, 207, 255);
-const MINT: u32 = color(105, 226, 188, 255);
-const AMBER: u32 = color(255, 196, 102, 255);
-const NOTICE: u32 = color(9, 18, 25, 224);
+const WHITE: u32 = color(248, 251, 255, 255);
+const SOFT: u32 = color(195, 211, 221, 255);
+const MINT: u32 = color(100, 228, 190, 255);
+const AMBER: u32 = color(255, 189, 88, 255);
+const LAVENDER: u32 = color(199, 125, 255, 255);
+const RED: u32 = color(255, 114, 106, 255);
+const DIVIDER: u32 = color(56, 80, 92, 255);
+const FOOTER: f32 = 199.5;
 
+// The change animation lives on the common divider in either SET layout.
 pub(super) fn set_label(rect: Rect) -> [f64; 2] {
-    [f64::from(rect.x) + 59., f64::from(rect.y) + 128.]
+    [f64::from(rect.x + SPEED * 0.5), f64::from(rect.y + FOOTER)]
 }
 
 fn distinct_target(speeds: &SetSpeed<'_>, active: bool, scale: f64) -> Option<f64> {
@@ -38,6 +35,18 @@ fn distinct_target(speeds: &SetSpeed<'_>, active: bool, scale: f64) -> Option<f6
 fn calibrated_speed(ego_ms: f64, ratio: f64, scale: f64) -> Option<f64> {
     (ego_ms.is_finite() && (0.90..=1.05).contains(&ratio))
         .then(|| ego_ms.max(0.) * 3.6 * ratio * scale)
+}
+
+// The target stays amber on a matching cap. Preserve the source distinction
+// on its reason (e.g. vehicle navigation vs external guidance).
+fn reason_ink(mode: u8) -> u32 {
+    use presentation::ColorMode;
+    match mode {
+        m if m == ColorMode::Vehicle.code() => LAVENDER,
+        m if m == ColorMode::Eco.code() => MINT,
+        m if m == ColorMode::External.code() => color(244, 172, 54, 255),
+        _ => AMBER,
+    }
 }
 
 fn reason_label(label: &str, ko: bool) -> &str {
@@ -62,121 +71,136 @@ fn reason_label(label: &str, ko: bool) -> &str {
     }
 }
 
-// Fixed logical pixel slots, measured with the actual display font. Large
-// values shrink in place, so their neighbours never move between frames.
-fn label(
-    draw: &mut dyn Draw,
-    text: &str,
-    [x, y, width]: [f32; 3],
-    px: f32,
-    tint: u32,
-    right: bool,
-) -> Result<(), Error> {
-    if text.is_empty() {
-        return Ok(());
-    }
-    let font = Font::Display;
-    let measured = draw.measure(font, text, px, 0.);
-    let factor = width / measured.x.max(width);
-    let offset = measured.x * factor * if right { 1. } else { 0.5 };
-    draw.text(TextDraw {
-        font,
-        text,
-        position: Point {
-            x: x - offset,
-            y: y - measured.y * factor * 0.5,
-        },
-        size: px * factor,
-        spacing: 0.,
-        color: tint,
-    })
-}
-
-fn gear_row(draw: &mut dyn Draw, rect: Rect, gear: &str, gap: i64) -> Result<(), Error> {
-    let (x, y) = (rect.x, rect.y);
+fn gear_badge(draw: &mut dyn Draw, rect: Rect, gear: &str) -> Result<(), Error> {
+    let x = rect.x + SPEED - 31.;
     draw.rounded(
         Rect {
-            x: x + 8.,
-            y: y + 202.,
-            width: 29.,
-            height: 29.,
+            x,
+            y: rect.y + 6.,
+            width: 27.,
+            height: 30.,
         },
-        0.4,
-        color(36, 55, 64, 255),
+        10. / 27.,
+        color(39, 59, 71, 255),
     )?;
-    label(draw, gear, [x + 22.5, y + 216.5, 25.], 22., WHITE, false)?;
-
-    let at = |dx, dy| Point {
-        x: x + dx,
-        y: y + dy,
-    };
-    // Rear of the lead car, followed by the selected following distance.
-    for (dx, dy, w, h, c) in [
-        (49., 215., 16., 7., SOFT),
-        (50., 221., 3., 2., SOFT),
-        (61., 221., 3., 2., SOFT),
-        (51., 217., 3., 1.5, INK),
-        (60., 217., 3., 1.5, INK),
-    ] {
-        draw.rounded(
-            Rect {
-                x: x + dx,
-                y: y + dy,
-                width: w,
-                height: h,
-            },
-            0.4,
-            c,
-        )?;
-    }
-    for (a, b) in [
-        (at(50., 216.), at(52., 211.)),
-        (at(52., 211.), at(62., 211.)),
-        (at(62., 211.), at(64., 216.)),
-    ] {
-        draw.line(a, b, 1.8, SOFT)?;
-    }
-    label(
+    fit_text(
         draw,
-        &gap.to_string(),
-        [x + 79., y + 217., 19.],
-        22.,
+        gear,
+        [x + 1., rect.y + 20.5, 25.],
+        28.,
+        -1.,
         WHITE,
         false,
-    )?;
-    for i in 0u8..4 {
-        draw.rounded(
-            Rect {
-                x: x + 91. + f32::from(i) * 5.5,
-                y: y + 209.,
-                width: 3.65,
-                height: 16.,
-            },
-            0.5,
-            if i64::from(i) < gap {
-                MINT
-            } else {
-                color(52, 71, 85, 255)
-            },
+    )
+}
+
+fn gap_text(personality: Option<i32>) -> &'static str {
+    match personality {
+        Some(0) => "1",
+        Some(1) => "2",
+        Some(2) => "3",
+        Some(3) => "4",
+        _ => "-",
+    }
+}
+
+fn footer(
+    draw: &mut dyn Draw,
+    rect: Rect,
+    mode: &str,
+    tint: u32,
+    status: Option<(&str, u32)>,
+    gap: &str,
+) -> Result<(), Error> {
+    let (x, y) = (rect.x, rect.y);
+    let border = SPEED - 27.;
+    let width = if status.is_some() { 29. } else { border - 8. };
+    // Keep the hold indication readable even beside a connected navigator.
+    if let Some(kind) = mode.strip_suffix(" hold") {
+        for (text, dy) in [(kind, 211.), ("hold", 227.)] {
+            fit_text(draw, text, [x + 2., y + dy, width], 15., -0.55, tint, false)?;
+        }
+    } else if !mode.is_empty() {
+        let size = if mode == "carrot" { 16. } else { 19. };
+        fit_text(
+            draw,
+            mode,
+            [x + 2., y + 219., width],
+            size,
+            -0.75,
+            tint,
+            false,
         )?;
     }
-    Ok(())
+    if let Some((name, ink)) = status {
+        let (offset, space) = if mode.is_empty() {
+            (2., border - 8.)
+        } else {
+            (10. + width, border - width - 17.)
+        };
+        fit_text(
+            draw,
+            name,
+            [x + offset, y + 219., space],
+            21.,
+            -0.35,
+            ink,
+            false,
+        )?;
+    }
+    let bx = x + border;
+    draw.rounded(
+        Rect {
+            x: bx,
+            y: y + 207.,
+            width: 24.,
+            height: 25.,
+        },
+        0.25,
+        color(189, 210, 220, 255),
+    )?;
+    draw.rounded(
+        Rect {
+            x: bx + 1.,
+            y: y + 208.,
+            width: 22.,
+            height: 23.,
+        },
+        4. / 22.,
+        INK,
+    )?;
+    fit_text(draw, gap, [bx + 1., y + 219., 22.], 23., 0., WHITE, false)
 }
 
 impl Hud {
-    fn gps_row(&self, draw: &mut dyn Draw, metric: bool, scale: f64) -> Result<(), Error> {
+    fn gps_row(
+        &self,
+        draw: &mut dyn Draw,
+        metric: bool,
+        scale: f64,
+        compact: bool,
+    ) -> Result<(), Error> {
         let rect = self.state.rect;
-        let (x, y) = (rect.x, rect.y + 106.);
+        let x = rect.x;
+        let y = rect.y + if compact { 111. } else { 119. };
         let unit = if metric { "km/h" } else { "mph" };
         let ui = self.context.ui.borrow();
         let slow = &ui.slow;
         if !(ui.started && slow.gps_speed_calib) {
-            return label(draw, unit, [x + 59., y, 102.], 14., SOFT, false);
+            return fit_text(draw, unit, [x + 3., y, SPEED - 6.], 19., -0.4, SOFT, false);
         }
         let ratio = slow.gps_speed_ratio;
         if ratio <= 0. {
             let progress = speed_calib::calibrating_text(true, ratio, slow.gps_speed_samples);
-            return label(draw, &progress, [x + 59., y, 108.], 14., AMBER, false);
+            return fit_text(
+                draw,
+                &progress,
+                [x + 3., y, SPEED - 6.],
+                17.,
+                -0.5,
+                AMBER,
+                false,
+            );
         }
         let messages = self.context.messages.borrow();
         let topic = messages
@@ -194,74 +218,42 @@ impl Hud {
             None
         };
         let value = reading.map_or_else(|| "--".into(), |v| format!("{v:.0}"));
-        label(
+
+        fit_text(
             draw,
             "GPS",
-            [x + 21., y + 1., 28.],
-            14.,
-            color(191, 212, 223, 255),
+            [x + 3., y - 7., 31.],
+            if compact { 16. } else { 19. },
+            -0.6,
+            SOFT,
             false,
         )?;
-        label(
+        fit_text(
+            draw,
+            unit,
+            [x + 3., y + 9., 31.],
+            if compact { 12. } else { 14. },
+            -0.4,
+            SOFT,
+            false,
+        )?;
+        fit_text(
             draw,
             &value,
-            [x + 57., y, 39.],
-            24.,
-            color(216, 231, 238, 255),
-            false,
-        )?;
-        label(draw, unit, [x + 113., y + 1., 34.], 13., SOFT, true)
+            [x + 40., y, SPEED - 44.],
+            if compact { 36. } else { 45. },
+            -1.3,
+            WHITE,
+            true,
+        )
     }
 
     pub(super) fn panel(&self, draw: &mut dyn Draw) -> Result<(), Error> {
         let rect = self.state.rect;
         let (x, y) = (rect.x, rect.y);
-        draw.rounded(
-            Rect {
-                width: SPEED,
-                ..rect
-            },
-            0.,
-            INK,
-        )?;
-        let at = |dx, dy| Point {
-            x: x + dx,
-            y: y + dy,
-        };
-        let divider = color(54, 76, 86, 255);
-        draw.line(
-            at(SPEED - 0.5, 0.),
-            at(SPEED - 0.5, rect.height),
-            1.,
-            divider,
-        )?;
-        for (inset, dy) in [(0., HEADER + 0.5), (9., 122.5), (9., 194.5)] {
-            draw.line(at(inset, dy), at(SPEED - inset, dy), 1.2, divider)?;
-        }
-        let speed = if self.debug_speed {
-            "123".into()
-        } else {
-            format!("{:.0}", self.speed)
-        };
-        label(draw, &speed, [x + 59., y + 65., 110.], 65., WHITE, false)?;
         let metric = self.context.ui.borrow().realtime.value.is_metric;
-        let speed_scale = if metric { 1.0 } else { 0.621371 };
-        self.gps_row(draw, metric, speed_scale)?;
+        let speed_scale = if metric { 1. } else { 0.621371 };
         let active = self.engaged && self.cruise_set;
-        let set = if self.debug_speed {
-            "123".into()
-        } else if active {
-            format!("{:.0}", self.set_speed * speed_scale)
-        } else {
-            "--".into()
-        };
-        let tone = if active || self.debug_speed {
-            MINT
-        } else {
-            SOFT
-        };
-        label(draw, "SET", [x + 25.5, y + 146., 33.], 18., tone, false)?;
-        label(draw, &set, [x + 110., y + 142., 65.], 37., tone, true)?;
         let messages = self.context.messages.borrow();
         let man = messages::carrot_man(&messages.state)?;
         let source = man
@@ -290,59 +282,98 @@ impl Hud {
         } else {
             distinct_target(&speeds, active && plan.alive && plan.valid, speed_scale)
         };
+
+        let compact = target.is_some();
+        draw.rounded(
+            Rect {
+                width: SPEED,
+                ..rect
+            },
+            0.,
+            INK,
+        )?;
+        let at = |dx, dy| Point {
+            x: x + dx,
+            y: y + dy,
+        };
+        draw.line(
+            at(SPEED - 0.5, 0.),
+            at(SPEED - 0.5, rect.height),
+            1.,
+            DIVIDER,
+        )?;
+        let gps_divider = if compact { 128.5 } else { 141.5 };
+        for (inset, dy) in [(0., SPEED_HEADER - 0.5), (5., gps_divider), (5., FOOTER)] {
+            draw.line(at(inset, dy), at(SPEED - inset, dy), 1., DIVIDER)?;
+        }
+        gear_badge(draw, rect, &common::gear(&self.context)?)?;
+        let speed = if self.debug_speed {
+            "123".into()
+        } else {
+            format!("{:.0}", self.speed)
+        };
+        fit_text(
+            draw,
+            &speed,
+            [x + 3., y + 69., SPEED - 6.],
+            67.,
+            -2.,
+            WHITE,
+            false,
+        )?;
+        self.gps_row(draw, metric, speed_scale, compact)?;
+        let set = if self.debug_speed {
+            "123".into()
+        } else if active {
+            format!("{:.0}", self.set_speed * speed_scale)
+        } else {
+            "--".into()
+        };
+        let tone = if active || self.debug_speed {
+            MINT
+        } else {
+            SOFT
+        };
+        let row = y + if compact { 147. } else { 169. };
+        fit_text(draw, "SET", [x + 3., row + 3., 32.], 21., -0.7, tone, false)?;
+        fit_text(
+            draw,
+            &set,
+            [x + 41., row, SPEED - 45.],
+            if compact { 43. } else { 46. },
+            -1.45,
+            tone,
+            true,
+        )?;
         if let Some(target) = target {
-            // The plan already includes temporary caps. Never substitute the preview speed.
+            // Never display a preview as the current plan's target or reason.
             let reason = speeds.compute();
             let matches = reason.active && (target - reason.speed_kph).abs() < 0.5;
-            let tint = if matches {
-                match reason.speed_color_mode {
-                    2 => AMBER,
-                    3 => slots::LAVENDER,
-                    4 => color(244, 172, 54, 230),
-                    _ => MINT,
-                }
-            } else {
-                WHITE
-            };
-
             let number = format!("{:.0}", target * speed_scale);
-            let digits = if number.len() >= 3 { 42. } else { 31. };
-            label(draw, "TGT", [x + 22.5, y + 177., 27.], 14., tint, false)?;
-            label(draw, &number, [x + 110., y + 175., digits], 25., tint, true)?;
+            let ink = if matches { AMBER } else { WHITE };
+            fit_text(draw, "TGT", [x + 3., y + 182., 29.], 19., -0.7, ink, false)?;
             if matches {
                 let ko = self.context.translations.update(|t| t.language() == "ko");
-                let width = 68. - digits;
-                label(
+                fit_text(
                     draw,
                     reason_label(&reason.label, ko),
-                    [x + 39. + width * 0.5, y + 177., width],
-                    14.,
-                    tint,
+                    [x + 38., y + 182., 26.],
+                    16.,
+                    -0.7,
+                    reason_ink(reason.speed_color_mode),
                     false,
                 )?;
             }
-        }
-        let gap = self
-            .context
-            .params
-            .integer("LongitudinalPersonality")
-            .map_or(8, |value| i64::from(value) + 1);
-        gear_row(draw, rect, &common::gear(&self.context)?, gap)?;
-        if !self.top_icons && !self.lane_notice {
-            return Ok(());
-        }
-        // Guidance is independent of SET and TGT. A fork must remain visible
-        // even when there is no active target cap.
-        let kind = u64::from(man.get_vehicle_navi_junction_type());
-        let side = u64::from(man.get_vehicle_navi_junction_side());
-        let junction = presentation::vehicle_navi_junction(
-            kind,
-            side,
-            f64::from(man.get_vehicle_navi_junction_distance()),
-        );
-        if let Some((_, distance)) = junction.rsplit_once(' ') {
-            let ko = self.context.translations.update(|t| t.language() == "ko");
-            junction_badge(draw, rect, kind, side, distance, ko, self.lane_notice)?;
+            let size = if number.len() >= 3 { 28. } else { 33. };
+            fit_text(
+                draw,
+                &number,
+                [x + 70., y + 181., SPEED - 74.],
+                size,
+                -0.65,
+                ink,
+                true,
+            )?;
         }
         let topic = messages
             .state
@@ -358,61 +389,56 @@ impl Hud {
         // navigation_status_presentation: any external navigation connection
         // shows NAVI, else available stock navigation vNAVI (no guidance state).
         let status = if presentation::external_connected(remote, connected) {
-            Some(("NAVI", color(244, 172, 54, 230)))
+            Some(("NAVI", AMBER))
         } else {
-            man.get_vehicle_navi_available().then_some(("vNAVI", MINT))
+            man.get_vehicle_navi_available()
+                .then_some(("vNAVI", LAVENDER))
         };
 
-        drop(messages);
+        let gap = gap_text(self.context.params.integer("LongitudinalPersonality").ok());
         let (mode, tint) = if self.debug_speed {
-            ("safe".into(), MINT)
+            ("safe".into(), AMBER)
         } else {
             common::driving_mode(&self.context)?
         };
-        if mode.is_empty() && status.is_none() {
+        // Use the common status precedence and translations with the C4 palette.
+        let tint = match tint.to_le_bytes() {
+            [0, 255, 0, _] => MINT,
+            [255, 165, 0, _] => AMBER,
+            [255, 0, 0, _] => RED,
+            [255, 255, 255, _] => WHITE,
+            _ => tint,
+        };
+        footer(draw, rect, &mode, tint, status, gap)?;
+        if !self.top_icons && !self.lane_notice {
             return Ok(());
         }
-        let mode_width = if mode.is_empty() {
-            0.
-        } else {
-            draw.measure(Font::Display, &mode, 12., 0.)
-                .x
-                .clamp(25., 59.)
-                + 10.
-        };
-        let nav_width = if status.is_some() { 38. } else { 0. };
-        let width = mode_width + nav_width;
-        let edge = x + if self.lane_notice { 469. } else { 397. };
-        let top = y + if self.lane_notice { 68. } else { 40. };
-        let left = edge - width;
-        draw.rounded(
-            Rect {
-                x: left,
-                y: top,
-                width,
-                height: 23.,
-            },
-            0.42,
-            NOTICE,
-        )?;
-        if !mode.is_empty() {
-            label(
-                draw,
-                &mode,
-                [left + mode_width * 0.5, top + 11.5, mode_width - 8.],
-                12.,
-                tint,
-                false,
-            )?;
-        }
-        if let Some((text, tint)) = status {
-            label(draw, text, [edge - 4., top + 11.5, 33.], 12., tint, true)?;
+        // Guidance does not depend on whether the target row is visible.
+        let kind = u64::from(man.get_vehicle_navi_junction_type());
+        let side = u64::from(man.get_vehicle_navi_junction_side());
+        let junction = presentation::vehicle_navi_junction(
+            kind,
+            side,
+            f64::from(man.get_vehicle_navi_junction_distance()),
+        );
+        if let Some((_, distance)) = junction.rsplit_once(' ') {
+            let ko = self.context.translations.update(|t| t.language() == "ko");
+            junction_badge(draw, rect, kind, side, distance, ko, self.lane_notice)?;
         }
         Ok(())
     }
 }
 
-// Draw a mirrored split or merge only when the source supplied a side.
+fn junction_rect(rect: Rect, beside_lane: bool) -> Rect {
+    let left = SPEED + if beside_lane { LANE_GUIDANCE } else { 5. };
+    Rect {
+        x: rect.x + left,
+        y: rect.y + HEADER + 8.,
+        width: if beside_lane { rect.width - left } else { 208. },
+        height: 40.,
+    }
+}
+
 fn junction_badge(
     draw: &mut dyn Draw,
     rect: Rect,
@@ -422,12 +448,9 @@ fn junction_badge(
     ko: bool,
     beside_lane: bool,
 ) -> Result<(), Error> {
-    let (x, y, width) = if beside_lane {
-        let left = SPEED + crate::mici::onroad::layout::LANE_GUIDANCE + 4.;
-        (rect.x + left, rect.y + HEADER + 2., rect.width - left - 6.)
-    } else {
-        (rect.x + SPEED + 8., rect.y + HEADER + 8., 157.)
-    };
+    let badge = junction_rect(rect, beside_lane);
+    let (x, y) = (badge.x, badge.y);
+    draw.rounded(badge, 0.3, color(11, 21, 32, 255))?;
     let name = match (kind, ko) {
         (1, true) => "분기",
         (2, true) => "합류",
@@ -441,58 +464,114 @@ fn junction_badge(
         (2, false) => "R ",
         _ => "",
     };
-    let distance = if ko && distance == "NOW" {
-        "지금"
-    } else {
-        distance
-    };
-    let text = format!("{dir}{name}    {distance}");
+
     let glyph = matches!(side, 1 | 2);
-    let pad = if glyph { 29. } else { 7. };
-    draw.rounded(
-        Rect {
-            x,
-            y,
-            width,
-            height: 32.,
-        },
-        0.38,
-        NOTICE,
-    )?;
     if glyph {
-        let s: f32 = if side == 1 { -1. } else { 1. };
-        let at = |dx, dy| Point {
-            x: x + 14. + s * dx,
+        let sign = if side == 1 { -1_f32 } else { 1. };
+        // Mirror the full glyph, keeping its forward arrow upright.
+        let at = |dx: f32, dy: f32| Point {
+            x: x + if side == 1 { 29. } else { 13. } + sign * dx,
             y: y + dy,
         };
-        let (tail, head) = if kind == 1 { (3., 7.) } else { (7., -3.) };
-        draw.line(at(-3., 24.), at(-3., 8.), 1.7, SOFT)?;
-        draw.line(at(-7., 13.), at(-3., 8.), 1.7, SOFT)?;
-        draw.line(at(-3., 8.), at(1., 13.), 1.7, SOFT)?;
+        draw.line(at(0., 31.), at(0., 8.), 2.5, SOFT)?;
+        draw.line(at(-6., 14.), at(0., 8.), 2., SOFT)?;
+        draw.line(at(0., 8.), at(6., 14.), 2., SOFT)?;
         if kind == 1 {
-            draw.line(at(-3., 21.), at(tail, 16.), 2., WHITE)?;
-            draw.line(at(tail, 16.), at(head, 8.), 2., WHITE)?;
-            draw.line(at(head, 8.), at(2., 10.), 2., WHITE)?;
-            draw.line(at(head, 8.), at(9., 13.), 2., WHITE)?;
+            draw.line(at(0., 25.), at(13., 10.), 2.6, LAVENDER)?;
+            draw.line(at(5., 10.), at(13., 10.), 2., LAVENDER)?;
+            draw.line(at(13., 10.), at(13., 18.), 2., LAVENDER)?;
         } else {
-            draw.line(at(tail, 24.), at(7., 20.), 2., WHITE)?;
-            draw.line(at(7., 20.), at(head, 14.), 2., WHITE)?;
+            draw.line(at(13., 31.), at(13., 25.), 2.6, LAVENDER)?;
+            draw.line(at(13., 25.), at(0., 16.), 2.6, LAVENDER)?;
         }
     }
-    let available = width - pad - 7.;
-    label(
+    let pad = if glyph { 32. } else { 7. };
+    let (dist_x, number_w, unit_w) = if beside_lane {
+        (89., 35., 14.)
+    } else {
+        (136., 45., 18.)
+    };
+    let name_width = dist_x - pad - if beside_lane { 4. } else { 11. };
+    fit_text(
         draw,
-        &text,
-        [x + pad + available * 0.5, y + 16., available],
-        16.,
+        &format!("{dir}{name}"),
+        [x + pad, y + 19., name_width],
+        24.,
+        -0.9,
         WHITE,
         false,
-    )
+    )?;
+    if let Some(value) = distance.strip_suffix('m') {
+        fit_text(
+            draw,
+            value,
+            [x + dist_x, y + 19., number_w],
+            26.,
+            -0.65,
+            LAVENDER,
+            false,
+        )?;
+        fit_text(
+            draw,
+            "m",
+            [x + dist_x + number_w + 2., y + 23., unit_w],
+            17.,
+            0.,
+            LAVENDER,
+            false,
+        )
+    } else {
+        let now = if ko && distance == "NOW" {
+            "지금"
+        } else {
+            distance
+        };
+        fit_text(
+            draw,
+            now,
+            [x + dist_x, y + 19., number_w + unit_w + 2.],
+            24.,
+            -0.65,
+            LAVENDER,
+            false,
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn junction_stays_clear_of_lane_notice_and_dm() {
+        for x in [-536., 0., 74., 536.] {
+            let rect = Rect {
+                x,
+                y: 7.,
+                width: 476.,
+                height: 240.,
+            };
+            let solo = junction_rect(rect, false);
+            let lane = junction_rect(rect, true);
+            assert_eq!((solo.x - x, solo.y, solo.width), (119., 61., 208.));
+            assert!(solo.x + solo.width < x + 405.);
+            assert_eq!(lane.x, rect.x + SPEED + LANE_GUIDANCE);
+            assert_eq!(lane.width, 144.);
+            assert_eq!(lane.x + lane.width, rect.x + rect.width);
+            assert_eq!(set_label(rect), [f64::from(x) + 57., 206.5]);
+        }
+    }
+
+    #[test]
+    fn gap_box_does_not_invent_a_level_when_unavailable() {
+        assert_eq!(
+            [0, 1, 2, 3].map(|v| gap_text(Some(v))),
+            ["1", "2", "3", "4"]
+        );
+        for invalid in [None, Some(-1), Some(4)] {
+            assert_eq!(gap_text(invalid), "-");
+        }
+    }
 
     #[test]
     fn gps_uses_wheel_speed_and_the_learned_ratio_in_both_units() {
@@ -502,6 +581,26 @@ mod tests {
         assert_eq!(calibrated_speed(25., 0., 1.), None);
         assert_eq!(calibrated_speed(25., f64::NAN, 1.), None);
         assert_eq!(calibrated_speed(f64::INFINITY, 1., 1.), None);
+    }
+
+    #[test]
+    fn target_reason_keeps_the_source_colour() {
+        for (source, tint) in [
+            ("hda_ramp", LAVENDER),
+            ("hda_section", LAVENDER),
+            ("eco", MINT),
+        ] {
+            let mode = if source == "eco" {
+                presentation::ColorMode::Eco
+            } else {
+                presentation::reason(source, "", false).1
+            };
+            assert_eq!(reason_ink(mode.code()), tint);
+        }
+        assert_ne!(
+            reason_ink(presentation::ColorMode::External.code()),
+            LAVENDER
+        );
     }
 
     #[test]

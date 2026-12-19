@@ -62,20 +62,23 @@ fn wifi_status(context: &Context) -> Option<bool> {
     Some(device.get_network_type().ok()? == NetworkType::Wifi)
 }
 
-/// Size status icons against the *current* visible badges, not last frame's width.
-fn wifi_slot(rect: Rect, next: Option<Rect>, wifi: Option<bool>) -> (Rect, f64) {
-    let mut slot = common::status_box(rect, next);
-    // Keep the 9 core bars on a pixel grid when the route slot is free.
-    let pad = if slot.x - rect.x < 400. { 7. } else { 4. };
-    let mut right = slot.x - pad;
-    if wifi == Some(false) {
-        slot.x += 6.;
-        slot.y += 2.;
-        slot.width -= 4.;
-        slot.height -= 4.;
-        right += 9.;
-    }
-    (slot, f64::from(right))
+/// Reserve the actual link marks before fitting the usage graph. The final
+/// slot is always kept clear for cabin recording, independently of DM.
+fn wifi_slot(rect: Rect, badges: usize, wifi: Option<bool>) -> (Rect, f64) {
+    let (left, pad) = match badges {
+        0 => (439., 4.),
+        1 => (421., 6.),
+        _ => (408., 2.),
+    };
+    let shrink = if wifi == Some(false) { 4. } else { 0. };
+    let size = 18. - shrink;
+    let slot = Rect {
+        x: rect.x + left + shrink,
+        y: rect.y + (crate::mici::onroad::layout::HEADER - size) * 0.5,
+        width: size,
+        height: size,
+    };
+    (slot, f64::from(slot.x - pad))
 }
 
 pub struct Hud {
@@ -334,6 +337,18 @@ impl Widget for Hud {
                     0.,
                     crate::paint::color(9, 18, 25, 255),
                 )?;
+                draw.line(
+                    openpilot_ui_framework::geometry::Point {
+                        x: rect.x + crate::mici::onroad::layout::SPEED,
+                        y: rect.y + crate::mici::onroad::layout::HEADER - 0.5,
+                    },
+                    openpilot_ui_framework::geometry::Point {
+                        x: rect.x + rect.width,
+                        y: rect.y + crate::mici::onroad::layout::HEADER - 0.5,
+                    },
+                    1.,
+                    crate::paint::color(56, 80, 92, 255),
+                )?;
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
                 let model = common::badge(&self.context, draw, rect)?;
@@ -356,8 +371,8 @@ impl Widget for Hud {
                 } else {
                     None
                 };
-                let route = self.noo.state.map(|_| common::status_box(rect, phone));
-                let (wifi_box, right) = wifi_slot(rect, route.or(phone), wifi);
+                let icons = usize::from(phone.is_some()) + usize::from(self.noo.state.is_some());
+                let (wifi_box, right) = wifi_slot(rect, icons, wifi);
                 self.badges_left = right;
                 self.side(draw)?;
                 let tint = match wifi {
@@ -423,12 +438,17 @@ mod layout_tests {
         let phone = common::status_box(rect, None);
         let route = common::status_box(rect, Some(phone));
         assert!(phone.x + phone.width < rect.x + 467. - 5.);
-        for (next, online) in [(route, 381.), (phone, 408.)] {
-            for (net, extra) in [(Some(true), 0.), (None, 0.), (Some(false), 9.)] {
-                let (slot, end) = wifi_slot(rect, Some(next), net);
+        for (count, next, online) in [
+            (2, route.x, 406.),
+            (1, phone.x, 415.),
+            (0, rect.x + 462., 435.),
+        ] {
+            for (net, extra) in [(Some(true), 0.), (None, 0.), (Some(false), 4.)] {
+                let (slot, end) = wifi_slot(rect, count, net);
                 assert_eq!(end - f64::from(rect.x), online + extra);
+                assert_eq!(slot.y + slot.height / 2., phone.y + phone.height / 2.);
                 assert!(end < f64::from(slot.x));
-                assert!(slot.x + slot.width < next.x);
+                assert!(slot.x + slot.width < next);
             }
         }
     }

@@ -3,10 +3,12 @@
 //! `show_side_labels`, `draw_obd_tires_side`) and `augmented_road_view.py`.
 //! Display only.
 use super::*;
-use crate::paint::color;
+use crate::{
+    mici::onroad::layout::{fit_text, OBD},
+    paint::color,
+};
 use num_traits::ToPrimitive;
 use openpilot_ui_framework::{
-    draw::TextDraw,
     geometry::{Point, Rect},
     text::Font,
 };
@@ -21,9 +23,9 @@ const TIRE_NAMES: [&str; 4] = ["FL", "FR", "RL", "RR"];
 const LABEL_SECONDS: f64 = 5.0;
 /// Battery rows are light green; the power and the BMS limit turn orange
 /// while charging (regen).
-const BATTERY_RGB: [u8; 3] = [200, 255, 215];
-const CHARGE_RGB: [u8; 3] = [255, 160, 60];
-const RED: u32 = color(255, 70, 70, 255);
+const BATTERY_RGB: [u8; 3] = [190, 244, 223];
+const CHARGE_RGB: [u8; 3] = [255, 189, 88];
+const RED: u32 = color(255, 117, 117, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -220,12 +222,22 @@ const BACKGROUND: u32 = color(9, 18, 25, 255);
 impl Kind {
     fn center_y(self) -> f32 {
         match self {
-            Self::Volt => 85.,
-            Self::Power => 110.,
-            Self::Limit => 135.,
-            Self::BatteryTemp => 160.,
-            Self::Psi | Self::Low => 197.,
+            Self::Volt => 69.,
+            Self::Power => 99.,
+            Self::Limit => 129.,
+            Self::BatteryTemp => 159.,
+            Self::Psi | Self::Low => 192.,
             Self::TireTemp => 223.,
+        }
+    }
+
+    // Reserve the DM eyes, right BSD marker and device badges while labels are up.
+    fn label_slot(self, rail_left: f32, right_bsd: bool) -> (f32, f32) {
+        match self {
+            Self::Volt | Self::Power => (rail_left - 146., 66.),
+            Self::Limit if right_bsd => (rail_left - 156., 75.),
+            Self::BatteryTemp if right_bsd => (rail_left - 77., 65.),
+            _ => (rail_left - 77., 75.),
         }
     }
 }
@@ -259,173 +271,113 @@ impl Row {
     }
 }
 
-// Use final HUD pixels for both measuring and drawing. A single line of this font
-// scales linearly when its inter-glyph spacing is scaled by the same amount.
-fn fitted<'a>(
-    draw: &dyn Draw,
-    text: &'a str,
-    size: f32,
-    spacing: f32,
-    width: f32,
-    tint: u32,
-) -> (TextDraw<'a>, f32) {
-    let font = Font::Display;
-    let measured = draw.measure(font, text, size, spacing).x;
-    let scale = width / measured.max(width);
-    (
-        TextDraw {
-            font,
-            text,
-            position: Point::default(),
-            size: size * scale,
-            spacing: spacing * scale,
-            color: tint,
-        },
-        measured * scale,
-    )
-}
-
 fn draw_row(
     draw: &mut dyn Draw,
     row: &Row,
-    center: Point,
+    origin: Point,
     labels: bool,
     korean: bool,
     right_bsd: bool,
 ) -> Result<(), Error> {
-    let Point { x, y } = center;
+    let x = origin.x;
+    let y = origin.y + row.kind.center_y();
     let low = row.kind == Kind::Low;
     let ink = match row.rgb {
         Some([r, g, b]) => color(r, g, b, 255),
         None if low => RED,
-        None => color(242, 247, 251, 255),
+        None => color(248, 251, 255, 255),
     };
     let soft = match row.rgb {
         _ if low || row.rgb == Some(CHARGE_RGB) => ink,
-        Some(_) => color(157, 198, 189, 255),
-        None => color(190, 209, 221, 255),
+        Some(_) => color(178, 214, 206, 255),
+        None => color(195, 211, 221, 255),
     };
 
-    // The unit has its own 14.9 px slot. Shrink it before touching the number,
-    // keeping all six decimal/right edges aligned even as the readings change.
-    let (above, unit) = row.units();
-    let (mut unit, _) = fitted(draw, unit, 12., 0., 14.9, soft);
-    let digits = row.value.strip_prefix('-');
-    let minus = if digits.is_some() { 8. } else { 0. };
-    let spacing = if digits.is_some() || matches!(row.kind, Kind::Psi | Kind::Low) {
-        -1.
+    // Compress only the width. Reserve a short minus next to the actual digits
+    // so a single-digit regen reading and a three-digit limit align on the right.
+    let size = if matches!(row.kind, Kind::Psi | Kind::Low) {
+        30.
     } else {
-        -0.6
+        31.
     };
-    let (mut value, width) = fitted(
-        draw,
-        digits.unwrap_or(&row.value),
-        24.,
-        spacing,
-        37.4 - minus,
-        ink,
-    );
-    let left = x + 10.4 - width;
-    let baseline = y + value.size * 0.36;
-    value.position = Point {
-        x: left,
-        y: baseline - 0.88 * value.size,
-    };
-    draw.text(value)?;
-    if minus > 0. {
+    let right = x + 42.5;
+    let mut left = x + 2.;
+    let digits = if let Some(digits) = row.value.strip_prefix('-') {
+        let width = draw.measure(Font::Display, digits, size, -1.15).x;
+        left = (left + 7.).max(right - width);
         draw.rounded(
             Rect {
-                x: left - minus,
-                y: y - 0.8,
-                width: 6.3,
-                height: 2.15,
+                x: left - 7.,
+                y: y - 1.,
+                width: 6.,
+                height: 2.,
             },
-            0.25,
+            0.,
             ink,
         )?;
-    }
-    let unit_x = x + 12.6;
-    if !above.is_empty() {
-        let (mut top, _) = fitted(draw, above, 9., 0., 14.9, soft);
-        top.position = Point {
-            x: unit_x,
-            y: baseline - 10.5 - 0.88 * top.size,
-        };
-        draw.text(top)?;
-    }
-    unit.position = Point {
-        x: unit_x,
-        y: baseline - 0.88 * unit.size,
+        digits
+    } else {
+        row.value.as_str()
     };
-    draw.text(unit)?;
+    fit_text(
+        draw,
+        digits,
+        [left, y, right - left],
+        size,
+        -1.15,
+        ink,
+        true,
+    )?;
+    let (above, unit) = row.units();
+    let unit_x = x + 46.5;
+    let unit_size = if row.kind == Kind::Volt { 13. } else { 11.5 };
+    fit_text(
+        draw,
+        unit,
+        [unit_x, y + 6.5, 12.],
+        unit_size,
+        -0.2,
+        soft,
+        false,
+    )?;
+    if !above.is_empty() {
+        let size = if low { 11. } else { 9.5 };
+        fit_text(
+            draw,
+            above,
+            [unit_x, y - 5.5, 12.],
+            size,
+            -0.25,
+            soft,
+            false,
+        )?;
+    }
     if labels {
-        // Stay to the left of the DM eyes and any active right BSD marker.
-        let shift =
-            row.kind == Kind::Volt || (right_bsd && matches!(row.kind, Kind::Power | Kind::Limit));
-        let right = x - if shift { 111. } else { 32. };
+        let (left, width) = row.kind.label_slot(x, right_bsd);
         let label = if korean {
             row.korean_label()
         } else {
             row.label
         };
-        let (mut text, width) = fitted(draw, label, 11.5, 0., 67., soft);
         draw.rounded(
             Rect {
-                x: right - 75.,
+                x: left,
                 y: y - 9.,
-                width: 75.,
+                width,
                 height: 18.,
             },
             0.3,
             color(9, 18, 25, 245),
         )?;
-        text.position = Point {
-            x: right - 4. - width,
-            y: y - 0.5 * text.size,
-        };
-        draw.text(text)?;
-    }
-    Ok(())
-}
-
-fn divider(draw: &mut dyn Draw, x: f32, y: f32, tire: bool, tint: u32) -> Result<(), Error> {
-    let at = |dx: f32, dy: f32| Point {
-        x: x + dx,
-        y: y + dy,
-    };
-    let box_at = |dx: f32, dy: f32, width, height| Rect {
-        x: x + dx,
-        y: y + dy,
-        width,
-        height,
-    };
-    let [r, g, b, _] = tint.to_le_bytes();
-    let faint = color(r, g, b, 35);
-    let edge = color(r, g, b, 184);
-    draw.gradient(box_at(-26., -0.6, 16., 1.2), [faint, faint, edge, edge])?;
-    draw.gradient(box_at(10., -0.6, 16., 1.2), [edge, edge, faint, faint])?;
-    for side in [-1., 1.] {
-        let tip = at(side * 9.5, 0.);
-        draw.line(at(side * 11.5, -1.), tip, 1., tint)?;
-        draw.line(at(side * 11.5, 1.), tip, 1., tint)?;
-    }
-    if tire {
-        for dx in [1.3, -1.5] {
-            draw.circle(at(dx, 0.), 5., tint)?;
-            draw.circle(at(dx, 0.), 3.6, BACKGROUND)?;
-        }
-        draw.circle(at(-1.5, 0.), 1.7, tint)?;
-        for dy in [-1.5, 1.5] {
-            draw.line(at(3., dy), at(5.5, dy), 1., tint)?;
-        }
-    } else {
-        draw.rounded(box_at(-6., -3.5, 11., 7.), 0.4, tint)?;
-        draw.rounded(box_at(-4.7, -2.2, 8.4, 4.4), 0.25, BACKGROUND)?;
-        draw.line(at(6.3, -1.5), at(6.3, 1.5), 1.5, tint)?;
-        for dx in [-2., 2.] {
-            draw.line(at(dx - 1., 0.), at(dx + 1., 0.), 1., tint)?;
-        }
-        draw.line(at(2., -1.2), at(2., 1.2), 1., tint)?;
+        fit_text(
+            draw,
+            label,
+            [left + 4., y, width - 8.],
+            11.5,
+            0.,
+            soft,
+            true,
+        )?;
     }
     Ok(())
 }
@@ -458,8 +410,8 @@ impl Hud {
         Ok(connected && self.show_side_labels())
     }
 
-    /// The top 60 px belong to the signal or confidence ball. Keep each BMS
-    /// and tire reading in its own slot even when other values disappear.
+    /// Keep each reading in its own slot below the signal or confidence ball,
+    /// even when the other group is missing or out of date.
     pub fn draw_obd_side(&mut self, rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
         let now = (self.context.now_monotonic)();
         let (started, dongle) = {
@@ -470,13 +422,12 @@ impl Hud {
         if self.side_entry.update(started, x, width) {
             self.show_side_labels();
         }
-        let left = rect.x + rect.width - 60.;
-        let cx = left + 30.;
+        let left = rect.x + rect.width - OBD;
         draw.rounded(
             Rect {
                 x: left,
                 y: rect.y,
-                width: 60.,
+                width: OBD,
                 height: rect.height,
             },
             0.,
@@ -492,7 +443,7 @@ impl Hud {
                 y: rect.y + rect.height,
             },
             1.,
-            color(64, 79, 86, 255),
+            color(56, 80, 92, 255),
         )?;
         if !(started && dongle) {
             return Ok(());
@@ -550,23 +501,9 @@ impl Hud {
         let right_bsd = labels
             && messages::car_state(&self.context.messages.borrow().state)
                 .is_ok_and(|car| car.get_right_blindspot());
-        if rows.iter().any(|row| row.rgb.is_some()) {
-            divider(draw, cx, rect.y + 66., false, color(105, 226, 188, 255))?;
-        }
-        if rows.iter().any(|row| row.rgb.is_none()) {
-            let tint = if rows.iter().any(|row| row.kind == Kind::Low) {
-                RED
-            } else {
-                color(195, 213, 224, 255)
-            };
-            divider(draw, cx, rect.y + 178.5, true, tint)?;
-        }
+        let origin = Point { x: left, y: rect.y };
         for row in &rows {
-            let center = Point {
-                x: cx,
-                y: rect.y + row.kind.center_y(),
-            };
-            draw_row(draw, row, center, labels, korean, right_bsd)?;
+            draw_row(draw, row, origin, labels, korean, right_bsd)?;
         }
         Ok(())
     }
@@ -610,6 +547,22 @@ mod tests {
     const GOOD: [(f64, f64); 4] = [(40.0, 15.0); 4];
 
     #[test]
+    fn label_slots_clear_the_camera_overlays() {
+        let left = 476.;
+        for kind in [Kind::Volt, Kind::Power] {
+            assert_eq!(kind.label_slot(left, false), (330., 66.));
+        }
+        assert_eq!(Kind::Limit.label_slot(left, true), (320., 75.));
+        assert_eq!(Kind::BatteryTemp.label_slot(left, true), (399., 65.));
+        assert_eq!(Kind::BatteryTemp.label_slot(left, false), (399., 75.));
+        assert_eq!(
+            Kind::Low.label_slot(left, true),
+            Kind::Psi.label_slot(left, false)
+        );
+        assert_eq!(Kind::Limit.label_slot(left - 125., true), (195., 75.));
+    }
+
+    #[test]
     fn sparse_readings_keep_the_same_slots_and_unit_stack() {
         let mut tires = GOOD;
         tires[0].0 = 28.4;
@@ -619,7 +572,7 @@ mod tests {
                 .iter()
                 .map(|row| row.kind.center_y())
                 .collect::<Vec<_>>(),
-            [110., 135., 197., 223.]
+            [99., 129., 192., 223.]
         );
         assert_eq!(readings[1].units(), ("max", "kW"));
         assert_eq!(readings[1].korean_label(), "최대 충전");

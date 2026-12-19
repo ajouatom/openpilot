@@ -178,6 +178,21 @@ impl DriverPreview {
         }
         let [x, y, width, height] = rect;
         let (label_h, font_size) = eyes::label_metrics(self.compact);
+        if self.compact {
+            let cy = float(y + height - label_h * 0.5 - 1.);
+            for (delta, color) in [(1., eyes::SHADOW), (0., eyes::tint(frame.kind))] {
+                crate::mici::onroad::layout::fit_text(
+                    draw,
+                    frame.label,
+                    [float(x) + 2. + delta, cy + delta, float(width) - 4.],
+                    14.,
+                    0.,
+                    color,
+                    false,
+                )?;
+            }
+            return Ok(true);
+        }
         let label_width =
             f64::from(text_layout::measure(draw, Font::Bold, frame.label, font_size, 0.0).x);
         let position = [x + (width - label_width) / 2.0, y + height - label_h];

@@ -32,7 +32,14 @@ pub fn state(input: Input) -> (&'static str, &'static str) {
 }
 pub fn rect(x: f64, y: f64, width: f64, _height: f64, compact: bool) -> [f64; 4] {
     if compact {
-        [x + width - 145.0, y + 33.0, 84.0, 64.0]
+        // The preview is in the road pane, just below the status marks.
+        let right = x + width - f64::from(crate::mici::onroad::layout::OBD);
+        [
+            right - 76.,
+            y + f64::from(crate::mici::onroad::layout::HEADER),
+            76.,
+            62.,
+        ]
     } else {
         [x + 40.0, y + 220.0, 260.0, 180.0]
     }
