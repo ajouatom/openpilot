@@ -32,3 +32,22 @@ impl Catalog {
         matcher::match_car(self, versions, vin, options)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// carrot-wip da550a805: the 2027 GV80 PE has its own platform and firmware.
+    #[test]
+    fn gv80_pe_is_a_separate_selectable_platform() {
+        let catalog = Catalog::load().unwrap();
+        assert_eq!(
+            catalog.selected_platform("Genesis GV80 PE (with HDA II) 2027"),
+            Some("GENESIS_GV80_PE")
+        );
+        assert_eq!(
+            catalog.selected_platform("Genesis GV80 2023"),
+            Some("GENESIS_GV80")
+        );
+    }
+}

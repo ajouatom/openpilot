@@ -83,6 +83,7 @@ impl SourceStore {
             if !status {
                 c.status_received_mono_s = None;
                 c.off_route = false;
+                c.guidance_active = false;
             }
             c.destination_present = destination;
             if !destination {

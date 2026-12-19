@@ -1467,8 +1467,11 @@ impl DesireHelper {
                             // In a tunnel announced as no-lane-change, or just
                             // after a roundabout sign, nothing starts without
                             // the driver's own steering torque.
+                            // carrot-wip 61cd4b89f: a newly opened lane can
+                            // release ATC only when LaneLineCheck allows that
+                            // side (geometry availability includes the policy).
                             let line_release = ((atc_requested && driver_enabled)
-                                || (atc_only && auto_trigger))
+                                || (atc_only && auto_trigger && side.lane_change_available_geom))
                                 && clear
                                 && !car.lane_change_banned;
                             if atc_only && last_lane(side) {

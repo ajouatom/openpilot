@@ -84,8 +84,9 @@ impl Remote for Mapbox {
             .map_err(|_| Error::Remote("Mapbox tiles unavailable".into()))?;
         match response.status().as_u16() {
             200 => Ok(Some(decoded(read_body(&mut response, MAX_TILE_BYTES)?)?)),
-            // Streets v8 answers 404 for an empty tile (water, no features).
-            404 => Ok(None),
+            // Streets v8 answers 404 for an empty tile (water, no features):
+            // no roads, but the view stays complete (carrot 0bf62edd4).
+            404 => Ok(Some(Vec::new())),
             status => Err(Error::Remote(format!("Mapbox tiles answered {status}"))),
         }
     }

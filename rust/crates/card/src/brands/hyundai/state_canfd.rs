@@ -1,9 +1,9 @@
 use super::{
     flags as f,
-    parser_inputs::Channel,
+    parser_inputs::{Channel, Inputs},
     state::State,
     state_fields::{self, float32, int16},
-    wire::get,
+    wire::{get, Values},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -261,11 +261,30 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         ret.set_speed_limit(float32(if limit < 255. { limit } else { 0. })?);
         camera = get(&data, "MapSource")?.trunc() == 2.;
         if state.time_zone.is_none() {
-            let zone = super::local_time::country_zone(
-                get(&data, "CountryCode")?.to_i32().ok_or(Error::Numeric)?,
-            );
-            state.time_zone = Some(zone);
-            state.zone = Some(super::local_time::Zone::load(zone)?);
+            if let Some(zone) = hda_zone(&state.inputs, &data)? {
+                state.time_zone = Some(zone);
+                state.zone = Some(super::local_time::Zone::load(zone)?);
+            }
+        }
+    }
+    if state.config.candidate == super::parser_inputs::GV80_PE
+        && state.metric
+        && ret.reborrow_as_reader().get_speed_limit() == 0.
+        && state.inputs.message_fresh(
+            Channel::Alt,
+            "CANFD_NAVI_STATUS_380",
+            24,
+            now,
+            1_000_000_000,
+        )
+    {
+        // carrot-wip da550a805: A-CAN 0x380 byte 12 carries the cluster speed
+        // limit (km/h) when 0x4A3 reports 0.
+        if let Some(data) = state.inputs.captured("navi_status_380")? {
+            let limit = get(&data, "SPEED_LIMIT")?;
+            if limit > 0. && limit < 255. {
+                ret.set_speed_limit(float32(limit)?);
+            }
         }
     }
     if state.navigation.wrapped {
@@ -288,7 +307,11 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         // carrot 51058773: GV80 GEAR_ALT holds a step only while in Drive.
         let drive = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Drive;
         ret.set_gear_step(
-            if state.config.candidate == "GENESIS_GV80" && !(drive && (1..=8).contains(&step)) {
+            if matches!(
+                state.config.candidate.as_str(),
+                "GENESIS_GV80" | super::parser_inputs::GV80_PE
+            ) && !(drive && (1..=8).contains(&step))
+            {
                 0
             } else {
                 step
@@ -345,10 +368,17 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         .iter()
         .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);
     super::state_navigation::update(state, ret.reborrow(), camera, true, accel_rising)?;
-    let events = state
-        .navigation_policy
-        .filter_buttons(events, state.navigation_long_press);
+    let events = state.navigation_policy.filter_buttons(events);
     state_fields::button_list(ret, &events)
+}
+
+/// Registered from startup: only a received HDA frame names the country (values start at 0).
+pub(super) fn hda_zone(inputs: &Inputs, data: &Values) -> Result<Option<&'static str>, Error> {
+    if inputs.captured_stamp("hda_info_4a3") == 0 {
+        return Ok(None);
+    }
+    let country = get(data, "CountryCode")?.to_i32().ok_or(Error::Numeric)?;
+    Ok(Some(super::local_time::country_zone(country)))
 }
 
 #[cfg(test)]

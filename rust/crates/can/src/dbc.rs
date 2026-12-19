@@ -38,6 +38,22 @@ impl Dbc {
         Self::parse(&name, &std::fs::read_to_string(path)?)
     }
 
+    /// opendbc `DBC(name, overlay=...)`: messages of `overlay` replace those
+    /// at the same address (and their old names); its value tables replace
+    /// the base tables of those addresses.
+    pub fn apply_overlay(&mut self, overlay: Dbc) {
+        for (address, message) in overlay.messages {
+            if let Some(old) = self.messages.get(&address) {
+                self.names.remove(&old.name);
+            }
+            self.definitions
+                .retain(|definition| definition.address != address);
+            self.names.insert(message.name.clone(), address);
+            self.messages.insert(address, message);
+        }
+        self.definitions.extend(overlay.definitions);
+    }
+
     pub fn parse(name: &str, text: &str) -> Result<Self, Error> {
         let bo = Regex::new(r"^BO_ (\w+) (\w+) *: (\w+) (\w+)")?;
         let sg = Regex::new(

@@ -125,7 +125,7 @@
       "kind": "bundle",
       "source": "src/entries/logs.css",
       "path": "css/generated/logs.css",
-      "hash": "d2d1f7d3435ab45d6fe5794aa043af2fc49608d7c3a725d3cd1b4e8fff66de49"
+      "hash": "98dfe505943865443b736839541a72d6049cc7dde68a9078861d9abb5f9eb7ac"
     },
     {
       "id": "terminal.styles",

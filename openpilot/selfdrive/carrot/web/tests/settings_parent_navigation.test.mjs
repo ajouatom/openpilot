@@ -135,6 +135,43 @@ test("ATC add-on lives in the original mode selector's details", async () => {
 });
 
 
+test("related settings open a same-group detail, focus visible controls and skip unavailable targets", async () => {
+  const calls = [];
+  const child = { name: "Distance", title: "거리", detail_parent: "ATC" };
+  const entries = {
+    Distance: { group: "Turns", item: child },
+    Signal: { group: "Signals", item: { name: "Signal", title: "깜박이" } },
+  };
+  const element = () => ({
+    children: [],
+    get childElementCount() { return this.children.length; },
+    appendChild(node) { this.children.push(node); },
+  });
+  const context = vm.createContext({
+    document: { createElement: element }, getUIText: () => "세부 설정", screenItems: { style: {} },
+    CURRENT_GROUP: "Turns", CURRENT_SETTING_DETAIL: null, SETTING_INLINE_SEARCH_GROUP: "Search",
+    findSettingItemByName: name => entries[name], getSettingDetailTitle: item => item.title,
+    closeSettingSearchPanel() {}, pendingSettingFocus: null,
+    selectSettingDetail: (group, parent) => calls.push(["details", group, parent]),
+    activateSettingGroup: group => calls.push(["group", group]),
+    focusSettingItem: name => calls.push(["focus", name]),
+  });
+  for (const name of ["appendRelatedSettings", "selectSettingSearchEntry"]) {
+    vm.runInContext(functionSource(settings, name), context);
+  }
+  const row = element();
+  context.appendRelatedSettings(row, { name: "ATC", related: ["Distance", "Unavailable", "Signal"] });
+  const links = row.children[0].children;
+  assert.deepEqual(links.map(button => button.textContent), ["세부 설정 · 거리", "깜박이"]);
+  await links[0].onclick();
+  assert.equal(context.pendingSettingFocus.name, child.name);
+  context.CURRENT_SETTING_DETAIL = "ATC";
+  await links[0].onclick();
+  await links[1].onclick();
+  assert.deepEqual(calls, [["details", "Turns", "ATC"], ["focus", "Distance"], ["group", "Signals"]]);
+  assert.equal(context.pendingSettingFocus.name, "Signal");
+});
+
 test("live geometry is one directly adjustable setting with zero as vehicle default", async () => {
   const { createSettingsDerivedModel } = await import("../src/features/settings/derived_model.js");
   const catalog = JSON.parse(readFileSync(new URL("../../carrot_settings.json", root), "utf8"));

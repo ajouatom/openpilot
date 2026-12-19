@@ -76,6 +76,8 @@ pub struct Segment {
     pub route: u8,
     pub path: u8,
     pub road: u8,
+    /// Horizon offset of this segment's start, m (8191 invalid).
+    pub offset: u32,
 }
 
 impl Segment {
@@ -94,17 +96,34 @@ impl Segment {
             route: u8::try_from((raw >> 22) & 3).map_err(|_| Error::Numeric)?,
             path: u8::try_from((raw >> 13) & 63).map_err(|_| Error::Numeric)?,
             road: u8::try_from((raw >> 24) & 7).map_err(|_| Error::Numeric)?,
+            offset: u32::try_from(raw & 0x1fff).map_err(|_| Error::Numeric)?,
         })
     }
 }
 
 impl Navigation {
+    /// joongyu01 `_vehicle_navi_profile_on_active_path`: mainline/MPP profiles, not
+    /// off-path branch stubs (e.g. a path-9 off-ramp camera).
+    pub fn on_active_path(&self, profile: Profile) -> bool {
+        if profile.path == 63 {
+            return false;
+        }
+        if let Some(path) = self.route_path {
+            return profile.path == 0 || profile.path == path;
+        }
+        // Wrapped ADASIS (0x093): path 8 is the MPP mainline, >= 9 are branch sub-paths.
+        !((self.ev4 || self.wrapped) && profile.path > 8)
+    }
+
     pub fn profile_allowed(&self, kind: EventType, profile: Profile) -> bool {
         if self.mode == 0 {
             return false;
         }
         let route = self.mode == 3 || (self.mode == 2 && kind == EventType::Bump);
-        !route || (self.route_state == 1 && self.route_path == Some(profile.path))
+        if !route {
+            return self.on_active_path(profile);
+        }
+        self.route_state == 1 && self.route_path == Some(profile.path)
     }
 
     pub fn add_event(&mut self, kind: EventType, speed: f64, subtype: u8, offset: u32) {
@@ -133,15 +152,14 @@ impl Navigation {
 
     pub fn update_route(&mut self, input: &Input<'_>) -> Result<(), Error> {
         if let Some(data) = input.segment {
-            // EV4 wraps padding after sparse route updates. Padding supplies no
-            // new route evidence and must not renew the existing route timeout.
-            let padding = self.ev4
-                && (1..=8).all(|index| {
-                    data.get(format!("BYTE_{index}").as_str())
-                        .copied()
-                        .unwrap_or(0.)
-                        == 255.
-                });
+            // Legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse route
+            // updates. It neither invalidates the route nor renews its timeout.
+            let padding = (1..=8).all(|index| {
+                data.get(format!("BYTE_{index}").as_str())
+                    .copied()
+                    .unwrap_or(0.)
+                    == 255.
+            });
             if input.segment_timestamp > self.segment_timestamp && !padding {
                 self.segment_timestamp = input.segment_timestamp;
                 let segment = Segment::decode(data)?;
@@ -149,7 +167,11 @@ impl Navigation {
                 if input.segment_timestamp > 0
                     && (0..=super::curve::HDA_TIMEOUT_NS).contains(&curve_age)
                 {
-                    self.curve.apply_segment(&segment, input.segment_timestamp);
+                    self.curve.apply_segment(
+                        &segment,
+                        input.segment_timestamp,
+                        self.total_distance,
+                    );
                 }
                 let previous = (self.route_state, self.route_path);
                 self.route_state = segment.route;
@@ -158,8 +180,19 @@ impl Navigation {
                 } else {
                     None
                 };
-                if segment.road != 7 {
-                    self.road_class = segment.road;
+                // Road class by distance: a far expressway segment must not mark the current road.
+                if segment.route == 2 {
+                    self.road_class = self.road_horizon.reset(self.total_distance, segment.road);
+                } else {
+                    if previous.1.is_some()
+                        && self.route_path.is_some()
+                        && previous.1 != self.route_path
+                    {
+                        self.road_horizon.clear();
+                        self.road_class = 7;
+                    }
+                    self.road_horizon
+                        .add(self.total_distance, segment.offset, segment.road);
                 }
                 if segment.route == 2 {
                     self.route_reset_timestamp = input.segment_timestamp;
@@ -189,7 +222,8 @@ impl Navigation {
             });
             if input.segment_timestamp > self.curve.segment_timestamp && !padding {
                 let segment = Segment::decode(data)?;
-                self.curve.apply_segment(&segment, input.segment_timestamp);
+                self.curve
+                    .apply_segment(&segment, input.segment_timestamp, self.total_distance);
             }
         }
         self.curve.expire_route(input.last_update);

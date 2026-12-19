@@ -1,11 +1,16 @@
+pub mod burst;
 pub mod curve;
 mod events;
 mod limits;
+mod merge_guard;
+mod navi_turn;
 pub mod policy;
 mod profile;
 mod pv5;
+mod road_horizon;
 pub mod section_average;
 pub mod speedcam;
+pub mod tbt;
 use super::{parameters::setting_int, wire::Values, Error};
 use openpilot_params::Params;
 pub use profile::{EventType, Profile};
@@ -31,6 +36,15 @@ pub struct Output {
     pub available: bool,
     pub speed: f64,
     pub curve: curve::CurveOutput,
+    /// carState.vehicleNaviControlledAccessRoad (joongyu01 carstate.py).
+    #[serde(default)]
+    pub controlled_access_road: bool,
+    /// carState.vehicleNaviExitPoints: (source, side, distance m, length m).
+    #[serde(default)]
+    pub exit_points: Vec<(u8, u8, f64, f64)>,
+    /// carState.vehicleNaviTurn* from the stock TBT (0x2A3).
+    #[serde(default)]
+    pub tbt: tbt::TbtOutput,
 }
 
 pub struct Input<'a> {
@@ -48,6 +62,16 @@ pub struct Input<'a> {
     pub ramp: Option<&'a Values>,
     pub ramp_4b0: Option<&'a Values>,
     pub stub: Option<&'a Values>,
+    /// Every stub frame accepted in this CAN update with its receipt time.
+    pub stub_batch: &'a [(u64, Values)],
+    /// Last stock TBT frame of the optional 0x2A3 receiver.
+    pub tbt: Option<&'a tbt::Frame>,
+    /// Every SEGMENT frame accepted in this CAN update (ADASIS turns).
+    pub segment_batch: &'a [(u64, Values)],
+    /// The SEGMENT and STUB bursts pair with their receipts.
+    pub turn_aligned: bool,
+    pub v_ego: f64,
+    pub yaw_rate: f64,
     pub profile_timestamp: u64,
     pub profile_4b8_timestamp: u64,
     pub position_timestamp: u64,
@@ -92,18 +116,27 @@ pub struct Navigation {
     pub route_state: u8,
     pub route_path: Option<u8>,
     pub road_class: u8,
+    pub road_horizon: road_horizon::RoadHorizon,
     pub camera_target: Option<f64>,
     pub camera_event: Option<Event>,
     pub camera_speed: f64,
     pub camera_status_target: Option<f64>,
     pub speed_zone_active: bool,
     pub speed_zone_speed: f64,
+    /// VehicleNaviSectionAvgControl: 0 holds the section cap through the zone.
+    pub section_avg_control: bool,
+    pub merge: merge_guard::MergeGuard,
+    /// The 0x4B4 section started right after a merge without a start camera.
+    pub section_merge_ignored: bool,
+    pub prev_range_active: bool,
     pub school_active: bool,
     pub school_start_distance: f64,
     pub school_uses_status: bool,
     pub pv5_section_previous: bool,
     pub pv5_completed_speed: f64,
     pub curve: curve::CurveState,
+    pub tbt: tbt::Tbt,
+    navi_turn: navi_turn::NaviTurn,
     next_event: u64,
 }
 
@@ -118,6 +151,7 @@ impl Navigation {
             settings.get_bool("VehicleNaviSchoolZoneControl")?,
         );
         nav.curve.config = curve::CurveConfig::read(settings)?;
+        nav.section_avg_control = settings.get_bool("VehicleNaviSectionAvgControl")?;
         Ok(nav)
     }
 
@@ -141,18 +175,25 @@ impl Navigation {
             route_state: 0,
             route_path: None,
             road_class: 7,
+            road_horizon: road_horizon::RoadHorizon::default(),
             camera_target: None,
             camera_event: None,
             camera_speed: 0.,
             camera_status_target: None,
             speed_zone_active: false,
             speed_zone_speed: 0.,
+            section_avg_control: false,
+            merge: merge_guard::MergeGuard::default(),
+            section_merge_ignored: false,
+            prev_range_active: false,
             school_active: false,
             school_start_distance: 0.,
             school_uses_status: false,
             pv5_section_previous: false,
             pv5_completed_speed: 0.,
             curve: curve::CurveState::default(),
+            tbt: tbt::Tbt::default(),
+            navi_turn: navi_turn::NaviTurn::default(),
             next_event: 0,
         }
     }
@@ -180,6 +221,7 @@ impl Navigation {
     pub fn clear_speed_zone(&mut self) {
         self.speed_zone_active = false;
         self.speed_zone_speed = 0.;
+        self.section_merge_ignored = false;
     }
     pub fn clear_route_filtered(&mut self) {
         if self.mode < 2 {
@@ -236,13 +278,41 @@ impl Navigation {
             }
         }
         self.curve.config = curve::CurveConfig::read(settings)?;
+        self.section_avg_control = settings.get_bool("VehicleNaviSectionAvgControl")?;
         Ok(changed)
+    }
+
+    /// joongyu01 `_update_vehicle_navi_events`: after the section/bump/ramp decisions (which
+    /// need the explicit TBT), selected-route ADASIS turns become an ATC input (source 2).
+    pub fn update_turn(&mut self, input: &Input<'_>, output: &mut Output) {
+        let (link_class, _, hda_fresh) =
+            curve::hda_state(input.hda, input.hda_timestamp, input.last_update);
+        let turn = self.navi_turn.update(&navi_turn::TurnInput {
+            now: input.last_update,
+            distance: self.total_distance,
+            hda_fresh,
+            link_class,
+            tbt_present: output.tbt.source == 1,
+            position: input
+                .position
+                .map(|values| (input.position_timestamp, values)),
+            aligned: input.turn_aligned,
+            segments: input.segment_batch,
+            stubs: input.stub_batch,
+        });
+        if output.tbt.source == 0 {
+            output.tbt.source = 2;
+            if let Some((side, distance)) = turn {
+                output.tbt.turn_info = i8::try_from(side).unwrap_or(0);
+                output.tbt.distance = distance;
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod ev4_tests {
-    use super::{Input, Navigation, Output, Values};
+    use super::{EventType, Input, Navigation, Output, Profile, Values};
 
     fn input<'a>(segment: Option<&'a Values>, segment_ts: u64, hda_ts: u64) -> Input<'a> {
         Input {
@@ -258,6 +328,12 @@ mod ev4_tests {
             ramp: None,
             ramp_4b0: None,
             stub: None,
+            stub_batch: &[],
+            tbt: None,
+            segment_batch: &[],
+            turn_aligned: true,
+            v_ego: 0.,
+            yaw_rate: 0.,
             profile_timestamp: 0,
             profile_4b8_timestamp: 0,
             position_timestamp: 0,
@@ -300,11 +376,12 @@ mod ev4_tests {
     }
 
     #[test]
-    fn ev4_padding_does_not_renew_the_route() {
-        // BYTE_3 bit 6 is route state 1 (on route).
-        let route = segment([0, 0, 0x40, 0, 0, 0, 0, 0]);
+    fn padding_does_not_renew_or_reset_the_route() {
+        // BYTE_3 bit 6 is route state 1 (on route); path 8 keeps the curve route alive.
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
         let padding = segment([0xff; 8]);
-        for (ev4, expected) in [(true, 100), (false, 200)] {
+        // joongyu01 b428e03fb: the legacy 0x4B9 padding is ignored like EV4's.
+        for ev4 in [true, false] {
             let mut navigation = Navigation::with(false, ev4, 3., 1, false);
             navigation
                 .update_route(&input(Some(&route), 100, 0))
@@ -313,7 +390,9 @@ mod ev4_tests {
             navigation
                 .update_route(&input(Some(&padding), 200, 0))
                 .expect("padding");
-            assert_eq!(navigation.segment_timestamp, expected, "ev4 {ev4}");
+            assert_eq!(navigation.segment_timestamp, 100, "ev4 {ev4}");
+            assert_eq!(navigation.route_state, 1, "ev4 {ev4}");
+            assert_eq!(navigation.curve.route_state, 1, "ev4 {ev4}");
         }
     }
 
@@ -374,6 +453,336 @@ mod ev4_tests {
         }
     }
 
+    fn values(pairs: &[(&str, f64)]) -> Values {
+        pairs.iter().map(|&(k, v)| (k.into(), v)).collect()
+    }
+
+    fn segment_raw(raw: u64) -> Values {
+        segment(raw.to_le_bytes())
+    }
+
+    #[test]
+    fn mode_1_rejects_off_path_profiles() {
+        // (route path, ev4, profile path, accepted)
+        for (route, ev4, path, expected) in [
+            (Some(8), false, 8, true),
+            (Some(8), false, 0, true),
+            (Some(8), false, 9, false),
+            (None, false, 9, true),
+            (None, true, 9, false),
+            (None, false, 63, false),
+        ] {
+            let mut navigation = Navigation::with(false, ev4, 3., 1, false);
+            navigation.route_path = route;
+            navigation.route_state = u8::from(route.is_some());
+            let profile = Profile {
+                value: 6,
+                offset: 300,
+                counter: 0,
+                update: 0,
+                path,
+                profile_type: 16,
+            };
+            assert_eq!(
+                navigation.profile_allowed(EventType::Bump, profile),
+                expected,
+                "route {route:?} ev4 {ev4} path {path}"
+            );
+        }
+    }
+
+    // joongyu01 test_ev4_far_lookahead_frc1_segment_does_not_clear_surface_bump, legacy layout.
+    #[test]
+    fn far_freeway_segment_keeps_the_surface_road_and_its_bump() {
+        let hda = values(&[("LinkClass", 0.0), ("Frwinfo", 0.0)]);
+        let position = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let surface_now = segment_raw((8 << 13) | (1 << 22) | (5 << 24));
+        let freeway_far = segment_raw(1248 | (8 << 13) | (1 << 22) | (1 << 24));
+        let bump = values(&[
+            ("PROLONG_VALUE", 6.0),
+            ("PROLONG_OFFSET", 350.0),
+            ("PROLONG_PATH_INDEX", 8.0),
+            ("PROLONG_PROFILE_TYPE", 16.0),
+        ]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 4900.0;
+        let mut first = input(Some(&surface_now), 1_000_000_000, 1_000_000_000);
+        first.hda = Some(&hda);
+        first.position = Some(&position);
+        first.position_timestamp = 1_000_000_000;
+        first.profile = Some(&bump);
+        first.profile_timestamp = 1_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&first, &mut output, false)
+            .expect("first");
+        assert_eq!(navigation.road_class, 5);
+        assert!(!output.controlled_access_road);
+        assert!((output.bump_distance - 350.0).abs() < 1e-9);
+
+        navigation.total_distance = 4947.0;
+        let mut second = input(Some(&freeway_far), 2_000_000_000, 2_000_000_000);
+        second.hda = Some(&hda);
+        second.position = Some(&position);
+        second.position_timestamp = 2_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&second, &mut output, false)
+            .expect("second");
+        assert_eq!(navigation.road_class, 5);
+        assert!(!output.controlled_access_road);
+        assert!((output.bump_distance - 303.0).abs() < 1e-9);
+
+        // Reaching the FRC 1 segment (4947 + 1248 m) changes the road class.
+        navigation.total_distance = 6200.0;
+        let mut third = input(Some(&freeway_far), 2_000_000_000, 3_000_000_000);
+        third.hda = Some(&hda);
+        third.position = Some(&position);
+        third.position_timestamp = 3_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&third, &mut output, false)
+            .expect("third");
+        assert_eq!(navigation.road_class, 1);
+        assert!(output.controlled_access_road);
+    }
+
+    // joongyu01 test_ev4_atc_controlled_access_requires_fresh_road_evidence, legacy layout.
+    #[test]
+    fn controlled_access_road_needs_fresh_road_evidence() {
+        let freeway = values(&[("LinkClass", 1.0)]);
+        let surface = values(&[("LinkClass", 0.0)]);
+        let local = values(&[("LinkClass", 5.0)]);
+        let position = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let arterial = segment_raw((8 << 13) | (1 << 22) | (2 << 24));
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+
+        let mut live = input(None, 0, 1_000_000_000);
+        live.hda = Some(&freeway);
+        let mut output = Output::default();
+        navigation
+            .update_events(&live, &mut output, false)
+            .expect("live");
+        assert!(output.controlled_access_road);
+
+        let mut stale = input(None, 0, 1_000_000_000);
+        stale.hda = Some(&freeway);
+        stale.last_update = 4_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&stale, &mut output, false)
+            .expect("stale");
+        assert!(!output.controlled_access_road);
+
+        let mut routed = input(Some(&arterial), 5_000_000_000, 5_000_000_000);
+        routed.hda = Some(&surface);
+        routed.position = Some(&position);
+        routed.position_timestamp = 5_000_000_000;
+        let mut output = Output::default();
+        navigation
+            .update_events(&routed, &mut output, false)
+            .expect("routed");
+        assert!(output.controlled_access_road);
+
+        let mut old_route = input(Some(&arterial), 5_000_000_000, 8_000_000_000);
+        old_route.hda = Some(&local);
+        let mut output = Output::default();
+        navigation
+            .update_events(&old_route, &mut output, false)
+            .expect("old route");
+        assert!(!output.controlled_access_road);
+    }
+
+    const S: u64 = 1_000_000_000;
+
+    fn section_step<'a>(position: &'a Values, at: u64) -> Input<'a> {
+        let mut step = input(None, 0, at);
+        step.position = Some(position);
+        step.position_timestamp = at;
+        step
+    }
+
+    /// One CAN-FD cycle as state_navigation runs it: events, then the speed-limit distance.
+    fn cycle(navigation: &mut Navigation, step: &Input<'_>, limit: f64, camera: bool) -> Output {
+        let mut output = Output {
+            speed_limit: limit,
+            ..Output::default()
+        };
+        let camera = navigation
+            .update_events(step, &mut output, camera)
+            .expect("events")
+            || camera;
+        navigation.speed_limit(&mut output, step, camera, 30., false);
+        output
+    }
+
+    // joongyu01 test_section_control_off_holds_section_but_clears_cam_after_entry_pass (0x4B4).
+    #[test]
+    fn section_off_holds_the_cap_without_the_virtual_camera_distance() {
+        let outside = values(&[("POS_RANGE_AVG_SPEED", 0.0)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 115.0)]);
+        let mut navigation = Navigation::with(false, false, 6., 1, false);
+        let approach = cycle(&mut navigation, &section_step(&outside, S), 110., true);
+        assert!(!approach.section_active);
+        assert!(approach.speed_limit_distance > 600.);
+        navigation.total_distance = 700.;
+        let entered = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert!(navigation.speed_zone_active);
+        assert!(entered.section_active && entered.active);
+        assert_eq!(entered.speed, 110.);
+        assert_eq!(entered.speed_limit_distance, 0.);
+    }
+
+    // joongyu01 test_section_control_off_holds_section_and_decelerates_only_for_upcoming_camera.
+    #[test]
+    fn section_off_decelerates_only_for_a_real_camera_ahead() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 110.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 5000.;
+        navigation.add_event(EventType::Camera, 110., 1, 300);
+        let ahead = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(ahead.section_active && ahead.active);
+        assert!((ahead.speed_limit_distance - 299.7).abs() < 1e-9);
+        navigation.total_distance = 5305.;
+        let passed = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert!(passed.section_active && passed.active);
+        assert_eq!(passed.speed_limit_distance, 0.);
+    }
+
+    // joongyu01 carstate.py `section_suppressed`: only a camera at the warning speed counts, so a
+    // side-road camera at another speed neither decelerates nor hides the matching one behind it.
+    #[test]
+    fn section_off_skips_a_camera_ahead_at_another_speed() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 110.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.total_distance = 5000.;
+        navigation.add_event(EventType::Camera, 80., 1, 100);
+        let side = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(side.section_active);
+        assert_eq!(side.speed_limit, 110.);
+        assert_eq!(side.speed_limit_distance, 0.);
+        navigation.add_event(EventType::Camera, 110., 1, 300);
+        let matched = cycle(&mut navigation, &section_step(&inside, 2 * S), 110., true);
+        assert_eq!(matched.speed_limit, 110.);
+        assert!((matched.speed_limit_distance - 299.7).abs() < 1e-9);
+    }
+
+    // joongyu01 test_section_control_toggle_mid_section_keeps_section_hold.
+    #[test]
+    fn section_average_toggle_mid_section_keeps_the_cap() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 115.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.section_avg_control = true;
+        let on = cycle(&mut navigation, &section_step(&inside, S), 110., true);
+        assert!(on.section_active);
+        assert_eq!(on.speed, 110.);
+        navigation.section_avg_control = false;
+        let off = cycle(
+            &mut navigation,
+            &section_step(&inside, S + 10_000_000),
+            110.,
+            true,
+        );
+        assert!(off.section_active && off.active);
+        assert_eq!(off.speed, 110.);
+        assert_eq!(off.speed_limit_distance, 0.);
+        navigation.section_avg_control = true;
+        let again = cycle(
+            &mut navigation,
+            &section_step(&inside, S + 20_000_000),
+            110.,
+            true,
+        );
+        assert!(again.section_active);
+        assert_eq!(again.speed, 110.);
+    }
+
+    #[test]
+    fn section_joined_after_a_merge_without_a_start_camera_is_not_averaged() {
+        let ramp = values(&[("LinkClass", 2.0)]);
+        let freeway = values(&[("LinkClass", 1.0)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 100.0)]);
+        let mut navigation = Navigation::with(false, false, 3., 1, false);
+        navigation.section_avg_control = true;
+        let mut on_ramp = input(None, 0, S);
+        on_ramp.hda = Some(&ramp);
+        cycle(&mut navigation, &on_ramp, 0., false);
+        navigation.total_distance = 100.;
+        let mut merged = input(None, 0, 2 * S);
+        merged.hda = Some(&freeway);
+        cycle(&mut navigation, &merged, 0., false);
+        assert!(navigation.merge.pending);
+        // 200 m later the section average appears without a start-camera warning.
+        navigation.total_distance = 300.;
+        let mut joined = section_step(&inside, 3 * S);
+        joined.hda = Some(&freeway);
+        let output = cycle(&mut navigation, &joined, 100., false);
+        assert!(navigation.section_merge_ignored);
+        assert!(navigation.speed_zone_active);
+        assert!(!output.section_active);
+        // With the average control off the cap is held as before.
+        navigation.section_avg_control = false;
+        let mut held = section_step(&inside, 4 * S);
+        held.hda = Some(&freeway);
+        assert!(cycle(&mut navigation, &held, 100., false).section_active);
+    }
+
+    // joongyu01 `_update_pv5_navi_section`: the merge guard on the PV5 0x380 section edge, here
+    // with the ramp-to-freeway change in the same frame as the edge.
+    #[test]
+    fn pv5_section_joined_after_a_merge_without_a_start_camera_is_not_averaged() {
+        for merged in [true, false] {
+            let mut navigation = Navigation::with(true, false, 3., 1, false);
+            navigation.section_avg_control = true;
+            let link = if merged { 2.0 } else { 1.0 };
+            // (receipt, odometer, link class, HDA limit, MapSource, 0x380 section alert)
+            let frames = [
+                (S, 0.0, link, 0.0, 0.0, 0.0),
+                (2 * S, 100.0, link, 0.0, 0.0, 0.0),
+                (3 * S, 200.0, 1.0, 100.0, 2.0, 1.0),
+            ];
+            let mut output = Output::default();
+            for (at, distance, link, limit, source, alert) in frames {
+                let hda = values(&[
+                    ("LinkClass", link),
+                    ("SPEED_LIMIT", limit),
+                    ("MapSource", source),
+                ]);
+                let status = values(&[("SECTION_ALERT", alert), ("SPEED_LIMIT", 100.0)]);
+                let mut step = input(None, 0, at);
+                step.hda = Some(&hda);
+                step.hda_size = 16;
+                step.status = Some(&status);
+                step.status_timestamp = at;
+                step.status_size = 24;
+                navigation.total_distance = distance;
+                output = cycle(&mut navigation, &step, limit, false);
+            }
+            assert!(navigation.speed_zone_active, "merged {merged}");
+            assert_eq!(navigation.section_merge_ignored, merged);
+            assert_eq!(output.section_active, !merged);
+        }
+    }
+
+    #[test]
+    fn range_average_510_or_511_is_not_a_section() {
+        for (range, expected) in [(80.0, true), (255.0, true), (510.0, false), (511.0, false)] {
+            let position = values(&[("POS_RANGE_AVG_SPEED", range)]);
+            let mut navigation = Navigation::with(false, false, 3., 1, false);
+            let mut step = input(None, 0, 1_000_000_000);
+            step.position = Some(&position);
+            step.position_timestamp = 1_000_000_000;
+            let mut output = Output {
+                speed_limit: 80.,
+                ..Output::default()
+            };
+            navigation
+                .update_events(&step, &mut output, true)
+                .expect("update");
+            assert_eq!(navigation.speed_zone_active, expected, "range {range}");
+        }
+    }
+
     #[test]
     fn pv5_segment_feeds_only_the_curve_route() {
         // route 1, path 8
@@ -386,5 +795,41 @@ mod ev4_tests {
         assert_eq!(navigation.curve.path_index, Some(8));
         assert_eq!(navigation.route_path, None);
         assert_eq!(navigation.segment_timestamp, 0);
+    }
+
+    // joongyu01 `_is_alt_legacy_navi_arch`: after a 0x4B9 segment, 0x4B7/0x4B0 are not read.
+    #[test]
+    fn alt_4b7_and_4b0_are_ignored_on_a_4b9_car() {
+        let curve = values(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", 200.0),
+            ("PROSHORT_PATH_INDEX", 8.0),
+            ("PROSHORT_DISTANCE", 50.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ]);
+        let ramp = values(&[
+            ("PROSHORT_PROFILE_TYPE", 1.0),
+            ("PROSHORT_OFFSET", 200.0),
+            ("PROSHORT_PATH_INDEX", 9.0),
+            ("PROSHORT_DISTANCE", 5.0),
+            ("PROSHORT_VALUE_0", 531.0),
+        ]);
+        // Route state 1 on path 8: the ramp path 9 would match it.
+        let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
+        for (segment_4b9, curves) in [(None, 1), (Some(&route), 0)] {
+            let mut navigation = Navigation::with(false, false, 3., 1, false);
+            let mut step = input(segment_4b9, 100, 0);
+            step.proshort_4b7 = Some(&curve);
+            step.proshort_4b7_timestamp = 100;
+            step.proshort_4b7_size = 8;
+            step.ramp_4b0 = Some(&ramp);
+            step.ramp_4b0_timestamp = 100;
+            step.ramp_4b0_size = 8;
+            navigation
+                .update_events(&step, &mut Output::default(), false)
+                .expect("update");
+            assert_eq!(navigation.curve.curves.len(), curves);
+            assert!(navigation.curve.ramp_curves.is_empty());
+        }
     }
 }

@@ -2382,6 +2382,7 @@ dependencies = [
  "openpilot-cereal",
  "openpilot-logmessaged",
  "openpilot-managed-entry",
+ "openpilot-mapsd",
  "openpilot-messaging",
  "openpilot-navd",
  "openpilot-params",

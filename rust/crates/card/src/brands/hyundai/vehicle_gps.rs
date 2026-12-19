@@ -3,6 +3,10 @@ use openpilot_can::dbc::Dbc;
 use openpilot_cereal::car_capnp::car_state;
 const TIMEOUT: f64 = 2.5;
 pub const MESSAGE: &str = "VEHICLE_POSITION_374";
+/// joongyu01 vehicle_gps.py: CAN-FD position with signed coordinates and its own heading.
+pub const CANFD_MESSAGE: &str = "CANFD_VEHICLE_POSITION_206";
+const CANFD_COORD_SCALE: f64 = 180.0 / 2_147_483_648.0;
+const CANFD_HEADING_SCALE: f64 = 360.0 / 65536.0;
 
 pub fn supported(dbc: &Dbc) -> bool {
     let Ok(message) = dbc.message(MESSAGE) else {
@@ -23,6 +27,78 @@ pub fn supported(dbc: &Dbc) -> bool {
                         && s.offset == 0.
                 })
             })
+}
+
+fn close(value: f64, expected: f64) -> bool {
+    (value - expected).abs() <= expected.abs() * 1e-9
+}
+
+/// 0x206 checked by layout (signed 32-bit coordinates, 16-bit heading), not by vehicle.
+pub fn supported_canfd(dbc: &Dbc) -> bool {
+    let Ok(message) = dbc.message(CANFD_MESSAGE) else {
+        return false;
+    };
+    let field = |name: &str, bit: usize, size: usize, signed: bool, factor: f64| {
+        message.signals.iter().any(|s| {
+            s.name == name
+                && s.start_bit == bit
+                && s.size == size
+                && s.little_endian
+                && s.signed == signed
+                && close(s.factor, factor)
+                && s.offset == 0.
+        })
+    };
+    message.address == 0x206
+        && message.size == 32
+        && field("LATITUDE", 128, 32, true, CANFD_COORD_SCALE)
+        && field("LONGITUDE", 160, 32, true, CANFD_COORD_SCALE)
+        && field("HEADING", 192, 16, false, CANFD_HEADING_SCALE)
+}
+
+/// (point, native heading) of one frame; None for a wrong layout or invalid position.
+fn decode(canfd: bool, raw: &[u8]) -> Option<([f64; 2], Option<f64>)> {
+    if !canfd {
+        // Positive northern/eastern coordinates are the only validated 0x374 encoding.
+        let bytes: [u8; 8] = raw.try_into().ok()?;
+        let point = [
+            f64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])) / 1e6,
+            f64::from(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])) / 1e6,
+        ];
+        let valid = point[0] > 0. && point[0] <= 85.05112878 && point[1] > 0. && point[1] <= 180.;
+        return valid.then_some((point, None));
+    }
+    if raw.len() != 32 {
+        return None;
+    }
+    let lat = i32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]);
+    let lon = i32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]);
+    if [lat, lon]
+        .iter()
+        .any(|v| [-1, i32::MAX, i32::MIN].contains(v))
+    {
+        return None;
+    }
+    let point = [
+        f64::from(lat) * CANFD_COORD_SCALE,
+        f64::from(lon) * CANFD_COORD_SCALE,
+    ];
+    if point[0].abs() > 85.05112878
+        || point[1].abs() > 180.
+        || (point[0].abs() < 1e-4 && point[1].abs() < 1e-4)
+    {
+        return None;
+    }
+    let heading = u16::from_le_bytes([raw[24], raw[25]]);
+    let native =
+        (heading != 0xFFFF).then(|| (f64::from(heading) * CANFD_HEADING_SCALE).rem_euclid(360.));
+    Some((point, native))
+}
+
+/// The newest frame of one position message: (receipt ns, raw bytes).
+pub struct Source<'a> {
+    pub stamp: u64,
+    pub raw: &'a [u8],
 }
 #[derive(Debug, Default)]
 pub struct Fix {
@@ -57,6 +133,8 @@ pub struct VehicleGps {
     heading: f64,
     accepted: bool,
     frozen: bool,
+    /// The position message tracked now: Some(true) for 0x206, Some(false) for 0x374.
+    active_canfd: Option<bool>,
 }
 fn age(now: u64, then: u64) -> f64 {
     (now as i128 - then as i128) as f64 / 1e9
@@ -67,12 +145,22 @@ fn displacement(a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     (dx.hypot(dy), dx.atan2(dy).to_degrees().rem_euclid(360.))
 }
 impl VehicleGps {
+    fn reset_tracking(&mut self) {
+        let tick = self.tick;
+        *self = Self {
+            tick,
+            ..Self::default()
+        };
+    }
+
+    /// `legacy`/`canfd` are None when the DBC lacks that layout. A fresh 0x374 wins, then a
+    /// fresh 0x206; switching message restarts the continuity check.
     pub fn update(
         &mut self,
         now: u64,
-        stamp: u64,
+        legacy: Option<Source<'_>>,
+        canfd: Option<Source<'_>>,
         bus_timeout: bool,
-        raw: &[u8],
         speed: f64,
         reverse: bool,
     ) -> Fix {
@@ -91,31 +179,37 @@ impl VehicleGps {
             self.travel += speed * dt;
             self.frozen_travel += speed * dt;
         }
-        let fresh = stamp > 0 && (0. ..=TIMEOUT).contains(&age(now, stamp)) && !bus_timeout;
+        let is_fresh = |source: &Option<Source<'_>>| {
+            source.as_ref().is_some_and(|s| {
+                s.stamp > 0 && (0. ..=TIMEOUT).contains(&age(now, s.stamp)) && !bus_timeout
+            })
+        };
+        let (use_canfd, fresh) = if is_fresh(&legacy) {
+            (false, true)
+        } else if is_fresh(&canfd) {
+            (true, true)
+        } else {
+            (self.active_canfd.unwrap_or(legacy.is_none()), false)
+        };
+        let source = if use_canfd { &canfd } else { &legacy };
+        let (stamp, raw) = source.as_ref().map_or((0, &[][..]), |s| (s.stamp, s.raw));
+        let min_elapsed = if use_canfd { 0.05 } else { 0.5 };
+        if self.active_canfd != Some(use_canfd) {
+            self.reset_tracking();
+            self.active_canfd = Some(use_canfd);
+        }
         if stamp != self.stamp {
             let elapsed = age(stamp, self.stamp);
             self.stamp = stamp;
-            let point = if raw.len() == 8 {
-                [
-                    u32::from_le_bytes(raw[..4].try_into().unwrap()) as f64 / 1e6,
-                    u32::from_le_bytes(raw[4..].try_into().unwrap()) as f64 / 1e6,
-                ]
-            } else {
-                [0., 0.]
+            let decoded = decode(use_canfd, raw);
+            let (distance, course) = match (decoded, self.point) {
+                (Some((point, _)), Some(old)) => displacement(old, point),
+                _ => (0., 0.),
             };
-            let layout = raw.len() == 8
-                && point[0] > 0.
-                && point[0] <= 85.05112878
-                && point[1] > 0.
-                && point[1] <= 180.;
-            let (distance, course) = self
-                .point
-                .filter(|_| layout)
-                .map_or((0., 0.), |old| displacement(old, point));
             let consistent = self.point.is_some()
-                && (0.5..=TIMEOUT).contains(&elapsed)
+                && (min_elapsed..=TIMEOUT).contains(&elapsed)
                 && distance <= (90. * elapsed).min(15. + 2. * self.travel);
-            if layout && fresh && speed_ok {
+            if let Some((point, native)) = decoded.filter(|_| fresh && speed_ok) {
                 self.runs = if consistent {
                     (self.runs + 1).min(3)
                 } else {
@@ -124,8 +218,17 @@ impl VehicleGps {
                 if self.point != Some(point) {
                     self.frozen_travel = 0.;
                 }
+                // Only a newly repeated coordinate proves a freeze.
                 self.frozen = self.frozen_travel > 15.;
-                if consistent && self.runs >= 3 && distance >= 5. && speed >= 2. && !reverse {
+                if let Some(native) = native.filter(|_| !reverse) {
+                    if consistent && self.runs >= 3 {
+                        self.heading = native;
+                        self.heading_stamp = stamp;
+                    } else if !consistent {
+                        self.heading_stamp = 0;
+                    }
+                } else if consistent && self.runs >= 3 && distance >= 5. && speed >= 2. && !reverse
+                {
                     self.heading = course;
                     self.heading_stamp = stamp;
                 } else if !consistent {
@@ -189,6 +292,22 @@ mod tests {
             ));
         }
     }
+    fn legacy(
+        gps: &mut VehicleGps,
+        (now, stamp): (u64, u64),
+        raw: &[u8],
+        speed: f64,
+        (reverse, timeout): (bool, bool),
+    ) -> Fix {
+        gps.update(
+            now,
+            Some(Source { stamp, raw }),
+            None,
+            timeout,
+            speed,
+            reverse,
+        )
+    }
     fn bytes(lat: f64, lon: f64) -> Vec<u8> {
         [(lat * 1e6).round() as u32, (lon * 1e6).round() as u32]
             .into_iter()
@@ -199,52 +318,44 @@ mod tests {
     fn requires_three_consistent_samples_and_rejects_stale_and_frozen_positions() {
         let mut gps = VehicleGps::default();
         for second in 1..=3 {
-            let fix = gps.update(
-                second * 1_000_000_000,
-                second * 1_000_000_000,
-                false,
+            let fix = legacy(
+                &mut gps,
+                (second * 1_000_000_000, second * 1_000_000_000),
                 &bytes(37. + second as f64 * 0.0001, 127.),
                 10.,
-                false,
+                (false, false),
             );
             assert_eq!(fix.valid, second == 3);
             assert_eq!(fix.heading_valid, second == 3);
         }
         let last = bytes(37.0003, 127.);
-        assert!(
-            !gps.update(6_000_000_001, 3_000_000_000, false, &last, 10., false)
-                .valid
-        );
-        assert!(
-            !gps.update(7_000_000_000, 7_000_000_000, false, &last, 10., false)
-                .valid
-        );
-        assert!(
-            !gps.update(8_000_000_000, 8_000_000_000, false, &last, 10., false)
-                .valid
-        );
+        for times in [
+            (6_000_000_001, 3_000_000_000),
+            (7_000_000_000, 7_000_000_000),
+            (8_000_000_000, 8_000_000_000),
+        ] {
+            assert!(!legacy(&mut gps, times, &last, 10., (false, false)).valid);
+        }
     }
     #[test]
     fn highway_motion_between_samples_is_not_a_frozen_coordinate() {
         let mut gps = VehicleGps::default();
         for second in 1..=4 {
-            let fix = gps.update(
-                second * 1_000_000_000,
-                second * 1_000_000_000,
-                false,
+            let fix = legacy(
+                &mut gps,
+                (second * 1_000_000_000, second * 1_000_000_000),
                 &bytes(37. + second as f64 * 0.0003, 127.),
                 33.,
-                false,
+                (false, false),
             );
             assert_eq!(fix.valid, second >= 3);
         }
-        let fix = gps.update(
-            5_000_000_000,
-            5_000_000_000,
-            false,
+        let fix = legacy(
+            &mut gps,
+            (5_000_000_000, 5_000_000_000),
             &bytes(37.0015, 127.),
             33.,
-            true,
+            (true, false),
         );
         assert!(fix.valid);
         assert!(!fix.heading_valid);
@@ -257,15 +368,106 @@ mod tests {
             (bytes(37., 127.), 0., true),
             (bytes(0., 127.), 0., false),
         ] {
-            let fix = VehicleGps::default().update(
-                1_000_000_000,
-                1_000_000_000,
-                timeout,
+            let fix = legacy(
+                &mut VehicleGps::default(),
+                (1_000_000_000, 1_000_000_000),
                 &raw,
                 speed,
-                false,
+                (false, timeout),
             );
             assert!(!fix.valid);
         }
+    }
+    fn canfd_bytes(lat: f64, lon: f64, heading: u16) -> Vec<u8> {
+        let mut raw = vec![0; 32];
+        raw[16..20].copy_from_slice(&((lat / CANFD_COORD_SCALE).round() as i32).to_le_bytes());
+        raw[20..24].copy_from_slice(&((lon / CANFD_COORD_SCALE).round() as i32).to_le_bytes());
+        raw[24..26].copy_from_slice(&heading.to_le_bytes());
+        raw
+    }
+    #[test]
+    fn canfd_layout_is_checked_on_the_dbc() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let source = std::fs::read_to_string(path).unwrap();
+        assert!(supported_canfd(&Dbc::parse("any-car", &source).unwrap()));
+        let unsigned = source.replace(
+            "SG_ LATITUDE : 128|32@1- (8.381903171539307e-08,0)",
+            "SG_ LATITUDE : 128|32@1+ (8.381903171539307e-08,0)",
+        );
+        assert!(!supported_canfd(&Dbc::parse("any-car", &unsigned).unwrap()));
+    }
+    // joongyu01 vehicle_gps.py: 0x206 signed coordinates and its own heading.
+    #[test]
+    fn canfd_position_uses_signed_coordinates_and_its_own_heading() {
+        let mut gps = VehicleGps::default();
+        let east = (90. / CANFD_HEADING_SCALE) as u16;
+        let mut fix = Fix::default();
+        for step in 1..=3u64 {
+            let now = step * 100_000_000;
+            let raw = canfd_bytes(-33.8 - step as f64 * 1e-5, 151.2, east);
+            fix = gps.update(
+                now,
+                None,
+                Some(Source {
+                    stamp: now,
+                    raw: &raw,
+                }),
+                false,
+                10.,
+                false,
+            );
+        }
+        assert!(fix.valid && fix.heading_valid);
+        assert!((fix.heading_deg - 90.).abs() < 1e-9);
+        assert!(fix.latitude < -33.8);
+        let mut sentinel = canfd_bytes(37., 127., 0);
+        sentinel[16..20].copy_from_slice(&i32::MAX.to_le_bytes());
+        for raw in [canfd_bytes(0., 0., 0), sentinel, vec![0; 24]] {
+            assert!(decode(true, &raw).is_none());
+        }
+    }
+    #[test]
+    fn fresh_0x374_wins_and_a_switch_restarts_the_check() {
+        let mut gps = VehicleGps::default();
+        let canfd = canfd_bytes(37.5, 127., 0xFFFF);
+        for step in 1..=3u64 {
+            let now = step * 1_000_000_000;
+            let raw = bytes(37. + step as f64 * 0.0001, 127.);
+            let fix = gps.update(
+                now,
+                Some(Source {
+                    stamp: now,
+                    raw: &raw,
+                }),
+                Some(Source {
+                    stamp: now,
+                    raw: &canfd,
+                }),
+                false,
+                10.,
+                false,
+            );
+            assert!(fix.latitude < 37.1);
+            assert_eq!(fix.valid, step == 3);
+        }
+        // 0x374 goes stale: 0x206 takes over and must prove continuity again.
+        let stale = bytes(37.0003, 127.);
+        let fix = gps.update(
+            6_000_000_000,
+            Some(Source {
+                stamp: 3_000_000_000,
+                raw: &stale,
+            }),
+            Some(Source {
+                stamp: 6_000_000_000,
+                raw: &canfd,
+            }),
+            false,
+            10.,
+            false,
+        );
+        assert!(!fix.valid);
+        assert!((fix.latitude - 37.5).abs() < 1e-6);
     }
 }

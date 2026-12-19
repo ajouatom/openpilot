@@ -112,6 +112,9 @@ pub struct Control {
     pub road_limit_kph: Option<f64>,
     pub road_limit_received_mono_s: Option<f64>,
     pub road_category: Option<i64>,
+    /// The source stated the road category (carrotNavi roadCategoryValid, a
+    /// legacy roadcate); an omitted category reads 0 and is no motorway.
+    pub road_category_valid: bool,
     pub road_category_received_mono_s: Option<f64>,
     pub route_present: bool,
     pub route_revision: Option<u64>,
@@ -119,6 +122,8 @@ pub struct Control {
     pub remaining_distance_m: f64,
     pub remaining_time_s: f64,
     pub off_route: bool,
+    /// carrotNavi navigationStatus.guidanceActive (route guidance in progress).
+    pub guidance_active: bool,
     pub status_present: bool,
     pub status_received_mono_s: Option<f64>,
     pub destination: Option<(f64, f64)>,

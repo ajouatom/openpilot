@@ -13,6 +13,26 @@ impl Navigation {
             camera = false;
         }
         self.total_distance += speed * 0.01;
+        let section_suppressed = self.mode != 0
+            && self.speed_zone_active
+            && (!self.section_avg_control || self.section_merge_ignored);
+        if section_suppressed {
+            // Inside an ignored section only a real camera ahead decelerates; 0 once passed.
+            match self
+                .camera_target
+                .filter(|_| output.speed_limit > 0. && camera)
+            {
+                Some(target) => {
+                    self.speed_limit_distance = target;
+                    output.speed_limit_distance = (target - self.total_distance).max(0.);
+                }
+                None => {
+                    self.speed_limit_distance = self.total_distance;
+                    output.speed_limit_distance = 0.;
+                }
+            }
+            return;
+        }
         if output.speed_limit > 0. && camera && self.mode != 0 && self.camera_target.is_some() {
             if let Some(target) = self.camera_target {
                 self.speed_limit_distance = target;

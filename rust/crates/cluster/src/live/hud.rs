@@ -59,17 +59,15 @@ impl Input {
             .filter(|speed| *speed > 0.0 && *speed < 250.0 && !state.external_nav_active);
         state.vehicle_navi_curve_is_ramp = state.vehicle_navi_curve_speed_kph.is_some()
             && man.flag("vehicleNaviCurveIsRamp", false);
-        state.vehicle_navi_junction_badge = if state.external_nav_active {
-            String::new()
-        } else {
-            presentation::vehicle_navi_junction(
-                man.field("vehicleNaviJunctionType").uint().unwrap_or(0),
-                man.field("vehicleNaviJunctionSide").uint().unwrap_or(0),
-                man.field("vehicleNaviJunctionDistance")
-                    .float()
-                    .unwrap_or(0.0),
-            )
-        };
+        // carrot-man clears the junction during external guidance; an idle
+        // app still permits the badge.
+        state.vehicle_navi_junction_badge = presentation::vehicle_navi_junction(
+            man.field("vehicleNaviJunctionType").uint().unwrap_or(0),
+            man.field("vehicleNaviJunctionSide").uint().unwrap_or(0),
+            man.field("vehicleNaviJunctionDistance")
+                .float()
+                .unwrap_or(0.0),
+        );
         let plan = self.subscriber.state.topic("longitudinalPlan")?;
         state.driving_mode = state
             .driving_mode

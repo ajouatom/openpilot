@@ -17,7 +17,7 @@ A valid explicit Bluetooth indicator tap enters ordinary lane-change admission o
 
 With Panda/SPAS, a BT tap normally ends after three observed lamp on/off cycles. A same-direction lane change started by that request keeps its indicator through starting and finishing; an early completion still finishes three flashes. Lever input, invalid inputs and remote disconnection take priority; losing lateral control, cancellation or opposite steering during the change ends the output immediately. Missing or stuck lamp phase is bounded to four seconds, and a continuing lane-change state to fifteen seconds. Extending indication does not create a new lane-change request.
 
-`ManualLaneChangeIndicator` is a separate option, OFF by default, for protocol-matched USB2CAN, BLE or Panda/SPAS outputs and AutoBlinkerControl 1 or 2. At 5km/h or above, same-direction steering is confirmed for 0.15s. Release or brief countersteer does not erase continued boundary approach: recent intent is retained for up to 1.5s. Approach stopping for over 0.3s, retreat exceeding 0.15m for 0.15s or a four-second episode limit cancels tracking. Left marking classification and right road-edge clearance do not restrict manual indication.
+`ManualLaneChangeIndicator` is a separate option, OFF by default, for protocol-matched USB2CAN, BLE or Panda/SPAS outputs and AutoBlinkerControl 1 or 2. At 5km/h or above, same-direction steering is confirmed for 0.15s. Release or brief countersteer does not erase continued boundary approach: recent intent is retained for up to 1.5s. Approach stopping for over 0.3s, retreat exceeding 0.15m for 0.15s or a four-second episode limit cancels tracking. On the right, all three road-edge samples beyond the right lane line must be at least 2.5m away when the lamp is requested. The left side does not use centre-line classification.
 
 This feature's lamp feedback does not request an automatic lane change or turn. The driver steers the maneuver. Detection works during ATC preparation, but an executing automatic lane change or another indicator request takes precedence. Episode admission requires target-line confidence of at least 10% within the preceding second; continuous geometry/intent tracking lasts at most four seconds. Inconsistent boundary jumps and invalid inputs block new requests. A request then tracks completion or return for at most 12 seconds. Except for the short-attempt recovery described below, another request requires at least three seconds since the previous hold ended, one continuous second with the lamps off, and fresh driver steering/boundary approach conditions. It does not repeat automatically every three seconds. Owned lamp feedback and synthesized lever counts remain excluded from automatic steering for at least 12 seconds after the latest hold and until extinction is confirmed. A quick opposite request preserves protection for the previous direction too.
 
@@ -37,7 +37,7 @@ An invalid lane width pauses new approach admission. An established approach can
 
 During an existing manual indication, a boundary observed within 0.5m in the last 0.25s can bridge up to 0.25s of retreat. A confirmed paired lane reassignment on Panda/SPAS uses the existing two-second minimum from first submission, with rearm measured from the confirmed crossing. Opposite driver steering, stalk intervention and invalid inputs still cancel immediately. When an uncertain target boundary retreats but the opposite boundary and driver steering support continued approach, stable lane geometry must return within three seconds. Opposite driver steering and invalid inputs still cancel.
 
-Manual lane-change indication no longer excludes OEM left marking colours or centre-line classifications, or right road-edge clearance. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Centre-line approaches and movements beyond the road can also indicate.
+A right manual lane-change signal cannot start if any of three estimated gaps from the right lane line to the road edge is missing or below 2.5 m. The detector checks again during a continuing approach. This check does not end an active signal or apply to manual right turns. The 5km/h minimum, driver intent, measured boundary approach, valid lane width, continuity and recent target-line confidence remain required. It never requests automatic steering. After a boundary attempt ends within two seconds, an independently confirmed same-side manual turn can create a new request; a fresh opposite boundary approach can rearm after one continuous dark second. Driver lever, opposite lamps, invalid inputs and cancellation retain priority; steering-feedback isolation remains. Left signals can still activate at a centerline and right signals at a wide shoulder. Underestimated clearance may delay or suppress a signal even if a lane exists.
 
 ## Manual turn indicator (trial)
 
@@ -167,8 +167,8 @@ The original ATC starts its lane changes for a turn 160-350 m ahead by road limi
 
 | Value | Behavior |
 |---:|---|
-| `0` | The original distance |
-| `1` (default) | On a road of three or more lanes, each lane beyond two adds `AtcLaneChangeTime` s of travel at the road limit (up to 1000 m): four lanes at 50 km/h with 5 s, 200 m → 339 m |
+| `0` (default) | The original distance |
+| `1` | On a road of three or more lanes, each lane beyond two adds `AtcLaneChangeTime` s of travel at the road limit (up to 1000 m): four lanes at 50 km/h with 5 s, 200 m → 339 m |
 
 The node-link file (about 32 MB for the country) is not in the repository: after an update carrot-man downloads it once from the GitHub release `nodelink-20261128` when `/data/navigation/nodelink/nodelink_kr.nlk` is missing or its hash differs. Until then, or if the download fails, `1` behaves as the original; a failed download is retried after an hour. The file is built with `tools/navigation/nodelink_nlk.py` from `MOCT_LINK.shp` of the ITS National Transport Information Center. Once a second the lane counts are looked up on the link matching the heading where the car is and 30 m before the turn, and logged in `carrotMan.atcLanes` as `here,before the turn`.
 
@@ -178,7 +178,7 @@ Seconds of travel (at the road limit) allowed per lane to cross before a turn or
 
 ### `AtcTurnPointShift` — ATC turn point shift
 
-TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With the default `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. `0` uses TMAP's point, as the original did.
+TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. The default `0` uses TMAP's point, as the original did.
 ### `AtcGapSeek` — ATC ease off when blocked
 
 When the lane toward a turn is queued, a car keeps sitting in that side's blind spot and the ATC lane change never starts. On a Seoul round-trip log (TURN-070-23) the right blind spot was lit for 30 s from 337 m before a right turn (24-36 km/h); the car never changed lanes and missed the turn. A driver eases off, lets that car go and slots in behind it.
@@ -280,3 +280,7 @@ When a usable TBT point and raw vehicle GPS are available, passage evidence supp
 
 
 A TBT hold with confirmed transmission and illumination continues through a receiver `driver_override` status until normal completion or the driver steering cancellation. A missing initial transmission acknowledgement or invalid communication/vehicle input prevents hold output.
+
+## Stock navigation routes and ATC
+
+`VehicleNaviRouteDrive` (vNAVI Route Driving) is OFF by default. It uses compatible stock TBT turn/fork guidance for ATC and builds a local route from map roads and the current instruction. It does not recover the entire stock route; ambiguous nearby parallel roads or branches suppress route synthesis. Connected external navigation and external destination guidance take priority.

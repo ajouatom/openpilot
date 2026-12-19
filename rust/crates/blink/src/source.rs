@@ -433,13 +433,24 @@ impl Worker {
                 _ => None,
             })
             .is_some_and(|plan| plan.get_signal_detection_suspended());
+        // Stock-navi ATC guidance with VehicleNaviAtcSeparateSettings uses its
+        // own mode and distance.
+        let stock_atc = auto_fresh
+            && carrot.is_some_and(|cm| cm.get_vehicle_navi_atc_active())
+            && flag("VehicleNaviAtcSeparateSettings");
+        let (mode_key, distance_key) = if stock_atc {
+            ("VehicleNaviAtcMode", "VehicleNaviAtcRightLaneChange")
+        } else {
+            ("AutoTurnControl", "AutoTurnControlRightLaneChange")
+        };
         let tbt_distance = crate::tbt::right_lane_change_distance(
-            crate::setting_int(settings, "AutoTurnControlRightLaneChange"),
+            crate::setting_int(settings, distance_key),
             highway,
+            stock_atc,
         );
         let tbt_enabled = !spas
             && mode == 2
-            && matches!(crate::setting_int(settings, "AutoTurnControl"), 1 | 2)
+            && matches!(crate::setting_int(settings, mode_key), 1 | 2)
             && tbt_distance > 0;
         let radar = event_of(topic("radarState").filter(|t| fresh_topic(t, now, 0.35))).and_then(
             |e| match e.which().ok()? {

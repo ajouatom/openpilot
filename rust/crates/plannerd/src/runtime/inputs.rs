@@ -55,9 +55,11 @@ impl Decoded {
                     active_carrot: navigation.get_active_carrot(),
                     x_dist_to_turn: f64::from(navigation.get_x_dist_to_turn()),
                     x_turn_info: navigation.get_x_turn_info(),
+                    vehicle_navi_atc_active: navigation.get_vehicle_navi_atc_active(),
                     desired_speed: f64::from(navigation.get_desired_speed()),
                     vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
                     vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
+                    external_navigation_connected: navigation.get_external_navigation_connected(),
                 })
             } else {
                 None

@@ -177,7 +177,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg` | 레인모드 경로의 좌우 위치와 카메라 YAW 미세 보정 |
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
 | [Jetlink 폰 모델](jetlink.md) | `JetlinkJoinDriving` | 준비된 폰 모델이 주행 중 직진에서도 넘어갈지 (기본 1) |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
+| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `UseHiPass`, `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
@@ -187,11 +187,15 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 `내비 모델 지도 차량 방향`(`MapCarHeading`)은 기본값 `2`입니다. N16 같은 내비 모델이 받는 흑백 경로 지도를 경로에 붙인 위치와 차량 진행 방향 기준으로 그리고(`1`), 경로선은 차 뒤 30m부터 앞 260m까지만 그리며 차 앞 10m 경로가 차 진행 방향을 향하도록 맞춥니다(`2`). `0`은 원본 방식(경로에 붙인 위치, 경로 앞뒤 50m 방향)입니다. `3`(시험)은 `2`와 같되 차량 방향을 IMU 회전으로 계산하고 GPS 방향은 직진할 때만 기준으로 씁니다. GPS 방향은 회전할 때 평균 1.3초 늦고 수십 도 어긋납니다(2026-12-15 주행, 교차로 회전 14번). 지금 모델은 `2`로 학습했으므로 회전은 실차로 확인해야 합니다. 화면 지도 패널(`ShowNavMap`)은 값과 상관없이 이 IMU 방향으로 돕니다. `내비 모델 안내 명령`(`NavModelCommand`)은 기본값 `0`으로, 다음 회전 종류·거리(47칸)를 모델에 넣지 않고 경로는 지도로만 전달합니다. N16은 이 값을 방향 정보로 쓰지 못해 넣으면 오히려 경로가 흔들립니다. `1`은 원본처럼 넣습니다. `2`는 NOO 입력 v0(계획 경로 모양, 현재·다음 안내, TMAP 차로 안내, 신호)를 넣으며 NOO 로 학습한 모델 전용입니다. 지금 N16 에는 쓰지 마세요. 값과 상관없이 내비나 인식기가 살아 있으면 같은 벡터를 `nooInput` 으로 5Hz 기록합니다(학습 데이터와 대조용). 기록에는 인식기 정지선·횡단보도·차선 종류도 들어가지만 모델에는 넣지 않습니다(폰 인식기가 약 1초에 한 번이라 느려서, NOO 모델이 카메라로 직접 배움). [자세한 설명](carrot-web.md#내비-지도와-목적지-검색-navigation)을 참고하세요.
 
-`ATC 차로 수 반영`(`AtcLaneCount`)은 기본값 `1`입니다. 표준노드링크로 지금 도로의 차로 수를 알아, 3차로 이상이면 좌·우회전 ATC 차선변경을 더 일찍 시작합니다. 노드링크 파일은 업데이트 뒤 자동으로 받으며, 받기 전에는 원본과 같습니다. [동작 조건](lane-change.md#atclanecount--atc-차로-수-반영)을 참고하세요.
+`ATC 차로 수 반영`(`AtcLaneCount`)은 기본값 `0`(꺼짐)입니다. `1`이면 표준노드링크로 지금 도로의 차로 수를 알아, 3차로 이상이면 좌·우회전 ATC 차선변경을 더 일찍 시작합니다. 노드링크 파일은 업데이트 뒤 자동으로 받으며, 받기 전에는 원본과 같습니다. [동작 조건](lane-change.md#atclanecount--atc-차로-수-반영)을 참고하세요.
 
-`ATC 회전 지점 보정`(`AtcTurnPointShift`)은 기본값 `1`입니다. TMAP의 회전 지점 대신 차가 실제로 도는 곳을 기준으로 ATC 회전 단계·회전 감속·회전 끝을 맞춥니다. 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 봅니다. `0`은 TMAP 지점 그대로입니다. [자세한 설명](lane-change.md#atcturnpointshift--atc-회전-지점-보정)을 참고하세요.
+`ATC 회전 지점 보정`(`AtcTurnPointShift`)은 기본값 `0`(꺼짐)입니다. `1`이면 TMAP의 회전 지점 대신 차가 실제로 도는 곳을 기준으로 ATC 회전 단계·회전 감속·회전 끝을 맞춥니다. 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 봅니다. `0`은 TMAP 지점 그대로입니다. [자세한 설명](lane-change.md#atcturnpointshift--atc-회전-지점-보정)을 참고하세요.
 
 `ATC 막힌 차로 양보 감속`(`AtcGapSeek`)은 기본값 `0`(꺼짐)입니다. `1`이면 회전 쪽 ATC 차로 변경이 사각지대 차량 때문에 2초 넘게 기다릴 때 속도를 12km/h 낮춰 옆 차를 먼저 보냅니다. [자세한 설명](lane-change.md#atcgapseek--atc-막힌-차로-양보-감속)을 참고하세요.
+
+`하이패스 사용`(`UseHiPass`)은 기본값 `0`입니다. `1`이면 톨게이트 구간에서 ATC 강제 감속을 끕니다(앞차·커브·운전자 속도에 맡김). `0`이면 톨게이트 제한속도에 맞춰 ATC가 감속합니다.
+
+`VehicleNaviRouteDrive`는 **vNAVI 경로주행** 스위치로 기본 꺼짐입니다. 켜면 순정 내비와 카플레이 TBT 안내를 경로 지도와 ATC에 사용합니다. 카메라·구간단속·방지턱 감속은 각 설정을 따릅니다. `VehicleNaviAtcSeparateSettings`가 꺼져 있으면 당근내비의 ATC 설정(`AutoTurnControl*`)을 따르고, 켜면 `VehicleNaviAtc*` 전용 값을 사용합니다. `VehicleNaviAtcHighwaySpeed`는 확인된 고속도로·자동차전용도로의 ATC 회전·분기 목표속도(`0`은 기존 적응형 로직)입니다.
 
 `ONNX 차선·BSD 인식`(`ShareData`)은 장치에서 차선 종류를 계산하는 설정입니다. 시각 BSD는 상세 화면의 별도 `OnnxBsdEnabled` 설정으로 켜야 하며 기본값은 꺼짐입니다. 켜면 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사하고 속도나 차로 변경 방향은 실행 조건으로 사용하지 않습니다. BSD 모델은 사각지대 위협, 근접 차량 없음, 멀거나 뒤쪽에 있는 차량을 구분합니다. `OnnxBsdEnabled`가 꺼지면 BSD ONNX 네트워크를 언로드하지만 차선 인식은 계속됩니다. 차선 인식과 스냅샷을 위해 비전 서비스와 카메라 구독은 유지되며 차량 자체 BSD에는 영향이 없습니다. 상세 화면은 기능 토글을 맨 위에 유지하고, 바로 아래의 분리된 카드에 BSD 감지영역 편집기를 표시합니다. 좌우 선택, 영상 갱신, 점 되돌리기, 점 초기화와 영역 저장만 기본 화면에 두며, 영상 왼쪽 위의 사각형 점 목록은 `1(좌)`, `1(우)` 형식으로 표시됩니다. 선택된 점이 없을 때 빈 화면을 누르면 별도 모드 없이 점이 추가되고, 확대·화면 이동·영역 전체 이동 없이 선택된 점만 이동합니다. 4개 편집 버튼 바로 아래의 좌우 2열 버튼으로 도로·와이드 카메라 영상을 팝업에서 확인합니다. 실행 상태·좌우 신뢰도·처리 성능과 6개 상세 설정은 우측 아래의 **고급 설정 펼치기/접기** 텍스트로 봅니다. 편집기는 마지막 카메라 영상 한 장을 보관하고, 영상이 없으면 흐린 기본 주행 예시 화면을 표시합니다. 영역 저장은 현재 세션에서 실제 카메라 영상을 받은 뒤에만 가능합니다. BSD는 기본값이 꺼짐이며 저장한 설정은 서비스 재시작 후에도 유지됩니다. 필요한 OpenCV는 업데이트에 포함되어 정상 시작 시 자동 준비됩니다. ShareData가 켜져 있어도 서비스는 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다. [동작 조건과 세부값](lane-change.md#sharedata--onnx-차선bsd-인식)을 참고하세요.
 
@@ -263,7 +267,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 `PaddleSignalPriority`(패들 정지: 신호 우선)의 기본값은 `1`(켬)입니다. `PaddleMode` `2`의 − 패들처럼 패들로 정지를 요청했을 때만 동작합니다. 켜면 앞에 달리는 차가 있어도 빨간불이면 정지선에 서고, 신호를 아직 찾지 못했으면 그 자리에 서지 않고 30km/h까지 천천히 줄이며 신호를 기다립니다. 멈춰 있는 앞차는 그대로 따라 섭니다. 페달을 밟거나 + 패들로 취소하면 해제되고, 정차한 뒤에는 일반 신호 정지처럼 동작합니다. `0`이면 예전처럼 앞차를 기준으로 섭니다. 실차 주행으로 검증하지 않은 기능입니다.
 
 <a id="vehicle-navi-curve"></a>
-`VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 도로 등급이 고속도로·IC/JC(1·2)일 때만 동작하고, 목표 속도는 반경에서 계산한 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~200%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않습니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 600m 이내 진출 분기에서 진출 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣습니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
+`VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 링크 등급이 고속도로·IC·JC(1~3)일 때만 동작하고, 목표 속도는 외부 내비와 같은 커브 표에서 반경으로 찾은 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~300%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않고 커브 끝까지 유지합니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 순정 TBT 안내가 그 출구를 가리키거나, 다른 안내가 없을 때 600m 이내 출구 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣고, 6초 동안과 출구 진입 뒤 경로 리셋 때도 유지합니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
 
 ### 크루즈·차간 — 전체 33개, 현대·기아·제네시스 30개
 
@@ -646,9 +650,9 @@ ATC 차선변경 음성은 실제 시작 시점에 나옵니다. 같은 방향�
 
 수동 차선 접근은 짧은 경계 흔들림을 0.15초 확인하며, 수동 턴 조건까지 충족되면 같은 점등 요청으로 턴 완료를 추적합니다. 모델 턴 표시는 같은 방향 조향각 15도 이상과 실제 회전 3도/초 이상을 함께 확인합니다.
 
-`ManualLaneChangeIndicator`는 시속 5km 이상에서 수동 차로변경을 감지해 깜빡이를 요청합니다. 최근 조향 의도를 최대 1.5초 기억합니다. 좌측 중앙선 분류와 우측 로드에지 거리 제한은 사용하지 않습니다. 바깥 차선 인식 확률은 사용하지 않으며 자동 조향은 요청하지 않습니다. 자세한 조건은 [차로 변경](lane-change.md)을 참고하세요.
+`ManualLaneChangeIndicator`는 시속 5km 이상에서 수동 차로변경을 감지해 깜빡이를 요청합니다. 최근 조향 의도를 최대 1.5초 기억합니다. 우측은 점등 요청 시 우측 차선에서 도로 가장자리까지 2.5m 이상이어야 합니다. 좌측은 중앙선 분류를 사용하지 않습니다. 바깥 차선 인식 확률은 사용하지 않으며 자동 조향은 요청하지 않습니다. 자세한 조건은 [차로 변경](lane-change.md)을 참고하세요.
 
-수동 차선변경 자동깜박이는 좌측 차선 색상·중앙선 분류와 우측 로드에지 거리로 점등을 제한하지 않습니다. 5km/h 이상, 같은 방향 조향 의도와 실제 차선 접근, 차로 폭·경계 연속성·최근 차선 신뢰도 조건은 유지합니다. 자동조향은 요청하지 않습니다. 2초 이내 끝난 접근 신호 뒤에도 같은 방향의 실제 수동 턴을 별도로 확인해 새 요청을 만들며, 반대 방향의 새 차선접근은 연속 1초 소등 후 다시 확인할 수 있습니다. 운전자 레버·반대 램프·입력 오류·취소가 우선하며 자동조향 피드백 격리는 유지합니다. 중앙선 접근이나 도로 밖으로 움직이는 경우에도 표시될 수 있습니다.
+수동 차선변경은 우측 차선과 도로 가장자리 사이의 추정 간격을 세 지점에서 확인합니다. 한 곳이라도 2.5m 미만이거나 확인할 수 없으면 우측 점등을 시작하지 않습니다. 접근 중 여유가 생기면 다시 판단합니다. 점등 후 유지와 수동 우회전에는 이 제한을 적용하지 않습니다. 5km/h 이상, 같은 방향 조향 의도와 실제 차선 접근, 차로 폭·경계 연속성·최근 차선 신뢰도 조건은 유지합니다. 자동조향은 요청하지 않습니다. 2초 이내 끝난 접근 신호 뒤에도 같은 방향의 실제 수동 턴을 별도로 확인해 새 요청을 만들며, 반대 방향의 새 차선접근은 연속 1초 소등 후 다시 확인할 수 있습니다. 운전자 레버·반대 램프·입력 오류·취소가 우선하며 자동조향 피드백 격리는 유지합니다. 좌측 중앙선이나 우측의 넓은 갓길에서도 켜질 수 있고, 실제 차로가 있어도 간격이 좁게 추정되면 늦게 켜지거나 켜지지 않을 수 있습니다.
 
 기존 수동 점등 중 최근 0.25초 안에 경계 0.5m 이내까지 접근했다면, 경계가 잠깐 물러나는 현상을 최대 0.25초 확인합니다. 양쪽 차선의 같은 방향 재배정이 확인된 Panda/SPAS 요청은 기존 첫 송신 기준 최소 2초를 적용하고, 재점등 대기는 확인된 차선 넘김 시점을 기준으로 계산합니다. 실제 반대 조향·레버·입력 오류는 즉시 취소합니다. 신뢰도가 낮은 대상 경계가 멀어져도 반대편 경계와 운전자 조향이 접근을 뒷받침하면 최대 3초 안에 안정된 차로를 확인하며, 반대 조향·입력 오류는 유지하지 않습니다.
 

@@ -204,6 +204,64 @@ mod junction_assist_tests {
         let capped = planner.acceleration(12.0).unwrap();
         assert!((capped - 0.8).abs() < 1e-9);
     }
+
+    /// test_junction_accel_uses_navigation_priority_and_live_service (idle_app):
+    /// carrot-man shows the junction for an idle app, the assist stays off.
+    #[test]
+    fn a_connected_app_blocks_the_junction_assist() -> Result<(), Error> {
+        use crate::{
+            car_state::CarState,
+            carrot::{Input, Navigation},
+            model::Model,
+            radar::Radar,
+            types::{Personality, PlannerMode},
+        };
+        let car = CarState {
+            v_ego: 25.,
+            ..CarState::default()
+        };
+        let mut model = Model::default();
+        model.position.x = vec![140.; 33];
+        model.position.y = vec![0.; 33];
+        model.velocity.x = vec![25., 25.];
+        let radar = Radar::default();
+        for connected in [false, true] {
+            let mut planner = CarrotPlanner::new(&mut ZeroParams)?;
+            planner.config.vehicle_navi_junction_assist = true;
+            let navigation = Navigation {
+                desired_speed: 100.,
+                vehicle_navi_junction_type: 1,
+                vehicle_navi_junction_distance: 100,
+                external_navigation_connected: connected,
+                ..Navigation::default()
+            };
+            let input = Input {
+                car: &car,
+                model: &model,
+                radar: &radar,
+                personality: Personality::Standard,
+                navigation: Some(&navigation),
+                navigation_receive_time: None,
+                mode_checks: false,
+                lane_valid: false,
+                model_ns: 0,
+                radar_ns: 0,
+                pose_ns: 0,
+                pose_valid: false,
+                yaw_rate: 0.,
+            };
+            planner.update(
+                &input,
+                80.,
+                PlannerMode::Acc,
+                &mut ZeroParams,
+                &mut || 100.,
+                &mut || 100.,
+            )?;
+            assert_eq!(planner.vehicle_navi_junction_accel_limited, !connected);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

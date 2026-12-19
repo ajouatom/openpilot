@@ -87,6 +87,12 @@ pub fn live(path: &Path, now_ns: u64) -> bool {
     open_map(path).is_some_and(|(_, map)| usable(&map, now_ns))
 }
 
+/// The map's route id and whether the model has it now, from the header
+/// alone (carrot map_client's image route stamp and freshness).
+pub fn route_live(path: &Path, now_ns: u64) -> Option<(u64, bool)> {
+    open_map(path).map(|(_, map)| (map.route_id, usable(&map, now_ns)))
+}
+
 fn changed_at(path: &Path, last_render: &mut Option<u64>, now_ns: u64) -> Option<Vec<u8>> {
     if let Some((file, map)) = open_map(path) {
         let stamp = map.rendered_ns;

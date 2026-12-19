@@ -91,6 +91,7 @@ pub fn read(value: carrot_navi_state::Reader<'_>) -> Result<Payload, Error> {
         lane_current: Lane {
             meta: meta(lane.get_meta()?),
             road_category: i64::from(lane.get_road_category()),
+            road_category_valid: lane.get_road_category_valid(),
             visible: lane.get_visible(),
             count: i64::from(lane.get_count()),
             current_lane: i64::from(lane.get_current_lane()),
