@@ -30,6 +30,7 @@ pub(super) struct Sampler {
     cache: HashMap<Identity, ProportionalMemory>,
     active: Option<Scan>,
     pub next_step: u64,
+    cooldown_until: u64,
 }
 impl Sampler {
     pub fn new(root: PathBuf) -> Self {
@@ -39,6 +40,7 @@ impl Sampler {
             cache: HashMap::new(),
             active: None,
             next_step: 0,
+            cooldown_until: 0,
         }
     }
     pub fn update(&mut self, processes: &[Process]) {
@@ -62,6 +64,7 @@ impl Sampler {
         for identity in eligible {
             if !self.due.iter().any(|(existing, _)| *existing == identity) {
                 self.due.push((identity, 0));
+                self.next_step = self.next_step.min(self.cooldown_until);
             }
         }
     }
@@ -86,15 +89,17 @@ impl Sampler {
             return;
         }
         let cpu_start = clock.thread_cpu_ns();
-        if self.read_step(now, clock).is_err() {
+        let idle_until = self.read_step(now, clock).unwrap_or_else(|_| {
             self.active = None;
-        }
+            now
+        });
         let used = clock.thread_cpu_ns().saturating_sub(cpu_start);
-        self.next_step = clock
+        self.cooldown_until = clock
             .monotonic_ns()
             .saturating_add(MIN_PAUSE_NS.max(used.saturating_mul(19)));
+        self.next_step = self.cooldown_until.max(idle_until);
     }
-    fn read_step(&mut self, now: u64, clock: &impl SamplingClock) -> io::Result<()> {
+    fn read_step(&mut self, now: u64, clock: &impl SamplingClock) -> io::Result<u64> {
         if self.active.is_none() {
             let Some(index) = self
                 .due
@@ -103,16 +108,16 @@ impl Sampler {
                 .min_by_key(|(_, (_, due))| *due)
                 .map(|(index, _)| index)
             else {
-                return Ok(());
+                return Ok(u64::MAX);
             };
             if self.due[index].1 > now {
-                return Ok(());
+                return Ok(self.due[index].1);
             }
             let identity = self.due[index].0;
             self.due[index].1 = now.saturating_add(REFRESH_NS);
             if self.current_start(identity.pid)? != identity.start_ticks {
                 self.cache.remove(&identity);
-                return Ok(());
+                return Ok(now);
             }
             let dir = self.root.join(identity.pid.to_string());
             let file = match File::open(dir.join("smaps_rollup")) {
@@ -137,7 +142,7 @@ impl Sampler {
                 *due = now.saturating_add(REFRESH_NS);
             }
             self.active = None;
-            return Ok(());
+            return Ok(now);
         }
         let mut bytes = [0; READ_BYTES];
         let length = scan.file.read(&mut bytes)?; // Exactly one bounded kernel read per step.
@@ -158,7 +163,7 @@ impl Sampler {
                 *due = clock.monotonic_ns().saturating_add(REFRESH_NS);
             }
         }
-        Ok(())
+        Ok(now)
     }
 }
 impl Scan {
@@ -203,6 +208,101 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::Cell, fs};
+
+    #[derive(Default)]
+    struct Clock {
+        now: u64,
+        cpu: Cell<u64>,
+        cost: u64,
+    }
+
+    impl SamplingClock for Clock {
+        fn monotonic_ns(&self) -> u64 {
+            self.now
+        }
+        fn thread_cpu_ns(&self) -> u64 {
+            self.cpu.replace(self.cpu.get() + self.cost)
+        }
+    }
+
+    #[test]
+    fn idle_waits_for_earliest_due_but_new_identities_only_wait_for_cooldown() {
+        let root = tempfile::tempdir().unwrap();
+        let process = |pid, start| {
+            let dir = root.path().join(format!("{pid}"));
+            fs::create_dir_all(&dir).unwrap();
+            let stat = format!(
+                "{pid} (app) S {}{start} {}",
+                "0 ".repeat(18),
+                "0 ".repeat(30)
+            );
+            fs::write(dir.join("stat"), &stat).unwrap();
+            fs::write(dir.join("smaps"), "Pss: 2 kB\n").unwrap();
+            Process {
+                stat: ProcessStat::parse(&stat).unwrap(),
+                resident_bytes: super::super::SMAPS_MIN_BYTES + 1,
+                exe: String::new(),
+                cmdline: Vec::new(),
+                proportional: ProportionalMemory::default(),
+            }
+        };
+        let mut sampler = Sampler::new(root.path().to_owned());
+        let mut clock = Clock::default();
+        sampler.step(&clock);
+        assert_eq!(sampler.next_step, u64::MAX);
+        let mut processes = vec![process(1, 100)];
+        sampler.update(&processes);
+        assert_eq!(sampler.next_step, MIN_PAUSE_NS);
+        clock.now = MIN_PAUSE_NS;
+        let scan = |s: &mut Sampler, c: &mut Clock, pid, start_ticks| {
+            s.step(c);
+            assert_eq!(
+                s.active.as_ref().unwrap().identity,
+                Identity { pid, start_ticks }
+            );
+            c.now = s.next_step;
+            s.step(c);
+            assert!(s.active.is_none());
+            c.now = s.next_step;
+            s.step(c);
+        };
+        scan(&mut sampler, &mut clock, 1, 100);
+        let first_due = sampler.due[0].1;
+        for start in [100, 200, 300] {
+            clock.now += 1_000_000_000;
+            processes.truncate(1);
+            processes.push(process(2, start));
+            sampler.update(&processes);
+            assert!(sampler.next_step <= clock.now);
+            scan(&mut sampler, &mut clock, 2, start);
+            assert!(first_due < sampler.due[1].1);
+            assert_eq!(sampler.next_step, first_due);
+            sampler.update(&processes);
+            if start == 100 {
+                sampler.update(&processes[..1]);
+            }
+            assert_eq!(sampler.next_step, first_due);
+        }
+
+        clock.now += 1_000_000_000;
+        processes.push(process(3, 100));
+        sampler.update(&processes);
+        clock.cost = 20_000_000;
+        sampler.step(&clock);
+        let cooldown = clock.now + 20_000_000 * 19;
+        assert_eq!(sampler.next_step, cooldown);
+        clock.now += 100_000_000;
+        processes.push(process(4, 100));
+        sampler.update(&processes);
+        assert_eq!(sampler.next_step, cooldown);
+
+        sampler.update(&processes[..1]);
+        clock.cost = 0;
+        clock.now = first_due - 1_000_000;
+        sampler.step(&clock);
+        assert_eq!(sampler.next_step, clock.now + MIN_PAUSE_NS);
+    }
 
     #[test]
     fn private_dirty_is_summed_with_the_pss_fields_of_one_scan() {
