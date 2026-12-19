@@ -23,7 +23,7 @@ class State(dict):
 
 
 def state():
-  cs = NS(carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, softHoldActive=0)
+  cs = NS(gearShifter='drive', carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, softHoldActive=0)
   sm = State(carState=cs, modelV2=log.ModelDataV2.new_message(), longitudinalPlan=None, controlsState=NS(curvature=0.), liveCalibration=None)
   sm.tick(20.)
   sm['modelV2'].timestampEof = 20_000_000_000
@@ -169,3 +169,48 @@ def test_wire_contract():
   spec.output_slices['pad'] = slice(18450, 18453)
   with pytest.raises(ValueError):
     validate_model_spec(spec)
+
+
+@pytest.mark.parametrize('speed,standstill,gear,raw,accepted', [
+  (-.0011, True, 'drive', 0., True), (-.0021, True, 'drive', 0., False),
+  (0., True, 'park', 0., False), (1., False, 'reverse', 1., False),
+  (-.001, False, 'drive', 0., False), (-.001, True, 'reverse', 0., False),
+  (-.001, True, 'drive', .04, False), (float('nan'), True, 'drive', 0., False)])
+def test_stationary_filter_residue(speed, standstill, gear, raw, accepted):
+  sm = state()
+  cs = sm['carState']
+  cs.vEgo, cs.standstill, cs.gearShifter, cs.vEgoRaw = speed, standstill, gear, raw
+  meta = NS(frame_id=30, timestamp_eof=19_950_000_000, timestamp_sof=19_930_000_000)
+  sample = policy.request(2, sm, meta, meta, True, 20.)
+  if accepted:
+    assert sample[1] == 0.
+  else:
+    assert sample is None
+
+
+@pytest.mark.parametrize('blocked', ['gasPressed', 'brakePressed', 'softHoldActive', 'carrotCruise'])
+def test_passive_context_never_supplies_control(blocked):
+  sm = state()
+  cs = sm['carState']
+  cs.gearShifter = 'drive'
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  host = px.HostPolicy(spec)
+  row = np.zeros(spec.output_nelem, np.float32)
+  for i in range(37):
+    setattr(cs, blocked, int(i >= 35) if blocked == 'carrotCruise' else i < 35)
+    ts = 20_000_000_000 + i * 50_000_000
+    now = ts / 1e9 + .06
+    sm.tick(now)
+    meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
+    sample = policy.request(2, sm, meta, meta, True, now)
+    assert sample[0] == (0 if i < 35 else 2)
+    reply = host.reply(row, sample, np.array([1., 0.]))
+    if i < 35:
+      assert not np.any(reply[px.PREFIX:])
+      assert not policy.eligible(2, sm, meta, meta, True, now)
+    else:
+      assert reply[px.PREFIX] == 2
+  assert policy.request(0, sm, meta, meta, True, now) is None
+  assert policy.request(2, sm, meta, meta, True, now + .5) is None
+  assert not host.reply(row, np.zeros(px.MOTION, np.float32), np.array([1., 0.]))[px.PREFIX:].any()
+  assert host.runner.context.last_frame_id is None
