@@ -10,9 +10,12 @@ from .heads.head import Head
 from .vision.taps import WIDTH, unpack
 
 MIN_SPEED = 1.0
-MIN_STEER_SPEED = 0.3
 MIN_ACCEL = -3.5
 MAX_ACCEL = 2.0
+# heads trained with the k2 curvature output: curvature below K2_LOW m/s, yaw output above K2_HIGH, linear between
+K2_LOW, K2_HIGH = 3., 5.
+# Big's plan point is about this far ahead of the rear axle the head's plan is trained on (plan accuracy study)
+PLAN_REFERENCE = 1.75
 # Verified Big output_slices for the graph accepted by vision.taps.
 SLICES = {'lane_lines': slice(0, 528), 'lane_lines_prob': slice(528, 536), 'plan': slice(917, 1907)}
 
@@ -26,6 +29,18 @@ class Forecast:
   should_stop: bool
   source_frame: int
   source_timestamp_ns: int
+  # the head's own plan of the driver's path, heads.head.Head.path, None without plan weights
+  plan: np.ndarray | None = None
+
+  def ui_plan(self):
+    """The head's plan moved to Big's plan point, so it starts where Big's path starts. Columns as Head.path."""
+    if self.plan is None:
+      return None
+    t, x, y, speed, accel, heading = self.plan.T.astype(float)
+    psi = np.radians(heading)
+    x = x + PLAN_REFERENCE * (np.cos(psi) - 1.)
+    y = y + PLAN_REFERENCE * np.sin(psi)
+    return np.column_stack((t, x, y, speed, accel, heading)).astype(np.float32)
 
   def as_action(self):
     """Create fields for a local ModelDataV2.Action builder without sending a message."""
@@ -58,11 +73,17 @@ class ParallaxRunner:
   def __init__(self, context=None, heads=None):
     self.context = Context() if context is None else context
     self.heads = Head() if heads is None else heads
+    self.last_action = None  # the last forecast's controls, modeld holds them through short skips
+    self.last_plan = None  # the last forecast's Forecast.ui_plan, held with the controls
+    self.held = 0
 
   def reset(self):
     self.context.reset()
+    self.last_action = None
+    self.last_plan = None
+    self.held = 0
 
-  def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False):
+  def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False, history_only=False):
     """The first 30 motion frames and optional earlier prefix return None."""
     try:
       if not np.isfinite([speed, curvature]).all() or speed < 0:
@@ -71,21 +92,27 @@ class ParallaxRunner:
         raise ValueError('Invalid blinker or history prefix')
       inputs = self.context.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary,
                                  prefix=prefix)
-      if inputs is None:
+      if inputs is None or history_only:
         return None
       prediction = self.heads.predict(*inputs)
       if prediction.shape != (6,) or not np.isfinite(prediction).all():
         raise ValueError('Invalid prediction')
       # Preserve the simulator's direct policy. Do not blend a second plan or apply a steering smoother. The planner limits curve speed.
       acceleration = float(np.clip(prediction[0], MIN_ACCEL, MAX_ACCEL))
-      desired_curvature = float(np.deg2rad(prediction[1]) / max(speed, MIN_SPEED)) if speed > MIN_STEER_SPEED else 0.
+      # walking pace: steer from the curvature output (column 2 = 2 x degrees of curvature); above it from yaw / speed
+      blend = float(np.clip((K2_HIGH - speed) / (K2_HIGH - K2_LOW), 0., 1.))
+      from_yaw = np.deg2rad(prediction[1]) / max(speed, MIN_SPEED)
+      from_curvature = np.deg2rad(prediction[2] / 2.)
+      # also when stopped: the curvature output needs no speed, so the wheel can move before the car does
+      desired_curvature = float(blend * from_curvature + (1. - blend) * from_yaw)
+      plan = self.heads.path(speed)
       return Forecast(prediction, acceleration, desired_curvature, bool(speed < 0.3 and acceleration < 0.1),
-                      self.context.source_frame, self.context.source_timestamp_ns)
+                      self.context.source_frame, self.context.source_timestamp_ns, plan)
     except Exception:
       self.reset()
       raise
 
-  def step_output(self, frame_id, timestamp_ns, speed, curvature, left, right, output, *, prefix=False):
+  def step_output(self, frame_id, timestamp_ns, speed, curvature, left, right, output, *, prefix=False, history_only=False):
     """Accept one augmented Big row before parsing. An older 18,456-value Big row has no taps."""
     try:
       row = np.asarray(output)
@@ -96,4 +123,4 @@ class ParallaxRunner:
     except Exception:
       self.reset()
       raise
-    return self.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, **taps, prefix=prefix)
+    return self.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, **taps, prefix=prefix, history_only=history_only)

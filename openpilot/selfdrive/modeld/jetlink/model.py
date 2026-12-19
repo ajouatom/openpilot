@@ -155,6 +155,9 @@ class Warp:
 class JoiningModel:
   warp_cache_enabled = False
   refresh_warp_cache = False
+  prewarm_allowed = False
+  prewarming = False
+  prewarm_attempted = False
   def __init__(self, small, width, height):
     from openpilot.selfdrive.modeld.parse_model_outputs import Parser
     from openpilot.system.hardware import HARDWARE
@@ -196,6 +199,10 @@ class JoiningModel:
     now = time.monotonic()
     self.join_allowed = may_join(now, {k: sm[k] for k in ('carState', 'selfdriveState', 'carControl')},
                                 {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}, sm.recv_time)
+    cs, cc, sd = sm['carState'], sm['carControl'], sm['selfdriveState']
+    self.prewarm_allowed = (self.warp_cache_enabled and self.join_allowed and
+                            str(getattr(cs, 'gearShifter', '')) == 'park' and cs.standstill and abs(cs.vEgo) < .01 and
+                            not (cc.enabled or cc.latActive or cc.longActive or sd.enabled or sd.active))
     if now >= self.next_status:
       self.ready = state().get('state') == 'ready'
       record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
@@ -226,7 +233,26 @@ class JoiningModel:
 
   def run(self, bufs, transforms, inputs, prepare_only):
     from openpilot.common.swaglog import cloudlog
-    if self.preparation is not None and not self.ready:
+    # The low-priority isolated worker needs the camera dimensions, not a USB
+    # session. Never install its result or create a client before normal admission.
+    if (self.warp is None and self.preparation is None and not self.ready and self.prewarm_allowed
+        and not self.prewarm_attempted and self.small_runs >= 3 and time.monotonic() >= self.next_join
+        and os.getenv('JETLINK_WARP_EARLY', '1') == '1'):
+      self.prewarm_attempted = True
+      try:
+        self.preparation = WarpPreparation(*self.warp_size, use_cache=True, refresh_cache=False)
+        self.prewarming = True
+        cloudlog.warning('Jetlink warp prewarm starting after %d internal outputs', self.small_runs)
+      except Exception:
+        cloudlog.exception('Jetlink prewarm skipped; keeping local model')
+    if self.prewarming and self.preparation is not None and self.preparation.future.done():
+      if self.preparation.future.cancelled() or self.preparation.future.exception() is not None:
+        self.preparation.close()
+        self.preparation = None
+        self.prewarming = False
+    if self.ready:
+      self.prewarming = False
+    if self.preparation is not None and not self.ready and not self.prewarming:
       self.preparation.close()
       self.preparation = None
     if self.warp is None and self.small_runs >= 3 and self.ready and self.join_allowed and time.monotonic() >= self.next_join:

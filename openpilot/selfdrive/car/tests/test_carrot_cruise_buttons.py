@@ -48,6 +48,7 @@ def make_cruise_helper(button_kph, cruise_button_mode, carrot_cruise_active, cru
   helper._v_cruise_kph_at_brake = cruise_speed_at_brake
   helper._cruise_speed_initialized = cruise_speed_initialized
   helper._cruise_button_mode = cruise_button_mode
+  helper._carrot_cruise_mode = 0
   helper._cruise_speed_unit = 10
   helper._cruise_speed_min = 5
   helper._paddle_mode = 0
@@ -1031,3 +1032,31 @@ def test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign(road, sign, liv
   helper._road_limit_live, helper._cluster_limit_kph = live, sign
   helper._speed_up_limit = helper._live_road_limit(car.CarState())
   assert helper._auto_speed_up(20) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+@pytest.mark.parametrize("button_mode,button,step,target", [
+  (0, ButtonType.accelCruise, 81, 81), (2, ButtonType.accelCruise, 81, 90),
+  (0, ButtonType.decelCruise, 79, 79), (2, ButtonType.decelCruise, 70, 70),
+  (2, ButtonType.resumeCruise, 80, 95), (2, ButtonType.setCruise, 80, 70),
+])
+def test_parallax_speed_adjustment_keeps_carrot(mode, button_mode, button, step, target):
+  helper, CS, CC = make_cruise_helper(step, button_mode, True, True, cruise_speed_at_brake=95)
+  helper._carrot_cruise_mode = mode
+  helper._prepare_buttons = lambda *args: (step, button, False)
+  helper.is_metric = True
+  assert helper._update_cruise_buttons(CS, CC, 80) == target
+  assert helper.carrot_cruise_active
+  assert helper._v_cruise_kph_at_brake == 0
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+@pytest.mark.parametrize("enabled,active,standstill,expected", [
+  (False, True, False, 80), (True, False, False, 81), (True, True, True, 80),
+])
+def test_parallax_plus_does_not_engage_or_skip_standstill(mode, enabled, active, standstill, expected):
+  helper, CS, CC = make_cruise_helper(81, 0, active, enabled)
+  helper._carrot_cruise_mode = mode
+  CS.cruiseState.standstill = standstill
+  assert helper._update_cruise_buttons(CS, CC, 80) == expected
+  assert helper.carrot_cruise_active == (active and enabled)

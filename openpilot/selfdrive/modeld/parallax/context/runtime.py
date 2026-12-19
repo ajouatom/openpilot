@@ -3,13 +3,14 @@ from bisect import bisect_right
 from collections import deque
 from functools import lru_cache
 import hashlib
+from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
 from .bank import PoseBank
 from ..heads.geometry import cells_from_slots, from_grid, prepare_slot
 
-STATS_SHA256 = '1d70c01377a22657d298de797e896dfe4a0bb83884e36ab5c2b2ba2fc4d7da9c'
+STATS_SHA256 = '3b064a8db6e4f3130898155fdf47e7bbff0eda4968f5f50141498613b0cf8d0e'
 POWERS = np.array([1., 2., 3., 5.])[:, None] ** np.arange(5)
 DERIV = POWERS[:, :4] * np.arange(1, 5)
 MOTION = np.delete(np.arange(48), [19, 20, 21, 22, 43, 44, 45, 46])
@@ -36,7 +37,7 @@ def project(summary):
 
 class History:
   def __init__(self):
-    self.times, self.stations, self.memory = [], [], []
+    self.rows = deque()
     self.distance = 0.
     self.tick = -1
 
@@ -45,33 +46,27 @@ class History:
     self.now = self.tick / RATE
     self.station = self.distance
     if self.tick % 4 == 0:
-      self.times.append(self.now)
-      self.stations.append(self.station)
-      self.memory.append(project(summary))
-    while self.now - self.times[0] > 20.215 and (
-        self.now - self.times[0] > TTL or self.station - self.stations[0] > 88.):
-      for buffer in (self.times, self.stations, self.memory):
-        buffer.pop(0)
+      self.rows.append((self.now, self.station, self.tick + 1 >= 136, project(summary)))
+    while self.rows and self.now - self.rows[0][0] > 20.215 and (
+        self.now - self.rows[0][0] > TTL or self.station - self.rows[0][1] > 88.):
+      self.rows.popleft()
     self.distance += min(45., max(0., speed)) * .05
 
   def context(self):
-    # Look up six slots directly. Rebuilding a 300 s history as arrays on every
-    # camera tick is particularly expensive in stop-and-go traffic.
-    older = np.zeros((6, 72), np.float32)
-    valid = np.zeros(6, bool)
-    if self.now - self.times[-1] <= .215:
-      for i in range(6):
-        j = (bisect_right(self.times, self.now - SLOTS_S[i]) if i < 3 else
-             bisect_right(self.stations, self.station - SLOTS_M[i-3])) - 1
-        if j < 0 or self.times[j] * RATE + 1 < 136:
-          continue
-        age, distance = self.now - self.times[j], self.station - self.stations[j]
-        if age < 2. or (age > SLOTS_S[i] + .215 if i < 3 else age > TTL or distance > SLOTS_M[i-3] + 8.):
-          continue
-        valid[i] = True
-        older[i, :64] = self.memory[j]
-        older[i, 64+i] = 1.
-        older[i, 70:] = np.log1p(age) / 3., np.log1p(distance) / 5.
+    # binary search on the rows: copying all of them every frame costs ~1 ms on the device after a few minutes stopped
+    rows = self.rows
+    index = np.array([bisect_right(rows, self.now - s, key=itemgetter(0)) for s in SLOTS_S] +
+                     [bisect_right(rows, self.station - s, key=itemgetter(1)) for s in SLOTS_M]) - 1
+    idx = index.clip(min=0)
+    t, m = np.array([rows[j][0] for j in idx]), np.array([rows[j][1] for j in idx])
+    eligible, memory = [rows[j][2] for j in idx], [rows[j][3] for j in idx]
+    ages, distance = self.now - t, self.station - m
+    valid = (index >= 0) & np.array(eligible) & (ages >= 2.) & (self.now - rows[-1][0] <= .215)
+    valid[:3] &= ages[:3] <= SLOTS_S + .215
+    valid[3:] &= (ages[3:] <= TTL) & (distance[3:] <= SLOTS_M + 8.)
+    tags = np.column_stack((np.eye(6), np.log1p(ages) / 3., np.log1p(distance) / 5.))
+    older = np.column_stack((np.stack(memory), tags)).astype(np.float32)
+    older[~valid] = 0.
     return older, valid
 
 
@@ -121,10 +116,10 @@ class Context:
     velocity = DERIV @ poly[:, 1:].T
     path = np.column_stack((POWERS[:, 1:] @ poly[1, 1:], np.linalg.norm(velocity, axis=1) - v,
                             np.degrees(np.arctan2(velocity[:, 1], np.maximum(velocity[:, 0], 1.)))))
-    self.tokens.append(np.concatenate(([v, velocity_change, np.degrees(dh)], lanes, path.ravel(), lamps, [v * dh])))
+    self.tokens.append(np.r_[v, velocity_change, np.degrees(dh), lanes, path.ravel(), lamps, v * dh])
 
   def _inputs(self):
-    states = np.asarray([self.tokens[j] for j in (30, 20, 10, 0)])
+    states = np.asarray(self.tokens)[[30, 20, 10, 0]]
     s = self.stats
     x = np.column_stack(((states - s['center']) / s['scale'],
                          (states[0] - states - s['diffmean']) / s['diffstd'])).clip(-6., 6.).astype(np.float32)
