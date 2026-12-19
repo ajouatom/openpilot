@@ -84,8 +84,9 @@ def enable_dm(started, params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
 
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
-  return (started and params.get_bool("DriverMonitoringEnabled") and
-          not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
+  # The three-CANCEL session marker only pauses inference inside dmonitoringmodeld (dm_session_pause.py):
+  # restarting the process mid-drive forks this manager, which froze its loop 1-24 s on the C4 (12-14 rlogs).
+  return (started and params.get_bool("DriverMonitoringEnabled")) or params.get_bool("IsDriverViewEnabled")
 
 #def enable_connect(started, params, CP: car.CarParams) -> bool:
 #  return params.get_int("EnableConnect") > 0
@@ -93,6 +94,11 @@ def enable_dm_model(started, params, CP: car.CarParams) -> bool:
 def enable_xiaoge_data(started, params, CP: car.CarParams) -> bool:
   # Manager additionally waits for this onroad session's healthy startup.
   return started and params.get_bool("ShareData")
+
+def enable_obd_ble(started, params, CP: car.CarParams) -> bool:
+  # OBD is on while a dongle is picked on the Carrot Web Bluetooth page (ObdBleAddress); "unused"/Delete clears it.
+  # Onroad only: offroad stops obdd, which releases the BLE dongle for the phone app.
+  return started and bool(params.get("ObdBleAddress"))
 
 def cluster_hud_active(params: Params) -> bool:
   try:
@@ -196,6 +202,8 @@ procs = [
   # Starts after onroad readiness, when manager already has live IPC mappings.
   # Launch a fresh interpreter instead of forking that running manager state.
   PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data, spawn=True),
+  # BLE ELM327 OBD dongle -> obdData (display/logging only). Can start mid-drive, so a fresh interpreter like xiaoge_data.
+  PythonProcess("obdd", "openpilot.selfdrive.carrot.obd.obdd", enable_obd_ble, enabled=TICI, spawn=True),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

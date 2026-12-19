@@ -58,6 +58,28 @@ function gearLabel(value) {
   return labels[raw] || raw.slice(0, 2).toUpperCase();
 }
 
+// BLE OBD dongle (obdData, obdd): per-tire psi with one decimal plus degC, preferred over the car's CAN TPMS. obdd empties
+// the list when the read is older than 40 s; vision_raw drops obdData when no frame came for 5 s.
+function obdTpmsPayload(obd) {
+  if (!obd?.connected) return null;
+  const tires = Array.isArray(obd.tires) && obd.tires.length === 4 ? obd.tires : [];
+  const psi = [0, 1, 2, 3].map((i) => pressure(tires[i]?.pressurePsi));
+  // text fields ("nan" when not an EV / not read) so an unknown never shows as 0 degC / 0 kW
+  const batt = finite(obd.battTempMax);
+  const rawVolt = finite(obd.packVoltage);
+  const volt = rawVolt != null && rawVolt > 0 ? rawVolt : null;
+  const power = finite(obd.packPower);
+  const positive = (value) => { const v = finite(value); return v != null && v > 0 ? v : null; };
+  const limitOut = positive(obd.availDischargePower);  // BMS available discharge / charge power, kW
+  const limitIn = positive(obd.availChargePower);
+  // tires refresh every 10 s, V/kW every ~1 s: keep whatever is there; nothing usable -> CAN TPMS fallback
+  if (psi.every((value) => value == null) && batt == null && volt == null && power == null) return null;
+  return {
+    fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: [0, 1, 2, 3].map((i) => finite(tires[i]?.temperatureC)),
+    batt, volt, power, limitOut, limitIn, obd: true,
+  };
+}
+
 function tpmsPayload(value) {
   if (!value || typeof value !== "object") return null;
   const payload = {
@@ -377,7 +399,7 @@ export function deriveVehicleHudPayload(state = {}) {
     rightBlinker: Boolean(carState.rightBlinker),
     fuelGauge: level(carState.fuelGauge),
     ureaGauge: level(carState.ureaGauge),
-    tpms: tpmsPayload(carState.tpms),
+    tpms: obdTpmsPayload(state.obdData) ?? tpmsPayload(carState.tpms),
   };
 }
 

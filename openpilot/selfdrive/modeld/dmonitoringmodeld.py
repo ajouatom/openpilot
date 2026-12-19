@@ -133,10 +133,15 @@ def main():
   calib = np.zeros(model.numpy_inputs['calib'].size, dtype=np.float32)
   model_transform = None
 
+  from openpilot.common.params import Params
   from openpilot.system.hardware import HARDWARE
+  from openpilot.selfdrive.modeld.dm_session_pause import SessionPause
   from openpilot.selfdrive.modeld.jetlink.phase import Gate
   phase_gate = Gate() if HARDWARE.get_device_type() == 'mici' else None
   diagnostics = RuntimeDiagnostics('dmonitoringmodeld', cloudlog.event)
+  # process_replay infers the marker from dm2Disabled, which stationary pauses also set: keep replay output unchanged.
+  session_pause = None if "REPLAY" in os.environ else SessionPause(Params())
+  paused = False
 
   while True:
     loop_started, cpu_started = time.monotonic(), time.thread_time()
@@ -156,6 +161,12 @@ def main():
     sm.update(0)
     if sm.updated["liveCalibration"]:
       calib[:] = np.array(sm["liveCalibration"].rpyCalib)
+    # Session-disabled DM: keep receiving frames (20 Hz cadence, no spin) but skip inference and driverStateV2.
+    if session_pause is not None and session_pause.update():
+      paused = True
+      continue
+    if paused:  # new timing window, so a long pause does not read as one slow second
+      diagnostics, paused = RuntimeDiagnostics('dmonitoringmodeld', cloudlog.event), False
 
     t1 = time.perf_counter()
     if phase_gate is not None:
