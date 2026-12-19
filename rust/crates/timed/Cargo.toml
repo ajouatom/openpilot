@@ -15,6 +15,7 @@ openpilot-logmessaged = { path = "../logmessaged" }
 openpilot-http-transport = { path = "../http-transport" }
 openpilot-params = { path = "../params" }
 openpilot-params-typed = { path = "../params-typed" }
+openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-logging = { path = "../logging" }

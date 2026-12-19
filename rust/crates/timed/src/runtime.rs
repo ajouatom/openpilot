@@ -72,6 +72,7 @@ pub struct Host<'a> {
     pub internet: &'a Internet,
 }
 pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Result<(), Error> {
+    timezone::migrate_link(&mut host.services)?;
     let service = if host.services.params.get_bool("UbloxAvailable")? {
         "gpsLocationExternal"
     } else {

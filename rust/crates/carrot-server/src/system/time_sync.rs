@@ -6,6 +6,7 @@ use crate::{Error, Value};
 use chrono::Datelike;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
+use openpilot_runtime_core::timezone::sync_agnos_localtime;
 use std::{fs, path::PathBuf, sync::Arc};
 
 pub type CommandRecipient = dyn Fn(&Invocation) -> Result<(), Failure> + Send + Sync;
@@ -106,12 +107,19 @@ impl TimeSync {
             return Ok(result);
         }
         let mut steps = Vec::new();
-        let current = if self.exists_or_link() {
-            fs::canonicalize(&self.localtime).ok()
-        } else {
-            None
+        let file_update = match sync_agnos_localtime(&self.localtime, &self.zoneinfo, timezone) {
+            Ok(update) => update,
+            Err(error) => {
+                return Self::failure(result, steps, Failure::Exit(error.to_string()), "timezone");
+            }
         };
-        if current.is_some_and(|path| path.as_os_str() == std::ffi::OsStr::new(&zone)) {
+        if file_update == Some(true) {
+            steps.push(Value::object([("set_timezone_file", Value::text(&zone))]));
+        } else if file_update == Some(false)
+            || (self.exists_or_link()
+                && fs::canonicalize(&self.localtime)
+                    .is_ok_and(|path| path.as_os_str() == std::ffi::OsStr::new(&zone)))
+        {
             steps.push(Value::object([(
                 "timezone",
                 Value::text("already matched"),

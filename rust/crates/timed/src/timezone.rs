@@ -5,6 +5,7 @@ use openpilot_logging::{
     record::{Level, Record},
 };
 use openpilot_params::Params;
+use openpilot_runtime_core::timezone::sync_agnos_localtime;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -49,6 +50,31 @@ pub fn current(services: &mut Services<'_>) -> Result<String, Error> {
             .unwrap_or_default(),
     )
 }
+/// Wi-Fi and app timezones normally skip the lookup loop entirely. Migrate
+/// their existing link once without changing the chosen zone or its priority.
+pub fn migrate_link(services: &mut Services<'_>) -> Result<(), Error> {
+    let paths = services.paths;
+    let Ok(target) = std::fs::read_link(&paths.localtime) else {
+        return Ok(());
+    };
+    let Some(zone) = target
+        .strip_prefix(&paths.zoneinfo)
+        .ok()
+        .and_then(|p| p.to_str())
+    else {
+        return Ok(());
+    };
+    if let Err(err) = sync_agnos_localtime(&paths.localtime, &paths.zoneinfo, zone) {
+        services.logger.emit(
+            log_site!(),
+            Record::text(
+                Level::Error,
+                format!("timezone: could not migrate localtime: {err}"),
+            ),
+        )?;
+    }
+    Ok(())
+}
 pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bool, Error> {
     let target = services.paths.zoneinfo.join(zone);
     if zone.is_empty() || !target.is_file() {
@@ -65,10 +91,25 @@ pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bo
         return Ok(false);
     }
     let localtime = &services.paths.localtime;
-    let resolved_target = target.canonicalize()?;
-    let already = localtime.is_symlink()
-        && std::fs::canonicalize(localtime).is_ok_and(|path| path == resolved_target);
-    if !already {
+    let installed = match sync_agnos_localtime(localtime, &services.paths.zoneinfo, zone) {
+        Ok(Some(_)) => true,
+        Ok(None) => {
+            let resolved_target = target.canonicalize()?;
+            localtime.is_symlink()
+                && std::fs::canonicalize(localtime).is_ok_and(|path| path == resolved_target)
+        }
+        Err(error) => {
+            services.logger.emit(
+                log_site!(),
+                Record::text(
+                    Level::Error,
+                    format!("timezone: failed to set {zone} (source={source}): {error}"),
+                ),
+            )?;
+            return Ok(false);
+        }
+    };
+    if !installed {
         std::fs::create_dir_all(
             localtime
                 .parent()

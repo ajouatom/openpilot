@@ -3936,6 +3936,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-params",
  "openpilot-params-typed",
+ "openpilot-runtime-core",
  "rustix",
  "serde",
  "serde_json",

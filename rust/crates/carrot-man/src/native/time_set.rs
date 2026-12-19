@@ -1,6 +1,7 @@
 use crate::Error;
 use chrono::{Datelike, TimeZone, Utc};
 use openpilot_params::Params;
+use openpilot_runtime_core::timezone::sync_agnos_localtime;
 use std::{fs, path::Path, process::Command};
 
 pub fn set_time(epoch: i64, timezone: &str, params: &Params) -> Result<(), Error> {
@@ -26,33 +27,37 @@ pub fn apply(
         .single()
         .filter(|t| (1..=9999).contains(&t.year()))
         .ok_or(Error::Contract("epoch datetime range"))?;
-    let no_timezone = localtime
-        .metadata()
-        .map_or(true, |metadata| metadata.len() == 0);
+    let no_timezone = localtime.metadata().map_or(true, |m| m.len() == 0);
     if now_millis.abs_diff(new_time.timestamp_millis()) < 10_000 && !no_timezone {
         return Ok(());
     }
-    if fs::symlink_metadata(localtime).is_ok()
-        && !run(
-            "sudo",
-            &[
-                "rm".into(),
-                "-f".into(),
-                localtime.to_string_lossy().into_owned(),
-            ],
-        )?
-    {
-        return Ok(());
-    }
-    if run(
-        "sudo",
-        &[
-            "ln".into(),
-            "-s".into(),
-            format!("/usr/share/zoneinfo/{timezone}"),
-            localtime.to_string_lossy().into_owned(),
-        ],
-    )? {
+    let installed =
+        if sync_agnos_localtime(localtime, Path::new("/usr/share/zoneinfo"), timezone)?.is_some() {
+            true
+        } else {
+            if fs::symlink_metadata(localtime).is_ok()
+                && !run(
+                    "sudo",
+                    &[
+                        "rm".into(),
+                        "-f".into(),
+                        localtime.to_string_lossy().into_owned(),
+                    ],
+                )?
+            {
+                return Ok(());
+            }
+            run(
+                "sudo",
+                &[
+                    "ln".into(),
+                    "-s".into(),
+                    format!("/usr/share/zoneinfo/{timezone}"),
+                    localtime.to_string_lossy().into_owned(),
+                ],
+            )?
+        };
+    if installed {
         params.put("TimezoneName", timezone.as_bytes())?;
         params.put("TimezoneSource", b"app")?;
     }
