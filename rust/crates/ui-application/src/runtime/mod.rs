@@ -190,6 +190,7 @@ impl Runtime {
                 for transition in transitions {
                     context.transition(transition);
                 }
+                let alert_visible = crate::screen_on::alert_on_screen(context)?;
                 let values = context.device.borrow_mut().update(
                     &context.ui.borrow(),
                     device::Input {
@@ -197,6 +198,7 @@ impl Runtime {
                         left_down: frame.events.iter().any(|event| event.down),
                         brightness_worker_busy: hardware.brightness_busy(),
                         exposure_percent: input.exposure_percent,
+                        alert_visible,
                     },
                 );
                 for effect in values {

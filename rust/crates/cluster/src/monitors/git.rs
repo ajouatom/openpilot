@@ -92,25 +92,30 @@ pub fn read_git_status(
     let Some((remote, remote_branch)) = tracking_branch(repo, branch, commands) else {
         return status(branch, State::Missing, "원격 설정 없음");
     };
-    match commands
-        .run(
-            repo,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "--heads",
-                &remote,
-                &remote_branch,
-            ],
-            timeout,
-        )
-        .code
-    {
+    let listed = commands.run(
+        repo,
+        &[
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            &remote,
+            &remote_branch,
+        ],
+        timeout,
+    );
+    match listed.code {
         0 => (),
         2 => return status(branch, State::Missing, "원격에서 삭제됨"),
         _ => return status(branch, State::Unknown, "원격 확인 실패"),
     }
-    match behind_count(repo, &remote, &remote_branch, commands, timeout) {
+    let head = format!("refs/heads/{remote_branch}");
+    let tip = listed
+        .stdout
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(_, reference)| trim(reference) == head)
+        .map(|(commit, _)| commit);
+    match behind_count(repo, &remote, &remote_branch, tip, commands, timeout) {
         Some(count) if count > 0 => status(branch, State::Pull, format!("git pull 가능 +{count}")),
         Some(_) => status(branch, State::Ok, ""),
         None => status(branch, State::Unknown, "pull 확인 실패"),
@@ -167,29 +172,38 @@ fn tracking_branch(
     ))
 }
 
+/// carrot-server's shallow-clone rule (git_config/shallow.rs): a tip not here
+/// yet is fetched at --depth=1. Without depth a tip that merged another line
+/// brings that line's whole history (GBs on 12-15), cut at the time limit and
+/// started over every minute. A tip already here is fetched without depth,
+/// which would cut its history.
+fn new_tip_on_shallow_clone(
+    repo: &Path,
+    tip: Option<&str>,
+    commands: &mut impl GitCommands,
+) -> bool {
+    let local = Duration::from_secs(1);
+    let shallow = commands.run(repo, &["rev-parse", "--is-shallow-repository"], local);
+    trim(&shallow.stdout) == "true"
+        && tip.is_none_or(|tip| commands.run(repo, &["cat-file", "-e", tip], local).code != 0)
+}
+
 fn behind_count(
     repo: &Path,
     remote: &str,
     branch: &str,
+    tip: Option<&str>,
     commands: &mut impl GitCommands,
     timeout: Duration,
 ) -> Option<i64> {
     let tracking = format!("refs/remotes/{remote}/{branch}");
-    if commands
-        .run(
-            repo,
-            &[
-                "fetch",
-                "--quiet",
-                "--prune",
-                remote,
-                &format!("+refs/heads/{branch}:{tracking}"),
-            ],
-            timeout,
-        )
-        .code
-        != 0
-    {
+    let refspec = format!("+refs/heads/{branch}:{tracking}");
+    let mut fetch = vec!["fetch", "--quiet", "--prune"];
+    if new_tip_on_shallow_clone(repo, tip, commands) {
+        fetch.push("--depth=1");
+    }
+    fetch.extend([remote, refspec.as_str()]);
+    if commands.run(repo, &fetch, timeout).code != 0 {
         return None;
     }
     let result = commands.run(
@@ -306,5 +320,153 @@ impl GitBranchStatusProvider {
 impl Drop for GitBranchStatusProvider {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Output};
+
+    /// Git without the user's configuration.
+    fn command(repo: &Path, args: &[&str]) -> Output {
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "cluster test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "cluster test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap()
+    }
+
+    fn git(repo: &Path, args: &[&str]) -> String {
+        let output = command(repo, args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "git {args:?}: {error}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    struct Isolated;
+    impl GitCommands for Isolated {
+        fn run(&mut self, repo: &Path, args: &[&str], _: Duration) -> GitOutput {
+            let output = command(repo, args);
+            GitOutput {
+                code: output.status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&output.stdout).into(),
+            }
+        }
+    }
+
+    fn commit(seed: &Path, name: &str) {
+        fs::write(seed.join(format!("{name}.txt")), name).unwrap();
+        git(seed, &["add", "."]);
+        git(seed, &["commit", "-qm", name]);
+    }
+
+    #[test]
+    fn a_shallow_clone_checks_a_merged_tip_without_its_line() {
+        // carrot-server git_config/shallow.rs `merged_layout` (12-15): the
+        // remote merged a line forked below the device's cut.
+        let root = tempfile::tempdir().unwrap();
+        let (seed, remote) = (root.path().join("seed"), root.path().join("origin.git"));
+        let (shallow, full) = (root.path().join("shallow"), root.path().join("full"));
+        fs::create_dir(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "carrot-wip"]);
+        commit(&seed, "base");
+        git(&seed, &["branch", "side"]);
+        commit(&seed, "cut");
+        let path = |repo: &Path| repo.to_str().unwrap().to_owned();
+        git(&seed, &["clone", "-q", "--bare", ".", &path(&remote)]);
+        let url = format!("file://{}", path(&remote));
+        git(
+            root.path(),
+            &["clone", "-q", "--depth=1", &url, &path(&shallow)],
+        );
+        git(root.path(), &["clone", "-q", &url, &path(&full)]);
+        git(&seed, &["checkout", "-q", "side"]);
+        for index in 0..5 {
+            commit(&seed, &format!("side{index}"));
+        }
+        git(&seed, &["checkout", "-q", "carrot-wip"]);
+        git(
+            &seed,
+            &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+        );
+        git(&seed, &["push", "-q", &path(&remote), "--all"]);
+        let line = ["side~1", "side~4"].map(|name| git(&seed, &["rev-parse", name]));
+        let here = |repo: &Path| {
+            line.iter()
+                .map(|commit| command(repo, &["cat-file", "-e", commit]).status.success())
+                .collect::<Vec<_>>()
+        };
+
+        let timeout = Duration::from_secs(4);
+        // The second check fetches the tip, now here, without depth.
+        for _ in 0..2 {
+            let status = read_git_status(Some(&shallow), &mut Isolated, timeout);
+            assert_eq!(status.state, State::Pull, "{}", status.detail);
+            assert_eq!(here(&shallow), [false, false]);
+        }
+        // A full clone keeps the complete fetch and the exact count.
+        let status = read_git_status(Some(&full), &mut Isolated, timeout);
+        assert_eq!(status.detail, "git pull 가능 +6");
+        assert_eq!(here(&full), [true, true]);
+    }
+
+    /// seed/ with `commits` on carrot-wip and its bare copy origin.git, as a
+    /// file:// URL (a local path would ignore --depth).
+    fn origin(root: &Path, commits: &[&str]) -> String {
+        let seed = root.join("seed");
+        fs::create_dir(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "carrot-wip"]);
+        for name in commits {
+            commit(&seed, name);
+        }
+        git(root, &["clone", "-q", "--bare", "seed", "origin.git"]);
+        format!("file://{}", root.join("origin.git").display())
+    }
+
+    #[test]
+    fn an_up_to_date_shallow_clone_keeps_its_history() {
+        // The tip is here, so it is fetched without depth: --depth=1 would
+        // cut the clone to that one commit.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let url = origin(root, &["one", "two", "three"]);
+        git(root, &["clone", "-q", "--depth=2", &url, "clone"]);
+        let clone = root.join("clone");
+        let status = read_git_status(Some(&clone), &mut Isolated, Duration::from_secs(4));
+        assert_eq!(status.state, State::Ok, "{}", status.detail);
+        assert_eq!(git(&clone, &["rev-list", "--count", "HEAD"]), "2");
+    }
+
+    #[test]
+    fn a_fetch_cut_at_the_time_limit_leaves_no_shallow_lock() {
+        // A --depth=1 fetch holds .git/shallow.lock until its pack is in;
+        // killed there by SIGKILL, it left the lock and every later depth-1
+        // fetch failed on it.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let url = origin(root, &["one", "two"]);
+        git(root, &["clone", "-q", "--depth=1", &url, "clone"]);
+        commit(&root.join("seed"), "three");
+        git(&root.join("seed"), &["push", "-q", &url, "carrot-wip"]);
+        // The server sends the new shallow boundary, then stalls before the pack.
+        let clone = root.join("clone");
+        let stall = "git -c 'uploadpack.packObjectsHook=sleep 30;' upload-pack";
+        git(&clone, &["config", "remote.origin.uploadpack", stall]);
+        let timeout = Duration::from_secs(2);
+        let started = std::time::Instant::now();
+        let mut commands = crate::monitors::NativeGitCommands::new(Arc::default());
+        let status = read_git_status(Some(&clone), &mut commands, timeout);
+        assert_eq!(status.detail, "pull 확인 실패");
+        assert!(started.elapsed() >= timeout, "the fetch ended early");
+        assert!(!clone.join(".git/shallow.lock").exists());
     }
 }

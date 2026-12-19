@@ -57,12 +57,22 @@ pub fn use_wide(params: &Params) -> Result<bool, Error> {
     Ok(bytes.as_deref().unwrap_or(b"1") == b"1")
 }
 
+/// stopping_params.py `get_stopping_speed`: at least 0.10 m/s, 0.50 for a
+/// stored value that is not a number. plannerd repairs the stored value.
+pub fn stopping_speed(params: &Params) -> Result<f64, Error> {
+    let stored = match float(params, "VEgoStopping") {
+        Err(Error::Contract(_)) => f64::NAN,
+        stored => stored?,
+    };
+    Ok(openpilot_control_policy::stopping::speed(stored).meters_per_second)
+}
+
 pub fn settings(params: &Params) -> Result<Settings, Error> {
     Ok(Settings {
         custom_lateral_delay: float(params, "SteerActuatorDelay")? * 0.01,
         lateral_smooth: float(params, "LatSmoothSec")? * 0.01,
         longitudinal_delay: float(params, "LongActuatorDelay")? * 0.01,
-        v_ego_stopping: float(params, "VEgoStopping")? * 0.01,
+        v_ego_stopping: stopping_speed(params)?,
         camera_yaw_trim: float(params, "CameraYawTrimDeg")? * 0.01,
         jetlink_join_driving: integer(params, "JetlinkJoinDriving")? == 1,
     })
@@ -85,4 +95,21 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
             .get("LaneChangeLeverWait")?
             .is_some_and(|value| value == b"1"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// stopping_params.py: hundredths of m/s floored at 10, 50 for a value
+    /// that is not a number; a missing value reads 0, so 10.
+    #[test]
+    fn the_stop_speed_keeps_the_stopping_params_bounds() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        assert!((super::stopping_speed(&params).unwrap() - 0.10).abs() < 1e-9);
+        for (stored, expected) in [("5", 0.10), ("80", 0.80), ("-3", 0.10), ("x", 0.50)] {
+            params.put("VEgoStopping", stored.as_bytes()).unwrap();
+            let speed = super::stopping_speed(&params).unwrap();
+            assert!((speed - expected).abs() < 1e-9, "{stored}: {speed}");
+        }
+    }
 }

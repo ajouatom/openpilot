@@ -76,6 +76,7 @@ pub fn desire_input(
             steer_fault_permanent: car.get_steer_fault_permanent(),
             lane_line_info_mono_time: car.get_lane_line_info_mono_time(),
             cruise_cancel_state: car.get_cruise_cancel_state(),
+            lane_change_banned: car.get_navi_tunnel() || car.get_navi_roundabout(),
             turn_signal_driver_valid: car.get_turn_signal_driver_valid(),
             turn_signal_driver_direction: car.get_turn_signal_driver_direction(),
             auto_turn_signal_ready_request_id: car.get_auto_turn_signal_ready_request_id(),

@@ -5,6 +5,7 @@ use super::{
     Error,
 };
 
+#[cfg_attr(test, derive(Default))]
 pub struct HudInput {
     pub frame: u32,
     pub dm_alert: u8,
@@ -235,8 +236,8 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
     if ccnc.display {
         display.alerts(data, ccnc, i.enabled, i.frame)?;
     }
-    display.gap_popup(data, hdp, i.gap, i.frame)?;
     cluster_fields::driver_monitoring_alert(data, i.dm_alert, &stock)?;
+    display.gap_popup(data, ccnc, (hdp, i.main_enabled), i.gap, i.frame);
     // An unseen line is drawn as nothing (14), a dashed camera line dashed.
     let lane_display = ccnc.display && !ccnc.lane_wip_car;
     let mut seen = i.lane_visible;
@@ -346,5 +347,179 @@ pub fn background(
         3.
     } else {
         7.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(candidate: &str) -> HudInput {
+        HudInput {
+            gap: 4.,
+            main_enabled: true,
+            ccnc: CcncInput::for_car(candidate),
+            ..Default::default()
+        }
+    }
+
+    fn render(display: &mut CcncDisplay, i: &HudInput, stock: &[(&str, f64)]) -> Values {
+        let mut data = super::super::wire::values(&[
+            ("ALERTS_1", 0.),
+            ("ALERTS_2", 0.),
+            ("ALERTS_3", 0.),
+            ("ALERTS_4", 0.),
+            ("ALERTS_5", 0.),
+            ("SOUNDS_3", 0.),
+        ]);
+        set(&mut data, stock);
+        hud(&mut data, i, display).unwrap();
+        data
+    }
+
+    #[test]
+    fn tucson_gap_popup_follows_the_confirmed_bars_without_hdp() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        // 0x161 is sent every five controller frames. A camera gap popup
+        // alone must never trigger or extend our popup.
+        for (frame, gap, popup) in [
+            (0, 0., 0.),
+            (5, 4., 0.),
+            (10, 3., 9.),
+            (15, 2., 8.),
+            (20, 1., 7.),
+            (215, 1., 7.),
+            (220, 1., 0.),
+            (225, 4., 10.),
+        ] {
+            i.frame = frame;
+            i.gap = gap;
+            let data = render(&mut display, &i, &[("ALERTS_3", 8.)]);
+            assert_eq!(data["DISTANCE"], gap);
+            assert_eq!(data["ALERTS_3"], popup, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn tucson_gap_popup_needs_cruise_main_on() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        i.main_enabled = false;
+        for (frame, gap) in [(0, 4.), (5, 3.), (10, 2.)] {
+            i.frame = frame;
+            i.gap = gap;
+            assert_eq!(
+                render(&mut display, &i, &[])["ALERTS_3"],
+                0.,
+                "frame {frame}"
+            );
+        }
+        // Main on again: the next change pops up as before.
+        i.main_enabled = true;
+        i.frame = 15;
+        i.gap = 1.;
+        assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], 7.);
+    }
+
+    #[test]
+    fn gap_popup_clears_on_invalid_bars_and_restarts_from_a_baseline() {
+        for invalid in [0., -1., 5., 2.5, f64::NAN, f64::INFINITY] {
+            let mut display = CcncDisplay::default();
+            let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+            for (gap, popup) in [(4., 0.), (3., 9.), (invalid, 0.), (2., 0.), (1., 7.)] {
+                i.gap = gap;
+                assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], popup);
+                i.frame += 5;
+            }
+        }
+    }
+
+    #[test]
+    fn gap_popup_yields_to_warnings_without_restarting_its_timer() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        i.ccnc.display = true;
+        render(&mut display, &i, &[]);
+        i.gap = 2.;
+        for (field, value) in [
+            ("ALERTS_1", 1.),
+            ("ALERTS_2", 9.),
+            ("ALERTS_3", 18.),
+            ("ALERTS_4", 83.),
+            ("ALERTS_5", 7.),
+        ] {
+            i.frame += 5;
+            let data = render(&mut display, &i, &[(field, value)]);
+            assert_eq!(data[field], value);
+            assert_eq!(
+                data["ALERTS_3"],
+                if field == "ALERTS_3" { value } else { 0. }
+            );
+        }
+        i.frame = 30;
+        i.dm_alert = 3;
+        let data = render(&mut display, &i, &[]);
+        assert_eq!(
+            (data["ALERTS_2"], data["SOUNDS_2"], data["ALERTS_3"]),
+            (2., 3., 0.)
+        );
+        i.frame = 35;
+        i.dm_alert = 0;
+        i.ccnc.visual_alert = true;
+        assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], 0.);
+        i.frame = 40;
+        i.ccnc.visual_alert = false;
+        i.ccnc.alert_type = "steerSaturated/warning".into();
+        let data = render(&mut display, &i, &[]);
+        assert_eq!((data["ALERTS_3"], data["SOUNDS_4"]), (18., 2.));
+        i.ccnc.alert_type.clear();
+        i.frame = 200;
+        assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], 8.);
+        i.frame = 205;
+        assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], 0.);
+    }
+
+    #[test]
+    fn gap_popup_expires_across_frame_wrap_and_stays_expired() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        i.frame = u32::MAX - 100;
+        render(&mut display, &i, &[]);
+        i.gap = 2.;
+        let start = u32::MAX - 95;
+        for (frame, popup) in [(start, 8.), (100, 8.), (105, 0.), (start, 0.)] {
+            i.frame = frame;
+            assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], popup);
+        }
+    }
+
+    #[test]
+    fn gap_popup_still_requires_hdp_on_other_cars() {
+        for candidate in ["KIA_EV4", "KIA_PV5", "HYUNDAI_IONIQ_5_PE"] {
+            let mut display = CcncDisplay::default();
+            let mut i = input(candidate);
+            i.ccnc.display = true;
+            i.enabled = true;
+            i.hdp_use = 1;
+            for (nav, gap, popup) in [
+                (false, 4., 0.),
+                (false, 3., 0.),
+                (true, 3., 0.),
+                (true, 2., 8.),
+                (false, 2., 0.),
+                (true, 2., 0.),
+                (true, 1., 7.),
+            ] {
+                i.nav_active = nav;
+                i.gap = gap;
+                assert_eq!(
+                    render(&mut display, &i, &[])["ALERTS_3"],
+                    popup,
+                    "{candidate}"
+                );
+                i.frame += 5;
+            }
+        }
     }
 }

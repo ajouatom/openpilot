@@ -1,5 +1,6 @@
 "use strict";
 
+import { dashcamDownloadBounds, dashcamDownloadLabel, openDashcamDownload } from "./dashcam_download.js";
 import { dashcamReadStateStore } from "./dashcam_player_session.js";
 import { createLogsSegmentStatusTag } from "./player/components.js";
 import { loadScreenrecordVideos } from "./screenrecord.js";
@@ -1805,6 +1806,9 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
       { label: getUIText("play", "Play"), value: "play" },
       { label: getUIText("drive_replay", "Replay"), value: "drive_replay" },
       { label: getUIText("log_upload", "Upload Logs"), value: "upload" },
+      { label: dashcamDownloadLabel(), value: "download_range" },
+      { label: `fcamera ${getUIText("download", "Download")}`, value: "download_road" },
+      { label: `ecamera ${getUIText("download", "Download")}`, value: "download_wide" },
       { label: `qcamera ${getUIText("download", "Download")}`, value: "download_qcamera" },
       { label: `rlog ${getUIText("download", "Download")}`, value: "download_rlog" },
       { label: `qlog ${getUIText("download", "Download")}`, value: "download_qlog" },
@@ -1815,6 +1819,12 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
     await openDashcamDriveReplay(route, segment);
   } else if (selected === "play" && typeof options.activePlayerClose !== "function") openDashcamPlayer(route, segment);
   else if (selected === "upload") await uploadDashcamSegments([segment]);
+  else if (selected === "download_range") {
+    await openDashcamDownload({
+      bounds: dashcamDownloadBounds([dashcamSegmentTime(entry, segment)]),
+      source: segment,
+    });
+  }
   else if (selected?.startsWith?.("download_")) {
     const kind = selected.replace("download_", "");
     window.open(dashcamApiPath(`download/${encodeURIComponent(segment)}`, kind), "_blank", "noopener");
@@ -2032,6 +2042,18 @@ async function toggleDashcamRouteSelectAll(route, shouldClear) {
   if (!renderDashcamRoute(route)) renderDashcamRoutes({ animate: false });
 }
 
+function openSelectedDashcamDownload() {
+  const ranges = [];
+  for (const entry of dashcamState.routes || []) {
+    for (const segment of dashcamSelectedForRoute(entry)) ranges.push(dashcamSegmentTime(entry, segment));
+  }
+  return openDashcamDownload({
+    bounds: dashcamDownloadBounds(ranges),
+    source: ranges.length ? getUIText("dashcam_download_selected", "{count} segments selected", { count: ranges.length }) : "",
+    selectedCount: ranges.length,
+  });
+}
+
 async function showDashcamRouteMenu(route) {
   if (!route) return;
   const selected = await openAppDialog({
@@ -2041,11 +2063,17 @@ async function showDashcamRouteMenu(route) {
     choiceLayout: "list",
     choices: [
       { label: getUIText("route_summary", "주행요약"), value: "summary" },
+      { label: dashcamDownloadLabel(), value: "download_range" },
       { label: `${getUIText("select_range", "Select range")}…`, value: "range" },
     ],
   });
   if (selected === "summary") await openRouteSummary(route);
   else if (selected === "range") await showDashcamRangeSelect(route);
+  else if (selected === "download_range") {
+    const entry = dashcamState.routes.find((item) => item.route === route);
+    const bound = { startEpoch: entry?.routeStartEpoch, endEpoch: entry?.routeEndEpoch };
+    await openDashcamDownload({ bounds: dashcamDownloadBounds([bound]), source: dashcamRouteTitle(route) });
+  }
 }
 
 export {
@@ -2061,6 +2089,7 @@ export {
   markDashcamScrollBusy,
   maybeLoadMoreDashcamRoutes,
   openDashcamPlayer,
+  openSelectedDashcamDownload,
   renderDashcamRoute,
   renderDashcamRoutes,
   resumeDashcamUploadJobIfNeeded,

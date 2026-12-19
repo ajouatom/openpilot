@@ -36,6 +36,7 @@ pub struct CanSetup<'a> {
 }
 
 pub struct State {
+    pub(super) bvm_sync: Option<super::bvm::ReverseSync>,
     pub config: CarConfig,
     pub settings: Params,
     pub inputs: Inputs,
@@ -80,6 +81,15 @@ pub struct State {
     pub steering_rate_sign: super::canfd_signals::SteeringRateSign,
     pub trailer_connected: bool,
     pub trailer_count: u32,
+    /// joongyu01/carrot-wip-dev: naviRoundabout / naviTunnel (`lane_hold`),
+    /// `[RoundaboutLaneChangeHold, TunnelLaneChangeHold]` and the frames
+    /// since they were last read.
+    pub lane_hold: super::lane_hold::LaneHold,
+    pub lane_hold_settings: [bool; 2],
+    pub lane_hold_refresh: u32,
+    /// carState.naviMotorway (`motorway`): frames in a row with a fresh
+    /// stock HDA LinkClass 1.
+    pub motorway_frames: u32,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -150,6 +160,7 @@ impl State {
                 && config.longitudinal,
         );
         Ok(Self {
+            bvm_sync: super::bvm::ReverseSync::for_car(&config.candidate, config.bus.ecan),
             config,
             settings,
             inputs,
@@ -191,6 +202,10 @@ impl State {
             steering_rate_sign: super::canfd_signals::SteeringRateSign::default(),
             trailer_connected: false,
             trailer_count: 0,
+            lane_hold: super::lane_hold::LaneHold::default(),
+            lane_hold_settings: [false; 2],
+            lane_hold_refresh: 0,
+            motorway_frames: 0,
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
@@ -222,6 +237,10 @@ impl State {
             super::state_canfd::update(self, ret.reborrow(), now)?;
         } else {
             super::state_legacy::update(self, ret.reborrow(), now)?;
+        }
+        if let Some(sync) = &mut self.bvm_sync {
+            let reverse = ret.reborrow_as_reader().get_gear_shifter() == Ok(GearShifter::Reverse);
+            sync.observe_packets(packets, reverse);
         }
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);

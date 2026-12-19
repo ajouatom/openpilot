@@ -35,6 +35,7 @@ openpilot-messaging = { path = "../messaging" }
 openpilot-msgq = { path = "../msgq" }
 openpilot-beepd = { path = "../beepd" }
 openpilot-bluetooth = { path = "../bluetooth" }
+openpilot-obdd = { path = "../obdd" }
 openpilot-blink = { path = "../blink" }
 openpilot-process-supervision = { path = "../process-supervision" }
 openpilot-usbgpu = { path = "../usbgpu", default-features = false }

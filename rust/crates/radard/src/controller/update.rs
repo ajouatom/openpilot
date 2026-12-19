@@ -2,6 +2,7 @@ use super::{constants::*, range::central_vision, scc, Controller, Input, Output}
 use crate::{
     association,
     lead::{self, Entry},
+    load_shed,
     math::maximum,
     path::Path,
     planned_stop,
@@ -52,10 +53,12 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         &self,
         scoped: &[scope::Scoped<'_>],
         estimates: &[trajectory_cutin::Estimate],
+        shed_visible: &[&Point],
     ) -> Result<[Vec<Lead>; 3], Error> {
         let protected: HashSet<_> = estimates
             .iter()
             .map(|e| (e.point.source.as_str(), e.point.track_id))
+            .chain(shed_visible.iter().map(|p| (p.source.as_str(), p.track_id)))
             .collect();
         let visible = scope::visible_scoped(scoped, None, |point| {
             !protected.is_empty() && protected.contains(&(point.source.as_str(), point.track_id))
@@ -296,12 +299,17 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             );
         }
         let scoped = scope::points(&motion, &path);
+        // joongyu01 RadarCutInLoadShed: while radard is falling behind, the
+        // detector gets only the points it could use.
+        let shed = self
+            .cutin_load_shed
+            .then(|| load_shed::shed_cutin_points(&motion, lead_one.as_ref(), v_ego, &matches));
         let estimates = self
             .trajectory_cutin
             .update(trajectory_cutin::Frame {
                 time_s: time,
                 v_ego,
-                points: &motion,
+                points: shed.as_deref().unwrap_or(&motion),
                 path: &path,
                 model,
                 yaw_rate: yaw,
@@ -310,7 +318,20 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 matches: Some(&matches),
             })?
             .to_vec();
-        let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, &estimates)?;
+        // joongyu01 RadarCutInLoadShed: a shed point keeps the visibility it
+        // had. display_leads shows an occluded point only with an estimate,
+        // and the full detector gives every in-scope point one.
+        let shed_visible: Vec<&Point> = shed.as_ref().map_or_else(Vec::new, |kept| {
+            let kept: HashSet<_> = kept.iter().map(Point::identity).collect();
+            motion
+                .iter()
+                .filter(|point| {
+                    !kept.contains(&point.identity()) && load_shed::in_cutin_scope(point, &path)
+                })
+                .collect()
+        });
+        let [leads_left, leads_center, leads_right] =
+            self.display_leads(&scoped, &estimates, &shed_visible)?;
         let active = self.lead_two_tracker.active_identity.clone();
         let mut candidates = Vec::new();
         let mut confirmed_leads = Vec::new();
@@ -635,7 +656,7 @@ mod tests {
                 ..Default::default()
             },
         });
-        let [left, center, right] = controller.display_leads(&scoped, &[])?;
+        let [left, center, right] = controller.display_leads(&scoped, &[], &[])?;
         assert_eq!((left.len(), center.len(), right.len()), (1, 1, 0));
         assert_eq!((left[0].d_rel, left[0].d_path), (12., 3.));
         assert_eq!((center[0].d_rel, center[0].d_path), (10., 0.));

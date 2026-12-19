@@ -88,6 +88,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+    {"ObdBleDongle", {PERSISTENT, BOOL, "0"}},
+    {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the Carrot Web Bluetooth page (obdd connects only to it); empty = none
     {"Offroad_CarUnrecognized", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_CarrotAutoUpdateFailed", {PERSISTENT, JSON}},
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
@@ -153,6 +155,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CarrotNaviWebBootstrapRequest", {CLEAR_ON_MANAGER_START, STRING} },
     {"CarrotNaviHudMapProfile", {CLEAR_ON_MANAGER_START, INT} },
     {"CarrotVisionActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL} },
+    {"CarrotVisionStreamCamera", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},
     {"TrafficLight", {CLEAR_ON_MANAGER_START, STRING} },
 
     {"ApiCache_NavDestinations", {PERSISTENT, STRING}},
@@ -195,6 +198,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
     {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
+    {"ScreenOn", {PERSISTENT, BOOL, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
@@ -257,6 +261,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
+    {"VehicleNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}},
     {"AutoNaviSpeedCtrlMode", {PERSISTENT, INT, "2"}},
     {"VehicleNaviCanControl", {PERSISTENT, INT, "0"}},
@@ -275,12 +280,17 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoNaviSpeedBumpEndDistance", {PERSISTENT, INT, "200"}},
     {"AutoNaviSpeedDecelRate", {PERSISTENT, INT, "120"}},
     {"AutoNaviSpeedSafetyFactor", {PERSISTENT, INT, "105"}},
+    {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
+    {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},  // learned GPS speed / vEgo (carrot-man speed_calib.rs), 0 = not learned
+    {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},
+    {"GpsSpeedHist", {PERSISTENT, JSON}},  // cumulative {bin: count} of GPS/vEgo ratios (carrot-man speed_calib.rs)
     {"AutoNaviCountDownMode", {PERSISTENT, INT, "2"}},
     {"TurnSpeedControlMode", {PERSISTENT, INT, "1"}},
 
     {"MapTurnSpeedFactor", {PERSISTENT, INT, "100"}},
     {"AutoSpeedUptoRoadSpeedLimit", {PERSISTENT, INT, "0"}},
     {"AutoRoadSpeedAdjust", {PERSISTENT, INT, "50"}},
+    {"AutoRoadSpeedOnEngage", {PERSISTENT, BOOL, "0"}},
 
     {"StopDistanceCarrot", {PERSISTENT, INT, "550"}},
     {"StoppingAccel", {PERSISTENT, INT, "-50"}},
@@ -304,6 +314,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MyDrivingMode", {PERSISTENT, INT, "3"}},
     {"MyDrivingModeAuto", {PERSISTENT, INT, "0"}},
     {"TrafficLightDetectMode", {PERSISTENT, INT, "2"}},
+    {"PaddleSignalPriority", {PERSISTENT, INT, "1"}},
 
     {"SteerActuatorDelay", {PERSISTENT, INT, "0"}},
     {"CenterToFrontRatioEnabled", {PERSISTENT, BOOL}},  // Retired: migration only
@@ -330,6 +341,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RadarTrackFlip", {PERSISTENT, BOOL, "0"}},
     {"RadarLatFactor", {PERSISTENT, INT, "0"}},
     {"EnableCornerRadar", {PERSISTENT, INT, "0"}},
+    {"RadarCutInLoadShed", {PERSISTENT, INT, "0"}},
 
     {"EnableRadarTracksResult", {PERSISTENT | CLEAR_ON_MANAGER_START, INT}},
     {"CanParserResult", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},
@@ -345,6 +357,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CanfdBlinkerControl", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKick", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickMode", {PERSISTENT, INT, "1"}},
+    {"RoundaboutLaneChangeHold", {PERSISTENT, BOOL, "1"}},
+    {"TunnelLaneChangeHold", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickNoLever", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickNoStock", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickTest", {CLEAR_ON_MANAGER_START, INT, "0"}},
@@ -495,4 +509,5 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
     {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
     {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
+    {"CarrotVisionCamera", {PERSISTENT, INT, "0"}},
 };

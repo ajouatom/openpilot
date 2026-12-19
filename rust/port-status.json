@@ -893,6 +893,23 @@
       "evidence": "docs/naver/rust-xiaoge-200.md",
       "runtime_scope": "host original source/socket/IPC/lifecycle comparisons and ARM original numerical comparisons with actual AGNOS19.8 loader/library closure; hosted native ARM full-loop CI, complete manager startup/upload and device acceptance remain pending",
       "production_replaced": false
+    },
+    {
+      "name": "obdd",
+      "source_kind": "PythonProcess",
+      "source_entrypoint": "openpilot.selfdrive.carrot.obd.obdd",
+      "status": "host_unit_tested",
+      "implementation": "rust/crates/obdd; ELM327 framing, payload decoders, read-only request policy, schedule/backoff state machine, obdData fill, the BLE GATT link through rust/crates/bluetooth (classic PIN dongles over RFCOMM) and the Carrot Web OBD tool file queue",
+      "native_dependencies": [
+        "system BlueZ daemon through openpilot-bluetooth (libdbus)",
+        "sudo btmgmt/systemctl radio control",
+        "native Rust msgq and Params"
+      ],
+      "unported_scope": [
+        "DTC clear (UDS 0x14, OBD Mode 04): left out on purpose, the OBD tool is read-only"
+      ],
+      "runtime_scope": "source test scenarios with a fake ELM327 link and clock, real replies from the car and a Python-generated parity table; no BlueZ, dongle, device or vehicle run",
+      "production_replaced": false
     }
   ],
   "library_ports": [

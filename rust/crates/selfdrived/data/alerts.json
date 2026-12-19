@@ -4199,12 +4199,62 @@
     {
       "event": 134,
       "name": "teslaTrafficStopWarning",
-      "definitions": []
+      "definitions": [
+        {
+          "category": "warning",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "BRAKE! Tesla CAN Red Light",
+              "alert_text_2": "Stopping Distance May Be Insufficient",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "high",
+              "visual_alert": 1,
+              "audible_alert": 4,
+              "duration": 200,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
     },
     {
       "event": 131,
       "name": "teslaTrafficStopTakeover",
-      "definitions": []
+      "definitions": [
+        {
+          "category": "softDisable",
+          "definition": {
+            "kind": "callback",
+            "callback": {
+              "name": "soft_disable_alert",
+              "text": "Tesla CAN Traffic Signal Lost or Inconsistent"
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "openpilot Unavailable",
+              "alert_text_2": "Tesla CAN Traffic Signal Lost or Inconsistent",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
     }
   ],
   "mici": [
@@ -8401,12 +8451,62 @@
     {
       "event": 134,
       "name": "teslaTrafficStopWarning",
-      "definitions": []
+      "definitions": [
+        {
+          "category": "warning",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "BRAKE! Tesla CAN Red Light",
+              "alert_text_2": "Stopping Distance May Be Insufficient",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "high",
+              "visual_alert": 1,
+              "audible_alert": 4,
+              "duration": 200,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
     },
     {
       "event": 131,
       "name": "teslaTrafficStopTakeover",
-      "definitions": []
+      "definitions": [
+        {
+          "category": "softDisable",
+          "definition": {
+            "kind": "callback",
+            "callback": {
+              "name": "soft_disable_alert",
+              "text": "Tesla CAN Traffic Signal Lost or Inconsistent"
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "Tesla CAN Traffic Signal Lost or Inconsistent",
+              "alert_text_2": "openpilot Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
     }
   ],
   "dm2_event_mapping": {

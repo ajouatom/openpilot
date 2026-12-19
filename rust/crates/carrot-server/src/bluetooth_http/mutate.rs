@@ -52,6 +52,12 @@ impl Service {
                 )?;
                 let _ = std::fs::remove_file(crate::b1::ENROLLMENT);
             }
+            "obd-select" => {
+                let mac = address(&body)?;
+                let snapshot = client.snapshot().await?;
+                super::obd::select(self.params.as_ref(), &mac, &snapshot.devices)?;
+            }
+            "obd-forget" => super::obd::forget(self.params.as_ref())?,
             "scan" => {
                 self.cache(Some(client.snapshot_reader().await?))?;
                 client.scan().await?;
@@ -86,9 +92,11 @@ impl Service {
                     self.cancel_pending(&mac)?;
                 }
                 if operation == "forget" {
+                    // Like forgetting a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick.
                     let mut settings = self.settings();
                     settings.devices.shift_remove(&mac);
                     openpilot_bluetooth::atomic_json(&self.config, &settings)?;
+                    super::obd::forget_device(self.params.as_ref(), &mac)?;
                 }
             }
             "config" | "device-config" => {

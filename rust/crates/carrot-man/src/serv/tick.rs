@@ -3,6 +3,7 @@ use super::{
     turn::turn_mapping,
     CarrotServ, TickInput,
 };
+use crate::speed_calib::camera_target_kph;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -152,6 +153,14 @@ impl CarrotServ {
             }
         }
         let (rear_speed, rear_remaining) = self.rear_camera(car, delta);
+        // GpsSpeedCalib: camera and section targets mean true speed (not
+        // cruise, curve or bump targets).
+        let (k, clu_ratio) = (
+            self.settings.gps_speed_ratio,
+            car.map_or(0., |c| c.v_clu_ratio),
+        );
+        let camera_target = |kph: f64| camera_target_kph(kph, k, clu_ratio);
+        let rear_speed = camera_target(rear_speed);
         if self.nav.speed_type < 0
             || (!matches!(self.nav.speed_type, 100 | 101) && self.nav.speed_distance <= 0.)
             || (matches!(self.nav.speed_type, 100 | 101) && self.nav.speed_distance < -250.)
@@ -180,16 +189,21 @@ impl CarrotServ {
             } else {
                 self.settings.control_end
             };
+            let sdi_limit = if self.nav.speed_type == 22 {
+                self.nav.speed_limit
+            } else {
+                camera_target(self.nav.speed_limit)
+            };
             sdi_speed = 250_f64.min(current_speed(
                 self.nav.speed_distance,
-                (self.nav.speed_limit, safe_sec),
+                (sdi_limit, safe_sec),
                 self.settings.deceleration,
             ));
             self.nav.active_carrot = if self.nav.speed_type == 22 { 5 } else { 3 };
             if self.nav.speed_type == 4
                 || (matches!(self.nav.speed_type, 100 | 101) && self.nav.speed_distance <= 0.)
             {
-                sdi_speed = self.nav.speed_limit;
+                sdi_speed = sdi_limit;
                 self.nav.active_carrot = 4;
             }
         }
@@ -204,8 +218,8 @@ impl CarrotServ {
                 vehicle_camera = current_speed(
                     car.speed_limit_distance,
                     (
-                        car.speed_limit * self.settings.safety_factor,
-                        self.settings.control_end,
+                        camera_target(car.speed_limit * self.settings.safety_factor),
+                        self.settings.vehicle_control_end,
                     ),
                     self.settings.deceleration,
                 );
@@ -228,7 +242,13 @@ impl CarrotServ {
                 self.nav.active_carrot = 6;
             }
             if self.vehicle_section(car) {
-                section = car.vehicle_navi_speed * self.settings.safety_factor;
+                let target = car.vehicle_navi_speed * self.settings.safety_factor;
+                // card's section average already converts its allowance
+                section = if self.settings.section_avg_control {
+                    target
+                } else {
+                    camera_target(target)
+                };
                 self.nav.active_carrot = 4;
             }
         }
@@ -549,6 +569,79 @@ impl CarrotServ {
 }
 
 #[cfg(test)]
+mod camera_tests {
+    use super::{current_speed, CarrotServ, TickInput};
+    use crate::serv::{settings::Settings, CarState};
+
+    #[test]
+    fn camera_time_follows_the_active_hazard_during_release_and_reacquisition() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for (key, value) in [
+            ("AutoCurveSpeedLowerLimit", "30"),
+            ("AutoNaviSpeedCtrlMode", "2"),
+            ("VehicleSpeedCameraControlMode", "1"),
+            ("AutoNaviSpeedSafetyFactor", "100"),
+            ("AutoNaviSpeedDecelRate", "135"),
+            ("AutoRoadSpeedLimitOffset", "-1"),
+            ("AutoNaviSpeedCtrlEnd", "3"),
+            ("VehicleNaviSpeedCtrlEnd", "12"),
+        ] {
+            params.put(key, value.as_bytes()).unwrap();
+        }
+        let mut s = CarrotServ::new(Settings::read(&params).unwrap());
+        let mut input = TickInput {
+            now: 1.,
+            car: Some(CarState {
+                speed_limit: 60.,
+                speed_limit_distance: 180.,
+                ..CarState::default()
+            }),
+            selfdrive_alive: true,
+            distance_traveled: 0.,
+            vision_speed: 250.,
+            route_speed: 250.,
+            gps: Default::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+            path_bend: None,
+        };
+        s.nav.active_count = 80;
+        s.nav.active_sdi_count = 80;
+        let stock = s.tick(input.clone());
+        assert_eq!((stock.source.as_str(), stock.desired_speed), ("hda", 60.));
+        // The external camera takes priority even when its speed is higher.
+        s.nav.speed_type = 1;
+        s.nav.speed_limit = 60.;
+        s.nav.speed_distance = 180.;
+        let external = s.tick(input.clone());
+        assert_eq!(external.source, "cam");
+        assert_eq!(external.desired_speed, current_speed(180., (60., 3.), 1.35));
+
+        input.distance_traveled = 180.;
+        let stock = s.tick(input.clone());
+        assert!(s.speed.external_active);
+        assert_eq!((stock.source.as_str(), stock.desired_speed), ("hda", 60.));
+        input.car.as_mut().unwrap().speed_limit_distance = 0.;
+        assert_eq!(s.tick(input.clone()).source, "road");
+        input.car.as_mut().unwrap().speed_limit_distance = 180.;
+        s.settings.vehicle_control_end = 6.;
+        let next_stock = s.tick(input.clone());
+        assert_eq!(next_stock.source, "hda");
+        assert_eq!(
+            next_stock.desired_speed,
+            current_speed(180., (60., 6.), 1.35)
+        );
+        s.nav.speed_type = 1;
+        s.nav.speed_limit = 60.;
+        s.nav.speed_distance = 180.;
+        let next_external = s.tick(input);
+        assert_eq!(next_external.source, "cam");
+        assert_eq!(next_external.desired_speed, external.desired_speed);
+    }
+}
+
+#[cfg(test)]
 mod corner_exit_tests {
     use super::{release_curve_limits, PathExit};
     use crate::serv::{settings::Settings, CarrotServ};
@@ -645,5 +738,72 @@ mod corner_exit_tests {
                 (50., "road")
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod camera_target_tests {
+    use crate::serv::{settings::Settings, CarState, CarrotServ, GpsInput, TickInput};
+
+    fn desired(gps_speed_ratio: f64, section_avg_control: bool, car: &CarState) -> (f64, String) {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":30.,"bump_time":2.,"bump_end_distance":0.,"control_end":6.,"rear_hold_distance":0.,"control_mode":2,"vehicle_can_control":1,"school_control":false,"camera_control_mode":1,"safety_factor":1.,"deceleration":1.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
+        assert_eq!(settings.gps_speed_ratio, 0.);
+        settings.gps_speed_ratio = gps_speed_ratio;
+        settings.section_avg_control = section_avg_control;
+        let decision = CarrotServ::new(settings).tick(TickInput {
+            now: 1.,
+            car: Some(car.clone()),
+            selfdrive_alive: true,
+            distance_traveled: 0.,
+            vision_speed: 250.,
+            route_speed: 250.,
+            gps: GpsInput::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+            path_bend: None,
+        });
+        (decision.desired_speed, decision.source)
+    }
+
+    /// carrot_serv.update_navi: camera and section targets go through the
+    /// true-speed conversion, a bump target does not.
+    #[test]
+    fn camera_and_section_targets_mean_true_speed() {
+        // owner's car: k = 1 / 1.022, vCluRatio = 1.022 / 1.063: 100 true is 106.3 on the cluster
+        let (k, ratio) = (1. / 1.022, 1.022 / 1.063);
+        let car = CarState {
+            v_ego: 25.,
+            v_clu_ratio: ratio,
+            ..CarState::default()
+        };
+        let section = CarState {
+            vehicle_navi_section_active: true,
+            vehicle_navi_speed: 100.,
+            ..car.clone()
+        };
+        let camera = CarState {
+            speed_limit: 100.,
+            speed_limit_distance: 10.,
+            ..car.clone()
+        };
+        let bump = CarState {
+            speed_bump_distance: 10.,
+            ..car
+        };
+        // VehicleNaviSectionAvgControl: card already converts the section
+        // target, so only the camera is converted here.
+        assert_eq!(desired(k, true, &section), (100., "hda_section".to_owned()));
+        let (speed, _) = desired(k, true, &camera);
+        assert!((speed - 106.3).abs() < 1e-9, "{speed}");
+        for (car, source, off, on) in [
+            (section, "hda_section", 100., 106.3),
+            (camera, "hda", 100., 106.3),
+            (bump, "hda_bump", 30., 30.),
+        ] {
+            assert_eq!(desired(0., false, &car), (off, source.to_owned()));
+            let (speed, from) = desired(k, false, &car);
+            assert!((speed - on).abs() < 1e-9, "{source}: {speed}");
+            assert_eq!(from, source);
+        }
     }
 }

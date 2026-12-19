@@ -2,6 +2,7 @@ use crate::{
     curve::ModelPath,
     navigation::v2,
     serv::{CarState, GpsInput, InstructionInput},
+    speed_calib::{CarSample, GpsSample, Sample},
     Error,
 };
 use openpilot_cereal::{
@@ -231,5 +232,49 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
         network_connected: device.get_network_type()?
             != openpilot_cereal::log_capnp::device_state::NetworkType::None,
         lane_change_wait,
+    })
+}
+
+/// What the GPS speed calibration reads this loop (speed_calib.rs).
+pub fn speed_calib(state: &State, gps_service: &str) -> Result<Sample, Error> {
+    let ns = |stamp: u64| i64::try_from(stamp).unwrap_or(i64::MAX);
+    let device = state.topic("deviceState")?;
+    let car_topic = state.topic("carState")?;
+    let gps_topic = state.topic(gps_service)?;
+    let car = if car_topic.updated {
+        let car = topic!(state, "carState", CarState);
+        Some(CarSample {
+            ns: ns(car_topic.log_mono_time),
+            v_ego: f64::from(car.get_v_ego()),
+            a_ego: f64::from(car.get_a_ego()),
+            steering_angle_deg: f64::from(car.get_steering_angle_deg()),
+            standstill: car.get_standstill(),
+        })
+    } else {
+        None
+    };
+    let gps = if gps_topic.updated {
+        let gps = if gps_service == "gpsLocationExternal" {
+            topic!(state, gps_service, GpsLocationExternal)
+        } else {
+            topic!(state, gps_service, GpsLocation)
+        };
+        let v_ned = gps.get_v_n_e_d()?;
+        Some(GpsSample {
+            ns: ns(gps_topic.log_mono_time),
+            has_fix: gps.get_has_fix(),
+            horizontal_accuracy: f64::from(gps.get_horizontal_accuracy()),
+            speed_accuracy: f64::from(gps.get_speed_accuracy()),
+            speed: f64::from(gps.get_speed()),
+            v_down: (v_ned.len() == 3).then(|| f64::from(v_ned.get(2))),
+        })
+    } else {
+        None
+    };
+    Ok(Sample {
+        started: device.alive && topic!(state, "deviceState", DeviceState).get_started(),
+        device_ns: ns(device.log_mono_time),
+        car,
+        gps,
     })
 }

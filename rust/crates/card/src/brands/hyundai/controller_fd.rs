@@ -20,8 +20,9 @@ use std::collections::BTreeMap;
 
 pub fn messages(
     c: &mut Controller,
-    input: (car_control::Reader<'_>, &State),
+    input: (car_control::Reader<'_>, &mut State),
     context: (&Command, &Model, &BTreeMap<&str, Values>),
+    now_ns: u64,
 ) -> Result<Vec<Frame>, Error> {
     let (cc, state) = input;
     let (command, model, captures) = context;
@@ -136,23 +137,32 @@ pub fn messages(
     // Panda allows 0x400 on its bus 0 only (HDA1 / camera-SCC ECAN). An HDA2 harness puts ECAN on bus 1, where
     // every frame would be blocked, so the view is not sent there.
     let bvm_wanted = c.settings.bvm_view != 0 || matches!(c.settings.bvm_reverse, 1 | 2);
-    if bvm_wanted && config.bus.ecan % 4 == 0 {
-        let in_reverse = state
-            .out
-            .get_root_as_reader::<car_state::Reader<'_>>()?
-            .get_gear_shifter()?
-            == car_state::GearShifter::Reverse;
-        if let Some(frame) = super::bvm::view_frame(
+    if (bvm_wanted || state.bvm_sync.is_some()) && config.bus.ecan % 4 == 0 {
+        let in_reverse = bvm_wanted
+            && state
+                .out
+                .get_root_as_reader::<car_state::Reader<'_>>()?
+                .get_gear_shifter()?
+                == car_state::GearShifter::Reverse;
+        // The reverse sync compares against CAN timestamps (pandad's
+        // BOOTTIME), so it schedules on its own clock, not card's MONOTONIC.
+        let now = state.bvm_sync.as_ref().map_or(now_ns, |sync| sync.clock());
+        if let Some(frame) = super::bvm::scheduled_view(
+            state.bvm_sync.as_mut(),
+            now,
             c.frame,
             config.bus.ecan,
-            c.settings.bvm_view,
-            c.settings.bvm_alt_time,
-            c.settings.bvm_reverse,
+            (
+                c.settings.bvm_view,
+                c.settings.bvm_alt_time,
+                c.settings.bvm_reverse,
+            ),
             in_reverse,
         ) {
             result.push(frame);
         }
     }
+    let input = (cc, &*state);
     if matches!(c.settings.camera, 2 | 3) {
         c.buttons.toggle(cc, state)?;
     }

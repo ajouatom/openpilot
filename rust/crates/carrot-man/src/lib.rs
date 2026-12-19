@@ -17,6 +17,7 @@ pub mod owner;
 pub mod route;
 pub mod serv;
 pub mod sources;
+pub mod speed_calib;
 pub mod wire;
 
 #[derive(Debug, thiserror::Error)]

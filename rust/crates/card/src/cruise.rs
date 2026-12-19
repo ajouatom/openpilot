@@ -3,6 +3,7 @@ mod assistant_speed;
 mod buttons;
 mod integer;
 mod number;
+mod paddle;
 mod pedals;
 mod state;
 pub mod toyota_pcm;
@@ -108,6 +109,7 @@ impl CruiseCarrot {
         self.s.apply_model_speed = self.float("ApplyModelSpeed")? * 0.01;
         self.s.auto_speed_upto_road_speed_limit = self.float("AutoSpeedUptoRoadSpeedLimit")? * 0.01;
         self.s.auto_road_speed_adjust = self.float("AutoRoadSpeedAdjust")? * 0.01;
+        self.s.auto_road_speed_on_engage = self.params.get_bool("AutoRoadSpeedOnEngage")?;
         let lane = f64::from(self.int("UseLaneLineSpeed")?) * unit;
         if self.s.use_lane_line_speed != lane {
             self.s.use_lane_line_speed_apply = lane;
@@ -153,6 +155,10 @@ impl CruiseCarrot {
         self.add_log("");
         self.update_params(is_metric)?;
         self.s.frame += 1;
+        self.update_cluster_limit(
+            f64::from(cs.get_cluster_speed_limit()),
+            f64::from(cs.get_v_ego()),
+        );
         if cs.get_gear_shifter()? != car_state::GearShifter::Drive {
             self.s.auto_cruise_control_cancel_timer = 2000;
         } else {
@@ -167,7 +173,14 @@ impl CruiseCarrot {
         self.assistant_speed_valid =
             control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
         self.long_active = cc.get_long_active();
+        // joongyu01 `_paddle_highway`: paddle stop requests are for city
+        // lights. card does not subscribe to its own carState, so the stock
+        // HDA road class comes from the state being built.
+        self.s.paddle_highway =
+            paddle::motorway(sm, now, cs.get_can_valid() && cs.get_navi_motorway())?;
         self.update_inputs(sm, now)?;
+        // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
+        self.s.speed_up_limit = self.live_road_limit(cs);
         self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
         self.s._cancel_timer = (self.s._cancel_timer - 1).max(0);
@@ -260,6 +273,7 @@ impl CruiseCarrot {
         }
         self.s.cruise_state_available_last = cruise.get_available();
         self.s.enabled_last = cc.get_enabled();
+        self.remember_engaged_speed(cc.get_enabled());
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);
@@ -280,6 +294,8 @@ impl CruiseCarrot {
             && cm.get_desired_speed() <= 250
         {
             self.s.n_road_limit_speed = f64::from(cm.get_n_road_limit_speed());
+            self.s.road_limit_live =
+                buttons::road_limit_live(cm.get_active_carrot(), cm.get_external_route_active());
             self.s.desired_speed = f64::from(cm.get_desired_speed());
             self.s.carrot_cmd_index = cm.get_carrot_cmd_index();
             self.s.carrot_cmd = cm
@@ -294,6 +310,7 @@ impl CruiseCarrot {
                 .to_owned();
         } else {
             self.s.n_road_limit_speed = 0.;
+            self.s.road_limit_live = false;
             self.s.desired_speed = 250.;
             self.s.carrot_cmd.clear();
             self.s.carrot_arg.clear();
@@ -367,6 +384,9 @@ impl CruiseCarrot {
                 .ok_or(Error::Numeric)?,
         );
         cs.set_carrot_cruise(i16::from(self.s.carrot_cruise_active));
+        // joongyu01 card.py: the planner keeps its paddle-stop latch
+        // (PaddleSignalPriority) only while card still owns the stop.
+        cs.set_paddle_stop_active(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.);
         Ok(())
     }
 }

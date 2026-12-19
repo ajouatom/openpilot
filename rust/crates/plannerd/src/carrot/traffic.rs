@@ -48,7 +48,8 @@ impl CarrotPlanner {
         let stop = if speed_kph < 1. {
             model_x < 20. && model_v < 10.
         } else if speed_kph < 82. {
-            let distance = if input.traffic_lead() {
+            // joongyu01: a paddle stop looks for the light past a moving lead.
+            let distance = if input.traffic_lead() && !self.paddle.moving_lead {
                 input.radar.lead_one.d_rel
             } else {
                 1000.
@@ -138,7 +139,7 @@ impl CarrotPlanner {
                     if car.gas_pressed {
                         self.x_state = XState::E2eCruise;
                         self.traffic_starting_count = 200;
-                    } else if follow {
+                    } else if follow && !self.paddle.moving_lead {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Green
                         && self.start_sign_count >= GREEN_RELEASE_FRAMES
@@ -158,10 +159,12 @@ impl CarrotPlanner {
                                 (Some(first), Some(last)) => *last < maximum(3., first * 0.7),
                                 _ => false,
                             };
+                            // joongyu01: a paddle stop refines at any speed on
+                            // every frame whose model plans the stop.
                             let update = self.model_updated
-                                && car.v_ego < 3.
-                                && self.traffic_state == TrafficState::Red
-                                && planned_stop;
+                                && planned_stop
+                                && (self.paddle.stop
+                                    || (car.v_ego < 3. && self.traffic_state == TrafficState::Red));
                             if update && self.actual_stop_distance > 10. {
                                 if let Some(&x) = input.model.position.x.get(31) {
                                     let hold = x * interp(x, &[0., 50.], &[1., ratio])?;
@@ -205,7 +208,9 @@ impl CarrotPlanner {
                     if self.model_updated {
                         self.traffic_starting_count = self.traffic_starting_count.saturating_sub(1);
                     }
-                    if lead_present {
+                    if lead_present
+                        && !(self.paddle.moving_lead && self.traffic_state == TrafficState::Red)
+                    {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Red
                         && entry_allowed(car.steering_angle_deg)

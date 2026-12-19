@@ -83,7 +83,7 @@ impl CameraTrack {
             .ok_or_else(|| Error::Service(camera.endpoint().to_owned()))?;
         Ok(Self {
             socket: Subscriber::for_runtime(service.name, true, service.queue_size)?,
-            clock: FrameClock::new(camera == Camera::Road && carrot_vision),
+            clock: FrameClock::new(carrot_vision),
         })
     }
 

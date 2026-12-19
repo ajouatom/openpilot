@@ -2,6 +2,7 @@ pub mod association;
 pub mod controller;
 pub mod daemon;
 pub mod lead;
+pub mod load_shed;
 pub mod math;
 pub mod model;
 pub mod path;

@@ -58,6 +58,28 @@ function gearLabel(value) {
   return labels[raw] || raw.slice(0, 2).toUpperCase();
 }
 
+// ObdBleDongle (obdData): per-tire psi with one decimal plus degC, preferred over the car's CAN TPMS. obdd empties
+// the list when the read is older than 40 s; vision_raw drops obdData when no frame came for 5 s.
+function obdTpmsPayload(obd) {
+  if (!obd?.connected) return null;
+  const tires = Array.isArray(obd.tires) && obd.tires.length === 4 ? obd.tires : [];
+  const psi = [0, 1, 2, 3].map((i) => pressure(tires[i]?.pressurePsi));
+  // text fields ("nan" when not an EV / not read) so an unknown never shows as 0 degC / 0 kW
+  const batt = finite(obd.battTempMax);
+  const rawVolt = finite(obd.packVoltage);
+  const volt = rawVolt != null && rawVolt > 0 ? rawVolt : null;
+  const power = finite(obd.packPower);
+  const positive = (value) => { const v = finite(value); return v != null && v > 0 ? v : null; };
+  const limitOut = positive(obd.availDischargePower);  // BMS available discharge / charge power, kW
+  const limitIn = positive(obd.availChargePower);
+  // tires refresh every 10 s, V/kW every ~1 s: keep whatever is there; nothing usable -> CAN TPMS fallback
+  if (psi.every((value) => value == null) && batt == null && volt == null && power == null) return null;
+  return {
+    fl: psi[0], fr: psi[1], rl: psi[2], rr: psi[3], temp: [0, 1, 2, 3].map((i) => finite(tires[i]?.temperatureC)),
+    batt, volt, power, limitOut, limitIn, obd: true,
+  };
+}
+
 function tpmsPayload(value) {
   if (!value || typeof value !== "object") return null;
   const payload = {
@@ -77,6 +99,7 @@ function cruiseOverridePayload(value) {
     kph,
     label: value.label == null ? "" : String(value.label),
     mode: finite(value.mode) ?? 0,
+    ...(value.currentOnly === true && { currentOnly: true }),
   };
 }
 
@@ -118,7 +141,8 @@ export function createCruiseOverrideHold(options = {}) {
     lastClockMs = clockMs;
 
     if (next) {
-      if (next.mode === 2 || next.mode === 3 || next.mode === 4) {
+      // A maneuver ends as soon as it stops limiting speed, including on reroute.
+      if (!next.currentOnly && (next.mode === 2 || next.mode === 3 || next.mode === 4)) {
         held = next;
         lastSeenMs = clockMs;
       } else {
@@ -193,17 +217,57 @@ export function vehicleHudSignature(payload = {}) {
 
 // The auxiliary speed panel describes why speed is reduced. Navigation
 // availability (NAVI/vNAVI) is a separate status indicator.
-const EXTERNAL_NAVI_SOURCES = new Set(["cam", "section", "bump", "police", "waze", "road", "atc", "atc2", "route"]);
+const EXTERNAL_NAVI_SOURCES = new Set(["cam", "section", "bump", "police", "waze", "road"]);
 const VEHICLE_NAVI_SOURCES = new Set(["hda", "hda_section", "hda_bump", "school"]);
 const DECEL_SOURCE_LABELS = Object.freeze({
   cam: "cam", section: "section", bump: "bump", police: "police", waze: "waze", road: "road",
-  atc: "turn", atc2: "turn", route: "route",
   hda: "cam", hda_section: "section", hda_bump: "bump", school: "school",
-  gas: "gas", vturn: "turn", model: "turn", turn: "turn",
+  gas: "gas",
 });
 
-function decelerationReasonPresentation(source) {
-  const normalized = String(source || "").trim().toLowerCase();
+// carrot-man publishes the current maneuver even in speed-only ATC mode,
+// where atcType can be "none". Older recordings may only have the text.
+function atcLabel(cm) {
+  const info = finite(cm.xTurnInfo);
+  if (info === 1 || info === 2) return "TURN";
+  if (info === 3 || info === 4) return "FORK";
+  if (info === 7) return "UTURN";
+  if (info == null) {
+    const type = String(cm.atcType || "").trim().toLowerCase();
+    if (/^(?:turn|atc) (?:left|right)\b/.test(type)) return "TURN";
+    if (/^fork (?:left|right)\b/.test(type)) return "FORK";
+    if (/^uturn\b/.test(type)) return "UTURN";
+  }
+  return "ATC";
+}
+
+function maneuverReason(cm) {
+  // The winning speed constraint takes precedence over any coincident guidance.
+  const source = String(cm.desiredSource || "").trim().toLowerCase();
+  const base = source.replace(/:[nvc]$/, "");
+  const mode = source.endsWith(":v") ? 3 : source.endsWith(":n") ? 4 : 2;
+  switch (base) {
+    case "vturn": return { label: "VTURN", mode: 2 };
+    case "model": return { label: "MODEL", mode: 2 };
+    case "turn": return { label: "TURN", mode };
+    case "stock_turn": return { label: "TURN", mode: 3 };
+    case "hda_curve": return { label: "CURVE", mode: 3 };
+    case "stock_ramp":
+    case "hda_ramp": return { label: "RAMP", mode: 3 };
+    case "curve":
+    case "ramp": return { label: base.toUpperCase(), mode };
+    case "route": return { label: "CURVE", mode: source === "route" ? 4 : mode };
+    case "atc": return { label: atcLabel(cm), mode: 4 };
+    // xTurnInfo describes the current point, never the next ATC constraint.
+    case "atc2": return { label: "ATC2", mode: 4 };
+    default: return null;
+  }
+}
+
+function decelerationReasonPresentation(cm) {
+  const maneuver = maneuverReason(cm);
+  if (maneuver) return { ...maneuver, currentOnly: true };
+  const normalized = String(cm.desiredSource || "").trim().toLowerCase();
   if (!normalized) return { label: "apply", mode: 2 };
   if (VEHICLE_NAVI_SOURCES.has(normalized)) {
     return { label: DECEL_SOURCE_LABELS[normalized] || normalized.slice(0, 8), mode: 3 };
@@ -266,7 +330,7 @@ export function isCruiseDisplayVisible(state = {}, cruiseKph = resolveCruiseKph(
 //   mode 1 (eco, green)    = longitudinalPlan.cruiseTarget above the set speed
 //   mode 2 (other deceleration, orange) / 3 (vehicle navigation CAN, lavender)
 //   mode 4 (external navigation, orange)
-// Returns { kph, label, mode } in kph, or null. Shared by live and replay.
+// Returns { kph, label, mode, currentOnly? } or null. Shared by live and replay.
 export function deriveCruiseOverride(state = {}) {
   const cruiseKph = resolveCruiseKph(state);
   const cruiseVisible = isCruiseDisplayVisible(state, cruiseKph);
@@ -279,9 +343,11 @@ export function deriveCruiseOverride(state = {}) {
 
   const desiredSpeed = finite(state.carrotMan?.desiredSpeed);
   if (desiredSpeed != null && desiredSpeed > 0 && desiredSpeed < 200 && desiredSpeed < cruiseKph) {
-    const presentation = decelerationReasonPresentation(state.carrotMan?.desiredSource);
+    const presentation = decelerationReasonPresentation(state.carrotMan);
     const prefix = { hda: "HDA", naver_v1: "N", tmap_legacy: "T" }[state.carrotMan?.decelProvider];
-    if (prefix) presentation.label = `${prefix} ${presentation.label}`;
+    if (prefix && (!presentation.currentOnly || presentation.mode === 4)) {
+      presentation.label = `${prefix} ${presentation.label}`;
+    }
     return { kph: desiredSpeed, ...presentation };
   }
   return null;
@@ -349,12 +415,13 @@ export function deriveVehicleHudPayload(state = {}) {
     rightBlinker: Boolean(carState.rightBlinker),
     fuelGauge: level(carState.fuelGauge),
     ureaGauge: level(carState.ureaGauge),
-    tpms: tpmsPayload(carState.tpms),
+    tpms: obdTpmsPayload(state.obdData) ?? tpmsPayload(carState.tpms),
   };
 }
 
 export const CarrotHudDataBridge = Object.freeze({
   deriveVehicleHudPayload,
+  maneuverReason,
   resolveLaneModeState,
   deriveCruiseOverride,
   createCruiseOverrideHold,

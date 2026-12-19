@@ -46,6 +46,7 @@ pub fn initialize(
     crate::parameters::migrate_atc(params)?;
     crate::parameters::migrate_lateral_geometry(params)?;
     crate::parameters::migrate_jetlink_join(params)?;
+    crate::parameters::migrate_vehicle_navi_speed_ctrl_end(params)?;
     std::env::remove_var("CARROT_DM_MODE");
     set_defaults(params, false)?;
     crate::parameters::configure_stopping_speed(params)?;

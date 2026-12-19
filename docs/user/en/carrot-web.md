@@ -41,7 +41,7 @@ The Drive page displays live video and driving state. Its usual layout contains 
 
 ### Live video and HUD
 
-With `CarrotVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
+With `CarrotVisionEnabled` on, you can start the web camera view while the external HUD is enabled. The camera selector in the camera view offers the road and wide cameras; the device default is `CarrotVisionCamera` (0 road, 1 wide). Without a wide camera, or when its video does not arrive, the view returns to the road camera. The driver camera is not offered because the view needs no login on the same network. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
 
 - Select `Start Drive Vision` to begin connecting to the camera stream.
 - The HUD may show vehicle speed, set speed, speed limit, following gap, lead vehicle, and driving alerts.

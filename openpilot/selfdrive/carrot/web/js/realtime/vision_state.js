@@ -39,7 +39,23 @@
   function controlStateForPhase(phase) {
     return PHASE_TO_CONTROL[phase] || CARROT_VISION_CONTROL.IDLE;
   }
+  const CAMERA_STORAGE_KEY = "carrot_vision_camera";
+  const ROAD_CAMERA = "road";
+  const WIDE_CAMERA = "wideRoad";
+  // Carrot Vision has no login, so the driver camera is not offered; an old
+  // saved "driver" choice falls back to the device default.
+  const normalizeCamera = (camera) => (
+    camera === ROAD_CAMERA || camera === WIDE_CAMERA ? camera : null
+  );
+  let cameraOverride = null;
+  let defaultCamera = ROAD_CAMERA;
+  let cameraSwitchPending = false;
+  let roadFallback = false;
+  try { cameraOverride = normalizeCamera(window.localStorage.getItem(CAMERA_STORAGE_KEY)); } catch {}
+
   const CARROT_VISION_STATE = {
+    camera: cameraOverride || defaultCamera,
+    presentedCamera: ROAD_CAMERA,
     active: false,
     available: false,
     phase: CARROT_VISION_PHASE.UNAVAILABLE,
@@ -74,6 +90,64 @@
       testError: "",
     },
   };
+
+  function emitCameraChange(cameraChanged) {
+    window.dispatchEvent(new CustomEvent("carrot:visioncamerachange", { detail: { cameraChanged } }));
+    requestVisionRender({ reason: "vision camera" });
+  }
+
+  function syncSelectedCamera() {
+    const camera = cameraOverride || defaultCamera;
+    const changed = CARROT_VISION_STATE.camera !== camera;
+    CARROT_VISION_STATE.camera = camera;
+    if (changed) cameraSwitchPending = true;
+    emitCameraChange(changed);
+  }
+
+  window.CarrotVisionCamera = Object.freeze({
+    override: () => roadFallback ? ROAD_CAMERA : cameraOverride,
+    selected: () => CARROT_VISION_STATE.camera,
+    presented: () => CARROT_VISION_STATE.presentedCamera,
+    setDefault(value) {
+      const camera = (value === 1 || value === "1") ? WIDE_CAMERA : ROAD_CAMERA;
+      if (defaultCamera === camera) return;
+      defaultCamera = camera;
+      if (!cameraOverride) {
+        roadFallback = false;
+        syncSelectedCamera();
+      }
+    },
+    select(value) {
+      const camera = normalizeCamera(value);
+      if (cameraOverride === camera && !roadFallback) return;
+      roadFallback = false;
+      cameraOverride = camera;
+      try {
+        if (camera) window.localStorage.setItem(CAMERA_STORAGE_KEY, camera);
+        else window.localStorage.removeItem(CAMERA_STORAGE_KEY);
+      } catch {}
+      syncSelectedCamera();
+    },
+    // The accepted peer or the recovery timer already owns this transition.
+    // Keep the saved preference intact and allow an explicit retry.
+    fallbackToRoad(expected) {
+      if (expected === ROAD_CAMERA || CARROT_VISION_STATE.camera !== expected) return;
+      roadFallback = true;
+      CARROT_VISION_STATE.camera = ROAD_CAMERA;
+      cameraSwitchPending = true;
+      emitCameraChange(false);
+    },
+    notePresented(camera) {
+      if (camera !== CARROT_VISION_STATE.camera) return;
+      if (!cameraSwitchPending && camera === CARROT_VISION_STATE.presentedCamera) return;
+      cameraSwitchPending = false;
+      CARROT_VISION_STATE.presentedCamera = camera;
+      emitCameraChange(false);
+    },
+    canProjectRoad(replay = false) {
+      return replay || (CARROT_VISION_STATE.camera === ROAD_CAMERA && !cameraSwitchPending);
+    },
+  });
 
   function isCarrotVisionActive() {
     return Boolean(CARROT_VISION_STATE.active);

@@ -97,13 +97,15 @@ A **long LFA press** temporarily toggles the speed condition used by lane mode, 
 |---:|---|
 | `0` | No separate paddle action |
 | `1` | Cruise off, then Ready |
-| `2` | Cruise off, then Ready plus automatic-deceleration state |
+| `2` | − paddle: cruise off, then Ready plus automatic-deceleration state (a stop request). + paddle: cancels that stop request. Ignored on motorways |
 | `3` | Activate Carrot cruise |
 
 > [!IMPORTANT]
 > The catalog description says `0: cruise ON`, but the running code enters the paddle branch only when `PaddleMode > 0`. On this branch, interpret `0` as **paddle function disabled**.
 
-Vehicles that do not report paddle events will not respond. Left and right paddles currently use the same mode behavior.
+Vehicles that do not report paddle events will not respond. In modes `1` and `3` the left and right paddles act the same. In mode `2` only the left (−) paddle requests a stop; the right (+) paddle cancels that request and does nothing when no stop request is pending.
+
+A moving car ahead does not cancel a stop request (the − paddle in mode `2`, the Bluetooth remote's Paddle deceleration button, `LfaButtonMode` `1`, or SET/- while Ready). A red-light stop or a stopped car ahead takes it over, and the set speed comes back afterwards. On motorways the Bluetooth Paddle deceleration button is ignored as well.
 
 ### Common long-press behavior
 

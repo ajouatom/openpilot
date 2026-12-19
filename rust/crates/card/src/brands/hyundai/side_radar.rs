@@ -40,6 +40,10 @@ pub const MAX_LATERAL: f64 = 5.;
 /// clutter unless we are slow ourselves (a queue beside us in traffic).
 pub const STATIONARY_SPEED: f64 = 2.;
 pub const SLOW_EGO_SPEED: f64 = 5.;
+/// A side object coming toward us (absolute speed below this) is oncoming
+/// traffic in the opposite lane, not a car beside us: never drawn. radard
+/// still reports it as leadLeft / leadRight for the lane-change guards (#632).
+pub const ONCOMING_SPEED: f64 = -1.;
 /// Counted in 0x162 frames (20 Hz): 0.15 s to show, 0.5 s held after a drop.
 const SHOW_FRAMES: u32 = 3;
 const HOLD_FRAMES: u32 = 10;
@@ -56,6 +60,7 @@ pub fn usable(lead: &SideLead, v_ego: f64) -> Option<(f64, f64)> {
         .all(|value| value.is_finite());
     let moving = lead.v_lead.abs() >= STATIONARY_SPEED || v_ego < SLOW_EGO_SPEED;
     (values_ok
+        && lead.v_lead >= ONCOMING_SPEED
         && (MIN_DISTANCE..=MAX_DISTANCE).contains(&lead.d_rel)
         && (MIN_LATERAL..=MAX_LATERAL).contains(&lateral)
         && moving)
@@ -174,6 +179,17 @@ mod tests {
         assert!(usable(&lead(20., 3., 0.).unwrap(), 15.).is_none());
         assert!(usable(&lead(20., 3., 0.).unwrap(), 1.).is_some());
         assert!(usable(&lead(f64::NAN, 3., 10.).unwrap(), 15.).is_none());
+    }
+
+    #[test]
+    fn oncoming_traffic_is_not_drawn_as_a_side_car() {
+        // Oncoming at -15 m/s used to pass the |v| >= 2 "moving" test.
+        assert!(usable(&lead(20., 3., -15.).unwrap(), 15.).is_none());
+        assert!(usable(&lead(20., 3., -1.01).unwrap(), 1.).is_none());
+        // Radar noise around a stopped queue stays visible while we crawl.
+        for speed in [-1., -0.5] {
+            assert!(usable(&lead(20., 3., speed).unwrap(), 1.).is_some());
+        }
     }
 
     #[test]

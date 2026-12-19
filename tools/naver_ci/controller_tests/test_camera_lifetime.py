@@ -1,6 +1,6 @@
 import pytest
 
-from tools.naver_ci.controller_tests.test_bump_parity import drive  # noqa: F401
+from tools.naver_ci.controller_tests.test_bump_parity import drive as drive  # noqa: TID251
 from openpilot.selfdrive.carrot.naver_navigation_protocol import parse_naver_navigation_v1
 from openpilot.selfdrive.carrot.tests.test_naver_navigation_protocol import inactive_frame
 
@@ -20,6 +20,71 @@ def set_hda(serv, CS):
   CS.speedLimit, CS.speedLimitDistance = 40, 10
   CS.vehicleNaviActive = CS.vehicleNaviAvailable = True
   CS.vehicleNaviSpeed = 40
+
+
+@pytest.mark.parametrize('provider', ['naver_v1', 'tmap_legacy'])
+def test_camera_time_follows_the_hazard_even_while_guidance_stays_connected(drive, provider):
+  serv, CS, now, tick = drive
+  set_hda(serv, CS)
+  CS.speedLimit = CS.vehicleNaviSpeed = 60
+  CS.speedLimitDistance = 180
+  serv.params.values.update(AutoNaviSpeedCtrlEnd='3', VehicleNaviSpeedCtrlEnd='12')
+
+  def camera(revision, distance):
+    if provider == 'naver_v1':
+      frame = camera_frame(sequence=revision, revision=revision, distance=distance)
+      serv.accept_navigation_snapshot(parse_naver_navigation_v1(frame, now[0]))
+    else:
+      serv.update({'nRoadLimitSpeed': 80, 'roadcate': 8, 'nSdiType': 1, 'nSdiDist': distance, 'nSdiSpeedLimit': 60})
+
+  # At 60 km/h the 12 s stock margin covers 200 m, the 3 s external margin only 50 m.
+  camera(1, 180)
+  result = tick()
+  assert (result.desiredSource, result.decelProvider, result.desiredSpeed) == ('cam', provider, 90)
+  result = tick(180)
+  assert result.naviOwner == provider
+  assert (result.desiredSource, result.decelProvider, result.desiredSpeed) == ('hda', 'hda', 60)
+  serv.params.values['AutoNaviSpeedCtrlEnd'] = '5'
+  assert tick(180).desiredSpeed == 60
+  CS.speedLimitDistance = 0
+  assert tick(180).desiredSource == 'road'
+  CS.speedLimitDistance = 180
+  serv.params.values['VehicleNaviSpeedCtrlEnd'] = '10'
+  result = tick(180)
+  assert (result.desiredSource, result.desiredSpeed) == ('hda', 63)
+
+  now[0] += .2
+  camera(2, 190)
+  result = tick(180)
+  assert (result.desiredSource, result.decelProvider, result.desiredSpeed) == ('cam', provider, 85)
+
+
+def test_stock_camera_reloads_only_its_own_margin_after_pedal_release(drive):
+  serv, CS, _, tick = drive
+  set_hda(serv, CS)
+  CS.speedLimit = CS.vehicleNaviSpeed = 60
+  CS.speedLimitDistance = 180
+  serv.params.values.update(VehicleSpeedCameraControlMode='3', AutoNaviSpeedCtrlEnd='3', VehicleNaviSpeedCtrlEnd='12')
+  assert tick().desiredSpeed == 60
+  CS.gasPressed = True
+  assert tick().desiredSource != 'hda'
+  serv.params.values.update(AutoNaviSpeedCtrlEnd='12', VehicleNaviSpeedCtrlEnd='3')
+  CS.gasPressed = False
+  result = tick()
+  assert (result.desiredSource, result.desiredSpeed) == ('hda', 90)
+  serv.params.values['VehicleSpeedCameraControlMode'] = '0'
+  assert tick().desiredSource != 'hda'
+
+
+@pytest.mark.parametrize('raw', [None, '', '2', '21', '9x', '3.5', '999999999999'])
+def test_invalid_camera_time_only_defaults_its_own_source(drive, raw):
+  serv, _, _, _ = drive
+  serv.params.values.update(AutoNaviSpeedCtrlEnd='3', VehicleNaviSpeedCtrlEnd=raw)
+  serv.update_params()
+  assert (serv.autoNaviSpeedCtrlEnd, serv.vehicleNaviSpeedCtrlEnd) == (3, 7)
+  serv.params.values.update(AutoNaviSpeedCtrlEnd=raw, VehicleNaviSpeedCtrlEnd='20')
+  serv.update_params()
+  assert (serv.autoNaviSpeedCtrlEnd, serv.vehicleNaviSpeedCtrlEnd) == (7, 20)
 
 
 @pytest.mark.parametrize('provider', ['naver', 'tmap'])

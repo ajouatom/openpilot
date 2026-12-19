@@ -110,6 +110,7 @@ _services: dict[str, tuple] = {
   "nooInput": (True, 5.),
   "nooAux": (True, 20.),
   "nooStop": (True, 20.),
+  "obdData": (True, 1., 10),  # BLE OBD dongle (ObdBleDongle); display/logging only
 
   # debug
   "uiDebug": (True, 0., 1),

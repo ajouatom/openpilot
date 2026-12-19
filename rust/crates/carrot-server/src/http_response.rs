@@ -1,13 +1,17 @@
-use crate::http::Body;
+use crate::http::{Body, ResponseBody};
 use crate::{Error, Value};
 use bytes::Bytes;
 use flate2::{
     write::{GzEncoder, ZlibEncoder},
     Compression,
 };
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::{header, Response, StatusCode};
 use std::io::Write;
+
+pub(crate) fn boxed_body(body: Body) -> ResponseBody {
+    body.map_err(|never| match never {}).boxed_unsync()
+}
 
 pub(crate) fn response(
     status: StatusCode,

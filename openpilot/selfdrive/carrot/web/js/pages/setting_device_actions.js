@@ -182,7 +182,40 @@ async function getCalibrationStatusMessage() {
   } else {
     message += "\n\n" + getUIText("uncalibrated", "Uncalibrated");
   }
-  return message;
+  return message + gpsSpeedCalibText(payload.gps_speed);
+}
+
+// GPS true-speed calibration (Driving › Speed & Decel › Speed Camera › GpsSpeedCalib): learning state + how to learn it.
+function gpsSpeedCalibText(g) {
+  if (!g) return "";
+  const lines = ["", "", getUIText("gps_speed_calib_title", "[GPS true speed calibration]")];
+  const n = Math.round(Number(g.samples) || 0), need = Number(g.min_samples) || 300, k = Number(g.ratio) || 0;
+  const samples = n.toLocaleString();
+  if (k > 0) {
+    const pct = (1 / k - 1) * 100;
+    lines.push(getUIText("gps_speed_calib_learned", "Status: learned · {samples} samples", { samples }));
+    lines.push(getUIText("gps_speed_calib_error", "Wheel speed error: {error}% (true = wheel × {ratio})", {
+      error: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}`,
+      ratio: k.toFixed(4),
+    }));
+    if (g.p10 && g.p90) {
+      lines.push(getUIText("gps_speed_calib_spread", "Learned spread p10~p90: {p10} ~ {p90}", {
+        p10: Number(g.p10).toFixed(4),
+        p90: Number(g.p90).toFixed(4),
+      }));
+    }
+  } else {
+    lines.push(getUIText("gps_speed_calib_learning", "Status: learning · {samples} / {need} samples", { samples, need }));
+  }
+  const state = g.enabled ? getUIText("gps_speed_calib_state_on", "on") : getUIText("gps_speed_calib_state_off", "off");
+  lines.push(getUIText("gps_speed_calib_applied", "Used for display and cameras: {state} (Driving › Speed & Decel › Speed Camera › GPS true speed calibration)", { state }));
+  lines.push("", getUIText("gps_speed_calib_guide", "Learning guide"));
+  lines.push(getUIText("gps_speed_calib_guide_gps", "• Good GPS reception (accuracy within 5 m), 36 km/h or faster"));
+  lines.push(getUIText("gps_speed_calib_guide_steady", "• Samples are collected only when steady (within ±0.3 m/s²), straight (steering within 5°) and flat (grade within 2%)"));
+  lines.push(getUIText("gps_speed_calib_guide_samples", "• A value appears from {need} samples (about 5 minutes of steady highway driving); it is saved every minute and all drives add up", { need }));
+  lines.push(getUIText("gps_speed_calib_guide_tires", "• After a tire or tire-pressure change, it moves to the new value after about 6 hours of driving"));
+  lines.push(getUIText("gps_speed_calib_guide_cluster", "• The cluster's fixed offset (about +2.5 km/h) is applied live while driving"));
+  return lines.join("\n");
 }
 
 async function openCalibrationStatusModal() {

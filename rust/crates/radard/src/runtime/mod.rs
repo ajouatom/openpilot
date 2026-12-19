@@ -1,6 +1,7 @@
 mod platform;
 use crate::{
     daemon::{Radar, SERVICES},
+    load_shed::CutInLoadShed,
     wire, Error,
 };
 use num_traits::ToPrimitive;
@@ -9,7 +10,7 @@ use openpilot_logging::{
     producer::Factory,
     record::{Level, Record},
     runtime::RuntimeDiagnostics,
-    Fields, Number,
+    Fields, Number, Value,
 };
 use openpilot_messaging::runtime::{PubMaster, SubMaster};
 use openpilot_params::Params;
@@ -86,6 +87,8 @@ pub fn run(frames: Option<u64>) -> Result<(), Error> {
         integer(&params, "EnableCornerRadar")?,
     )?;
     let mut radar = Radar::new(config);
+    // joongyu01 RadarCutInLoadShed (default off).
+    let mut load_shed = CutInLoadShed::new(integer(&params, "RadarCutInLoadShed")? > 0);
     let mut diagnostics = RuntimeDiagnostics::new("radard", 1.);
     let mut count = 0u64;
     while !stop.load(Ordering::SeqCst) {
@@ -95,8 +98,28 @@ pub fn run(frames: Option<u64>) -> Result<(), Error> {
         }
         let started = monotonic();
         let cpu_started = seconds(rustix::time::ClockId::ThreadCPUTime);
+        radar.controller.cutin_load_shed = load_shed.active;
         if let Some(bytes) = radar.process(&subscriber.state, stamp()?)? {
             publisher.send("radarState", &bytes)?;
+        }
+        let shedding = load_shed.active;
+        if load_shed.update(monotonic()) != shedding {
+            logger.emit(
+                log_site!(),
+                Record::event(
+                    "radard cut-in load shed",
+                    Vec::new(),
+                    [
+                        ("active".into(), Value::Bool(!shedding)),
+                        (
+                            "hz".into(),
+                            Value::Float((load_shed.hz * 10.).round() / 10.),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )?,
+            )?;
         }
         diagnostics.record(
             &mut logger,

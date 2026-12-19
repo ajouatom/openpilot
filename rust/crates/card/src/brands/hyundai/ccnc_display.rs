@@ -17,6 +17,8 @@ pub const HDP_ICON_BIT: usize = 188;
 const ENGAGE_POPUP: f64 = 19.;
 const DISENGAGE_POPUP: f64 = 21.;
 const ENGAGE_POPUP_FRAMES: u32 = 200;
+const GAP_POPUP_FRAMES: u32 = 200;
+const TUCSON_NX4: &str = "HYUNDAI_TUCSON_4TH_GEN";
 /// Stock pairs CHECK_SURROUNDINGS with SOUNDS_4 2 (double chime) for ~1 s.
 const CHIME_TEXT: (&str, f64) = ("ALERTS_3", 18.);
 const CHIME_FRAMES: u32 = 100;
@@ -103,11 +105,24 @@ pub struct CcncInput {
     pub traffic_state: i16,
     pub desired_distance: f64,
     pub alert_type: String,
+    pub visual_alert: bool,
     pub lat_hud: u8,
     /// laneLineProbs[1], [2] when the model has them.
     pub lane_probs: Option<[f64; 2]>,
     pub non_dbc_car: bool,
     pub lane_wip_car: bool,
+    pub gap_popup_without_hdp: bool,
+}
+
+impl CcncInput {
+    pub(super) fn for_car(candidate: &str) -> Self {
+        Self {
+            non_dbc_car: non_dbc_car(candidate),
+            lane_wip_car: lane_wip_car(candidate),
+            gap_popup_without_hdp: candidate == TUCSON_NX4,
+            ..Self::default()
+        }
+    }
 }
 
 /// The state carrot keeps on `create_ccnc_messages` and its helpers.
@@ -121,7 +136,7 @@ pub struct CcncDisplay {
     chime_shown: Option<(&'static str, f64)>,
     chime_until: u32,
     gap_bars: Option<f64>,
-    gap_popup_until: u32,
+    gap_popup_since: Option<u32>,
 }
 
 impl CcncDisplay {
@@ -205,26 +220,50 @@ impl CcncDisplay {
         Ok(())
     }
 
-    /// With HDP on, a gap change shows the stock "distance N" popup
-    /// (ALERTS_3 7..10) for 2 s; an alert text beats it. Not gated.
+    /// Show the confirmed gap for 2 s after each change. The wheel button and
+    /// Bluetooth both reach leadDistanceBars via LongitudinalPersonality.
     pub fn gap_popup(
         &mut self,
         data: &mut Values,
-        hdp: bool,
+        input: &CcncInput,
+        (hdp, main_on): (bool, bool),
         bars: f64,
         frame: u32,
-    ) -> Result<(), Error> {
-        if hdp && self.gap_bars.is_some_and(|previous| previous != bars) {
-            self.gap_popup_until = frame + 200;
+    ) {
+        if !matches!(bars, 1. | 2. | 3. | 4.) {
+            // The first valid sample at startup or after a dropout is a baseline.
+            self.gap_bars = None;
+            self.gap_popup_since = None;
+            return;
         }
-        self.gap_bars = Some(bars);
-        if frame < self.gap_popup_until
-            && super::wire::get(data, "ALERTS_3")? == 0.
-            && (1. ..=4.).contains(&bars)
+        let changed = self.gap_bars.replace(bars).is_some_and(|last| last != bars);
+        // Without HDP (Tucson NX4) only while cruise main is on: a gap
+        // changed from the web or Bluetooth while parked shows nothing.
+        if !hdp && !(input.gap_popup_without_hdp && main_on) {
+            self.gap_popup_since = None;
+            return;
+        }
+        if changed {
+            self.gap_popup_since = Some(frame);
+        }
+        if self
+            .gap_popup_since
+            .is_none_or(|start| frame.wrapping_sub(start) >= GAP_POPUP_FRAMES)
         {
+            self.gap_popup_since = None;
+            return;
+        }
+        // Only use a free display after OEM, openpilot and driver monitoring
+        // alerts have been applied. Waiting for an alert never extends the timer.
+        if !input.visual_alert
+            && alert_text(&input.alert_type).is_none()
+            && ["ALERTS_1", "ALERTS_2", "ALERTS_3", "ALERTS_4", "ALERTS_5"]
+                .iter()
+                .all(|&field| data.get(field) == Some(&0.))
+        {
+            // Stock 0x161 ALERTS_3: DISTANCE_1..DISTANCE_4.
             data.insert("ALERTS_3".into(), 6. + bars);
         }
-        Ok(())
     }
 }
 

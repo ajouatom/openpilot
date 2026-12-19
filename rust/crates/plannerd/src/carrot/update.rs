@@ -106,6 +106,19 @@ impl CarrotPlanner {
         }
         self.comfort_brake = 2.4 * self.driving_mode.comfort_brake_factor();
         [self.safe_factor, self.follow_factor] = self.driving_mode.factors();
+        // joongyu01 PaddleSignalPriority: card publishes vCruise 0 while a
+        // paddle stop is active; latch it across the hand-off to a light.
+        self.paddle.update(
+            cruise_kph,
+            input.car,
+            self.stopping(),
+            &input.radar.lead_one,
+        );
+        if self.paddle.hint {
+            // A paddle after the gas is a fresh stop request: drop the 10 s
+            // red-ignore the gas started.
+            self.traffic_starting_count = 0;
+        }
         let cruise_kph = self.eco_control(input.car.v_ego_cluster * 3.6, cruise_kph);
         let (cruise_kph, atc_active) = self.navigation(input, navigation, cruise_kph, clock);
         self.atc_active = atc_active;
@@ -151,7 +164,8 @@ impl CarrotPlanner {
             && self.traffic_state != TrafficState::Red
             && (slow_roll
                 || (red_recent && self.start_sign_count < super::traffic::GREEN_RELEASE_FRAMES));
-        let stop_hold = slow_roll || hold_line;
+        // A paddle stop keeps its target the same way (joongyu01).
+        let stop_hold = self.paddle.stop || slow_roll || hold_line;
         let position = *input
             .model
             .position
@@ -266,6 +280,9 @@ impl CarrotPlanner {
         self.traffic_stop_model_lead_offset = self
             .matcher
             .update_frame(&observation, self.model_updated)?;
+        if let Some(hint) = self.paddle.hint_speed(self.stopping(), input.car.v_ego) {
+            cruise = hint;
+        }
         if self.stopping() && stop < 300. {
             let soft = maximum(stop - 1., 0.);
             cruise = minimum(cruise, maximum(0., 2. * self.comfort_brake * soft).sqrt());

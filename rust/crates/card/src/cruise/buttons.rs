@@ -59,7 +59,44 @@ fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
         speed.value - 10. + (-remainder).rem_euclid(10.)
     })
 }
+/// joongyu01 bc8ab1bf6 `_road_limit_live`: the navigation app (1, 2 with
+/// SDI) or KISA (2) keeps carrot's limit fresh, and so does an external
+/// route. 3-6 are stock-navi events (decel, section, bump, limit) that
+/// leave carrot's last value in place: tester route 505 held boot 30 under
+/// a bump event while the sign showed 50, and an old 60 on a 30 road.
+pub(super) fn road_limit_live(active_carrot: i32, external_route_active: bool) -> bool {
+    matches!(active_carrot, 1 | 2) || external_route_active
+}
 impl CruiseCarrot {
+    /// joongyu01/carrot-wip-dev `_live_road_limit`: the road limit only
+    /// while a source is live (the car reports one this cycle, or the
+    /// navigation app / KISA does). A stale value once engaged SET- at 30
+    /// from 100 km/h. Otherwise the sign the cluster shows: on LinkClass
+    /// 0/5 roads the car reports no road limit at all (0 without a sign).
+    pub(super) fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
+        let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
+        if live && self.s.n_road_limit_speed > 0. {
+            self.s.n_road_limit_speed
+        } else {
+            self.s.cluster_limit_kph
+        }
+    }
+
+    /// `_update_cluster_limit`, every 10 ms. The cluster blanks its limit
+    /// sign at pull-outs and junctions while the road is the same, so the
+    /// last sign is kept for 150 m of travel; a stop never expires it.
+    pub(super) fn update_cluster_limit(&mut self, sign: f64, v_ego: f64) {
+        if sign > 0. {
+            self.s.cluster_limit_kph = sign.round_ties_even();
+            self.s.cluster_limit_hold_m = 150.;
+        } else if self.s.cluster_limit_hold_m > 0. {
+            self.s.cluster_limit_hold_m -= v_ego.max(0.) * 0.01;
+            if self.s.cluster_limit_hold_m <= 0. {
+                self.s.cluster_limit_kph = 0.;
+            }
+        }
+    }
+
     fn prepare_buttons(
         &mut self,
         cs: car_state::Reader<'_>,
@@ -384,6 +421,12 @@ impl CruiseCarrot {
                         self.s._soft_hold_active = 0;
                     } else if self.s.carrot_cruise_active {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
+                    } else if !enabled && self.s.last_engaged_kph.value > 0. {
+                        // joongyu01 `_last_engaged_kph`: a RES+ engage
+                        // returns to the set speed last used while engaged,
+                        // not to a road limit.
+                        speed = self.s.last_engaged_kph;
+                        self.s._v_cruise_kph_at_brake = Number::int(0.);
                     } else if self.s._cruise_ready
                         || !enabled
                         || cs.get_cruise_state()?.get_standstill()
@@ -396,6 +439,13 @@ impl CruiseCarrot {
                             speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
                             self.s._cruise_speed_initialized = true;
                             self.add_log(&format!("{speed} Cruise resume from current speed"));
+                        }
+                        // AutoRoadSpeedOnEngage: engaging with RES/+ below
+                        // the road speed limit starts at the limit;
+                        // afterwards it is not followed.
+                        let road_limit = self.live_road_limit(cs);
+                        if self.s.auto_road_speed_on_engage && !enabled && road_limit > 0. {
+                            speed = speed.max(Number::int(road_limit));
                         }
                     } else {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
@@ -425,7 +475,19 @@ impl CruiseCarrot {
                         || (self.s.v_ego_kph_set > speed.value + 2.
                             && [2, 3].contains(&self.s._cruise_button_mode))
                     {
-                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
+                        // AutoRoadSpeedOnEngage: a SET- engage starts at the
+                        // road speed limit (at a stop the current speed gave
+                        // 5 km/h). Off: the current speed.
+                        let road_limit = if !enabled && self.s.auto_road_speed_on_engage {
+                            self.live_road_limit(cs)
+                        } else {
+                            0.
+                        };
+                        speed = Number::int(if road_limit > 0. {
+                            road_limit
+                        } else {
+                            self.s.v_ego_kph_set.max(self.s._cruise_speed_min)
+                        });
                     } else if [0, 1].contains(&self.s._cruise_button_mode) {
                         speed = button_speed;
                     } else if self.s.v_ego_kph_set < 1. {
@@ -539,19 +601,28 @@ impl CruiseCarrot {
         if remote.as_deref() == Some("carrotCruise") {
             self.s.carrot_cruise_active = true;
         } else if remote.as_deref() == Some("paddleDecel") {
-            self.control(
-                -2,
-                CancelTimer::Bypass,
-                "Cruise off & Ready (Bluetooth paddle)",
-                false,
-                false,
-            );
-            self.s._paddle_decel_active = true;
+            if self.s.paddle_highway {
+                self.add_log("Paddle stop ignored (highway)");
+            } else {
+                self.control(
+                    -2,
+                    CancelTimer::Bypass,
+                    "Cruise off & Ready (Bluetooth paddle)",
+                    false,
+                    false,
+                );
+                self.s._paddle_decel_active = true;
+            }
         } else if self.s._paddle_mode > 0
             && [Button::PaddleLeft, Button::PaddleRight].contains(&button)
         {
             if self.s._paddle_mode == 3 {
                 self.s.carrot_cruise_active = true;
+            } else if self.s._paddle_mode == 2 && self.s.paddle_highway {
+                // Stop requests are for city lights, not motorways.
+                self.add_log("Paddle stop ignored (highway)");
+            } else if self.s._paddle_mode == 2 && button == Button::PaddleRight {
+                speed = self.cancel_paddle_stop(enabled, speed);
             } else {
                 self.control(
                     -2,
@@ -624,6 +695,112 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{arg:?}: {e:?}"));
             assert_eq!(speed.value, expected, "{arg:?}");
         }
+    }
+
+    #[test]
+    fn the_road_limit_counts_only_while_a_source_is_live() {
+        // joongyu01/carrot-wip-dev `_live_road_limit` (AutoRoadSpeedOnEngage).
+        let mut c = super::super::pedals::tests::cruise();
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+        c.s.n_road_limit_speed = 80.;
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            0.,
+            "stale: the boot value or the last motorway limit"
+        );
+        c.s.road_limit_live = true;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 80.);
+        c.s.road_limit_live = false;
+        cs.set_speed_limit(50.);
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            80.,
+            "the car reports a limit this cycle"
+        );
+        c.s.n_road_limit_speed = 0.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 0.);
+        // No live source: the sign the cluster shows; live sources stay first.
+        c.s.cluster_limit_kph = 50.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 50.);
+        c.s.n_road_limit_speed = 60.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 60.);
+        cs.set_speed_limit(0.);
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            50.,
+            "the road limit went stale"
+        );
+    }
+
+    /// joongyu01 test_only_navigation_or_kisa_make_carrot_road_limit_live.
+    #[test]
+    fn only_navigation_or_kisa_make_the_carrot_road_limit_live() {
+        for (active, external, live) in [
+            (0, false, false),
+            (1, false, true), // navigation app (1, 2 with SDI) / KISA (2)
+            (2, false, true),
+            (3, false, false), // stock-navi events keep an old value
+            (4, false, false),
+            (5, false, false),
+            (6, false, false),
+            (5, true, true), // an external route owns the limit during a bump event
+        ] {
+            assert_eq!(
+                super::road_limit_live(active, external),
+                live,
+                "{active} {external}"
+            );
+        }
+    }
+
+    /// joongyu01 test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign
+    /// (tester route 505, ApplyModelSpeed 110).
+    #[test]
+    fn the_model_speed_cap_uses_the_live_limit_or_the_cluster_sign() {
+        let mut message = capnp::message::Builder::new_default();
+        let cs = message.init_root::<super::car_state::Builder<'_>>();
+        for (road, sign, live, expected) in [
+            (30., 50., false, 55.), // a bump event kept boot 30, the sign shows 50 (was 33)
+            (60., 30., false, 33.), // an old 60 on a 30 road (was 66)
+            (60., 0., false, 66.),  // nothing else known: carrot's value as before
+            (40., 60., true, 44.),  // a live navi/car limit stays first
+        ] {
+            let mut c = super::super::pedals::tests::cruise();
+            c.s.n_road_limit_speed_last = road;
+            c.s.n_road_limit_speed = road;
+            c.s.apply_model_speed = 1.1;
+            c.s.model_v_kph = 100.;
+            c.s.road_limit_live = live;
+            c.s.cluster_limit_kph = sign;
+            c.s.speed_up_limit = c.live_road_limit(cs.reborrow_as_reader());
+            let speed = c.auto_speed_up(Number::float(20.)).value;
+            assert!(
+                (speed - expected).abs() < 1e-9,
+                "{road} {sign} {live}: {speed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cluster_sign_is_held_150_m_after_it_blanks_and_not_by_time() {
+        let mut c = super::super::pedals::tests::cruise();
+        c.update_cluster_limit(50., 10.);
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..1000 {
+            c.update_cluster_limit(0., 0.); // a stop never expires the sign
+        }
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..1490 {
+            c.update_cluster_limit(0., 10.); // 149 m at 10 m/s, 100 Hz
+        }
+        assert_eq!(c.s.cluster_limit_kph, 50.);
+        for _ in 0..20 {
+            c.update_cluster_limit(0., 10.); // past 150 m
+        }
+        assert_eq!(c.s.cluster_limit_kph, 0.);
+        c.update_cluster_limit(40., 10.); // a new sign replaces it at once
+        assert_eq!(c.s.cluster_limit_kph, 40.);
     }
 }
 

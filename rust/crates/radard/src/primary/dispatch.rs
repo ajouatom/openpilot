@@ -9,6 +9,8 @@ impl Matcher {
         stationary_points: Option<&[Point]>,
     ) -> Option<VisionMatch> {
         self.update_vision_fallback(frame.vision);
+        self._fresh_stationary
+            .begin(frame.vision, frame.time, frame.points);
         let mut points = Cow::Borrowed(frame.points);
         let mut stationary_points: Vec<_> = stationary_points
             .unwrap_or(frame.points)
@@ -113,6 +115,8 @@ impl Matcher {
             ..*frame
         };
         let mut stationary = self.match_stationary(&stationary_frame);
+        self._fresh_stationary
+            .update_shield(&points, frame.path, &self._observed_since_s);
         let moving = self.match_moving(frame.vision, &points, frame.path);
         let mut outputs = stationary_points;
         if let Some(allowed) = frame.allowed_output_sources {

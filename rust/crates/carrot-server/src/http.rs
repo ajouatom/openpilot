@@ -10,10 +10,14 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
-use std::sync::{Arc, Mutex};
+use http_body_util::{combinators::UnsyncBoxBody, Full};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 pub type Body = Full<Bytes>;
+pub(crate) type ResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
 pub struct Application {
     pub config: Config,
@@ -31,6 +35,7 @@ pub struct Application {
     pub popular_values: Arc<crate::popular_values::Service>,
     pub xiaoge_online: Arc<crate::xiaoge::Online>,
     pub bluetooth_http: Arc<crate::bluetooth_http::Service>,
+    pub obd_diag: crate::obd_diag::Service,
     pub screenrecord: Arc<crate::screenrecord::Screenrecord>,
     pub dashcam: Arc<crate::dashcam::Service>,
     pub dashcam_metadata: Arc<crate::dashcam::MetadataFiles>,
@@ -137,7 +142,10 @@ impl Application {
             egpu_model: Arc::new(crate::egpu_model::ModelFiles::original(&config.repository)),
             popular_values: crate::popular_values::Service::new(true),
             xiaoge_online: Arc::new(crate::xiaoge::Online::default()),
-            bluetooth_http: crate::bluetooth_http::Service::original(),
+            bluetooth_http: crate::bluetooth_http::Service::original(
+                params.native_params().cloned(),
+            ),
+            obd_diag: crate::obd_diag::Service::original(params.native_params().cloned()),
             screenrecord: crate::screenrecord::Screenrecord::original(&config),
             dashcam,
             dashcam_metadata,

@@ -276,9 +276,11 @@
                 "VehicleSpeedCameraDistanceTime",
                 "AutoNaviSpeedCtrlMode",
                 "AutoNaviSpeedCtrlEnd",
+                "VehicleNaviSpeedCtrlEnd",
                 "AutoNaviRearCameraHoldDistance",
                 "AutoNaviSpeedDecelRate",
                 "AutoNaviSpeedSafetyFactor",
+                "GpsSpeedCalib",
                 "AutoNaviCountDownMode"
               ]
             },
@@ -290,6 +292,7 @@
               "params": [
                 "AutoRoadSpeedLimitOffset",
                 "AutoRoadSpeedAdjust",
+                "AutoRoadSpeedOnEngage",
                 "AutoSpeedUptoRoadSpeedLimit"
               ]
             },
@@ -331,6 +334,7 @@
               "zh": "信号灯",
               "params": [
                 "TrafficLightDetectMode",
+                "PaddleSignalPriority",
                 "SignalAssistMode",
                 "NooSignalStop",
                 "NooLightVision",
@@ -488,6 +492,8 @@
               "params": [
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
+                "RoundaboutLaneChangeHold",
+                "TunnelLaneChangeHold",
                 "CanfdBlinkerKickNoLever",
                 "CanfdBlinkerKickNoStock",
                 "CanfdBlinkerKickTest",
@@ -535,6 +541,7 @@
           "params": [
             "EnableRadarTracks",
             "RadarTrackFlip",
+            "RadarCutInLoadShed",
             "EnableCornerRadar"
           ]
         },
@@ -547,6 +554,7 @@
             "DriverMonitoringEnabled",
             "DriverMonitoringMode",
             "CarrotVisionEnabled",
+            "CarrotVisionCamera",
             "MuteDoor",
             "MuteSeatbelt"
           ]
@@ -568,7 +576,8 @@
           "zh": "设备硬件",
           "params": [
             "CommaPedalEnabled",
-            "HardwareC3xLite"
+            "HardwareC3xLite",
+            "ObdBleDongle"
           ]
         }
       ]
@@ -618,6 +627,7 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "ScreenOn",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]
@@ -2088,13 +2098,13 @@
       "group": "버튼설정",
       "name": "PaddleMode",
       "title": "패들시프트모드(0)",
-      "descr": "0:크루즈ON, 1:크루즈대기, 2:자동감속, 3:CarrotCruise ",
+      "descr": "0:크루즈ON, 1:크루즈대기, 2:자동감속(−패들 정지 요청, +패들 직전 정지 요청 취소, 고속도로에선 동작 안 함), 3:CarrotCruise ",
       "egroup": "BUTN",
       "etitle": "PaddleShift Mode(0)",
-      "edescr": "After Regen paddle, 0:Cruise ON, 1:Cruise Ready, 2: decel & cruise ready, 3: CarrotCruise",
+      "edescr": "After Regen paddle, 0:Cruise ON, 1:Cruise Ready, 2: decel & cruise ready (− paddle asks for a stop, + paddle cancels it; ignored on motorways), 3: CarrotCruise",
       "cgroup": "按键设置",
       "ctitle": "换挡拨片模式(0)",
-      "cdescr": "动能回收拨片后, 0: 巡航开启, 1: 巡航就绪, 2: 减速并巡航就绪, 3: 胡萝卜巡航",
+      "cdescr": "动能回收拨片后, 0: 巡航开启, 1: 巡航就绪, 2: 减速并巡航就绪(−拨片请求停车, +拨片取消刚才的停车请求; 高速公路不动作), 3: 胡萝卜巡航",
       "min": 0,
       "max": 3,
       "default": 1,
@@ -2405,6 +2415,40 @@
     },
     {
       "group": "시작",
+      "name": "RoundaboutLaneChangeHold",
+      "title": "CANFD(CCNC) 회전교차로 차선변경 보류",
+      "descr": "순정 계기판에 회전교차로 표지가 뜬 뒤 20초 동안(60km/h 미만일 때만) 차선변경은 운전자가 그쪽으로 핸들 토크를 줄 때만 시작합니다(터널과 같은 규칙). 표지는 5초짜리 신호라 20초로 늘려 잡습니다. 0: 끔, 1: 켬(기본).",
+      "egroup": "START",
+      "etitle": "CANFD(CCNC) Roundabout lane change hold",
+      "edescr": "For 20 s after the stock cluster shows a roundabout sign (below 60 km/h only), a lane change starts only with the driver's steering torque toward that side (same rule as in a tunnel). The sign itself is a 5 s pulse, hence the 20 s hold. 0: off, 1: on (default).",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(CCNC) 环岛变道保留",
+      "cdescr": "原厂仪表显示环岛标志后 20 秒内(仅低于 60km/h), 变道仅在驾驶员向该侧施加方向盘扭矩时开始(与隧道相同)。标志本身只持续 5 秒, 因此延长为 20 秒。0: 关闭, 1: 开启(默认)。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
+      "name": "TunnelLaneChangeHold",
+      "title": "CANFD(CCNC) 터널 차선변경 보류",
+      "descr": "순정 내비가 「차로변경 금지」를 알린 터널에서는 운전자가 핸들을 밀어야만 차선을 바꿉니다. CCNC 차만.\n주의: 단속구간이 아닌 터널도 안내가 뜨면 막힙니다.",
+      "egroup": "START",
+      "etitle": "CANFD(CCNC) Tunnel lane change hold",
+      "edescr": "In tunnels where the stock navigation announced \"no lane change\", the lane change starts only when the driver steers toward it. CCNC cars only.\nCaution: tunnels without enforcement are also held when the notice appears.",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(CCNC) 隧道变道保留",
+      "cdescr": "原厂导航提示「禁止变道」的隧道中，只有驾驶员向该侧转动方向盘才会变道。仅限 CCNC 车型。\n注意: 非执法区间的隧道只要出现提示也会被阻止。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
       "name": "CanfdBlinkerKickNoLever",
       "title": "Panda/SPAS 깜박이: 레버 신호 없는 차 허용(시험)",
       "descr": "「Panda/SPAS 깜박이 출력」과 함께 켜는 시험 기능입니다. 기본 꺼짐. ECAN에 순정 SPAS 0x165(24바이트)·0x16A(32바이트)는 있지만 레버 0x3C1이 없는 카메라 SCC CAN-FD 차량(예: 투싼 HDA1)에서만 다음 OnRoad 시작부터 Kick을 켭니다. 레버 0x3C1이 있는 차량은 기존 Kick 조건을 그대로 씁니다.\n레버 확인 대신 자체 점등 기록과 램프 격리를 확인한 뒤에만 송신하며, 비상등이나 반대쪽 램프가 켜지면 즉시 멈춥니다. 같은 방향 레버 조작은 구분하지 못합니다. Panda 펌웨어는 바뀌지 않습니다.\n먼저 P단 정차에서 블루투스 깜박이 버튼으로 점등을 확인한 뒤 주행 시험을 하세요.",
@@ -2674,6 +2718,28 @@
     },
     {
       "group": "시작",
+      "name": "CarrotVisionCamera",
+      "title": "당근비전 기본 카메라",
+      "descr": "영상 화면에서 이 기기의 기본값을 따를 때 사용할 카메라입니다.",
+      "egroup": "START",
+      "etitle": "Default Carrot Vision camera",
+      "edescr": "Camera used when the viewer follows this device's default.",
+      "cgroup": "启动设置",
+      "ctitle": "Carrot Vision 默认摄像头",
+      "cdescr": "观看页面跟随设备默认设置时使用的摄像头。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": ["로드캠", "와이드캠"],
+        "en": ["Road camera", "Wide camera"],
+        "zh": ["道路摄像头", "广角摄像头"]
+      }
+    },
+    {
+      "group": "시작",
       "name": "CarrotVisionEnabled",
       "title": "Carrot Vision 사용",
       "descr": "웹 도로 영상 스트리밍을 활성화합니다. 운전자 감시와 독립적으로 동작하며 외부 HUD와 함께 사용할 수 있습니다. 동시 영상 사용 시 기기 부하가 증가할 수 있습니다.",
@@ -2768,6 +2834,23 @@
       "default": 0,
       "unit": 10,
       "display_unit": "percent"
+    },
+    {
+      "group": "감속제어",
+      "name": "AutoRoadSpeedOnEngage",
+      "title": "인게이지 시 도로제한속도로 시작",
+      "descr": "주행 중 처음 RES(+)로 켤 때 설정속도가 도로제한속도보다 낮으면 도로제한속도로 시작하고, 두 번째 RES(+)부터는 직전 설정속도로 돌아갑니다. SET(−)로 켤 때는 현재 속도 대신 도로제한속도로 시작합니다. 그 뒤로는 제한속도를 따라가지 않습니다. 제한속도는 순정·외부 내비 값을 먼저 쓰고, 없으면 계기판 표지판 값(사라진 뒤 150 m까지)을 씁니다. 모르면 끈 것처럼 현재·직전 속도로 시작합니다.",
+      "egroup": "CRUISE",
+      "etitle": "Start at road speed limit on engage",
+      "edescr": "The first RES/+ engage of a drive starts at the road speed limit when the set speed would be below it; later RES/+ engages return to the previous set speed. Engaging with SET/- starts at the limit instead of the current speed. The limit is not followed afterwards. The limit comes from the stock or external navigation first, otherwise from the cluster sign (kept for 150 m after it disappears). With no known limit both start at the current / previous speed, as when off.",
+      "cgroup": "巡航设置",
+      "ctitle": "启用时以道路限速起步",
+      "cdescr": "本次驾驶首次用 RES/+ 启用时，若设定速度低于道路限速则以道路限速开始；之后的 RES/+ 回到上次设定速度。用 SET/- 启用时以道路限速代替当前车速起步。之后不跟随限速。限速优先取原厂或外部导航，没有时取仪表限速标志（消失后保持 150 m）。限速未知时与关闭相同，以当前/之前速度起步。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "크루즈",
@@ -3699,6 +3782,23 @@
     },
     {
       "group": "시작",
+      "name": "ObdBleDongle",
+      "title": "OBD 동글(BLE) 수집·타이어 표시",
+      "descr": "OBD 포트에 BLE ELM327 동글을 꽂고 Carrot Web 블루투스 연결 화면에서 ‘OBD2 동글로 사용’으로 고른 C4만 켜세요. 켜면 배터리·모터·타이어 값을 rlog에 남기고, C4 오른쪽 검은 칸과 Carrot Web 주행 화면에 배터리 전압·출력·가용 출력·온도(전기차)와 타이어 압력·온도를 표시합니다.\n주의: 켜 있는 동안 폰 앱은 동글에 연결할 수 없습니다.",
+      "egroup": "START",
+      "etitle": "OBD dongle (BLE) logging & tire display",
+      "edescr": "Turn on only on a C4 with a BLE ELM327 dongle in the OBD port, picked with ‘Use as OBD2 dongle’ on the Carrot Web Bluetooth connections page. When on, battery, motor and tire values are written to rlog, and the C4's black right column and the Carrot Web drive view show battery voltage, power, available power and temperature (EVs) plus tire pressure and temperature.\nCaution: while it is on, the phone app cannot connect to the dongle.",
+      "cgroup": "启动设置",
+      "ctitle": "OBD 适配器(BLE) 采集·轮胎显示",
+      "cdescr": "仅在 OBD 接口插有 BLE ELM327 适配器、并已在 Carrot Web 蓝牙连接页面点选“用作 OBD2 适配器”的 C4 上开启。开启后将电池·电机·轮胎数据记录到 rlog，并在 C4 右侧黑色栏和 Carrot Web 驾驶画面显示电池电压·功率·可用功率·温度(电动车)及胎压·胎温。\n注意: 开启期间手机 App 无法连接该适配器。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
       "name": "CanfdHDA2",
       "title": "CANFD HDA2지원(0)",
       "descr": "1: HDA2 차량",
@@ -3858,6 +3958,24 @@
           "左右反转"
         ]
       },
+      "risk": "high"
+    },
+    {
+      "group": "레이더설정",
+      "name": "RadarCutInLoadShed",
+      "title": "[주의] 레이더 과부하 때 끼어들기 계산 줄이기",
+      "descr": "빗길·정체에서 「장치 프로세스 동작오류」 또는 「장치 프로세스 통신속도 오류」(radarState)로 수동운전 알람이 뜨는 차만 켜세요. 그 외에는 켜지 마세요.\n주의: 레이더 처리가 밀리는 동안 끼어드는 차 감지가 조금 늦을 수 있습니다.",
+      "egroup": "RADAR",
+      "etitle": "[Caution] Shed radar cut-in work under overload",
+      "edescr": "Turn on only if your car shows the \"Communication Issue Between Processes\" or \"Low Communication Rate Between Processes\" (radarState) take-over alarm in rain or traffic jams. Leave it off otherwise.\nCaution: while radar processing falls behind, cut-in detection may be slightly late.",
+      "cgroup": "雷达设置",
+      "ctitle": "[注意] 雷达过载时减少切入计算",
+      "cdescr": "仅在雨天·拥堵时因「进程通信错误」或「进程通信速率错误」(radarState)出现接管警报的车辆开启。其他情况请勿开启。\n注意: 雷达处理滞后期间，加塞车辆的检测可能稍有延迟。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {
@@ -4633,6 +4751,22 @@
     },
     {
       "group": "감속제어",
+      "name": "PaddleSignalPriority",
+      "title": "패들 정지: 신호 우선",
+      "descr": "패들시프트모드 2에서 − 패들로 정지할 때, 달리는 앞차가 있어도 빨간불이면 정지선에 섭니다.\n0: 끔(앞차 기준으로 섬)\n1: 켬(기본)",
+      "egroup": "SPEED",
+      "etitle": "Paddle Stop: Light First",
+      "edescr": "In PaddleShift Mode 2, when you stop with the − paddle, it stops at the stop line on a red light even with a moving car ahead.\n0: Off (stops by the lead car)\n1: On (default)",
+      "cgroup": "速度控制",
+      "ctitle": "拨片停车: 信号优先",
+      "cdescr": "换挡拨片模式 2 下用 − 拨片停车时，即使前方有行驶中的车辆，红灯时也会停在停止线。\n0: 关闭(按前车停车)\n1: 开启(默认)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
       "name": "AutoNaviRearCameraHoldDistance",
       "title": "후면단속 통과 후 유지 거리(m)",
       "descr": "외부 내비가 후면 과속 또는 후면 신호·과속 카메라(TMAP 75/76)를 안내하면 카메라 지점을 지난 뒤 이 거리만큼 목표속도 제한을 유지합니다. 마지막 50m 접근에서 위치를 기억하며 안내가 사라지거나 다음 항목으로 바뀌어도 주행거리로 추적합니다. 단위는 m이며 0은 추가 유지를 끕니다. 값을 높이면 더 멀리까지 유지합니다. 정차 중에는 거리가 줄지 않습니다. 연결 종료·경로 이탈·내비 세션 변경 시 해제합니다. 순정 CAN의 후면 여부는 구분하지 못하므로 순정 경고에는 이 거리를 적용하지 않습니다. 카운트다운 종료는 속도 유지 종료와 다릅니다.",
@@ -4652,17 +4786,34 @@
     {
       "group": "감속제어",
       "name": "AutoNaviSpeedCtrlEnd",
-      "title": "과속카메라감속 완료 시간(6초)",
-      "descr": "감속종료시점을 설정합니다.",
+      "title": "외부내비 카메라 감속 완료 시간(6초)",
+      "descr": "당근앱·티맵·네이버 등 외부내비의 카메라에 적용합니다. 값을 높이면 카메라에서 더 먼 지점에서, 낮추면 더 가까운 지점에서 목표속도에 도달하도록 계산합니다. 실제 감속 시작 시점은 현재 속도와 감속률에 따라 달라집니다. 커브·방지턱 감속과 거리 보정은 별도입니다.",
       "egroup": "SPEED",
-      "etitle": "NaviSpeedEndingPoint(6s)",
-      "edescr": "Time until decel completes, based on speed x time",
+      "etitle": "External navigation camera completion time (6 s)",
+      "edescr": "For speed cameras from external apps such as Carrot, TMAP and NAVER Map. Raise the value to reach the target speed farther from the camera, or lower it to reach it closer. When slowing starts depends on current speed and deceleration rate. Curves, speed bumps and distance corrections have separate settings.",
       "cgroup": "速度控制",
-      "ctitle": "导航减速结束点 (6秒)",
-      "cdescr": "基于 速度 x 时间 的减速完成时间",
+      "ctitle": "外部导航测速摄像头减速完成时间（6秒）",
+      "cdescr": "适用于 Carrot、TMAP、NAVER 地图等外部导航提供的测速摄像头。数值越大，预计达到目标车速的位置离摄像头越远，数值越小则越近。实际开始减速的时机取决于当前车速和减速度。弯道、减速带和距离修正另行设置。",
       "min": 3,
       "max": 20,
       "default": 6,
+      "unit": 1,
+      "display_unit": "timeSec"
+    },
+    {
+      "group": "감속제어",
+      "name": "VehicleNaviSpeedCtrlEnd",
+      "title": "순정내비(vNAVI) 카메라 감속 완료 시간(7초)",
+      "descr": "차량 순정내비(vNAVI)의 카메라에 적용합니다. 값을 높이면 카메라에서 더 먼 지점에서, 낮추면 더 가까운 지점에서 목표속도에 도달하도록 계산합니다. 실제 감속 시작 시점은 현재 속도와 감속률에 따라 달라집니다. 커브·방지턱 감속과 거리 보정은 별도입니다.",
+      "egroup": "SPEED",
+      "etitle": "Stock navigation (vNAVI) camera completion time (7 s)",
+      "edescr": "For speed cameras from the vehicle’s built-in navigation (vNAVI). Raise the value to reach the target speed farther from the camera, or lower it to reach it closer. When slowing starts depends on current speed and deceleration rate. Curves, speed bumps and distance corrections have separate settings.",
+      "cgroup": "速度控制",
+      "ctitle": "原车导航（vNAVI）测速摄像头减速完成时间（7秒）",
+      "cdescr": "适用于原车导航（vNAVI）提供的测速摄像头。数值越大，预计达到目标车速的位置离摄像头越远，数值越小则越近。实际开始减速的时机取决于当前车速和减速度。弯道、减速带和距离修正另行设置。",
+      "min": 3,
+      "max": 20,
+      "default": 7,
       "unit": 1,
       "display_unit": "timeSec"
     },
@@ -4686,13 +4837,13 @@
       "group": "감속제어",
       "name": "VehicleNaviCanControl",
       "title": "차량 내비 CAN 감속 적용 모드",
-      "descr": "외부 내비가 연결되지 않았을 때만 적용합니다. 외부 내비 연결 중에는 안내 항목이 없어도 순정 내비를 사용하지 않습니다. 차량 순정 내비 CAN의 카메라·방지턱 실제 거리를 자동 감속에 사용하는 범위를 선택합니다. 경로 일치는 vNAVI의 현재 계산 경로와 미래 이벤트 경로가 같다는 뜻입니다.\n0: 사용 안 함\n1: 카메라·방지턱 항상 적용\n2: 카메라는 항상, 방지턱은 경로 일치 시 적용\n3: 카메라·방지턱 모두 경로 일치 시 적용\n경로 정보가 2초 넘게 갱신되지 않으면 경로 없음으로 처리합니다. 차량이 현재 카메라 상태를 직접 확인한 감속은 VehicleSpeedCameraControlMode가 별도로 제어합니다. PV5의 직접 확인된 구간단속 상태는 1~3에서 유지됩니다. 실험 기능이므로 검증된 차량에서만 사용하세요. 현재 카메라 경고에는 같은 제한속도의 가까운 거리 후보만 연결하며, 같은 속도의 먼 카메라만 있으면 현재 경고의 가상거리를 사용합니다. Kia EV4의 카메라·방지턱 거리와 경로 정보를 지원합니다. 구간 평균속도 연동은 검증 중입니다. 경로 조건이 필요한 모드에서는 유효한 현재 경로 정보가 필요합니다.",
+      "descr": "외부 내비의 유효한 단속·주의 정보가 우선입니다. 앱 연결 중에도 해당 정보가 없고 순정 카메라 감속 조건을 만족하면 vNAVI 감속 완료 시간을 적용합니다. 차량 순정 내비 CAN의 카메라·방지턱 실제 거리를 자동 감속에 사용하는 범위를 선택합니다. 경로 일치는 vNAVI의 현재 계산 경로와 미래 이벤트 경로가 같다는 뜻입니다.\n0: 사용 안 함\n1: 카메라·방지턱 항상 적용\n2: 카메라는 항상, 방지턱은 경로 일치 시 적용\n3: 카메라·방지턱 모두 경로 일치 시 적용\n경로 정보가 2초 넘게 갱신되지 않으면 경로 없음으로 처리합니다. 차량이 현재 카메라 상태를 직접 확인한 감속은 VehicleSpeedCameraControlMode가 별도로 제어합니다. PV5의 직접 확인된 구간단속 상태는 1~3에서 유지됩니다. 실험 기능이므로 검증된 차량에서만 사용하세요. 현재 카메라 경고에는 같은 제한속도의 가까운 거리 후보만 연결하며, 같은 속도의 먼 카메라만 있으면 현재 경고의 가상거리를 사용합니다. Kia EV4의 카메라·방지턱 거리와 경로 정보를 지원합니다. 구간 평균속도 연동은 검증 중입니다. 경로 조건이 필요한 모드에서는 유효한 현재 경로 정보가 필요합니다.",
       "egroup": "SPEED",
       "etitle": "Vehicle Navigation CAN Deceleration Mode",
-      "edescr": "Applies only when external navigation is disconnected. While external navigation is connected, stock navigation is excluded even without a current guidance item. Select when exact stock-navigation CAN camera and bump distances are used for deceleration. Route match means the vNAVI future event matches the currently calculated route and path.\n0: Disabled\n1: Always use cameras and bumps\n2: Always use cameras; use bumps only on the calculated route\n3: Use cameras and bumps only on the calculated route\nRoute data older than two seconds is treated as no route. Current camera states confirmed directly by the vehicle are controlled separately by VehicleSpeedCameraControlMode. A directly confirmed PV5 section remains active in modes 1–3. Experimental; use only on a validated vehicle. A current camera warning uses only a nearby distance candidate with the same limit; if only a distant same-speed camera exists, it uses the current warning's own virtual distance. Kia EV4 camera and speed-bump distances and route information are supported. Section average-speed integration is undergoing validation. Route-dependent modes require valid current-route information.",
+      "edescr": "Active external safety alerts take priority. If none applies and stock camera control is eligible, the vNAVI completion time applies even while the app is connected. Select when exact stock-navigation CAN camera and bump distances are used for deceleration. Route match means the vNAVI future event matches the currently calculated route and path.\n0: Disabled\n1: Always use cameras and bumps\n2: Always use cameras; use bumps only on the calculated route\n3: Use cameras and bumps only on the calculated route\nRoute data older than two seconds is treated as no route. Current camera states confirmed directly by the vehicle are controlled separately by VehicleSpeedCameraControlMode. A directly confirmed PV5 section remains active in modes 1–3. Experimental; use only on a validated vehicle. A current camera warning uses only a nearby distance candidate with the same limit; if only a distant same-speed camera exists, it uses the current warning's own virtual distance. Kia EV4 camera and speed-bump distances and route information are supported. Section average-speed integration is undergoing validation. Route-dependent modes require valid current-route information.",
       "cgroup": "速度控制",
       "ctitle": "车辆导航 CAN 减速应用模式",
-      "cdescr": "仅在外部导航未连接时应用。外部导航连接期间，即使没有当前引导项目也不使用原车导航。 选择何时使用原车导航 CAN 的摄像头和减速带实际距离进行减速。路径匹配是指 vNAVI 的未来事件与当前计算路线及路径一致。\n0：禁用\n1：摄像头和减速带始终应用\n2：摄像头始终应用，减速带仅在路径匹配时应用\n3：摄像头和减速带仅在路径匹配时应用\n路径数据超过两秒未更新时按无路径处理。车辆直接确认的当前摄像头状态由 VehicleSpeedCameraControlMode 单独控制。PV5 直接确认的区间测速状态在模式 1～3 中保持有效。此为实验功能，请仅在已验证车辆上使用。 当前摄像头警告仅关联限速相同且距离较近的候选；若只有同限速的远处摄像头，则使用当前警告自身的虚拟距离。 支持 Kia EV4 的摄像头、减速带距离和路径信息。区间平均车速联动正在验证中。按路径应用的模式需要有效的当前路径信息。",
+      "cdescr": "优先使用外部导航的有效安全提醒。即使应用仍连接，在没有此类提醒且符合原车测速减速条件时，使用 vNAVI 减速完成时间。 选择何时使用原车导航 CAN 的摄像头和减速带实际距离进行减速。路径匹配是指 vNAVI 的未来事件与当前计算路线及路径一致。\n0：禁用\n1：摄像头和减速带始终应用\n2：摄像头始终应用，减速带仅在路径匹配时应用\n3：摄像头和减速带仅在路径匹配时应用\n路径数据超过两秒未更新时按无路径处理。车辆直接确认的当前摄像头状态由 VehicleSpeedCameraControlMode 单独控制。PV5 直接确认的区间测速状态在模式 1～3 中保持有效。此为实验功能，请仅在已验证车辆上使用。 当前摄像头警告仅关联限速相同且距离较近的候选；若只有同限速的远处摄像头，则使用当前警告自身的虚拟距离。 支持 Kia EV4 的摄像头、减速带距离和路径信息。区间平均车速联动正在验证中。按路径应用的模式需要有效的当前路径信息。",
       "min": 0,
       "max": 3,
       "default": 0,
@@ -4878,13 +5029,13 @@
       "group": "감속제어",
       "name": "VehicleSpeedCameraControlMode",
       "title": "차량 수신 과속카메라 감속(항상 적용)",
-      "descr": "외부 내비가 연결되지 않았을 때만 적용합니다. 외부 내비 연결 중에는 안내 항목이 없어도 순정 내비를 사용하지 않습니다. 차량 CAN에서 수신한 과속카메라 단속속도를 자동 감속에 적용하는 방식을 선택합니다. Carrot Navi에서 수신하는 과속카메라 정보에는 영향을 주지 않습니다.\n0: 사용 안 함\n1: 가속페달과 관계없이 항상 적용\n2: 차량 수신 카메라 감속이 시작된 뒤 새로 가속페달을 밟으면 현재 이벤트를 무시하는 것으로 보고, 감속구간에서 가속으로 도달한 최고속도를 감속 하한으로 유지\n3: 가속페달을 밟는 동안 차량 수신 과속카메라 감속 해제",
+      "descr": "외부 내비의 유효한 단속·주의 정보가 우선입니다. 앱 연결 중에도 해당 정보가 없고 순정 카메라 감속 조건을 만족하면 vNAVI 감속 완료 시간을 적용합니다. 차량 CAN에서 수신한 과속카메라 단속속도를 자동 감속에 적용하는 방식을 선택합니다. Carrot Navi에서 수신하는 과속카메라 정보에는 영향을 주지 않습니다.\n0: 사용 안 함\n1: 가속페달과 관계없이 항상 적용\n2: 차량 수신 카메라 감속이 시작된 뒤 새로 가속페달을 밟으면 현재 이벤트를 무시하는 것으로 보고, 감속구간에서 가속으로 도달한 최고속도를 감속 하한으로 유지\n3: 가속페달을 밟는 동안 차량 수신 과속카메라 감속 해제",
       "egroup": "SPEED",
       "etitle": "Vehicle-received Speed Camera Deceleration(Always apply)",
-      "edescr": "Applies only when external navigation is disconnected. While external navigation is connected, stock navigation is excluded even without a current guidance item. Select how speed-camera enforcement speeds received over vehicle CAN are used for automatic deceleration. This does not affect speed-camera information received from Carrot Navi.\n0: Disabled\n1: Always apply regardless of accelerator input\n2: Once vehicle-received camera deceleration has begun, a new accelerator press overrides the current event and keeps the highest speed reached during the override as its lower bound\n3: Suspend vehicle-received speed-camera deceleration while the accelerator is pressed",
+      "edescr": "Active external safety alerts take priority. If none applies and stock camera control is eligible, the vNAVI completion time applies even while the app is connected. Select how speed-camera enforcement speeds received over vehicle CAN are used for automatic deceleration. This does not affect speed-camera information received from Carrot Navi.\n0: Disabled\n1: Always apply regardless of accelerator input\n2: Once vehicle-received camera deceleration has begun, a new accelerator press overrides the current event and keeps the highest speed reached during the override as its lower bound\n3: Suspend vehicle-received speed-camera deceleration while the accelerator is pressed",
       "cgroup": "速度控制",
       "ctitle": "车辆接收测速摄像头减速（始终应用）",
-      "cdescr": "仅在外部导航未连接时应用。外部导航连接期间，即使没有当前引导项目也不使用原车导航。 选择如何将通过车辆 CAN 接收的测速摄像头执法速度用于自动减速。此设置不影响从 Carrot Navi 接收的测速摄像头信息。\n0：禁用\n1：无论加速踏板输入如何都始终应用\n2：车辆接收的摄像头减速开始后，新踩下加速踏板会忽略当前事件，并将覆盖期间达到的最高车速保持为减速下限\n3：踩下加速踏板期间暂停车辆接收的测速摄像头减速",
+      "cdescr": "优先使用外部导航的有效安全提醒。即使应用仍连接，在没有此类提醒且符合原车测速减速条件时，使用 vNAVI 减速完成时间。 选择如何将通过车辆 CAN 接收的测速摄像头执法速度用于自动减速。此设置不影响从 Carrot Navi 接收的测速摄像头信息。\n0：禁用\n1：无论加速踏板输入如何都始终应用\n2：车辆接收的摄像头减速开始后，新踩下加速踏板会忽略当前事件，并将覆盖期间达到的最高车速保持为减速下限\n3：踩下加速踏板期间暂停车辆接收的测速摄像头减速",
       "min": 0,
       "max": 3,
       "default": 1,
@@ -4915,13 +5066,13 @@
       "group": "감속제어",
       "name": "VehicleSpeedCameraDistanceTime",
       "title": "차량 과속카메라 가상거리 시간(6.0초)",
-      "descr": "외부 내비가 연결되지 않았을 때만 적용합니다. 외부 내비 연결 중에는 안내 항목이 없어도 순정 내비를 사용하지 않습니다. 차량이 과속카메라 거리 없이 단속속도만 보낼 때 가상 감속거리를 만듭니다. 저장값은 0.1초 단위이며 60은 6.0초, 62는 6.2초입니다. 가상거리(m) = 단속속도(km/h) × 설정시간(초)으로 계산하므로 50 km/h에서 62는 310 m입니다. 설정값이 작을수록 가상거리가 짧아져 감속을 더 일찍 또는 더 강하게 시작할 수 있습니다. 변경값은 주행 중 약 1초 이내에 적용됩니다. 지원 CAN-FD 차량에서 현재 경고와 일치하는 가까운 거리가 없을 때도 적용합니다. 새 경고나 제한속도 변경 시 다시 시작하며, 거리가 소진되어도 경고가 유지되는 동안에는 감속 제한을 유지하고 가상거리를 반복 연장하지 않습니다.",
+      "descr": "외부 내비의 유효한 단속·주의 정보가 우선입니다. 앱 연결 중에도 해당 정보가 없고 순정 카메라 감속 조건을 만족하면 vNAVI 감속 완료 시간을 적용합니다. 차량이 과속카메라 거리 없이 단속속도만 보낼 때 가상 감속거리를 만듭니다. 저장값은 0.1초 단위이며 60은 6.0초, 62는 6.2초입니다. 가상거리(m) = 단속속도(km/h) × 설정시간(초)으로 계산하므로 50 km/h에서 62는 310 m입니다. 설정값이 작을수록 가상거리가 짧아져 감속을 더 일찍 또는 더 강하게 시작할 수 있습니다. 변경값은 주행 중 약 1초 이내에 적용됩니다. 지원 CAN-FD 차량에서 현재 경고와 일치하는 가까운 거리가 없을 때도 적용합니다. 새 경고나 제한속도 변경 시 다시 시작하며, 거리가 소진되어도 경고가 유지되는 동안에는 감속 제한을 유지하고 가상거리를 반복 연장하지 않습니다.",
       "egroup": "SPEED",
       "etitle": "Vehicle Speed Camera Virtual Distance Time (6.0 s)",
-      "edescr": "Applies only when external navigation is disconnected. While external navigation is connected, stock navigation is excluded even without a current guidance item. Creates a virtual deceleration distance when the vehicle sends only a speed-camera enforcement speed without distance. The stored value uses 0.1-second units: 60 means 6.0 s and 62 means 6.2 s. Virtual distance (m) = enforcement speed (km/h) × configured time (s), so 62 produces 310 m at 50 km/h. A smaller value shortens the virtual distance, so deceleration may begin earlier or more strongly. Changes take effect within about one second while driving. Also applies on supported CAN-FD vehicles when no nearby distance matches the current warning. A new warning or limit change restarts the distance; once exhausted, the cap remains while the warning is active without repeatedly extending the virtual distance.",
+      "edescr": "Active external safety alerts take priority. If none applies and stock camera control is eligible, the vNAVI completion time applies even while the app is connected. Creates a virtual deceleration distance when the vehicle sends only a speed-camera enforcement speed without distance. The stored value uses 0.1-second units: 60 means 6.0 s and 62 means 6.2 s. Virtual distance (m) = enforcement speed (km/h) × configured time (s), so 62 produces 310 m at 50 km/h. A smaller value shortens the virtual distance, so deceleration may begin earlier or more strongly. Changes take effect within about one second while driving. Also applies on supported CAN-FD vehicles when no nearby distance matches the current warning. A new warning or limit change restarts the distance; once exhausted, the cap remains while the warning is active without repeatedly extending the virtual distance.",
       "cgroup": "速度控制",
       "ctitle": "车辆测速摄像头虚拟距离时间（6.0秒）",
-      "cdescr": "仅在外部导航未连接时应用。外部导航连接期间，即使没有当前引导项目也不使用原车导航。 当车辆仅发送测速摄像头执法速度而没有距离时，创建虚拟减速距离。保存值以0.1秒为单位：60表示6.0秒，62表示6.2秒。虚拟距离（米）= 执法速度（km/h）× 设置时间（秒），因此在50 km/h时，62会生成310米。设置值越小，虚拟距离越短，因此可能会更早或更强地开始减速。更改后的值会在行驶中约1秒内生效。 支持的CAN-FD车辆在没有与当前警告匹配的近处距离时也适用。新警告或限速变化会重新开始计算；距离耗尽后，只要警告仍有效就保持限速，不会反复延长虚拟距离。",
+      "cdescr": "优先使用外部导航的有效安全提醒。即使应用仍连接，在没有此类提醒且符合原车测速减速条件时，使用 vNAVI 减速完成时间。 当车辆仅发送测速摄像头执法速度而没有距离时，创建虚拟减速距离。保存值以0.1秒为单位：60表示6.0秒，62表示6.2秒。虚拟距离（米）= 执法速度（km/h）× 设置时间（秒），因此在50 km/h时，62会生成310米。设置值越小，虚拟距离越短，因此可能会更早或更强地开始减速。更改后的值会在行驶中约1秒内生效。 支持的CAN-FD车辆在没有与当前警告匹配的近处距离时也适用。新警告或限速变化会重新开始计算；距离耗尽后，只要警告仍有效就保持限速，不会反复延长虚拟距离。",
       "min": 10,
       "max": 200,
       "default": 60,
@@ -5080,6 +5231,23 @@
       "display_unit": "percent"
     },
     {
+      "group": "감속제어",
+      "name": "GpsSpeedCalib",
+      "title": "GPS 실제 속도 보정",
+      "descr": "GPS로 바퀴 속도 오차를 학습해 실제 속도를 씁니다. 켜면 현재 속도 아래 실제 속도를 표시하고, 과속 카메라 감속도 실제 속도 기준으로 합니다.\n주의: 카메라 통과 속도가 약 6% 올라갑니다(계수 105%면 실제 105%).",
+      "egroup": "SPEED",
+      "etitle": "GPS true speed calibration",
+      "edescr": "Learns the wheel-speed error from GPS and uses the true speed. When on, the true speed is shown under the current speed, and speed-camera slowdown targets the true speed.\nCaution: camera pass speed rises by about 6% (factor 105% means a true 105%).",
+      "cgroup": "速度控制",
+      "ctitle": "GPS 实际车速校正",
+      "cdescr": "用 GPS 学习轮速误差并使用实际车速。开启后在当前车速下方显示实际车速，测速摄像头减速也以实际车速为准。\n注意: 通过摄像头的车速约提高 6%(系数 105% 即实际 105%)。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
       "group": "화면",
       "name": "ShowCustomBrightness",
       "title": "주행중 화면밝기(100%)",
@@ -5095,6 +5263,23 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "화면",
+      "name": "ScreenOn",
+      "title": "화면 켜기(C4)",
+      "descr": "기본 켜짐. 끄면 C4 화면과 백라이트를 끕니다(오프로드·주행 모두). 화면을 터치하면 5초간 켜지고, 주행 중 경고가 뜨면 경고가 떠 있는 동안 켜집니다. 경고음과 주행 기능은 그대로 동작합니다.\n다시 켜면 약 5초 안에 화면이 켜집니다. C3/C3X는 영향 없음.",
+      "egroup": "DISPLAY",
+      "etitle": "Screen On (C4)",
+      "edescr": "On by default. Turning it off switches the C4 screen and backlight off (offroad and onroad). A touch wakes the screen for 5 seconds, and it stays on while an onroad alert is shown. Alert sounds and driving functions keep working.\nTurning it back on brings the screen back within about 5 seconds. No effect on C3/C3X.",
+      "cgroup": "显示",
+      "ctitle": "开启屏幕(C4)",
+      "cdescr": "默认开启。关闭后关闭 C4 屏幕和背光（停车和行车时均如此）。触摸屏幕会点亮 5 秒，行车中出现警报时在警报显示期间点亮。提示音和驾驶功能照常工作。\n重新开启后约 5 秒内屏幕点亮。对 C3/C3X 无影响。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "화면",

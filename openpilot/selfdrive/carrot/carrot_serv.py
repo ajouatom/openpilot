@@ -228,11 +228,19 @@ class CarrotServ:
 
     self.update_params()
 
+  def _camera_control_end(self, key):
+    try:
+      seconds = int(self.params.get(key))
+    except (KeyError, TypeError, ValueError, OverflowError):
+      return 7.0
+    return float(seconds) if 3 <= seconds <= 20 else 7.0
+
   def update_params(self):
     self.autoNaviSpeedBumpSpeed = float(self.params.get_int("AutoNaviSpeedBumpSpeed"))
     self.autoNaviSpeedBumpTime = float(self.params.get_int("AutoNaviSpeedBumpTime"))
     self.autoNaviSpeedBumpEndDistance = float(min(5000, max(0, self.params.get_int("AutoNaviSpeedBumpEndDistance")))) * 0.01
-    self.autoNaviSpeedCtrlEnd = float(self.params.get_int("AutoNaviSpeedCtrlEnd"))
+    self.autoNaviSpeedCtrlEnd = self._camera_control_end("AutoNaviSpeedCtrlEnd")
+    self.vehicleNaviSpeedCtrlEnd = self._camera_control_end("VehicleNaviSpeedCtrlEnd")
     self.autoNaviRearCameraHoldDistance = float(min(300, max(0, self.params.get_int("AutoNaviRearCameraHoldDistance"))))
     self.autoNaviSpeedCtrlMode = self.params.get_int("AutoNaviSpeedCtrlMode")
     self.vehicleNaviCanControl = min(3, max(0, self.params.get_int("VehicleNaviCanControl")))
@@ -1481,7 +1489,7 @@ class CarrotServ:
     if vehicle_speed_camera_active:
       vehicle_camera_speed = self.calculate_current_speed(CS.speedLimitDistance,
                                                           CS.speedLimit * self.autoNaviSpeedSafetyFactor,
-                                                          self.autoNaviSpeedCtrlEnd,
+                                                          self.vehicleNaviSpeedCtrlEnd,
                                                           self.autoNaviSpeedDecelRate)
       #self.active_carrot = 6
 

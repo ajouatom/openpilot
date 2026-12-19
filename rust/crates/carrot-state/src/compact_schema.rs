@@ -2227,4 +2227,49 @@ pub(super) const SERVICES: &[(&str, u8, &[Field])] = &[
             },
         ],
     ),
+    // joongyu01/carrot-wip-dev: 1 Hz, the drive HUD tire / battery badge only.
+    // The battery values go as text so an unread NaN is not sent as 0.
+    (
+        "obdData",
+        22,
+        &[
+            Field {
+                path: &["connected"],
+                spec: Spec::Bool,
+            },
+            Field {
+                path: &["tires"],
+                spec: Spec::StructList(&[
+                    Field {
+                        path: &["pressurePsi"],
+                        spec: Spec::F32,
+                    },
+                    Field {
+                        path: &["temperatureC"],
+                        spec: Spec::F32,
+                    },
+                ]),
+            },
+            Field {
+                path: &["battTempMax"],
+                spec: Spec::Text,
+            },
+            Field {
+                path: &["packVoltage"],
+                spec: Spec::Text,
+            },
+            Field {
+                path: &["packPower"],
+                spec: Spec::Text,
+            },
+            Field {
+                path: &["availDischargePower"],
+                spec: Spec::Text,
+            },
+            Field {
+                path: &["availChargePower"],
+                spec: Spec::Text,
+            },
+        ],
+    ),
 ];

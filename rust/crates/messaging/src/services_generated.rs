@@ -624,6 +624,14 @@ pub const SERVICES: &[Service] = &[
         frequency_range: None,
     },
     Service {
+        name: "obdData",
+        should_log: true,
+        frequency: 1.0,
+        decimation: Some(10),
+        queue_size: 256000,
+        frequency_range: None,
+    },
+    Service {
         name: "uiDebug",
         should_log: true,
         frequency: 0.0,

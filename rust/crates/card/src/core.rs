@@ -29,7 +29,7 @@ pub fn replace_root<T: capnp::traits::Owned>(
     *slot = fresh;
     Ok(())
 }
-pub const SERVICES: [&str; 13] = [
+pub const SERVICES: [&str; 14] = [
     "pandaStates",
     "carControl",
     "onroadEvents",
@@ -43,6 +43,8 @@ pub const SERVICES: [&str; 13] = [
     "livePose",
     "selfdriveState",
     "lateralPlan",
+    // joongyu01 cruise.py `_paddle_highway`: the navigation app's road class.
+    "carrotNavi",
 ];
 
 #[derive(Debug, thiserror::Error)]

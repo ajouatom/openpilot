@@ -1,3 +1,4 @@
+use super::recordings::{QCAMERA_NAMES as RECORDED_VIDEO_NAMES, QLOG_NAMES, RLOG_NAMES};
 use super::{paths, Failure};
 use crate::Value;
 use num_traits::ToPrimitive;
@@ -7,10 +8,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-const RLOG_NAMES: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
-const QLOG_NAMES: [&str; 3] = ["qlog.zst", "qlog.bz2", "qlog"];
 const VIDEO_NAMES: [&str; 2] = ["qcamera.mp4", "qcamera.ts"];
-const RECORDED_VIDEO_NAMES: [&str; 2] = ["qcamera.ts", "qcamera.mp4"];
 fn positive_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
 }
@@ -50,18 +48,15 @@ pub fn source_video(directory: &Path) -> Result<(PathBuf, String), Failure> {
     source(directory, &VIDEO_NAMES, "qcamera video not found")
 }
 pub fn source_rlog(directory: &Path) -> Result<(PathBuf, String), Failure> {
-    source(directory, &RLOG_NAMES, "rlog not found")
+    source(directory, RLOG_NAMES, "rlog not found")
 }
 pub fn source_qlog(directory: &Path) -> Result<(PathBuf, String), Failure> {
-    source(directory, &QLOG_NAMES, "qlog not found")
+    source(directory, QLOG_NAMES, "qlog not found")
 }
 pub fn segment_file_summary(directory: &Path) -> Result<Vec<Value>, Failure> {
     let mut output = Vec::new();
     let mut has_rlog = false;
-    for (kind, names) in [
-        ("qcamera", RECORDED_VIDEO_NAMES.as_slice()),
-        ("rlog", RLOG_NAMES.as_slice()),
-    ] {
+    for (kind, names) in [("qcamera", RECORDED_VIDEO_NAMES), ("rlog", RLOG_NAMES)] {
         for name in names {
             let Ok(metadata) = fs::metadata(directory.join(name)) else {
                 continue;
