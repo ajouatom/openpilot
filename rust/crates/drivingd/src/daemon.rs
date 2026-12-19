@@ -211,6 +211,7 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
+    let mut turn_intent = openpilot_driving_modeld::turn_intent::TurnIntentLog::default();
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -582,6 +583,17 @@ pub fn run(
                 "cameraOdometry",
                 &capnp::serialize::write_message_to_words(&messages.pose),
             )?;
+            // A turn-intent candidate goes to the next frame's desire update
+            // (LeverTurnIntent), which takes it only where the gates allow.
+            if let Ok(model) = messages.model.get_root_as_reader::<event::Reader>() {
+                turn_intent.observe(
+                    logger,
+                    model,
+                    &subscribers.state,
+                    inference_started,
+                    &mut publication.desire,
+                );
+            }
             if usb_first_publication && runtime.uses_usb() {
                 usb_selection::published(&params)?;
                 usb_first_publication = false;

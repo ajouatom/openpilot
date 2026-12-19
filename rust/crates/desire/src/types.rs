@@ -33,6 +33,10 @@ pub struct Config {
     /// on the NOO aux head's side, 2 the driver's too.
     #[serde(default)]
     pub noo_line_guard: i32,
+    /// LeverTurnIntent: a turn-intent candidate makes its latch the forced
+    /// turn (`lever::LeverForcedTurn`), within BlinkerLatchedTurn.
+    #[serde(default)]
+    pub lever_turn_intent: bool,
 }
 
 /// Physical-indicator observer switches, read every 20 frames on supported

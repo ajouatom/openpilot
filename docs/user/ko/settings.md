@@ -332,7 +332,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 수동 차선변경 감지에서 순간적인 차로 폭 오류는 마지막 유효 관측부터 0.15초 이내에 정상 관측이 돌아올 때 기존 추적을 이어갑니다. 송신 단계는 감지 단계가 확정한 차선 판단을 사용합니다. [자세한 동작](lane-change.md)
 
-설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LaneChangeLeverWait`가 있습니다.
+설정 > 차량·하드웨어 > 깜박이 제어에 자동 점등, 출력 장치, 레버 동작을 모았습니다. 자동 점등에는 `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`가 있습니다. 출력 장치에는 `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있으며 레버 동작에는 `BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`가 있습니다.
 
 **Turnlight 자동** (`CanfdBlinkerKick`)은 깜빡이 없이 핸들로 차선(노란 차선 제외)을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단). `CanfdBlinkerKickModelMode`가 1이 아니면 리모컨·앱·음성·내비 차로변경이 시작될 때도 켭니다. 깜빡이가 이미 켜져 있을 때, 터널·회전교차로 차로변경 보류 중, 크루즈 취소 래치 중, 레버 조작 중, 트레일러 연결 중에는 켜지 않습니다. 이 램프는 운전자 깜빡이처럼 읽히므로(joongyu01/carrot-wip-dev와 같음) 짧게 켭니다. ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 차량에서 동작합니다.
 
@@ -634,6 +634,8 @@ ATC 차선변경 음성은 실제 시작 시점에 나옵니다. 같은 방향�
 수동 차선 접근은 짧은 경계 흔들림을 0.15초 확인하며, 수동 턴 조건까지 충족되면 같은 점등 요청으로 턴 완료를 추적합니다. 모델 턴 표시는 같은 방향 조향각 15도 이상과 실제 회전 3도/초 이상을 함께 확인합니다.
 
 `ManualLaneChangeIndicator`는 시속 5km 이상에서 수동 차로변경을 감지해 깜빡이를 요청합니다. 최근 조향 의도를 최대 1.5초 기억합니다. 우측은 점등 요청 시 우측 차선에서 도로 가장자리까지 2.5m 이상이어야 합니다. 좌측은 중앙선 분류를 사용하지 않습니다. 바깥 차선 인식 확률은 사용하지 않으며 자동 조향은 요청하지 않습니다. 자세한 조건은 [차로 변경](lane-change.md)을 참고하세요.
+
+`고정 레버 회전 판단(시험)`(`LeverTurnIntent`)의 기본값은 `1`(켬)입니다. 깜빡이 레버를 고정한 채 `BlinkerLatchedTurn` 속도 이하로 교차로에 다가가면 고정 한 번에 한 번만 회전인지 판단합니다. 바로 다음 프레임(약 0.05초 뒤)에도 레버가 같은 방향으로 고정돼 있고 횡제어·차량 상태 등 기존 회전 조건을 모두 통과하면, 그 고정은 원터치 제스처와 같은 좌/우회전이 되어 레버를 놓을 때까지 유지됩니다. 통과하지 못하면 그 판단은 버리고 나중에 다시 넣지 않습니다. 두 번의 주행으로 맞춘 시험 기능이라 새 도로에서는 틀릴 수 있습니다. 끄면 고정 레버는 지금처럼 차선변경이고 판단 기록(`turnIntent`)만 남습니다. `BlinkerLatchedTurn`이 `0`이면 동작하지 않으며, 검증된 레버 방향이 필요해 `CanfdBlinkerKick`을 쓰는 현대 CAN-FD 차량에서만 동작합니다. 자세한 조건은 [차로 변경](lane-change.md)을 참고하세요.
 
 수동 차선변경은 우측 차선과 도로 가장자리 사이의 추정 간격을 세 지점에서 확인합니다. 한 곳이라도 2.5m 미만이거나 확인할 수 없으면 우측 점등을 시작하지 않습니다. 접근 중 여유가 생기면 다시 판단합니다. 점등 후 유지와 수동 우회전에는 이 제한을 적용하지 않습니다. 5km/h 이상, 같은 방향 조향 의도와 실제 차선 접근, 차로 폭·경계 연속성·최근 차선 신뢰도 조건은 유지합니다. 자동조향은 요청하지 않습니다. 2초 이내 끝난 접근 신호 뒤에도 같은 방향의 실제 수동 턴을 별도로 확인해 새 요청을 만들며, 반대 방향의 새 차선접근은 연속 1초 소등 후 다시 확인할 수 있습니다. 운전자 레버·반대 램프·입력 오류·취소가 우선하며 자동조향 피드백 격리는 유지합니다. 좌측 중앙선이나 우측의 넓은 갓길에서도 켜질 수 있고, 실제 차로가 있어도 간격이 좁게 추정되면 늦게 켜지거나 켜지지 않을 수 있습니다.
 

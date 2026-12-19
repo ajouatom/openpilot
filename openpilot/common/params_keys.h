@@ -513,6 +513,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LeadBrakeLights", {PERSISTENT, BOOL, "0"}},
     {"HyundaiCanfdClusterDirectTx", {PERSISTENT, BOOL, "0"}},
     {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},
+    {"LeverTurnIntent", {PERSISTENT, BOOL, "1"}},
     {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},
     {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
     {"DriverMonitoringEnabled", {PERSISTENT, BOOL, "1"}},

@@ -6,6 +6,7 @@ pub mod indicator;
 pub mod lever;
 pub mod rear_release;
 pub mod side;
+pub mod turn_intent;
 pub mod types;
 
 #[cfg(test)]

@@ -8,10 +8,11 @@ use crate::{
     },
     lever::{
         lever_maneuver, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
-        LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
+        LEVER_LATCHED, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     rear_release::rear_release_distance,
     side::SideState,
+    turn_intent::{Take, GAP_S},
     types::{
         maximum, minimum, Config, IndicatorConfig, Input, InvalidModel, Maneuver, Navigation,
         State, DT, MIN_SPEED,
@@ -133,6 +134,24 @@ pub struct DesireHelper {
     /// Voice lane-change intent (carrot `AssistantLane`).
     #[serde(skip)]
     pub assistant: crate::indicator::assistant::AssistantLane,
+    /// This frame's gates; drivingd's turn-intent log reads them.
+    #[serde(skip)]
+    pub gates: Gates,
+    /// LeverTurnIntent: the last published frame's turn-intent candidate,
+    /// direction (1 left, 2 right) and modelV2 time, for the next update.
+    #[serde(skip)]
+    pub turn_intent: Option<(u8, f64)>,
+    /// What the last update did with it; None when there was none.
+    #[serde(skip)]
+    pub turn_intent_take: Option<Take>,
+}
+
+/// `blocked`, `vehicle_ready` and `turn_allowed` of the last update.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gates {
+    pub blocked: bool,
+    pub vehicle_ready: bool,
+    pub turn_allowed: bool,
 }
 
 /// The Tesla automatic-signal state of carrot's DesireHelper.
@@ -222,6 +241,9 @@ impl Default for DesireHelper {
             tbt_lane_input: false,
             tesla: Tesla::default(),
             assistant: crate::indicator::assistant::AssistantLane::default(),
+            gates: Gates::default(),
+            turn_intent: None,
+            turn_intent_take: None,
         }
     }
 }
@@ -743,6 +765,11 @@ impl DesireHelper {
         mut config: impl FnMut() -> Config,
         mut command: impl FnMut(bool) -> Option<String>,
     ) -> Result<u8, InvalidModel> {
+        // An update that fails validation leaves no gates of an older frame.
+        self.gates = Gates::default();
+        // A turn-intent candidate is taken by this update or never.
+        let intent = self.turn_intent.take();
+        self.turn_intent_take = None;
         input.validate()?;
         self.frame = self.frame.wrapping_add(1);
         self.noo_line_blocked = false;
@@ -1095,6 +1122,35 @@ impl DesireHelper {
             && [0_usize, 5, 10, 15]
                 .into_iter()
                 .all(|i| input.model.orientation_rate_z[i].is_finite());
+        self.gates = Gates {
+            blocked,
+            vehicle_ready,
+            turn_allowed,
+        };
+        // LeverTurnIntent: the last frame's candidate makes this latch the
+        // forced turn only where the gesture would give a turn now.
+        self.turn_intent_take = intent.map(|(direction, t)| {
+            let latched = lever == LEVER_LATCHED
+                && car.turn_signal_driver_valid
+                && car.turn_signal_driver_direction == direction
+                && driver_enabled
+                && blinker == direction
+                && (0. ..=GAP_S).contains(&(now - t));
+            let lever_turn = lever_maneuver(lever, car.v_ego, self.config.latched_turn, true).0
+                == Some(LeverChoice::Turn);
+            Take::decide(
+                self.config.lever_turn_intent,
+                latched,
+                self.lane_change_state == State::Off,
+                self.gates,
+                lever_turn,
+            )
+        });
+        let applied = self.turn_intent_take == Some(Take::Applied);
+        if applied {
+            self.lever_forced_turn.force();
+        }
+        let forced_turn = forced_turn || applied;
         if blocked {
             self.lane_change_state = State::Off;
             self.lane_change_direction = 0;
@@ -1566,6 +1622,180 @@ fn classify(
         Maneuver::Turn
     } else {
         old
+    }
+}
+
+/// LeverTurnIntent: a turn-intent candidate and the update after it.
+#[cfg(test)]
+mod lever_turn_tests {
+    use super::DesireHelper;
+    use crate::{
+        turn_intent::Take,
+        types::{Config, Input, Maneuver},
+    };
+
+    /// 20 km/h, below lane-change speed, lateral control on.
+    fn road() -> Input {
+        let mut input = Input::default();
+        input.car.v_ego = 20. / 3.6;
+        input.car.turn_signal_driver_valid = true;
+        input
+    }
+
+    /// The right lever latched: its lamp on, the verified lever right.
+    fn latched() -> Input {
+        let mut input = road();
+        input.car.blinker_lever = 2;
+        input.car.right_blinker = true;
+        input.car.turn_signal_driver_direction = 2;
+        input
+    }
+
+    struct Drive {
+        helper: DesireHelper,
+        now: f64,
+        /// The helper after each update, serialized, and its meta.leverTurn.
+        states: Vec<String>,
+    }
+
+    impl Drive {
+        /// BlinkerLatchedTurn 50 km/h, LeverTurnIntent `on`.
+        fn new(on: bool) -> Self {
+            let mut helper = DesireHelper::new(false, None);
+            helper.config = Config {
+                latched_turn: 50. / 3.6,
+                lever_turn_intent: on,
+                ..Config::default()
+            };
+            Self {
+                helper,
+                now: 100.,
+                states: Vec::new(),
+            }
+        }
+
+        fn step(&mut self, input: &Input) {
+            self.now += 0.05;
+            let mut input = input.clone();
+            input.indicator.now = self.now;
+            let config = self.helper.config.clone();
+            self.helper
+                .update(&input, move || config.clone(), |_| None)
+                .expect("valid model");
+            let state = serde_json::to_string(&self.helper).expect("serializable");
+            self.states
+                .push(format!("{state} {}", self.helper.lever_turn));
+        }
+
+        fn run(&mut self, input: &Input, frames: usize) {
+            for _ in 0..frames {
+                self.step(input);
+            }
+        }
+
+        /// drivingd's hand-over of a right candidate after this frame.
+        fn candidate(&mut self) {
+            self.helper.turn_intent = Some((2, self.now));
+        }
+    }
+
+    #[test]
+    fn a_candidate_turns_the_latch_on_the_next_update_until_the_lever_is_released() {
+        let mut drive = Drive::new(true);
+        drive.run(&latched(), 10);
+        assert_eq!(
+            drive.helper.maneuver_type,
+            Maneuver::LaneChange,
+            "a plain latch"
+        );
+        assert_eq!(drive.helper.desire, 0);
+        drive.candidate();
+        drive.step(&latched());
+        assert_eq!(drive.helper.turn_intent_take, Some(Take::Applied));
+        assert_eq!(drive.helper.turn_intent, None);
+        assert_eq!((drive.helper.desire, drive.helper.lever_turn), (2, true));
+        for _ in 0..40 {
+            drive.step(&latched());
+            assert_eq!(drive.helper.turn_intent_take, None);
+            assert_eq!(drive.helper.desire, 2, "held like the gesture");
+        }
+        drive.step(&road());
+        assert_eq!(drive.helper.desire, 0, "released");
+        drive.run(&latched(), 20);
+        assert_eq!(drive.helper.desire, 0, "the next latch is plain again");
+    }
+
+    /// Every frame, the take's included, is as without the candidate.
+    #[test]
+    fn a_candidate_that_is_not_taken_changes_nothing() {
+        let cases: [(Take, bool, fn(&mut Drive, &mut Input)); 11] = [
+            (Take::SettingOff, false, |_, _| {}),
+            (Take::LatchEnded, true, |_, input| *input = road()),
+            (Take::LatchEnded, true, |_, input| {
+                input.car.right_blinker = false;
+                input.car.left_blinker = true;
+                input.car.turn_signal_driver_direction = 1;
+            }),
+            (Take::LatchEnded, true, |_, input| {
+                input.car.turn_signal_driver_valid = false
+            }),
+            (Take::LatchEnded, true, |drive, _| drive.now += 0.2),
+            (Take::LaneChange, true, |drive, _| {
+                drive.helper.lane_change_state = crate::types::State::Starting
+            }),
+            (Take::Blocked, true, |_, input| input.lateral_active = false),
+            (Take::NotVehicleReady, true, |_, input| {
+                input.car.can_valid = false
+            }),
+            (Take::NotTurnAllowed, true, |_, input| {
+                input.model.orientation_rate_z[5] = f64::NAN
+            }),
+            (Take::LatchedTurnSpeed, true, |drive, _| {
+                drive.helper.config.latched_turn = 15. / 3.6
+            }),
+            (Take::LatchedTurnSpeed, true, |drive, _| {
+                drive.helper.config.latched_turn = 0.
+            }),
+        ];
+        for (take, on, change) in cases {
+            let [with, without] = [true, false].map(|candidate| {
+                let mut drive = Drive::new(on);
+                drive.run(&latched(), 10);
+                if candidate {
+                    drive.candidate();
+                }
+                let mut next = latched();
+                change(&mut drive, &mut next);
+                drive.step(&next);
+                assert_eq!(drive.helper.turn_intent_take, candidate.then_some(take));
+                drive.helper.config.latched_turn = 50. / 3.6;
+                drive.run(&latched(), 40);
+                drive.states
+            });
+            assert_eq!(with, without, "{take:?}");
+        }
+    }
+
+    /// One-touch, the lamp lit - dark - lit, then latched: a turn as before,
+    /// LeverTurnIntent on or off.
+    #[test]
+    fn the_one_touch_gesture_still_turns() {
+        let turns = [false, true].map(|on| {
+            let mut drive = Drive::new(on);
+            let mut touch = road();
+            touch.car.blinker_lever = 1;
+            touch.car.right_blinker = true;
+            for lamp in [2, 2, 0, 0, 2] {
+                touch.car.blinker_lamp = lamp;
+                drive.step(&touch);
+                assert_eq!(drive.helper.desire, 0);
+            }
+            let mut latch = latched();
+            latch.car.blinker_lamp = 2;
+            drive.run(&latch, 20);
+            (drive.helper.desire, drive.helper.lever_turn)
+        });
+        assert_eq!(turns, [(2, true); 2]);
     }
 }
 

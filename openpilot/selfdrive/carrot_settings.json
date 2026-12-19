@@ -515,6 +515,7 @@
               "zh": "拨杆操作",
               "params": [
                 "BlinkerLatchedTurn",
+                "LeverTurnIntent",
                 "LaneChangeLeverWait"
               ]
             }
@@ -3541,6 +3542,25 @@
       "default": 0,
       "unit": 5,
       "display_unit": "speedKph",
+      "risk": "high"
+    },
+    {
+      "group": "조향일반",
+      "name": "LeverTurnIntent",
+      "title": "고정 레버 회전 판단(시험)",
+      "descr": "레버를 고정한 채 교차로에 다가가면 고정마다 한 번 차선·도로 경계·경로 모양으로 회전인지 판단하고, 기존 회전 조건을 통과하면 그 고정을 회전으로 바꿈.\n두 번의 주행으로 맞춘 시험 기능. 이 항목을 끄면 고정 레버는 기존처럼 차선변경.\nBlinkerLatchedTurn 속도 이하, CanfdBlinkerKick 사용 현대 CAN-FD 차량 전용.",
+      "related": ["BlinkerLatchedTurn", "CanfdBlinkerKick"],
+      "egroup": "LAT",
+      "etitle": "Latched lever turn intent (trial)",
+      "edescr": "With the lever latched near a junction, decides once per latch from lane lines, road edge and path shape whether you turn; if the existing turn conditions pass, that latch becomes a turn.\nTrial tuned on two drives. Turn this off to keep a latched lever a lane change as before.\nAt or below BlinkerLatchedTurn only. Hyundai CAN-FD with CanfdBlinkerKick only.",
+      "cgroup": "转向",
+      "ctitle": "锁定拨杆转弯判断（试验）",
+      "cdescr": "拨杆锁定并接近路口时，每次锁定按车道线、道路边缘和路径形状判断一次是否转弯；若满足现有转弯条件，则该次锁定改为转弯。\n仅用两次行驶数据调校的试验功能。关闭此项后，锁定拨杆仍按原来视为变道。\n仅在 BlinkerLatchedTurn 车速以下有效，仅适用于使用 CanfdBlinkerKick 的现代 CAN-FD 车辆。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {

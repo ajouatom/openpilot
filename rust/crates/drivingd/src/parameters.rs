@@ -91,6 +91,10 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
         lever_wait: params
             .get("LaneChangeLeverWait")?
             .is_some_and(|value| value == b"1"),
+        // A missing value is the registry default, on.
+        lever_turn_intent: params
+            .get("LeverTurnIntent")?
+            .is_none_or(|value| value == b"1"),
     })
 }
 

@@ -86,6 +86,12 @@ impl LeverForcedTurn {
         self.lit = lamp != 0;
         false
     }
+
+    /// LeverTurnIntent: this latch counts as the gesture from now on and ends
+    /// like it, when the lever leaves the latched detent.
+    pub fn force(&mut self) {
+        self.active = true;
+    }
 }
 
 /// A one-touch press asks for one lane change for LEVER_REQUEST_FLASHES flashes.
