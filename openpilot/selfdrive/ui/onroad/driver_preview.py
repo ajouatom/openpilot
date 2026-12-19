@@ -1,4 +1,5 @@
 """Passive pearl-eye DM character shared by C3 and C4. No camera consumer."""
+import math
 import time
 
 import pyray as rl
@@ -25,6 +26,10 @@ class DriverPreview(Widget):
     self.set_enabled(False)  # Display only; touches keep their normal onroad meaning.
     self._font = gui_app.font(FontWeight.BOLD)
     self._closed = False
+    self._recording_frame = -1
+    self._recording_notice_until = 0.
+    self._recording_paused = False
+    self._waiting_for_recording = False
     self._reset_expression()
 
   def _reset_expression(self):
@@ -41,6 +46,8 @@ class DriverPreview(Widget):
 
   def draw_onroad(self, parent: rl.Rectangle, alert_visible: bool) -> bool:
     sm = ui_state.sm
+    if self.compact and ui_state.started and not self._closed and not alert_visible and 'driverEncodeIdx' in sm.alive:
+      self._draw_recording(parent, time.monotonic())
     # Parent views may not call us at all while offroad.
     if self._started_frame != ui_state.started_frame:
       self._reset_expression()
@@ -56,6 +63,42 @@ class DriverPreview(Widget):
       return False
     self.render(rl.Rectangle(*preview_rect(parent.x, parent.y, parent.width, parent.height, self.compact)))
     return True
+
+  @staticmethod
+  def _recording_dot(x, y, recording, now):
+    rl.draw_circle_v(rl.Vector2(x, y), 5, SHADOW)
+    if recording:
+      alpha = round(190 + 65 * math.cos(math.tau * now))
+      rl.draw_circle_v(rl.Vector2(x, y), 3.5, rl.Color(255, 63, 65, alpha))
+    else:
+      rl.draw_circle_lines(int(x), int(y), 3.5, rl.Color(195, 201, 207, 255))
+
+  def _draw_recording(self, parent, now):
+    sm = ui_state.sm
+    if not self._fresh('carState', now):
+      return
+    paused = sm['carState'].driverRecordingPaused
+    recording = not paused and self._fresh('driverEncodeIdx', now)
+    x, y, width, _ = preview_rect(parent.x, parent.y, parent.width, parent.height, True)
+    self._recording_dot(x + width - 7, y + 7, recording, now)
+    if self._recording_frame != ui_state.started_frame:
+      self._recording_frame = ui_state.started_frame
+      self._recording_paused = paused
+      self._waiting_for_recording = False
+      self._recording_notice_until = 0.
+    if paused != self._recording_paused:
+      self._recording_paused = paused
+      self._waiting_for_recording = not paused
+      self._recording_notice_until = now + 1 if paused else 0.
+    if self._waiting_for_recording and recording:
+      self._waiting_for_recording = False
+      self._recording_notice_until = now + 1
+    if now < self._recording_notice_until and (paused or recording):
+      text = 'dcamera 녹화 중지' if paused else 'dcam 녹화 시작'
+      w = measure_text_cached(self._font, text, 19).x
+      left, top = parent.x + (parent.width - w) / 2, parent.y + parent.height / 2 - 10
+      rl.draw_rectangle_rounded(rl.Rectangle(left - 10, top - 5, w + 20, 30), .35, 8, SHADOW)
+      rl.draw_text_ex(self._font, text, rl.Vector2(left, top), 19, 0, PEARL)
 
   @staticmethod
   def _fresh(service: str, now: float) -> bool:

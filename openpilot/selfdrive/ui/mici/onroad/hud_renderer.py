@@ -416,10 +416,26 @@ class HudRenderer(Widget):
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
                        urgent=state is not None and state.urgent)
     self._draw_cruise_speed_animation(rect)
+    self._draw_cancel_arrows(rect)
     from openpilot.common.indicator_display import draw as draw_indicator
     badge_width = min(500, rect.width * .62)
     draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
                    badge_width, self._font_display, 26 if rect.width > 1200 else 19)
+
+  def _draw_cancel_arrows(self, rect):
+    # Session preference, independent of actual lamp activity and lane availability.
+    sm = ui_state.sm
+    if not self._can_draw_top_icons or not (sm.alive['carState'] and sm.valid['carState']):
+      return
+    cancelled = sm['carState'].autoBlinkerPaused
+    color = rl.Color(255, 110, 90, 255) if cancelled else rl.Color(90, 245, 170, 255)
+    cx, y = rect.x + 18 + self._txt_wheel.width / 2, rect.y + 9
+    for side in (-1, 1):
+      tip = rl.Vector2(cx + side * 22, y)
+      for width, ink in ((4, rl.Color(0, 0, 0, 180)), (2, color)):
+        rl.draw_line_ex(tip, rl.Vector2(cx + side * 4, y), width, ink)
+        for dy in (-5, 5):
+          rl.draw_line_ex(tip, rl.Vector2(cx + side * 16, y + dy), width, ink)
 
   def _paint(self, rect: rl.Rectangle) -> None:
 

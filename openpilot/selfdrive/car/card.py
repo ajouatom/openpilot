@@ -24,6 +24,7 @@ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
 from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
 from openpilot.selfdrive.car.cruise import VCruiseCarrot
+from openpilot.selfdrive.monitoring.dm2_context import BlinkerCancel
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.tesla_turn_signals import TeslaTurnSignals
@@ -192,6 +193,7 @@ class Car:
 
     self.mock_carstate = MockCarState()
     self.v_cruise_helper = VCruiseCarrot(self.CP) #VCruiseHelper(self.CP)
+    self.blinker_cancel = BlinkerCancel() if self.CP.brand == 'hyundai' else None
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.experimental_mode = self.params.get_bool("ExperimentalMode")
@@ -422,6 +424,14 @@ class Car:
 
     # Publish source metadata before the merged carState so UI never sees a new warning with old source colors.
     cs_send = messaging.new_message('carState')
+    if self.blinker_cancel is not None:
+      now = (CS.radarInput.receiveMonoTime if REPLAY else cs_send.logMonoTime) / 1e9
+      if not self.CP.openpilotLongitudinalControl and self.sm.updated['carControl']:
+        self.blinker_cancel.echo.record(now, self.sm['carControl'].cruiseControl.cancel)
+      CS.autoBlinkerPaused = self.blinker_cancel.update(now, [(str(b.type), b.pressed) for b in CS.buttonEvents], CS.canValid)
+      CS.driverRecordingPaused = self.blinker_cancel.camera_paused
+    else:
+      CS.autoBlinkerPaused = CS.cruiseCancelState
     cs_send.valid = CS.canValid
     cs_send.carState = CS
     cs_send.carState.canErrorCounter = self.can_rcv_cum_timeout_counter
@@ -466,7 +476,8 @@ class Car:
       radar_state = self.sm['radarState'] if self.sm.valid['radarState'] and self.sm.alive['radarState'] else None
       if self.aprk_diag.supported:
         self.CI.CC.aprk_diag_active = self.aprk_diag.busy
-      native_cancelled = CS.cruiseCancelState and (CC.leftBlinker or CC.rightBlinker or CC.assistantLaneSignalId)
+      native_cancelled = (CS.autoBlinkerPaused and (CC.leftBlinker or CC.rightBlinker)) or (
+        CS.cruiseCancelState and CC.assistantLaneSignalId)
       if native_cancelled or (CC.assistantLaneSignalId and not (CC.latActive and model_v2 is not None and
           model_v2.meta.assistantLaneSignalRoute == 'native' and model_v2.meta.assistantLaneSignalId == CC.assistantLaneSignalId and
           all(self.sm.alive[k] and self.sm.valid[k] and 0 <= time.monotonic()-self.sm.recv_time[k] < .2 for k in ('carControl', 'modelV2')))):

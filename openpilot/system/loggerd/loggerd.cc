@@ -15,6 +15,9 @@ ExitHandler do_exit;
 
 struct LoggerdState {
   LoggerState logger;
+  PubMaster recording_status{{"driverEncodeIdx"}};
+  bool driver_paused = false;
+  uint64_t driver_resume_ns = 0;
   std::atomic<double> last_camera_seen_tms{0.0};
   std::atomic<int> ready_to_rotate{0};  // count of encoders ready to rotate
   int max_waiting = 0;
@@ -69,6 +72,11 @@ size_t write_encode_data(LoggerdState *s, cereal::Event::Reader event, RemoteEnc
   auto edata = (event.*(encoder_info.get_encode_data_func))();
   auto idx = edata.getIdx();
   auto flags = idx.getFlags();
+  const bool driver = encoder_info.get_encode_data_func == main_driver_encoder_info.get_encode_data_func;
+  if (driver && (s->driver_paused || idx.getTimestampEof() < s->driver_resume_ns)) {
+    re.recording = false;
+    return 0;
+  }
 
   // if we aren't recording yet, try to start, since we are in the correct segment
   if (!re.recording) {
@@ -80,6 +88,11 @@ size_t write_encode_data(LoggerdState *s, cereal::Event::Reader event, RemoteEnc
         re.dropped_frames = 0;
       }
       if (encoder_info.record) {
+        if (driver && !re.writer) {
+          re.writer.reset(new VideoWriter(s->logger.segmentPath().c_str(), encoder_info.filename,
+                                          idx.getType() != cereal::EncodeIndex::Type::FULL_H_E_V_C,
+                                          edata.getWidth(), edata.getHeight(), encoder_info.fps, idx.getType()));
+        }
         // write the header
         auto header = edata.getHeader();
         re.writer->write((uint8_t *)header.begin(), header.size(), idx.getTimestampEof() / 1000, true, false);
@@ -107,6 +120,7 @@ size_t write_encode_data(LoggerdState *s, cereal::Event::Reader event, RemoteEnc
   auto evt = bmsg.initEvent(event.getValid());
   evt.setLogMonoTime(event.getLogMonoTime());
   (evt.*(encoder_info.set_encode_idx_func))(idx);
+  if (driver && re.writer && re.writer->healthy()) s->recording_status.send("driverEncodeIdx", bmsg);
   auto new_msg = bmsg.toBytes();
   s->logger.write((uint8_t *)new_msg.begin(), new_msg.size(), true);  // always in qlog?
   return new_msg.size();
@@ -135,7 +149,10 @@ int handle_encoder_msg(LoggerdState *s, Message *msg, std::string &name, struct 
     // if this is a new segment, we close any possible old segments, move to the new, and process any queued packets
     if (re.current_segment != s->logger.segment()) {
       // if we aren't actually recording, don't create the writer
-      if (encoder_info.record) {
+      if (encoder_info.get_encode_data_func == main_driver_encoder_info.get_encode_data_func) {
+        re.writer.reset();
+        re.recording = false;
+      } else if (encoder_info.record) {
         assert(encoder_info.filename != NULL);
         re.writer.reset(new VideoWriter(s->logger.segmentPath().c_str(),
                                         encoder_info.filename, idx.getType() != cereal::EncodeIndex::Type::FULL_H_E_V_C,
@@ -264,6 +281,9 @@ void loggerd_thread() {
   for (const auto &cam : cameras_logged) {
     for (const auto &encoder_info : cam.encoder_infos) {
       encoder_infos_dict[encoder_info.publish_name] = encoder_info;
+      if (cam.stream_type == VISION_STREAM_DRIVER && Hardware::get_device_type() == cereal::InitData::DeviceType::MICI) {
+        encoder_infos_dict[encoder_info.publish_name].record = true;
+      }
       s.max_waiting++;
     }
   }
@@ -292,6 +312,15 @@ void loggerd_thread() {
       Message *msg = nullptr;
       while (!do_exit && (msg = sock->receive(true))) {
         const bool in_qlog = service.freq != -1 && (service.counter++ % service.freq == 0);
+        if (service.name == "carState") {
+          capnp::FlatArrayMessageReader reader({(capnp::word *)msg->getData(), msg->getSize() / sizeof(capnp::word)});
+          auto event = reader.getRoot<cereal::Event>();
+          if (event.isCarState() && event.getValid()) {
+            bool paused = event.getCarState().getDriverRecordingPaused();
+            if (s.driver_paused && !paused) s.driver_resume_ns = event.getLogMonoTime();
+            s.driver_paused = paused;
+          }
+        }
 
         if (service.record_audio) {
           capnp::FlatArrayMessageReader cmsg(kj::ArrayPtr<capnp::word>((capnp::word *)msg->getData(), msg->getSize() / sizeof(capnp::word)));

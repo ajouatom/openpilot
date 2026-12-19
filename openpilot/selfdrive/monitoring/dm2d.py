@@ -212,7 +212,8 @@ def run_dm2(params, experimental, initial_car_params=None):
   control_sock = messaging.sub_sock('carControl', conflate=False)
   dm = new_driver_monitor(params, experimental)
   traffic, inputs = TrafficContext(), InteractionEdges()
-  cancel_sequence = CancelPressSequence()
+  hyundai = initial_car_params is not None and initial_car_params.brand == 'hyundai'
+  cancel_sequence = CancelPressSequence(hyundai)
   automatic_cancel = AutomaticCancelFilter()
   filter_automatic_cancel = cancel_echo_filter_required(initial_car_params)
   bluetooth = CommandReader('attention')
@@ -260,7 +261,7 @@ def run_dm2(params, experimental, initial_car_params=None):
       if requested_enabled and not monitoring_enabled:
         dm = new_driver_monitor(params, experimental_mode(params))
         traffic, inputs = TrafficContext(), InteractionEdges()
-        cancel_sequence = CancelPressSequence()
+        cancel_sequence = CancelPressSequence(hyundai)
         automatic_cancel = AutomaticCancelFilter()
         camera_health = CameraAvailability()
         touch_evidence = SteeringTouchEvidence()
@@ -272,6 +273,9 @@ def run_dm2(params, experimental, initial_car_params=None):
       rhd_saved = params.get_bool("IsRhdDetected")
     if sm.updated['carParams']:
       cp = sm['carParams']
+      if hyundai != (cp.brand == 'hyundai'):
+        hyundai = cp.brand == 'hyundai'
+        cancel_sequence = CancelPressSequence(hyundai)
       covered = side_coverage(params, cp)
       # Stock-ACC speed button injection can be indistinguishable from driver
       # input after a gateway echo. Do not grant credit on that configuration.

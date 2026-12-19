@@ -3,6 +3,7 @@ import time
 import uuid
 
 from aiohttp import web
+from .storage import storage_usage
 
 from ...services.git_state import read_auto_update_state
 from ...services.git_status import get_git_status
@@ -127,6 +128,14 @@ async def api_tools_git_status(request: web.Request) -> web.Response:
   return web.json_response({"ok": True, **status, "auto_update": read_auto_update_state()})
 
 
+async def api_tools_storage(_request: web.Request) -> web.Response:
+  try:
+    usage = await asyncio.to_thread(storage_usage)
+  except OSError:
+    return web.json_response({"ok": False}, status=503)
+  return web.json_response({"ok": True, **usage})
+
+
 async def api_tools_device_info(_request: web.Request) -> web.Response:
   """Read the local, non-setting support metadata used by Tools > Info."""
   return web.json_response({"ok": True, "info": await asyncio.to_thread(get_tools_device_info)})
@@ -142,3 +151,4 @@ def register(app: web.Application) -> None:
   app.router.add_post("/api/tools/jobs/notice", api_tools_jobs_notice)
   app.router.add_get("/api/tools/git_status", api_tools_git_status)
   app.router.add_get("/api/tools/device_info", api_tools_device_info)
+  app.router.add_get("/api/tools/storage", api_tools_storage)

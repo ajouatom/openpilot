@@ -158,7 +158,7 @@ def main(fd, ble=False, kick=False):
     mode = params.get_int('AutoBlinkerControl')
     mode = mode if mode in (0, 1, 2) else 0
     # Physical lever and explicit Bluetooth taps/holds keep their normal behavior.
-    auto_paused = getattr(cs, 'cruiseCancelState', False)
+    auto_paused = getattr(cs, 'autoBlinkerPaused', getattr(cs, 'cruiseCancelState', False))
     auto_fresh = all(k in sm.services and sm.valid[k] and sm.alive[k] and
                      fresh(sm.recv_time[k], now, 1.0 if k == 'carrotMan' and automatic.direction else .35)
                      for k in ('modelV2', 'carrotMan'))

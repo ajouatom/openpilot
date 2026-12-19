@@ -113,6 +113,34 @@ def test_supported_buttons_are_responses_and_unknown_buttons_are_not():
   assert edges.last_response == 0
 
 
+@pytest.mark.parametrize('presses,expected', [
+  ((0,), (True, False, False)), ((0, 200), (False, True, False)),
+  ((0, 220, 500), (False, False, True)), ((0, 300, 600), (True, True, False)),
+])
+def test_hyundai_cancel_window(presses, expected):
+  from openpilot.selfdrive.monitoring.dm2_context import BlinkerCancel
+  lamps, dm = BlinkerCancel(), CancelPressSequence(hyundai=True)
+  triggered = False
+  for ms in range(0, 1150, 10):
+    events = [('cancel', True), ('cancel', False)] if ms in presses else []
+    lamps.update(ms / 1000, events, True)
+    triggered |= dm.update(ms / 1000, events)
+    if ms < 500:
+      assert not lamps.paused and not lamps.camera_paused
+  assert (lamps.paused, lamps.camera_paused, triggered) == expected
+
+
+def test_cancel_session_reset_echo_and_stream_loss():
+  from openpilot.selfdrive.monitoring.dm2_context import BlinkerCancel
+  control = BlinkerCancel()
+  tap = [('cancel', True), ('cancel', False)]
+  control.echo.record(0, True)
+  for ms in range(0, 3000, 50):
+    control.update(ms / 1000, tap if ms in (50, 800, 1600, 1800) else [], ms != 900)
+  assert control.camera_paused and not control.paused
+  assert not BlinkerCancel().camera_paused
+
+
 def test_cancel_sequence_accepts_third_press_at_three_second_boundary():
   sequence = CancelPressSequence()
   assert not sequence.update(10.0, [('cancel', True)])

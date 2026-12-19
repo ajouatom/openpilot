@@ -175,6 +175,34 @@ def test_no_eyes_while_dm_is_off_even_with_preview_always(preview):
   assert p.inset.draw_onroad(p.rect, False)
 
 
+def test_recording_survives_dm_off_and_only_announces_changes(preview):
+  p = preview
+  if not p.inset.compact:
+    return
+  p.ui.dm_enabled = False
+  p.sm['carState'] = NS(driverRecordingPaused=False)
+
+  def render(t, paused, writing):
+    p.shapes.clear()
+    p.labels.clear()
+    p.now[0] = t
+    p.sm['carState'].driverRecordingPaused = paused
+    for key in ('carState', 'driverEncodeIdx'):
+      p.sm.alive[key] = p.sm.valid[key] = key == 'carState' or writing
+      p.sm.recv_frame[key] = 20
+      p.sm.logMonoTime[key] = int(t * 1e9)
+    p.inset.draw_onroad(p.rect, False)
+    return p.labels.copy()
+
+  assert render(10, False, True) == []
+  assert p.shapes[-1][0] == 'draw_circle_v'
+  assert render(11, True, False) == ['dcamera 녹화 중지']
+  assert render(12, True, False) == [] and p.shapes[-1][0] == 'draw_circle_lines'
+  assert render(13, False, False) == []
+  assert render(14, False, True) == ['dcam 녹화 시작']
+  assert render(15, False, True) == []
+
+
 def test_stalled_model_frame_drops_pose_even_with_fresh_publications(preview):
   p = preview
   p.inset.draw_onroad(p.rect, False)

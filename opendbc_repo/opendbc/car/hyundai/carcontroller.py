@@ -569,7 +569,7 @@ class CarController(CarControllerBase):
     # carrot-wip 00d9cae3 gates, kept without its KickOutput lease: no Kick during a cruise CANCEL latch, while the driver
     # works the lever, or with a trailer
     drive = (CS.out.gearShifter == structs.CarState.GearShifter.drive and
-             not getattr(CS.out, 'cruiseCancelState', False) and not getattr(CS.out, 'blinkerLever', False) and
+             not getattr(CS.out, 'autoBlinkerPaused', getattr(CS.out, 'cruiseCancelState', False)) and not getattr(CS.out, 'blinkerLever', False) and
              not getattr(CS.out, 'trailerConnected', False))
     lamp = CS.out.leftBlinker or CS.out.rightBlinker
     # lane changes are banned in a tunnel announced as no-lane-change, and for 20 s after a roundabout sign (carstate)

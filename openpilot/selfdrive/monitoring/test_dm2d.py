@@ -504,7 +504,8 @@ def test_automatic_cancel_echo_racing_between_socket_drains_is_not_counted(monke
   assert all(not packet['driverMonitoringState']['wheeltouchPolicyState']['driverInteracting'] for packet in packets)
 
 
-def test_hyundai_openpilot_long_cancel_level_does_not_mask_physical_gesture(monkeypatch):
+@pytest.mark.parametrize('interval,trigger', [(.1, True), (.2, False)])
+def test_hyundai_openpilot_long_cancel_level_does_not_mask_physical_gesture(monkeypatch, interval, trigger):
   clock = [100.0]
 
   class Params:
@@ -529,7 +530,7 @@ def test_hyundai_openpilot_long_cancel_level_does_not_mask_physical_gesture(monk
     logMonoTime = {'driverStateV2': 0}
 
     def update(self, _):
-      clock[0] += .2
+      clock[0] += interval
 
     def all_checks(self, services):
       return 'driverStateV2' not in services
@@ -590,8 +591,8 @@ def test_hyundai_openpilot_long_cancel_level_does_not_mask_physical_gesture(monk
   with pytest.raises(Done):
     dm2d.run_dm2(params, experimental=False, initial_car_params=cp)
 
-  assert params.writes == [("DriverMonitoringSessionDisabled", True)]
-  assert params.values["DriverMonitoringSessionDisabled"] is True
+  assert params.writes == ([("DriverMonitoringSessionDisabled", True)] if trigger else [])
+  assert params.get_bool("DriverMonitoringSessionDisabled") is trigger
 
 
 @pytest.mark.parametrize(('brand', 'openpilot_longitudinal', 'required'), [

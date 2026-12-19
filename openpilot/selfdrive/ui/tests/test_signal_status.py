@@ -42,6 +42,26 @@ def methods(path, names, namespace):
   return namespace
 
 
+def test_c4_cancel_arrows_follow_latch_and_hide_on_lost_data(display):
+  _, rl, ui = display
+  ui.sm['carState'] = NS(autoBlinkerPaused=False, cruiseCancelState=True)
+  ui.sm.valid = {'carState': True}
+  ui.sm.alive = {'carState': True}
+  draw = methods(ROOT/'mici/onroad/hud_renderer.py', {'_draw_cancel_arrows'}, dict(ui_state=ui, rl=rl))['_draw_cancel_arrows']
+  hud = NS(_can_draw_top_icons=True, _txt_wheel=NS(width=80))
+  rect = NS(x=10, y=20)
+  for cancelled in (True, False):
+    ui.sm['carState'].autoBlinkerPaused = cancelled
+    draw(hud, rect)
+    lines = [c.args for c in rl.draw_line_ex.call_args_list if c.args[2] == 2]
+    assert {a.x for a, b, _, _ in lines if a.y == b.y} == {46, 90}
+    assert all((ink[0] > ink[1]) == cancelled for _, _, _, ink in lines)
+    rl.reset_mock()
+  ui.sm.alive['carState'] = False
+  draw(hud, rect)
+  rl.draw_line_ex.assert_not_called()
+
+
 def test_pause_is_gray_with_two_bars_and_requires_live_plan(display):
   module, rl, ui = display
   assert module.signal_detection_paused(ui.sm)

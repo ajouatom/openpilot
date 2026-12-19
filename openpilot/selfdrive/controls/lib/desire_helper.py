@@ -545,7 +545,7 @@ class DesireHelper:
       indicator_now = time.monotonic()
       # Reset parking maneuver evidence while CANCEL is latched. Keep updating
       # lamp isolation so an OEM one-touch tail cannot become a steering request.
-      lamp_busy = getattr(carstate, 'cruiseCancelState', False) or self.lane_change_state in (
+      lamp_busy = getattr(carstate, 'autoBlinkerPaused', False) or self.lane_change_state in (
         LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
       self.boundary_indicator.update(indicator_now, carstate, modeldata,
         enabled=self.boundary_indicator_enabled, valid=indicator_valid,

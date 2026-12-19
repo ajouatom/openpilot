@@ -87,8 +87,10 @@ class CancelPressSequence:
   """Detect three deliberate physical cancel presses within one time window."""
   REQUIRED_PRESSES = 3
   WINDOW_SECONDS = 3.0
+  HYUNDAI_WINDOW = 0.5
 
-  def __init__(self):
+  def __init__(self, hyundai=False):
+    self.window = self.HYUNDAI_WINDOW if hyundai else self.WINDOW_SECONDS
     self.press_count = 0
     self.first_press_time = -math.inf
     self.cancel_held = False
@@ -124,7 +126,7 @@ class CancelPressSequence:
         continue
 
       elapsed = event_time - self.first_press_time
-      if self.press_count == 0 or elapsed < 0 or elapsed > self.WINDOW_SECONDS:
+      if self.press_count == 0 or elapsed < 0 or elapsed > self.window:
         self.press_count = 1
         self.first_press_time = event_time
       else:
@@ -183,6 +185,36 @@ class AutomaticCancelFilter:
       else:
         filtered.append((kind, pressed))
     return filtered
+
+
+class BlinkerCancel:
+  """Keep the lamp preference separate from cruise disengagement and DM."""
+  def __init__(self):
+    self.sequence = CancelPressSequence(hyundai=True)
+    self.echo = AutomaticCancelFilter()
+    self.paused = False
+    self.camera_paused = False
+    self.last_time = -math.inf
+
+  def update(self, now, buttons, valid):
+    seq = self.sequence
+    if not valid or not 0 <= now - self.last_time < .25:
+      seq.reset_input_stream()
+      self.echo.reset_input_stream()
+    self.last_time = now
+    if not valid:
+      return self.paused
+    if seq.press_count and now > seq.first_press_time + seq.window:
+      if seq.press_count == 1:
+        self.paused = not self.paused
+      elif seq.press_count == 2:
+        self.camera_paused = not self.camera_paused
+      seq._reset_sequence()
+    physical = self.echo.filter_buttons(now, buttons) if buttons else ()
+    if any(kind in InteractionEdges.SPEED_BUTTONS and pressed for kind, pressed in physical):
+      self.paused = False
+    seq.update(now, physical)
+    return self.paused
 
 
 class InteractionEdges:

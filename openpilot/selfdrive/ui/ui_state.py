@@ -52,6 +52,7 @@ class UIState:
         "pandaStates",
         "carParams",
         "driverMonitoringState",
+        "driverEncodeIdx",
         "carState",
         "driverStateV2",
         "roadCameraState",
