@@ -32,6 +32,8 @@ pub struct PrepareRead<'a> {
     pub turning: bool,
     pub mode_changed: bool,
     pub geometry: &'a mut dyn Geometry,
+    /// `ModelVSignalDecel` inputs read with the preparation observation.
+    pub course: crate::signal::course::Frame,
 }
 /// Acquisition occurs at the same owner phases as source, after any parameter
 /// I/O and immediately before the corresponding state machine is evaluated.
@@ -69,6 +71,7 @@ impl SignalSource for Signals<'_> {
             turning: self.turning,
             mode_changed: false,
             geometry: self.geometry,
+            course: crate::signal::course::Frame::default(),
         })
     }
 }
@@ -176,8 +179,10 @@ impl CarrotPlanner {
         let Some(s) = signals else {
             self.prepare_decision = None;
             self.prepare_control_active = false;
+            self.course_frame = None;
             return;
         };
+        self.course_frame = Some(s.course.clone());
         if s.mode_changed {
             self.stop_prepare.reset_mode();
         }

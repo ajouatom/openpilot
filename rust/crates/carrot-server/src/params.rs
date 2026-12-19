@@ -15,8 +15,9 @@ pub fn internal_session(name: &str) -> bool {
     )
 }
 
+/// carrot-wip `BACKUP_EXCLUDED_PARAMS`: also kept out of setting profiles.
 pub fn backup_excluded(name: &str) -> bool {
-    internal_session(name) || name == "DriverMonitoringEnabled"
+    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
 }
 
 pub fn filter_backup(values: &Value) -> Result<Value, Error> {

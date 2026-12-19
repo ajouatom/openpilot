@@ -244,25 +244,70 @@ impl LongitudinalPlanner {
             }
         }
         if signal_owner {
-            self.apply_signal_constraints(&crate::signal::longitudinal::Input {
-                now: mono_clock(),
-                dt: self.dt,
-                prepare_active: carrot.prepare_decision.as_ref().is_some_and(|d| d.active),
-                control_active: carrot.prepare_control_active,
-                hold: !crate::signal::start::departed_signal_stop(car.v_ego)
-                    && carrot.start_decision.as_ref().is_some_and(|d| d.hold),
-                reset,
-                gas: car.gas_pressed,
-                brake: car.brake_pressed,
-                acc: self.mpc.mode == PlannerMode::Acc,
-                lead_one: input.carrot.radar.lead_one.status,
-                lead_two: input.carrot.radar.lead_two.status,
-                lead_one_distance: input.carrot.radar.lead_one.d_rel,
-                lead_two_distance: input.carrot.radar.lead_two.d_rel,
-                soft_hold_active: car.soft_hold_active,
-                ego_speed: car.v_ego,
-                ego_accel: car.a_ego,
-            });
+            // carrot-wip `apply_signal_stop_prepare`: the closed-course model
+            // speed trial runs only when nothing else owns the target.
+            let mut course = self.model_course.take();
+            let traffic = self
+                .stop_line_decision
+                .as_ref()
+                .is_some_and(|d| d.active || d.warn || d.fault);
+            let planner_blocked = reset
+                || self.fcw
+                || self.mpc.mode != PlannerMode::Acc
+                || traffic
+                || self.mpc.solution_status != 0
+                || self.mpc.source != MpcSource::Cruise;
+            let now = mono_clock();
+            let view = crate::signal::course::View {
+                carrot,
+                car,
+                model: input.carrot.model,
+                radar: input.carrot.radar,
+                model_ns: input.carrot.model_ns,
+                can_valid: input.tesla.can_valid,
+                drive: input.tesla.drive,
+                enabled: input.enabled,
+                experimental: input.experimental,
+                force_decel: input.force_deceleration,
+                long_active: input.long_active_checks,
+            };
+            let mut switch = || parameters.integer("ModelVSignalDecel").ok().map(|v| v != 0);
+            let step = |accel: f64, s: crate::signal::longitudinal::CourseStep| {
+                let Some(session) = course.as_mut() else {
+                    return accel;
+                };
+                let blocked = s.prepare_active
+                    || planner_blocked
+                    || s.should_stop
+                    || s.coasting > 0.
+                    || !(0. < s.elapsed && s.elapsed <= crate::signal::course::MAX_GAP_S);
+                session.limit(&mut switch, &view, accel, s.previous, now, blocked)
+            };
+            self.apply_signal_constraints(
+                &crate::signal::longitudinal::Input {
+                    now,
+                    dt: self.dt,
+                    prepare_active: carrot.prepare_decision.as_ref().is_some_and(|d| d.active),
+                    control_active: carrot.prepare_control_active,
+                    hold: !crate::signal::start::departed_signal_stop(car.v_ego)
+                        && carrot.start_decision.as_ref().is_some_and(|d| d.hold),
+                    reset,
+                    gas: car.gas_pressed,
+                    brake: car.brake_pressed,
+                    acc: self.mpc.mode == PlannerMode::Acc,
+                    lead_one: input.carrot.radar.lead_one.status,
+                    lead_two: input.carrot.radar.lead_two.status,
+                    lead_one_distance: input.carrot.radar.lead_one.d_rel,
+                    lead_two_distance: input.carrot.radar.lead_two.d_rel,
+                    soft_hold_active: car.soft_hold_active,
+                    ego_speed: car.v_ego,
+                    ego_accel: car.a_ego,
+                },
+                step,
+            );
+            self.model_course = course;
+        } else {
+            self.model_course_active = false;
         }
         Ok(warning)
     }

@@ -318,6 +318,8 @@ impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
             observation = None;
         }
         let mut turning = true;
+        let mut yaw = None;
+        let mut rate_uncertain = true;
         if self.runtime.prepare.enabled() {
             if self.runtime.extra.is_none() {
                 self.runtime.extra = Some(SubMaster::for_runtime(
@@ -339,6 +341,8 @@ impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
                 .flatten();
             if let Some(g) = current {
                 turning = g.turning;
+                yaw = g.yaw.is_finite().then_some(g.yaw);
+                rate_uncertain = g.rate_uncertain;
                 self.geometry.0 = Some(Geometry {
                     focal: g.focal,
                     rpy: g.rpy,
@@ -365,6 +369,31 @@ impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
                 "extra":self.runtime.extra.as_ref().map(|v|validation_services(&v.state)),
             }),
         )?;
+        // carrot-wip `course_observation`: mode 2, an enabled, valid driving
+        // context and a certain yaw rate.
+        let course_now = self.clock.monotonic();
+        let course = crate::signal::course::Frame {
+            actuate: mode.actuate(),
+            observation: (mode.actuate()
+                && context.enabled
+                && context.valid
+                && context.drive
+                && yaw.is_some()
+                && !rate_uncertain)
+                .then(|| observation.clone())
+                .flatten(),
+            yaw_deg_s: yaw,
+            fresh: [
+                "carState",
+                "carControl",
+                "radarState",
+                "modelV2",
+                "selfdriveState",
+                "controlsState",
+            ]
+            .iter()
+            .all(|s| service(self.views.0, s).fresh(course_now, crate::signal::course::MAX_GAP_S)),
+        };
         Ok(PrepareRead {
             context,
             observation,
@@ -372,6 +401,7 @@ impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
             turning,
             mode_changed,
             geometry: &mut self.geometry,
+            course,
         })
     }
     fn record_start(

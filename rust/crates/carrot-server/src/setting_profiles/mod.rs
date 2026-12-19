@@ -80,6 +80,9 @@ impl<'a> ProfileStore<'a> {
                 continue;
             }
             let name = Value::Text(key.clone()).string()?;
+            if crate::params::backup_excluded(&name) {
+                continue;
+            }
             let default = if definition.has("default") {
                 definition.get("default").clone()
             } else {

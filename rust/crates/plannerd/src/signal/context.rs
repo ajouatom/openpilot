@@ -24,6 +24,10 @@ pub struct GeometryContext {
     pub focal: f64,
     pub rpy: [f64; 3],
     pub turning: bool,
+    /// Yaw rate (deg/s) in the calibrated frame and whether its standard
+    /// deviation exceeds 2 deg/s (`ModelVSignalDecel`).
+    pub yaw: f64,
+    pub rate_uncertain: bool,
 }
 /// Focal length (px) of the 1344x760 signal view: the OS04C10 road camera
 /// natively; the 1928x1208 AR0231/OX03C10 camera (focal 2648) after
@@ -78,6 +82,8 @@ impl Context {
             focal: focal(&self.sensor)?,
             rpy,
             turning: yaw.abs() > 1.5 || std > 2.,
+            yaw,
+            rate_uncertain: std > 2.,
         })
     }
 }

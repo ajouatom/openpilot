@@ -93,6 +93,9 @@ impl Planner {
         if let Some(status) = warning {
             output.warning(format!("Long mpc reset, solution_status: {status}"))?;
         }
+        for fields in self.longitudinal.take_course_events() {
+            output.event("signalModelCourse", fields)?;
+        }
         if self.longitudinal.fcw {
             output.info("FCW triggered".into())?;
         }
