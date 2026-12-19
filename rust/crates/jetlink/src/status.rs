@@ -441,11 +441,7 @@ pub fn badge(saved: &Value, link: &Value, model: &Value, now: f64) -> Option<Bad
         }
     }
     if truth(&model["active"]) {
-        return Some(if label == "jetSON" {
-            Badge::new(format!("{label} 사용 중"), "active")
-        } else {
-            Badge::new(label, "active")
-        });
+        return Some(Badge::new(label, "active"));
     }
     // Connecting and loading always have a progress text.
     let progress = preparation_text(link, model);
@@ -624,8 +620,8 @@ mod badge_tests {
             pair("jetSON 모델 전환 대기", "loading")
         );
         model["active"] = json!(true);
-        assert_eq!(shown(&value, &model, 20.), pair("jetSON 사용 중", "active"));
-        // Other hosts keep their bare label while driving.
+        assert_eq!(shown(&value, &model, 20.), pair("jetSON", "active"));
+        // All active hosts use their bare label.
         value["peer"] = json!({"carrot_host": "mac"});
         assert_eq!(shown(&value, &model, 20.), pair("MAC", "active"));
     }

@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn bars_fill_the_space_between_the_text_and_the_jetson_badge() {
-        // C4: "SR: 15.8" ends at x 178 (+3), "jetSON 사용 중" starts at x 259 (-3)
+        // C4: "SR: 15.8" ends at x 178 (+3), "jetSON" starts at x 259 (-3)
         let bars = layout(181.0, 256.0, 8).unwrap();
         // the box reaches the badge gap exactly
         assert!((181.0 + bars.width - 256.0).abs() < 1e-6);
