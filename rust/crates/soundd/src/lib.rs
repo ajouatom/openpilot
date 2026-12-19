@@ -1,5 +1,6 @@
 //! Native policy and sample generation from selfdrive/ui/soundd.py.
 pub mod assets;
+mod atc_bsd;
 pub mod policy;
 pub mod runtime;
 pub mod settings;

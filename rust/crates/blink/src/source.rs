@@ -7,13 +7,14 @@
 //! boundary edges and a confirmed voice lane change. TBT, boundary and
 //! observation intents are off in SPAS mode, as in carrot.
 use super::{
-    display::{DisplayInput, Publisher},
+    display::{AtcHold, DisplayInput, Publisher},
     observed::{self, BoundaryEvents, LowSpeedOwnership, ObservationFeedback, ObservationSignals},
     policy::{AutomaticInput, AutomaticSignals, Command, Hold, Policy, PolicyInput},
     remote::{Remote, RUNTIME},
     snapshot,
     tbt::{right_front_clear, Nav, TbtBlinker, TbtInput},
-    turn_journey::Travel,
+    turn_cancel::{self, TurnCancel},
+    turn_journey::{navigation_distance, Travel},
     voice::VoiceLaneSignal,
     Side,
 };
@@ -97,6 +98,9 @@ pub struct Worker {
     native_hold: bool,
     policy: Policy,
     automatic: AutomaticSignals,
+    turn_cancel: TurnCancel,
+    cancelled_turn: Option<Side>,
+    spas_turn: Option<Side>,
     travel: Travel,
     remote: Remote,
     tbt: TbtBlinker,
@@ -104,6 +108,7 @@ pub struct Worker {
     observation: ObservationSignals,
     low_speed: LowSpeedOwnership,
     display: Publisher,
+    display_atc: AtcHold,
     voice: VoiceLaneSignal,
     voice_tap: ObservationFeedback,
     observation_feedback: ObservationFeedback,
@@ -235,6 +240,9 @@ impl Worker {
             front_radar,
             policy: Policy::new(),
             automatic: AutomaticSignals::new(),
+            turn_cancel: TurnCancel::default(),
+            cancelled_turn: None,
+            spas_turn: None,
             travel: Travel::default(),
             remote: Remote::default(),
             tbt: TbtBlinker::default(),
@@ -242,6 +250,7 @@ impl Worker {
             observation: ObservationSignals::new(journal),
             low_speed: LowSpeedOwnership::default(),
             display: Publisher::default(),
+            display_atc: AtcHold::default(),
             voice: VoiceLaneSignal::default(),
             voice_tap: ObservationFeedback::default(),
             observation_feedback: ObservationFeedback::default(),
@@ -261,11 +270,37 @@ fn event_of<'a>(topic: Option<&'a Topic>) -> Option<event::Reader<'a>> {
 }
 
 impl Worker {
+    /// SPAS solo drives the model's lamp request directly, outside Policy.
+    pub fn set_spas_turn(&mut self, side: Option<Side>) {
+        self.spas_turn = side;
+    }
+
+    pub fn cancelled_turn(&self) -> Option<Side> {
+        self.cancelled_turn
+    }
+
     /// Runs one worker cycle when 50 ms have passed; `record` keeps the last
     /// result otherwise, as the transport keeps the worker's latest message.
     /// `car_fresh` is carState freshness (card passes its own state: true).
-    #[allow(clippy::too_many_lines)]
     pub fn update(
+        &mut self,
+        now: f64,
+        cs: car_state::Reader<'_>,
+        car_fresh: bool,
+        subs: &Subscribers,
+        settings: &Params,
+        feedback: &Feedback,
+    ) -> Result<(), crate::Error> {
+        let result = self.update_cycle(now, cs, car_fresh, subs, settings, feedback);
+        if result.is_err() {
+            self.display_atc.invalidate();
+            self.display.invalidate_atc();
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn update_cycle(
         &mut self,
         now: f64,
         cs: car_state::Reader<'_>,
@@ -354,6 +389,7 @@ impl Worker {
             event::Which::CarrotMan(v) => v.ok(),
             _ => None,
         });
+        let model_meta = model_reader.map(|md| md.get_meta()).transpose()?;
         let snapshot = model_reader.map(snapshot::model).transpose()?;
         let heading = topic("livePose")
             .filter(|t| fresh_topic(t, now, 0.35))
@@ -370,16 +406,21 @@ impl Worker {
                 }
                 _ => None,
             });
-        let mut auto = None;
-        if let (true, Some(md), Some(cm), Some(ss)) = (auto_fresh, model_reader, carrot, selfdrive)
+        let (mut auto, mut lane) = (None, None);
+        let previous_turn = self.automatic.direction;
+        let active_before = self.automatic.journey.remaining(travelled);
+        let nav_code = carrot
+            .filter(|_| carrot_topic.is_some_and(|t| fresh_topic(t, now, 0.35)))
+            .map(|cm| cm.get_x_turn_info());
+        let navigation = nav_code
+            .and_then(turn_cancel::turn_side)
+            .zip(carrot.map(|cm| f64::from(cm.get_x_dist_to_turn())));
+        if let (true, Some(meta), Some(cm), Some(ss)) = (auto_fresh, model_meta, carrot, selfdrive)
         {
-            let meta = md.get_meta()?;
             let atc_type = cm.get_atc_type()?.to_str()?.to_owned();
-            let lane = if meta.get_auto_turn_signal_lane_change() && lat_active {
-                side(meta.get_auto_turn_signal()?)
-            } else {
-                None
-            };
+            if meta.get_auto_turn_signal_lane_change() && lat_active {
+                lane = side(meta.get_auto_turn_signal()?);
+            }
             auto = self.automatic.update(AutomaticInput {
                 now,
                 mode,
@@ -392,13 +433,13 @@ impl Worker {
                 speed: f64::from(cs.get_v_ego()),
                 angle: f64::from(cs.get_steering_angle_deg()),
                 heading,
-                distance: Some(f64::from(cm.get_x_dist_to_turn())),
+                distance: navigation_distance(navigation, &atc_type),
                 position: None,
                 target: None,
                 travel: travelled,
                 use_travel: true,
-                pressed: cs.get_steering_pressed(),
-                torque: f64::from(cs.get_steering_torque()),
+                pressed: car.steering_pressed,
+                torque: car.steering_torque,
             });
         } else {
             self.automatic.update(AutomaticInput {
@@ -422,6 +463,67 @@ impl Worker {
                 torque: 0.,
             });
         }
+        let model_atc_lane = model_meta.is_some_and(|meta| meta.get_atc_lane_change());
+        let driver_signal = car.blinker_lever != 0
+            || (car.turn_signal_driver_valid && car.turn_signal_driver_direction != 0)
+            || (car.left_blinker && car.right_blinker)
+            || model_meta.is_some_and(|meta| meta.get_lever_turn());
+        let held_turn = self
+            .policy
+            .hold
+            .as_ref()
+            .filter(|hold| {
+                self.voice.hold_id.as_deref() != Some(hold.id.as_str())
+                    && (hold.source == "turn"
+                        || (hold.source == "lane"
+                            && model_atc_lane
+                            && navigation
+                                .is_some_and(|(direction, _)| direction == hold.direction)
+                            && !matches!(self.tbt.phase, "waiting" | "changing" | "finishing")))
+            })
+            .map(|hold| hold.direction);
+        self.cancelled_turn = self.turn_cancel.update(turn_cancel::Input {
+            now,
+            navigation,
+            requested: self.spas_turn.or(held_turn),
+            active: active_before,
+            aborted: previous_turn.filter(|_| self.automatic.reason == "driver_opposite"),
+            speed: car.v_ego,
+            valid: ok && gear == "drive",
+            standstill: car.standstill,
+            pressed: car.steering_pressed && !driver_signal,
+            torque: car.steering_torque,
+            angle: car.steering_angle_deg,
+        });
+        if let Some(cancelled) = self.cancelled_turn {
+            if self.automatic.direction == Some(cancelled)
+                && !self
+                    .turn_cancel
+                    .distinct_cue(self.automatic.journey.remaining(travelled), navigation)
+            {
+                self.automatic.journey.cancel_current();
+                self.automatic.direction = None;
+            }
+            // Use ATC provenance for preparation lanes. Explicit commands,
+            // observations and the separate TBT add-on are selected below.
+            let same_atc_lane = model_atc_lane
+                && nav_code.is_none_or(|code| {
+                    code <= 0 || turn_cancel::turn_side(code) == Some(cancelled)
+                });
+            if auto.as_ref().is_some_and(|(kind, direction)| {
+                *direction == cancelled && (kind == "turn" || (kind == "lane" && same_atc_lane))
+            }) {
+                auto = lane
+                    .filter(|&direction| auto_valid && (direction != cancelled || !same_atc_lane))
+                    .map(|direction| ("lane".to_owned(), direction));
+                self.automatic.reason = "driver_opposite";
+            } else if held_turn == Some(cancelled) {
+                self.automatic.reason = "driver_opposite";
+            }
+        }
+        let mut selected_atc = auto
+            .as_ref()
+            .is_some_and(|(kind, _)| kind == "turn" || (kind == "lane" && model_atc_lane));
         // The ATC add-on lights the real right indicator; its CAN feedback
         // goes through the unchanged driver-blinker lane-change path.
         // carrot bd6e53745: only a fresh, explicit motorway/expressway category
@@ -528,6 +630,7 @@ impl Worker {
                     .ready(now, started, meta, &mut |v| record_ownership(now, v))
             {
                 auto = Some((kind.to_owned(), direction));
+                selected_atc = false;
             }
         }
         let model_fresh = model_topic.is_some();
@@ -618,7 +721,10 @@ impl Worker {
         );
         if voice_auto.is_some() {
             auto = voice_auto;
+            selected_atc = false;
         }
+        let atc_request = auto.as_ref().filter(|_| selected_atc).cloned();
+        let previous_hold_id = self.policy.hold.as_ref().map(|hold| hold.id.clone());
         let local_observation = auto.as_ref().is_some_and(|a| a.0 == "observation")
             || (auto.is_none()
                 && self
@@ -690,14 +796,15 @@ impl Worker {
                 peer_override && !tbt_turn_hold,
             )
             .cloned();
-        let acknowledged = hold.as_ref().is_some_and(|h| {
+        let exact_ack = |h: &Hold| {
             peer_fresh
                 && feedback.accepted_id.as_deref() == Some(h.id.as_str())
                 && matches!(
                     feedback.state,
                     "ready" | "waiting" | "waiting_previous_signal"
                 )
-        }) || continuing_turn;
+        };
+        let acknowledged = hold.as_ref().is_some_and(exact_ack) || continuing_turn;
         let (left, right) = (cs.get_left_blinker(), cs.get_right_blinker());
         if !acknowledged {
             if self.activated_id.is_some() {
@@ -730,15 +837,15 @@ impl Worker {
             self.automatic.journey.cancelled_until = now + 3.;
         }
         let mut hold = hold;
-        if !spas
+        let relit = !spas
             && self.policy.relight(
                 now,
                 self.activated_id.as_deref(),
                 acknowledged && !peer_override,
                 (left, right),
                 auto_valid && self.automatic.direction.is_some() && feedback.state == "ready",
-            )
-        {
+            );
+        if relit {
             hold.clone_from(&self.policy.hold);
             self.activated_id = None;
         }
@@ -777,6 +884,24 @@ impl Worker {
         } else {
             "missing"
         };
+        let atc_hold = hold.as_ref().filter(|hold| {
+            atc_request.as_ref().is_some_and(|(kind, direction)| {
+                hold.source == *kind && hold.direction == *direction
+            }) && self.voice.hold_id.as_deref() != Some(hold.id.as_str())
+        });
+        let (lamp, opposite) = atc_hold.map_or((false, false), |hold| match hold.direction {
+            Side::Left => (left, right),
+            Side::Right => (right, left),
+        });
+        let atc_ack = auto_valid
+            && carrot_short
+            && !driver_signal
+            && taps.is_empty()
+            && !opposite
+            && atc_hold.is_some_and(exact_ack);
+        let atc_hold_id =
+            self.display_atc
+                .update(atc_hold, previous_hold_id.as_deref(), relit, atc_ack, lamp);
         self.display.update(DisplayInput {
             now,
             mode,
@@ -787,6 +912,7 @@ impl Worker {
             activated: hold
                 .as_ref()
                 .is_some_and(|h| self.activated_id.as_deref() == Some(&h.id)),
+            atc_hold_id,
             peer,
             automatic_reason: self.automatic.reason,
             tbt_phase: self.tbt.phase,
@@ -795,6 +921,7 @@ impl Worker {
             front_clear,
             observed_source: &observed_source,
             auto_valid,
+            cancelled_turn: self.cancelled_turn,
             atc_type: if auto_fresh {
                 nav.as_ref().map_or("", |n| n.atc_type.as_str())
             } else {
