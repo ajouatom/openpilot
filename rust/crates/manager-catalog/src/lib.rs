@@ -154,7 +154,12 @@ impl Predicate {
             Always => true,
             Onroad => started,
             Offroad => !started,
-            Updated => params.get_bool("SoftwareMenu")?,
+            // updated exits at once when DisableUpdates is set. Since updated also
+            // runs onroad (#346), the manager then restarted it every loop, and a
+            // sample taken just after it exited raised processNotRunning ("TAKE
+            // CONTROL IMMEDIATELY") while driving. With updates disabled there is
+            // nothing for it to do, so it is not started at all.
+            Updated => params.get_bool("SoftwareMenu")? && !params.get_bool("DisableUpdates")?,
             DriverMonitoring => started || params.get_bool("IsDriverViewEnabled")?,
             DriverMonitoringModel => {
                 (started
