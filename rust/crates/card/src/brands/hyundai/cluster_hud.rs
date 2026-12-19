@@ -237,7 +237,7 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
         display.alerts(data, ccnc, i.enabled, i.frame)?;
     }
     cluster_fields::driver_monitoring_alert(data, i.dm_alert, &stock)?;
-    display.gap_popup(data, ccnc, hdp, i.gap, i.frame);
+    display.gap_popup(data, ccnc, (hdp, i.main_enabled), i.gap, i.frame);
     // An unseen line is drawn as nothing (14), a dashed camera line dashed.
     let lane_display = ccnc.display && !ccnc.lane_wip_car;
     let mut seen = i.lane_visible;
@@ -357,6 +357,7 @@ mod tests {
     fn input(candidate: &str) -> HudInput {
         HudInput {
             gap: 4.,
+            main_enabled: true,
             ccnc: CcncInput::for_car(candidate),
             ..Default::default()
         }
@@ -398,6 +399,27 @@ mod tests {
             assert_eq!(data["DISTANCE"], gap);
             assert_eq!(data["ALERTS_3"], popup, "frame {frame}");
         }
+    }
+
+    #[test]
+    fn tucson_gap_popup_needs_cruise_main_on() {
+        let mut display = CcncDisplay::default();
+        let mut i = input("HYUNDAI_TUCSON_4TH_GEN");
+        i.main_enabled = false;
+        for (frame, gap) in [(0, 4.), (5, 3.), (10, 2.)] {
+            i.frame = frame;
+            i.gap = gap;
+            assert_eq!(
+                render(&mut display, &i, &[])["ALERTS_3"],
+                0.,
+                "frame {frame}"
+            );
+        }
+        // Main on again: the next change pops up as before.
+        i.main_enabled = true;
+        i.frame = 15;
+        i.gap = 1.;
+        assert_eq!(render(&mut display, &i, &[])["ALERTS_3"], 7.);
     }
 
     #[test]

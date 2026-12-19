@@ -226,7 +226,7 @@ impl CcncDisplay {
         &mut self,
         data: &mut Values,
         input: &CcncInput,
-        hdp: bool,
+        (hdp, main_on): (bool, bool),
         bars: f64,
         frame: u32,
     ) {
@@ -237,7 +237,9 @@ impl CcncDisplay {
             return;
         }
         let changed = self.gap_bars.replace(bars).is_some_and(|last| last != bars);
-        if !hdp && !input.gap_popup_without_hdp {
+        // Without HDP (Tucson NX4) only while cruise main is on: a gap
+        // changed from the web or Bluetooth while parked shows nothing.
+        if !hdp && !(input.gap_popup_without_hdp && main_on) {
             self.gap_popup_since = None;
             return;
         }
