@@ -20,6 +20,11 @@ mod input_permissions;
 mod ipc;
 mod journal;
 mod learning;
+#[expect(
+    unsafe_code,
+    reason = "audited Linux RFCOMM socket boundary: std and rustix build no sockaddr_rc"
+)]
+pub mod rfcomm_kernel;
 pub mod runtime;
 mod token;
 mod touch;

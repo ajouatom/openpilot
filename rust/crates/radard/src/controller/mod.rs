@@ -108,6 +108,10 @@ pub struct Controller<P: CutOutPredictor = Predictor> {
     pub _vision_transition_previous: Option<(f64, Lead)>,
     #[serde(skip)]
     pub _vision_transition_since_s: f64,
+    /// RadarCutInLoadShed (joongyu01): set by radard each frame while it is
+    /// falling behind (`load_shed::CutInLoadShed`).
+    #[serde(skip)]
+    pub cutin_load_shed: bool,
 }
 
 fn serialize_associator<S: serde::Serializer>(
@@ -170,6 +174,7 @@ impl<P: CutOutPredictor> Controller<P> {
             _vision_transition_radar: None,
             _vision_transition_previous: None,
             _vision_transition_since_s: 0.,
+            cutin_load_shed: false,
         }
     }
     fn reset_motion_pipeline(&mut self) {

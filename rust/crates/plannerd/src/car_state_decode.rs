@@ -22,5 +22,6 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         use_lane_line_speed: f64::from(value.get_use_lane_line_speed()),
         v_cruise: f64::from(value.get_v_cruise()),
         v_cruise_cluster: f64::from(value.get_v_cruise_cluster()),
+        paddle_stop_active: value.get_paddle_stop_active(),
     }
 }

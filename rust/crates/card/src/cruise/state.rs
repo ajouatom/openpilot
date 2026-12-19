@@ -52,6 +52,14 @@ pub(super) struct CruiseState {
     /// (0 = none) and frames without a stop request since (carrot PR580).
     pub _paddle_resume_kph: f64,
     pub _paddle_resume_cnt: u32,
+    /// `_paddle_highway`: navigation says motorway, so paddle stop requests
+    /// are ignored.
+    #[serde(skip)]
+    pub paddle_highway: bool,
+    /// `_last_engaged_kph`: the set speed last used while engaged (0 none);
+    /// a RES+ engage returns to it.
+    #[serde(skip)]
+    pub last_engaged_kph: Number,
     pub carrot_cruise_active: bool,
     #[serde(rename = "xState")]
     pub x_state: i32,
@@ -66,6 +74,26 @@ pub(super) struct CruiseState {
     pub road_limit_kph: f64,
     #[serde(rename = "nRoadLimitSpeed_last")]
     pub n_road_limit_speed_last: f64,
+    /// joongyu01/carrot-wip-dev `_road_limit_live`: the navigation app or
+    /// KISA refreshed the limit recently (carrotMan.activeCarrot 1 or 2,
+    /// or an external route).
+    /// carrot keeps the last limit (boot 30) after its source goes quiet.
+    #[serde(skip)]
+    pub road_limit_live: bool,
+    /// `AutoRoadSpeedOnEngage`: a RES+ / SET- engage starts at the road
+    /// speed limit.
+    #[serde(skip)]
+    pub auto_road_speed_on_engage: bool,
+    /// The last road-limit sign the cluster showed (km/h, 0 none) and the
+    /// metres it is still kept for after the sign went blank.
+    #[serde(skip)]
+    pub cluster_limit_kph: f64,
+    #[serde(skip)]
+    pub cluster_limit_hold_m: f64,
+    /// bc8ab1bf6 `_speed_up_limit`: the live road limit, else the cluster
+    /// sign (0 unknown); it caps the model speed-up.
+    #[serde(skip)]
+    pub speed_up_limit: f64,
     pub carrot_cmd_index_last: i32,
     pub carrot_cmd_index: i32,
     pub carrot_cmd: String,
@@ -160,6 +188,8 @@ impl CruiseState {
             _paddle_decel_active: false,
             _paddle_resume_kph: 0.,
             _paddle_resume_cnt: 0,
+            paddle_highway: false,
+            last_engaged_kph: Number::int(0.),
             carrot_cruise_active: false,
             x_state: 0,
             traffic_state: 0,
@@ -168,6 +198,11 @@ impl CruiseState {
             desired_speed: 250.,
             road_limit_kph: 30.,
             n_road_limit_speed_last: 30.,
+            road_limit_live: false,
+            auto_road_speed_on_engage: false,
+            cluster_limit_kph: 0.,
+            cluster_limit_hold_m: 0.,
+            speed_up_limit: 0.,
             carrot_cmd_index_last: 0,
             carrot_cmd_index: 0,
             carrot_cmd: String::new(),

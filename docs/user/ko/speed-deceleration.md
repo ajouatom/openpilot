@@ -74,7 +74,7 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 <a id="speed-camera"></a>
 ## 1. 과속카메라
 
-관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
+관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -191,6 +191,16 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
 이 값은 계기판 오차나 법적 허용 범위를 보장하는 설정이 아닙니다. 제한속도 정보 자체가 잘못되면 계산 결과도 잘못됩니다.
 
+### `GpsSpeedCalib`
+
+GPS 실제 속도 보정입니다. 기본값은 꺼짐입니다. 바퀴로 잰 차량 속도와 GPS 속도의 차이를 학습해 실제 속도를 구합니다. 학습은 이 설정과 관계없이 주행할 때마다 이어지고, 이 설정은 학습한 값을 쓸지만 정합니다.
+
+켜면 C4 주행 화면의 현재 속도 아래에 실제 속도를 작게 표시하고, 학습이 끝나기 전에는 오른쪽 위에 `속도 보정 중 N%` 배지를 띄웁니다. 과속카메라·구간단속 감속은 실제 속도가 목표속도가 되도록 맞춥니다. 그래서 카메라를 지나는 속도가 올라갑니다(예: 약 6%, `AutoNaviSpeedSafetyFactor`가 105%면 실제 속도로 105%). 크루즈·커브·과속방지턱 목표는 바뀌지 않으며, 학습이 끝나기 전에는 감속도 그대로입니다. `VehicleNaviSectionAvgControl`을 켜면 순정 내비 구간단속 목표는 그 설정에 맡기고 바꾸지 않습니다.
+
+학습은 GPS가 잘 잡히는 곳(정확도 5m 이내)에서 36km/h 이상으로 정속(가감속 ±0.3m/s² 이내)·직선(조향 5° 이내)·평지(경사 2% 이내) 주행할 때만 합니다. 샘플 300개(고속 정속 약 5분)부터 값이 생기고, 1분마다 저장되며 모든 주행이 누적됩니다. 타이어나 공기압이 바뀌면 약 6시간 주행 뒤 새 값으로 넘어갑니다.
+
+학습 상태와 오차는 Carrot Web의 캘리브레이션 상태 창에서 확인합니다. 실차 검증 전 기능이므로 켠 뒤에는 카메라 앞 감속 속도를 직접 확인하세요.
+
 ### `AutoNaviSpeedCtrlEnd`
 
 이 값은 카메라를 지난 뒤 몇 초 동안 감속한다는 뜻이 아닙니다. 코드에서는 목표속도로 달릴 때의 거리 여유를 계산합니다.
@@ -247,7 +257,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 <a id="road-speed-limit"></a>
 ## 2. 도로 제한속도
 
-관련 설정은 `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`입니다. 카메라 이벤트 감속과 달리 도로의 현재 제한속도를 크루즈 설정속도 또는 최종 속도 후보에 반영합니다.
+관련 설정은 `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoRoadSpeedOnEngage`, `AutoSpeedUptoRoadSpeedLimit`입니다. 카메라 이벤트 감속과 달리 도로의 현재 제한속도를 크루즈 설정속도 또는 최종 속도 후보에 반영합니다.
 
 ### `AutoRoadSpeedLimitOffset`
 
@@ -296,6 +306,19 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 
 - `AutoRoadSpeedLimitOffset >= 0`: 제한속도 + 오프셋
 - `AutoRoadSpeedLimitOffset < 0`: 제한속도 × 카메라 안전비율
+
+### `AutoRoadSpeedOnEngage`
+
+크루즈를 켤 때의 시작 속도를 도로 제한속도에 맞춥니다. 기본값은 꺼짐입니다.
+
+- 주행 중 처음 RES(+)로 켤 때 설정속도가 제한속도보다 낮으면 제한속도로 시작합니다.
+- 그 뒤의 RES(+)는 이 설정과 관계없이 직전 설정속도로 돌아갑니다.
+- SET(−)로 켤 때는 현재 속도 대신 제한속도로 시작합니다.
+- 켠 뒤에는 제한속도를 따라가지 않습니다. 제한속도가 바뀔 때의 동작은 `AutoRoadSpeedAdjust`가 정합니다.
+
+제한속도는 내비 앱·외부 경로·차량이 지금 보내는 값을 먼저 씁니다. 그런 값이 없으면 계기판에 보이는 제한속도 표지판 값을 쓰고, 표지판이 사라진 뒤에도 150m를 더 갈 때까지 마지막 값을 씁니다. 표지판 값은 계기판이 이 값을 보내는 현대 계열 CAN-FD 차량에서만 읽습니다. 제한속도를 모르면 끈 것처럼 현재·직전 속도로 시작합니다.
+
+계기판 표지판 값은 이 설정과 관계없이 `ApplyModelSpeed`의 모델 속도 올림 상한(제한속도 × 1.1)에도 쓰입니다. 지금 받는 제한속도가 먼저이고, 없으면 표지판 값, 둘 다 없으면 마지막으로 받은 제한속도를 씁니다.
 
 ### 세 설정을 함께 보는 예
 
@@ -526,6 +549,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 | 카메라 앞에서 너무 늦게 감속 | 이벤트 거리 → `DecelRate` 낮춤 → `CtrlEnd` 높임 |
 | 카메라 목표속도가 예상과 다름 | 수신 제한속도, `SafetyFactor`, 다른 최저속도 후보 |
 | 제한속도 변경에 반응하지 않음 | 유효한 도로 속도, `AutoSpeedUptoRoadSpeedLimit`, `AutoRoadSpeedAdjust` 의존성 |
+| 크루즈를 켜면 제한속도로 시작함 | `AutoRoadSpeedOnEngage` |
 | 방지턱 감속이 없음 | 모드 2 이상, 이벤트 종류, 도로 범주 |
 | 직선에서 커브 감속 | 최종 소스가 비전·경로·모델 중 무엇인지 확인 |
 | 턴 모드 0인데 감속 | `ApplyModelSpeed`, 별도 ATC 확인 |

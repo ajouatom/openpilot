@@ -154,7 +154,15 @@ pub fn text(value: Reader<'_>) -> String {
         | Reader::UInt16(_)
         | Reader::UInt32(_)
         | Reader::UInt64(_) => integer(value).to_string(),
-        Reader::Float32(_) | Reader::Float64(_) => number(value, 0.).to_string(),
+        // Python str(float), as compact_state.py `_text` sends it: "nan" and
+        // "inf" in lower case, a whole number keeps its ".0".
+        // shortcut: exponent forms differ ("1e16" here, "1e+16" in Python); the web parses both alike.
+        Reader::Float32(_) | Reader::Float64(_) => match number(value, 0.) {
+            number if number.is_nan() => "nan".into(),
+            number if number.is_infinite() && number > 0. => "inf".into(),
+            number if number.is_infinite() => "-inf".into(),
+            number => format!("{number:?}"),
+        },
         Reader::Struct(_) | Reader::List(_) | Reader::AnyPointer(_) | Reader::Capability(_) => {
             String::new()
         }

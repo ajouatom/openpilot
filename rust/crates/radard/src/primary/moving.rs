@@ -52,6 +52,10 @@ impl Matcher {
             if holding && !held {
                 continue;
             }
+            if !held && self._fresh_stationary.blocked(point) {
+                // stationary acquisition stays with match_stationary and its confirmation dwell
+                continue;
+            }
             if !(0.5 < point.d_rel && point.d_rel < 180.) {
                 continue;
             }
@@ -127,6 +131,7 @@ impl Matcher {
         } else {
             0
         };
+        self._fresh_stationary.record_selection(&selected.point);
         Some(selected)
     }
 }

@@ -279,6 +279,7 @@
                 "AutoNaviRearCameraHoldDistance",
                 "AutoNaviSpeedDecelRate",
                 "AutoNaviSpeedSafetyFactor",
+                "GpsSpeedCalib",
                 "AutoNaviCountDownMode"
               ]
             },
@@ -290,6 +291,7 @@
               "params": [
                 "AutoRoadSpeedLimitOffset",
                 "AutoRoadSpeedAdjust",
+                "AutoRoadSpeedOnEngage",
                 "AutoSpeedUptoRoadSpeedLimit"
               ]
             },
@@ -331,6 +333,7 @@
               "zh": "信号灯",
               "params": [
                 "TrafficLightDetectMode",
+                "PaddleSignalPriority",
                 "SignalAssistMode",
                 "NooSignalStop",
                 "LeadBrakeLights",
@@ -486,6 +489,8 @@
               "params": [
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
+                "RoundaboutLaneChangeHold",
+                "TunnelLaneChangeHold",
                 "CanfdBlinkerKickNoLever",
                 "CanfdBlinkerKickNoStock",
                 "CanfdBlinkerKickTest",
@@ -533,6 +538,7 @@
           "params": [
             "EnableRadarTracks",
             "RadarTrackFlip",
+            "RadarCutInLoadShed",
             "EnableCornerRadar"
           ]
         },
@@ -566,7 +572,8 @@
           "zh": "设备硬件",
           "params": [
             "CommaPedalEnabled",
-            "HardwareC3xLite"
+            "HardwareC3xLite",
+            "ObdBleDongle"
           ]
         }
       ]
@@ -616,6 +623,7 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "ScreenOn",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]
@@ -2086,13 +2094,13 @@
       "group": "버튼설정",
       "name": "PaddleMode",
       "title": "패들시프트모드(0)",
-      "descr": "0:크루즈ON, 1:크루즈대기, 2:자동감속, 3:CarrotCruise ",
+      "descr": "0:크루즈ON, 1:크루즈대기, 2:자동감속(−패들 정지 요청, +패들 직전 정지 요청 취소, 고속도로에선 동작 안 함), 3:CarrotCruise ",
       "egroup": "BUTN",
       "etitle": "PaddleShift Mode(0)",
-      "edescr": "After Regen paddle, 0:Cruise ON, 1:Cruise Ready, 2: decel & cruise ready, 3: CarrotCruise",
+      "edescr": "After Regen paddle, 0:Cruise ON, 1:Cruise Ready, 2: decel & cruise ready (− paddle asks for a stop, + paddle cancels it; ignored on motorways), 3: CarrotCruise",
       "cgroup": "按键设置",
       "ctitle": "换挡拨片模式(0)",
-      "cdescr": "动能回收拨片后, 0: 巡航开启, 1: 巡航就绪, 2: 减速并巡航就绪, 3: 胡萝卜巡航",
+      "cdescr": "动能回收拨片后, 0: 巡航开启, 1: 巡航就绪, 2: 减速并巡航就绪(−拨片请求停车, +拨片取消刚才的停车请求; 高速公路不动作), 3: 胡萝卜巡航",
       "min": 0,
       "max": 3,
       "default": 1,
@@ -2400,6 +2408,40 @@
       "max": 1,
       "default": 1,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "RoundaboutLaneChangeHold",
+      "title": "CANFD(CCNC) 회전교차로 차선변경 보류",
+      "descr": "순정 계기판에 회전교차로 표지가 뜬 뒤 20초 동안(60km/h 미만일 때만) 차선변경은 운전자가 그쪽으로 핸들 토크를 줄 때만 시작합니다(터널과 같은 규칙). 표지는 5초짜리 신호라 20초로 늘려 잡습니다. 0: 끔, 1: 켬(기본).",
+      "egroup": "START",
+      "etitle": "CANFD(CCNC) Roundabout lane change hold",
+      "edescr": "For 20 s after the stock cluster shows a roundabout sign (below 60 km/h only), a lane change starts only with the driver's steering torque toward that side (same rule as in a tunnel). The sign itself is a 5 s pulse, hence the 20 s hold. 0: off, 1: on (default).",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(CCNC) 环岛变道保留",
+      "cdescr": "原厂仪表显示环岛标志后 20 秒内(仅低于 60km/h), 变道仅在驾驶员向该侧施加方向盘扭矩时开始(与隧道相同)。标志本身只持续 5 秒, 因此延长为 20 秒。0: 关闭, 1: 开启(默认)。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
+      "name": "TunnelLaneChangeHold",
+      "title": "CANFD(CCNC) 터널 차선변경 보류",
+      "descr": "순정 내비가 「차로변경 금지」를 알린 터널에서는 운전자가 핸들을 밀어야만 차선을 바꿉니다. CCNC 차만.\n주의: 단속구간이 아닌 터널도 안내가 뜨면 막힙니다.",
+      "egroup": "START",
+      "etitle": "CANFD(CCNC) Tunnel lane change hold",
+      "edescr": "In tunnels where the stock navigation announced \"no lane change\", the lane change starts only when the driver steers toward it. CCNC cars only.\nCaution: tunnels without enforcement are also held when the notice appears.",
+      "cgroup": "启动设置",
+      "ctitle": "CANFD(CCNC) 隧道变道保留",
+      "cdescr": "原厂导航提示「禁止变道」的隧道中，只有驾驶员向该侧转动方向盘才会变道。仅限 CCNC 车型。\n注意: 非执法区间的隧道只要出现提示也会被阻止。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",
@@ -2766,6 +2808,23 @@
       "default": 0,
       "unit": 10,
       "display_unit": "percent"
+    },
+    {
+      "group": "감속제어",
+      "name": "AutoRoadSpeedOnEngage",
+      "title": "인게이지 시 도로제한속도로 시작",
+      "descr": "주행 중 처음 RES(+)로 켤 때 설정속도가 도로제한속도보다 낮으면 도로제한속도로 시작하고, 두 번째 RES(+)부터는 직전 설정속도로 돌아갑니다. SET(−)로 켤 때는 현재 속도 대신 도로제한속도로 시작합니다. 그 뒤로는 제한속도를 따라가지 않습니다. 제한속도는 순정·외부 내비 값을 먼저 쓰고, 없으면 계기판 표지판 값(사라진 뒤 150 m까지)을 씁니다. 모르면 끈 것처럼 현재·직전 속도로 시작합니다.",
+      "egroup": "CRUISE",
+      "etitle": "Start at road speed limit on engage",
+      "edescr": "The first RES/+ engage of a drive starts at the road speed limit when the set speed would be below it; later RES/+ engages return to the previous set speed. Engaging with SET/- starts at the limit instead of the current speed. The limit is not followed afterwards. The limit comes from the stock or external navigation first, otherwise from the cluster sign (kept for 150 m after it disappears). With no known limit both start at the current / previous speed, as when off.",
+      "cgroup": "巡航设置",
+      "ctitle": "启用时以道路限速起步",
+      "cdescr": "本次驾驶首次用 RES/+ 启用时，若设定速度低于道路限速则以道路限速开始；之后的 RES/+ 回到上次设定速度。用 SET/- 启用时以道路限速代替当前车速起步。之后不跟随限速。限速优先取原厂或外部导航，没有时取仪表限速标志（消失后保持 150 m）。限速未知时与关闭相同，以当前/之前速度起步。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "크루즈",
@@ -3697,6 +3756,23 @@
     },
     {
       "group": "시작",
+      "name": "ObdBleDongle",
+      "title": "OBD 동글(BLE) 수집·타이어 표시",
+      "descr": "OBD 포트에 BLE ELM327 동글을 꽂고 Carrot Web 블루투스 연결 화면에서 ‘OBD2 동글로 사용’으로 고른 C4만 켜세요. 켜면 배터리·모터·타이어 값을 rlog에 남기고, C4 오른쪽 검은 칸과 Carrot Web 주행 화면에 배터리 전압·출력·가용 출력·온도(전기차)와 타이어 압력·온도를 표시합니다.\n주의: 켜 있는 동안 폰 앱은 동글에 연결할 수 없습니다.",
+      "egroup": "START",
+      "etitle": "OBD dongle (BLE) logging & tire display",
+      "edescr": "Turn on only on a C4 with a BLE ELM327 dongle in the OBD port, picked with ‘Use as OBD2 dongle’ on the Carrot Web Bluetooth connections page. When on, battery, motor and tire values are written to rlog, and the C4's black right column and the Carrot Web drive view show battery voltage, power, available power and temperature (EVs) plus tire pressure and temperature.\nCaution: while it is on, the phone app cannot connect to the dongle.",
+      "cgroup": "启动设置",
+      "ctitle": "OBD 适配器(BLE) 采集·轮胎显示",
+      "cdescr": "仅在 OBD 接口插有 BLE ELM327 适配器、并已在 Carrot Web 蓝牙连接页面点选“用作 OBD2 适配器”的 C4 上开启。开启后将电池·电机·轮胎数据记录到 rlog，并在 C4 右侧黑色栏和 Carrot Web 驾驶画面显示电池电压·功率·可用功率·温度(电动车)及胎压·胎温。\n注意: 开启期间手机 App 无法连接该适配器。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
       "name": "CanfdHDA2",
       "title": "CANFD HDA2지원(0)",
       "descr": "1: HDA2 차량",
@@ -3856,6 +3932,24 @@
           "左右反转"
         ]
       },
+      "risk": "high"
+    },
+    {
+      "group": "레이더설정",
+      "name": "RadarCutInLoadShed",
+      "title": "[주의] 레이더 과부하 때 끼어들기 계산 줄이기",
+      "descr": "빗길·정체에서 「장치 프로세스 동작오류」 또는 「장치 프로세스 통신속도 오류」(radarState)로 수동운전 알람이 뜨는 차만 켜세요. 그 외에는 켜지 마세요.\n주의: 레이더 처리가 밀리는 동안 끼어드는 차 감지가 조금 늦을 수 있습니다.",
+      "egroup": "RADAR",
+      "etitle": "[Caution] Shed radar cut-in work under overload",
+      "edescr": "Turn on only if your car shows the \"Communication Issue Between Processes\" or \"Low Communication Rate Between Processes\" (radarState) take-over alarm in rain or traffic jams. Leave it off otherwise.\nCaution: while radar processing falls behind, cut-in detection may be slightly late.",
+      "cgroup": "雷达设置",
+      "ctitle": "[注意] 雷达过载时减少切入计算",
+      "cdescr": "仅在雨天·拥堵时因「进程通信错误」或「进程通信速率错误」(radarState)出现接管警报的车辆开启。其他情况请勿开启。\n注意: 雷达处理滞后期间，加塞车辆的检测可能稍有延迟。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {
@@ -4598,6 +4692,22 @@
     },
     {
       "group": "감속제어",
+      "name": "PaddleSignalPriority",
+      "title": "패들 정지: 신호 우선",
+      "descr": "패들시프트모드 2에서 − 패들로 정지할 때, 달리는 앞차가 있어도 빨간불이면 정지선에 섭니다.\n0: 끔(앞차 기준으로 섬)\n1: 켬(기본)",
+      "egroup": "SPEED",
+      "etitle": "Paddle Stop: Light First",
+      "edescr": "In PaddleShift Mode 2, when you stop with the − paddle, it stops at the stop line on a red light even with a moving car ahead.\n0: Off (stops by the lead car)\n1: On (default)",
+      "cgroup": "速度控制",
+      "ctitle": "拨片停车: 信号优先",
+      "cdescr": "换挡拨片模式 2 下用 − 拨片停车时，即使前方有行驶中的车辆，红灯时也会停在停止线。\n0: 关闭(按前车停车)\n1: 开启(默认)",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
       "name": "AutoNaviRearCameraHoldDistance",
       "title": "후면단속 통과 후 유지 거리(m)",
       "descr": "외부 내비가 후면 과속 또는 후면 신호·과속 카메라(TMAP 75/76)를 안내하면 카메라 지점을 지난 뒤 이 거리만큼 목표속도 제한을 유지합니다. 마지막 50m 접근에서 위치를 기억하며 안내가 사라지거나 다음 항목으로 바뀌어도 주행거리로 추적합니다. 단위는 m이며 0은 추가 유지를 끕니다. 값을 높이면 더 멀리까지 유지합니다. 정차 중에는 거리가 줄지 않습니다. 연결 종료·경로 이탈·내비 세션 변경 시 해제합니다. 순정 CAN의 후면 여부는 구분하지 못하므로 순정 경고에는 이 거리를 적용하지 않습니다. 카운트다운 종료는 속도 유지 종료와 다릅니다.",
@@ -5045,6 +5155,23 @@
       "display_unit": "percent"
     },
     {
+      "group": "감속제어",
+      "name": "GpsSpeedCalib",
+      "title": "GPS 실제 속도 보정",
+      "descr": "GPS로 바퀴 속도 오차를 학습해 실제 속도를 씁니다. 켜면 현재 속도 아래 실제 속도를 표시하고, 과속 카메라 감속도 실제 속도 기준으로 합니다.\n주의: 카메라 통과 속도가 약 6% 올라갑니다(계수 105%면 실제 105%).",
+      "egroup": "SPEED",
+      "etitle": "GPS true speed calibration",
+      "edescr": "Learns the wheel-speed error from GPS and uses the true speed. When on, the true speed is shown under the current speed, and speed-camera slowdown targets the true speed.\nCaution: camera pass speed rises by about 6% (factor 105% means a true 105%).",
+      "cgroup": "速度控制",
+      "ctitle": "GPS 实际车速校正",
+      "cdescr": "用 GPS 学习轮速误差并使用实际车速。开启后在当前车速下方显示实际车速，测速摄像头减速也以实际车速为准。\n注意: 通过摄像头的车速约提高 6%(系数 105% 即实际 105%)。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
       "group": "화면",
       "name": "ShowCustomBrightness",
       "title": "주행중 화면밝기(100%)",
@@ -5060,6 +5187,23 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "화면",
+      "name": "ScreenOn",
+      "title": "화면 켜기(C4)",
+      "descr": "기본 켜짐. 끄면 C4 화면과 백라이트를 끕니다(오프로드·주행 모두). 화면을 터치하면 5초간 켜지고, 주행 중 경고가 뜨면 경고가 떠 있는 동안 켜집니다. 경고음과 주행 기능은 그대로 동작합니다.\n다시 켜면 약 5초 안에 화면이 켜집니다. C3/C3X는 영향 없음.",
+      "egroup": "DISPLAY",
+      "etitle": "Screen On (C4)",
+      "edescr": "On by default. Turning it off switches the C4 screen and backlight off (offroad and onroad). A touch wakes the screen for 5 seconds, and it stays on while an onroad alert is shown. Alert sounds and driving functions keep working.\nTurning it back on brings the screen back within about 5 seconds. No effect on C3/C3X.",
+      "cgroup": "显示",
+      "ctitle": "开启屏幕(C4)",
+      "cdescr": "默认开启。关闭后关闭 C4 屏幕和背光（停车和行车时均如此）。触摸屏幕会点亮 5 秒，行车中出现警报时在警报显示期间点亮。提示音和驾驶功能照常工作。\n重新开启后约 5 秒内屏幕点亮。对 C3/C3X 无影响。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "화면",

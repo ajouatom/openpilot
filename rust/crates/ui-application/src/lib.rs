@@ -20,6 +20,7 @@ pub mod render_diagnostics;
 pub mod root_layout;
 pub mod runtime;
 pub mod scheduling;
+pub mod screen_on;
 pub mod services;
 pub mod settings;
 pub use openpilot_ui_core::signal_display;

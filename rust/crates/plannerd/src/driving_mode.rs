@@ -148,7 +148,9 @@ impl DrivingModeDetector {
         } else {
             0.
         };
-        let accelerating = !stopping && lead.a_lead_k > 1.5;
+        // carrot-wip 7e1a80319: release at 1.0 m/s² for 0.5 s or 3 s of flow
+        // recovery (was 1.5 m/s² and 6 s).
+        let accelerating = !stopping && lead.a_lead_k > 1.;
         self.accel_time = if accelerating {
             minimum(0.5, self.accel_time + dt)
         } else {
@@ -158,11 +160,11 @@ impl DrivingModeDetector {
         let opening = speed >= 15. * (1. / 3.6) && lead.v_rel >= 1. && lead.d_rel >= 8. + 1.8 * ego;
         let recovering = !stopping && lead.a_lead_k >= -0.2 && (flowing || opening);
         self.recovery_time = if recovering {
-            minimum(6., self.recovery_time + dt)
+            minimum(3., self.recovery_time + dt)
         } else {
             0.
         };
-        if self.accel_time >= 0.5 || self.recovery_time >= 6. {
+        if self.accel_time >= 0.5 || self.recovery_time >= 3. {
             self.congested = false;
             self.stop_time = 0.;
             self.slow_time = 0.;
@@ -181,6 +183,10 @@ impl DrivingModeDetector {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "driving_mode_tests.rs"]
+mod detector_tests;
 
 #[cfg(test)]
 mod setting_tests {

@@ -42,8 +42,8 @@ struct OwnedChild {
 }
 
 impl OwnedChild {
-    fn kill(&self) -> io::Result<()> {
-        match kill_process_group(Pid::from_child(&self.child), Signal::KILL) {
+    fn signal(&self, signal: Signal) -> io::Result<()> {
+        match kill_process_group(Pid::from_child(&self.child), signal) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -59,7 +59,7 @@ impl OwnedChild {
         }
     }
     fn finish(&mut self) -> io::Result<i32> {
-        self.kill()?;
+        self.signal(Signal::KILL)?;
         let status = self.child.wait()?;
         self.reaped = true;
         Ok(status
@@ -70,7 +70,18 @@ impl OwnedChild {
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         if !self.reaped {
-            if let Err(error) = self.kill() {
+            // SIGTERM first, as carrot-server's git commands, so git removes
+            // its lock files: a --depth=1 fetch killed mid-pack left
+            // .git/shallow.lock and every later depth-1 fetch failed on it.
+            if let Err(error) = self.signal(Signal::TERM) {
+                eprintln!("cluster git process cleanup failed: {error}");
+            }
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(1) && matches!(self.finished(), Ok(false))
+            {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if let Err(error) = self.signal(Signal::KILL) {
                 eprintln!("cluster git process cleanup failed: {error}");
             }
             if let Err(error) = self.child.wait() {

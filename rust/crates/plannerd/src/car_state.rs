@@ -22,4 +22,6 @@ pub struct CarState {
     pub use_lane_line_speed: f64,
     pub v_cruise: f64,
     pub v_cruise_cluster: f64,
+    /// card still owns a paddle stop (slowing, or handed to a light).
+    pub paddle_stop_active: bool,
 }

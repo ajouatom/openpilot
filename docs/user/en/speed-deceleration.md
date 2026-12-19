@@ -74,7 +74,7 @@ Record the value currently shown on the device before changing anything.
 <a id="speed-camera"></a>
 ## 1. Speed cameras
 
-The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
+The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, and `VehicleSpeedCameraDistanceTime`.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -189,6 +189,16 @@ External disconnection, off-route status, a new navigation session, a traveled-d
 
 This does not guarantee speedometer error or any legal tolerance. A wrong input limit produces a wrong target.
 
+### `GpsSpeedCalib`
+
+GPS true speed calibration. Off by default. It learns the difference between the wheel-measured vehicle speed and the GPS speed to find the true speed. Learning continues on every drive whether this setting is on or off; the setting only decides whether the learned value is used.
+
+When on, the C4 driving screen shows the true speed in small digits under the current speed, and until learning is done a `속도 보정 중 N%` (calibrating) badge appears at the top right. Speed-camera and section slowdowns aim at the true speed, so the speed when passing a camera rises (for example about 6%; with `AutoNaviSpeedSafetyFactor` at 105% the true speed is 105% of the limit). Cruise, curve and speed-bump targets do not change, and slowdowns stay as before until learning is done. With `VehicleNaviSectionAvgControl` on, the stock-navigation section target is left to that setting and not changed.
+
+It learns only with good GPS reception (accuracy within 5 m), at 36 km/h or faster, while driving steady (within ±0.3 m/s²), straight (steering within 5°) and flat (grade within 2%). A value appears from 300 samples (about 5 minutes of steady highway driving); it is saved every minute and all drives add up. After a tire or tire-pressure change it moves to the new value after about 6 hours of driving.
+
+Check the learning state and the error in Carrot Web's Calibration Status dialog. This has not been verified on the road yet; after turning it on, check the speed at the next cameras yourself.
+
 ### `AutoNaviSpeedCtrlEnd`
 
 This is not time spent decelerating after an event. It creates a distance margin at the target speed:
@@ -269,6 +279,19 @@ All of these must be true: automatic increase is not paused; a lead is within ab
 At 50%, a current set speed of 100 and new limit of 60 produces 80 km/h. This 1–100 branch uses the raw road limit, not the offset or safety factor.
 
 For `-1`, a non-negative offset selects limit + offset; a negative offset selects limit × camera safety factor. Immediate synchronization is especially sensitive to incorrect road-limit input.
+
+### `AutoRoadSpeedOnEngage`
+
+Starts cruise at the road speed limit when it engages. Off by default.
+
+- The first RES/+ engage of a drive starts at the limit when the set speed would be below it.
+- Later RES/+ engages return to the previous set speed, with or without this setting.
+- Engaging with SET/- starts at the limit instead of the current speed.
+- After engaging, the limit is not followed; `AutoRoadSpeedAdjust` decides what happens when the limit changes.
+
+The limit comes first from the navigation app, an external route or the car. Without one, the road-limit sign shown on the cluster is used, and the last sign is kept for 150 m of travel after it disappears. The cluster sign is read only on Hyundai-group CAN-FD cars whose cluster sends it. With no known limit, engaging starts at the current or previous speed, as when the setting is off.
+
+The cluster sign also caps the `ApplyModelSpeed` model speed-up (limit × 1.1), with or without this setting: a live limit first, else the cluster sign, else the last limit received.
 
 <a id="speed-bump"></a>
 ## 3. Speed bumps
@@ -420,6 +443,7 @@ Adjust by 100 (1 m) at a time under comparable no-lead signal stops, because the
 | Slowing starts too late for a camera | Event distance → lower `DecelRate` → raise `CtrlEnd` |
 | Camera target is unexpected | Received limit, `SafetyFactor`, other lower candidates |
 | No response to a changed road limit | Valid limit, auto-increase setting, adjust dependency |
+| Cruise starts at the road limit when engaged | `AutoRoadSpeedOnEngage` |
 | No speed-bump slowing | Mode 2+, event type, road category |
 | Curve slowing on a straight road | Which of vision, route, or model selected the minimum |
 | Slowing with turn mode 0 | Future-model speed, applied-model speed, separate ATC |

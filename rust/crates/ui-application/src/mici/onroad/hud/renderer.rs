@@ -1,6 +1,8 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
+mod obd_side;
 mod panel;
 mod side;
+mod speed_calib;
 mod wheel;
 use super::turn_intent::TurnIntent;
 use crate::{context::Context, onroad::hud::common, paint, state::messages};
@@ -49,12 +51,18 @@ pub struct Hud {
     set_speed: f64,
     changed: f64,
     speed: f64,
+    /// carState.vEgo: GpsSpeedCalib scales vEgo, not the cluster speed.
+    v_ego: f64,
     cluster_seen: bool,
     engaged: bool,
     top_icons: bool,
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
+    /// Monotonic s until the names of the side column's numbers show
+    /// (obd_side.rs).
+    side_labels_until: f64,
+    side_entry: obd_side::Entry,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -87,12 +95,15 @@ impl Hud {
             set_speed: 255.0,
             changed: 0.0,
             speed: 0.0,
+            v_ego: 0.0,
             cluster_seen: false,
             engaged: false,
             top_icons: true,
             critical: false,
             debug_speed: false,
             debug_traffic: false,
+            side_labels_until: 0.0,
+            side_entry: obd_side::Entry::default(),
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
@@ -218,6 +229,7 @@ impl Widget for Hud {
             self.cruise_set = false;
             self.set_speed = 255.0;
             self.speed = 0.0;
+            self.v_ego = 0.0;
             return Ok(());
         }
         let car = messages::car_state(&messages.state)?;
@@ -261,6 +273,7 @@ impl Widget for Hud {
             f64::from(car.get_v_ego())
         };
         self.speed = (speed * if metric { 3.6 } else { 3.6 * (1.0 / 1.609344) }).max(0.0);
+        self.v_ego = f64::from(car.get_v_ego());
         drop(messages);
         self.torque.update(common::torque(&self.context)?);
         Ok(())
@@ -295,7 +308,9 @@ impl Widget for Hud {
                 self.draw_wheel(frame, draw)?;
                 let rect = self.state.rect;
                 let model = common::badge(&self.context, &mut self.jetson, draw, rect)?;
-                self.noo.paint(draw, rect, model, self.context.big)
+                // NOO under the calibrating badge too, not on it.
+                let column = self.speed_calib_badge(draw, model)?;
+                self.noo.paint(draw, rect, column, self.context.big)
             },
         );
         self.overlay = overlay;

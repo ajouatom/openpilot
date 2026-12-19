@@ -87,6 +87,7 @@ impl Descriptor {
 fn availability(name: &str) -> RustAvailability {
     let (package, binary) = match name {
         "xiaoge_data" => ("openpilot-xiaoge", "openpilot-xiaoge"),
+        "obdd" => ("openpilot-obdd", "openpilot-obdd"),
         "carrot_cluster" => ("openpilot-cluster", "openpilot-cluster-autorun"),
         "_pandad" => ("openpilot-pandad", "openpilot-pandad"),
         "beep" => ("openpilot-beepd", "openpilot-beepd"),
@@ -711,6 +712,17 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
             true,
             false,
         ),
+        // BLE ELM327 OBD dongle -> obdData (display/logging only), from
+        // joongyu01/carrot-wip-dev process_config.py.
+        Descriptor::new(
+            "obdd",
+            Python {
+                module: "openpilot.selfdrive.carrot.obd.obdd",
+            },
+            ObdBle,
+            config.tici,
+            false,
+        ),
         Descriptor::new(
             "beep",
             Python {
@@ -823,5 +835,72 @@ mod tests {
         assert!(run(true, Ok(1)) && run(true, Ok(2)));
         assert!(!run(true, Ok(0)) && !run(true, Ok(3)) && !run(true, Err(())));
         assert!(!run(false, Ok(1)));
+    }
+
+    #[test]
+    fn obdd_runs_only_onroad_with_its_param_on_and_only_on_a_device() {
+        use crate::{Error, GpsPaths, Parameters, Predicate, State};
+        struct Dongle(bool);
+        impl Parameters for Dongle {
+            fn get_bool(&mut self, key: &str) -> Result<bool, Error> {
+                assert_eq!(key, "ObdBleDongle");
+                Ok(self.0)
+            }
+            fn get_int(&mut self, _key: &str) -> Result<i32, Error> {
+                Ok(0)
+            }
+            fn get_bool_default(&mut self, _key: &str) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn put_bool(&mut self, _key: &str, _value: bool) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        struct NoPaths;
+        impl GpsPaths for NoPaths {
+            fn exists(&mut self, _path: &str) -> bool {
+                false
+            }
+        }
+        let entry = |tici: bool| {
+            catalog(ImportConfig {
+                pc: !tici,
+                tici,
+                webcam: false,
+                carrot_web_external: false,
+                darwin: false,
+                bodyteleop_available: false,
+            })
+            .into_iter()
+            .find(|descriptor| descriptor.name == "obdd")
+            .expect("registered obdd")
+        };
+        let descriptor = entry(true);
+        assert!(descriptor.enabled && !descriptor.restart_if_crash && !entry(false).enabled);
+        assert_eq!(descriptor.predicate, Predicate::ObdBle);
+        assert!(matches!(
+            descriptor.rust,
+            RustAvailability::Candidate {
+                package: "openpilot-obdd",
+                binary: "openpilot-obdd",
+                ..
+            }
+        ));
+        let run = |started, on| {
+            let state = State {
+                started,
+                not_car: false,
+            };
+            descriptor
+                .predicate
+                .evaluate(state, &mut Dongle(on), &mut NoPaths)
+                .unwrap()
+        };
+        assert!(run(true, true));
+        assert!(!run(true, false) && !run(false, true) && !run(false, false));
+        assert_eq!(
+            openpilot_params::metadata("ObdBleDongle").and_then(|key| key.default),
+            Some("0")
+        );
     }
 }
