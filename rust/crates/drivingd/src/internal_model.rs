@@ -21,7 +21,7 @@ pub const CD210: Model = Model {
 };
 
 /// Param value -> model. Values not listed select CD210.
-pub const MODELS: [Model; 5] = [
+pub const MODELS: [Model; 6] = [
     CD210,
     // carrot-wip 1a307a02e, ONNX 350a47ea…: recurrent state inside the graph.
     Model {
@@ -51,6 +51,14 @@ pub const MODELS: [Model; 5] = [
         name: "DTR6",
         directory: "driving-models-dtr6",
     },
+    // commaai 64dce15d2 "Scarab" (openpilot 1.0's on-device model; carrot-wip
+    // 9a12ad73f), ONNX 586696c9… unmodified: Cheddar's recurrent contract and
+    // output layout, steers and accelerates from its own action head.
+    Model {
+        id: "scarab",
+        name: "Scarab",
+        directory: "driving-models-scarab",
+    },
 ];
 
 /// POPv2's policy checkpoint, as it appears in the combined model metadata.
@@ -59,6 +67,8 @@ const POPV2_POLICY: &str = "05a58a51-e0e3-4e9b-8e27-e644685f2c50";
 const NORTH_DAKOTA_POLICY: &str = "86d23b15-5c26-464d-9fb5-e857f025462c";
 /// DTR6's policy checkpoint, in the wrapped model's metadata.
 const DTR6_POLICY: &str = "a423dec7-7dcc-4523-aaae-a4012d56b9b5";
+/// Scarab's policy checkpoint (vision 22843c35-…/40960, policy …/1).
+const SCARAB_POLICY: &str = "b387361f-2abe-4fd3-b341-2f920dcd4aea";
 
 #[must_use]
 pub fn selected(value: i32) -> &'static Model {
@@ -72,12 +82,14 @@ pub fn selected(value: i32) -> &'static Model {
 #[must_use]
 pub fn identify(bundle: &Bundle) -> &'static Model {
     let checkpoint = &bundle.descriptor.metadata.model_checkpoint;
-    // Checked first: North Dakota and DTR6 also have Cheddar's recurrent
-    // state inputs.
+    // Checked first: North Dakota, DTR6 and Scarab also have Cheddar's
+    // recurrent state inputs.
     if checkpoint.contains(NORTH_DAKOTA_POLICY) {
         &MODELS[3]
     } else if checkpoint.contains(DTR6_POLICY) {
         &MODELS[4]
+    } else if checkpoint.contains(SCARAB_POLICY) {
+        &MODELS[5]
     } else if bundle
         .descriptor
         .inputs
@@ -103,6 +115,7 @@ mod tests {
         assert_eq!(selected(2).id, "popv2");
         assert_eq!(selected(3).id, "nd");
         assert_eq!(selected(4).id, "dtr6");
+        assert_eq!(selected(5).id, "scarab");
         assert_eq!(selected(7).id, "cd210");
         assert_eq!(selected(-1).id, "cd210");
         assert_eq!(MODELS[0].directory, "driving-models");
