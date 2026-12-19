@@ -100,6 +100,18 @@ def test_rolling_limit_counts_only_scc11_invalid_intervals():
     assert ret.stockSccLeadUnavailable == (ms >= 880)
 
 
+def test_scc11_recovery_requires_valid_data_not_just_absence_of_confirmed_loss():
+  m = CasperSccMonitor()
+  assert not sample(m, 0, state="empty").stockSccLeadInvalid
+  assert not sample(m, 20, state="lead", status=3).stockSccLeadInvalid
+  ret = sample(m, 40, state="missing")
+  assert ret.stockSccLeadInvalid and not ret.stockSccLeadUnavailable
+  assert not sample(m, 60, state="empty").stockSccLeadInvalid
+  assert sample(m, 80, state="empty", counter=3).stockSccLeadInvalid
+  assert sample(m, 140, state="empty", age=60).stockSccLeadInvalid
+  assert not sample(m, 160, state="lead").stockSccLeadInvalid
+
+
 def test_recovered_empty_interruptions_do_not_combine():
   # Two all-ones bursts with a one-frame FCA tail and 560 ms of no target between them.
   m = CasperSccMonitor()

@@ -3,6 +3,10 @@
 from collections import deque
 import math
 
+from openpilot.cereal import log
+
+EventName = log.OnroadEvent.EventName
+
 CAN_CONFIRM_S = 0.5
 CAN_ERROR_RATE = 100.0
 CAN_SAMPLE_GAP_S = 0.5
@@ -13,8 +17,31 @@ SCC_TRANSIENT_RECOVERY_S = 0.4
 SCC_MAX_FAULT_S = 0.20  # hard rolling limit, including recovered interruptions
 
 
-class VehicleFaultMonitor:
+class _ConfirmedFault:
+  """Keep an already qualified cause active until its own input has recovered."""
   def __init__(self):
+    self.active = False
+    self.good_since = None
+
+  def update(self, confirmed, now, *, hold=False):
+    if confirmed:
+      self.active = True
+    if confirmed or hold:
+      self.good_since = None
+    elif self.active:
+      if self.good_since is None:
+        self.good_since = now
+      elif now - self.good_since >= RECOVERY_S:
+        self.active = False
+        self.good_since = None
+
+
+class VehicleFaultMonitor:
+  def __init__(self, car_fingerprint=None):
+    self.casper_ev = car_fingerprint == 'HYUNDAI_CASPER_EV'
+    self.fca = _ConfirmedFault()
+    self.lead_unavailable = _ConfirmedFault()
+    self.lead_frozen = _ConfirmedFault()
     self.previous = {}
     self.can_since = {}
     self.can_last_bad = None
@@ -99,18 +126,38 @@ class VehicleFaultMonitor:
   def _pending_scc_duration(self):
     return sum(duration for t, duration in self.scc_samples if t > self.scc_recovered_until)
 
-  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False, no_lead_interruption=False, confirmed=False, fca_fault=False):
+  def add_front_events(self, cs, events):
+    now = cs.radarInput.receiveMonoTime * 1e-9
+    valid = cs.canValid and not cs.canTimeout and math.isfinite(now)
+    previous = self.scc_last_time
+    if self.update_scc(cs.stockSccFault, now, valid=valid, no_lead_recovery=cs.stockSccNoLeadRecovery,
+                       no_lead_interruption=cs.stockSccNoLeadInterruption):
+      events.add(EventName.stockSccFault)
+    if not self.casper_ev:
+      return
+
+    # The camera monitor already qualifies these inputs. Never feed them to
+    # the SCC12 confirmation window or let one cause hold another's recovery.
+    if not valid or (previous is not None and now - previous > CAN_SAMPLE_GAP_S):
+      self.fca.good_since = self.lead_unavailable.good_since = self.lead_frozen.good_since = None
+    if valid and (previous is None or now > previous):
+      self.fca.update(cs.stockFcaFaultConfirmed, now, hold=cs.stockFcaFault)
+      self.lead_unavailable.update(cs.stockSccLeadUnavailable, now, hold=cs.stockSccLeadInvalid)
+      self.lead_frozen.update(cs.stockSccLeadFrozen, now, hold=cs.stockSccLeadInvalid)
+    if self.fca.active:
+      events.add(EventName.stockFcaFault)
+    if self.lead_unavailable.active:
+      events.add(EventName.stockSccLeadUnavailable)
+    if self.lead_frozen.active:
+      events.add(EventName.stockSccLeadFrozen)
+
+  def update_scc(self, fault, sample_time, *, valid, no_lead_recovery=False, no_lead_interruption=False):
     if not valid or not math.isfinite(sample_time):
       self._reset_scc_evidence()
       return self.scc_fault
     previous = self.scc_last_time
     if previous is not None and sample_time <= previous:
       return self.scc_fault
-    # The camera monitor has already qualified persistent faults. A raw
-    # FCA indication can hold a confirmed fault, never start one by itself.
-    if confirmed or (self.scc_fault and fca_fault):
-      self.scc_fault = True
-      fault = True
     self.scc_last_time = sample_time
     dt = sample_time - previous if previous is not None else 0.0
     if dt > CAN_SAMPLE_GAP_S:
@@ -149,5 +196,6 @@ class VehicleFaultMonitor:
 
 def inhibit_faulted_controls(control, events):
   """AlwaysLateral must not bypass a confirmed vehicle-controller failure."""
-  if any(str(event.name) in ('pandaCanFault', 'stockSccFault') for event in events):
+  faults = ('pandaCanFault', 'stockSccFault', 'stockFcaFault', 'stockSccLeadUnavailable', 'stockSccLeadFrozen')
+  if any(str(event.name) in faults for event in events):
     control.enabled = control.latActive = control.longActive = False

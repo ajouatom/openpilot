@@ -131,7 +131,7 @@ class SelfdriveD:
     self.enabled = False
     self.active = False
     self.mismatch_counter = 0
-    self.vehicle_fault_monitor = VehicleFaultMonitor()
+    self.vehicle_fault_monitor = VehicleFaultMonitor(self.CP.carFingerprint)
     self.cruise_mismatch_counter = 0
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
@@ -394,12 +394,7 @@ class SelfdriveD:
         self.sm['pandaStates'], self.sm.logMonoTime['pandaStates'] * 1e-9,
         valid=self.sm.all_checks(['pandaStates'])):
       self.events.add(EventName.pandaCanFault)
-    if self.vehicle_fault_monitor.update_scc(
-        CS.stockSccFault, CS.radarInput.receiveMonoTime * 1e-9, valid=CS.canValid and not CS.canTimeout,
-        no_lead_recovery=CS.stockSccNoLeadRecovery, no_lead_interruption=CS.stockSccNoLeadInterruption,
-        confirmed=CS.stockFcaFaultConfirmed or CS.stockSccLeadUnavailable or CS.stockSccLeadFrozen,
-        fca_fault=CS.stockFcaFault):
-      self.events.add(EventName.stockSccFault)
+    self.vehicle_fault_monitor.add_front_events(CS, self.events)
 
     for i, pandaState in enumerate(self.sm['pandaStates']):
       # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput

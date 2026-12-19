@@ -76,7 +76,7 @@ def control_fixture():
   return control, lambda: ns['state_control'](control)
 
 
-@pytest.mark.parametrize('fault', ['pandaCanFault', 'stockSccFault'])
+@pytest.mark.parametrize('fault', ['pandaCanFault', 'stockSccFault', 'stockSccLeadFrozen', 'stockSccLeadUnavailable', 'stockFcaFault'])
 def test_confirmed_vehicle_fault_blocks_always_lateral_in_full_control_loop(fault):
   control, step = control_fixture()
   control.sm['selfdriveState'].enabled = control.sm['selfdriveState'].active = True

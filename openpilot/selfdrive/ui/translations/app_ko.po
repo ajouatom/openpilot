@@ -1558,12 +1558,20 @@ msgid "CAN Controller Fault: Check Connections"
 msgstr "CAN 제어기 오류: 연결 상태를 확인하세요"
 
 #: openpilot/selfdrive/selfdrived/events.py
-msgid "Front Safety System Fault"
-msgstr "전방 안전 시스템 오류"
+msgid "SCC Controller Fault"
+msgstr "순정 SCC 제어기 이상"
 
 #: openpilot/selfdrive/selfdrived/events.py
-msgid "Front Safety System Fault: Check Vehicle"
-msgstr "전방 안전 시스템 오류: 차량을 점검하세요"
+msgid "SCC Lead Data Frozen"
+msgstr "순정 SCC 앞차 정보 고착"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "SCC Lead Data Unavailable"
+msgstr "순정 SCC 앞차 정보 수신 이상"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Forward Collision-Avoidance Fault"
+msgstr "전방 충돌방지 보조(FCA) 이상"
 
 msgid "comma Connect is disabled"
 msgstr "comma Connect가 꺼져 있습니다"

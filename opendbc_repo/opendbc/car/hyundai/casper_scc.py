@@ -131,6 +131,10 @@ class CasperSccMonitor:
     stamp = cp.ts_nanos["SCC11"]["ACC_ObjStatus"]
     self._update_object(stamp, obj, ret.vEgo)
     ret.stockSccLeadFrozen = self.frozen
+    # A normal no-target frame is healthy. Even short invalid packets must
+    # interrupt recovery from a confirmed track failure, independently of FCA11.
+    ret.stockSccLeadInvalid = (self.loss_since is not None or not stamp or stamp != self.counter_stamp or
+                               not 0 <= now - self.counter_stamp <= FRESH_NS)
     # At shutdown all camera streams can stop together. Leave that to
     # transport validity checks, while still catching a stuck SCC11 alone.
     fca_stamp = cp.ts_nanos["FCA11"]["FCA_Status"]
