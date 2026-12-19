@@ -18,7 +18,7 @@
 > [!NOTE]
 > 이 문서는 `carrot-wip` 코드와 함께 관리하는 사용자 설명서 원본입니다. 사용자 동작이 바뀌면 관련 코드·테스트와 같은 변경에서 이 문서도 갱신합니다.
 
-이 페이지는 `carrot-wip`의 실제 코드를 기준으로 **속도·감속 23개 설정**을 설명합니다. 카메라 목표속도, 감속 시작 거리, 차량 순정 내비 CAN, 도로 제한속도 연동, 방지턱, 커브·경로·모델 속도와 신호 정지 보정이 서로 어떻게 연결되는지 사용자 관점에서 정리했습니다.
+이 페이지는 `carrot-wip`의 실제 코드를 기준으로 **속도·감속 설정**을 설명합니다. 카메라 목표속도, 감속 시작 거리, 차량 순정 내비 CAN, 도로 제한속도 연동, 방지턱, 커브·경로·모델 속도와 신호 정지 보정이 서로 어떻게 연결되는지 사용자 관점에서 정리했습니다.
 
 모든 값은 Carrot Web의 **설정 → 주행 제어 → 속도·감속**에서 변경합니다.
 
@@ -74,7 +74,7 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 <a id="speed-camera"></a>
 ## 1. 과속카메라
 
-관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
+관련 설정은 `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `VehicleNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `GpsSpeedCalib`, `AutoNaviCountDownMode`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`입니다.
 
 ### `AutoNaviSpeedCtrlMode`
 
@@ -89,9 +89,9 @@ Carrot Web 기본값 복원에 쓰이는 `carrot_settings.json`과 Params 최초
 
 ### 차량 순정 내비 CAN 제어
 
-외부 내비가 연결되어 있으면 감속과 카운트다운은 외부 내비만 사용합니다. 외부 내비에 현재 안내나 단속 항목이 없어도 순정 내비의 카메라·방지턱·구간단속·30km/h 구역 제한과 순정 내비 속도 표시는 사용하지 않습니다. 연결 종료 또는 수신 시간 초과가 확인되면 순정 내비를 각 설정에 따라 다시 사용합니다.
+외부 내비의 유효한 단속·주의 정보가 우선입니다. 예를 들어 외부 카메라를 통과하고 후면단속 유지 구간도 끝나면 앱이 경로를 계속 안내하더라도 조건을 충족하는 순정 카메라에 순정 감속 완료 시간을 적용합니다. 새 외부 카메라를 인식하면 다시 외부 시간을 적용합니다.
 
-`VehicleNaviCanControl`은 지원되는 Hyundai/Kia CAN-FD 차량에서 순정 내비가 제공하는 카메라·방지턱의 실제 거리를 감속에 사용할 범위를 정합니다. 아래 모드는 외부 내비가 연결되지 않았을 때만 적용하며, `1`의 항상 적용은 순정 내비 경로 안내 여부와 관계없이 적용한다는 뜻입니다.
+`VehicleNaviCanControl`은 지원되는 Hyundai/Kia CAN-FD 차량에서 순정 내비가 제공하는 카메라·방지턱의 실제 거리를 감속에 사용할 범위를 정합니다. 모드 `1`의 항상 적용은 순정 내비 경로 안내 여부와 관계없이 적용한다는 뜻입니다.
 
 Kia EV4는 순정 내비의 카메라·방지턱 거리와 경로 정보를 연동합니다. 구간 평균속도 연동은 검증 중입니다. 경로 조건이 필요한 모드에서는 유효한 현재 경로 정보가 있어야 하며, EV4의 빈 경로 메시지는 경로 유효 시간을 연장하지 않습니다.
 
@@ -201,9 +201,13 @@ GPS 실제 속도 보정입니다. 기본값은 꺼짐입니다. 바퀴로 잰 �
 
 학습 상태와 오차는 Carrot Web의 캘리브레이션 상태 창에서 확인합니다. 실차 검증 전 기능이므로 켠 뒤에는 카메라 앞 감속 속도를 직접 확인하세요.
 
-### `AutoNaviSpeedCtrlEnd`
+### `AutoNaviSpeedCtrlEnd` · `VehicleNaviSpeedCtrlEnd`
 
-이 값은 카메라를 지난 뒤 몇 초 동안 감속한다는 뜻이 아닙니다. 코드에서는 목표속도로 달릴 때의 거리 여유를 계산합니다.
+외부 내비 카메라는 `AutoNaviSpeedCtrlEnd`, 순정 내비(vNAVI) 카메라는 `VehicleNaviSpeedCtrlEnd`를 사용합니다. 두 값 모두 3~20초 범위에서 1초씩 조정합니다. 방지턱·커브와 카메라 가상거리 설정은 별도입니다.
+
+업데이트 후 처음 시작할 때 순정 항목이 없으면 기존의 유효한 완료 시간을 한 번 복사합니다. 이후에는 한쪽을 바꿔도 다른 쪽은 유지됩니다. 새 설치 시 두 항목의 초기값은 7초이며, 외부 내비의 카탈로그 기본값은 기존과 같은 6초입니다.
+
+목표속도로 달릴 때의 거리 여유를 다음과 같이 계산합니다.
 
     감속 완료 여유거리 = 목표속도(m/s) × 완료 시간(s)
 
@@ -242,13 +246,13 @@ GPS 실제 속도 보정입니다. 기본값은 꺼짐입니다. 바퀴로 잰 �
 | 1 | 턴 지점 + 속도 이벤트, 방지턱 제외 |
 | 2 | 턴 지점 + 속도 이벤트 + 방지턱 |
 
-카운트다운은 외부 내비 연결 중에는 외부 내비 거리만, 미연결 시에는 순정 내비 거리를 사용합니다. 연결 상태가 바뀌면 이전 카운트다운을 초기화합니다. 남은 거리와 현재 속도로 예상 초를 표시하며, 감속 계산 자체의 시작 시점이나 강도를 바꾸지 않습니다.
+외부 단속·주의 정보가 없고 순정 내비 CAN 사용이 켜져 있으면 유효한 순정 거리도 카운트다운에 사용할 수 있습니다. 연결 상태가 바뀌면 이전 카운트다운을 초기화합니다. 남은 거리와 현재 속도로 예상 초를 표시하며, 감속 계산 자체의 시작 시점이나 강도를 바꾸지 않습니다.
 
 ### 카메라 감속 조정 순서
 
 1. 화면에서 이벤트 종류, 제한속도와 남은 거리가 맞는지 확인합니다.
 2. `AutoNaviSpeedSafetyFactor`로 목표속도만 먼저 정합니다.
-3. `AutoNaviSpeedCtrlEnd`로 목표속도 도달 위치를 정합니다.
+3. 카메라를 안내하는 내비의 감속 완료 시간으로 목표속도 도달 위치를 정합니다.
 4. `AutoNaviSpeedDecelRate`로 접근 감속 곡선을 한 단계씩 조정합니다.
 5. 같은 카메라와 비슷한 진입 속도에서 반복 비교합니다.
 
