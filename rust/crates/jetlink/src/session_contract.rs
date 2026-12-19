@@ -40,6 +40,14 @@ impl SessionContract {
     pub fn packed_count(&self) -> usize {
         self.packed
     }
+    /// The floats of a frame with nothing to say, for the warm-up: zeros, but
+    /// the extra inputs as every frame on the road has them.
+    pub fn resting_packed(&self) -> Result<Vec<f32>, Error> {
+        let extra = self.spec.extra_floats()?;
+        let mut packed = vec![0.; self.packed.saturating_sub(extra.len())];
+        packed.extend_from_slice(&extra);
+        Ok(packed)
+    }
     pub fn check_input(&self, warped: &[u8], packed: &[f32]) -> Result<(), Error> {
         if warped.len() != contract::WARPED_BYTES
             || packed.len() != self.packed
