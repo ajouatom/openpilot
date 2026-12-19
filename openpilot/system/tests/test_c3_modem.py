@@ -113,14 +113,16 @@ def test_other_devices_keep_ppp_json(qmi, monkeypatch, tmp_path, device_type):
 
 @pytest.mark.parametrize(("is_tici", "device_type", "expected"), [(True, "tici", False), (True, "tizi", True),
                                                                   (True, "mici", True), (False, "pc", False)])
-def test_manager_modem_selection(is_tici, device_type, expected):
+@pytest.mark.parametrize("os_modem", [False, True])
+def test_manager_modem_selection(is_tici, device_type, expected, os_modem):
   tree = ast.parse((ROOT / "openpilot/system/manager/process_config.py").read_text(encoding="utf-8"))
   modem = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                and node.func.id == "PythonProcess" and node.args[0].value == "modem")
   result = eval(compile(ast.Expression(modem), __file__, "eval"),
                 {"PythonProcess": lambda *args, **kw: kw, "TICI": is_tici,
+                 "os": SimpleNamespace(path=SimpleNamespace(isfile=lambda p: os_modem and p == "/usr/lib/systemd/system/modem.service")),
                  "HARDWARE": SimpleNamespace(get_device_type=lambda: device_type), "always_run": object()})
-  assert result["enabled"] == expected
+  assert result["enabled"] == (expected and not os_modem)
 
 
 @pytest.mark.parametrize("device_type", ["tici", "tizi", "mici"])
