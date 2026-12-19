@@ -44,10 +44,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential gcc-13 g++-13 clang-18 libclang-18-dev cmake pkg-config \
-            libdbus-1-dev liblzma-dev zlib1g-dev zstd util-linux
+            libdbus-1-dev liblzma-dev zlib1g-dev libx264-164 libssl3t64 zstd util-linux
           test "$(gcc -dumpmachine)" = aarch64-linux-gnu
           test -x /usr/bin/aarch64-linux-gnu-gcc-13
           test -e /usr/lib/llvm-18/lib/libclang.so
+          test -e /usr/lib/aarch64-linux-gnu/libx264.so.164
       - name: Build and package both AGNOS variants
         id: package
         shell: bash
