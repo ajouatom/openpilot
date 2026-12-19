@@ -38,19 +38,43 @@ impl State {
         let disabled_gate = crate::vision::Gate {
             active: false,
             side: None,
-            reason: "visual BSD is disabled",
+            reason: if self.bsd_mode == crate::compute::BsdMode::Off {
+                "visual BSD is disabled"
+            } else {
+                "waiting for Jetson auxiliary inference"
+            },
             lane_width: 0.0,
             eligible_sides: Vec::new(),
             lane_widths: [0.0; 2],
         };
-        let gate = if self.bsd_enabled {
+        let gate = if self.bsd_target().is_some() {
             &self.gate
         } else {
             &disabled_gate
         };
         let mut status = fields([
-            ("bsdEnabled", Value::Bool(self.bsd_enabled)),
             ("recognizerEnabled", Value::Bool(self.recognizer_enabled)),
+            (
+                "bsdEnabled",
+                Value::Bool(self.bsd_mode != crate::compute::BsdMode::Off),
+            ),
+            (
+                "bsdComputeMode",
+                Value::Integer(match self.bsd_mode {
+                    crate::compute::BsdMode::Off => 0,
+                    crate::compute::BsdMode::Jetson { .. } => 1,
+                    crate::compute::BsdMode::Cpu => 2,
+                    crate::compute::BsdMode::FollowCompute => 3,
+                }),
+            ),
+            (
+                "bsdCpuFallback",
+                Value::Bool(matches!(
+                    self.bsd_mode,
+                    crate::compute::BsdMode::Jetson { cpu_on_busy: true }
+                )),
+            ),
+            ("bsdJetsonConnected", Value::Bool(self.bsd_epoch.is_some())),
             ("standalone", Value::Bool(false)),
             ("integrated", Value::Bool(true)),
             (

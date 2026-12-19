@@ -10,6 +10,7 @@ pub mod log_report;
 pub mod native;
 mod numbers;
 pub mod nv12;
+pub mod remote;
 pub mod service;
 pub mod settings;
 pub mod vasm;

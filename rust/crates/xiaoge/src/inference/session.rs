@@ -111,7 +111,7 @@ pub struct Session {
     initialization_ms: f64,
     /// `OnnxComputeMode` 3: the Jetlink App runs the model; `net` stays on
     /// the CPU for every frame the App cannot take.
-    remote: super::remote::Remote,
+    remote: crate::remote::Remote,
 }
 impl Session {
     pub fn load(path: &Path) -> Result<Self, Error> {
@@ -130,7 +130,7 @@ impl Session {
             error: String::new(),
             fallback_reason: String::new(),
             initialization_ms: 0.0,
-            remote: super::remote::Remote::default(),
+            remote: crate::remote::Remote::default(),
         })
     }
     pub fn loaded(&self) -> bool {
@@ -156,7 +156,7 @@ impl Session {
         self.backend_report = json!({"execution_status":"not_run"});
         self.fallback_reason.clear();
         self.error.clear();
-        self.remote = super::remote::Remote::default();
+        self.remote = crate::remote::Remote::default();
         let requested = if self.selection.wants_gpu() {
             DnnTarget::OpenClFp32
         } else {

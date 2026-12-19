@@ -123,14 +123,17 @@ impl MobileBackend {
     }
 }
 impl Backend for MobileBackend {
-    fn after_reply(&mut self) -> Result<(), Error> {
-        self.client.as_mut().ok_or(Error::Closed)?.after_reply()
+    fn after_reply(&mut self, aux_until: Option<Deadline>) -> Result<(), Error> {
+        self.client
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .after_reply(aux_until)
     }
     fn idle(&mut self) -> Result<(), Error> {
         self.client.as_mut().ok_or(Error::Closed)?.idle()
     }
-    fn session_start(&mut self) -> Result<(), Error> {
-        self.client.as_mut().ok_or(Error::Closed)?.session_start()
+    fn session_start(&mut self, generation: [u8; 16]) -> Result<(), Error> {
+        Backend::session_start(self.client.as_mut().ok_or(Error::Closed)?, generation)
     }
     fn source_sof(&mut self, source_sof: u64) {
         if let Some(client) = &mut self.client {

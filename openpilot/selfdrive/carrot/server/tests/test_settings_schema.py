@@ -126,7 +126,18 @@ def test_onnx_vision_toggle_uses_existing_runtime_flag_and_first_steering_sectio
     "OnnxLaneThreshold", "OnnxLaneIntervalMs", "OnnxBsdThreshold",
     "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs",
   ]
-  assert onnx["params"] == ["ShareData", "OnnxComputeMode", "OnnxCarrotRecognizer", "OnnxBsdEnabled", *detail_names]
+  assert onnx["params"] == ["ShareData", "OnnxComputeMode", "OnnxCarrotRecognizer", "OnnxBsdEnabled", "OnnxBsdComputeMode",
+                            "OnnxBsdCpuFallback", *detail_names]
+  for name, control, maximum in (("OnnxBsdEnabled", "toggle", 1), ("OnnxBsdComputeMode", "select", 3), ("OnnxBsdCpuFallback", "toggle", 1)):
+    item = by_name[name]
+    assert (item["control"], item["min"], item["max"], item["default"]) == (control, 0, maximum, 0)
+    assert (item["detail_parent"], item["detail_section"]) == ("ShareData", "bsd")
+    assert all(item[prefix + key] for prefix in ("", "e", "c") for key in ("title", "descr"))
+    assert f'{{"{name}", {{PERSISTENT, INT, "0"}}}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  options = by_name["OnnxBsdComputeMode"]["options"]
+  for language in ("ko", "en", "zh"):
+    disabled, jetson, cpu, original = options[language]
+    assert disabled and jetson == "Jetson" and "CPU" in cpu and "ONNX" in original
   compute = by_name["OnnxComputeMode"]
   assert (compute["control"], compute["min"], compute["max"], compute["default"]) == ("select", 0, 3, 0)
   assert compute["detail_parent"] == "ShareData"

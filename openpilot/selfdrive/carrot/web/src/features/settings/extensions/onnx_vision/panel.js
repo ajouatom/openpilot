@@ -5,7 +5,10 @@ import { ONNX_VISION_STATE, normalizeOnnxVisionStatus } from "./model.js";
 
 const POLL_INTERVAL_MS = 1000;
 const LANE_SETTING_NAMES = Object.freeze(["OnnxLaneThreshold", "OnnxLaneIntervalMs"]);
-const BSD_SETTING_NAMES = Object.freeze(["OnnxBsdEnabled", "OnnxBsdThreshold", "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs"]);
+export const BSD_SETTING_NAMES = Object.freeze([
+  "OnnxBsdEnabled", "OnnxBsdComputeMode", "OnnxBsdCpuFallback",
+  "OnnxBsdThreshold", "OnnxBsdSmoothingMs", "OnnxBsdIntervalMs",
+]);
 
 function text(key, fallback, vars) {
   if (typeof globalThis.getUIText === "function") return globalThis.getUIText(key, fallback, vars);
