@@ -496,9 +496,11 @@ speed but draws it gray, and inactive cruise draws gray `--- km/h`. The
 deceleration override keeps the selected `carrotMan.desiredSource` control
 value unchanged. External navigation sources (`cam`, `section`, `bump`,
 `police`, `waze`, `road`, `atc`, `atc2`, and `route`) display their actual reason in orange.
-Vehicle
-CAN navigation sources (`hda`, `hda_bump`, and `school`) display their actual reason in
-lavender. Other sources retain concise labels: navigation TBT is `turn`, the
+Vehicle CAN navigation sources (`hda`, `hda_section`, `hda_bump`, `hda_curve`,
+`hda_ramp`, `hda_atc`, and `school`) display their actual reason in lavender.
+The Web and USB HUDs show the current ATC maneuver as turn, fork, or uturn.
+The next constraint stays atc2. Maneuver labels expire after one second
+without a new carrotMan sample. Web replay uses media time. Other sources retain concise labels: navigation TBT is `turn`, the
 lane/curvature candidate is `vturn`, model prediction is `model`, and gas
 override is `gas` in orange. Vehicle navigation availability does
 not force an auxiliary speed while cruise is off. The separate lane-change icon is
