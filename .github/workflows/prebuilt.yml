@@ -46,7 +46,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            build-essential gcc-13 g++-13 libclang-18-dev clang-18 pkg-config libdbus-1-dev cmake zstd
+            build-essential gcc-13 g++-13 libclang-18-dev clang-18 pkg-config libdbus-1-dev cmake zstd \
+            libx264-164
       - name: Restore the build cache
         if: ${{ !steps.have.outputs.done }}
         uses: actions/cache/restore@v4
@@ -58,13 +59,14 @@ jobs:
         if: ${{ !steps.have.outputs.done }}
         run: bash /data/openpilot/rust/tools/prebuilt_build.sh /data/openpilot /data/openpilot-build "$RUNNER_TEMP/prebuilt"
       - name: Save the build cache
-        if: ${{ !steps.have.outputs.done }}
+        # Also after a failed compile, so the next try starts from what built.
+        if: ${{ always() && !steps.have.outputs.done }}
         uses: actions/cache/save@v4
         with:
           path: /data/openpilot-build/target
           key: prebuilt-target-v1-${{ github.sha }}
       - name: Publish
-        if: ${{ !steps.have.outputs.done }}
+        if: ${{ success() && !steps.have.outputs.done }}
         run: |
           tag="prebuilt-$GITHUB_SHA"
           # A draft until every file is up: a device never sees half a release.
