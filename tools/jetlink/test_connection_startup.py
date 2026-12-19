@@ -179,7 +179,7 @@ def test_ready_host_explains_local_warp_then_actual_model_use(reports):
   assert status.diagnostics()['reason'] == '콤마 영상 준비 중'
   model.update(warp_preparing=False, active=True)
   status.MODEL_STATUS.write_text(json.dumps(model))
-  assert status.badge() == ('jetSON 사용 중', 'active')
+  assert status.badge() == ('jetSON', 'active')
 
 
 def test_resident_model_wait_explains_ignition_off_required(reports):

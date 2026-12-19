@@ -21,7 +21,7 @@ def test_status_replaced_during_read_is_not_a_future_timestamp(monkeypatch, acti
             'telemetry': {'carrot_health': {'age_s': 0., 'severity': 'ok'}}}
 
   monkeypatch.setattr(status, '_read', concurrent_read)
-  expected = ('jetSON 사용 중', 'active') if active else ('jetSON 콤마 영상 준비 중', 'loading')
+  expected = ('jetSON', 'active') if active else ('jetSON 콤마 영상 준비 중', 'loading')
   assert status.badge() == expected
   assert status.diagnostics()['severity'] == 'ok'
 
