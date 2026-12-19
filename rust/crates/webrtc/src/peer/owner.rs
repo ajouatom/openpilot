@@ -85,6 +85,7 @@ pub(super) fn prepared_owner(
                 .ok_or(Error::Contract("camera assigned twice"))?,
             mid(&parsed.media_descriptions[*media])?,
             ssrc,
+            // CVF1 aligns the road camera with the model used by road projections.
             !debug && sync && *camera == Camera::Road,
         )?);
     }

@@ -38,6 +38,16 @@ impl Session {
         }
     }
 
+    pub fn video_connected(&self) -> bool {
+        self.peers.iter().any(|peer| {
+            peer.state == RTCPeerConnectionState::Connected
+                && peer
+                    .senders
+                    .iter()
+                    .any(|sender| sender.active && !sender.stopped)
+        })
+    }
+
     pub fn reclaim(&mut self, now: Instant, prune: bool) -> bool {
         let state = self.state();
         if self.lifecycle.closed {

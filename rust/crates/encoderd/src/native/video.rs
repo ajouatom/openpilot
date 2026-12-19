@@ -18,7 +18,7 @@ impl Video {
             .quality
             .settings(input.0, pc, platform::stream_bitrate());
         let mut dimensions = info.dimensions(input.0, input.1, settings);
-        if !pc && info.publish == "livestreamRoadEncodeData" {
+        if !pc && info.web_h264 {
             dimensions = (964, 604);
         }
         let publisher = VideoPublisher::new(info.publish, dimensions, settings.codec)?;

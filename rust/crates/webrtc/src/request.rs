@@ -1,5 +1,6 @@
 use crate::{video::ipc::Camera, Error};
 use openpilot_logmessaged::{JsonValue, JsonView};
+use openpilot_msgq::VisionStream;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ClientKey(Vec<u32>);
@@ -125,6 +126,28 @@ impl StreamRequest {
         })
     }
 
+    pub fn vision_camera(&self, carrot: bool) -> Result<Option<Camera>, Error> {
+        if !carrot {
+            return Ok(None);
+        }
+        match self.cameras.as_slice() {
+            [] => Ok(None),
+            [camera] => Ok(Some(*camera)),
+            _ => Err(Error::Contract("Carrot Vision requires a single camera")),
+        }
+    }
+
+    pub fn use_available_camera(&mut self, streams: &[VisionStream]) {
+        let requested = match self.cameras.as_slice() {
+            [Camera::Driver] => VisionStream::Driver,
+            [Camera::WideRoad] => VisionStream::WideRoad,
+            _ => return,
+        };
+        if streams.contains(&VisionStream::Road) && !streams.contains(&requested) {
+            self.cameras[0] = Camera::Road;
+        }
+    }
+
     pub fn key(&self, remote: &str) -> ClientKey {
         let client = if self.device.is_empty() {
             &self.client
@@ -137,5 +160,61 @@ impl StreamRequest {
         } else {
             ClientKey("client:".chars().map(u32::from).chain(normalized).collect())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_camera_falls_back_before_creating_the_subscriber() -> Result<(), Error> {
+        for (name, stream) in [
+            ("driver", VisionStream::Driver),
+            ("wideRoad", VisionStream::WideRoad),
+        ] {
+            let mut request =
+                StreamRequest::parse(&format!(r#"{{"sdp":"","cameras":["{name}"]}}"#), true)?;
+            let expected = Camera::parse(name)?;
+            request.use_available_camera(&[]);
+            assert_eq!(request.vision_camera(true)?, Some(expected));
+            request.use_available_camera(&[VisionStream::Road, stream]);
+            assert_eq!(request.vision_camera(true)?, Some(expected));
+            request.use_available_camera(&[VisionStream::Road]);
+            assert_eq!(request.vision_camera(true)?, Some(Camera::Road));
+            assert_eq!(request.cameras, [Camera::Road]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn front_cameras_share_the_carrot_vision_slot() -> Result<(), Error> {
+        let road = StreamRequest::parse(
+            r#"{"sdp":"","cameras":["road"],"device_id":"viewer"}"#,
+            true,
+        )?;
+        let wide = StreamRequest::parse(
+            r#"{"sdp":"","cameras":["wideRoad"],"device_id":"viewer"}"#,
+            true,
+        )?;
+        assert_eq!(road.vision_camera(true)?, Some(Camera::Road));
+        assert_eq!(wide.vision_camera(true)?, Some(Camera::WideRoad));
+        assert!(road.key("10.0.0.1") == wide.key("10.0.0.2"));
+
+        let both = StreamRequest::parse(r#"{"sdp":"","cameras":["road","wideRoad"]}"#, true)?;
+        assert!(both.vision_camera(true).is_err());
+        assert_eq!(both.vision_camera(false)?, None);
+
+        let driver = StreamRequest::parse(
+            r#"{"sdp":"","cameras":["driver"],"device_id":"viewer"}"#,
+            true,
+        )?;
+        assert_eq!(driver.vision_camera(true)?, Some(Camera::Driver));
+        assert!(road.key("10.0.0.1") == driver.key("10.0.0.3"));
+
+        let road_driver = StreamRequest::parse(r#"{"sdp":"","cameras":["road","driver"]}"#, true)?;
+        assert!(road_driver.vision_camera(true).is_err());
+        assert_eq!(road_driver.vision_camera(false)?, None);
+        Ok(())
     }
 }

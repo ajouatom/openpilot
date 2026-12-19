@@ -2549,11 +2549,14 @@ window.HomeDrive = (() => {
     const model = overlayState.modelV2 || null;
     const liveCalibration = overlayState.liveCalibration || null;
     const roadCameraState = overlayState.roadCameraState || null;
-    const cameraProfileReady = applyRoadCameraProfile(hudState?.deviceState?.deviceType, roadCameraState?.sensor);
+    const projectRoad = window.CarrotVisionCamera?.canProjectRoad(replayRenderBridge.isActive()) !== false;
+    const cameraProfileReady = projectRoad && applyRoadCameraProfile(hudState?.deviceState?.deviceType, roadCameraState?.sensor);
     const { selectedPath, pathStyle } = roadOverlayPolicy.resolve(overlayState, hudState, paramsState);
     const plotData = buildPlotData(overlayState, hudState);
     const showLaneInfo = finiteNumber(paramsState.ShowLaneInfo, defaultParams.ShowLaneInfo);
-    const overlaySig = overlayDataSignature(hudState, overlayState, selectedPath, pathStyle, showLaneInfo);
+    const overlaySig = projectRoad
+      ? overlayDataSignature(hudState, overlayState, selectedPath, pathStyle, showLaneInfo)
+      : "road-projection-blocked";
     // C3 pushes plot data EVERY frame unconditionally (drawPlot.draw→updatePlotQueue).
     // Web must do the same for identical density — no signature gating.
     updatePlotHistory(plotData);
@@ -2570,7 +2573,7 @@ window.HomeDrive = (() => {
     if (hudDirty) _lastHudSig = hudSig;
     _forceNextRender = false;
 
-    const calibration = getCalibrationMatrix(liveCalibration);
+    const calibration = projectRoad ? getCalibrationMatrix(liveCalibration) : null;
     const projectionReady = Boolean(cameraProfileReady && calibration);
     const transform = getStageTransform(videoWidth, videoHeight, stageWidth, stageHeight, calibration || VIEW_FROM_DEVICE);
     applyStageTransform(transform);
@@ -2614,6 +2617,7 @@ window.HomeDrive = (() => {
 
     if (overlayDirty) {
       roadOverlayProjection.resetFrame(performance.now());
+      if (!projectRoad) roadOverlayProjection.resetTemporal();
       clearOverlay(videoWidth, videoHeight);
       beginGeometryFrame(videoWidth, videoHeight);
       if (model && projectionReady) {

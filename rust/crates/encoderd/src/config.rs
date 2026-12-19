@@ -16,10 +16,7 @@ impl Mode {
         }
     }
     pub fn cameras(self) -> &'static [Camera] {
-        match self {
-            Self::Main | Self::Stream => &[Camera::Road, Camera::Driver, Camera::WideRoad],
-            Self::CarrotVision => &[Camera::Road],
-        }
+        &[Camera::Road, Camera::Driver, Camera::WideRoad]
     }
     pub fn schedule(self, pc: bool) -> Scheduling {
         Scheduling {
@@ -35,6 +32,14 @@ pub enum Camera {
     WideRoad,
 }
 impl Camera {
+    pub fn carrot_vision(selection: Option<&[u8]>) -> Self {
+        match selection {
+            Some(b"wideRoad") => Self::WideRoad,
+            Some(b"driver") => Self::Driver,
+            _ => Self::Road,
+        }
+    }
+
     pub const fn index(self) -> usize {
         match self {
             Self::Road => 0,

@@ -6,6 +6,7 @@ use crate::{
     network::Network,
     request::ClientKey,
     session::{Publishers, Session},
+    video::ipc::Camera,
     Error,
 };
 use hyper::service::service_fn;
@@ -25,7 +26,8 @@ use tokio::{
 struct SessionHandle {
     identifier: String,
     client_key: ClientKey,
-    road: bool,
+    vision_camera: Option<Camera>,
+    vision_started: Cell<bool>,
     value: Mutex<Session>,
 }
 
@@ -44,7 +46,7 @@ struct Application {
     stream_lock: Mutex<()>,
     publishers: RefCell<Publishers>,
     params: Option<Params>,
-    active: Cell<Option<bool>>,
+    active_camera: Cell<Option<Camera>>,
     shutting_down: Cell<bool>,
 }
 
