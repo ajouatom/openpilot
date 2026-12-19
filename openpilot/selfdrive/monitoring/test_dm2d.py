@@ -845,3 +845,87 @@ def test_live_camera_response_defers_only_experimental_monitoring(monkeypatch, e
   else:
     assert all(p['dm2InteractionGraceRemaining'] == 0 for p in steady)
     assert packets[-1][1]['driverMonitoringState']['alertLevel'] == 'three'
+
+
+def test_three_more_cancel_presses_reenable_a_session_disabled_monitor(monkeypatch):
+  # owner 12-13: three presses turn DM off for the drive, three more turn it back on (the setting stays untouched)
+  clock, packets = [100.0], []
+
+  class Params:
+    def __init__(self):
+      self.values = {"DriverMonitoringEnabled": True}
+      self.writes = []
+
+    def get_bool(self, name):
+      return self.values.get(name, False)
+
+    def get_int(self, _):
+      return 0
+
+    def put_bool_nonblocking(self, name, value):
+      self.writes.append((name, value))
+      self.values[name] = value
+
+  params = Params()
+
+  class State(dict):
+    updated = {'carParams': False, 'radarState': True, 'driverStateV2': False}
+    logMonoTime = {'driverStateV2': 0}
+
+    def update(self, _):
+      clock[0] += .05
+
+    def all_checks(self, services):
+      return 'driverStateV2' not in services
+
+  state = State(carState=car.CarState.new_message(vEgo=10.0, canValid=True, gearShifter='drive'),
+                selfdriveState=log.SelfdriveState.new_message(enabled=True),
+                radarState=log.RadarState.new_message(), modelV2=log.ModelDataV2.new_message())
+  edges = iter([True, False] * 6)
+
+  def drain_sock(sock, **_kwargs):
+    if sock != 'carState':
+      return []
+    pressed = next(edges, None)
+    if pressed is None:
+      return []
+    sample = car.CarState.new_message(vEgo=10.0, canValid=True, gearShifter='drive')
+    sample.buttonEvents = [{'type': 'cancel', 'pressed': pressed}]
+    state['carState'] = sample
+    return [SimpleNamespace(valid=True, logMonoTime=int(clock[0] * 1e9), carState=sample)]
+
+  class Bluetooth:
+    def read(self, **_kwargs):
+      return None
+
+  class Done(Exception):
+    pass
+
+  class Rate:
+    frame = 0
+
+    def keep_time(self):
+      self.frame += 1
+      if self.frame >= 20:
+        raise Done
+
+  class Publisher:
+    def send(self, _, packet):
+      packets.append(packet.to_dict())
+
+  monkeypatch.setattr(dm2d.messaging, 'SubMaster', lambda *a, **kw: state)
+  monkeypatch.setattr(dm2d.messaging, 'PubMaster', lambda *a: Publisher(), raising=False)
+  monkeypatch.setattr(dm2d.messaging, 'sub_sock', lambda service, **kw: service, raising=False)
+  monkeypatch.setattr(dm2d.messaging, 'drain_sock', drain_sock, raising=False)
+  monkeypatch.setattr(dm2d, 'CommandReader', lambda *a: Bluetooth())
+  monkeypatch.setattr(dm2d, 'DmRatekeeper', lambda *a, **kw: Rate())
+  monkeypatch.setattr(dm2d.time, 'monotonic', lambda: clock[0])
+  with pytest.raises(Done):
+    dm2d.run_dm2(params, experimental=False)
+
+  assert params.writes == [("DriverMonitoringSessionDisabled", True), ("DriverMonitoringSessionDisabled", False)]
+  assert params.values["DriverMonitoringEnabled"] is True
+  disabled = [packet['driverMonitoringState']['dm2Disabled'] for packet in packets]
+  assert disabled[:4] == [False] * 4                                  # before the third press
+  assert any(disabled[5:10])                                          # off after three presses
+  assert not any(disabled[12:])                                       # back on after three more
