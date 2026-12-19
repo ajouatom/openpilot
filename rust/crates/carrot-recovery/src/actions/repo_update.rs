@@ -72,7 +72,7 @@ fn git_running() -> bool {
     }
     false
 }
-fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
+fn recover(config: &Config, lock: &File, name: &str) -> Result<bool, Failure> {
     let request = process::request(
         config,
         &[
@@ -80,7 +80,7 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
             "rev-parse",
             "--path-format=absolute",
             "--git-path",
-            "index.lock",
+            name,
         ],
         &config.repository,
     );
@@ -88,7 +88,7 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
     if output.code != 0 {
         let error = output.stderr.trim_matches(git_config::text::whitespace);
         return Err(Error::Source(if error.is_empty() {
-            "Unable to locate Git index lock".into()
+            format!("Unable to locate Git's {name}")
         } else {
             error.into()
         })
@@ -106,9 +106,9 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
         return Ok(false);
     };
     if !before.file_type().is_file() {
-        return Err(Failure::Busy(
-            "Git index lock is not a regular file; manual inspection required.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {name} is not a regular file; manual inspection required."
+        )));
     }
     let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(time) => time.as_secs_f64(),
@@ -117,18 +117,18 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
     let mtime = before.mtime().to_f64().unwrap_or(f64::INFINITY)
         + before.mtime_nsec().to_f64().unwrap_or(0.) / 1_000_000_000.;
     if now - mtime < 60. || git_running() {
-        return Err(Failure::Busy(
-            "Git index is in use; waiting before retrying.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {name} is in use; waiting before retrying."
+        )));
     }
     std::thread::sleep(Duration::from_millis(100));
     let Some(after) = inspect()? else {
         return Ok(false);
     };
     if identity(&before) != identity(&after) || git_running() {
-        return Err(Failure::Busy(
-            "Git index lock changed or Git is running; retry later.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {name} changed or Git is running; retry later."
+        )));
     }
     fs::remove_file(path)?;
     Ok(true)
@@ -152,22 +152,48 @@ fn acquire(config: &Config) -> Result<File, Failure> {
             ));
         }
     }
-    if recover(config, &lock)? {
-        println!("[repo_update] removed abandoned index.lock after checking Git processes");
+    for name in ["index.lock", "shallow.lock"] {
+        if recover(config, &lock, name)? {
+            println!("[repo_update] removed abandoned {name} after checking Git processes");
+        }
     }
     Ok(lock)
 }
-pub(super) fn capture(
-    config: &Config,
-    argv: &[&str],
-    timeout: u64,
-) -> Result<process::Completed, Failure> {
+pub(super) fn branch_refs(config: &Config) -> Result<(String, String), Failure> {
     let lock = acquire(config)?;
-    Ok(process::capture(
-        &process::request(config, argv, &config.repository),
-        timeout,
-        Some(lock.as_fd()),
-    )?)
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: Some(lock.as_fd()),
+    };
+    let shallow = git_config::is_shallow(&repository)?;
+    if !shallow {
+        checked_git(config, &["fetch", "--all", "--prune"], &lock)?;
+    }
+    let current = checked_git(config, &["branch", "--show-current"], &lock)?;
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
+        "refs/heads/",
+    ];
+    if !shallow {
+        args.push("refs/remotes/");
+    }
+    let mut refs = checked_git(config, &args, &lock)?;
+    if shallow {
+        let remotes = checked_git(config, &["remote"], &lock)?;
+        for remote in remotes.lines() {
+            let heads = checked_git(config, &["ls-remote", "--heads", "--", remote], &lock)?;
+            for (name, _) in heads.lines().filter_map(|line| {
+                let (commit, reference) = line.split_once('\t')?;
+                Some((reference.strip_prefix("refs/heads/")?, commit))
+            }) {
+                use std::fmt::Write;
+                let _ = write!(refs, "\n{remote}/{name}\trefs/remotes/{remote}/{name}");
+            }
+        }
+    }
+    Ok((current, refs))
 }
 fn status(status: std::process::ExitStatus) -> i32 {
     status
@@ -259,14 +285,15 @@ fn native_action(
     value: Option<&str>,
     lock: &File,
 ) -> Result<i32, Error> {
-    if action == "__stage-reset-repo" {
-        checked_git(config, &["remote", "set-branches", "origin", "*"], lock)?;
-    }
-    if action != "__stage-repair" {
-        checked_git(config, &["fetch", "origin", "--prune"], lock)?;
-    }
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: Some(lock.as_fd()),
+    };
     if action == "__fetch-native" {
-        return Ok(0);
+        let (code, output) = git_config::repair_git_config(&repository, None, true)?;
+        println!("{output}");
+        return Ok(code);
     }
     if action == "__stage-repair" {
         let branch = checked_git(config, &["branch", "--show-current"], lock)?;
@@ -292,23 +319,50 @@ fn native_action(
         )?;
         return stage(config, &target, None, false, lock);
     }
-    let branch = value.strip_prefix("origin/").unwrap_or(value);
-    checked_git(config, &["check-ref-format", "--branch", branch], lock)?;
-    let reference = if action == "__stage-reset-repo" || value.starts_with("origin/") {
-        format!("refs/remotes/origin/{branch}")
-    } else {
-        format!("refs/heads/{branch}")
+    if action == "__stage-checkout" {
+        let local = format!("refs/heads/{value}");
+        let result = native_capture(
+            config,
+            &["git", "show-ref", "--verify", "--quiet", &local],
+            15,
+            lock,
+        )?;
+        if result.code == 0 {
+            return stage(config, &local, Some(value), false, lock);
+        }
+    }
+    let remotes = checked_git(config, &["remote"], lock)?;
+    let selected = remotes
+        .lines()
+        .filter_map(|remote| {
+            value
+                .strip_prefix(remote)?
+                .strip_prefix('/')
+                .map(|branch| (remote, branch))
+        })
+        .max_by_key(|(remote, _)| remote.len());
+    let default_remote;
+    let (remote, branch) = match selected {
+        Some(selection) => selection,
+        None => {
+            let current = checked_git(config, &["branch", "--show-current"], lock)?;
+            let key = format!("branch.{current}.remote");
+            let configured = native_capture(config, &["git", "config", "--get", &key], 15, lock)?;
+            default_remote = if configured.code == 0 {
+                configured.stdout.trim().to_owned()
+            } else {
+                "origin".into()
+            };
+            if !remotes.lines().any(|name| name == default_remote) {
+                return Err(Error::Source(
+                    "Select a configured remote for this Git action.".into(),
+                ));
+            }
+            (default_remote.as_str(), value)
+        }
     };
-    let target = checked_git(
-        config,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{reference}^{{commit}}"),
-        ],
-        lock,
-    )?;
+    checked_git(config, &["check-ref-format", "--branch", branch], lock)?;
+    let target = git_config::fetch_for_checkout(&repository, remote, branch)?;
     stage(config, &target, Some(branch), false, lock)
 }
 pub(super) fn internal_command(arguments: &[OsString]) -> Result<Option<i32>, Error> {

@@ -1,6 +1,7 @@
 //! Source: openpilot/selfdrive/carrot/server/services/git_config.py (#225).
 mod commands;
 mod repair;
+mod shallow;
 mod text;
 mod upstream;
 
@@ -24,11 +25,19 @@ pub fn repair_git_config(
     remote: Option<&str>,
     repair_upstream: bool,
 ) -> Result<(i32, String), Error> {
-    let mut messages = Vec::new();
     let options = repair::RepairOptions {
         remote,
         upstream: repair_upstream,
+        pull: false,
     };
+    repair(repository, options)
+}
+
+fn repair(
+    repository: &Repository<'_>,
+    options: repair::RepairOptions<'_>,
+) -> Result<(i32, String), Error> {
+    let mut messages = Vec::new();
     match repair::run(repository, options, &mut messages) {
         Ok(Some(message)) => Ok((0, message)),
         Ok(None) => Ok((0, messages.join("\n"))),
@@ -41,7 +50,14 @@ pub fn repair_git_config(
 }
 
 pub fn prepare_git_pull(repository: &Repository<'_>) -> Result<(i32, String, String), Error> {
-    let (code, output) = repair_git_config(repository, None, true)?;
+    let (code, output) = repair(
+        repository,
+        repair::RepairOptions {
+            remote: None,
+            upstream: true,
+            pull: true,
+        },
+    )?;
     if code != 0 {
         return Ok((code, output, String::new()));
     }
@@ -55,7 +71,16 @@ pub fn prepare_git_pull(repository: &Repository<'_>) -> Result<(i32, String, Str
             format!("{output}\n{}", result.stderr),
             String::new(),
         )),
-        Ok(result) => Ok((0, output, result.stdout)),
+        Ok(result) => match shallow::is_ancestor(repository, "HEAD", &result.stdout) {
+            Ok(true) => Ok((0, output, result.stdout)),
+            Ok(false) => Ok((
+                1,
+                format!("{output}\nCannot fast-forward to the upstream commit."),
+                String::new(),
+            )),
+            Err(Failure::Caught(message)) => Ok((1, format!("{output}\n{message}"), String::new())),
+            Err(Failure::Boundary(error)) => Err(error),
+        },
         Err(Failure::Caught(message)) => Ok((1, format!("{output}\n{message}"), String::new())),
         Err(Failure::Boundary(error)) => Err(error),
     }
