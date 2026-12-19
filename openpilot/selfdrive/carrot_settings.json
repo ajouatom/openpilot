@@ -2,6 +2,120 @@
   "apilot": 20220111,
   "menu": [
     {
+      "id": "LAB",
+      "ko": "Joongyu Lab",
+      "en": "Joongyu Lab",
+      "zh": "Joongyu Lab",
+      "groups": [
+        {
+          "id": "LAB_BLINKER_TEST",
+          "ko": "램프 테스트",
+          "en": "Lamp Tests",
+          "zh": "灯光测试",
+          "groups": [
+            {
+              "id": "LAB_BLINKER_TEST_SPAS",
+              "ko": "[CAN-FD] SPAS·주차ECU 경로",
+              "en": "[CAN-FD] SPAS · parking ECU path",
+              "zh": "[CAN-FD] SPAS·泊车ECU路径",
+              "params": [
+                "CanfdBlinkerSpas2Only"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "LAB_BLINKER",
+          "ko": "방향지시등 설정",
+          "en": "Turnlight Settings",
+          "zh": "转向灯设置",
+          "groups": [
+            {
+              "id": "LAB_BLINKER_KICK",
+              "ko": "[CAN-FD·CAN] Kick — 핸들로 차선을 넘으면 깜빡이",
+              "en": "[CAN-FD·CAN] Kick — blink when steering across a lane line",
+              "zh": "[CAN-FD·CAN] Kick — 转向越过车道线时闪烁",
+              "params": [
+                "CanfdBlinkerKick",
+                "CanfdBlinkerKickMode",
+                "CanfdBlinkerKickModelMode"
+              ]
+            },
+            {
+              "id": "LAB_BLINKER_EXT",
+              "ko": "[CAN-FD] 외부장치 Jetson·B1",
+              "en": "[CAN-FD] External device Jetson·B1",
+              "zh": "[CAN-FD] 外部设备 Jetson·B1",
+              "params": [
+                "AutoBlinkerControl",
+                "ManualLaneChangeIndicator",
+                "ManualTurnIndicator",
+                "ModelDesireIndicator",
+                "ModelPathIndicator"
+              ]
+            },
+            {
+              "id": "LAB_BLINKER_LEVER",
+              "ko": "[CAN-FD] 레버 판단 (0x3C1 읽기)",
+              "en": "[CAN-FD] Lever reading (0x3C1)",
+              "zh": "[CAN-FD] 拨杆判断 (读取 0x3C1)",
+              "params": [
+                "BlinkerLatchedTurn",
+                "LeverTurnIntent",
+                "LaneChangeLeverWait"
+              ]
+            },
+            {
+              "id": "LAB_BLINKER_HOLD",
+              "ko": "[CCNC] 차선변경 보류",
+              "en": "[CCNC] Lane change hold",
+              "zh": "[CCNC] 变道保留",
+              "params": [
+                "TunnelLaneChangeHold",
+                "RoundaboutLaneChangeHold"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "LAB_CRUISE",
+          "ko": "크루즈·속도",
+          "en": "Cruise & Speed",
+          "zh": "巡航·速度",
+          "params": [
+            "AutoRoadSpeedOnEngage",
+            "PaddleSignalPriority",
+            "StopGoLongAssist",
+            "StopGoStopStrength",
+            "StopGoStartStrength",
+            "GpsSpeedCalib"
+          ]
+        },
+        {
+          "id": "LAB_BVM",
+          "ko": "[CAN-FD] 사각지대 카메라",
+          "en": "[CAN-FD] Blind-Spot Camera",
+          "zh": "[CAN-FD] 盲区摄像头",
+          "params": [
+            "CanfdBvmReverse",
+            "CanfdBvmView",
+            "CanfdBvmAltTime"
+          ]
+        },
+        {
+          "id": "LAB_DEVICE",
+          "ko": "기기",
+          "en": "Device",
+          "zh": "设备",
+          "params": [
+            "ScreenOn",
+            "RadarCutInLoadShed",
+            "ObdBleDongle"
+          ]
+        }
+      ]
+    },
+    {
       "id": "DRIVING",
       "ko": "주행 제어",
       "en": "Driving",
@@ -287,7 +401,6 @@
                 "AutoNaviRearCameraHoldDistance",
                 "AutoNaviSpeedDecelRate",
                 "AutoNaviSpeedSafetyFactor",
-                "GpsSpeedCalib",
                 "AutoNaviCountDownMode"
               ]
             },
@@ -299,7 +412,6 @@
               "params": [
                 "AutoRoadSpeedLimitOffset",
                 "AutoRoadSpeedAdjust",
-                "AutoRoadSpeedOnEngage",
                 "AutoSpeedUptoRoadSpeedLimit"
               ]
             },
@@ -341,7 +453,6 @@
               "zh": "信号灯",
               "params": [
                 "TrafficLightDetectMode",
-                "PaddleSignalPriority",
                 "SignalAssistMode",
                 "NooSignalStop",
                 "LeadBrakeLights",
@@ -432,10 +543,7 @@
                 "LeadAccelResponseTF4",
                 "DynamicTFollowLC",
                 "SpeedTFFactor",
-                "TFollowDecelBoost",
-                "StopGoLongAssist",
-                "StopGoStopStrength",
-                "StopGoStartStrength"
+                "TFollowDecelBoost"
               ]
             },
             {
@@ -478,46 +586,16 @@
           "zh": "转向灯控制",
           "groups": [
             {
-              "id": "INDICATOR_AUTO",
-              "ko": "자동 점등",
-              "en": "Automatic Indication",
-              "zh": "自动点亮",
-              "params": [
-                "AutoBlinkerControl",
-                "ManualLaneChangeIndicator",
-                "ManualTurnIndicator",
-                "ModelDesireIndicator",
-                "ModelPathIndicator"
-              ]
-            },
-            {
               "id": "INDICATOR_OUTPUT",
               "ko": "출력 장치",
               "en": "Output Device",
               "zh": "输出设备",
               "params": [
-                "CanfdBlinkerKick",
-                "CanfdBlinkerKickMode",
-                "CanfdBlinkerKickModelMode",
-                "CanfdBlinkerSpas2Only",
-                "RoundaboutLaneChangeHold",
-                "TunnelLaneChangeHold",
                 "CanfdBlinkerKickNoLever",
                 "CanfdBlinkerKickNoStock",
                 "CanfdBlinkerKickTest",
                 "ClassicCgwBlinker",
                 "ClassicCgwBlinkerTest"
-              ]
-            },
-            {
-              "id": "INDICATOR_LEVER",
-              "ko": "레버 동작",
-              "en": "Lever Behavior",
-              "zh": "拨杆操作",
-              "params": [
-                "BlinkerLatchedTurn",
-                "LeverTurnIntent",
-                "LaneChangeLeverWait"
               ]
             }
           ]
@@ -531,9 +609,6 @@
             "CanfdHDA2",
             "HyundaiCanfdClusterDirectTx",
             "CanfdDebug",
-            "CanfdBvmView",
-            "CanfdBvmAltTime",
-            "CanfdBvmReverse",
             "HDPuse",
             "CcncClusterDisplay",
             "CcncFrontRadarSide"
@@ -547,7 +622,6 @@
           "params": [
             "EnableRadarTracks",
             "RadarTrackFlip",
-            "RadarCutInLoadShed",
             "EnableCornerRadar"
           ]
         },
@@ -582,8 +656,7 @@
           "zh": "设备硬件",
           "params": [
             "CommaPedalEnabled",
-            "HardwareC3xLite",
-            "ObdBleDongle"
+            "HardwareC3xLite"
           ]
         }
       ]
@@ -633,7 +706,6 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
-            "ScreenOn",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]

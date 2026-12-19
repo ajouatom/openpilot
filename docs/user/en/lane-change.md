@@ -41,7 +41,7 @@ A right manual lane-change signal cannot start if any of three estimated gaps fr
 
 ## Manual turn indicator (trial)
 
-`ManualTurnIndicator` is a separate option under Vehicle & Hardware > Indicator Control > Automatic Indication, OFF by default. It works only with an external indicator device (USB2CAN, BLE) and `AutoBlinkerControl=1·2` (off when SPAS or the Kick is on). Driver observation operates independently of ATC, navigation and lateral-control activation. Its lamp feedback receives automatic-steering request isolation.
+`ManualTurnIndicator` is a separate option under this branch's own [Joongyu Lab](settings.md#joongyu-lab) > Turnlight Settings > [CAN-FD] External device Jetson·B1 menu, OFF by default. It works only with an external indicator device (USB2CAN, BLE) and `AutoBlinkerControl=1·2` (off when SPAS or the Kick is on). Driver observation operates independently of ATC, navigation and lateral-control activation. Its lamp feedback receives automatic-steering request isolation.
 
 After a boundary indication ends within two seconds through return or lane reassignment, a same-direction manual turn can be independently confirmed. Same-direction steering at that end and fresh turn angle-growth and yaw conditions within three seconds at 10km/h or above are required. Driver lever, cancellation and invalid inputs block recovery.
 
