@@ -30,6 +30,7 @@ pub struct Controller {
     pub jerk: HyundaiJerk,
     pub lateral: LeadLateralFilter,
     pub blink_hold: super::blink_hold::BlinkHold,
+    manual_hold: super::blink_hold::ManualHold,
     /// carrot `create_ccnc_messages` state (PR580: camera sync, CCNC display).
     pub cluster: super::canfd_cluster::ClusterState,
     /// CcncClusterDisplay (the cluster_extras items), read every second.
@@ -68,6 +69,7 @@ impl Controller {
             jerk: HyundaiJerk::default(),
             lateral: LeadLateralFilter::default(),
             blink_hold: super::blink_hold::BlinkHold::default(),
+            manual_hold: super::blink_hold::ManualHold::default(),
             cluster: super::canfd_cluster::ClusterState::default(),
             ccnc_extras: false,
             front_radar_side: 0,
@@ -190,6 +192,15 @@ impl Controller {
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());
         let mut model = Model::read(input.model, input.radar)?;
+        if state.config.kick
+            && !state.config.kick_no_lever
+            && state.config.ext_flags & f::ext::CANFD_INDICATOR_HOLD != 0
+        {
+            let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
+            let mut lamp = model.manual_input(&input, cc, cs).unwrap_or_default();
+            lamp.eligible &= self.external_hold == 0;
+            model.manual_hold = self.manual_hold.update(lamp);
+        }
         model.nav = input.subscribers.and_then(|subscribers| {
             super::cluster_extras::NavLimit::read(
                 subscribers,

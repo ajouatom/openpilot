@@ -33,3 +33,62 @@ impl Stalks {
         ]
     }
 }
+
+/// On the 0x3C1 lever input a B-CAN remote can repeat the same one-touch
+/// frame immediately after the stock neutral frame. Only coalesce the extra
+/// press count. The raw lever, driver override, and lamp feedback stay live.
+#[derive(Default)]
+pub(super) struct OneTouch {
+    last: Option<[u8; 8]>,
+    neutral_since: Option<u64>,
+}
+
+impl OneTouch {
+    pub(super) fn repeated(&mut self, ns: u64, direction: u8, tap: u8, data: &[u8]) -> bool {
+        const NEUTRAL_NS: u64 = 100_000_000;
+        if direction == 0 && tap == 0 {
+            self.neutral_since.get_or_insert(ns);
+            return false;
+        }
+        let neutral = self.neutral_since.take();
+        let previous = self.last.take();
+        if !matches!(direction, 1 | 2) || tap != direction {
+            return false;
+        }
+        // Compare the complete validated sample, including its rolling
+        // counter. A distinct stock detent is still an immediate new press.
+        self.last = data.try_into().ok();
+        previous.is_some_and(|frame| frame == data)
+            && neutral.is_some_and(|start| ns.saturating_sub(start) < NEUTRAL_NS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OneTouch;
+
+    #[test]
+    fn only_identical_one_touch_repeats_need_a_neutral_gap() {
+        let mut filter = OneTouch::default();
+        let ms = 1_000_000_u64;
+        let mut input = |t: u64, dir, tap, tag| filter.repeated(t * ms, dir, tap, &[tag; 8]);
+        assert!(!input(0, 0, 0, 0));
+        assert!(!input(10, 1, 1, 1));
+        assert!(!input(210, 0, 0, 0));
+        assert!(input(210, 1, 1, 1)); // neutral and replay within one CAN batch
+        assert!(!input(410, 0, 0, 0));
+        assert!(input(417, 1, 1, 1));
+        assert!(!input(500, 0, 0, 0));
+        assert!(input(599, 1, 1, 1));
+        assert!(!input(610, 0, 0, 0));
+        assert!(!input(670, 0, 0, 0)); // more neutral samples do not restart the gap
+        assert!(!input(710, 1, 1, 1));
+        assert!(!input(800, 0, 0, 0));
+        assert!(!input(801, 1, 1, 2)); // distinct stock press
+        assert!(!input(802, 0, 0, 0));
+        assert!(!input(803, 2, 2, 3));
+        assert!(!input(804, 0, 0, 0));
+        assert!(!input(805, 2, 0, 3)); // latched
+        assert!(!input(806, 3, 3, 3)); // both sides
+    }
+}

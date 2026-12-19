@@ -63,11 +63,15 @@ impl DriverPreview {
                 ui.started_frame,
             )
         };
-        if let Some(indicator) = self
-            .recording
-            .update(input, &sm.state, started_frame, now)?
-        {
-            indicator.draw(parent, now, draw)?;
+        if self.compact {
+            let boot = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+            let boot_now = boot.tv_sec as f64 + boot.tv_nsec as f64 / 1e9;
+            if let Some(indicator) =
+                self.recording
+                    .update(input, &sm.state, started_frame, now, boot_now)?
+            {
+                indicator.draw(parent, now, draw)?;
+            }
         }
         let visible = visibility::visible(input);
         // Hidden or a new drive: the next eyes never blend with the old pose.

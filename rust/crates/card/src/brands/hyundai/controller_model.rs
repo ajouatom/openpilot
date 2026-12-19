@@ -1,4 +1,6 @@
-use super::{lead::Lead, side_radar::SideLead, Error};
+use super::{blink_hold::ManualInput, lead::Lead, side_radar::SideLead, Error};
+use crate::core::ApplyInput;
+use openpilot_cereal::car_capnp::{car_control, car_state};
 use openpilot_cereal::log_capnp::{model_data_v2, radar_state};
 
 #[derive(Default)]
@@ -15,6 +17,8 @@ pub struct Model {
     /// laneLineProbs[1], [2] (CcncClusterDisplay).
     pub lane_probs: Option<[f64; 2]>,
     pub blinker_hold: u8,
+    /// Continue the current lever-originated change through the crossing.
+    pub manual_hold: bool,
     /// modelV2.meta.laneChangeDouble (cluster_lane_change).
     pub lane_change_double: bool,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
@@ -24,6 +28,73 @@ pub struct Model {
 }
 
 impl Model {
+    /// Keep an explicit lever request separate from automatic lamps. Sample
+    /// every control tick so a brief press or a second CANCEL is not missed.
+    pub(super) fn manual_input(
+        &self,
+        input: &ApplyInput<'_>,
+        cc: car_control::Reader<'_>,
+        cs: car_state::Reader<'_>,
+    ) -> Option<ManualInput> {
+        use openpilot_cereal::log_capnp::{LaneChangeDirection, LaneChangeState};
+        if !cs.get_cruise_cancel_state() || !cc.get_lat_active() || cc.get_long_active() {
+            return None;
+        }
+        let subs = input.subscribers?;
+        let now = input.now_ns as f64 * 1e-9;
+        for name in ["carControl", "modelV2"] {
+            let topic = subs.topic(name).ok()?;
+            if !topic.valid || !topic.alive || !(0. ..0.2).contains(&(now - topic.receive_time)) {
+                return None;
+            }
+        }
+        let meta = input.model?.get_meta().ok()?;
+        let phase = meta.get_lane_change_state().ok()?;
+        Some(ManualInput {
+            frame: u32::try_from(input.now_ns / 10_000_000).ok()?,
+            counts: [
+                cs.get_left_blinker_stalk_count(),
+                cs.get_right_blinker_stalk_count(),
+            ],
+            driver: cs.get_turn_signal_driver_direction(),
+            lamp: u8::from(cs.get_left_blinker()) + 2 * u8::from(cs.get_right_blinker()),
+            eligible: input.initialized
+                && input.lateral_ready
+                && !input.impact_reboot
+                && cs.get_lat_enabled()
+                && cs.get_can_valid()
+                && !cs.get_can_timeout()
+                && cs.get_turn_signal_driver_valid()
+                && !cs.get_standstill()
+                && cs.get_gear_shifter().ok()? == car_state::GearShifter::Drive
+                && !cs.get_vehicle_sensors_invalid()
+                && !cs.get_trailer_connected()
+                && !cs.get_navi_tunnel()
+                && !cs.get_navi_roundabout(),
+            cancel: cs
+                .get_button_events()
+                .ok()?
+                .iter()
+                .any(|event| matches!(event.get_type(), Ok(car_state::button_event::Type::Cancel))),
+            pre: phase == LaneChangeState::PreLaneChange,
+            changing: matches!(
+                phase,
+                LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing
+            ),
+            side: match meta.get_lane_change_direction().ok()? {
+                LaneChangeDirection::Left => 1,
+                LaneChangeDirection::Right => 2,
+                _ => 0,
+            },
+            desire: self.desire,
+            requested: self.blinker_hold,
+            automatic: meta.get_atc_lane_change()
+                || self.lane_change_double
+                || meta.get_auto_turn_signal_lane_change()
+                || !meta.get_assistant_lane_signal_id().ok()?.is_empty(),
+        })
+    }
+
     pub fn read(
         model: Option<model_data_v2::Reader<'_>>,
         radar: Option<radar_state::Reader<'_>>,

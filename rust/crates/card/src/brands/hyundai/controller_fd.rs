@@ -170,9 +170,10 @@ pub fn messages(
         }
         let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
         let blink_hold = if c.frame.is_multiple_of(5) && captures.get("adrv_0x1ea").is_some() {
-            // The lane-change lamp hold is not started or kept while the
-            // cruise CANCEL latch is set; an explicit lever request still is.
-            let hold_desire = if cs.get_cruise_cancel_state() {
+            // CANCEL still suppresses automatic holds. A fresh driver tap in
+            // lateral-only mode may finish this change, with normal crossing
+            // release and external lamp priority.
+            let hold_desire = if cs.get_cruise_cancel_state() && !model.manual_hold {
                 0
             } else {
                 model.desire

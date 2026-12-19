@@ -175,6 +175,7 @@ pub struct Kick {
     driver_pressed_at: f64,
     driver_direction: Option<u8>,
     driver_counts: [u8; 2],
+    one_touch: super::stalks::OneTouch,
     source_counts: Option<[u8; 2]>,
     worker: Option<Worker>,
     record: Option<Record>,
@@ -289,6 +290,7 @@ impl Kick {
             driver_pressed_at: -1.,
             driver_direction: None,
             driver_counts: [0; 2],
+            one_touch: super::stalks::OneTouch::default(),
             source_counts: None,
             worker: None,
             record: None,
@@ -508,6 +510,7 @@ impl Kick {
         self.source_counts = Some(source);
         if !exclusive || !fresh(self.driver_stamp, now, 0.35) {
             self.driver_direction = None;
+            self.one_touch = super::stalks::OneTouch::default();
         }
         if exclusive {
             for packet in packets {
@@ -536,17 +539,24 @@ impl Kick {
                     let Some((direction, tap)) = lever.filter(|_| fresh(stamp, now, 0.35)) else {
                         self.driver_direction = None;
                         self.driver_stamp = -1.;
+                        self.one_touch = super::stalks::OneTouch::default();
                         continue;
                     };
                     self.driver_tap = tap;
+                    let repeated = frame.address == super::spas::CLASSIC_STALK
+                        && self
+                            .one_touch
+                            .repeated(packet.mono_time, direction, tap, &frame.data);
                     // Establish neutral after startup, loss or an invalid
                     // frame before accepting a press; count a press and
                     // release that land in one batch.
                     match self.driver_direction {
                         Some(previous) => {
                             if matches!(direction, 1 | 2) && previous & direction == 0 {
-                                let i = usize::from(direction - 1);
-                                self.driver_counts[i] = self.driver_counts[i].wrapping_add(1);
+                                if !repeated {
+                                    let i = usize::from(direction - 1);
+                                    self.driver_counts[i] = self.driver_counts[i].wrapping_add(1);
+                                }
                                 self.driver_pressed_at = now;
                             }
                             self.driver_direction = Some(direction);
@@ -1254,6 +1264,51 @@ mod tests {
 
     fn bus() -> CanBus {
         CanBus::with_offset(0, false, 1)
+    }
+
+    #[test]
+    fn repeated_one_touch_does_not_queue_a_lane_but_a_real_second_press_counts() {
+        let mut kick = Kick::new(true, bus());
+        let dir = std::env::temp_dir().join(format!("kick-repeat-{}", std::process::id()));
+        kick.owner = Owner::with_directory("CANFD Kick", dir.clone());
+        kick.onroad = true;
+        kick.kick_setting = true;
+        let sample = |tap: bool, counter: u8| {
+            let mut data = vec![0; 8];
+            data[1] = counter << 4;
+            if tap {
+                data[3] = 0x40;
+                data[4] = 0x10;
+            }
+            data[0] = super::super::spas_signals::lever_crc(&data[1..]);
+            Frame {
+                address: spas::CLASSIC_STALK,
+                data,
+                bus: 0,
+            }
+        };
+        let mut read = |ms: u64, frames| {
+            let mono_time = ms * 1_000_000;
+            let now = mono_time as f64 * 1e-9;
+            assert!(kick.owner.acquire(true, now));
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            kick.observe(&[Packet { mono_time, frames }], cs.reborrow(), now);
+            let cs = cs.reborrow_as_reader();
+            (
+                cs.get_left_blinker_stalk_count(),
+                cs.get_turn_signal_driver_direction(),
+            )
+        };
+        assert_eq!(read(1000, vec![sample(false, 5)]), (0, 0));
+        assert_eq!(read(1010, vec![sample(true, 6)]), (1, 1));
+        assert_eq!(read(1210, vec![sample(false, 5), sample(true, 6)]), (1, 1));
+        assert_eq!(read(1250, vec![sample(false, 7)]), (1, 0));
+        assert_eq!(read(1300, vec![sample(true, 8)]), (2, 1));
+        assert_eq!(read(1340, vec![sample(false, 9)]), (2, 0));
+        assert_eq!(read(1450, vec![sample(true, 8)]), (3, 1));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
