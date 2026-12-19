@@ -33,6 +33,15 @@ pub struct Output {
     pub a_desired: f64,
     pub coasting: f64,
 }
+/// Planner state the course trial reads before it may act.
+#[derive(Clone, Copy, Debug)]
+pub struct CourseStep {
+    pub previous: f64,
+    pub prepare_active: bool,
+    pub elapsed: f64,
+    pub should_stop: bool,
+    pub coasting: f64,
+}
 #[derive(Debug, Default)]
 pub struct Constraints {
     time: Option<f64>,
@@ -41,6 +50,16 @@ pub struct Constraints {
 }
 impl Constraints {
     pub fn apply(&mut self, input: &Input, output: &mut Output) {
+        self.apply_with(input, output, |accel, _| accel);
+    }
+    /// `course(accel, step)` may lower the capped target (carrot-wip
+    /// `ModelVSignalDecel`); returns whether it did while preparation was idle.
+    pub fn apply_with(
+        &mut self,
+        input: &Input,
+        output: &mut Output,
+        course: impl FnOnce(f64, CourseStep) -> f64,
+    ) -> bool {
         let elapsed = self.time.map_or_else(
             || input.now - (input.now - input.dt),
             |last| input.now - last,
@@ -74,6 +93,19 @@ impl Constraints {
         let previous = self.previous.unwrap_or(input.ego_accel);
         let uncapped = output.accel;
         output.accel = self.accel.apply(output.accel, previous, elapsed, active);
+        let limited = course(
+            output.accel,
+            CourseStep {
+                previous,
+                prepare_active: active,
+                elapsed,
+                should_stop: output.should_stop,
+                coasting: output.coasting,
+            },
+        );
+        let course_active = !active && limited < uncapped;
+        output.accel = limited;
+        let active = active || course_active;
         self.previous = Some(output.accel);
         if active {
             output.coasting = 0.;
@@ -91,6 +123,7 @@ impl Constraints {
             output.speed = 0.;
             output.accel = minimum(output.accel, 0.);
         }
+        course_active
     }
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({"time":self.time,"previous":self.previous,"cap":self.accel.cap})

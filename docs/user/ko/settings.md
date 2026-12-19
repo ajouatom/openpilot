@@ -252,7 +252,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [과속방지턱](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | 방지턱 감속 완료 시점, 통과 속도와 조기 종료 거리 |
 | [커브·턴](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `AutoCurveSpeedTurnLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `ApplyModelSpeed` | 곡률·남은 거리 기반 감속, 회전 완화 확인 후 빠른 복구와 경로 턴 속도 |
 | [순정 내비 커브·분기](#vehicle-navi-curve) | `VehicleNaviCurveControl`, `VehicleNaviCurveMppControl`, `VehicleNaviRampCurveControl`, `VehicleNaviCurveSpeedFactor`, `VehicleNaviCurveCtrlEnd`, `VehicleNaviJunctionAssist` | CAN-FD 순정 내비 곡률로 커브 감속, 진출 램프 커브, 분기·합류 앞 가속 제한(시험, 기본 꺼짐) |
-| [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `PaddleSignalPriority`, `TrafficStopDistanceAdjust` | 신호 정지·출발 감지, 패들 정지의 신호 우선, 정지 위치 및 정지차 기준 자동 보정 |
+| [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `PaddleSignalPriority`, `ModelVSignalDecel`, `TrafficStopDistanceAdjust` | 신호 정지·출발 감지, 패들 정지의 신호 우선, 정지 위치 및 정지차 기준 자동 보정 |
 
 `AutoNaviSpeedCtrlMode`는 `0` 미사용, `1` 과속카메라, `2` 과속카메라+방지턱, `3` 과속카메라+방지턱+이동식카메라입니다.
 
@@ -573,6 +573,8 @@ CCNC 계기판(`CcncClusterDisplay`에 적은 차량):
 `NOO 차선 실선 자동변경 금지`(`NooLaneLineGuard`)의 기본값은 `0`(끔)입니다. 12-09 실차(00000d14)에서 보조 머리가 자동 차선변경 요청의 70~100%를 실선으로 봐서 막았기 때문입니다. NOO 보조 출력(`noo_aux`)이 있는 모델(N16 KR NOO2)이 본 좌우 차선 종류(실선·점선·노란선, 약 0.7초 평활, 0.6 이상에서 막고 0.4 아래나 점선이면 풂)로, 실선이나 노란선 쪽 차선변경을 시작하지 않고 기다리게 합니다. 점선이 되면 그대로 시작합니다. `1`은 자동 차선변경(ATC·내비·포켓·carrot 명령)만, `2`는 운전자 깜박이 차선변경도 막고, `0`은 끕니다. 이미 시작한 차선변경은 멈추지 않습니다. 보조 출력이 없거나 끊긴 프레임은 막지 않습니다. 기존 `LaneLineCheck`(차량 CAN 차선 종류)는 그대로 함께 동작합니다. 추정 차로(`laneIndex`: 왼쪽 노란선 1초 = 1차로, 오른쪽 흰 실선 1초 + TMAP 차로 수 = 끝 차로, 이후 차선변경 횟수로 ±1, 차선변경 중과 끝난 뒤 3초는 다시 정하지 않음)는 기록만 하고 제어에 쓰지 않습니다. 모두 `nooAux`(`leftLine`·`rightLine`·`leftBlock`·`rightBlock`·`lineProbs`·`laneIndex`·`mapLane`·`laneChanges`)에 기록됩니다. 회전 desire 시점(인식기 정지선·TMAP)은 바꾸지 않습니다. 보조 머리 정지선·선으로 회전을 보류하던 시험은 12-09 실차에서 회전을 막아(정지선 8~24m 흔들림, 우회전 직전까지 오른쪽 실선 0.97~0.99) 껐습니다. 실차 미검증 시험 기능입니다.
 
 신호보조는 1344×760 도로 카메라(OS04C10) 기준으로 만들어졌습니다. 1928×1208 도로 카메라(AR0231·OX03C10, comma 3·3X 대부분)에서는 영상을 1344 폭으로 줄이고 가운데 760줄을 써서 같은 시야로 맞추고, 거리 계산의 초점거리는 2648×1344/1928(약 1846px)을 씁니다. 같은 fcamera 정지 사건 평가에서 이 인식기는 낮 정지 중 적색 68%, 야간 정지 중 적색 47%를 맞혔습니다.
+
+[모델 속도 감속 보조](speed-deceleration.md#model-v-signal-decel)(`ModelVSignalDecel`)는 openpilot이 가감속을 제어하는 모든 차종의 폐쇄 코스 시험용입니다. 기본은 꺼짐입니다. 신호보조 2와 신호감지를 켠 상태에서 별도로 켜면 커브 진입 시 적색 신호와 모델의 감속 예측을 함께 확인해 최대 3초간 감속을 돕습니다. 직접 끌 때까지 다음 주행에도 유지되므로 공도 진입 전에 끄세요. 오감속이나 미감지가 가능하므로 정지가 필요하면 직접 제동하세요.
 
 정차 중 적색 출발 제한은 5km/h 이하의 정차·저속 출발 구간에서만 유지합니다. 5km/h를 넘으면 이전 정지 기억을 해제하므로, 출발 후 앞차 인식이 끊겨도 그 기억으로 다시 정지시키지 않습니다. 이는 녹색 확인이나 가속 허가가 아니며, 기존 모델·앞차 제어와 운전자가 지정한 정지는 유지됩니다.
 

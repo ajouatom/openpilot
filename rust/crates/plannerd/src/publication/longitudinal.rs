@@ -76,10 +76,12 @@ pub fn longitudinal(
     plan.set_allow_throttle(true);
     plan.set_signal_detection_suspended(carrot.signal_detection_suspended);
     plan.set_signal_observation_color(carrot.signal_observation_color);
+    // carrot-wip: 2 also while ModelVSignalDecel lowers the target.
+    let course = owner.model_course_active;
     plan.set_signal_assist_action(crate::signal::longitudinal::action(
         carrot.start_decision.as_ref().is_some_and(|d| d.hold),
-        carrot.prepare_decision.as_ref().is_some_and(|d| d.active),
-        carrot.prepare_control_active,
+        carrot.prepare_decision.as_ref().is_some_and(|d| d.active) || course,
+        carrot.prepare_control_active || course,
         carrot.signal_green_active,
     ));
     plan.set_x_state(match carrot.x_state {
