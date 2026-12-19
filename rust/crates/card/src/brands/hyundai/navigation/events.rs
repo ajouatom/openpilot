@@ -57,6 +57,8 @@ impl Navigation {
         self.camera_target = None;
         let camera_speed = if camera { output.speed_limit } else { 0. };
         if camera_speed != self.camera_speed {
+            self.section_exit_sample = None;
+            self.section_warning_tail = false;
             self.camera_status_target = if camera_speed > 0. {
                 Some(self.total_distance + camera_speed * self.distance_time)
             } else {
@@ -78,7 +80,7 @@ impl Navigation {
             0.
         };
         // 1..255 km/h: rejects 510 (EV4 0x363 boot invalid) and 511 (0x1FF).
-        let section = range > 0. && range <= 255.;
+        let mut section = range > 0. && range <= 255.;
         self.update_route(input)?;
         let curve_reset = self
             .route_reset_timestamp
@@ -195,6 +197,40 @@ impl Navigation {
                 self.handle_profile(data, timestamp, output, camera, controlled_access)?;
             }
         }
+        let mut status_event = self.camera_event.clone().map(|cached| {
+            self.events
+                .iter()
+                .find(|event| event.id == cached.id)
+                .cloned()
+                .unwrap_or(cached)
+        });
+        // 0x4B4 can end while 0x4A3 is still announcing the camera
+        // already passed. Wait for a second distinct zero frame before
+        // retiring that warning. A dropout can last several card ticks.
+        let first_zero = self.section_exit_sample.take();
+        if self.wrapped || !self.section_avg_control || self.mode == 0 || section {
+            self.section_warning_tail = false;
+        } else if recent
+            && input.position.and_then(|p| p.get("POS_RANGE_AVG_SPEED")) == Some(&0.)
+            && self.prev_range_active
+            && self.speed_zone_active
+            && !self.section_merge_ignored
+            && camera_speed == self.speed_zone_speed
+            && self
+                .camera_status_target
+                .is_some_and(|d| d <= self.total_distance)
+            && status_event
+                .as_ref()
+                .is_some_and(|e| e.speed == camera_speed && e.target <= self.total_distance)
+        {
+            if first_zero.is_some_and(|ts| input.position_timestamp > ts) {
+                self.section_warning_tail = true;
+            } else {
+                // Keep the section policy and cached camera intact until confirmed.
+                self.section_exit_sample = Some(input.position_timestamp);
+                section = true;
+            }
+        }
         let mut range_active = false;
         if position_seen {
             if !section || self.mode == 0 || (output.speed_limit > 0. && output.speed_limit <= 30.)
@@ -227,13 +263,9 @@ impl Navigation {
                     || (event.kind != EventType::Bump
                         && !(event.kind == EventType::Camera && event.speed == 30.)))
         });
-        let mut status_event = self.camera_event.clone().map(|cached| {
-            self.events
-                .iter()
-                .find(|event| event.id == cached.id)
-                .cloned()
-                .unwrap_or(cached)
-        });
+        // Keep all route-validated profiles, including a second camera at
+        // the same limit. Only the old status must stop owning the distance.
+        let camera = camera && !self.section_warning_tail;
         if self.wrapped {
             if status_event
                 .as_ref()

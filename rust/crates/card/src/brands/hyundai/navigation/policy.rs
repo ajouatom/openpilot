@@ -95,7 +95,9 @@ impl Policy {
     ) -> Result<bool, Error> {
         self.gas_consumed = false;
         self.input_consumed = false;
-        if nav.wrapped || nav.mode == 0 {
+        // A retired status cannot consume a gas tap or RES+. A real
+        // camera ahead still retains its own route-derived target.
+        if nav.wrapped || nav.mode == 0 || nav.section_warning_tail {
             nav.camera_policy.reset_warning();
             return Ok(camera);
         }
@@ -288,6 +290,36 @@ mod tests {
             subtype: 0,
             target,
             cancelled: false,
+        }
+    }
+
+    #[test]
+    fn a_retired_section_warning_cannot_consume_a_tap_or_resume_press() {
+        let cfg = Config {
+            skip_unknown: true,
+            ..config()
+        };
+        for gas_tap in [true, false] {
+            let mut nav = Navigation::with(false, false, 6., 1, false);
+            let mut policy = Policy::default();
+            let c = Context {
+                gas_tap,
+                accel_rising: !gas_tap,
+                ..context(120.)
+            };
+            let output = Output::default();
+            nav.section_warning_tail = true;
+            assert!(policy
+                .camera(&mut nav, &output, true, (true, 100.), c, &cfg)
+                .unwrap());
+            assert!(!policy.input_consumed && !policy.gas_consumed && !policy.accel_swallow);
+            nav.section_warning_tail = false;
+            assert!(!policy
+                .camera(&mut nav, &output, true, (true, 100.), c, &cfg)
+                .unwrap());
+            assert!(policy.input_consumed);
+            assert_eq!(policy.gas_consumed, gas_tap);
+            assert_eq!(policy.accel_swallow, !gas_tap);
         }
     }
 

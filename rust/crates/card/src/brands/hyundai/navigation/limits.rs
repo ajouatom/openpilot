@@ -16,8 +16,9 @@ impl Navigation {
         let section_suppressed = self.mode != 0
             && self.speed_zone_active
             && (!self.section_avg_control || self.section_merge_ignored);
-        if section_suppressed {
-            // Inside an ignored section only a real camera ahead decelerates; 0 once passed.
+        if section_suppressed || self.section_warning_tail {
+            // Only an actual target ahead owns a distance. Do not resurrect
+            // a passed section camera as a virtual one-metre warning.
             match self
                 .camera_target
                 .filter(|_| output.speed_limit > 0. && camera)

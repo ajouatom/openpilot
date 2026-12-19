@@ -94,6 +94,25 @@ impl CarrotServ {
             && !self.speed.school_suppressed
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
+    /// Decode card's section allowance in the same units for display and
+    /// candidate selection. card writes SET / factor as a Float32 when SET
+    /// binds. Multiplying the promoted value back can yield 117.999998 for
+    /// 118. Recover SET only if it has exactly that wire representation.
+    pub(super) fn section_target(&self, car: &CarState) -> f64 {
+        let factor = self.settings.safety_factor;
+        let set = car.v_cruise_cluster;
+        if self.settings.section_avg_control
+            && factor > 0.
+            && set > 0.
+            && set < 250.
+            && num_traits::ToPrimitive::to_f32(&(set / factor)).map(f64::from)
+                == Some(car.vehicle_navi_speed)
+        {
+            return set;
+        }
+        car.vehicle_navi_speed * factor
+    }
+
     pub fn vehicle_section(&self, car: &CarState) -> bool {
         !self.speed.external_active
             && self.settings.vehicle_can_control != 0
@@ -230,7 +249,12 @@ impl CarrotServ {
         let speed = if car.school_zone_active {
             30.
         } else if limit > 0. {
-            let speed = (limit * self.settings.safety_factor).trunc();
+            let speed = if !external && car.vehicle_navi_section_active {
+                self.section_target(car)
+            } else {
+                limit * self.settings.safety_factor
+            }
+            .trunc();
             // joongyu01/carrot-wip-dev: an unlocked section overwrites
             // vehicleNaviSpeed with its bank allowance (up to 250 km/h), so
             // the display never exceeds the set speed; 0 = paddle decel.
@@ -407,6 +431,32 @@ mod vehicle_curve_tests {
             vehicle_navi_curve_distance: 80.,
             vehicle_navi_curve_is_ramp: is_ramp,
             ..CarState::default()
+        }
+    }
+
+    #[test]
+    fn a_section_limited_by_set_round_trips_without_rounding_up_other_limits() {
+        let mut serv = serv(false, false, false);
+        serv.settings.vehicle_can_control = 1;
+        serv.settings.section_avg_control = true;
+        serv.settings.safety_factor = 1.07;
+        for set in [118., 123., 124., 125., 130.] {
+            let raw = num_traits::ToPrimitive::to_f32(&(set / 1.07)).unwrap();
+            let mut car = CarState {
+                vehicle_navi_active: true,
+                vehicle_navi_speed: f64::from(raw),
+                vehicle_navi_section_active: true,
+                v_cruise_cluster: set,
+                cruise_enabled: true,
+                ..CarState::default()
+            };
+            assert_eq!(serv.section_target(&car), set);
+            assert_eq!(serv.vehicle_display(Some(&car)).1 as f64, set);
+            car.vehicle_navi_speed = f64::from(raw.next_down());
+            assert!(serv.section_target(&car) < set);
+            assert_eq!(serv.vehicle_display(Some(&car)).1 as f64, set - 1.);
+            car.vehicle_navi_speed = 110.;
+            assert_eq!(serv.section_target(&car), 110. * 1.07);
         }
     }
 

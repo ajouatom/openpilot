@@ -281,7 +281,7 @@ impl CarrotServ {
                 self.nav.active_carrot = 6;
             }
             if self.vehicle_section(car) {
-                let target = car.vehicle_navi_speed * self.settings.safety_factor;
+                let target = self.section_target(car);
                 // card's section average already converts its allowance
                 section = if self.settings.section_avg_control {
                     target

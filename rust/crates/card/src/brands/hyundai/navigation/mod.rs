@@ -129,6 +129,10 @@ pub struct Navigation {
     /// The 0x4B4 section started right after a merge without a start camera.
     pub section_merge_ignored: bool,
     pub prev_range_active: bool,
+    /// Timestamp of the first zero 0x4B4 sample while the old warning persists.
+    section_exit_sample: Option<u64>,
+    /// A continuous HDA warning outlived the section and its passed camera.
+    section_warning_tail: bool,
     pub school_active: bool,
     pub school_start_distance: f64,
     pub school_uses_status: bool,
@@ -186,6 +190,8 @@ impl Navigation {
             merge: merge_guard::MergeGuard::default(),
             section_merge_ignored: false,
             prev_range_active: false,
+            section_exit_sample: None,
+            section_warning_tail: false,
             school_active: false,
             school_start_distance: 0.,
             school_uses_status: false,
@@ -208,6 +214,8 @@ impl Navigation {
     }
 
     pub fn clear_events(&mut self) {
+        self.section_exit_sample = None;
+        self.section_warning_tail = false;
         self.camera_policy.clear();
         self.events.clear();
         self.camera_target = None;
@@ -219,6 +227,7 @@ impl Navigation {
         self.school_uses_status = false;
     }
     pub fn clear_speed_zone(&mut self) {
+        self.section_exit_sample = None;
         self.speed_zone_active = false;
         self.speed_zone_speed = 0.;
         self.section_merge_ignored = false;
@@ -227,6 +236,8 @@ impl Navigation {
         if self.mode < 2 {
             return;
         }
+        self.section_exit_sample = None;
+        self.section_warning_tail = false;
         self.events.retain(|event| match event.kind {
             EventType::Camera => self.mode == 2,
             EventType::Bump => false,
@@ -614,6 +625,116 @@ mod ev4_tests {
             || camera;
         navigation.speed_limit(&mut output, step, camera, 30., false);
         output
+    }
+
+    #[test]
+    fn a_single_zero_position_does_not_release_the_section_or_forget_the_camera() {
+        let outside = values(&[("POS_RANGE_AVG_SPEED", 0.)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 99.)]);
+        let mut nav = Navigation::with(false, false, 6., 1, false);
+        nav.section_avg_control = true;
+        nav.add_event(EventType::Camera, 100., 0, 600);
+        cycle(&mut nav, &section_step(&outside, S), 100., true);
+        nav.total_distance = 630.;
+        assert!(cycle(&mut nav, &section_step(&inside, 2 * S), 100., true).section_active);
+        nav.total_distance = 8000.;
+        // Several carState updates may all see the same position frame.
+        for dt in [0, 10_000_000, 20_000_000] {
+            let mut step = section_step(&outside, 3 * S);
+            step.last_update += dt;
+            let out = cycle(&mut nav, &step, 100., true);
+            assert!(out.section_active);
+            assert_eq!(out.speed, 100.);
+            assert!(nav.camera_event.is_some());
+        }
+        assert!(cycle(&mut nav, &section_step(&inside, 4 * S), 100., true).section_active);
+        assert!(cycle(&mut nav, &section_step(&outside, 5 * S), 100., true).section_active);
+        let confirmed = cycle(
+            &mut nav,
+            &section_step(&outside, 5 * S + 40_000_000),
+            100.,
+            true,
+        );
+        assert!(!confirmed.section_active);
+        assert_eq!(confirmed.speed_limit_distance, 0.);
+    }
+
+    #[test]
+    fn section_end_does_not_turn_a_passed_warning_into_a_new_camera() {
+        let outside = values(&[("POS_RANGE_AVG_SPEED", 0.)]);
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 99.)]);
+        for next in [false, true] {
+            let mut nav = Navigation::with(false, false, 6., 1, false);
+            nav.section_avg_control = true;
+            nav.add_event(EventType::Camera, 100., 0, 600);
+            let approach = cycle(&mut nav, &section_step(&outside, S), 100., true);
+            assert!((approach.speed_limit_distance - 599.7).abs() < 1e-6);
+            nav.total_distance = 630.;
+            let entered = cycle(&mut nav, &section_step(&inside, 2 * S), 100., true);
+            assert!(entered.section_active);
+            nav.total_distance = 8000.;
+            if next {
+                nav.add_event(EventType::Camera, 100., 0, 1463);
+            }
+            // The same 0x4A3 warning persists beyond consecutive 0x4B4 zeros.
+            let first = cycle(
+                &mut nav,
+                &section_step(&outside, 3 * S - 40_000_000),
+                100.,
+                true,
+            );
+            assert!(first.section_active);
+            for i in 0..2 {
+                let exit = cycle(&mut nav, &section_step(&outside, (3 + i) * S), 100., true);
+                assert!(!exit.section_active);
+                assert_eq!(exit.active, next);
+                let expected = if next { 9463. - nav.total_distance } else { 0. };
+                assert!((exit.speed_limit_distance - expected).abs() < 1e-6);
+            }
+            // A different limit, or a new rising edge, owns its own distance.
+            if next {
+                let lower = cycle(&mut nav, &section_step(&outside, 5 * S), 80., true);
+                assert_eq!(lower.speed_limit, 80.);
+                assert!(lower.speed_limit_distance > 400.);
+            } else {
+                cycle(&mut nav, &section_step(&outside, 5 * S), 100., false);
+                let fresh = cycle(&mut nav, &section_step(&outside, 6 * S), 100., true);
+                assert!(fresh.speed_limit_distance > 500.);
+            }
+        }
+    }
+
+    #[test]
+    fn missing_position_or_an_unpassed_camera_is_not_a_completed_section_warning() {
+        let inside = values(&[("POS_RANGE_AVG_SPEED", 100.)]);
+        let outside = values(&[("POS_RANGE_AVG_SPEED", 0.)]);
+        for case in [
+            "timeout",
+            "missing",
+            "ahead",
+            "updated",
+            "disabled",
+            "new_warning",
+        ] {
+            let mut nav = Navigation::with(false, false, 6., 1, false);
+            nav.section_avg_control = case != "disabled";
+            nav.add_event(EventType::Camera, 100., 0, 600);
+            cycle(&mut nav, &section_step(&inside, S), 100., true);
+            nav.total_distance = if case == "ahead" { 590. } else { 8000. };
+            let mut step = section_step(&outside, 3 * S);
+            match case {
+                "timeout" => step.position_timestamp = S,
+                "missing" => step.position = None,
+                "updated" => nav.events[0].target = nav.total_distance + 200.,
+                "new_warning" => {
+                    cycle(&mut nav, &section_step(&inside, 2 * S), 100., false);
+                }
+                _ => {}
+            }
+            let output = cycle(&mut nav, &step, 100., true);
+            assert!(!nav.section_warning_tail, "{case}");
+            assert!(output.speed_limit_distance > 0., "{case}");
+        }
     }
 
     // joongyu01 test_section_control_off_holds_section_but_clears_cam_after_entry_pass (0x4B4).
