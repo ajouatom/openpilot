@@ -179,6 +179,13 @@ def test_single_download_preserves_head_and_ranges_and_respects_relevant_locks(r
       (folder / "rlog.lock").unlink()
       assert (await client.get(f"{endpoint}/rlog")).status == 200
 
+      assert (await client.get(f"{endpoint}/driver")).status == 404  # RecordFront off: nothing recorded
+      (folder / "dcamera.hevc").write_bytes(b"driver")
+      response = await client.get(f"{endpoint}/driver")
+      assert response.status == 200
+      assert response.headers["Content-Disposition"] == f'attachment; filename="{segment}--dcamera.hevc"'
+      assert await response.read() == b"driver"
+
   asyncio.run(exercise())
 
 
