@@ -36,6 +36,7 @@ pub struct CanSetup<'a> {
 }
 
 pub struct State {
+    pub(super) bvm_sync: Option<super::bvm::ReverseSync>,
     pub config: CarConfig,
     pub settings: Params,
     pub inputs: Inputs,
@@ -159,6 +160,7 @@ impl State {
                 && config.longitudinal,
         );
         Ok(Self {
+            bvm_sync: super::bvm::ReverseSync::for_car(&config.candidate, config.bus.ecan),
             config,
             settings,
             inputs,
@@ -235,6 +237,10 @@ impl State {
             super::state_canfd::update(self, ret.reborrow(), now)?;
         } else {
             super::state_legacy::update(self, ret.reborrow(), now)?;
+        }
+        if let Some(sync) = &mut self.bvm_sync {
+            let reverse = ret.reborrow_as_reader().get_gear_shifter() == Ok(GearShifter::Reverse);
+            sync.observe(packets, now, reverse);
         }
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);
