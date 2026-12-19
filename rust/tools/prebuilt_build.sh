@@ -18,6 +18,15 @@ if [[ ! -f $sdk/.id || $(<"$sdk/.id") != "$sdk_id" ]]; then
   echo "$sdk_id" > "$sdk/.id"
 fi
 device_env "$root" "$sdk" "$store"
+# A fresh checkout makes every file newer than the cached outputs, so cargo
+# would rebuild every path crate. Set unchanged files back (prebuilt_mtime.py).
+# The index is written only after a whole successful build below; a cache saved
+# from a failed build has none and rebuilds as before.
+index=$store/target/.prebuilt-source-index
+if [[ -f $index ]]; then
+  python3 -I rust/tools/prebuilt_mtime.py "$root" "$index"
+fi
+rm -f "$index"
 mapfile -t arguments < <(device_arguments "$root")
 started=$SECONDS
 "${device_cargo[@]}" -j "${PREBUILT_JOBS:-$(nproc)}" "${arguments[@]}" > "$store/artifacts.jsonl"
@@ -26,3 +35,4 @@ bash rust/tools/prebuilt.sh pack "$root" "$output" "$commit" "$store/target/aarc
 echo "packed $(($(du -sb "$output" | cut -f1) >> 20)) MB for $(($(wc -l < "$output/manifest") - 1)) binaries"
 # Keep only this build's outputs in the cache, as the device does.
 python3 -I rust/tools/device_sweep_target.py "$store/target" "$store/artifacts.jsonl"
+git ls-files -s -z > "$index"

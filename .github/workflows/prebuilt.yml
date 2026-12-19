@@ -9,8 +9,11 @@ on:
     branches: ['prebuilt/**']
 permissions:
   contents: write
+# One queue per prebuilt branch. GitHub keeps a branch's build cache to that
+# branch (and the default branch), so rust-dev and md never shared a cache and
+# need not wait for each other.
 concurrency:
-  group: prebuilt
+  group: prebuilt-${{ github.ref }}
   cancel-in-progress: false
 env:
   GIT_LFS_SKIP_SMUDGE: '1'
@@ -82,5 +85,6 @@ jobs:
           gh release list -R "$GITHUB_REPOSITORY" --limit 500 --json tagName,createdAt \
             --jq '[.[] | select(.tagName | startswith("prebuilt-"))] | sort_by(.createdAt) | reverse | .[20:] | .[].tagName' |
             while read -r tag; do
-              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+              # A run on another prebuilt branch may have deleted it already.
+              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
             done
