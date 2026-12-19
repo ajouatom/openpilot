@@ -84,8 +84,9 @@ def enable_dm(started, params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
 
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
-  return (started and params.get_bool("DriverMonitoringEnabled") and
-          not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
+  # The three-CANCEL session marker only pauses inference inside dmonitoringmodeld (dm_session_pause.py):
+  # restarting the process mid-drive forks this manager, which froze its loop 1-24 s on the C4 (12-14 rlogs).
+  return (started and params.get_bool("DriverMonitoringEnabled")) or params.get_bool("IsDriverViewEnabled")
 
 #def enable_connect(started, params, CP: car.CarParams) -> bool:
 #  return params.get_int("EnableConnect") > 0

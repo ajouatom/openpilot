@@ -34,7 +34,7 @@ class TestManager:
   def test_duplicate_procs(self):
     assert len(procs) == len(managed_processes), "Duplicate process names"
 
-  def test_driver_monitoring_setting_and_session_disable_stop_only_model(self):
+  def test_driver_monitoring_setting_stops_model_and_session_disable_keeps_it(self):
     CP = car.CarParams.new_message()
     params = Params()
     params.put_bool("IsDriverViewEnabled", False)
@@ -44,8 +44,9 @@ class TestManager:
     assert managed_processes["dmonitoringmodeld"].should_run(True, params, CP)
     assert managed_processes["dmonitoringd"].should_run(True, params, CP)
 
+    # The session marker pauses inference in-process: restarting the model mid-drive forks the manager (12-14 freeze).
     params.put_bool("DriverMonitoringSessionDisabled", True)
-    assert not managed_processes["dmonitoringmodeld"].should_run(True, params, CP)
+    assert managed_processes["dmonitoringmodeld"].should_run(True, params, CP)
     assert managed_processes["dmonitoringd"].should_run(True, params, CP)
     assert not managed_processes["dmonitoringmodeld"].should_run(False, params, CP)
     assert not managed_processes["dmonitoringd"].should_run(False, params, CP)
