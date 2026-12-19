@@ -90,9 +90,6 @@ struct AppSelection {
     /// Our engine request was given back to the App and must be made again
     /// before the next modeld session.
     released: bool,
-    /// `at` of the comma's pick named in the last hello; a new pick made
-    /// while parked reconnects so the App hears it.
-    pick_at: Option<f64>,
     /// Active Jetson Orin preference key (`"default"`, `"n16-kr-v8"`, ...) for
     /// this session; changing it while parked triggers a reconnect.
     orin_key: Option<String>,
@@ -101,14 +98,6 @@ fn parked() -> bool {
     let read = |name: &str| std::fs::read_to_string(format!("/data/params/d/{name}"));
     read("IsOffroad").is_ok_and(|value| value.trim() == "1")
         && !read("IsOnroad").is_ok_and(|value| value.trim() == "1")
-}
-/// `at` of the pick named in the last hello of this process, as f64 bits;
-/// 0 for none. In P (`crate::park`) only a pick not named yet rejoins, so
-/// shifting into P does not drop the link every time.
-static NAMED_PICK_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn named_pick_at() -> Option<f64> {
-    let bits = NAMED_PICK_AT.load(std::sync::atomic::Ordering::Acquire);
-    (bits != 0).then(|| f64::from_bits(bits))
 }
 impl<T: Transport> Client<T> {
     /// The hidden_state range a protocol-3 stateful session leaves out of
@@ -121,33 +110,12 @@ impl<T: Transport> Client<T> {
             .flatten()
     }
 
-    /// HELLO: our identity, and on protocol 3 the model picked on the comma.
-    fn hello_payload(
-        &mut self,
-        nonce: &str,
-    ) -> Result<(Vec<u8>, Option<crate::app_pick::AppPick>), Error> {
-        let mut hello = json!({"client":{"name":"jetlinkd-rs","nonce":nonce}});
-        let pick = self
-            .app
-            .as_ref()
-            // Only while parked: a link that drops and rejoins on the road
-            // keeps the model the App runs; the pick goes at the next park.
-            // In P, stopped and disengaged counts (crate::park): in cars whose
-            // comma turns off with the ignition there is no other park.
-            .filter(|app| {
-                self.transport.version() == wire::Version::V3
-                    && ((app.parked)() || crate::park::in_park())
-            })
-            .and_then(|app| crate::app_pick::current(&app.cache));
-        if let Some(pick) = &pick {
-            // Inside `client`: the App reads the pick from the hello's client.
-            hello["client"]["pick"] = pick.hello(crate::now_ns() as f64 / 1e9);
-            NAMED_PICK_AT.store(pick.at.to_bits(), std::sync::atomic::Ordering::Release);
-        }
-        if let Some(app) = &mut self.app {
-            app.pick_at = pick.as_ref().map(|pick| pick.at);
-        }
-        Ok((serde_json::to_vec(&hello)?, pick))
+    /// HELLO: our identity. Never a model: the App runs the one picked in the
+    /// App, and the comma's model library is the eGPU's alone.
+    fn hello_payload(nonce: &str) -> Result<Vec<u8>, Error> {
+        Ok(serde_json::to_vec(
+            &json!({"client":{"name":"jetlinkd-rs","nonce":nonce}}),
+        )?)
     }
 
     pub fn new(transport: T) -> Self {
@@ -185,7 +153,6 @@ impl<T: Transport> Client<T> {
             connected: std::sync::Arc::new(|| true),
             parked: std::sync::Arc::new(parked),
             released: false,
-            pick_at: None,
             orin_key: None,
         });
         client
@@ -303,19 +270,9 @@ impl<T: Transport> Client<T> {
                 );
                 return Err(Error::Contract("Orin model picked on the comma"));
             }
-            if let Some(app) = &self.app {
-                let picked = crate::app_pick::current(&app.cache).map(|pick| pick.at);
-                if self.transport.version() == wire::Version::V3
-                    && picked.is_some()
-                    && picked != app.pick_at
-                {
-                    // Rejoin: the next hello carries the new pick.
-                    return Err(Error::Contract("model picked on the comma"));
-                }
-            }
             self.release_app_request()?;
         } else if self.picked_in_park() {
-            return Err(Error::Contract("model picked on the comma"));
+            return Err(Error::Contract("Orin model picked on the comma"));
         }
         self.idle_at = crate::now_ns().saturating_add(2_000_000_000);
         let deadline = Deadline::after(Duration::from_millis(500))?;
@@ -335,9 +292,8 @@ impl<T: Transport> Client<T> {
         let current = crate::jetson_pick::read(&app.cache).ok()?;
         (current != *active).then(|| (active.clone(), current))
     }
-    /// A pick made on the comma that the App or Jetson has not heard, while in P,
-    /// stopped and disengaged (`crate::park`): the link rejoins so the next
-    /// hello carries it. Only a pick not named before counts.
+    /// An Orin model picked on the comma that the Jetson does not run yet, while
+    /// in P, stopped and disengaged (`crate::park`): the link rejoins for it.
     fn picked_in_park(&self) -> bool {
         let Some(app) = &self.app else {
             return false;
@@ -352,11 +308,7 @@ impl<T: Transport> Client<T> {
             );
             return true;
         }
-        if self.transport.version() != wire::Version::V3 {
-            return false;
-        }
-        let picked = crate::app_pick::current(&app.cache).map(|pick| pick.at);
-        picked.is_some() && picked != app.pick_at && picked != named_pick_at()
+        false
     }
     /// Lets this link carry carrot's auxiliary vision when the App offers it.
     pub fn set_aux(&mut self, hub: std::sync::Arc<crate::aux::Hub>) {
@@ -428,7 +380,7 @@ impl<T: Transport> Client<T> {
         self.require_setup()?;
         let deadline = Deadline::after(Duration::from_secs(2))?;
         let nonce = self.client_nonce.clone().unwrap_or_default();
-        let payload = self.hello_payload(&nonce)?.0;
+        let payload = Self::hello_payload(&nonce)?;
         let sequence = self.send(1, &payload, deadline)?;
         let hello: Value =
             serde_json::from_slice(&self.expect_setup(2, sequence, deadline)?.payload)?;
@@ -784,7 +736,7 @@ impl<T: Transport> Client<T> {
         File::open("/dev/urandom")?.read_exact(&mut nonce)?;
         let nonce: String = nonce.iter().map(|v| format!("{v:02x}")).collect();
         self.client_nonce = Some(nonce.clone());
-        let (payload, pick) = self.hello_payload(&nonce)?;
+        let payload = Self::hello_payload(&nonce)?;
         let seq = self.send(1, &payload, deadline)?;
         let mut hello: Value = serde_json::from_slice(&self.expect(2, seq, deadline)?.payload)?;
         if hello["protocol"].as_u64() != Some(self.transport.version() as u64) {
@@ -845,9 +797,7 @@ impl<T: Transport> Client<T> {
         }
         let fallback =
             crate::model_spec::ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes())?;
-        // The App answers with the newer of its pick and ours; when that is
-        // ours, ask for it whatever the App has loaded (hot swap), else
-        // follow the App's own choice.
+        // An App runs its own choice; only a Jetson Orin takes ours.
         let is_orin = path == "usb"
             && (hello["carrot_host"] == "jetson" || hello["carrot_host"].is_null())
             && hello["backend"] == "trt"
@@ -919,10 +869,7 @@ impl<T: Transport> Client<T> {
                 ),
             );
         }
-        let ours = orin
-            .as_ref()
-            .or_else(|| pick.as_ref().filter(|pick| follows_app && pick.won(&hello)));
-        if follows_app && ours.is_none() {
+        if follows_app {
             let until = Deadline::after(Duration::from_secs(300))?;
             while hello["loaded"].is_null() {
                 self.report("loading", "app-selection", None, None);
@@ -947,7 +894,7 @@ impl<T: Transport> Client<T> {
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
         crate::selection::approved(&app.cache)?;
-        let selected = if let Some(pick) = &ours {
+        let selected = if let Some(pick) = &orin {
             pick.spec.sha256.clone()
         } else if follows_app {
             hello["loaded"]
@@ -968,7 +915,7 @@ impl<T: Transport> Client<T> {
         if !preloaded {
             self.require_setup()?;
         }
-        if follows_app && ours.is_none() {
+        if follows_app {
             let deadline = Deadline::after(Duration::from_secs(2))?;
             let sequence = self.send(12, b"{}", deadline)?;
             let current: Value =
@@ -977,7 +924,7 @@ impl<T: Transport> Client<T> {
                 return Err(Error::Contract("App engine changed before approval"));
             }
         }
-        let bytes = if let Some(pick) = &ours {
+        let bytes = if let Some(pick) = &orin {
             pick.spec.nbytes
         } else if selected == fallback.sha256 {
             fallback.nbytes
@@ -1003,7 +950,7 @@ impl<T: Transport> Client<T> {
             ),
         );
         if state["state"] == "need_upload" {
-            if let Some(pick) = &ours {
+            if let Some(pick) = &orin {
                 if orin_default_n16
                     && !self.app.as_ref().is_some_and(|app| (app.parked)())
                     && !crate::park::in_park()
@@ -1022,9 +969,6 @@ impl<T: Transport> Client<T> {
                             cache_dir.as_deref(),
                             format!("upload_picked_model failed for {}: {error}", pick.name),
                         );
-                        if let (None, Some(app)) = (&orin, &self.app) {
-                            crate::app_pick::failed(&app.cache, pick);
-                        }
                         return Err(error);
                     }
                     Ok(state) => state,
@@ -1040,9 +984,6 @@ impl<T: Transport> Client<T> {
             match state["state"].as_str() {
                 Some("ready") => break,
                 Some(bad @ ("failed" | "need_upload")) => {
-                    if let (None, Some(pick), Some(app)) = (&orin, &ours, &self.app) {
-                        crate::app_pick::failed(&app.cache, pick);
-                    }
                     let detail = state["detail"].as_str().unwrap_or("").trim();
                     crate::diag::log(
                         cache_dir.as_deref(),
@@ -1142,7 +1083,7 @@ impl<T: Transport> Client<T> {
         if selected == fallback.sha256 && session.spec != fallback {
             return Err(Error::Contract("source Cinque v2 model contract changed"));
         }
-        if ours.is_some() {
+        if orin.is_some() {
             // Loaded now at our request; the hello still names the old one.
             hello["loaded"] = json!(selected);
         }
@@ -1472,7 +1413,7 @@ impl<T: Transport> Backend for Client<T> {
         if now >= self.pick_checked_at {
             self.pick_checked_at = now.saturating_add(1_000_000_000);
             if self.picked_in_park() {
-                return Err(Error::Contract("model picked on the comma"));
+                return Err(Error::Contract("Orin model picked on the comma"));
             }
         }
         self.pump_aux()
@@ -2088,7 +2029,7 @@ mod tests {
         assert_eq!(&payload[navigation..navigation + 4], &3.0_f32.to_le_bytes());
     }
     #[test]
-    fn comma_pick_that_wins_is_requested_downloaded_and_uploaded() {
+    fn an_orin_pick_the_jetson_lacks_is_downloaded_and_uploaded() {
         let cache = tempfile::tempdir().unwrap();
         let data = b"carrot-n16-onnx-fixture";
         let mut spec =
@@ -2100,88 +2041,63 @@ mod tests {
         spec.nbytes = data.len() as u64;
         // A verified copy is cached already, so no network is touched.
         std::fs::write(cache.path().join(format!("{}.onnx", spec.sha256)), data).unwrap();
-        let pick = crate::app_pick::AppPick {
+        let pick = crate::jetson_pick::Pick {
             model: "n16".into(),
             name: "N16 Nav".into(),
             url: "https://invalid.example/big_driving_supercombo.onnx".into(),
-            at: 1_700_000_000.,
             spec: spec.clone(),
         };
-        crate::app_pick::write(cache.path(), &pick).unwrap();
-        let legacy: Value = serde_json::from_str(crate::model_spec::LEGACY_JSON).unwrap();
-        // The App runs Cinque v2 and answers with our pick as the newer one.
-        let hello = json!({"protocol":3,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":legacy["sha256"],"pick":{"sha256":spec.sha256,"by":"comma"},"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});
-        let wire_spec = serde_json::to_value(&spec).unwrap();
-        let mut replies: VecDeque<Message> = vec![
-            json_reply(2, 1, hello),
-            json_reply(4, 2, json!({"state":"need_upload","sha256":spec.sha256})),
+        let replies = [
             json_reply(
                 4,
-                3,
+                1,
                 json!({"state":"need_upload","sha256":spec.sha256,"chunk":8}),
             ),
-            // chunks go out as 4, 5, 6 with no answer; UPLOAD_DONE is 7
-            json_reply(
-                4,
-                7,
-                json!({"state":"ready","sha256":spec.sha256,"spec":wire_spec}),
-            ),
-        ]
-        .into();
-        let mut count = spec.output_count().unwrap();
-        if spec.stateful() {
-            let [start, end] = spec.range("hidden_state").unwrap();
-            count -= end - start;
-        }
-        for frame in 0..10 {
-            replies.push_back(reply(8 + frame, frame, 0, &vec![0.; count]));
-        }
+            // chunks go out as 2, 3, 4 with no answer; UPLOAD_DONE is 5
+            json_reply(4, 5, json!({"state":"ready","sha256":spec.sha256})),
+        ];
         let mut client = Client::app(
             AppWire {
-                version: wire::Version::V3,
-                replies,
+                version: wire::Version::V2,
+                replies: replies.into(),
                 sent: Vec::new(),
                 closed: false,
             },
             cache.path().to_owned(),
         );
         client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
-        let identity = client.connect().unwrap();
-        assert_eq!(identity["artifact_sha256"], spec.sha256);
-        let sent: Vec<(Header, Vec<u8>)> = client
+        let state = client.upload_picked_model(&pick).unwrap();
+        assert_eq!(state["state"], "ready");
+        let uploaded: Vec<u8> = client
             .transport
             .sent
             .iter()
-            .map(|bytes| {
-                let header =
-                    Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V3)
-                        .unwrap();
-                let length = header.length as usize;
-                (header, bytes[32..32 + length].to_vec())
+            .filter(|bytes| {
+                Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V2)
+                    .unwrap()
+                    .kind
+                    == 5
             })
-            .collect();
-        let first: Value = serde_json::from_slice(&sent[0].1).unwrap();
-        assert_eq!(first["client"]["pick"]["ref"], "n16");
-        assert_eq!(first["client"]["pick"]["sha256"], spec.sha256);
-        let request: Value = serde_json::from_slice(&sent[1].1).unwrap();
-        assert_eq!(sent[1].0.kind, 3);
-        assert_eq!(request["sha256"], spec.sha256);
-        assert_eq!(request["nbytes"], spec.nbytes);
-        let uploaded: Vec<u8> = sent
-            .iter()
-            .filter(|(header, _)| header.kind == 5)
-            .flat_map(|(_, payload)| payload[8..].to_vec())
+            .flat_map(|bytes| bytes[40..].to_vec())
             .collect();
         assert_eq!(uploaded, data);
-        // The App keeps its own copy now.
+        // The Jetson keeps its own copy now.
         assert!(!cache.path().join(format!("{}.onnx", spec.sha256)).exists());
-        assert_eq!(
-            crate::selection::approved(cache.path())
-                .unwrap()
-                .unwrap()
-                .sha256,
-            spec.sha256
-        );
+    }
+    #[test]
+    fn an_app_keeps_its_own_model_whatever_was_picked_on_the_comma() {
+        let cache = tempfile::tempdir().unwrap();
+        // The file a build that still sent the library's model left behind.
+        std::fs::write(cache.path().join("app-pick.json"), b"{\"model\":\"n16\"}").unwrap();
+        let spec: Value = serde_json::from_str(crate::model_spec::LEGACY_JSON).unwrap();
+        let mut client = Client::app(app_wire(&spec, 3), cache.path().to_owned());
+        client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+        let identity = client.connect().unwrap();
+        assert_eq!(identity["artifact_sha256"], spec["sha256"]);
+        let hello = &client.transport.sent[0];
+        let hello: Value = serde_json::from_slice(&hello[32..]).unwrap();
+        assert_eq!(hello["client"]["name"], "jetlinkd-rs");
+        assert!(hello["client"].get("pick").is_none());
     }
     #[test]
     fn app_request_release_checks_fresh_loaded_identity() {

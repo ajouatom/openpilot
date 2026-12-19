@@ -276,6 +276,12 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
         result.active = false;
         return Some(result);
     }
+    // No link socket yet, so modeld's "No such file or directory" would show
+    // while all that is missing is a model in the App.
+    if link["state"] == "loading" && link["preparation"]["stage"] == "app-selection" {
+        result.reason = "Choose a model in the Jetlink App".into();
+        return Some(result);
+    }
     let error = if !truth(&model["active"]) && truth(&model["error"]) {
         limited(&model["error"])
     } else {

@@ -54,13 +54,13 @@ impl<T: Transport> Client<T> {
         }
         self.upload_model(&path, spec, &state)
     }
-    /// The App or Jetson answered need_upload for the model picked on the comma:
+    /// The Jetson answered need_upload for the model picked on the comma:
     /// download its ONNX (verified against the catalog's sha256 and size) and
     /// upload it. The local copy goes once the peer has it, since the peer keeps
     /// its own and an 800 MB file per past pick would fill /data.
     pub(super) fn upload_picked_model(
         &mut self,
-        pick: &crate::app_pick::AppPick,
+        pick: &crate::jetson_pick::Pick,
     ) -> Result<Value, Error> {
         self.require_setup()?;
         let app = self
