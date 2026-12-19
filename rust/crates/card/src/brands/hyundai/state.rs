@@ -240,7 +240,7 @@ impl State {
         }
         if let Some(sync) = &mut self.bvm_sync {
             let reverse = ret.reborrow_as_reader().get_gear_shifter() == Ok(GearShifter::Reverse);
-            sync.observe(packets, now, reverse);
+            sync.observe_packets(packets, reverse);
         }
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);

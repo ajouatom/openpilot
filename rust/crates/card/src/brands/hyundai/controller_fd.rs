@@ -144,9 +144,12 @@ pub fn messages(
                 .get_root_as_reader::<car_state::Reader<'_>>()?
                 .get_gear_shifter()?
                 == car_state::GearShifter::Reverse;
+        // The reverse sync compares against CAN timestamps (pandad's
+        // BOOTTIME), so it schedules on its own clock, not card's MONOTONIC.
+        let now = state.bvm_sync.as_ref().map_or(now_ns, |sync| sync.clock());
         if let Some(frame) = super::bvm::scheduled_view(
             state.bvm_sync.as_mut(),
-            now_ns,
+            now,
             c.frame,
             config.bus.ecan,
             (

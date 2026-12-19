@@ -8,6 +8,9 @@ use openpilot_can::{Frame, Packet};
 
 pub const BVM_ADDR: u32 = 0x400;
 
+/// The stock idle frame seen on the author's NX4. Only byte 4 (the view
+/// request) decides idle, so a car whose other bytes differ still syncs.
+#[cfg(test)]
 const NX4_IDLE: [u8; 8] = [0, 0, 0, 0x70, 0, 0, 0, 0];
 // Allow scheduling jitter around the observed 200 ms period. Never catch
 // up on a late batch or respond twice to closely spaced copies.
@@ -16,6 +19,9 @@ const MIN_GAP_NS: u64 = 150_000_000;
 
 #[derive(Default)]
 pub(super) struct ReverseSync {
+    /// Newest CAN timestamp seen (pandad's clock). Every time in this struct
+    /// is on that clock, never on card's own monotonic `now`.
+    clock: u64,
     last_oem: Option<u64>,
     outside_reverse: u64,
     pending: Option<u64>,
@@ -26,6 +32,18 @@ pub(super) struct ReverseSync {
 impl ReverseSync {
     pub(super) fn for_car(candidate: &str, ecan: u8) -> Option<Self> {
         (candidate == "HYUNDAI_TUCSON_4TH_GEN" && ecan == 0).then(Self::default)
+    }
+
+    /// The time to schedule with, on the same clock as the CAN timestamps.
+    pub(super) fn clock(&self) -> u64 {
+        self.clock
+    }
+
+    /// card's entry point: advance the clock to the newest packet, then observe.
+    pub(super) fn observe_packets(&mut self, packets: &[Packet], in_reverse: bool) {
+        let newest = packets.iter().map(|packet| packet.mono_time).max();
+        self.clock = self.clock.max(newest.unwrap_or(0));
+        self.observe(packets, self.clock, in_reverse);
     }
 
     pub(super) fn observe(&mut self, packets: &[Packet], now: u64, in_reverse: bool) {
@@ -44,8 +62,9 @@ impl ReverseSync {
                 if frame.bus != 0 || frame.address != BVM_ADDR || frame.data.len() != 8 {
                     continue;
                 }
-                // A different OEM screen wins even at the same timestamp.
-                if frame.data != NX4_IDLE {
+                // A different OEM screen (a view in byte 4) wins even at the
+                // same timestamp.
+                if frame.data[4] != 0 {
                     self.pending = None;
                     self.quiet_until = self.quiet_until.max(at.saturating_add(MIN_GAP_NS));
                 } else if self.last_oem != Some(at) {

@@ -267,3 +267,34 @@ fn replay_tucson_bvm_2142() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("old={old}, replay={counts:?}, last two OEM to sendcan slots (min/median/max ms)={delays_ms:.3?}");
     Ok(())
 }
+
+#[test]
+fn idle_is_byte_4_so_another_idle_layout_still_syncs() {
+    let mut sync = ReverseSync::default();
+    let idle = [0, 0, 0, 0x30, 0, 0, 0x11, 0];
+    sync.observe(&[packet(200, 0, idle)], 201 * MS, true);
+    assert_eq!(left(&mut sync, 202, 20).map(|sent| sent.data[4]), Some(3));
+    let screen = [0, 0, 0, 0x30, 6, 0, 0x11, 0];
+    sync.observe(&[packet(400, 0, screen)], 401 * MS, true);
+    assert!(left(&mut sync, 402, 40).is_none());
+}
+
+#[test]
+fn schedules_on_the_can_clock_when_card_monotonic_lags_boottime() {
+    // BOOTTIME runs ahead of MONOTONIC by the time spent suspended. The
+    // sync must compare CAN timestamps only with CAN timestamps.
+    const SUSPENDED_MS: u64 = 5_000;
+    let mut sync = ReverseSync::for_car("HYUNDAI_TUCSON_4TH_GEN", 0).unwrap();
+    sync.observe_packets(&[packet(SUSPENDED_MS + 200, 0, NX4_IDLE)], true);
+    let now = sync.clock();
+    assert_eq!(now, (SUSPENDED_MS + 200) * MS);
+    let sent = scheduled_view(Some(&mut sync), now, 20, 0, (0, 10, 1), true);
+    assert_eq!(sent.map(|frame| frame.data[4]), Some(3));
+    // A batch with no packets keeps the clock; the next idle frame re-arms.
+    sync.observe_packets(&[], true);
+    assert_eq!(sync.clock(), now);
+    sync.observe_packets(&[packet(SUSPENDED_MS + 400, 0, NX4_IDLE)], true);
+    let now = sync.clock();
+    let next = scheduled_view(Some(&mut sync), now, 40, 0, (0, 10, 1), true);
+    assert!(next.is_some());
+}
