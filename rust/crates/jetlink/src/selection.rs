@@ -18,6 +18,11 @@ pub fn approved(cache: &Path) -> Result<Option<ModelSpec>, Error> {
 }
 pub fn remember(cache: &Path, spec: &ModelSpec) -> Result<(), Error> {
     spec.validate()?;
+    // Not a graph with extra inputs: a build from before them cannot read its
+    // spec back, and after a rollback would refuse every App over this file.
+    if !spec.extra_inputs.is_empty() {
+        return Ok(());
+    }
     if let Some(old) = approved(cache)? {
         if old.sha256 == spec.sha256 {
             if old == *spec {
