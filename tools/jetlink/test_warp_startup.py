@@ -194,3 +194,45 @@ def test_worker_is_bounded_reaped_and_cleans_private_artifacts(monkeypatch, tmp_
     release.set()
     worker.close()
     worker.thread.join(2)
+
+
+def test_parked_prewarm_waits_for_ready_and_join(monkeypatch):
+  m = joining_model(monkeypatch)
+  m.warp = None
+  m.ready = False
+  m.prewarm_allowed = True
+  worker = NS(future=Future(), cache_status='hit')
+  calls = []
+  def start(*args, **kw):
+    calls.append('start')
+    return worker
+  monkeypatch.setattr(model, 'WarpPreparation', start)
+  monkeypatch.setattr(model, 'ClientConnection', lambda: NS(future=Future()))
+  monkeypatch.setattr(model, 'Warp', lambda *a, **kw: calls.append('install') or NS())
+  m.small_runs = 2
+  assert m.run({}, {}, {}, False) == 'local' and not calls
+  assert m.run({}, {}, {}, False) == 'local'
+  worker.future.set_result((b'ok', 17.0))
+  for _ in range(5):
+    assert m.run({}, {}, {}, False) == 'local'
+  m.ready = True
+  m.join_allowed = False
+  assert m.run({}, {}, {}, False) == 'local'
+  assert calls == ['start'] and m.connection is None
+  m.join_allowed = True
+  assert m.run({}, {}, {}, False) == 'local'
+  assert calls == ['start', 'install'] and m.connection is not None
+
+
+def test_prewarm_failure_does_not_backoff_join(monkeypatch):
+  m = joining_model(monkeypatch)
+  m.warp = None
+  m.ready = False
+  m.prewarm_allowed = True
+  calls = []
+  worker = NS(future=Future(), close=lambda: calls.append('closed'))
+  monkeypatch.setattr(model, 'WarpPreparation', lambda *a, **kw: worker)
+  worker.future.set_exception(RuntimeError('failed'))
+  for _ in range(4):
+    assert m.run({}, {}, {}, False) == 'local'
+  assert calls == ['closed'] and m.preparation is None and m.next_join == 0
