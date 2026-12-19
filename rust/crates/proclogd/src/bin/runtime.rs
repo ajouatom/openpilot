@@ -82,6 +82,19 @@ fn timestamp() -> Result<u64, EntryError> {
         .ok_or(EntryError::Arguments("monotonic timestamp overflow"))
 }
 
+fn sample_and_wait(
+    collector: &mut Collector,
+    clock: &impl SamplingClock,
+    publish: u64,
+) -> Duration {
+    collector.smaps_step(clock);
+    Duration::from_nanos(
+        publish
+            .min(collector.smaps_next_step_ns())
+            .saturating_sub(clock.monotonic_ns()),
+    )
+}
+
 fn run(options: Options) -> Result<(), EntryError> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -118,11 +131,11 @@ fn run(options: Options) -> Result<(), EntryError> {
             next_publish =
                 u64::try_from(cadence.deadline(Duration::from_nanos(timestamp)).as_nanos())?;
         }
-        collector.smaps_step(&clock);
-        let wait = next_publish
-            .min(collector.smaps_next_step_ns())
-            .saturating_sub(clock.monotonic_ns());
-        thread::sleep(Duration::from_nanos(wait).min(Duration::from_millis(20)));
+        // Publication caps idle sleep at 2 s, within the manager's 5 s stop timeout.
+        let wait = sample_and_wait(&mut collector, &clock, next_publish);
+        if !stop.load(Ordering::Relaxed) {
+            thread::sleep(wait);
+        }
     }
     Ok(())
 }
@@ -138,5 +151,57 @@ fn main() -> ExitCode {
             eprintln!("proclogd: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct FakeClock(u64);
+    impl SamplingClock for FakeClock {
+        fn monotonic_ns(&self) -> u64 {
+            self.0
+        }
+        fn thread_cpu_ns(&self) -> u64 {
+            0
+        }
+    }
+
+    #[test]
+    fn idle_sleeps_to_publication_even_with_a_cached_process() {
+        let root = tempfile::tempdir().unwrap();
+        let waits = || {
+            let mut collector = Collector::new(
+                root.path(),
+                NonZeroU64::new(100).unwrap(),
+                NonZeroU64::new(4096).unwrap(),
+            );
+            let mut clock = FakeClock(0);
+            let mut sleeps = Vec::new();
+            for _ in 0..4 {
+                collector.snapshot_with_clock(&clock).unwrap();
+                let next = Cadence.deadline(Duration::from_nanos(clock.0)).as_nanos() as u64;
+                while clock.0 < next {
+                    let wait = sample_and_wait(&mut collector, &clock, next);
+                    assert!(!wait.is_zero());
+                    sleeps.push(wait.as_millis());
+                    clock.0 += wait.as_nanos() as u64;
+                }
+            }
+            sleeps
+        };
+        assert_eq!(waits(), [2000; 4]);
+        let dir = root.path().join("1");
+        fs::create_dir(&dir).unwrap();
+        let stat = format!(
+            "1 (app) S {}100 0 2048 {}",
+            "0 ".repeat(18),
+            "0 ".repeat(28)
+        );
+        fs::write(dir.join("stat"), stat).unwrap();
+        fs::write(dir.join("smaps_rollup"), "Pss: 2 kB\n").unwrap();
+        assert_eq!(waits(), [5, 5, 1990, 2000, 2000, 2000]);
     }
 }
