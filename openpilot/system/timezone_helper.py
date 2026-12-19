@@ -8,27 +8,27 @@ GPS는 UTC(절대시각)만 주므로, 화면에 "그 나라의 로컬 시각"�
   2) wifi  - 인터넷(IP 기반 지오로케이션)으로 받은 타임존
   3) gps   - GPS 경도 기반 근사 (오프라인 최후 수단, DST 미반영)
 
-해석된 타임존은 /data/etc/localtime(시스템이 읽는 경로) 심볼릭링크로 적용하고,
-이름/출처를 Params에 기록한다. 한 번 기록되면 오프라인 재부팅에도 유지된다.
+시간대 데이터를 /data/etc/localtime 일반 파일에 저장하고 이름과 출처를 Params에 기록합니다.
 낮은 우선순위 출처(gps)는 높은 출처(app/wifi)가 설정한 값을 덮어쓰지 않는다.
 """
 import json
-import os
 import subprocess
 import urllib.request
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-
-LOCALTIME_PATH = "/data/etc/localtime"
-ZONEINFO_DIR = "/usr/share/zoneinfo"
+from openpilot.system.zone_file import install_zone, zone_path
 
 # 숫자가 클수록 더 신뢰. ""(미설정)은 0.
 SOURCE_PRIORITY = {"": 0, "gps": 1, "wifi": 2, "app": 3}
 
 
 def _valid_zone(tz: str) -> bool:
-  return bool(tz) and os.path.isfile(os.path.join(ZONEINFO_DIR, tz))
+  try:
+    zone_path(tz)
+    return True
+  except (ValueError, OSError, RuntimeError):
+    return False
 
 
 def current_source(params: Params | None = None) -> str:
@@ -39,25 +39,15 @@ def current_source(params: Params | None = None) -> str:
 def apply_timezone(tz: str, source: str, params: Params | None = None) -> bool:
   """tz(IANA 이름)를 적용. source 우선순위가 기존보다 낮으면 무시(다운그레이드 방지)."""
   params = params or Params()
-  if not _valid_zone(tz):
-    cloudlog.error(f"timezone: invalid zone '{tz}' (source={source})")
-    return False
-
   cur = current_source(params)
   if SOURCE_PRIORITY.get(source, 0) < SOURCE_PRIORITY.get(cur, 0):
     return False  # 더 신뢰도 높은 출처가 이미 설정함 -> 유지
 
-  # 이미 같은 타임존이면 심링크 재작성 생략 (출처만 갱신)
-  target = os.path.join(ZONEINFO_DIR, tz)
-  already = os.path.islink(LOCALTIME_PATH) and os.path.realpath(LOCALTIME_PATH) == os.path.realpath(target)
-  if not already:
-    try:
-      os.makedirs(os.path.dirname(LOCALTIME_PATH), exist_ok=True)
-      subprocess.run(["sudo", "rm", "-f", LOCALTIME_PATH], check=True)
-      subprocess.run(["sudo", "ln", "-s", target, LOCALTIME_PATH], check=True)
-    except subprocess.CalledProcessError:
-      cloudlog.exception("timezone: failed to set /data/etc/localtime")
-      return False
+  try:
+    install_zone(tz)
+  except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+    cloudlog.exception("timezone: failed to install timezone")
+    return False
 
   params.put("TimezoneName", tz)
   params.put("TimezoneSource", source)
