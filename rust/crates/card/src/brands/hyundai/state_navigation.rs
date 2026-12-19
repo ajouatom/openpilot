@@ -21,6 +21,7 @@ pub struct NavigationData {
     ramp: Option<Values>,
     ramp_4b0: Option<Values>,
     stub: Option<Values>,
+    stub_batch: Vec<(u64, Values)>,
     profile_timestamp: u64,
     profile_4b8_timestamp: u64,
     position_timestamp: u64,
@@ -58,6 +59,7 @@ impl NavigationData {
             ramp: self.ramp.as_ref(),
             ramp_4b0: self.ramp_4b0.as_ref(),
             stub: self.stub.as_ref(),
+            stub_batch: &self.stub_batch,
             profile_timestamp: self.profile_timestamp,
             profile_4b8_timestamp: self.profile_4b8_timestamp,
             position_timestamp: self.position_timestamp,
@@ -98,6 +100,21 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         ramp: state.inputs.captured("navi_ramp_098")?,
         ramp_4b0: state.inputs.captured("navi_ramp_4b0")?,
         stub: state.inputs.captured("navi_stub_09a")?,
+        stub_batch: if wrapped_or_ev4 {
+            super::navigation::burst::accepted(
+                &state.inputs.pt,
+                "CANFD_NAVI_STUB_09A",
+                "STUB_OFFSET",
+                Some(24),
+            )
+        } else {
+            super::navigation::burst::accepted(
+                &state.inputs.pt,
+                "NEW_MSG_4BF",
+                "STUB_OFFSET",
+                Some(8),
+            )
+        },
         profile_timestamp: timestamp(
             state,
             Channel::Pt,
@@ -147,7 +164,16 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             None,
         ),
         proshort_4b7_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B7", None),
-        ramp_timestamp: timestamp(state, Channel::Pt, "CANFD_NAVI_RAMP_098", None),
+        ramp_timestamp: timestamp(
+            state,
+            Channel::Pt,
+            if state.config.candidate == super::parser_inputs::GV80_PE {
+                super::parser_inputs::GV80_PE_RAMP
+            } else {
+                "CANFD_NAVI_RAMP_098"
+            },
+            None,
+        ),
         ramp_4b0_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B0", None),
         stub_timestamp: timestamp(
             state,

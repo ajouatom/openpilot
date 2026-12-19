@@ -3025,6 +3025,25 @@
       }
     },
     {
+      "candidate": "GENESIS_GV80_PE",
+      "brand": "hyundai",
+      "mass": 2258,
+      "wheelbase": 2.95,
+      "steer_ratio": 14.14,
+      "center_front_ratio": 0.5,
+      "min_enable_speed": -1.0,
+      "min_steer_speed": 0.0,
+      "tire_stiffness_factor": 1.0,
+      "flags": 16785408,
+      "dbc_pt": "hyundai_canfd_generated",
+      "dbc_radar": "hyundai_canfd_radar_generated",
+      "torque": {
+        "LAT_ACCEL_FACTOR": 2.5,
+        "MAX_LAT_ACCEL_MEASURED": 2.5,
+        "FRICTION": 0.1
+      }
+    },
+    {
       "candidate": "GENESIS_GV70_EV_1ST_GEN",
       "brand": "hyundai",
       "mass": 2230,

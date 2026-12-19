@@ -273,6 +273,10 @@ pub fn decode_stub(values: &Values) -> Option<DecodedJunction> {
         _ => return None,
     };
     let path_index = u8::try_from(value_i64(values, "STUB_PATH_INDEX", 63)).ok()?;
+    // carrot-wip 13ff4306a: path 0 and 63 carry no route.
+    if matches!(path_index, 0 | 63) {
+        return None;
+    }
     let turn_angle = values.get("STUB_TURN_ANGLE").copied().unwrap_or(0.0);
     let side = if turn_angle > 0.0 {
         2
@@ -552,6 +556,7 @@ impl CurveState {
         }
     }
 
+    #[cfg(test)]
     pub fn consume_stub(
         &mut self,
         values: &Values,
@@ -559,19 +564,34 @@ impl CurveState {
         route_reset_timestamp: u64,
         total_distance: f64,
     ) {
-        if timestamp <= self.stub_timestamp {
-            return;
-        }
-        self.stub_timestamp = timestamp;
-        if timestamp <= route_reset_timestamp {
-            return;
-        }
-        if let Some(stub) = decode_stub(values) {
-            let path_matches = self.path_index.is_none_or(|path| path == stub.path_index);
-            if path_matches {
-                self.add_junction(total_distance, stub);
+        self.consume_stub_batch(
+            &[(timestamp, values.clone())],
+            route_reset_timestamp,
+            total_distance,
+        );
+    }
+
+    /// carrot-wip 13ff4306a: every stub frame of one CAN update, each with its own
+    /// receipt time, so a burst ending in MPP/empty padding keeps its exits.
+    pub fn consume_stub_batch(
+        &mut self,
+        batch: &[(u64, Values)],
+        route_reset_timestamp: u64,
+        total_distance: f64,
+    ) {
+        let mut latest = self.stub_timestamp;
+        for (timestamp, values) in batch {
+            if *timestamp <= self.stub_timestamp.max(route_reset_timestamp) {
+                continue;
+            }
+            latest = latest.max(*timestamp);
+            if let Some(stub) = decode_stub(values) {
+                if self.path_index.is_none_or(|path| path == stub.path_index) {
+                    self.add_junction(total_distance, stub);
+                }
             }
         }
+        self.stub_timestamp = latest;
     }
 
     pub fn update_outputs(

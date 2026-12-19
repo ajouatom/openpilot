@@ -49,7 +49,8 @@
 
 .dashcam-download-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Leave room for the localized AM/PM field, seconds and the native picker. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: var(--sp-xs);
 }
 
@@ -106,10 +107,4 @@
 
 .dashcam-download-actions [hidden] {
   display: none;
-}
-
-@media (max-width: 380px) {
-  .dashcam-download-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

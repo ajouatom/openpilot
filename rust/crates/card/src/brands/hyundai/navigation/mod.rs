@@ -1,3 +1,4 @@
+pub mod burst;
 pub mod curve;
 mod events;
 mod limits;
@@ -48,6 +49,8 @@ pub struct Input<'a> {
     pub ramp: Option<&'a Values>,
     pub ramp_4b0: Option<&'a Values>,
     pub stub: Option<&'a Values>,
+    /// Every stub frame accepted in this CAN update with its receipt time.
+    pub stub_batch: &'a [(u64, Values)],
     pub profile_timestamp: u64,
     pub profile_4b8_timestamp: u64,
     pub position_timestamp: u64,
@@ -258,6 +261,7 @@ mod ev4_tests {
             ramp: None,
             ramp_4b0: None,
             stub: None,
+            stub_batch: &[],
             profile_timestamp: 0,
             profile_4b8_timestamp: 0,
             position_timestamp: 0,
@@ -300,11 +304,12 @@ mod ev4_tests {
     }
 
     #[test]
-    fn ev4_padding_does_not_renew_the_route() {
-        // BYTE_3 bit 6 is route state 1 (on route).
+    fn padding_does_not_renew_the_route() {
+        // BYTE_3 bit 6 is route state 1 (on route). Legacy 0x4B9 pads like the
+        // wrapped EV4 0x099 (carrot-wip b428e03fb).
         let route = segment([0, 0, 0x40, 0, 0, 0, 0, 0]);
         let padding = segment([0xff; 8]);
-        for (ev4, expected) in [(true, 100), (false, 200)] {
+        for (ev4, expected) in [(true, 100), (false, 100)] {
             let mut navigation = Navigation::with(false, ev4, 3., 1, false);
             navigation
                 .update_route(&input(Some(&route), 100, 0))
@@ -314,6 +319,7 @@ mod ev4_tests {
                 .update_route(&input(Some(&padding), 200, 0))
                 .expect("padding");
             assert_eq!(navigation.segment_timestamp, expected, "ev4 {ev4}");
+            assert_eq!(navigation.route_state, 1, "ev4 {ev4}");
         }
     }
 

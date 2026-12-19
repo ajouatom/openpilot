@@ -91,9 +91,9 @@ impl Navigation {
                 );
             }
         }
-        if let Some(stub) = input.stub {
+        if input.stub.is_some() {
             self.curve
-                .consume_stub(stub, input.stub_timestamp, curve_reset, self.total_distance);
+                .consume_stub_batch(input.stub_batch, curve_reset, self.total_distance);
         }
         output.curve = self.curve.update_outputs(
             self.total_distance,

@@ -268,6 +268,26 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             state.zone = Some(super::local_time::Zone::load(zone)?);
         }
     }
+    if state.config.candidate == super::parser_inputs::GV80_PE
+        && state.metric
+        && ret.reborrow_as_reader().get_speed_limit() == 0.
+        && state.inputs.message_fresh(
+            Channel::Alt,
+            "CANFD_NAVI_STATUS_380",
+            24,
+            now,
+            1_000_000_000,
+        )
+    {
+        // carrot-wip da550a805: A-CAN 0x380 byte 12 carries the cluster speed
+        // limit (km/h) when 0x4A3 reports 0.
+        if let Some(data) = state.inputs.captured("navi_status_380")? {
+            let limit = get(&data, "SPEED_LIMIT")?;
+            if limit > 0. && limit < 255. {
+                ret.set_speed_limit(float32(limit)?);
+            }
+        }
+    }
     if state.navigation.wrapped {
         let data = super::state_navigation::data(state)?;
         camera = state.navigation.pv5_camera_warning(&data.input())?;
@@ -288,7 +308,11 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         // carrot 51058773: GV80 GEAR_ALT holds a step only while in Drive.
         let drive = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Drive;
         ret.set_gear_step(
-            if state.config.candidate == "GENESIS_GV80" && !(drive && (1..=8).contains(&step)) {
+            if matches!(
+                state.config.candidate.as_str(),
+                "GENESIS_GV80" | super::parser_inputs::GV80_PE
+            ) && !(drive && (1..=8).contains(&step))
+            {
                 0
             } else {
                 step

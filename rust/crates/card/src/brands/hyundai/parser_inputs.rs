@@ -2,6 +2,11 @@ use super::{config::CarConfig, flags as f, wire::Values, Error};
 use openpilot_can::{dbc::Dbc, parser::Parser, Packet};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
+/// 2027 GV80 PE (carrot-wip da550a805).
+pub const GV80_PE: &str = "GENESIS_GV80_PE";
+/// GV80 PE ccIC sends the 0x098 ramp layout in an 8-byte 0x4DC frame.
+pub const GV80_PE_RAMP: &str = "NEW_MSG_4DC";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Pt,
@@ -24,7 +29,17 @@ pub struct Inputs {
 
 impl Inputs {
     pub fn new(path: &Path, config: &CarConfig, now: u64) -> Result<Self, Error> {
-        let dbc = Arc::new(Dbc::load(path)?);
+        let mut dbc = Dbc::load(path)?;
+        if config.candidate == GV80_PE {
+            // carrot-wip da550a805: GV80 PE ccIC replaces the common 32-byte
+            // EV4_RX_2D3 and adds its 8-byte navigation frames on this car only.
+            // An older installed rust/bin/radarcan-dbc may not have the file
+            // yet; the car then runs without the PE-only frames.
+            if let Ok(overlay) = Dbc::load(&path.with_file_name("hyundai_canfd_gv80_pe.dbc")) {
+                dbc.apply_overlay(overlay);
+            }
+        }
+        let dbc = Arc::new(dbc);
         let fd = config.flags & f::CANFD != 0;
         let mut pt = Parser::new(Arc::clone(&dbc), if fd { config.bus.ecan } else { 0 }, now);
         let mut alt = if fd {
@@ -67,7 +82,10 @@ impl Inputs {
                     pt.add(name, Some(f64::NAN), false, now)?;
                 }
             }
-            if config.candidate == "KIA_PV5" {
+            if config.candidate == GV80_PE && dbc.names.contains_key(GV80_PE_RAMP) {
+                pt.add(GV80_PE_RAMP, Some(f64::NAN), false, now)?;
+            }
+            if matches!(config.candidate.as_str(), "KIA_PV5" | GV80_PE) {
                 if let Some(parser) = &mut alt {
                     parser.add("CANFD_NAVI_STATUS_380", Some(f64::NAN), false, now)?;
                 }
@@ -349,6 +367,29 @@ mod tests {
             kick_no_stock: false,
             classic_cgw: false,
         }
+    }
+
+    /// carrot-wip da550a805: the GV80 PE profile replaces EV4_RX_2D3 and adds
+    /// the 8-byte 0x4DC ramp; other cars keep the common DBC.
+    #[test]
+    fn gv80_pe_overlay_replaces_the_common_messages_on_that_car_only() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let pe = Inputs::new(&path, &canfd(GV80_PE), 0).unwrap();
+        assert!(!pe.pt.dbc.names.contains_key("EV4_RX_2D3"));
+        assert_eq!(pe.pt.dbc.names.get("VEHICLE_HEADING_2D3"), Some(&0x2D3));
+        assert_eq!(pe.pt.dbc.messages[&0x2D3].size, 8);
+        assert!(pe.pt.states.contains_key(&0x4DC));
+        assert!(pe.alt.as_ref().unwrap().states.contains_key(&0x380));
+        let gv80 = Inputs::new(&path, &canfd("GENESIS_GV80"), 0).unwrap();
+        assert!(gv80.pt.dbc.names.contains_key("EV4_RX_2D3"));
+        assert!(!gv80.pt.dbc.names.contains_key(GV80_PE_RAMP));
+        // A DBC directory without the overlay file still starts card.
+        let dir = std::env::temp_dir().join(format!("gv80pe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(&path, dir.join("hyundai_canfd_generated.dbc")).unwrap();
+        assert!(Inputs::new(&dir.join("hyundai_canfd_generated.dbc"), &canfd(GV80_PE), 0).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Devices run card with the installed rust/bin/radarcan-dbc, which can be

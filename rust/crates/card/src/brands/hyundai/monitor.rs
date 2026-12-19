@@ -173,6 +173,22 @@ impl Monitor {
                     ] {
                         inputs.capture((Channel::Pt, name, key), false, now)?;
                     }
+                    if config.candidate == super::parser_inputs::GV80_PE {
+                        inputs.capture(
+                            (
+                                Channel::Pt,
+                                super::parser_inputs::GV80_PE_RAMP,
+                                "navi_ramp_098",
+                            ),
+                            false,
+                            now,
+                        )?;
+                        inputs.capture(
+                            (Channel::Alt, "CANFD_NAVI_STATUS_380", "navi_status_380"),
+                            false,
+                            now,
+                        )?;
+                    }
                     if ev4 {
                         inputs.capture(
                             (Channel::Pt, "CANFD_NAVI_RAMP_098", "navi_ramp_098"),
