@@ -213,6 +213,7 @@ def hardware_thread(end_event, hw_queue) -> None:
   in_car = False
   engaged_prev = False
   pwrsave = False
+  check_metered = True
   offroad_cycle_count = 0
 
   params = Params()
@@ -265,6 +266,7 @@ def hardware_thread(end_event, hw_queue) -> None:
 
     try:
       last_hw_state = hw_queue.get_nowait()
+      check_metered = True
     except queue.Empty:
       pass
 
@@ -465,7 +467,12 @@ def hardware_thread(end_event, hw_queue) -> None:
         except Exception:
           cloudlog.exception("failed to save offroad status")
 
-    params.put_bool_nonblocking("NetworkMetered", msg.deviceState.networkMetered)
+    # Recheck storage on each hardware poll so a failed write or a restored
+    # parameter is repaired even if the network itself hasn't changed.
+    if check_metered:
+      if params.get("NetworkMetered") != msg.deviceState.networkMetered:
+        params.put_bool("NetworkMetered", msg.deviceState.networkMetered)
+      check_metered = False
 
     now_ts = time.monotonic()
     if off_ts:

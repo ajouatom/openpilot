@@ -34,6 +34,7 @@ jobs:
           python -m pytest -q -c /dev/null --confcutdir=openpilot/system/tests
           openpilot/system/tests/test_comma_connect.py
           openpilot/system/tests/test_c3_modem.py
+          openpilot/system/tests/test_hardwared_network_metered.py
           openpilot/system/tests/test_setup_download.py
           openpilot/system/tests/test_agnos_download_cache.py
           openpilot/common/tests/test_repo_update.py
