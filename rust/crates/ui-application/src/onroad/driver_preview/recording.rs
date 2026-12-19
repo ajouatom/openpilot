@@ -1,6 +1,7 @@
 //! C4 driver-camera feedback follows loggerd's published writes, independently of DM.
 use super::{eyes, policy, sample_fresh, visibility};
 use crate::{paint::color, state::messages};
+use num_traits::ToPrimitive;
 use openpilot_messaging::state::State;
 use openpilot_ui_framework::{
     draw::Draw,
@@ -143,7 +144,6 @@ impl Indicator {
         now: f64,
         draw: &mut dyn Draw,
     ) -> Result<(), openpilot_ui_framework::Error> {
-        // Above the DM eyes, clear of the right-hand OBD column.
         let [x, y, width, _] = policy::rect(
             f64::from(parent.x),
             f64::from(parent.y),
@@ -151,60 +151,34 @@ impl Indicator {
             f64::from(parent.height),
             true,
         );
-        let (label, tint) = match self.status {
-            Status::Recording => ("실내 녹화", color(255, 70, 75, 255)),
-            Status::Paused => ("실내 중지", color(255, 191, 87, 255)),
-            Status::Waiting => ("실내 대기", color(194, 202, 213, 255)),
-        };
-        let size = text_layout::measure(draw, Font::Bold, label, 16., 0.);
-        let badge = Rect {
-            x: float(x + width) - size.x - 28.,
-            y: float(y) - size.y - 12.,
-            width: size.x + 28.,
-            height: size.y + 8.,
-        };
-        draw.rounded(badge, 0.4, color(12, 15, 20, 232))?;
+        // Keep the speed panel clear. Text belongs to the transition notice only.
         let center = Point {
-            x: badge.x + 11.,
-            y: badge.y + badge.height / 2.,
+            x: float(x + width - 7.),
+            y: float(y + 7.),
         };
+        let tint = match self.status {
+            Status::Recording => color(255, 63, 65, 255),
+            Status::Paused => color(195, 201, 207, 255),
+            Status::Waiting => color(255, 191, 87, 255),
+        };
+        draw.circle(center, 5., eyes::SHADOW)?;
         match self.status {
             Status::Recording => {
-                let radius = float(4.5 + 0.7 * (std::f64::consts::TAU * now).cos());
-                draw.circle(center, radius, tint)?;
+                let alpha = 190. + 65. * (std::f64::consts::TAU * now).cos();
+                let alpha = alpha.round_ties_even().to_u8().unwrap_or(190);
+                draw.circle(center, 3.5, color(255, 63, 65, alpha))?;
             }
             Status::Paused => {
-                for offset in [-4., 1.] {
-                    draw.rounded(
-                        Rect {
-                            x: center.x + offset,
-                            y: center.y - 5.,
-                            width: 3.,
-                            height: 10.,
-                        },
-                        0.25,
-                        tint,
-                    )?;
-                }
+                draw.circle(center, 3.5, tint)?;
+                draw.circle(center, 2.3, color(15, 17, 22, 255))?;
             }
-            Status::Waiting => draw.circle(center, 3., tint)?,
+            Status::Waiting => draw.circle(center, 2.5, tint)?,
         }
-        text_layout::draw_text(
-            draw,
-            Font::Bold,
-            label,
-            Point {
-                x: badge.x + 21.,
-                y: badge.y + 4.,
-            },
-            16.,
-            0.,
-            eyes::PEARL,
-        )?;
         if let Some(text) = self.notice {
             let size = text_layout::measure(draw, Font::Bold, text, 23., 0.);
-            let left = parent.x + (parent.width - 60. - size.x) / 2.;
-            let top = parent.y + (parent.height - size.y) / 2.;
+            // Above SET and the junction, below the compact status marks.
+            let left = parent.x + parent.width - 88. - size.x;
+            let top = parent.y + 64. - size.y / 2.;
             let panel = Rect {
                 x: left - 14.,
                 y: top - 8.,

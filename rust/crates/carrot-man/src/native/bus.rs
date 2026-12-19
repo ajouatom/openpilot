@@ -67,6 +67,8 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         speed_bump_distance: f64::from(reader.get_speed_bump_distance()),
         school_zone_active: reader.get_school_zone_active(),
         vehicle_navi_active: reader.get_vehicle_navi_active(),
+        vehicle_navi_temporary_target: f64::from(reader.get_vehicle_navi_temporary_target()),
+        vehicle_navi_link_class: reader.get_vehicle_navi_link_class(),
         vehicle_navi_speed: f64::from(reader.get_vehicle_navi_speed()),
         vehicle_navi_section_active: reader.get_vehicle_navi_section_active(),
         vehicle_navi_available: reader.get_vehicle_navi_available(),

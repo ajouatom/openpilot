@@ -5,6 +5,7 @@ mod integer;
 mod number;
 mod paddle;
 mod pedals;
+mod road_limit;
 mod state;
 pub mod toyota_pcm;
 use crate::{
@@ -175,6 +176,7 @@ impl CruiseCarrot {
         self.assistant_speed_valid = control_fresh;
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
+        self.update_set_limit(cs, now, self.long_active && control_fresh);
         // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
         self.s.speed_up_limit = self.live_road_limit(cs);
         // joongyu01 `_paddle_highway`: paddle stop requests are for city
@@ -281,6 +283,38 @@ impl CruiseCarrot {
             .finish(now, self.s.v_cruise_kph.value, gap);
         Ok(())
     }
+    /// Keep the navigation planner's target independent of the remembered
+    /// cruise setting. External road metadata still has priority on roads.
+    fn update_set_limit(&mut self, cs: car_state::Reader<'_>, now: f64, active: bool) {
+        let class = cs.get_vehicle_navi_link_class();
+        if class == 255 && !self.s.stock_limits.seen_link {
+            return;
+        }
+        if self.s.road_limit_live && !matches!(class, 2 | 3) {
+            self.s.stock_limits.reset_source();
+            return;
+        }
+        let had_road = self.s.stock_limits.has_baseline();
+        self.s.n_road_limit_speed = self.s.stock_limits.update(road_limit::Sample {
+            now,
+            class,
+            link: f64::from(cs.get_vehicle_navi_link_speed()),
+            sign: f64::from(cs.get_cluster_speed_limit()),
+            event: cs.get_vehicle_navi_active()
+                || cs.get_vehicle_navi_section_active()
+                || cs.get_school_zone_active()
+                || cs.get_speed_limit_distance() > 0.,
+            valid: cs.get_can_valid() && !cs.get_can_timeout(),
+        });
+        self.s.road_limit_live = false;
+        // Acquiring a source is not a speed change. Observe limits while
+        // paused or under pedal override without rewriting the driver's SET.
+        if self.s.n_road_limit_speed > 0.
+            && (!had_road || !active || cs.get_gas_pressed() || cs.get_brake_pressed())
+        {
+            self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
+        }
+    }
     fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(), Error> {
         let topic = sm.topic("carrotMan")?;
         let age = now - topic.receive_time;
@@ -361,6 +395,11 @@ impl CruiseCarrot {
     }
     pub fn project(&self, mut cs: car_state::Builder<'_>) -> Result<(), Error> {
         cs.set_log_carrot(self.s.log.as_str());
+        let target = self.s.stock_limits.target(
+            self.s.v_cruise_cluster_kph.value,
+            self.s.auto_road_speed_adjust,
+        );
+        cs.set_vehicle_navi_temporary_target(target.to_f32().ok_or(Error::Numeric)?);
         cs.set_standstill_gas_tap_time(self.s.standstill_gas_tap_time);
         cs.set_v_cruise(if self.s._paddle_decel_active {
             0.

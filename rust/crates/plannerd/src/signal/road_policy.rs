@@ -40,6 +40,76 @@ impl RoadPolicy<'_> {
         })
     }
 }
+
+/// Preserve an already confirmed stock motorway across a JC connector.
+/// An IC ramp can lead to traffic lights and must release immediately.
+#[derive(Default)]
+pub struct MotorwayContinuity {
+    last: Option<f64>,
+    phase: MotorwayPhase,
+}
+
+#[derive(Default)]
+enum MotorwayPhase {
+    #[default]
+    Unknown,
+    Mainline,
+    Junction,
+    Reconfirming(f64),
+    TrafficControl,
+}
+
+impl MotorwayContinuity {
+    pub fn extending(&self) -> bool {
+        matches!(
+            self.phase,
+            MotorwayPhase::Junction | MotorwayPhase::Reconfirming(_)
+        )
+    }
+
+    pub fn suspended(
+        &mut self,
+        road: &RoadPolicy<'_>,
+        link: u8,
+        now: f64,
+        traffic_control: bool,
+    ) -> bool {
+        use MotorwayPhase::{Junction, Mainline, Reconfirming, TrafficControl, Unknown};
+        // LinkClass 1 takes 300 carState frames to reassert naviMotorway.
+        // Only a direct JC -> mainline transition may bridge that interval.
+        const RECONFIRM_S: f64 = 3.;
+        let previous = std::mem::take(&mut self.phase);
+        let recent = self
+            .last
+            .replace(now)
+            .is_some_and(|t| (0. ..=0.35).contains(&(now - t)));
+        if !road.car_state.fresh(now, 0.35)
+            || !road.can_valid
+            || road.navi_motorway(now) == Some(false)
+        {
+            return road.suspended(now);
+        }
+        // Once interrupted, do not re-arm from another JC sample or drop
+        // an ongoing stop when the mainline is confirmed again.
+        if (traffic_control && (link == 3 || matches!(previous, Junction | Reconfirming(_))))
+            || (matches!(previous, TrafficControl)
+                && matches!(link, 1 | 3)
+                && (traffic_control || !road.hda_motorway))
+        {
+            self.phase = TrafficControl;
+            return false;
+        }
+        self.phase = match (link, previous) {
+            (1, _) if road.hda_motorway => Mainline,
+            (3, Mainline | Junction | Reconfirming(_)) if recent => Junction,
+            (1, Junction) if recent => Reconfirming(now),
+            (1, Reconfirming(t)) if recent && now - t <= RECONFIRM_S => Reconfirming(t),
+            _ => Unknown,
+        };
+        road.suspended(now) || self.extending()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +148,74 @@ mod tests {
         valid: true,
         receive_time: 100.,
     };
+
+    fn stock(now: f64, motorway: bool) -> RoadPolicy<'static> {
+        RoadPolicy {
+            car_state: Service {
+                receive_time: now,
+                ..FRESH
+            },
+            can_valid: true,
+            hda_motorway: motorway,
+            ..RoadPolicy::default()
+        }
+    }
+
+    #[test]
+    fn confirmed_motorway_spans_a_jc_and_only_the_mainline_reconfirmation() {
+        let mut state = MotorwayContinuity::default();
+        assert!(!state.suspended(&stock(0., false), 3, 0., false));
+        assert!(!state.suspended(&stock(0.1, false), 1, 0.1, false));
+        assert!(state.suspended(&stock(1., true), 1, 1., false));
+        for tick in 1..=720 {
+            let t = 1. + f64::from(tick) / 10.;
+            assert!(state.suspended(&stock(t, false), 3, t, false));
+            assert!(state.extending());
+        }
+        for tick in 1..=30 {
+            let t = 73. + f64::from(tick) / 10.;
+            assert!(state.suspended(&stock(t, false), 1, t, false));
+        }
+        assert!(!state.suspended(&stock(76.2, false), 1, 76.2, false));
+        assert!(state.suspended(&stock(76.3, true), 1, 76.3, false));
+        assert!(!state.extending());
+    }
+
+    #[test]
+    fn a_ramp_exit_lost_class_or_missing_data_cannot_bridge_a_junction() {
+        for link in [0, 2, 4, 5, 6, 7, 255] {
+            let mut state = MotorwayContinuity::default();
+            assert!(state.suspended(&stock(0., true), 1, 0., false));
+            assert!(!state.suspended(&stock(0.1, false), link, 0.1, false));
+            assert!(!state.suspended(&stock(0.2, false), 3, 0.2, false));
+        }
+        let mut state = MotorwayContinuity::default();
+        assert!(state.suspended(&stock(1., true), 1, 1., false));
+        assert!(!state.suspended(&stock(2., false), 3, 2., false));
+        assert!(state.suspended(&stock(3., true), 1, 3., false));
+        let mut invalid = stock(3.1, false);
+        invalid.can_valid = false;
+        assert!(!state.suspended(&invalid, 3, 3.1, false));
+        assert!(!state.suspended(&stock(3.2, false), 3, 3.2, false));
+        assert!(state.suspended(&stock(3.3, true), 1, 3.3, false));
+        assert!(!state.suspended(&stock(2., false), 3, 3.4, false));
+    }
+
+    #[test]
+    fn traffic_control_or_a_current_city_route_ends_the_jc_extension() {
+        let mut state = MotorwayContinuity::default();
+        assert!(state.suspended(&stock(99.8, true), 1, 99.8, false));
+        assert!(state.suspended(&stock(99.9, false), 3, 99.9, false));
+        assert!(!state.suspended(&policy(8, false), 3, 100., false));
+        assert!(!state.suspended(&stock(100.1, false), 3, 100.1, false));
+        assert!(state.suspended(&stock(101., true), 1, 101., false));
+        assert!(state.suspended(&stock(101.1, false), 3, 101.1, false));
+        assert!(!state.suspended(&stock(101.2, false), 3, 101.2, true));
+        assert!(!state.suspended(&stock(101.3, false), 3, 101.3, false));
+        assert!(!state.suspended(&stock(101.4, false), 1, 101.4, true));
+        assert!(!state.suspended(&stock(101.5, true), 1, 101.5, true));
+        assert!(state.suspended(&stock(101.6, true), 1, 101.6, false));
+    }
 
     /// `SM` of selfdrive/carrot/tests/test_signal_road_policy.py at t = 100.
     fn policy(category: u8, hda: bool) -> RoadPolicy<'static> {

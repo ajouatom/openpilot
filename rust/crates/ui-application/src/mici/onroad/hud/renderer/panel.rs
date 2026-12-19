@@ -16,6 +16,26 @@ use openpilot_ui_framework::{
     text::Font,
     text_layout,
 };
+// The compact HUD has 476 px beside the 60 px OBD strip. Keep this column
+// fixed even when the third digit, a slowdown or a junction appears.
+pub(super) fn set_label(rect: Rect) -> [f64; 2] {
+    [
+        f64::from(rect.x) + 226.,
+        f64::from(rect.y + rect.height) - 140.,
+    ]
+}
+
+fn distinct_target(speeds: &SetSpeed<'_>, active: bool, scale: f64) -> Option<f64> {
+    speeds.plan_target(active).filter(|target| {
+        (target * scale).round_ties_even() != (speeds.set_speed_kph * scale).round_ties_even()
+    })
+}
+
+fn fitted_size(draw: &dyn Draw, text: &str, size: f64, width: f64) -> f64 {
+    let measured = f64::from(text_layout::measure(draw, Font::Display, text, size, 0.).x);
+    size * (width / measured.max(width))
+}
+
 impl Hud {
     pub(super) fn panel(&self, draw: &mut dyn Draw) -> Result<(), Error> {
         let rect = self.state.rect;
@@ -43,57 +63,20 @@ impl Hud {
         } else {
             format!("{:.0}", self.speed)
         };
-        let measured = text_layout::measure(draw, Font::Display, &speed, 80.0, 0.0);
-        let speed_y = (y + height * 0.48 - f64::from(measured.y) * 0.5).trunc() - 2.0;
-        let true_speed = {
-            let ui = self.context.ui.borrow();
-            let metric = ui.realtime.value.is_metric;
-            speed_calib::true_speed_text(self.v_ego, ui.slow.gps_speed_ratio, metric)
-        };
-        // GpsSpeedCalib: while the true speed shows under it, the big number
-        // is smaller and 16 px higher (so is the drive mode).
-        let (speed_size, lift) = if true_speed.is_empty() {
-            (80.0, 0.0)
-        } else {
-            (72.0, 16.0)
-        };
         style::text(
             draw,
             Text {
                 value: &speed,
-                position: [x + 18.0, speed_y - lift],
-                size: speed_size,
+                position: [x + 78., y + 49.],
+                size: 64.,
                 font: Font::Display,
                 color: WHITE,
-                anchor: Anchor::LeftTop,
+                anchor: Anchor::Center,
                 border: 2.0,
                 shadow: 3.0,
                 y_offset: 0.0,
             },
         )?;
-        if !true_speed.is_empty() {
-            let big = text_layout::measure(draw, Font::Display, &speed, speed_size, 0.0);
-            let small = text_layout::measure(draw, Font::Display, &true_speed, 36.0, 0.0);
-            // Centred under the big number, 8 px above its unlifted place.
-            let centred = x + 18.0 + (f64::from(big.x) - f64::from(small.x)) * 0.5;
-            style::text(
-                draw,
-                Text {
-                    value: &true_speed,
-                    position: [
-                        (x + 4.0).max(centred.trunc()),
-                        (speed_y - 8.0 + f64::from(big.y) - 14.0).trunc(),
-                    ],
-                    size: 36.0,
-                    font: Font::Display,
-                    color: color(210, 210, 210, 235),
-                    anchor: Anchor::LeftTop,
-                    border: 1.0,
-                    shadow: 2.0,
-                    y_offset: 0.0,
-                },
-            )?;
-        }
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), GREEN)
         } else {
@@ -106,7 +89,7 @@ impl Hud {
                 &mode,
                 [
                     x + 5.0,
-                    (y + height * 0.05 - f64::from(measured.y) * 0.5 - 15.0).trunc() - lift,
+                    (y + height * 0.05 - f64::from(measured.y) * 0.5 - 15.0).trunc(),
                 ],
                 25.0,
                 tint,
@@ -145,106 +128,74 @@ impl Hud {
             .state
             .topic("longitudinalPlan")
             .map_err(crate::Error::from)?;
-        let target =
-            speeds.plan_target(self.engaged && self.cruise_set && plan.alive && plan.valid);
-        let reason = speeds.compute();
-        let reason_matches =
-            reason.active && target.is_some_and(|v| (v - reason.speed_kph).abs() < 0.5);
-        let tint = if reason_matches {
-            match reason.speed_color_mode {
-                2 => color(255, 165, 0, 230),
-                3 => color(199, 125, 255, 230),
-                4 => color(244, 172, 54, 230),
-                _ => GREEN,
-            }
+        let [cx, top] = set_label(rect);
+        common::styled(draw, "SET", [cx, top], 18., GREEN, Anchor::Center)?;
+        common::styled(draw, &set, [cx, top + 36.], 40., GREEN, Anchor::Center)?;
+
+        let target = if self.debug_speed {
+            Some(111.)
         } else {
-            WHITE
+            distinct_target(
+                &speeds,
+                self.engaged && self.cruise_set && plan.alive && plan.valid,
+                speed_scale,
+            )
         };
-        let target_text = if self.debug_speed {
-            Some("111".to_owned())
-        } else {
-            target.map(|v| format!("{:.0}", v * speed_scale))
-        };
-        let right = x + width * 0.90 + 50.0;
-        for (value, label, cx, ink) in [
-            (Some(set.as_str()), "SET", x + width * 0.76, GREEN),
-            (target_text.as_deref(), "TGT", right, tint),
-        ] {
-            let Some(value) = value else { continue };
-            for (text, size, cy) in [(value, 40.0, y + height * 0.25), (label, 22.0, y - 6.0)] {
-                let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
-                common::styled(
-                    draw,
-                    text,
-                    [
-                        (cx - f64::from(measured.x) * 0.5).trunc(),
-                        (cy - f64::from(measured.y) * 0.5).trunc(),
-                    ],
-                    size,
-                    ink,
-                    Anchor::LeftTop,
-                )?;
-            }
-        }
-        // Reserve the third column for a distinct curve preview or the reason.
-        let curve = slots::navi_curve(
-            man.get_vehicle_navi_curve_current_speed(),
-            man.get_vehicle_navi_curve_is_ramp(),
-            speed_scale,
-        )
-        .filter(|slot| {
-            !reason_matches
-                || !slots::curve_family(&reason.label)
-                || Some(&slot.value) != target_text.as_ref()
-        });
-        if reason_matches {
+        if let Some(target) = target {
+            // The plan already includes temporary caps. Never substitute the preview speed.
+            let reason = speeds.compute();
+            let matches = reason.active && (target - reason.speed_kph).abs() < 0.5;
+            let tint = if matches {
+                match reason.speed_color_mode {
+                    2 => color(255, 165, 0, 230),
+                    3 => slots::LAVENDER,
+                    4 => color(244, 172, 54, 230),
+                    _ => GREEN,
+                }
+            } else {
+                WHITE
+            };
+            let row = top + 78.;
+            common::styled(draw, "TGT", [cx - 31., row], 16., tint, Anchor::RightCenter)?;
             common::styled(
                 draw,
-                &reason.label,
-                [right + 83.0, y + if curve.is_some() { 66.0 } else { 27.0 }],
-                20.0,
+                &format!("{:.0}", target * speed_scale),
+                [cx, row],
+                24.,
                 tint,
                 Anchor::Center,
             )?;
-        }
-        if let Some(slot) = curve {
-            for (text, size, ratio, shift) in [
-                (&slot.value, 34.0, 0.25, 0.0),
-                (&slot.label, 24.0, 0.10, -20.0),
-            ] {
-                let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
+            if matches {
+                let size = fitted_size(draw, &reason.label, 17., 62.);
                 common::styled(
                     draw,
-                    text,
-                    [
-                        (x + width * 0.90 - f64::from(measured.x) * 0.5 + 125.0).trunc(),
-                        (y + height * ratio - f64::from(measured.y) * 0.5 + shift).trunc(),
-                    ],
+                    &reason.label,
+                    [cx + 31., row],
                     size,
-                    slot.color,
-                    Anchor::LeftTop,
+                    tint,
+                    Anchor::LeftCenter,
                 )?;
             }
         }
-        // Stock-navi fork/merge ("<- FORK 300m"), above the reason slot.
+        // The junction is independent of SET and TGT. Keep both lines clear
+        // of the status marks above, the recording dot to the right and the gear below.
         let junction = presentation::vehicle_navi_junction(
             u64::from(man.get_vehicle_navi_junction_type()),
             u64::from(man.get_vehicle_navi_junction_side()),
             f64::from(man.get_vehicle_navi_junction_distance()),
         );
-        if !junction.is_empty() {
-            let measured = text_layout::measure(draw, Font::Display, &junction, 22.0, 0.0);
-            common::styled(
-                draw,
-                &junction,
-                [
-                    (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
-                    y - 38.0,
-                ],
-                22.0,
-                slots::LAVENDER,
-                Anchor::LeftTop,
-            )?;
+        if let Some((kind, distance)) = junction.rsplit_once(' ') {
+            for (text, cy) in [(kind, top + 15.), (distance, top + 40.)] {
+                let size = fitted_size(draw, text, 19., 84.);
+                common::styled(
+                    draw,
+                    text,
+                    [cx + 89., cy],
+                    size,
+                    slots::LAVENDER,
+                    Anchor::Center,
+                )?;
+            }
         }
         let gap = match self.context.params.integer("LongitudinalPersonality") {
             Ok(value) => i64::from(value) + 1,
@@ -329,5 +280,41 @@ impl Hud {
                 spacing: 0.0,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_distinct_live_targets_use_the_second_row() {
+        let mut speeds = SetSpeed {
+            cruise_target: Some(115.),
+            desired_speed: Some(40.),
+            source: "hda_ramp",
+            provider: "",
+            set_speed_kph: 115.,
+            max_label: "",
+            vehicle_navi_active: false,
+        };
+        for same in [114.6, 115., 115.4] {
+            speeds.cruise_target = Some(same);
+            assert_eq!(distinct_target(&speeds, true, 1.), None);
+        }
+        for target in [0., 30., 40., 100., 120.] {
+            speeds.cruise_target = Some(target);
+            assert_eq!(distinct_target(&speeds, true, 1.), Some(target));
+            assert_eq!(distinct_target(&speeds, false, 1.), None);
+        }
+        // 100 and 99.4 km/h round to 62 mph, but remain distinct in metric.
+        speeds.set_speed_kph = 100.;
+        speeds.cruise_target = Some(99.4);
+        assert_eq!(distinct_target(&speeds, true, 0.621371), None);
+        assert_eq!(distinct_target(&speeds, true, 1.), Some(99.4));
+        for missing in [None, Some(255.), Some(f64::NAN)] {
+            speeds.cruise_target = missing;
+            assert_eq!(distinct_target(&speeds, true, 1.), None);
+        }
     }
 }

@@ -19,6 +19,9 @@ pub struct CarState {
     pub speed_bump_distance: f64,
     pub school_zone_active: bool,
     pub vehicle_navi_active: bool,
+    /// Provisional road or ramp target, independent of stored cruise speed.
+    pub vehicle_navi_temporary_target: f64,
+    pub vehicle_navi_link_class: u8,
     pub vehicle_navi_speed: f64,
     pub vehicle_navi_section_active: bool,
     pub vehicle_navi_available: bool,

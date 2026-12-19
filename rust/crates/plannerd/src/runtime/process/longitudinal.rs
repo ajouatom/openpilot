@@ -75,12 +75,35 @@ impl Planner {
             live_mask,
         )?;
         let input = decoded.longitudinal(views, &stopping, radar_valid)?;
+        // A confirmed NOO line with a current light, or an existing stop,
+        // takes priority over carrying motorway suspension through a JC.
+        let traffic_control = self.carrot.stopping()
+            || self.carrot.prepare_control_active
+            || self.carrot.start_decision.as_ref().is_some_and(|d| d.hold)
+            || self
+                .longitudinal
+                .stop_line_decision
+                .as_ref()
+                .is_some_and(|d| d.active)
+            || input.noo.as_ref().is_some_and(|car| {
+                car.valid
+                    && car.sample > 0
+                    && !car.light_held
+                    && matches!(car.light, 1..=3)
+                    && (0. ..=crate::noo_signal_stop::ENTRY_DISTANCE_M)
+                        .contains(&car.stop_line_distance)
+                    && input
+                        .boot_ns
+                        .checked_sub(car.sample)
+                        .is_some_and(|age| age <= crate::noo_signal_stop::MAX_AGE_NS)
+            });
         let mut signals = super::super::signals::Source::new(
             &mut self.signals,
             views,
             &decoded.model,
             clock,
             output,
+            traffic_control,
         );
         let warning = self.longitudinal.update_with_signals(
             &input,

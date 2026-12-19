@@ -26,6 +26,7 @@ pub struct StartRead {
     pub observation: Option<Value>,
 }
 pub struct PrepareRead<'a> {
+    pub junction_probe: Option<&'a mut prepare::Prepare>,
     pub context: Context,
     pub observation: Option<Value>,
     pub actuate: bool,
@@ -63,6 +64,7 @@ impl SignalSource for Signals<'_> {
     }
     fn prepare(&mut self) -> Result<PrepareRead<'_>, crate::Error> {
         Ok(PrepareRead {
+            junction_probe: None,
             context: self.prepare.clone(),
             observation: self.prepare_observation.clone(),
             actuate: self.prepare_actuate,
@@ -230,11 +232,10 @@ impl CarrotPlanner {
             self.stop_prepare.reset_mode();
         }
         let context = &s.context;
-        let request = prepare::Input {
+        let mut request = prepare::Input {
             now: context.now,
             observation: s.observation.clone(),
             enabled: context.enabled
-                && !self.signal_detection_suspended
                 && self.driving_mode != DrivingMode::High
                 && self.config.traffic_light_mode != 0,
             valid: context.valid,
@@ -253,6 +254,15 @@ impl CarrotPlanner {
                 && self.mode == crate::types::PlannerMode::Acc
                 && self.soft_hold_active == 0,
         };
+        // This second, observation-only history consumes the same image and
+        // geometry. Its only effect is to end the JC extension next cycle.
+        if let Some(probe) = s.junction_probe {
+            if s.mode_changed {
+                probe.reset_mode();
+            }
+            probe.update(&request, &mut GeometryRef(s.geometry));
+        }
+        request.enabled &= !self.signal_detection_suspended;
         let decision = self
             .stop_prepare
             .update(&request, &mut GeometryRef(s.geometry));

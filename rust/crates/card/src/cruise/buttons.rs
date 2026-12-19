@@ -74,6 +74,11 @@ impl CruiseCarrot {
     /// from 100 km/h. Otherwise the sign the cluster shows: on LinkClass
     /// 0/5 roads the car reports no road limit at all (0 without a sign).
     pub(super) fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
+        // The cluster's 150 m fallback can be the ramp sign itself. Do
+        // not feed it back into SET/RES after separating a stock link.
+        if self.s.stock_limits.seen_link && !self.s.road_limit_live {
+            return self.s.n_road_limit_speed;
+        }
         let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
         if live && self.s.n_road_limit_speed > 0. {
             self.s.n_road_limit_speed

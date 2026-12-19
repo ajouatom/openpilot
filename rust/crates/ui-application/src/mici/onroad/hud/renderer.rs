@@ -44,7 +44,22 @@ type OverlayKey = (
     bool,
     bool,
     Option<openpilot_mapsd::noo::State>,
+    Option<bool>,
 );
+
+/// Hardwared reports the active default route. Never poll Wi-Fi, ping a host,
+/// or keep a green icon from a stale deviceState.
+fn wifi_status(context: &Context) -> Option<bool> {
+    use openpilot_cereal::log_capnp::device_state::NetworkType;
+    let messages = context.messages.borrow();
+    let topic = messages.state.topic("deviceState").ok()?;
+    if !topic.alive || !topic.valid || !topic.seen {
+        return None;
+    }
+    let device = messages::device_state(&messages.state).ok()?;
+    Some(device.get_network_type().ok()? == NetworkType::Wifi)
+}
+
 pub struct Hud {
     noo: crate::onroad::hud::noo::NooHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
@@ -57,8 +72,6 @@ pub struct Hud {
     set_speed: f64,
     changed: f64,
     speed: f64,
-    /// carState.vEgo: GpsSpeedCalib scales vEgo, not the cluster speed.
-    v_ego: f64,
     cluster_seen: bool,
     engaged: bool,
     top_icons: bool,
@@ -103,7 +116,6 @@ impl Hud {
             set_speed: 255.0,
             changed: 0.0,
             speed: 0.0,
-            v_ego: 0.0,
             cluster_seen: false,
             engaged: false,
             top_icons: true,
@@ -166,54 +178,33 @@ impl Hud {
         }
     }
     fn animate(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
-        use crate::onroad::hud::style::{self, Anchor, Text};
-        use openpilot_ui_framework::text::Font;
+        use openpilot_ui_framework::geometry::Point;
         if self.animation_time <= 0. || self.animation_text.is_empty() {
             return Ok(());
         }
         let elapsed = (self.context.now_monotonic)() - self.animation_started;
         self.animation_time = (120. - 12. * (1. + elapsed * 20.)).max(0.);
-        if elapsed >= 0.5 {
+        if !self.engaged || !self.cruise_set || self.animation_time <= 0. {
             return Ok(());
         }
-        let time = self.animation_time.min(100.);
-        let rect = self.state.rect;
-        let x = f64::from(rect.x);
-        let y = f64::from(rect.y);
-        let panel_y = y + f64::from(rect.height) - f64::from(self.speed_bg.height) - 10.0;
-        let start = [
-            x + f64::from(rect.width) * 0.5,
-            y + f64::from(rect.height) * 0.45,
-        ];
-        let target = [
-            x + 10.0 + f64::from(self.speed_bg.width) * 0.76,
-            panel_y + f64::from(self.speed_bg.height) * 0.33,
-        ];
-        let position = std::array::from_fn(|i| {
-            ((start[i] * time + target[i] * (100.0 - time)) / 100.0).trunc()
-        });
-        style::text(
-            draw,
-            Text {
-                value: &self.animation_text,
-                position,
-                size: ((96.0 * time + 40.0 * (100.0 - time)) / 100.0).trunc(),
-                font: Font::Display,
-                color: common::GREEN,
-                anchor: Anchor::Center,
-                border: if self.animation_time >= 100. {
-                    3.0
-                } else {
-                    1.0
+        // Emphasize the change without drawing a second, oversized SET number.
+        let [x, y] =
+            panel::set_label(self.state.rect).map(crate::onroad::model_renderer::math::float);
+        for side in [-1., 1.] {
+            draw.line(
+                Point {
+                    x: x + 25. * side,
+                    y,
                 },
-                shadow: if self.animation_time >= 100. {
-                    3.0
-                } else {
-                    0.0
+                Point {
+                    x: x + 42. * side,
+                    y,
                 },
-                y_offset: 0.0,
-            },
-        )
+                2.,
+                common::GREEN,
+            )?;
+        }
+        Ok(())
     }
 }
 impl Widget for Hud {
@@ -238,7 +229,6 @@ impl Widget for Hud {
             self.cruise_set = false;
             self.set_speed = 255.0;
             self.speed = 0.0;
-            self.v_ego = 0.0;
             return Ok(());
         }
         let car = messages::car_state(&messages.state)?;
@@ -282,7 +272,6 @@ impl Widget for Hud {
             f64::from(car.get_v_ego())
         };
         self.speed = (speed * if metric { 3.6 } else { 3.6 * (1.0 / 1.609344) }).max(0.0);
-        self.v_ego = f64::from(car.get_v_ego());
         drop(messages);
         self.torque.update(common::torque(&self.context)?);
         Ok(())
@@ -294,12 +283,14 @@ impl Widget for Hud {
             .as_ref()
             .map(|s| s.borrow().clone())
             .unwrap_or_default();
+        let wifi = wifi_status(&self.context);
         let key = (
             state.key.clone(),
             self.traffic.clone(),
             self.top_icons,
             self.critical,
             self.noo.state,
+            wifi,
         );
         let mut overlay = std::mem::replace(
             &mut self.overlay,
@@ -324,11 +315,24 @@ impl Widget for Hud {
                     f64::from(badge.y) + f64::from(badge.height)
                 });
                 let calib = self.speed_calib_badge(draw, bottom)?;
-                let column = common::around(&[egpu, can, calib]);
+                let route = self.noo.state.map(|_| common::status_box(rect, egpu));
+                let wifi_box = common::status_box(rect, route.or(egpu));
+                let tint = match wifi {
+                    Some(true) => crate::paint::color(70, 229, 155, 255),
+                    Some(false) => crate::paint::color(183, 193, 210, 230),
+                    None => crate::paint::color(130, 140, 155, 175),
+                };
+                common::status_mark(
+                    draw,
+                    wifi_box,
+                    common::StatusMark::Wifi {
+                        disconnected: wifi == Some(false),
+                    },
+                    tint,
+                )?;
+                let column = common::around(&[egpu, can, calib, route, Some(wifi_box)]);
                 self.badges_left = column.map_or(f64::INFINITY, |badges| f64::from(badges.x));
-                // NOO under the whole column, not on the CAN or calibration
-                // badge (or in the top corner when the column starts lower).
-                self.noo.paint(draw, rect, column, self.context.big)
+                self.noo.paint(draw, rect, egpu, false)
             },
         );
         self.overlay = overlay;

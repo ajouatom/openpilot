@@ -498,8 +498,11 @@ impl CruiseCarrot {
         } else if self.s.n_road_limit_speed < self.s.n_road_limit_speed_last
             && self.s.auto_road_speed_adjust > 0.
         {
-            let limit = self.s.n_road_limit_speed * self.s.auto_road_speed_adjust
-                + speed.value * (1. - self.s.auto_road_speed_adjust);
+            let limit = super::road_limit::downward(
+                speed.value,
+                self.s.n_road_limit_speed,
+                self.s.auto_road_speed_adjust,
+            );
             self.add_log(&format!("AutoSpeed change {speed} -> {limit:.1}"));
             speed = speed.min(Number::float(limit));
         }

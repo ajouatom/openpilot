@@ -65,6 +65,8 @@ pub(super) struct CruiseState {
     pub a_target: f64,
     #[serde(rename = "nRoadLimitSpeed")]
     pub n_road_limit_speed: f64,
+    #[serde(skip)]
+    pub stock_limits: super::road_limit::RoadLimits,
     #[serde(rename = "desiredSpeed")]
     pub desired_speed: f64,
     pub road_limit_kph: f64,
@@ -199,6 +201,7 @@ impl CruiseState {
             traffic_state: 0,
             a_target: 0.,
             n_road_limit_speed: 30.,
+            stock_limits: Default::default(),
             desired_speed: 250.,
             road_limit_kph: 30.,
             n_road_limit_speed_last: 30.,

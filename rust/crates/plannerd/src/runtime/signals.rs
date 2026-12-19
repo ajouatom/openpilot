@@ -9,7 +9,7 @@ use crate::{
         geometry::Geometry,
         prepare,
         priority::Candidate,
-        road_policy::RoadPolicy,
+        road_policy::{MotorwayContinuity, RoadPolicy},
         transport::{self, Mode, ModeCache, Reader, Service, VehicleContext},
     },
     Error,
@@ -33,6 +33,8 @@ pub struct Inputs {
     pub geometry: Option<SubMaster>,
 }
 pub struct RuntimeSignals {
+    motorway: MotorwayContinuity,
+    junction_probe: Option<prepare::Prepare>,
     mode: ModeCache,
     params: Option<Params>,
     start: Reader,
@@ -49,6 +51,8 @@ pub struct RuntimeSignals {
 impl RuntimeSignals {
     pub fn new_at(mode: Mode, now: f64) -> Self {
         Self {
+            motorway: MotorwayContinuity::default(),
+            junction_probe: None,
             mode: ModeCache::primed(mode, now),
             params: None,
             start: Reader::new(mode.enabled()),
@@ -118,29 +122,47 @@ fn vehicle(views: &Views<'_>) -> Result<VehicleContext, Error> {
         drive: views.car()?.get_gear_shifter()? == GearShifter::Drive,
     })
 }
-fn suspended(views: &Views<'_>, now: f64) -> Result<bool, Error> {
+fn suspended(
+    views: &Views<'_>,
+    now: f64,
+    motorway: &mut MotorwayContinuity,
+    mut traffic_control: bool,
+) -> Result<bool, Error> {
     let status = service(views.0, "carrotNavi");
     // joongyu01: carState.naviMotorway (the fresh stock HDA road class)
     // decides when carrotNavi cannot say.
     let car = views.car().ok();
+    let link = car.map_or(u8::MAX, |car| car.get_vehicle_navi_link_class());
     let stock = RoadPolicy {
         car_state: service(views.0, "carState"),
-        can_valid: car.is_some_and(|car| car.get_can_valid()),
+        can_valid: car.is_some_and(|car| car.get_can_valid() && !car.get_can_timeout()),
         hda_motorway: car.is_some_and(|car| car.get_navi_motorway()),
         ..RoadPolicy::default()
     };
+    // Exit/fork notices (3, 4) and toll instructions are not intersections.
+    traffic_control |= car.is_some_and(|car| {
+        matches!(car.get_vehicle_navi_turn_info(), 1 | 2 | 7 | 10)
+            && car.get_vehicle_navi_turn_distance() >= 0.
+    });
+    if service(views.0, "carrotMan").fresh(now, 1.) {
+        if let Ok(nav) = views.navigation() {
+            traffic_control |= matches!(nav.get_traffic_state(), 1..=3)
+                || (matches!(nav.get_x_turn_info(), 1 | 2 | 7 | 10)
+                    && nav.get_x_dist_to_turn() >= 0);
+        }
+    }
     if !status.fresh(now, 2.) {
-        return Ok(stock.suspended(now));
+        return Ok(motorway.suspended(&stock, link, now, traffic_control));
     }
     let event = views.0.topic("carrotNavi")?.event()?;
     let navi = match event.which()? {
         event::CarrotNavi(value) => value?,
-        _ => return Ok(stock.suspended(now)),
+        _ => return Ok(motorway.suspended(&stock, link, now, traffic_control)),
     };
     let lane = navi.get_lane_current()?;
     let lane_meta = lane.get_meta()?;
     let navigation = navi.get_navigation_status()?;
-    Ok(RoadPolicy {
+    let road = RoadPolicy {
         service: status,
         schema_version: navi.get_schema_version(),
         connected: navi.get_connected(),
@@ -152,8 +174,24 @@ fn suspended(views: &Views<'_>, now: f64) -> Result<bool, Error> {
         road_category: u8::try_from(lane.get_road_category()).unwrap_or(u8::MAX),
         received_mono_ns: lane_meta.get_received_mono_time_nanos(),
         ..stock
+    };
+    if road.schema_version == 1
+        && road.connected
+        && !road.session_id.is_empty()
+        && !(road.navigation_present && road.off_route)
+        && status.fresh(now, 1.)
+    {
+        let signal = navi.get_traffic_signal()?;
+        let meta = signal.get_meta()?;
+        let stamp = meta.get_received_mono_time_nanos();
+        traffic_control |= meta.get_present()
+            && stamp > 0
+            && (0. ..1.).contains(&(now - stamp as f64 * 1e-9))
+            && signal.get_visible()
+            && signal.get_distance_m() >= 0
+            && (signal.get_red_valid() || signal.get_green_valid() || signal.get_left_valid());
     }
-    .suspended(now))
+    Ok(motorway.suspended(&road, link, now, traffic_control))
 }
 #[derive(Default)]
 struct ModelGeometry(Option<Geometry>);
@@ -182,6 +220,7 @@ pub struct Source<'a, 's, C: Clock, O: Output> {
     clock: &'a C,
     output: &'a mut O,
     geometry: ModelGeometry,
+    traffic_control: bool,
 }
 impl<'a, 's, C: Clock, O: Output> Source<'a, 's, C, O> {
     pub fn new(
@@ -190,6 +229,7 @@ impl<'a, 's, C: Clock, O: Output> Source<'a, 's, C, O> {
         model: &'a Model,
         clock: &'a C,
         output: &'a mut O,
+        traffic_control: bool,
     ) -> Self {
         Self {
             runtime,
@@ -198,6 +238,7 @@ impl<'a, 's, C: Clock, O: Output> Source<'a, 's, C, O> {
             clock,
             output,
             geometry: ModelGeometry::default(),
+            traffic_control,
         }
     }
 }
@@ -266,7 +307,27 @@ fn geometry(
 }
 impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
     fn policy(&mut self) -> Result<bool, Error> {
-        Ok(suspended(self.views, self.clock.monotonic()).unwrap_or(false))
+        let motorway = &mut self.runtime.motorway;
+        let traffic_control = self.traffic_control
+            || self
+                .runtime
+                .junction_probe
+                .as_ref()
+                .is_some_and(prepare::Prepare::confirmed);
+        let paused = suspended(
+            self.views,
+            self.clock.monotonic(),
+            motorway,
+            traffic_control,
+        )
+        .unwrap_or_else(|_| {
+            *motorway = MotorwayContinuity::default();
+            false
+        });
+        if !motorway.extending() {
+            self.runtime.junction_probe = None;
+        }
+        Ok(paused)
     }
     fn start(&mut self) -> Result<StartRead, Error> {
         let now = self.clock.monotonic();
@@ -378,6 +439,11 @@ impl<C: Clock, O: Output> SignalSource for Source<'_, '_, C, O> {
         Ok(PrepareRead {
             context,
             observation,
+            junction_probe: self
+                .runtime
+                .motorway
+                .extending()
+                .then(|| self.runtime.junction_probe.get_or_insert_default()),
             actuate: mode.actuate(),
             turning,
             mode_changed,

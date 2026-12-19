@@ -108,6 +108,10 @@ fn valid_box(b: [f64; 4]) -> bool {
         && b[3] <= 760.
 }
 impl Prepare {
+    pub(crate) fn confirmed(&self) -> bool {
+        self.active
+    }
+
     pub fn reset_mode(&mut self) {
         self.reset("mode_change");
     }

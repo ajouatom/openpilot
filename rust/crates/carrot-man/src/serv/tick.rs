@@ -369,6 +369,22 @@ impl CarrotServ {
         } else {
             f64::INFINITY
         };
+        // Do not store a reduced SET to recover later. This candidate
+        // expires with its source, before pedal overrides and the planner.
+        let (approach, approach_reason) = car
+            .filter(|c| {
+                car_current
+                    && (1.0..=250.0).contains(&c.vehicle_navi_temporary_target)
+                    && c.vehicle_navi_temporary_target < c.v_cruise_cluster
+            })
+            .map_or((250., "road"), |c| {
+                let reason = if matches!(c.vehicle_navi_link_class, 2 | 3) {
+                    "hda_ramp"
+                } else {
+                    "road"
+                };
+                (c.vehicle_navi_temporary_target, reason)
+            });
         let candidates = [
             (
                 atc.desired,
@@ -393,6 +409,7 @@ impl CarrotServ {
                 },
             ),
             (school, "school"),
+            (approach, approach_reason),
             (limit_speed, "road"),
             (gap, "gap"),
             (vision_cap, "vturn"),
@@ -897,6 +914,32 @@ mod camera_target_tests {
             lane_change_wait: 0,
         });
         (decision.desired_speed, decision.source)
+    }
+
+    #[test]
+    fn ramp_target_lasts_only_on_link_and_yields_to_a_lower_camera_target() {
+        let mut car = CarState {
+            can_valid: true,
+            v_ego: 23.,
+            v_cruise_cluster: 100.,
+            vehicle_navi_temporary_target: 76.6,
+            vehicle_navi_link_class: 3,
+            ..CarState::default()
+        };
+        assert_eq!(desired(0., false, &car), (76.6, "hda_ramp".into()));
+        car.speed_limit = 50.;
+        car.speed_limit_distance = 10.;
+        assert_eq!(desired(0., false, &car), (50., "hda".into()));
+        car.speed_limit_distance = 0.;
+        car.vehicle_navi_section_active = true;
+        car.vehicle_navi_speed = 70.;
+        assert_eq!(desired(0., true, &car), (70., "hda_section".into()));
+        car.vehicle_navi_section_active = false;
+        car.vehicle_navi_temporary_target = 0.;
+        assert!(desired(0., false, &car).0 >= car.v_cruise_cluster);
+        car.vehicle_navi_temporary_target = 76.6;
+        car.can_valid = false;
+        assert!(desired(0., false, &car).0 >= car.v_cruise_cluster);
     }
 
     /// carrot_serv.update_navi: camera and section targets go through the

@@ -110,6 +110,99 @@ pub fn styled(
     )
 }
 
+/// Small C4 status marks. The OBD strip and edge warnings keep their own space.
+pub(crate) fn status_box(hud: Rect, next: Option<Rect>) -> Rect {
+    let right = next.map_or(hud.x + hud.width - 24., |r| r.x - 3.);
+    Rect {
+        x: right - 24.,
+        y: hud.y + 12.,
+        width: 24.,
+        height: 24.,
+    }
+}
+
+pub(crate) enum StatusMark {
+    Phone,
+    Route,
+    Wifi { disconnected: bool },
+}
+
+pub(crate) fn status_mark(
+    draw: &mut dyn Draw,
+    rect: Rect,
+    mark: StatusMark,
+    tint: u32,
+) -> Result<(), Error> {
+    use openpilot_ui_framework::geometry::Point;
+    let point = |x, y| Point {
+        x: rect.x + x,
+        y: rect.y + y,
+    };
+    draw.rounded(rect, 0.44, color(0, 0, 0, 168))?;
+    match mark {
+        StatusMark::Phone => {
+            draw.rounded_outline(
+                Rect {
+                    x: rect.x + 6.5,
+                    y: rect.y + 3.,
+                    width: 11.,
+                    height: 18.,
+                },
+                openpilot_ui_framework::draw::RoundedOutline {
+                    roundness: 0.42,
+                    segments: 6,
+                    thickness: 1.5,
+                    color: tint,
+                },
+            )?;
+            draw.line(point(10., 18.), point(14., 18.), 1.5, tint)?;
+        }
+        StatusMark::Wifi { disconnected } => {
+            // Three arcs and a dot, without font or network-manager dependencies.
+            let top = [
+                (2., 9.),
+                (5., 7.),
+                (8., 5.8),
+                (12., 5.3),
+                (16., 5.8),
+                (19., 7.),
+                (22., 9.),
+            ];
+            for scale in [1., 0.71, 0.42] {
+                let arc = top.map(|(x, y)| point(12. + (x - 12.) * scale, 19. + (y - 19.) * scale));
+                for pair in arc.windows(2) {
+                    draw.line(pair[0], pair[1], 1.8, tint)?;
+                }
+            }
+            draw.circle(point(12., 18.5), 1.8, tint)?;
+            if disconnected {
+                let a = point(4., 3.);
+                let b = point(20., 21.);
+                draw.line(a, b, 4., color(10, 12, 16, 255))?;
+                draw.line(a, b, 1.8, tint)?;
+            }
+        }
+        StatusMark::Route => {
+            let a = point(6., 18.);
+            let b = point(18., 6.);
+            let bend = point(6., 12.);
+            let turn = point(18., 12.);
+            draw.line(a, bend, 2., tint)?;
+            draw.line(bend, turn, 2., tint)?;
+            draw.line(turn, b, 2., tint)?;
+            draw.circle(a, 2.6, tint)?;
+            draw.circle(b, 2.6, tint)?;
+        }
+    }
+    Ok(())
+}
+
+fn phone_mark(text: &str, style: &str, big: bool) -> bool {
+    !big && (text == "Android" || text.starts_with("Android "))
+        && matches!(style, "active" | "ready" | "loading")
+        && !text.ends_with(" HOT")
+}
+
 /// The driving model's badge; returns where it was drawn (None when there is
 /// none), for what sits beside it.
 pub(crate) fn badge(
@@ -191,6 +284,11 @@ pub(crate) fn badge(
         "compile_pending" | "not_compiled" => color(255, 165, 0, 230),
         _ => color(255, 255, 255, 210),
     };
+    if phone_mark(text, style, big) {
+        let icon = status_box(rect, None);
+        status_mark(draw, icon, StatusMark::Phone, tint)?;
+        return Ok(Some(icon));
+    }
     let font = if text.is_ascii() {
         Font::SemiBold
     } else {
@@ -264,6 +362,28 @@ pub(crate) fn around(badges: &[Option<Rect>]) -> Option<Rect> {
 mod tests {
     use super::around;
     use openpilot_ui_framework::geometry::Rect;
+
+    #[test]
+    fn compact_phone_and_route_share_a_row_without_shrinking_warnings() {
+        let hud = Rect {
+            x: 0.,
+            y: 0.,
+            width: 476.,
+            height: 240.,
+        };
+        let phone = super::status_box(hud, None);
+        let route = super::status_box(hud, Some(phone));
+        let wifi = super::status_box(hud, Some(route));
+        assert_eq!(phone.y, route.y);
+        assert_eq!(wifi.y, route.y);
+        assert!(wifi.x + wifi.width < route.x && wifi.x > 330.);
+        assert!(route.x + route.width < phone.x && phone.x + phone.width <= 452.);
+        assert!(super::phone_mark("Android", "active", false));
+        assert!(super::phone_mark("Android READY", "ready", false));
+        assert!(!super::phone_mark("Android HOT", "loading", false));
+        assert!(!super::phone_mark("Android ERROR", "error", false));
+        assert!(!super::phone_mark("Android", "active", true));
+    }
 
     #[test]
     fn around_spans_every_painted_badge() {

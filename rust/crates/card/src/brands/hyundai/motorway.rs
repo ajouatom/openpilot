@@ -3,6 +3,7 @@
 //! navigation app cannot say (cruise `_paddle_highway`; in the Python branch
 //! also the planner's signal detection, the desire helper and carrot_serv).
 use super::{parser_inputs::Channel, state::State, state_fields::timestamp, Error};
+use num_traits::ToPrimitive;
 use openpilot_cereal::car_capnp::car_state;
 
 /// 11-08, 85 segments: the only LinkClass 1 run off a motorway lasted 1.4 s
@@ -12,11 +13,25 @@ const CONFIRM_FRAMES: u32 = 300;
 /// detection off.
 const TIMEOUT_NS: u64 = 1_000_000_000;
 
-/// A fresh 0x4A3 says LinkClass 1 (2 and 3 are IC/JC ramps, which end at
-/// lights). `stamp` and `now`: its last frame and the parser's last update,
-/// in CAN nanoseconds.
+fn fresh_link(stamp: u64, now: u64) -> bool {
+    stamp > 0 && now >= stamp && now - stamp <= TIMEOUT_NS
+}
+
+/// The original motorway signal still means confirmed mainline only.
+/// The signal planner separately handles a previously confirmed mainline
+/// continuing over a junction.
 fn fresh_motorway(link: f64, stamp: u64, now: u64) -> bool {
-    stamp > 0 && now >= stamp && now - stamp <= TIMEOUT_NS && link.trunc() == 1.
+    fresh_link(stamp, now) && link.trunc() == 1.
+}
+
+fn map_limit(source: Option<f64>, value: Option<f64>, metric: bool) -> f32 {
+    match (source, value) {
+        (Some(1.), Some(v)) if v > 0. && v < 255. => {
+            let kph = if metric { v } else { v * 1.609344 };
+            kph.to_f32().unwrap_or(0.)
+        }
+        _ => 0.,
+    }
 }
 
 /// One 10 ms frame; returns naviMotorway.
@@ -38,11 +53,22 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
         "HDA_INFO_4A3"
     };
     let stamp = timestamp(state, Channel::Pt, name, None);
-    let link = state
-        .inputs
-        .captured("hda_info_4a3")?
-        .and_then(|data| data.get("LinkClass").copied())
-        .unwrap_or(0.);
+    let hda = state.inputs.captured("hda_info_4a3")?;
+    let signal = |name| hda.as_ref().and_then(|data| data.get(name).copied());
+    let link = signal("LinkClass").unwrap_or(255.);
+    // Keep the fresh link separate from speedLimit: camera / section events
+    // can replace that value well before the car reaches the event.
+    if !state.navigation.wrapped
+        && !state.navigation.ev4
+        && fresh_link(stamp, state.inputs.pt.last_update)
+    {
+        ret.set_vehicle_navi_link_class(link.to_u8().unwrap_or(255));
+        ret.set_vehicle_navi_link_speed(map_limit(
+            signal("MapSource"),
+            signal("SPEED_LIMIT"),
+            state.metric,
+        ));
+    }
     let motorway = fresh_motorway(link, stamp, state.inputs.pt.last_update);
     ret.set_navi_motorway(confirm(&mut state.motorway_frames, motorway));
     Ok(())
@@ -51,6 +77,21 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fresh_map_limits_can_be_used_as_independent_road_evidence() {
+        assert_eq!(map_limit(Some(1.), Some(100.), true), 100.);
+        assert!((map_limit(Some(1.), Some(60.), false) - 96.56064).abs() < 0.001);
+        for source in [None, Some(0.), Some(2.), Some(7.)] {
+            assert_eq!(map_limit(source, Some(40.), true), 0.);
+        }
+        for limit in [None, Some(0.), Some(255.), Some(f64::NAN)] {
+            assert_eq!(map_limit(Some(1.), limit, true), 0.);
+        }
+        assert!(!fresh_link(0, 10));
+        assert!(!fresh_link(2, 1));
+        assert!(!fresh_link(1, TIMEOUT_NS + 2));
+    }
 
     /// test_signal_road_policy.py
     /// `test_hda_motorway_needs_fresh_link_class_1_for_3_s`.
