@@ -903,4 +903,71 @@ mod tests {
             Some("0")
         );
     }
+
+    #[test]
+    fn updated_is_not_started_while_updates_are_disabled() {
+        use crate::{Error, GpsPaths, Parameters, Predicate, State};
+        struct Keys {
+            software_menu: bool,
+            disable_updates: bool,
+        }
+        impl Parameters for Keys {
+            fn get_bool(&mut self, key: &str) -> Result<bool, Error> {
+                match key {
+                    "SoftwareMenu" => Ok(self.software_menu),
+                    "DisableUpdates" => Ok(self.disable_updates),
+                    other => panic!("unexpected key {other}"),
+                }
+            }
+            fn get_int(&mut self, _key: &str) -> Result<i32, Error> {
+                Ok(0)
+            }
+            fn get_bool_default(&mut self, _key: &str) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn put_bool(&mut self, _key: &str, _value: bool) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        struct NoPaths;
+        impl GpsPaths for NoPaths {
+            fn exists(&mut self, _path: &str) -> bool {
+                false
+            }
+        }
+        let descriptor = catalog(ImportConfig {
+            pc: false,
+            tici: true,
+            webcam: false,
+            carrot_web_external: false,
+            darwin: false,
+            bodyteleop_available: false,
+        })
+        .into_iter()
+        .find(|descriptor| descriptor.name == "updated")
+        .expect("registered updated");
+        assert_eq!(descriptor.predicate, Predicate::Updated);
+        let run = |started, software_menu, disable_updates| {
+            descriptor
+                .predicate
+                .evaluate(
+                    State {
+                        started,
+                        not_car: false,
+                    },
+                    &mut Keys {
+                        software_menu,
+                        disable_updates,
+                    },
+                    &mut NoPaths,
+                )
+                .unwrap()
+        };
+        // Onroad too (#346), as long as the menu is on and updates are allowed.
+        assert!(run(true, true, false) && run(false, true, false));
+        // Disabled updates: updated would exit at once and restart every manager
+        // loop, which surfaced as processNotRunning while driving.
+        assert!(!run(true, true, true) && !run(false, true, true));
+        assert!(!run(true, false, false) && !run(false, false, true));
+    }
 }
