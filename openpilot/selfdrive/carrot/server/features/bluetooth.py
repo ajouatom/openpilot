@@ -12,6 +12,14 @@ from openpilot.selfdrive.carrot.bluetooth.model import CONFIG_PATH, RUNTIME, ACT
 CLIENT = web.AppKey('bluetooth', Bluez)
 B1 = web.AppKey('b1_monitor', Monitor)
 LOCK = web.AppKey('bluetooth_lock', asyncio.Lock)
+OBD_PARAM = 'ObdBleAddress'  # read by obdd (obd/elm327.py BleLink): it connects only to this MAC
+
+
+def obd_dongle():
+  from openpilot.common.params import Params
+  value = Params().get(OBD_PARAM)
+  value = value.decode() if isinstance(value, bytes) else (value or '')
+  return value.strip().upper()
 
 
 def runtime():
@@ -46,7 +54,7 @@ def cancel_pending(mac):
 
 async def status(request):
   result = {'runtime': runtime(), 'config': config(), 'actions': ACTIONS, 'defaults': DEFAULT_MAPPING,
-            'radioEnabled': await radio_enabled()}
+            'radioEnabled': await radio_enabled(), 'obd': {'address': obd_dongle()}}
   try:
     result['b1'] = {'address': read_json(ENROLLMENT, {}).get('address'), 'state': request.app[B1].state,
                     'firmware': request.app[B1].firmware_state}
@@ -84,6 +92,16 @@ async def mutate(request):
       elif operation == 'b1-forget':
         atomic_json(SETUP, {'disabled':True})
         ENROLLMENT.unlink(missing_ok=True)
+      elif operation == 'obd-select':
+        # Any scanned device: ELM327 clones advertise many names, so the user decides. BLE GATT needs no pairing.
+        mac = address(body.get('address'))
+        if not any(device['address'] == mac for device in (await client.snapshot())['devices']):
+          raise ValueError('Scan for the OBD dongle first')
+        from openpilot.common.params import Params
+        Params().put(OBD_PARAM, mac)
+      elif operation == 'obd-forget':
+        from openpilot.common.params import Params
+        Params().remove(OBD_PARAM)
       elif operation == 'scan':
         await client.scan()
       elif operation == 'pair':
@@ -97,10 +115,13 @@ async def mutate(request):
         await client.device_action(mac, operation)
         if operation != 'connect':
           cancel_pending(mac)
-        if operation == 'forget':
+        if operation == 'forget':  # like forgetting a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick
           settings = config()
           settings['devices'].pop(mac, None)
           atomic_json(CONFIG_PATH, settings)
+          if obd_dongle() == mac:
+            from openpilot.common.params import Params
+            Params().remove(OBD_PARAM)
       elif operation in ('config', 'device-config'):
         previous = config()
         if operation == 'device-config':
