@@ -201,7 +201,7 @@ class JoiningModel:
                                 {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}, sm.recv_time)
     cs, cc, sd = sm['carState'], sm['carControl'], sm['selfdriveState']
     self.prewarm_allowed = (self.warp_cache_enabled and self.join_allowed and
-                            str(cs.gearShifter) == 'park' and cs.standstill and abs(cs.vEgo) < .01 and
+                            str(getattr(cs, 'gearShifter', '')) == 'park' and cs.standstill and abs(cs.vEgo) < .01 and
                             not (cc.enabled or cc.latActive or cc.longActive or sd.enabled or sd.active))
     if now >= self.next_status:
       self.ready = state().get('state') == 'ready'
