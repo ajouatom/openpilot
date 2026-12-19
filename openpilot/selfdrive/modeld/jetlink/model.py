@@ -194,6 +194,13 @@ class JoiningModel:
     self.small_runs = 0
     self.last_slow_log = 0.
 
+  def _current_model_name(self):
+    key = (self.spec.sha256, self.spec.checkpoint)
+    if getattr(self, '_model_name_key', None) != key:
+      self._model_name = model_name(self.spec)
+      self._model_name_key = key
+    return self._model_name
+
   def update(self, sm, metadata):
     self.source_sof = metadata.timestamp_sof if self.phase_enabled else 0
     now = time.monotonic()
@@ -205,7 +212,7 @@ class JoiningModel:
                             not (cc.enabled or cc.latActive or cc.longActive or sd.enabled or sd.active))
     if now >= self.next_status:
       self.ready = state().get('state') == 'ready'
-      record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
+      record = {'active': self.active, 'ready': self.ready, 'model': self._current_model_name(), 'sha256': self.spec.sha256,
                 'nav_model': 'nav_map' in self.spec.input_shapes,
                 'error': self.error, 'updated': now, 'warp_preparing': self.preparation is not None,
                 'execution': {'cpu_overlap': os.getenv('JETLINK_CPU_OVERLAP', '1') != '0',
@@ -324,7 +331,7 @@ class JoiningModel:
         if 'prev_feat' in self.views:
           self.views['prev_feat'][:] = result[self.spec.output_slices['hidden_state']]
         if not self.active:
-          cloudlog.warning('Jetlink active: %s %s', model_name(self.spec), self.spec.sha256)
+          cloudlog.warning('Jetlink active: %s %s', self._current_model_name(), self.spec.sha256)
           self.active = True
           self.error = ''
           self.next_status = 0
