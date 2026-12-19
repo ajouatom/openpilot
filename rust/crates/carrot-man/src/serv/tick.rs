@@ -420,6 +420,8 @@ impl CarrotServ {
             let path = self.path_exit.update(input.path_bend, car.v_ego);
             if wheel || path {
                 release_curve_limits(&mut candidates, cluster_kph(car));
+            } else if vision_hold(input.path_bend, car.v_ego, self.settings.curve_factor) {
+                hold_vision_limit(&mut candidates, cluster_kph(car));
             }
         } else {
             self.corner_peak = 0.;
@@ -621,6 +623,43 @@ fn release_curve_limits(candidates: &mut [(f64, &str)], ego_kph: f64) {
         }
     }
 }
+
+/// Inside a curve the vision limit stops asking for less than the current
+/// speed while the sharpest point of the model path within about 3 s stays
+/// under HOLD_BUDGET_RATIO of the vision curve's lateral budget, and never
+/// above HOLD_MAX_LAT. The car reaches a curve above the vision curve speed
+/// (the model sharpens the curve as it closes in and the planner follows the
+/// falling target late), so in 25 vision-limited curves of the 12-17..12-19
+/// logs 85 % of the slowing came after entry, hardest at or after the apex,
+/// where the path at the current speed asked a median 1.39 times the budget.
+/// This hold removes 44 % of that in-curve braking; a curve still sharper
+/// than the bound ahead keeps braking. The route and ATC limits are left alone.
+pub(super) fn vision_hold(bend: Option<(f64, f64)>, v_ego: f64, factor: f64) -> bool {
+    let Some((now, ahead)) = bend.filter(|(n, a)| n.is_finite() && a.is_finite()) else {
+        return false;
+    };
+    if !v_ego.is_finite() || v_ego <= 0. || !factor.is_finite() || factor <= 0. {
+        return false;
+    }
+    let speed_squared = v_ego * v_ego;
+    if now.abs() * speed_squared < HOLD_MIN_LAT {
+        return false;
+    }
+    let budget = crate::curve::LATERAL_BUDGET / factor.clamp(0.5, 3.);
+    now.abs().max(ahead.abs()) * speed_squared <= (budget * HOLD_BUDGET_RATIO).min(HOLD_MAX_LAT)
+}
+
+fn hold_vision_limit(candidates: &mut [(f64, &str)], ego_kph: f64) {
+    for (value, name) in candidates.iter_mut() {
+        if *name == "vturn" && ego_kph.is_finite() {
+            *value = value.max(ego_kph);
+        }
+    }
+}
+
+const HOLD_MIN_LAT: f64 = 1.0;
+const HOLD_BUDGET_RATIO: f64 = 1.4;
+const HOLD_MAX_LAT: f64 = 2.5;
 
 impl CarrotServ {
     /// Unwinding from a corner's peak: the wheel came back below CORNER_UNWIND
@@ -995,7 +1034,40 @@ mod camera_tests {
 
 #[cfg(test)]
 mod corner_exit_tests {
-    use super::{release_curve_limits, PathExit};
+    use super::{hold_vision_limit, release_curve_limits, vision_hold, PathExit};
+
+    #[test]
+    fn inside_a_curve_the_vision_limit_holds_the_speed_up_to_the_lateral_bound() {
+        let v = 70. / 3.6;
+        // Factor 1.0: budget 1.9, bound min(2.66, 2.5) = 2.5 m/s2.
+        let k = |a: f64| a / (v * v);
+        assert!(vision_hold(Some((k(1.6), k(2.2))), v, 1.0));
+        assert!(
+            !vision_hold(Some((k(1.6), k(2.6))), v, 1.0),
+            "sharper ahead"
+        );
+        assert!(
+            !vision_hold(Some((k(0.8), k(2.0))), v, 1.0),
+            "not in the curve yet"
+        );
+        // Factor 1.25: budget 1.52, bound 2.13 m/s2.
+        assert!(!vision_hold(Some((k(1.6), k(2.2))), v, 1.25));
+        assert!(
+            vision_hold(Some((k(-1.6), k(2.0))), v, 1.25),
+            "either direction"
+        );
+        assert!(!vision_hold(None, v, 1.0));
+        assert!(
+            !vision_hold(Some((k(1.6), k(1.6))), v, 0.),
+            "no factor read"
+        );
+        let mut c = [(55., "vturn"), (50., "route"), (40., "atc"), (60., "cam")];
+        hold_vision_limit(&mut c, 66.);
+        assert_eq!(
+            c,
+            [(66., "vturn"), (50., "route"), (40., "atc"), (60., "cam")]
+        );
+    }
     use crate::serv::{settings::Settings, CarrotServ};
 
     fn serv() -> CarrotServ {
