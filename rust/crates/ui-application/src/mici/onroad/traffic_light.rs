@@ -1,3 +1,4 @@
+use super::confidence_ball::{center, circle_gradient, RADIUS};
 use crate::{context::Context, paint::color, state::messages};
 use num_traits::ToPrimitive;
 use openpilot_ui_framework::{
@@ -91,25 +92,13 @@ impl Widget for TrafficLight {
         } else {
             (color(120, 255, 120, alpha), color(0, 255, 0, alpha))
         };
-        let rect = self.state.rect;
-        let content_x = openpilot_ui_framework::text_layout::float(
-            f64::from(rect.x) + f64::from(rect.width) - 60.0,
-        );
-        let center_x = f64::from(content_x) + 60.0 - 24.0;
-        let center_y = f64::from(rect.y) + 24.0;
+        let (x, y) = center(self.state.rect);
         if self.current == 3 {
-            crate::signal_status::draw_pause(draw, center_x, center_y, 24.)?;
+            crate::signal_status::draw_pause(draw, x, y, RADIUS)?;
             return Ok(RenderResult::None);
         }
-        super::confidence_ball::circle_gradient(
-            draw,
-            f64::from(content_x) + 60.0 - 24.0,
-            f64::from(rect.y) + 24.0,
-            24.0,
-            top,
-            bottom,
-        )?;
-        self.signal.draw_assist(draw, center_x, center_y, 24.)?;
+        circle_gradient(draw, x, y, top, bottom)?;
+        self.signal.draw_assist(draw, x, y, RADIUS)?;
         Ok(RenderResult::None)
     }
 }

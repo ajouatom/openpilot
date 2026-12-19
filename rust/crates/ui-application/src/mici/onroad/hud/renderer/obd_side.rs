@@ -3,18 +3,13 @@
 //! `show_side_labels`, `draw_obd_tires_side`) and `augmented_road_view.py`.
 //! Display only.
 use super::*;
-use crate::{
-    onroad::{
-        hud::{
-            common::WHITE,
-            style::{self, Anchor, Text},
-        },
-        model_renderer::math,
-    },
-    paint::color,
-};
+use crate::paint::color;
 use num_traits::ToPrimitive;
-use openpilot_ui_framework::{geometry::Rect, text::Font, text_layout};
+use openpilot_ui_framework::{
+    draw::TextDraw,
+    geometry::{Point, Rect},
+    text::Font,
+};
 
 /// A tire read (tiresMonoTime) older than this draws no tire rows.
 const TIRE_STALE_NS: u64 = 30_000_000_000;
@@ -34,11 +29,11 @@ const RED: u32 = color(255, 70, 70, 255);
 pub(super) enum Kind {
     Volt,
     Power,
-    /// The BMS limit: smaller and translucent, a side value under the power.
+    /// BMS charge or discharge limit, with "max" above "kW".
     Limit,
     BatteryTemp,
     Psi,
-    /// One low tire, with its position in the unit slot ("29.8RR").
+    /// One low tire, with its position above "psi".
     Low,
     TireTemp,
 }
@@ -47,7 +42,7 @@ pub(super) enum Kind {
 pub(super) struct Row {
     pub value: String,
     pub unit: &'static str,
-    /// The English name shown left of the row for LABEL_SECONDS.
+    /// The default name shown to the left of the row for LABEL_SECONDS.
     pub label: &'static str,
     pub kind: Kind,
     /// The battery group's colour; None for the fixed tire colours.
@@ -220,6 +215,221 @@ fn labels_until(until: f64, now: f64) -> Option<f64> {
     (now >= until).then_some(now + LABEL_SECONDS)
 }
 
+const BACKGROUND: u32 = color(9, 18, 25, 255);
+
+impl Kind {
+    fn center_y(self) -> f32 {
+        match self {
+            Self::Volt => 85.,
+            Self::Power => 110.,
+            Self::Limit => 135.,
+            Self::BatteryTemp => 160.,
+            Self::Psi | Self::Low => 197.,
+            Self::TireTemp => 223.,
+        }
+    }
+}
+
+impl Row {
+    fn units(&self) -> (&str, &str) {
+        match self.kind {
+            Kind::Limit => ("max", "kW"),
+            Kind::Low => (self.unit, "psi"),
+            _ => ("", self.unit),
+        }
+    }
+
+    fn korean_label(&self) -> &'static str {
+        match self.kind {
+            Kind::Volt => "전압",
+            Kind::Power => "전력",
+            Kind::Limit if self.value.starts_with('-') => "최대 충전",
+            Kind::Limit => "최대 방전",
+            Kind::BatteryTemp => "배터리 온도",
+            Kind::Psi => "평균 공기압",
+            Kind::Low => match self.unit {
+                "FL" => "좌전 공기압",
+                "FR" => "우전 공기압",
+                "RL" => "좌후 공기압",
+                "RR" => "우후 공기압",
+                _ => "공기압",
+            },
+            Kind::TireTemp => "타이어 온도",
+        }
+    }
+}
+
+// Use final HUD pixels for both measuring and drawing. A single line of this font
+// scales linearly when its inter-glyph spacing is scaled by the same amount.
+fn fitted<'a>(
+    draw: &dyn Draw,
+    text: &'a str,
+    size: f32,
+    spacing: f32,
+    width: f32,
+    tint: u32,
+) -> (TextDraw<'a>, f32) {
+    let font = Font::Display;
+    let measured = draw.measure(font, text, size, spacing).x;
+    let scale = width / measured.max(width);
+    (
+        TextDraw {
+            font,
+            text,
+            position: Point::default(),
+            size: size * scale,
+            spacing: spacing * scale,
+            color: tint,
+        },
+        measured * scale,
+    )
+}
+
+fn draw_row(
+    draw: &mut dyn Draw,
+    row: &Row,
+    center: Point,
+    labels: bool,
+    korean: bool,
+    right_bsd: bool,
+) -> Result<(), Error> {
+    let Point { x, y } = center;
+    let low = row.kind == Kind::Low;
+    let ink = match row.rgb {
+        Some([r, g, b]) => color(r, g, b, 255),
+        None if low => RED,
+        None => color(242, 247, 251, 255),
+    };
+    let soft = match row.rgb {
+        _ if low || row.rgb == Some(CHARGE_RGB) => ink,
+        Some(_) => color(157, 198, 189, 255),
+        None => color(190, 209, 221, 255),
+    };
+
+    // The unit has its own 14.9 px slot. Shrink it before touching the number,
+    // keeping all six decimal/right edges aligned even as the readings change.
+    let (above, unit) = row.units();
+    let (mut unit, _) = fitted(draw, unit, 12., 0., 14.9, soft);
+    let digits = row.value.strip_prefix('-');
+    let minus = if digits.is_some() { 8. } else { 0. };
+    let spacing = if digits.is_some() || matches!(row.kind, Kind::Psi | Kind::Low) {
+        -1.
+    } else {
+        -0.6
+    };
+    let (mut value, width) = fitted(
+        draw,
+        digits.unwrap_or(&row.value),
+        24.,
+        spacing,
+        37.4 - minus,
+        ink,
+    );
+    let left = x + 10.4 - width;
+    let baseline = y + value.size * 0.36;
+    value.position = Point {
+        x: left,
+        y: baseline - 0.88 * value.size,
+    };
+    draw.text(value)?;
+    if minus > 0. {
+        draw.rounded(
+            Rect {
+                x: left - minus,
+                y: y - 0.8,
+                width: 6.3,
+                height: 2.15,
+            },
+            0.25,
+            ink,
+        )?;
+    }
+    let unit_x = x + 12.6;
+    if !above.is_empty() {
+        let (mut top, _) = fitted(draw, above, 9., 0., 14.9, soft);
+        top.position = Point {
+            x: unit_x,
+            y: baseline - 10.5 - 0.88 * top.size,
+        };
+        draw.text(top)?;
+    }
+    unit.position = Point {
+        x: unit_x,
+        y: baseline - 0.88 * unit.size,
+    };
+    draw.text(unit)?;
+    if labels {
+        // Stay to the left of the DM eyes and any active right BSD marker.
+        let shift =
+            row.kind == Kind::Volt || (right_bsd && matches!(row.kind, Kind::Power | Kind::Limit));
+        let right = x - if shift { 111. } else { 32. };
+        let label = if korean {
+            row.korean_label()
+        } else {
+            row.label
+        };
+        let (mut text, width) = fitted(draw, label, 11.5, 0., 67., soft);
+        draw.rounded(
+            Rect {
+                x: right - 75.,
+                y: y - 9.,
+                width: 75.,
+                height: 18.,
+            },
+            0.3,
+            color(9, 18, 25, 245),
+        )?;
+        text.position = Point {
+            x: right - 4. - width,
+            y: y - 0.5 * text.size,
+        };
+        draw.text(text)?;
+    }
+    Ok(())
+}
+
+fn divider(draw: &mut dyn Draw, x: f32, y: f32, tire: bool, tint: u32) -> Result<(), Error> {
+    let at = |dx: f32, dy: f32| Point {
+        x: x + dx,
+        y: y + dy,
+    };
+    let box_at = |dx: f32, dy: f32, width, height| Rect {
+        x: x + dx,
+        y: y + dy,
+        width,
+        height,
+    };
+    let [r, g, b, _] = tint.to_le_bytes();
+    let faint = color(r, g, b, 35);
+    let edge = color(r, g, b, 184);
+    draw.gradient(box_at(-26., -0.6, 16., 1.2), [faint, faint, edge, edge])?;
+    draw.gradient(box_at(10., -0.6, 16., 1.2), [edge, edge, faint, faint])?;
+    for side in [-1., 1.] {
+        let tip = at(side * 9.5, 0.);
+        draw.line(at(side * 11.5, -1.), tip, 1., tint)?;
+        draw.line(at(side * 11.5, 1.), tip, 1., tint)?;
+    }
+    if tire {
+        for dx in [1.3, -1.5] {
+            draw.circle(at(dx, 0.), 5., tint)?;
+            draw.circle(at(dx, 0.), 3.6, BACKGROUND)?;
+        }
+        draw.circle(at(-1.5, 0.), 1.7, tint)?;
+        for dy in [-1.5, 1.5] {
+            draw.line(at(3., dy), at(5.5, dy), 1., tint)?;
+        }
+    } else {
+        draw.rounded(box_at(-6., -3.5, 11., 7.), 0.4, tint)?;
+        draw.rounded(box_at(-4.7, -2.2, 8.4, 4.4), 0.25, BACKGROUND)?;
+        draw.line(at(6.3, -1.5), at(6.3, 1.5), 1.5, tint)?;
+        for dx in [-2., 2.] {
+            draw.line(at(dx - 1., 0.), at(dx + 1., 0.), 1., tint)?;
+        }
+        draw.line(at(2., -1.2), at(2., 1.2), 1., tint)?;
+    }
+    Ok(())
+}
+
 impl Hud {
     /// Starts the labels. False when they are already up, so a tap then does
     /// its normal job.
@@ -248,13 +458,8 @@ impl Hud {
         Ok(connected && self.show_side_labels())
     }
 
-    /// The OBD rows (battery group light green, tire group white), one line
-    /// each in the black 60 px column right of the HUD: a 23 px value with a
-    /// tiny unit on its baseline, right-aligned. `rect` is the whole road
-    /// view. The traffic light and the confidence ball are drawn after it,
-    /// so a ball sliding down on low confidence covers the text. For
-    /// LABEL_SECONDS after show_side_labels() the English names show left of
-    /// the rows.
+    /// The top 60 px belong to the signal or confidence ball. Keep each BMS
+    /// and tire reading in its own slot even when other values disappear.
     pub fn draw_obd_side(&mut self, rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
         let now = (self.context.now_monotonic)();
         let (started, dongle) = {
@@ -265,6 +470,30 @@ impl Hud {
         if self.side_entry.update(started, x, width) {
             self.show_side_labels();
         }
+        let left = rect.x + rect.width - 60.;
+        let cx = left + 30.;
+        draw.rounded(
+            Rect {
+                x: left,
+                y: rect.y,
+                width: 60.,
+                height: rect.height,
+            },
+            0.,
+            BACKGROUND,
+        )?;
+        draw.line(
+            Point {
+                x: left + 0.5,
+                y: rect.y,
+            },
+            Point {
+                x: left + 0.5,
+                y: rect.y + rect.height,
+            },
+            1.,
+            color(64, 79, 86, 255),
+        )?;
         if !(started && dongle) {
             return Ok(());
         }
@@ -312,97 +541,32 @@ impl Hud {
         if rows.is_empty() {
             return Ok(());
         }
-        let tint = |row: &Row, alpha: u8| match row.rgb {
-            Some([r, g, b]) => color(r, g, b, alpha),
-            None if row.kind == Kind::Low => RED,
-            None => WHITE,
-        };
-        // 30 px rows from y 72: the top row's digits start under the
-        // confidence ball's black ring (y ~59), six rows end at y ~235.
-        let (first, pitch) = (f64::from(rect.y) + 72.0, 30.0);
-        let right = x + width - 2.0;
-        let mut left = f64::INFINITY;
-        let mut last = 0.0;
-        for (row, index) in rows.iter().zip(0u8..) {
-            let side = row.kind == Kind::Limit;
-            let size = if side { 16.0 } else { 23.0 };
-            let value = text_layout::measure(draw, Font::Display, &row.value, size, 0.0);
-            let unit = text_layout::measure(draw, Font::Display, row.unit, 8.0, 0.0);
-            last = f64::from(index);
-            let top = first + pitch * last - f64::from(value.y) / 2.0;
-            // KaiGenGothicKR ascent / (ascent + descent): the unit sits on
-            // the digits' baseline.
-            let baseline = top + f64::from(value.y) * 0.88;
-            let value_right = right - f64::from(unit.x) - 1.0;
-            left = left.min(value_right - f64::from(value.x));
-            style::text(
-                draw,
-                Text {
-                    value: &row.value,
-                    position: [value_right, top],
-                    size,
-                    font: Font::Display,
-                    color: tint(row, if side { 140 } else { 255 }),
-                    anchor: Anchor::RightTop,
-                    border: 1.0,
-                    shadow: 2.0,
-                    y_offset: 0.0,
-                },
-            )?;
-            style::text(
-                draw,
-                Text {
-                    value: row.unit,
-                    position: [right, baseline - f64::from(unit.y) * 0.88],
-                    size: 8.0,
-                    font: Font::Display,
-                    color: if row.kind == Kind::Low {
-                        RED
-                    } else {
-                        color(170, 170, 170, if side { 140 } else { 235 })
-                    },
-                    anchor: Anchor::RightTop,
-                    border: 0.0,
-                    shadow: 1.0,
-                    y_offset: 0.0,
-                },
-            )?;
+        let labels = self.top_icons && now < self.side_labels_until;
+        let korean = labels
+            && self
+                .context
+                .translations
+                .update(|catalog| catalog.language() == "ko");
+        let right_bsd = labels
+            && messages::car_state(&self.context.messages.borrow().state)
+                .is_ok_and(|car| car.get_right_blindspot());
+        if rows.iter().any(|row| row.rgb.is_some()) {
+            divider(draw, cx, rect.y + 66., false, color(105, 226, 188, 255))?;
         }
-        if now < self.side_labels_until {
-            let label_right = left - 8.0;
-            let label_width = rows
-                .iter()
-                .map(|row| text_layout::measure(draw, Font::Display, row.label, 23.0, 0.0).x)
-                .fold(0.0, f32::max);
-            let label_width = f64::from(label_width);
-            draw.rounded_segments(
-                Rect {
-                    x: math::float(label_right - label_width - 8.0),
-                    y: math::float(first - 17.0),
-                    width: math::float(label_width + 14.0),
-                    height: math::float(pitch * last + 34.0),
-                },
-                0.15,
-                8,
-                color(0, 0, 0, 170),
-                false,
-            )?;
-            for (row, index) in rows.iter().zip(0u8..) {
-                style::text(
-                    draw,
-                    Text {
-                        value: row.label,
-                        position: [label_right, first + pitch * f64::from(index)],
-                        size: 23.0,
-                        font: Font::Display,
-                        color: tint(row, 255),
-                        anchor: Anchor::RightCenter,
-                        border: 1.0,
-                        shadow: 2.0,
-                        y_offset: 0.0,
-                    },
-                )?;
-            }
+        if rows.iter().any(|row| row.rgb.is_none()) {
+            let tint = if rows.iter().any(|row| row.kind == Kind::Low) {
+                RED
+            } else {
+                color(195, 213, 224, 255)
+            };
+            divider(draw, cx, rect.y + 178.5, true, tint)?;
+        }
+        for row in &rows {
+            let center = Point {
+                x: cx,
+                y: rect.y + row.kind.center_y(),
+            };
+            draw_row(draw, row, center, labels, korean, right_bsd)?;
         }
         Ok(())
     }
@@ -444,6 +608,27 @@ mod tests {
     }
 
     const GOOD: [(f64, f64); 4] = [(40.0, 15.0); 4];
+
+    #[test]
+    fn sparse_readings_keep_the_same_slots_and_unit_stack() {
+        let mut tires = GOOD;
+        tires[0].0 = 28.4;
+        let readings = rows(&tires, NOW, NOW, battery([NAN, NAN, -12., NAN, 147.]));
+        assert_eq!(
+            readings
+                .iter()
+                .map(|row| row.kind.center_y())
+                .collect::<Vec<_>>(),
+            [110., 135., 197., 223.]
+        );
+        assert_eq!(readings[1].units(), ("max", "kW"));
+        assert_eq!(readings[1].korean_label(), "최대 충전");
+        assert_eq!(readings[2].units(), ("FL", "psi"));
+        assert_eq!(readings[2].korean_label(), "좌전 공기압");
+        let tire_only = rows(&GOOD, NOW, NOW, no_battery());
+        assert_eq!(tire_only[0].kind.center_y(), readings[2].kind.center_y());
+        assert_eq!(tire_only[0].units(), ("", "psi"));
+    }
 
     #[test]
     fn real_22c00b_read_shows_the_averages() {

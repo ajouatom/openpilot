@@ -295,6 +295,29 @@ pub fn draw_b1_badge(
     top: Option<f64>,
     right_margin: Option<f64>,
 ) -> Result<(), Error> {
+    let size = if rect.width >= 1200. { 24. } else { 16. };
+    draw_link(draw, now, rect, top, right_margin, size)
+}
+
+pub(crate) fn draw_road_link(draw: &mut dyn Draw, now: f64, rect: Rect) -> Result<(), Error> {
+    draw_link(
+        draw,
+        now,
+        rect,
+        Some(177.),
+        Some(f64::from(rect.width) - 308.),
+        11.5,
+    )
+}
+
+fn draw_link(
+    draw: &mut dyn Draw,
+    now: f64,
+    rect: Rect,
+    top: Option<f64>,
+    right_margin: Option<f64>,
+    size: f64,
+) -> Result<(), Error> {
     let state = BADGE.with(|badge| {
         let mut badge = badge.borrow_mut();
         if now >= badge.0 {
@@ -307,7 +330,6 @@ pub fn draw_b1_badge(
         return Ok(());
     };
     let (rx, ry, rw) = (f64::from(rect.x), f64::from(rect.y), f64::from(rect.width));
-    let size = if rw >= 1200. { 24. } else { 16. };
     let width = size * 8.;
     let mut x = rx + rw * 0.72 - width / 2.;
     let mut y = ry + size * 0.55;

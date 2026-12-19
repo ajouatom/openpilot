@@ -112,17 +112,20 @@ pub fn styled(
 
 /// Small C4 status marks. The OBD strip and edge warnings keep their own space.
 pub(crate) fn status_box(hud: Rect, next: Option<Rect>) -> Rect {
-    let right = next.map_or(hud.x + hud.width - 24., |r| r.x - 3.);
+    // Centres on C4: x=445 (phone), 421 (NOO), 397 (Wi-Fi).
+    // No placeholder for absent badges. Leave the last 20px for recording.
+    let right = next.map_or(hud.x + hud.width - 22., |r| r.x - 6.);
     Rect {
-        x: right - 24.,
-        y: hud.y + 12.,
-        width: 24.,
-        height: 24.,
+        x: right - 18.,
+        y: hud.y + 7.,
+        width: 18.,
+        height: 18.,
     }
 }
 
 pub(crate) enum StatusMark {
     Phone,
+    PhoneOff,
     Route,
     Wifi { disconnected: bool },
 }
@@ -134,19 +137,19 @@ pub(crate) fn status_mark(
     tint: u32,
 ) -> Result<(), Error> {
     use openpilot_ui_framework::geometry::Point;
+    let scale = rect.width / 24.;
     let point = |x, y| Point {
-        x: rect.x + x,
-        y: rect.y + y,
+        x: rect.x + x * scale,
+        y: rect.y + y * scale,
     };
-    draw.rounded(rect, 0.44, color(0, 0, 0, 168))?;
     match mark {
-        StatusMark::Phone => {
+        StatusMark::Phone | StatusMark::PhoneOff => {
             draw.rounded_outline(
                 Rect {
-                    x: rect.x + 6.5,
-                    y: rect.y + 3.,
-                    width: 11.,
-                    height: 18.,
+                    x: rect.x + 6.5 * scale,
+                    y: rect.y + 3. * scale,
+                    width: 11. * scale,
+                    height: 18. * scale,
                 },
                 openpilot_ui_framework::draw::RoundedOutline {
                     roundness: 0.42,
@@ -156,6 +159,11 @@ pub(crate) fn status_mark(
                 },
             )?;
             draw.line(point(10., 18.), point(14., 18.), 1.5, tint)?;
+            if matches!(mark, StatusMark::PhoneOff) {
+                let (a, b) = (point(4., 3.), point(20., 21.));
+                draw.line(a, b, 3.5, color(9, 18, 25, 255))?;
+                draw.line(a, b, 1.5, tint)?;
+            }
         }
         StatusMark::Wifi { disconnected } => {
             // Three arcs and a dot, without font or network-manager dependencies.
@@ -190,8 +198,8 @@ pub(crate) fn status_mark(
             draw.line(a, bend, 2., tint)?;
             draw.line(bend, turn, 2., tint)?;
             draw.line(turn, b, 2., tint)?;
-            draw.circle(a, 2.6, tint)?;
-            draw.circle(b, 2.6, tint)?;
+            draw.circle(a, 2.25, tint)?;
+            draw.circle(b, 2.25, tint)?;
         }
     }
     Ok(())
@@ -294,26 +302,42 @@ pub(crate) fn badge(
     } else {
         Font::Display
     };
-    let font_size = if big {
-        if text.is_ascii() {
-            38.
-        } else {
-            30.
-        }
-    } else {
-        22.
-    };
-    let (pad_x, pad_y) = if big { (18.0, 8.0) } else { (10.0, 5.0) };
+    if !big {
+        // Never condense HOT, error, model delivery or recovery text into a phone glyph.
+        // Keep the text between the optional VISION card and the CAN badge.
+        let left = if status.share_data { 216. } else { 127. };
+        let available = 350. - left;
+        let measured = text_layout::measure(draw, font, text, 14., 0.);
+        let size = 14. * (available - 10.) / f64::from(measured.x).max(available - 10.);
+        let extent = text_layout::measure(draw, font, text, size, 0.);
+        let badge = Rect {
+            x: rect.x + math::float(left),
+            y: rect.y + 154.,
+            width: extent.x + 10.,
+            height: 21.,
+        };
+        draw.rounded(badge, 0.3, color(9, 18, 25, 234))?;
+        text_layout::draw_text(
+            draw,
+            font,
+            text,
+            openpilot_ui_framework::geometry::Point {
+                x: badge.x + 5.,
+                y: badge.y + (badge.height - extent.y) * 0.5,
+            },
+            size,
+            0.,
+            tint,
+        )?;
+        return Ok(Some(badge));
+    }
+    let font_size = if text.is_ascii() { 38. } else { 30. };
+    let (pad_x, pad_y) = (18., 8.);
     let size = text_layout::measure(draw, font, text, font_size, 0.0);
     let width = f64::from(size.x) + pad_x * 2.0;
     let badge = Rect {
-        x: math::float(
-            f64::from(rect.x) + f64::from(rect.width)
-                - if big { 30.0 + 192.0 } else { 0.0 }
-                - width
-                - 24.0,
-        ),
-        y: math::float(f64::from(rect.y) + if big { 24.0 } else { 12.0 }),
+        x: math::float(f64::from(rect.x) + f64::from(rect.width) - (30.0 + 192.0) - width - 24.0),
+        y: math::float(f64::from(rect.y) + 24.0),
         width: math::float(width),
         height: math::float(f64::from(size.y) + pad_y * 2.0),
     };
@@ -323,7 +347,7 @@ pub(crate) fn badge(
         openpilot_ui_framework::draw::RoundedOutline {
             roundness: 0.35,
             segments: 8,
-            thickness: if big { 3.0 } else { 2.0 },
+            thickness: 3.0,
             color: tint,
         },
     )?;
@@ -377,7 +401,7 @@ mod tests {
         assert_eq!(phone.y, route.y);
         assert_eq!(wifi.y, route.y);
         assert!(wifi.x + wifi.width < route.x && wifi.x > 330.);
-        assert!(route.x + route.width < phone.x && phone.x + phone.width <= 452.);
+        assert!(route.x + route.width < phone.x && phone.x + phone.width <= 454.);
         assert!(super::phone_mark("Android", "active", false));
         assert!(super::phone_mark("Android READY", "ready", false));
         assert!(!super::phone_mark("Android HOT", "loading", false));

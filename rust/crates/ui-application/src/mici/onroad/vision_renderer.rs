@@ -186,14 +186,14 @@ impl Widget for VisionRenderer {
                 let tint = source_color(sources);
                 bars.push(tint);
                 let x = if is_left {
-                    f64::from(rect.x) + 6.0
+                    f64::from(rect.x) + 3.0
                 } else {
-                    f64::from(rect.x) + f64::from(rect.width) - 12.0
+                    f64::from(rect.x) + f64::from(rect.width) - 9.0
                 };
                 draw.rounded_segments(
                     Rect {
                         x: float(x),
-                        y: float(f64::from(rect.y) + 78.0),
+                        y: float(f64::from(rect.y) + 64.0),
                         width: 6.0,
                         height: 56.0,
                     },
@@ -207,17 +207,17 @@ impl Widget for VisionRenderer {
                 } else {
                     f64::from(rect.x) + f64::from(rect.width) - 45.0
                 };
-                Self::text(draw, "BSD", x, f64::from(rect.y) + 84.0, tint, 12.0, 110.0)?;
+                Self::text(draw, "BSD", x, f64::from(rect.y) + 66.0, tint, 12.0, 110.0)?;
             }
         }
         if !ui.slow.share_data {
             return Ok(RenderResult::None);
         }
         let state = self.display_state();
-        // Above the DM eyes, below the eGPU badge, beside the right BSD bar.
+        // Keep both BSD edges clear and leave the driver's eyes in the upper right.
         let card = Rect {
-            x: float(f64::from(rect.x) + f64::from(rect.width) - 94.0),
-            y: float(f64::from(rect.y) + f64::from(rect.height) - 184.0),
+            x: rect.x + 8.,
+            y: rect.y + rect.height - 85.,
             width: 84.0,
             height: 78.0,
         };

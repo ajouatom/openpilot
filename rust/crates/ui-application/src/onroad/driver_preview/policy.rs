@@ -30,9 +30,9 @@ pub fn state(input: Input) -> (&'static str, &'static str) {
         ("tracking", "DM FACE")
     }
 }
-pub fn rect(x: f64, y: f64, width: f64, height: f64, compact: bool) -> [f64; 4] {
+pub fn rect(x: f64, y: f64, width: f64, _height: f64, compact: bool) -> [f64; 4] {
     if compact {
-        [x + width - 154.0, y + height - 96.0, 84.0, 84.0]
+        [x + width - 145.0, y + 33.0, 84.0, 64.0]
     } else {
         [x + 40.0, y + 220.0, 260.0, 180.0]
     }

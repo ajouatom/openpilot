@@ -217,14 +217,22 @@ impl Widget for Main {
             Layout::Big(big) => big.paint(&self.context, &self.state, frame, draw)?,
             Layout::Compact(compact) => {
                 let result = compact.paint(&self.state, frame, draw)?;
-                // Second row under the HUD runtime badge, clear of the side panel.
-                crate::indicator_display::draw_b1_badge(
-                    draw,
-                    (self.context.now_monotonic)(),
-                    self.state.rect,
-                    Some(52.),
-                    Some(60. + 24.),
-                )?;
+                // Road paints its S3 status before its own full-width alerts.
+                // Keep the existing badge when the home, graph or settings page is visible.
+                // Use the scroller's live position: a fully hidden child may
+                // still hold the last rect from when it was painted.
+                let road_visible = compact.scroller.item(2).is_some_and(|road| {
+                    (road.state().rect.x - self.state.rect.x).abs() <= self.state.rect.width * 0.5
+                });
+                if !road_visible {
+                    crate::indicator_display::draw_b1_badge(
+                        draw,
+                        (self.context.now_monotonic)(),
+                        self.state.rect,
+                        Some(52.),
+                        Some(60. + 24.),
+                    )?;
+                }
                 result
             }
         };

@@ -3,8 +3,8 @@ use openpilot_cereal::log_capnp::{
     frame_data::ImageSensor, init_data::DeviceType, live_calibration_data::Status,
 };
 use openpilot_msgq::VisionStream;
-use openpilot_ui_framework::geometry::Rect;
 pub use openpilot_ui_core::calibration_math::{multiply, rotation, Matrix};
+use openpilot_ui_framework::geometry::Rect;
 const VIEW: Matrix = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
 #[derive(Clone, Copy)]
 pub struct Intrinsic {
@@ -186,6 +186,14 @@ impl Calibration {
         } else {
             math::interp(speed, &[10.0, 30.0], &[0.8, 1.0])?
         };
+        // One uniform scale for the road stream, projection and pitch bias.
+        // Keep the C4 horizontal span at either focal length, without warping.
+        let scale = if big {
+            1.
+        } else {
+            crate::mici::onroad::layout::zoom_factor(rect)
+        };
+        let zoom = zoom * scale;
         let calib = multiply(intrinsic, self.view[index]);
         let kep = calib.map(|row| row[0] * 1000.0);
         let [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(f64::from);
@@ -197,7 +205,7 @@ impl Calibration {
             [
                 math::clip((kep[0] / kep[2] - cx) * zoom, -max_x, max_x),
                 math::clip(
-                    (kep[1] / kep[2] - cy) * zoom + if big { 0.0 } else { 20.0 },
+                    (kep[1] / kep[2] - cy) * zoom + if big { 0.0 } else { 20.0 * scale },
                     -max_y,
                     max_y,
                 ),
@@ -220,5 +228,45 @@ impl Calibration {
             self.cached = Some((key, result));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mici::onroad::layout;
+
+    #[test]
+    fn c4_camera_and_world_stay_registered_at_both_focal_lengths() -> Result<(), Error> {
+        let mut calibration = Calibration::default();
+        for x in [0., -214., 95.] {
+            let view = layout::viewport(Rect {
+                x,
+                y: 8.,
+                width: 476.,
+                height: 240.,
+            });
+            for (stream, focal) in [(VisionStream::Road, 2648.), (VisionStream::WideRoad, 567.)] {
+                for speed in [0., 20., 36.] {
+                    let (frame, model) = calibration.matrices(view, stream, speed, false)?;
+                    let (w, h) = (f64::from(view.width), f64::from(view.height));
+                    let scale_x = frame[0][0] * w / 1928.;
+                    let scale_y = frame[1][1] * h / 1208.;
+                    assert!((scale_x - scale_y).abs() < 1e-9);
+                    // A point 20 m ahead and 1 m right, through both independent
+                    // paths (the camera's destination rect and model projection).
+                    let p = model.map(|[a, b, c]| 20. * a + b + 0.5 * c);
+                    for (axis, (start, size, delta)) in
+                        [(view.x, w, 1.), (view.y, h, 0.5)].into_iter().enumerate()
+                    {
+                        let camera_pixel = f64::from(start)
+                            + size * 0.5 * (1. + frame[axis][2])
+                            + scale_x * focal * delta / 20.;
+                        assert!((camera_pixel - p[axis] / p[2]).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

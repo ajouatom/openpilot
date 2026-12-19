@@ -12,6 +12,16 @@ use openpilot_ui_framework::{
     Error,
 };
 
+/// The top square of the 60 px rail is shared by the confidence and signal states.
+/// Confidence still drives the colour. Its position never covers a vehicle reading.
+pub(super) const RADIUS: f64 = 22.0;
+pub(super) fn center(rect: Rect) -> (f64, f64) {
+    (
+        f64::from(rect.x + rect.width) - 30.,
+        f64::from(rect.y) + 30.,
+    )
+}
+
 pub struct ConfidenceBall {
     state: WidgetState,
     context: Context,
@@ -92,16 +102,8 @@ impl Widget for ConfidenceBall {
             Status::Override => (u32::MAX, color(82, 82, 82, 255)),
             Status::Disengaged => (color(50, 50, 50, 255), color(13, 13, 13, 255)),
         };
-        let rect = self.state.rect;
-        let content_x = float(f64::from(rect.x) + f64::from(rect.width) - 60.0);
-        circle_gradient(
-            draw,
-            f64::from(content_x) + 60.0 - 24.0,
-            f64::from(rect.y) + (1.0 - self.confidence.x) * (f64::from(rect.height) - 48.0) + 24.0,
-            24.0,
-            top,
-            bottom,
-        )?;
+        let (x, y) = center(self.state.rect);
+        circle_gradient(draw, x, y, top, bottom)?;
         Ok(RenderResult::None)
     }
 }
@@ -110,10 +112,10 @@ pub(super) fn circle_gradient(
     draw: &mut dyn Draw,
     x: f64,
     y: f64,
-    radius: f64,
     top: u32,
     bottom: u32,
 ) -> Result<(), Error> {
+    let radius = RADIUS;
     draw.gradient(
         Rect {
             x: float((x - radius).trunc()),
@@ -123,7 +125,15 @@ pub(super) fn circle_gradient(
         },
         [top, bottom, bottom, top],
     )?;
-    draw.ring(Ring {
+    // The black mask around the square gradient extends past its corners.
+    // Keep it inside the rail, clear of both the road and the battery icon.
+    draw.scissor(Some(Rect {
+        x: float(x - 30.),
+        y: float(y - 30.),
+        width: 60.,
+        height: 60.,
+    }))?;
+    let result = draw.ring(Ring {
         center: Point {
             x: float(x.trunc()),
             y: float(y.trunc()),
@@ -134,5 +144,26 @@ pub(super) fn circle_gradient(
         end: 360.0,
         segments: 20,
         color: color(0, 0, 0, 255),
-    })
+    });
+    draw.scissor(None)?;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ball_stays_in_the_top_square_when_the_road_view_scrolls() {
+        let mut rect = Rect {
+            x: 0.,
+            y: 0.,
+            width: 536.,
+            height: 240.,
+        };
+        assert_eq!(center(rect), (506., 30.));
+        rect.x = -100.;
+        rect.y = 4.;
+        assert_eq!(center(rect), (406., 34.));
+    }
 }

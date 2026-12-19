@@ -18,6 +18,7 @@ use openpilot_ui_framework::{
     assets::Texture,
     canvas::Canvas,
     draw::Draw,
+    geometry::Rect,
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
@@ -43,6 +44,7 @@ type OverlayKey = (
     Option<TrafficInfo>,
     bool,
     bool,
+    bool,
     Option<openpilot_mapsd::noo::State>,
     Option<bool>,
 );
@@ -60,6 +62,22 @@ fn wifi_status(context: &Context) -> Option<bool> {
     Some(device.get_network_type().ok()? == NetworkType::Wifi)
 }
 
+/// Size status icons against the *current* visible badges, not last frame's width.
+fn wifi_slot(rect: Rect, next: Option<Rect>, wifi: Option<bool>) -> (Rect, f64) {
+    let mut slot = common::status_box(rect, next);
+    // Keep the 9 core bars on a pixel grid when the route slot is free.
+    let pad = if slot.x - rect.x < 400. { 7. } else { 4. };
+    let mut right = slot.x - pad;
+    if wifi == Some(false) {
+        slot.x += 6.;
+        slot.y += 2.;
+        slot.width -= 4.;
+        slot.height -= 4.;
+        right += 9.;
+    }
+    (slot, f64::from(right))
+}
+
 pub struct Hud {
     noo: crate::onroad::hud::noo::NooHud,
     overlay: openpilot_ui_framework::overlay::PaintLayer<OverlayKey>,
@@ -75,11 +93,11 @@ pub struct Hud {
     cluster_seen: bool,
     engaged: bool,
     top_icons: bool,
+    lane_notice: bool,
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
-    /// Leftmost x of the right badges (eGPU / Jetson, CAN, calibration) in
-    /// the last paint; the usage bars stop short of it.
+    /// Right edge available to the current frame's diagnostic strip.
     badges_left: f64,
     /// Monotonic s until the names of the side column's numbers show
     /// (obd_side.rs).
@@ -95,7 +113,6 @@ pub struct Hud {
     wheel_lane: Texture,
     wheel_cap: Texture,
     exclamation: Texture,
-    speed_bg: Texture,
     cruise_text_last: String,
     animation_text: String,
     animation_time: f64,
@@ -119,6 +136,7 @@ impl Hud {
             cluster_seen: false,
             engaged: false,
             top_icons: true,
+            lane_notice: false,
             critical: false,
             debug_speed: false,
             debug_traffic: false,
@@ -138,7 +156,6 @@ impl Hud {
             wheel_lane: paint::texture(canvas, "icons_mici/carrot_wheel_lane.png", (100, 50))?,
             wheel_cap: paint::texture(canvas, "icons_mici/carrot_wheel_cap.png", (50, 50))?,
             exclamation: paint::texture(canvas, "icons_mici/exclamation_point.png", (44, 44))?,
-            speed_bg: paint::texture(canvas, "images/speed_bg.png", (307, 115))?,
             cruise_text_last: String::new(),
             animation_text: String::new(),
             animation_time: -1.,
@@ -150,6 +167,9 @@ impl Hud {
     }
     pub fn set_wheel_critical_icon(&mut self, critical: bool) {
         self.critical = critical;
+    }
+    pub(crate) fn set_lane_notice(&mut self, active: bool) {
+        self.lane_notice = active;
     }
     pub fn set_can_draw_top_icons(&mut self, enabled: bool) {
         self.top_icons = enabled;
@@ -288,6 +308,7 @@ impl Widget for Hud {
             state.key.clone(),
             self.traffic.clone(),
             self.top_icons,
+            self.lane_notice,
             self.critical,
             self.noo.state,
             wifi,
@@ -304,19 +325,41 @@ impl Widget for Hud {
             state.control(frame.index),
             || clock(),
             |draw| {
+                let rect = self.state.rect;
+                draw.rounded(
+                    Rect {
+                        height: crate::mici::onroad::layout::HEADER,
+                        ..rect
+                    },
+                    0.,
+                    crate::paint::color(9, 18, 25, 255),
+                )?;
                 self.panel(draw)?;
                 self.draw_wheel(frame, draw)?;
-                let rect = self.state.rect;
-                let egpu = common::badge(&self.context, draw, rect)?;
-                let can = can_badge::paint(&self.context, draw, rect, egpu)?;
-                // CAN is the lowest badge when it shows: alone at the top or
-                // under the eGPU badge.
-                let bottom = can.or(egpu).map_or(f64::from(rect.y), |badge| {
-                    f64::from(badge.y) + f64::from(badge.height)
-                });
-                let calib = self.speed_calib_badge(draw, bottom)?;
-                let route = self.noo.state.map(|_| common::status_box(rect, egpu));
-                let wifi_box = common::status_box(rect, route.or(egpu));
+                let model = common::badge(&self.context, draw, rect)?;
+                can_badge::paint(&self.context, draw, rect, model)?;
+                let phone = if let Some(icon) =
+                    model.filter(|b| b.y < rect.y + crate::mici::onroad::layout::HEADER)
+                {
+                    Some(icon)
+                } else if self.noo.state.is_none() && model.is_none() {
+                    // Absent phone: no inference about the internal model or
+                    // navigation provider. The grey slash is purely a status mark.
+                    let icon = common::status_box(rect, None);
+                    common::status_mark(
+                        draw,
+                        icon,
+                        common::StatusMark::PhoneOff,
+                        paint::color(182, 197, 207, 230),
+                    )?;
+                    Some(icon)
+                } else {
+                    None
+                };
+                let route = self.noo.state.map(|_| common::status_box(rect, phone));
+                let (wifi_box, right) = wifi_slot(rect, route.or(phone), wifi);
+                self.badges_left = right;
+                self.side(draw)?;
                 let tint = match wifi {
                     Some(true) => crate::paint::color(70, 229, 155, 255),
                     Some(false) => crate::paint::color(183, 193, 210, 230),
@@ -330,9 +373,7 @@ impl Widget for Hud {
                     },
                     tint,
                 )?;
-                let column = common::around(&[egpu, can, calib, route, Some(wifi_box)]);
-                self.badges_left = column.map_or(f64::INFINITY, |badges| f64::from(badges.x));
-                self.noo.paint(draw, rect, egpu, false)
+                self.noo.paint(draw, rect, phone, false)
             },
         );
         self.overlay = overlay;
@@ -341,13 +382,54 @@ impl Widget for Hud {
         // Session state changes independently of the cached HUD and lamp activity.
         wheel::cancel_arrows(
             &self.context.messages.borrow().state,
-            self.top_icons,
+            self.top_icons || self.lane_notice,
             self.state.rect,
-            self.wheel.width,
+            frame.monotonic,
             |from, to, thick, ink| draw.line(from, to, thick, ink),
         )?;
-        // The automatic-indicator badge, above the cached layer like on C3.
-        crate::indicator_display::draw_hud(draw, (self.context.now_monotonic)(), self.state.rect)?;
+        // The automatic request, its reason and the actual lamps are separate
+        // from navigation instructions. Reserve the left corner for VISION.
+        let rect = self.state.rect;
+        let now = (self.context.now_monotonic)();
+        crate::indicator_display::draw_road_link(draw, now, rect)?;
+        let left = if self.context.ui.borrow().slow.share_data {
+            216.
+        } else {
+            127.
+        };
+        crate::indicator_display::draw(
+            draw,
+            now,
+            f64::from(rect.x) + left,
+            f64::from(rect.y + rect.height) - 42.,
+            397. - left,
+            14.,
+        )?;
         Ok(RenderResult::None)
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn usage_stops_before_link_marks_and_recording() {
+        let rect = Rect {
+            x: 36.,
+            y: 7.,
+            width: 476.,
+            height: 240.,
+        };
+        let phone = common::status_box(rect, None);
+        let route = common::status_box(rect, Some(phone));
+        assert!(phone.x + phone.width < rect.x + 467. - 5.);
+        for (next, online) in [(route, 381.), (phone, 408.)] {
+            for (net, extra) in [(Some(true), 0.), (None, 0.), (Some(false), 9.)] {
+                let (slot, end) = wifi_slot(rect, Some(next), net);
+                assert_eq!(end - f64::from(rect.x), online + extra);
+                assert!(end < f64::from(slot.x));
+                assert!(slot.x + slot.width < next.x);
+            }
+        }
     }
 }

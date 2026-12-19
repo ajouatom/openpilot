@@ -9,6 +9,59 @@ use openpilot_ui_framework::{
     Error,
 };
 impl Alerts {
+    /// The alert's original strings and animated icons share a dedicated strip.
+    /// The right end of the road pane remains available for junction guidance.
+    pub(super) fn lane_text(
+        &self,
+        draw: &mut dyn Draw,
+        alert: &Alert,
+        layout: &Layout,
+    ) -> Result<(), Error> {
+        use super::super::layout::{HEADER, LANE_GUIDANCE, SPEED};
+        use openpilot_ui_framework::{draw::TextDraw, geometry::Point, text::Font};
+        let rect = Rect {
+            x: self.state.rect.x + SPEED,
+            y: self.state.rect.y + HEADER,
+            width: LANE_GUIDANCE,
+            height: 60.,
+        };
+        let alpha = (255. * self.alpha.x.clamp(0., 1.))
+            .round()
+            .to_u8()
+            .unwrap_or(255);
+        let bg = if alert.status == 1 {
+            color(161, 68, 9, alpha)
+        } else {
+            color(9, 18, 25, alpha)
+        };
+        draw.rounded(rect, 0.12, bg)?;
+        let width = rect.width - if layout.icon.is_some() { 56. } else { 16. };
+        let x = rect.x + if layout.left() { 48. } else { 8. };
+        let subtitle = !alert.text2.is_empty();
+        for (value, dy, px) in [
+            (&alert.text1, if subtitle { 18. } else { 30. }, 22.),
+            (&alert.text2, 43., 16.),
+        ] {
+            if value.is_empty() {
+                continue;
+            }
+            let measured = draw.measure(Font::Display, value, px, 0.);
+            let factor = width / measured.x.max(width);
+            draw.text(TextDraw {
+                font: Font::Display,
+                text: value,
+                position: Point {
+                    x,
+                    y: rect.y + dy - measured.y * factor * 0.5,
+                },
+                size: px * factor,
+                spacing: 0.,
+                color: color(255, 255, 255, alpha),
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn background(&self, draw: &mut dyn Draw, alert: &Alert) -> Result<(), Error> {
         let (r, g, b) = match alert.status {
             1 => (255, 115, 0),

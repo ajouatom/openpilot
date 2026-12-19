@@ -32,13 +32,13 @@ fn look(big: bool) -> (f64, f64, f64, f32, u32) {
     if big {
         (30.0, 12.0, 6.0, 3.0, color(255, 255, 0, 210))
     } else {
-        (18.0, 8.0, 4.0, 2.0, color(255, 255, 0, 230))
+        (13.0, 5.0, 3.0, 1.0, color(255, 213, 104, 240))
     }
 }
 
 /// Where the badge goes, from the measured "CAN" text and the eGPU / Jetson
 /// badge painted before it (None: there is none).
-/// C4: the right column, under that badge. C3: left of it, on its row.
+/// C4 reserves a slot beside model text. C3 uses the left of the badge.
 fn place(hud: Rect, egpu: Option<Rect>, text: Point, big: bool) -> Rect {
     let (_, pad_x, pad_y, ..) = look(big);
     let width = f64::from(text.x) + pad_x * 2.0;
@@ -59,11 +59,7 @@ fn place(hud: Rect, egpu: Option<Rect>, text: Point, big: bool) -> Rect {
         };
         (right, center - height / 2.0)
     } else {
-        let top = match egpu {
-            Some(egpu) => f64::from(egpu.y) + f64::from(egpu.height) + 6.0,
-            None => f64::from(hud.y) + 12.0,
-        };
-        (hud_right - 24.0, top)
+        (hud_right - 80.0, f64::from(hud.y) + 154.)
     };
     Rect {
         x: math::float(right - width),
@@ -163,13 +159,14 @@ mod tests {
     }
 
     #[test]
-    fn c4_badge_sits_in_the_right_column_under_the_egpu_badge() {
-        let hud = rect(0.0, 0.0, 476.0, 240.0);
-        // alone: the eGPU badge's place (24 px from the right, 12 px down)
-        assert_eq!(placed(hud, None, false), [406.0, 12.0, 46.0, 28.0]);
-        // 6 px under the eGPU / Jetson badge, still 24 px from the right
-        let egpu = rect(300.0, 12.0, 152.0, 36.0);
-        assert_eq!(placed(hud, Some(egpu), false), [406.0, 54.0, 46.0, 28.0]);
+    fn c4_badge_has_a_fixed_slot_by_the_model_name() {
+        let hud = rect(12., 10., 476., 240.);
+        let expected = [368., 164., 40., 26.];
+        assert_eq!(placed(hud, None, false), expected);
+        assert_eq!(
+            placed(hud, Some(rect(139., 164., 94., 21.)), false),
+            expected
+        );
     }
 
     #[test]

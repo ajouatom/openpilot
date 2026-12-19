@@ -1,5 +1,5 @@
 //! C4 driver-camera feedback follows loggerd's published writes, independently of DM.
-use super::{eyes, policy, sample_fresh, visibility};
+use super::{eyes, sample_fresh, visibility};
 use crate::{paint::color, state::messages};
 use num_traits::ToPrimitive;
 use openpilot_messaging::state::State;
@@ -7,7 +7,7 @@ use openpilot_ui_framework::{
     draw::Draw,
     geometry::{Point, Rect},
     text::Font,
-    text_layout::{self, float},
+    text_layout,
 };
 
 const NOTICE_SECONDS: f64 = 3.0;
@@ -143,17 +143,10 @@ impl Indicator {
         now: f64,
         draw: &mut dyn Draw,
     ) -> Result<(), openpilot_ui_framework::Error> {
-        let [x, y, width, _] = policy::rect(
-            f64::from(parent.x),
-            f64::from(parent.y),
-            f64::from(parent.width),
-            f64::from(parent.height),
-            true,
-        );
-        // Keep the speed panel clear. Text belongs to the transition notice only.
+        // Cabin write state is independent of the eyes and the screen recorder.
         let center = Point {
-            x: float(x + width - 7.),
-            y: float(y + 7.),
+            x: parent.x + parent.width - crate::mici::onroad::layout::OBD - 9.,
+            y: parent.y + crate::mici::onroad::layout::HEADER / 2.,
         };
         let tint = match self.status {
             Status::Recording => color(255, 63, 65, 255),
@@ -174,15 +167,16 @@ impl Indicator {
             Status::Waiting => draw.circle(center, 2.5, tint)?,
         }
         if let Some(text) = self.notice {
-            let size = text_layout::measure(draw, Font::Bold, text, 23., 0.);
-            // Above SET and the junction, below the compact status marks.
-            let left = parent.x + parent.width - 88. - size.x;
-            let top = parent.y + 64. - size.y / 2.;
+            // Only user pause and confirmed resume get a notice. It shares
+            // a row with S3 and never obscures the turn request underneath it.
+            let size = text_layout::measure(draw, Font::Bold, text, 12., 0.);
+            let left = parent.x + 392. - size.x;
+            let top = parent.y + 186. - size.y / 2.;
             let panel = Rect {
-                x: left - 14.,
-                y: top - 8.,
-                width: size.x + 28.,
-                height: size.y + 16.,
+                x: left - 4.,
+                y: parent.y + 176.,
+                width: size.x + 8.,
+                height: 20.,
             };
             draw.rounded(panel, 0.35, color(10, 13, 19, 241))?;
             draw.border(panel, 0.35, tint)?;
@@ -191,7 +185,7 @@ impl Indicator {
                 Font::Bold,
                 text,
                 Point { x: left, y: top },
-                23.,
+                12.,
                 0.,
                 eyes::PEARL,
             )?;

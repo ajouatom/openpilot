@@ -24,6 +24,7 @@ pub(super) struct Icon {
     side: Side,
     margin: (f64, f64),
     signal: bool,
+    compact: bool,
 }
 pub(super) struct Layout {
     pub rect: Rect,
@@ -85,7 +86,7 @@ impl Alerts {
                     self.last_side
                 };
                 if name == "laneChange" {
-                    texture = Some(self.icons[usize::from(self.last_side != Some(Side::Left))]);
+                    texture = Some(self.icons[usize::from(side != Some(Side::Left))]);
                     margin = (2.0, 5.0);
                     signal = true;
                 } else {
@@ -122,6 +123,7 @@ impl Alerts {
                 side,
                 margin,
                 signal,
+                compact: super::lane_notice(alert),
             }),
         })
     }
@@ -137,12 +139,35 @@ impl Alerts {
             self.signal_alpha.update(51.0);
         }
         let rect = self.state.rect;
-        let x = if icon.side == Side::Left {
-            f64::from(rect.x) + icon.margin.0
+        let dest = if icon.compact {
+            let w = icon.texture.width;
+            let h = icon.texture.height;
+            let scale = 42. / w.max(h).max(1.);
+            let dx = if icon.side == Side::Left {
+                24.
+            } else {
+                super::super::layout::LANE_GUIDANCE - 24.
+            };
+            Rect {
+                x: rect.x + super::super::layout::SPEED + dx - w * scale / 2.,
+                y: rect.y + super::super::layout::HEADER + 30. - h * scale / 2.,
+                width: w * scale,
+                height: h * scale,
+            }
         } else {
-            f64::from(rect.x) + f64::from(rect.width)
-                - icon.margin.0
-                - f64::from(icon.texture.width)
+            let x = if icon.side == Side::Left {
+                f64::from(rect.x) + icon.margin.0
+            } else {
+                f64::from(rect.x) + f64::from(rect.width)
+                    - icon.margin.0
+                    - f64::from(icon.texture.width)
+            };
+            Rect {
+                x: float(x.trunc()),
+                y: float((f64::from(rect.y) + icon.margin.1).trunc()),
+                width: icon.texture.width,
+                height: icon.texture.height,
+            }
         };
         let alpha = if icon.signal {
             self.signal_alpha.x.min(255.0).trunc()
@@ -153,12 +178,7 @@ impl Alerts {
             draw,
             paint::Image {
                 texture: icon.texture,
-                rect: Rect {
-                    x: float(x.trunc()),
-                    y: float((f64::from(rect.y) + icon.margin.1).trunc()),
-                    width: icon.texture.width,
-                    height: icon.texture.height,
-                },
+                rect: dest,
                 origin: Point::default(),
                 rotation: 0.0,
                 tint: color(

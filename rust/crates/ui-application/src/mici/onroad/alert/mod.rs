@@ -16,6 +16,17 @@ use openpilot_ui_framework::{
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
+/// Only routine lane notices may share the top of the road pane.
+/// A critical status, steering request or other visual warning keeps the full canvas.
+pub(crate) fn lane_notice(alert: &Alert) -> bool {
+    alert.status < 2
+        && alert.visual_alert == 0
+        && matches!(
+            alert.alert_type.split('/').next(),
+            Some("preLaneChangeLeft" | "preLaneChangeRight" | "laneChange" | "laneChangeBlocked")
+        )
+}
+
 pub struct Alerts {
     state: WidgetState,
     context: Context,
@@ -99,10 +110,36 @@ impl Widget for Alerts {
             self.previous = None;
             return Ok(RenderResult::Bool(false));
         };
-        self.background(draw, &alert)?;
         let layout = self.layout_alert(&alert)?;
-        self.text(frame, draw, &alert, &layout)?;
+        if lane_notice(&alert) {
+            self.lane_text(draw, &alert, &layout)?;
+        } else {
+            self.background(draw, &alert)?;
+            self.text(frame, draw, &alert, &layout)?;
+        }
         self.icon(draw, &layout)?;
         Ok(RenderResult::Bool(true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_routine_lane_notices_leave_the_header_visible() {
+        let mut alert = Alert {
+            alert_type: "laneChangeBlocked/warning".into(),
+            status: 1,
+            ..Default::default()
+        };
+        assert!(lane_notice(&alert));
+        alert.status = 2;
+        assert!(!lane_notice(&alert));
+        alert.status = 0;
+        alert.visual_alert = 2;
+        assert!(!lane_notice(&alert));
+        alert.visual_alert = 0;
+        alert.alert_type = "steerSaturated/warning".into();
+        assert!(!lane_notice(&alert));
     }
 }

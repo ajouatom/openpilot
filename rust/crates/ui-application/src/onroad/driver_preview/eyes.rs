@@ -246,8 +246,14 @@ pub enum Shape {
 pub fn shapes(frame: &Frame, [x, y, width, height]: [f64; 4], compact: bool) -> Vec<Shape> {
     let color = tint(frame.kind);
     let label_h = label_metrics(compact).0;
-    let scale = (width / 154.0).min((height - label_h - 8.0) / 90.0);
-    let (cx, cy) = (x + width / 2.0, y + (height - label_h) * 0.47);
+    // Keep the existing eye size in the shallower C4 slot. Only the
+    // unused space above/below the eyes and label changes.
+    let (scale, center) = if compact {
+        ((width / 154.).min((height - label_h) / 84.), 0.54)
+    } else {
+        ((width / 154.).min((height - label_h - 8.) / 90.), 0.47)
+    };
+    let (cx, cy) = (x + width / 2., y + (height - label_h) * center);
     let mut shapes = Vec::new();
     if frame.kind == "wheel" {
         let radius = 24.0 * scale;
@@ -433,10 +439,10 @@ mod tests {
         let [x, y, w, h] = policy::rect(300.0, 30.0, 1830.0, 1020.0, false);
         assert!(x + w < 300.0 + 350.0 && y > 30.0 + 190.0 && y + h < 30.0 + 600.0);
         let [x, y, w, h] = policy::rect(536.0, 0.0, 536.0, 240.0, true);
-        assert_eq!((w, h), (84.0, 84.0));
-        assert_eq!(x - (536.0 + 373.0), 9.0);
-        assert_eq!((536.0 + 476.0) - (x + w), 10.0);
-        assert_eq!((y, y + h), (144.0, 228.0));
+        assert_eq!((w, h), (84., 64.));
+        assert_eq!(x + w * 0.5, 536. + 433.);
+        assert!(x + w <= 536. + 476.);
+        assert_eq!((y, y + h), (33., 97.));
     }
 
     #[test]

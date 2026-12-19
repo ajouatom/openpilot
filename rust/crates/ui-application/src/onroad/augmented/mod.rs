@@ -333,7 +333,7 @@ impl Widget for Road {
             }
         } else {
             Rect {
-                width: rect.width - 60.0,
+                width: rect.width - compact::layout::OBD,
                 ..rect
             }
         };
@@ -341,12 +341,18 @@ impl Widget for Road {
             self.switch()?;
             self.calibration.update(&self.context)?;
         }
-        draw.scissor(Some(Rect {
-            x: content.x.trunc(),
-            y: content.y.trunc(),
-            width: content.width.trunc(),
-            height: content.height.trunc(),
-        }))?;
+        let view = if big {
+            content
+        } else {
+            compact::layout::viewport(content)
+        };
+        let clip = |r: Rect| Rect {
+            x: r.x.trunc(),
+            y: r.y.trunc(),
+            width: r.width.trunc(),
+            height: r.height.trunc(),
+        };
+        draw.scissor(Some(clip(view)))?;
         let mode = if big { 0 } else { self.road_view_mode()? };
         // C4: whether an alert shows, for the DM eyes drawn after the scissor.
         let mut compact_alert = None;
@@ -367,26 +373,26 @@ impl Widget for Road {
                 result
             };
         measure(0, &mut || {
-            if self.suppress_camera || matches!(mode, 2 | 3) {
-                draw.rounded(content, 0.0, color(0, 0, 0, 255))?;
-            } else {
+            let video = !self.suppress_camera && !matches!(mode, 2 | 3);
+            if video {
                 self.camera.prepare(frame, draw)?;
-                if self.camera.frame().is_some() {
-                    let speed = f64::from(
-                        messages::car_state(&self.context.messages.borrow().state)?.get_v_ego(),
-                    );
-                    let (camera, model) =
-                        self.calibration
-                            .matrices(content, self.camera.stream(), speed, big)?;
-                    self.camera.transform = onroad::camera::Transform::Matrix(camera);
-                    self.model.transform(model);
-                }
-                Self::render_child(
-                    &mut self.camera,
-                    if big { rect } else { content },
-                    frame,
-                    draw,
-                )?;
+            } else {
+                draw.rounded(view, 0.0, color(0, 0, 0, 255))?;
+            }
+            // In model-only mode there is no camera frame to upload. Projection
+            // still follows the live calibration, speed, and scroll position.
+            if (video && self.camera.frame().is_some()) || (!self.suppress_camera && mode == 2) {
+                let speed = f64::from(
+                    messages::car_state(&self.context.messages.borrow().state)?.get_v_ego(),
+                );
+                let (camera, model) =
+                    self.calibration
+                        .matrices(view, self.camera.stream(), speed, big)?;
+                self.camera.transform = onroad::camera::Transform::Matrix(camera);
+                self.model.transform(model);
+            }
+            if video {
+                Self::render_child(&mut self.camera, if big { rect } else { view }, frame, draw)?;
             }
             Ok(())
         })?;
@@ -403,7 +409,7 @@ impl Widget for Road {
         )?;
         if !self.suppress_camera && (big || matches!(mode, 0 | 2)) {
             measure(1, &mut || {
-                Self::render_child(self.model.widget(), content, frame, draw)
+                Self::render_child(self.model.widget(), view, frame, draw)
             })?;
         }
         if big {
@@ -435,10 +441,10 @@ impl Widget for Road {
                             paint::Image {
                                 texture,
                                 rect: Rect {
-                                    x: content.x,
-                                    y: content.y,
-                                    width: texture.width,
-                                    height: texture.height,
+                                    x: view.x,
+                                    y: view.y,
+                                    width: view.width,
+                                    height: view.height,
                                 },
                                 origin: Point::default(),
                                 rotation: 0.0,
@@ -449,6 +455,9 @@ impl Widget for Road {
                     Ok(())
                 })?;
             }
+            // Reset the clip before painting fixed instruments and full-width alerts.
+            draw.scissor(None)?;
+            draw.scissor(Some(clip(content)))?;
             let (alert, absent) = match &mut self.alerts {
                 Alerts::Compact(alerts) => alerts.will_render()?,
                 Alerts::Big(_) => return Err(Error::Contract("compact alert renderer")),
@@ -456,6 +465,7 @@ impl Widget for Road {
             compact_alert = Some(alert.is_some());
             if let Hud::Compact(hud) = &mut self.hud {
                 hud.set_can_draw_top_icons(alert.is_none());
+                hud.set_lane_notice(alert.as_ref().is_some_and(compact::alert::lane_notice));
                 hud.set_wheel_critical_icon(
                     alert
                         .as_ref()
@@ -465,7 +475,7 @@ impl Widget for Road {
             measure(3, &mut || {
                 Self::render_child(self.hud.widget(), content, frame, draw)?;
                 if let Some(vision) = &mut self.vision {
-                    Self::render_child(vision, content, frame, draw)?;
+                    Self::render_child(vision, view, frame, draw)?;
                 }
                 Ok(())
             })?;
@@ -527,12 +537,10 @@ impl Widget for Road {
                 if self.recording.get() {
                     draw.circle(
                         Point {
-                            x: float((f64::from(content.x) + 16.0).trunc()),
-                            y: float(
-                                (f64::from(content.y) + f64::from(content.height) - 16.0).trunc(),
-                            ),
+                            x: content.x + compact::layout::SPEED - 7.,
+                            y: content.y + 8.,
                         },
-                        6.0,
+                        4.0,
                         color(255, 0, 0, 220),
                     )?;
                 }

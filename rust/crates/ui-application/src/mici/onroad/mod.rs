@@ -4,6 +4,7 @@ pub mod debug_plot;
 pub mod driver_camera;
 pub mod driver_state;
 pub mod hud;
+pub(crate) mod layout;
 pub mod model_renderer;
 pub mod torque_bar;
 pub mod traffic_light;
