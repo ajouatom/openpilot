@@ -1,0 +1,84 @@
+name: Prebuilt device runtime
+# Compiles a commit on GitHub's arm64 runner exactly as a comma would
+# (rust/tools/prebuilt_build.sh) and publishes the binaries as the release
+# prebuilt-<commit>, which rust/tools/prebuilt.sh downloads on the device
+# instead of compiling. Started by pushing the commit to a prebuilt/* branch
+# of bin9208/openpilot-rust, before the commit goes to the device branch.
+on:
+  push:
+    branches: ['prebuilt/**']
+permissions:
+  contents: write
+concurrency:
+  group: prebuilt
+  cancel-in-progress: false
+env:
+  GIT_LFS_SKIP_SMUDGE: '1'
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    name: compile and publish
+    if: ${{ github.repository == 'bin9208/openpilot-rust' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: Skip a commit that already has its prebuilt
+        id: have
+        run: |
+          if gh release view "prebuilt-$GITHUB_SHA" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "done=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out at the device path
+        if: ${{ !steps.have.outputs.done }}
+        run: |
+          sudo mkdir -p /data/openpilot /data/openpilot-build
+          sudo chown -R "$(id -u):$(id -g)" /data
+          cd /data/openpilot
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          # Only the SDK bundle of device-inputs is needed to compile.
+          git sparse-checkout set --no-cone '/*' '!/device-inputs/*' '/device-inputs/MANIFEST' '/device-inputs/sdk.tar.zst.*'
+          git fetch -q --depth 1 --filter=blob:none origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          df -h /data
+      - name: Install the device's build packages
+        if: ${{ !steps.have.outputs.done }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential gcc-13 g++-13 libclang-18-dev clang-18 pkg-config libdbus-1-dev cmake zstd
+      - name: Restore the build cache
+        if: ${{ !steps.have.outputs.done }}
+        uses: actions/cache/restore@v4
+        with:
+          path: /data/openpilot-build/target
+          key: prebuilt-target-v1-${{ github.sha }}
+          restore-keys: prebuilt-target-v1-
+      - name: Compile like the device
+        if: ${{ !steps.have.outputs.done }}
+        run: bash /data/openpilot/rust/tools/prebuilt_build.sh /data/openpilot /data/openpilot-build "$RUNNER_TEMP/prebuilt"
+      - name: Save the build cache
+        if: ${{ !steps.have.outputs.done }}
+        uses: actions/cache/save@v4
+        with:
+          path: /data/openpilot-build/target
+          key: prebuilt-target-v1-${{ github.sha }}
+      - name: Publish
+        if: ${{ !steps.have.outputs.done }}
+        run: |
+          tag="prebuilt-$GITHUB_SHA"
+          # A draft until every file is up: a device never sees half a release.
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "prebuilt ${GITHUB_SHA:0:9}" \
+            --notes "Device runtime binaries for $GITHUB_SHA, used by rust/tools/prebuilt.sh."
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP"/prebuilt/*.zst
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/prebuilt/manifest"
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+      - name: Keep the newest 20 prebuilt releases
+        if: ${{ !steps.have.outputs.done }}
+        run: |
+          gh release list -R "$GITHUB_REPOSITORY" --limit 500 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("prebuilt-"))] | sort_by(.createdAt) | reverse | .[20:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            done

@@ -216,11 +216,9 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
-export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
-export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
-export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
-export OPENPILOT_BUILD_STORE=$store
-export CC=/usr/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+# The compile settings live in device_env.sh, shared with the prebuilt build.
+source rust/tools/device_env.sh || fail 'Could not read the build settings'
+device_env "$root" "$sdk" "$store"
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
 pinned=
 if [[ -f /AGNOS ]]; then
@@ -242,21 +240,6 @@ if [[ -n $pinned ]]; then
   export DEVICE_BUILD_PINNED_CORES=$pinned RUSTC_WRAPPER=$root/rust/tools/device_rustc.sh
   status "Using isolated CPUs $pinned for compiles"
 fi
-# Collect more often; generated code does not change.
-export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
-export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
-export LIBCLANG_PATH=/usr/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
-export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
-export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen
-export OPENPILOT_OPENCV_ROOT=$sdk/opencv OPENPILOT_WEBCAM_OPENCV_ROOT=$sdk/opencv
-link_dirs=("$sdk/capnp/usr/lib/aarch64-linux-gnu" "$sdk/ffmpeg/lib" "$sdk/opencv/install/lib")
-LD_LIBRARY_PATH="$(IFS=:; echo "${link_dirs[*]}"):$LD_LIBRARY_PATH"
-RUSTFLAGS=
-for directory in "${link_dirs[@]}"; do
-  RUSTFLAGS+=" -C link-arg=-Wl,-rpath-link,$directory"
-done
-export RUSTFLAGS
 
 # A power cut while a compile writes its library leaves a zero-length file that
 # cargo still trusts, and every later build fails on it ("memory map must have
@@ -275,16 +258,7 @@ if [[ -d $deps ]]; then
   done < <(find "$deps" -maxdepth 1 -type f -size 0 ! -name '*.d' -print0)
 fi
 
-mapfile -t arguments < <(python3 -I -c '
-import json
-args = json.load(open("rust/ci/runtime/build-args.json"))
-for i, value in enumerate(args):
-  if value in ("--bin", "-p"):
-    if args[i + 1] not in ("openpilot-runtime-install", "openpilot-runtime-installer"):
-      print(value); print(args[i + 1])
-  elif value == "--features":
-    print(value); print(args[i + 1])
-')
+mapfile -t arguments < <(device_arguments "$root")
 binaries=()
 for ((i = 0; i < ${#arguments[@]}; i++)); do
   [[ ${arguments[i]} == --bin ]] && binaries+=("${arguments[i + 1]}")
@@ -307,11 +281,7 @@ compile() {
     esac
   done < <(
     echo 1000 > /proc/self/oom_score_adj
-    exec taskset -c 0-7 cargo --config 'source.crates-io.replace-with="device-vendor"' \
-      --config "source.device-vendor.directory=\"$sdk/vendor\"" \
-      build --manifest-path rust/Cargo.toml --locked --offline --release \
-      --message-format=json-render-diagnostics \
-      --target aarch64-unknown-linux-gnu -j "$jobs" "${arguments[@]}" 2>&1 > "$store/artifacts.jsonl"
+    exec taskset -c 0-7 "${device_cargo[@]}" -j "$jobs" "${arguments[@]}" 2>&1 > "$store/artifacts.jsonl"
     )
   wait $!
   local result=$?
@@ -319,23 +289,73 @@ compile() {
   return $result
 }
 
-built=
-compiled=0
-for jobs in 6 4 3 2; do
-  if compile "$jobs"; then
-    built=1
-    break
+# The prebuilt runtime (prebuilt.sh): binaries GitHub's arm64 runner compiled
+# for this exact commit with the settings above, fetched by the Git hook right
+# after the update or here. Anything missing or wrong compiles on the device.
+prebuilt_hook() {
+  local hooks name file
+  hooks=$(git rev-parse --git-path hooks) || return 0
+  mkdir -p "$hooks" || return 0
+  for name in post-merge post-checkout; do
+    file=$hooks/$name
+    # A hook someone else wrote stays.
+    [[ ! -e $file ]] || grep -q carrot-prebuilt-prefetch "$file" || continue
+    cat > "$file.tmp" <<'HOOK' && chmod 755 "$file.tmp" && mv "$file.tmp" "$file"
+#!/bin/sh
+# carrot-prebuilt-prefetch, written by rust/tools/device_build.sh: after a pull
+# or branch change, download the new commit's prebuilt runtime while the
+# network is there, so the next start installs it instead of compiling.
+[ "${0##*/}" = post-checkout ] && [ "${3:-1}" != 1 ] && exit 0
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+commit=$(git rev-parse HEAD 2>/dev/null) || exit 0
+store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
+[ -f "$root/rust/tools/prebuilt.sh" ] && [ -d "$store" ] || exit 0
+setsid nohup nice -n 10 bash "$root/rust/tools/prebuilt.sh" fetch "$root" "$store" "$commit" 120 \
+  < /dev/null >> "$store/prebuilt.log" 2>&1 &
+exit 0
+HOOK
+  done
+}
+prebuilt_try() {
+  [[ ${CARROT_PREBUILT:-1} != 0 ]] || return 1
+  # Binaries of the commit, not of local edits.
+  if ! git diff --quiet HEAD -- . ':(exclude)*.onnx' 2> /dev/null; then
+    status 'Local source changes: compiling instead of the prebuilt runtime'
+    return 1
   fi
-  status "Compile stopped with $jobs jobs"
-done
-[[ -n $built ]] || fail 'Compilation failed'
+  status 'Looking for a prebuilt runtime'
+  bash rust/tools/prebuilt.sh fetch "$root" "$store" "$head" "${CARROT_PREBUILT_WAIT:-30}" 2>> "$log" |
+    while IFS= read -r line; do status "$line"; done
+  (( PIPESTATUS[0] == 0 )) || return 1
+  status 'Installing the prebuilt runtime'
+  if ! bash rust/tools/prebuilt.sh install "$root" "$store" "$head" >> "$log" 2>&1; then
+    status 'Prebuilt runtime did not match; compiling instead'
+    return 1
+  fi
+}
 
-status 'Installing'
-output=$store/target/aarch64-unknown-linux-gnu/release
-for binary in "${binaries[@]}"; do
-  cp "$output/$binary" "rust/bin/.$binary.tmp" && mv "rust/bin/.$binary.tmp" "rust/bin/$binary" ||
-    fail "Could not install $binary"
-done
+compiled=0
+if prebuilt_try; then
+  result="prebuilt runtime installed for ${head:0:9}"
+else
+  built=
+  for jobs in 6 4 3 2; do
+    if compile "$jobs"; then
+      built=1
+      break
+    fi
+    status "Compile stopped with $jobs jobs"
+  done
+  [[ -n $built ]] || fail 'Compilation failed'
+
+  status 'Installing'
+  output=$store/target/aarch64-unknown-linux-gnu/release
+  for binary in "${binaries[@]}"; do
+    cp "$output/$binary" "rust/bin/.$binary.tmp" && mv "rust/bin/.$binary.tmp" "rust/bin/$binary" ||
+      fail "Could not install $binary"
+  done
+  result="$compiled crates compiled for ${head:0:9}"
+fi
 install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install ||
   fail 'Could not install the update helper'
 # card and radarcan read DBCs from the installed companion, which no update
@@ -356,6 +376,7 @@ rm -rf rust/.runtime-packages rust/.runtime-active rust/.runtime-bootstrap \
 echo "$head" > "$stamp"
 # One line the startup report carries (carrot_man appends this log's status
 # lines): an update that kept its build cache compiles only what changed.
-status "Build complete in $(($(uptime_s) - started))s: $compiled crates compiled for ${head:0:9}"
+status "Build complete in $(($(uptime_s) - started))s: $result"
+prebuilt_hook
 # Only this version stays: older build outputs, checkouts and history go.
 bash rust/tools/device_cleanup.sh now "$root" "$store" || status 'Update cleanup failed'
