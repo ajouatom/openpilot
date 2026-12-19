@@ -27,6 +27,7 @@
 - `Joongyu ARM64 prebuilt` 작업은 커밋별로 실행 파일을 만들고 19.8과 20.8용 ZIP에 각각 같은 실행 파일과 버전별 설치 정보를 넣습니다. 저장소 변수 `JOONGYU_PREBUILT_PUBLISH=true`일 때만 시험 릴리스를 게시합니다.
 - 공개 전에는 해당 ZIP을 이름 그대로 `/data/openpilot-prebuilt/`에 둡니다. 작업 요약에서 해당 ZIP의 SHA-256을 확인하고, 주차 후 기존 프로세스가 멈춘 상태에서 시작 환경에 `OPENPILOT_PREBUILT=local`, `OPENPILOT_PREBUILT_SHA256=<해시>`를 지정합니다. 이 모드는 GitHub에 요청하지 않습니다.
 - 기본 OS는 `19.8-carrot-bt1`입니다. C4·C3X에 이미 설치된 `20.8-carrot-bt1`은 유지합니다. Git 업데이트로 시험 이미지를 설치하지 않습니다. 시험 기기용 파일은 `python3 -I rust/tools/prepare_agnos208.py <원본ZIP> --firmware-dir <펌웨어5종폴더> --output <새폴더>`로 준비합니다.
+- C4에서 20.8로 전환하기 전에 **19.8에서 한 번** `bash rust/tools/preserve_agnos19.sh`를 실행합니다. 20.8에 없는 컴파일러와 압축 도구, 영상 코덱을 `/data/openpilot-build/agnos19`에 보존합니다. 기기 빌드를 유지하려면 이 폴더를 남겨 두세요.
 - `rust/bin/openpilot-agnos --check-c4-kit <새폴더>`는 7개 파일과 매니페스트만 읽습니다. 기존 `--verify`는 성공하면 부팅 슬롯을 바꿀 수 있습니다. 슬롯 변경과 실제 설치는 별도 작업입니다.
 
 ## 폰·Jetson 외부 모델

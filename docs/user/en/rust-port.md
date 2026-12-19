@@ -27,6 +27,7 @@ The CPU sampling tool (`cpu-sample`) described in earlier guides has been remove
 - The `Joongyu ARM64 prebuilt` workflow builds once per commit and packs the same executables with separate 19.8 and 20.8 metadata. Only `JOONGYU_PREBUILT_PUBLISH=true` in repository variables enables prerelease publication.
 - For a private trial, copy the matching ZIP with its original name into `/data/openpilot-prebuilt/`. With the car parked and the previous instance stopped, set `OPENPILOT_PREBUILT=local` and `OPENPILOT_PREBUILT_SHA256=<digest from the build summary>` in the launch environment. This mode skips GitHub requests.
 - The OS target stays at `19.8-carrot-bt1`. C4 and C3X devices already on `20.8-carrot-bt1` keep it. A Git update does not install the trial image. Prepare the local files with `python3 -I rust/tools/prepare_agnos208.py <original-zip> --firmware-dir <five-firmware-files-dir> --output <new-dir>`.
+- Before switching a C4 to 20.8, run `bash rust/tools/preserve_agnos19.sh` once on 19.8. Keep `/data/openpilot-build/agnos19` for local builds. It holds the compiler, compression tools and video codec missing from 20.8.
 - `rust/bin/openpilot-agnos --check-c4-kit <new-dir>` only reads the seven images and the manifest. The existing `--verify` option can switch boot slots on success. Installation and switching slots are separate operations.
 
 ## Phone and Jetson external model

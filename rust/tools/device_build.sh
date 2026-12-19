@@ -11,6 +11,22 @@ exec 9<rust || exit 1
 flock -n 9 || exit 1
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
+store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
+host=/usr
+zstd=zstd
+# Only the C4 trial prepared on 19.8 needs these tools. Never expose old
+# compiler libraries to running services or modify the read-only OS.
+if [[ -f /AGNOS && -f /VERSION && $(< /VERSION) == 20.8-carrot-bt1 &&
+      -f $store/agnos19/.ready && $(<"$store/agnos19/.ready") == 19.8-carrot-bt1 ]]; then
+  host=$store/agnos19
+  zstd=$host/bin/zstd
+fi
+install_trial_codec() {
+  local library=rust/bin/lib/libx264.so.164
+  [[ $host != /usr && ! -L rust/bin && -d rust/bin/lib && ! -L rust/bin/lib &&
+     ! -e $library && ! -e /usr/lib/aarch64-linux-gnu/libx264.so.164 ]] || return 0
+  install -m 644 "$host/runtime/libx264.so.164" "$library.tmp" && mv -f "$library.tmp" "$library"
+}
 ci=false
 prebuilt=${OPENPILOT_PREBUILT:-1}
 if [[ ${1:-} == --ci-prebuilt ]]; then
@@ -30,6 +46,7 @@ else
     fi
     python3 -I rust/tools/device_prebuilt.py recover || exit 1
   fi
+  install_trial_codec || exit 1
   if [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
     if [[ ! -f rust/bin/.prebuilt-os && $prebuilt != local ]] ||
        [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /VERSION && -f rust/bin/.prebuilt-os &&
@@ -48,7 +65,6 @@ if [[ -n $hidden ]]; then
   git update-index -q --refresh || true
 fi
 
-store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
 mkdir -p "$store" || exit 1
 log=$store/build.log
 : > "$log"
@@ -176,7 +192,7 @@ clock_floor
 unpack() {  # bundle destination
   local name=$1 destination=$2
   mkdir -p "$destination" || return 1
-  cat device-inputs/"$name".tar.zst.* | zstd -dc -T0 | tar -x -C "$destination"
+  cat device-inputs/"$name".tar.zst.* | "$zstd" -dc -T0 | tar -x -C "$destination"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 assets_id=$(bundle_id assets)
@@ -187,6 +203,7 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
     rm rust/bin || fail 'Could not replace the packaged runtime link'
   fi
   unpack assets . || fail 'Could not unpack runtime files'
+  install_trial_codec || fail 'Could not restore 20.8 video codec'
   # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
   # firmware and overwrites the newer one tracked in Git. The old firmware
   # blocks the blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
@@ -280,7 +297,14 @@ export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
 export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
 export OPENPILOT_BUILD_STORE=$store
-export CC=/usr/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+export CC=$host/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+export OPENPILOT_DEVICE_CXX=$host/bin/g++
+if [[ $host != /usr ]]; then
+  export PATH="$host/bin:$PATH"
+  export LD_LIBRARY_PATH="$host/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH"
+  export LIBRARY_PATH="$host/lib/aarch64-linux-gnu:$root/rust/bin/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  export BINDGEN_EXTRA_CLANG_ARGS="-resource-dir=$host/lib/clang/18 -isystem $host/include/aarch64-linux-gnu -isystem $host/include"
+fi
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
 pinned=
 if [[ -f /AGNOS ]]; then
@@ -305,12 +329,13 @@ fi
 # Collect more often; generated code does not change.
 export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
 export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
-export LIBCLANG_PATH=/usr/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$host/bin/aarch64-linux-gnu-gcc-13
+export LIBCLANG_PATH=$host/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
 export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
 export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen
 export OPENPILOT_OPENCV_ROOT=$sdk/opencv OPENPILOT_WEBCAM_OPENCV_ROOT=$sdk/opencv
 link_dirs=("$sdk/capnp/usr/lib/aarch64-linux-gnu" "$sdk/ffmpeg/lib" "$sdk/opencv/install/lib")
+if [[ $host != /usr ]]; then link_dirs+=("$root/rust/bin/lib"); fi
 LD_LIBRARY_PATH="$(IFS=:; echo "${link_dirs[*]}"):$LD_LIBRARY_PATH"
 RUSTFLAGS=
 for directory in "${link_dirs[@]}"; do
