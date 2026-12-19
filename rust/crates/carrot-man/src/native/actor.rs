@@ -1,5 +1,4 @@
 use super::{
-    clock,
     config::Config,
     parameters::{self, Write, Writes},
 };
@@ -161,7 +160,7 @@ pub fn run(config: Config) -> Result<(), Error> {
         }
         match receive.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(request) => {
-                let result = dispatch(&mut owner, request.action, &params, &writes, &mut publisher);
+                let result = dispatch(&mut owner, request.action, &params, &writes);
                 let _ = request.reply.send(result);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -180,7 +179,6 @@ fn dispatch(
     action: Action,
     params: &openpilot_params::Params,
     writes: &Writes,
-    publisher: &mut PubMaster,
 ) -> Result<Response, Error> {
     match action {
         Action::PeerTcp(token, peer) => {
@@ -210,15 +208,7 @@ fn dispatch(
                 .store
                 .record_transport_loss(source, &session, now);
         }
-        Action::Route(points, complete) => {
-            if let Some(coordinates) = super::dispatch::binary_route(owner, points, complete)? {
-                publisher.send(
-                    "navRoute",
-                    &crate::wire::route(&coordinates, clock::timestamp()?)?,
-                )?;
-                super::dispatch::route_destination(owner, params)?;
-            }
-        }
+        Action::Route(points, complete) => super::dispatch::binary_route(owner, &points, complete),
         Action::Health => return Ok(Response::Health(owner.events.health())),
         Action::Kisa(data) => {
             if let Err(error) = super::network::apply_kisa(&mut owner.serv, data) {

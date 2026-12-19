@@ -95,6 +95,10 @@ pub fn frame(
         }
     }
     for auxiliary in frame.auxiliary {
+        if let Some(route) = &auxiliary.route {
+            // carrot_man handle_route: the legacy route RouteSource keeps.
+            owner.route.source.legacy = crate::route_source::coordinates(route.iter().copied());
+        }
         owner.navigation.accept_legacy_aux(session, now, auxiliary);
     }
     if let Some(image) = frame.image {
@@ -115,51 +119,12 @@ pub fn frame(
     Ok(())
 }
 
-pub fn binary_route(
-    owner: &mut Owner,
-    points: Vec<(f64, f64)>,
-    complete: bool,
-) -> Result<Option<Vec<openpilot_navd::geometry::Coordinate>>, Error> {
-    owner.route.points = points;
-    if !complete {
-        return Ok(None);
+/// carrot_man `carrot_route` (7709): a whole legacy route is the one
+/// RouteSource keeps. carrot_man stores no NavDestination for it, so a
+/// destination saved for Mapbox stays.
+pub fn binary_route(owner: &mut Owner, points: &[(f64, f64)], complete: bool) {
+    if complete {
+        owner.route.source.legacy =
+            crate::route_source::coordinates(points.iter().map(|p| (p.1, p.0)));
     }
-    let coordinates: Vec<_> = owner
-        .route
-        .points
-        .iter()
-        .map(|p| openpilot_navd::geometry::Coordinate::new(p.1, p.0))
-        .collect();
-    owner.route.start_index = 0;
-    owner.route.active = !coordinates.is_empty();
-    Ok(Some(owner.route.send_routes(&coordinates, false)?))
-}
-pub fn route_destination(owner: &mut Owner, params: &Params) -> Result<(), Error> {
-    if let Some(destination) = owner.route.points.last() {
-        use openpilot_web_upload::{Fields, Value};
-        let fields: Fields = [
-            ("latitude".into(), Value::Float(destination.1)),
-            ("longitude".into(), Value::Float(destination.0)),
-            ("place_name".into(), Value::Text("External Navi".into())),
-        ]
-        .into_iter()
-        .collect();
-        params.put(
-            "NavDestination",
-            fields
-                .to_json()
-                .map_err(|_| Error::Contract("destination JSON"))?
-                .as_bytes(),
-        )?;
-    } else {
-        owner.route.points.clear();
-        owner.route.start_index = 0;
-        owner.route.navd_active = false;
-        match params.remove("NavDestination") {
-            Ok(()) => {}
-            Err(openpilot_params::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        };
-    }
-    Ok(())
 }
