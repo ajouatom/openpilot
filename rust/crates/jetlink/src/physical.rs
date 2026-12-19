@@ -1,7 +1,8 @@
 //! Physical cable admission and negotiated speed policy from the pinned daemon.
 use crate::{mobile::config::Mode, peer, Error};
+use openpilot_runtime_core::jetlink_power::POWER_ROLE;
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
 pub const DATA_ROLE: &str = "/sys/class/usbpd/usbpd0/current_dr";
 /// Root-writable: "ufp" makes the controller reconnect as the USB device.
@@ -34,11 +35,64 @@ pub fn role(path: &Path) -> Option<String> {
         .map(|value| value.trim().to_owned())
 }
 
-/// A phone that takes the power-source role can leave the comma as USB host
-/// (dfp, sink), where the Jetlink gadget is never seen; on a C4 the phone's own
-/// "USB controlled by" setting did not swap it back.
-pub fn host_powered(data_role: Option<&str>, power_role: Option<&str>) -> bool {
-    data_role == Some("dfp") && power_role == Some("sink")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// The peer supplies power but the comma owns the data bus.
+    Powered,
+    /// The C4 is charging a directly attached Samsung phone. Bind the
+    /// settling interval and helper request to this enumeration in sysfs.
+    Samsung { inode: u64, devnum: u8 },
+}
+
+fn direct_phone(usb: &Path) -> Option<Host> {
+    let mut phone = None;
+    for entry in fs::read_dir(usb).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let name = name.to_str()?;
+        if !name.contains('-') || name.contains(':') {
+            continue; // root hub or interface
+        }
+        let path = fs::canonicalize(entry.path()).ok()?;
+        if !path.components().any(|c| c.as_os_str() == "a600000.dwc3") {
+            continue;
+        }
+        // A dotted port is downstream of a hub. Never displace an
+        // accessory, even if a phone is also visible on the controller.
+        if phone.is_some()
+            || name.contains('.')
+            || u8::from_str_radix(&role(&path.join("bDeviceClass"))?, 16).ok()? == 9
+            || role(&path.join("idVendor"))? != "04e8"
+            || role(&path.join("idProduct"))? != "6860"
+            || role(&path.join("product"))? != "SAMSUNG_Android"
+        {
+            return None;
+        }
+        phone = Some(Host::Samsung {
+            inode: path.metadata().ok()?.ino(),
+            devnum: role(&path.join("devnum"))?.parse().ok()?,
+        });
+    }
+    phone
+}
+
+pub fn swap_target(root: &Path, data: Option<&str>, power: Option<&str>) -> Option<Host> {
+    match (data, power) {
+        (Some("dfp"), Some("sink")) => Some(Host::Powered),
+        (Some("dfp"), Some("source")) => {
+            let model = fs::read_to_string(root.join("sys/firmware/devicetree/base/model")).ok()?;
+            let road = root.join("data/params/d");
+            if model.trim_end_matches('\0') != "comma mici"
+                || role(&road.join("IsOffroad"))? != "1"
+                || role(&road.join("IsOnroad"))? != "0"
+                || role(&road.join("IsEngaged"))? != "0"
+            {
+                return None;
+            }
+            direct_phone(&root.join(USB_DEVICES.trim_start_matches('/')))
+        }
+        _ => None,
+    }
 }
 
 /// An eGPU, or a hub (a dock powers a host port too), keeps the host role.
@@ -68,14 +122,12 @@ pub fn host_needed(usb: &Path) -> bool {
     crate::gadget::egpu_present(usb).unwrap_or(true) || hub().unwrap_or(true)
 }
 
-/// Paces the device-role request: only after host_powered held for
-/// SETTLE_SECONDS (a dock's hub or an eGPU enumerates meanwhile) and never on
-/// a cable where host_needed was seen, RETRY_SECONDS apart, at most
-/// MAX_ATTEMPTS per cable. A swap leaves the port empty for 10-20 s, so only
-/// UNPLUGGED_SECONDS empty counts as a new cable.
+/// Wait for one stable target while a dock or eGPU enumerates. A swap can
+/// leave the port empty for 10-20 s, so a brief gap cannot clear the retry
+/// budget. A confirmed Jetlink session or a long unplug rearms it.
 #[derive(Default, Debug)]
 pub struct DeviceRole {
-    host_since: Option<f64>,
+    host_since: Option<(Host, f64)>,
     empty_since: Option<f64>,
     last: Option<f64>,
     attempts: u32,
@@ -88,14 +140,17 @@ impl DeviceRole {
     pub const MAX_ATTEMPTS: u32 = 3;
     pub const UNPLUGGED_SECONDS: f64 = 30.0;
 
-    /// `host_needed` is only asked while `host_powered`.
+    pub fn connected(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn step<T>(
         &mut self,
         now: f64,
         data_role: Option<&str>,
-        host_powered: bool,
+        target: Option<Host>,
         host_needed: impl FnOnce() -> bool,
-        request: impl FnOnce() -> T,
+        request: impl FnOnce(Host) -> T,
     ) -> Option<T> {
         if matches!(data_role, None | Some("none")) {
             self.host_since = None;
@@ -108,12 +163,19 @@ impl DeviceRole {
             return None;
         }
         self.empty_since = None;
-        self.host_needed = self.host_needed || (host_powered && host_needed());
-        if !host_powered || self.host_needed {
+        let Some(target) = target else {
             self.host_since = None;
             return None;
+        };
+        self.host_needed = self.host_needed || host_needed();
+        if self.host_needed {
+            return None;
         }
-        let since = *self.host_since.get_or_insert(now);
+        let (previous, since) = *self.host_since.get_or_insert((target, now));
+        if previous != target {
+            self.host_since = Some((target, now));
+            return None;
+        }
         if now - since < Self::SETTLE_SECONDS
             || self.attempts >= Self::MAX_ATTEMPTS
             || self
@@ -124,22 +186,30 @@ impl DeviceRole {
         }
         self.attempts += 1;
         self.last = Some(now);
-        Some(request())
+        Some(request(target))
     }
 }
 
 /// Root helper: the port can change while it starts, so check again before
 /// writing. Ok(false) when nothing was written.
-pub fn request_device_role(
-    data_role: &Path,
-    power_role: &Path,
-    mode: &Path,
-    usb: &Path,
-) -> io::Result<bool> {
-    if !host_powered(role(data_role).as_deref(), role(power_role).as_deref()) || host_needed(usb) {
+pub fn request_device_role(root: &Path, expected: Host) -> io::Result<bool> {
+    let path = |absolute: &str| root.join(absolute.trim_start_matches('/'));
+    if host_needed(&path(USB_DEVICES)) {
         return Ok(false);
     }
-    fs::write(mode, b"ufp\n")?;
+    let data = role(&path(DATA_ROLE));
+    let power = role(&path(POWER_ROLE));
+    if swap_target(root, data.as_deref(), power.as_deref()) != Some(expected) {
+        return Ok(false);
+    }
+    match expected {
+        Host::Powered => fs::write(path(ROLE_MODE), b"ufp\n")?,
+        // Ask for a USB PD data-role swap only. Writing mode here would
+        // force a disconnect and change which end powers the phone.
+        Host::Samsung { .. } => {
+            fs::write(path(ROLE_MODE).with_file_name("data_role"), b"device\n")?
+        }
+    }
     Ok(true)
 }
 
@@ -211,14 +281,22 @@ mod tests {
         assert!(admit("full-speed", Mode::Android, &phone, false).is_err());
     }
     #[test]
-    fn device_role_settles_spaces_caps_and_resets_only_after_an_unplug() {
-        assert!(host_powered(Some("dfp"), Some("sink")));
-        assert!(!host_powered(Some("ufp"), Some("sink")));
-        assert!(!host_powered(Some("dfp"), Some("source")));
-        assert!(!host_powered(None, Some("sink")));
+    fn failed_swaps_are_paced_and_short_disconnects_do_not_reset_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = |d, p| swap_target(dir.path(), d, p);
+        assert_eq!(target(Some("dfp"), Some("sink")), Some(Host::Powered));
+        assert_eq!(target(Some("ufp"), Some("sink")), None);
+        assert_eq!(target(Some("dfp"), Some("source")), None);
+        assert_eq!(target(None, Some("sink")), None);
         let mut role = DeviceRole::default();
         let mut step = |now: f64, data: &str, needed: bool| {
-            role.step(now, Some(data), data == "dfp", || needed, || now)
+            role.step(
+                now,
+                Some(data),
+                swap_target(dir.path(), Some(data), Some("sink")),
+                || needed,
+                |_| now,
+            )
         };
         assert_eq!(step(0.0, "dfp", false), None);
         assert_eq!(step(9.5, "dfp", false), None);
@@ -270,19 +348,173 @@ mod tests {
         );
         assert!(host_needed(&usb));
     }
+    fn write(root: &Path, name: &str, value: &str) {
+        let file = root.join(name.trim_start_matches('/'));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, value).unwrap();
+    }
+
+    fn phone_port() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, DATA_ROLE, "dfp\n");
+        write(root, POWER_ROLE, "source\n");
+        write(root, ROLE_MODE, "dfp\n");
+        write(
+            root,
+            "sys/class/dual_role_usb/otg_default/data_role",
+            "host\n",
+        );
+        write(root, "sys/firmware/devicetree/base/model", "comma mici\0");
+        write(root, "data/params/d/IsOffroad", "1");
+        write(root, "data/params/d/IsOnroad", "0");
+        write(root, "data/params/d/IsEngaged", "0");
+        let phone = root.join("a600000.dwc3/usb4/4-1");
+        write(&phone, "devnum", "2\n");
+        write(&phone, "bDeviceClass", "00\n");
+        write(&phone, "idVendor", "04e8\n");
+        write(&phone, "idProduct", "6860\n");
+        write(&phone, "product", "SAMSUNG_Android\n");
+        let usb = root.join("sys/bus/usb/devices");
+        fs::create_dir_all(&usb).unwrap();
+        std::os::unix::fs::symlink(&phone, usb.join("4-1")).unwrap();
+        std::os::unix::fs::symlink(&phone, usb.join("4-1:1.0")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn charging_a_direct_samsung_requests_only_data_and_rearms_after_ready() {
+        let dir = phone_port();
+        let root = dir.path();
+        let usb = root.join("sys/bus/usb/devices");
+        let mut role = DeviceRole::default();
+        let target = swap_target(root, Some("dfp"), Some("source")).unwrap();
+        assert!(matches!(target, Host::Samsung { .. }));
+        let step = |role: &mut DeviceRole, now, host| {
+            role.step(
+                now,
+                Some("dfp"),
+                Some(host),
+                || host_needed(&usb),
+                |expected| request_device_role(root, expected).unwrap(),
+            )
+        };
+        assert_eq!(step(&mut role, 0., Host::Powered), None);
+        assert_eq!(step(&mut role, 9., target), None);
+        assert_eq!(step(&mut role, 10., target), None);
+        assert_eq!(step(&mut role, 19., target), Some(true));
+        assert_eq!(
+            fs::read_to_string(root.join("sys/class/dual_role_usb/otg_default/data_role")).unwrap(),
+            "device\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("sys/class/dual_role_usb/otg_default/mode")).unwrap(),
+            "dfp\n"
+        );
+        assert_eq!(step(&mut role, 20., target), None);
+        role.connected();
+        assert_eq!(step(&mut role, 23., target), None);
+        assert_eq!(step(&mut role, 33., target), Some(true));
+        assert_eq!(swap_target(root, Some("ufp"), Some("source")), None);
+    }
+
+    #[test]
+    fn swapping_phones_restarts_settling_without_spending_a_retry() {
+        let dir = phone_port();
+        let root = dir.path();
+        let mut role = DeviceRole::default();
+        let mut step = |now| {
+            let phone = swap_target(root, Some("dfp"), Some("source"));
+            role.step(now, Some("dfp"), phone, || false, |target| target)
+        };
+        assert_eq!(step(0.), None);
+        write(root, "a600000.dwc3/usb4/4-1/devnum", "3");
+        assert_eq!(step(10.), None);
+        assert_eq!(step(19.5), None);
+        assert!(matches!(step(20.), Some(Host::Samsung { devnum: 3, .. })));
+    }
+
+    #[test]
+    fn root_rejects_changed_roles_phone_replacement_or_unsafe_state() {
+        for (file, replacement) in [
+            (DATA_ROLE, "ufp"),
+            (POWER_ROLE, "sink"),
+            ("data/params/d/IsOffroad", "0"),
+            ("data/params/d/IsOnroad", "1"),
+            ("data/params/d/IsEngaged", "1"),
+            ("sys/firmware/devicetree/base/model", "comma tici\0"),
+            ("a600000.dwc3/usb4/4-1/devnum", "3"),
+            ("a600000.dwc3/usb4/4-1/product", "other"),
+            ("a600000.dwc3/usb4/4-1/idVendor", "1234"),
+            ("a600000.dwc3/usb4/4-1/idProduct", "0001"),
+            ("a600000.dwc3/usb4/4-1/bDeviceClass", "09"),
+        ] {
+            let dir = phone_port();
+            let root = dir.path();
+            let expected = swap_target(root, Some("dfp"), Some("source")).unwrap();
+            write(root, file, replacement);
+            assert!(!request_device_role(root, expected).unwrap(), "{file}");
+        }
+        let dir = phone_port();
+        let root = dir.path();
+        let expected = swap_target(root, Some("dfp"), Some("source")).unwrap();
+        assert!(!request_device_role(root, Host::Powered).unwrap());
+        let phone = root.join("a600000.dwc3/usb4/4-1");
+        fs::rename(&phone, phone.with_file_name("old")).unwrap();
+        assert!(!request_device_role(root, expected).unwrap());
+        fs::create_dir(&phone).unwrap();
+        for file in ["product", "idVendor", "idProduct", "bDeviceClass", "devnum"] {
+            fs::copy(phone.with_file_name("old").join(file), phone.join(file)).unwrap();
+        }
+        assert_ne!(
+            swap_target(root, Some("dfp"), Some("source")).unwrap(),
+            expected
+        );
+        assert!(!request_device_role(root, expected).unwrap());
+        fs::remove_file(root.join("data/params/d/IsEngaged")).unwrap();
+        assert_eq!(swap_target(root, Some("dfp"), Some("source")), None);
+    }
+
+    #[test]
+    fn never_take_a_phone_on_another_controller_or_behind_a_hub() {
+        let dir = phone_port();
+        let root = dir.path();
+        let usb = root.join("sys/bus/usb/devices");
+        let other = root.join("a800000.dwc3/usb1/1-1");
+        write(&other, "bDeviceClass", "09");
+        std::os::unix::fs::symlink(&other, usb.join("1-1")).unwrap();
+        let expected = swap_target(root, Some("dfp"), Some("source")).unwrap();
+        assert!(request_device_role(root, expected).unwrap());
+        let extra = root.join("a600000.dwc3/usb3/3-1");
+        write(&extra, "bDeviceClass", "00");
+        std::os::unix::fs::symlink(&extra, usb.join("3-1")).unwrap();
+        assert!(!request_device_role(root, expected).unwrap());
+        fs::remove_file(usb.join("3-1")).unwrap();
+        fs::rename(usb.join("4-1"), usb.join("4-1.2")).unwrap();
+        assert!(!request_device_role(root, expected).unwrap());
+        fs::remove_file(usb.join("4-1.2")).unwrap();
+        fs::rename(
+            root.join("a600000.dwc3/usb4/4-1"),
+            root.join("a800000.dwc3/usb1/1-2"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("a800000.dwc3/usb1/1-2"), usb.join("1-2")).unwrap();
+        assert_eq!(swap_target(root, Some("dfp"), Some("source")), None);
+    }
+
     #[test]
     fn the_root_helper_checks_the_roles_again_before_writing_ufp() {
-        let root = tempfile::tempdir().unwrap();
-        let [data, power, mode, usb] =
-            ["dr", "pr", "mode", "usb"].map(|name| root.path().join(name));
-        fs::create_dir(&usb).unwrap();
-        fs::write(&mode, "dfp\n").unwrap();
-        fs::write(&power, "sink\n").unwrap();
-        fs::write(&data, "none\n").unwrap();
-        assert!(!request_device_role(&data, &power, &mode, &usb).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("sys/bus/usb/devices")).unwrap();
+        write(root, ROLE_MODE, "dfp\n");
+        write(root, POWER_ROLE, "sink\n");
+        write(root, DATA_ROLE, "none\n");
+        let mode = root.join(ROLE_MODE.trim_start_matches('/'));
+        assert!(!request_device_role(root, Host::Powered).unwrap());
         assert_eq!(fs::read_to_string(&mode).unwrap(), "dfp\n");
-        fs::write(&data, "dfp\n").unwrap();
-        assert!(request_device_role(&data, &power, &mode, &usb).unwrap());
+        write(root, DATA_ROLE, "dfp\n");
+        assert!(request_device_role(root, Host::Powered).unwrap());
         assert_eq!(fs::read_to_string(&mode).unwrap(), "ufp\n");
     }
 }

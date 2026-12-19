@@ -7,7 +7,7 @@ use openpilot_jetlink::{
         config::Mode as TransportMode,
     },
     owner::{GadgetOwner, Server},
-    physical::{self, DeviceRole},
+    physical::{self, DeviceRole, Host},
     Error,
 };
 use openpilot_params::Params;
@@ -78,9 +78,26 @@ fn cut_input() -> std::io::Result<bool> {
     root_helper("--usb-power", "USB input-current helper")
 }
 
-/// Runs the root device-role helper; Ok(true) when it asked for the device role.
-fn request_device_role() -> std::io::Result<bool> {
-    root_helper("--usb-device-role", "USB device-role helper")
+fn role_argument(target: Host) -> String {
+    match target {
+        Host::Powered => "--usb-device-role".into(),
+        Host::Samsung { inode, devnum } => format!("--usb-phone-role={inode}:{devnum}"),
+    }
+}
+
+fn role_request(arg: &str) -> Option<Host> {
+    if arg == "--usb-device-role" {
+        return Some(Host::Powered);
+    }
+    let (inode, devnum) = arg.strip_prefix("--usb-phone-role=")?.split_once(':')?;
+    Some(Host::Samsung {
+        inode: inode.parse().ok()?,
+        devnum: devnum.parse().ok()?,
+    })
+}
+
+fn request_device_role(target: Host) -> std::io::Result<bool> {
+    root_helper(&role_argument(target), "USB device-role helper")
 }
 
 fn setup_backoff(detail: &str) -> Duration {
@@ -302,18 +319,17 @@ fn run() -> Result<(), EntryError> {
             3
         });
     }
-    if helper_args == ["--usb-device-role"] {
+    let role_target = match helper_args.as_slice() {
+        [arg] => role_request(arg),
+        _ => None,
+    };
+    if let Some(target) = role_target {
         if !rustix::process::geteuid().is_root() {
             return Err(EntryError::Arguments(
                 "USB device-role helper requires root",
             ));
         }
-        let requested = physical::request_device_role(
-            Path::new(physical::DATA_ROLE),
-            Path::new(jetlink_power::POWER_ROLE),
-            Path::new(physical::ROLE_MODE),
-            Path::new(physical::USB_DEVICES),
-        )?;
+        let requested = physical::request_device_role(Path::new("/"), target)?;
         std::process::exit(if requested { 0 } else { 3 });
     }
     if helper_args == ["--wifi-publisher"] {
@@ -450,19 +466,30 @@ fn run() -> Result<(), EntryError> {
                 jetlink_power::read_voltage_mv(Path::new(jetlink_power::SUPPLY_VOLTAGE_MV)),
                 cut_input,
             );
-            // A phone that powers the port leaves the comma as host; ask for the device role.
             let data = physical::role(Path::new(physical::DATA_ROLE));
+            let target = physical::swap_target(Path::new("/"), data.as_deref(), power.as_deref())
+                .filter(|target| {
+                    matches!(target, Host::Powered)
+                        || matches!(transport_mode, TransportMode::Auto | TransportMode::Android)
+                });
             match device_role.step(
                 now,
                 data.as_deref(),
-                physical::host_powered(data.as_deref(), power.as_deref()),
+                target,
                 || physical::host_needed(Path::new(physical::USB_DEVICES)),
                 request_device_role,
             ) {
-                Some(Ok(true)) => eprintln!(
-                    "Jetlink: the USB port is host to a partner that powers it; asked for the device role"
+                Some(Ok(true)) => openpilot_jetlink::diag::log(
+                    Some(&cache),
+                    format!(
+                        "USB device role requested (dfp/{})",
+                        power.as_deref().unwrap_or_default()
+                    ),
                 ),
-                Some(Err(error)) => eprintln!("Jetlink: USB device-role request failed: {error}"),
+                Some(Err(error)) => openpilot_jetlink::diag::log(
+                    Some(&cache),
+                    format!("USB device-role request failed: {error}"),
+                ),
                 _ => {}
             }
         }
@@ -737,6 +764,9 @@ fn run() -> Result<(), EntryError> {
                 })
                 .unwrap_or_default();
             let ready = server.is_some_and(|s| s.ready.load(Ordering::Acquire));
+            if ready && attached {
+                device_role.connected();
+            }
             startup.ready_once |= ready;
             let phase = if !owner.enabled() {
                 "OFF"
@@ -816,6 +846,26 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn role_helper_receives_the_exact_target() {
+        for target in [
+            Host::Powered,
+            Host::Samsung {
+                inode: 31415,
+                devnum: 2,
+            },
+        ] {
+            assert_eq!(role_request(&role_argument(target)), Some(target));
+        }
+        for bad in [
+            "--usb-phone-role=",
+            "--usb-phone-role=1:256",
+            "--usb-phone-role=/tmp:1",
+        ] {
+            assert_eq!(role_request(bad), None);
+        }
+    }
+
     #[test]
     fn controller_conflict_can_recover_after_adb_releases_without_hot_retry() {
         assert_eq!(

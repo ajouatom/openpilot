@@ -27,6 +27,10 @@ After denied permission or cable removal, reconnect manually. Use **Stop** in th
 
 Pending device checks: install/rotation, import, CPU and NNAPI output comparison, USB denial/detach/reconnect, 30 minutes of continuous use and thermal state, and disengagement when a phone frame is lost. Field criteria in #44/#45/#46/#47 remain open until evidence is available.
 
+### Reconnecting a Samsung phone to a C4
+
+Select **Always open** for the Jetlink app in Android. If the C4 becomes the USB host and the phone only charges, Auto and Android modes check for a directly connected Samsung phone (`04e8:6860`, `SAMSUNG_Android`) for 10 seconds while offroad and disengaged. The C4 then requests a data role swap. It skips this request for hubs and external GPUs and retries at most twice at 30-second intervals. Check the USB connection in the app and the model name and `READY` on the C4.
+
 ## How the C3X moves to the phone model and back
 
 When the phone is connected and its model is ready, the C3X moves to the phone model by itself once all of these hold:
