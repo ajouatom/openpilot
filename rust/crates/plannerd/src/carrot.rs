@@ -123,6 +123,7 @@ pub struct CarrotPlanner {
     stop_x_rate_limited: Option<f64>,
     matcher: TrafficStopModelLeadMatcher,
     pub traffic_stop_model_lead_offset: f64,
+    pub(crate) signal_gap: Option<f64>,
     last_event_time: f64,
     pub events: Vec<EventName>,
     pub cruise_speed: f64,
@@ -137,6 +138,7 @@ pub struct CarrotPlanner {
     pub prepare_control_active: bool,
     start_guard: crate::signal::start::Guard,
     signal_stop_owned: bool,
+    last_signal_tap: f64,
     stop_prepare: crate::signal::prepare::Prepare,
     pub vehicle_navi_junction_accel_limited: bool,
     paddle: paddle::PaddleStop,
@@ -195,6 +197,7 @@ impl CarrotPlanner {
             stop_x_rate_limited: None,
             matcher: TrafficStopModelLeadMatcher::default(),
             traffic_stop_model_lead_offset: 0.,
+            signal_gap: None,
             last_event_time: 0.,
             events: Vec::new(),
             cruise_speed: 0.,
@@ -209,6 +212,7 @@ impl CarrotPlanner {
             prepare_control_active: false,
             start_guard: crate::signal::start::Guard::default(),
             signal_stop_owned: false,
+            last_signal_tap: 0.,
             stop_prepare: crate::signal::prepare::Prepare::default(),
             vehicle_navi_junction_accel_limited: false,
             paddle: paddle::PaddleStop::default(),
@@ -407,6 +411,7 @@ mod signal_refresh_tests {
             let read = StartRead {
                 context: Context {
                     now: t,
+                    selfdrive_enabled: true,
                     enabled: true,
                     valid: true,
                     drive: true,
@@ -422,6 +427,7 @@ mod signal_refresh_tests {
             let read = StartRead {
                 context: Context {
                     now: t,
+                    selfdrive_enabled: true,
                     enabled: true,
                     valid: true,
                     drive: true,
@@ -487,6 +493,199 @@ mod stop_release_tests {
             &mut || 100.,
             &mut || 100.,
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn standstill_tap_rejoins_cruise_only_after_valid_loss_of_color() -> Result<(), Error> {
+        use crate::signal::{prepare::Geometry, priority::Candidate, transport::Context};
+        struct NoGeometry;
+        impl Geometry for NoGeometry {
+            fn range(&mut self, _: [f64; 4], _: bool) -> Option<[f64; 2]> {
+                None
+            }
+            fn alignment(&mut self, _: &Candidate) -> Option<[f64; 2]> {
+                None
+            }
+            fn night(&self) -> bool {
+                false
+            }
+        }
+
+        for scenario in [
+            "tap",
+            "active_edge",
+            "delayed_frame",
+            "red",
+            "red_returns",
+            "bad_box",
+            "camera_restart",
+            "expired",
+            "brief_loss",
+            "missing",
+            "no_tap",
+            "lead",
+            "model_stop",
+            "brake",
+        ] {
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            let mut model = Model::default();
+            model.position.x = vec![90.; 33];
+            model.position.y = vec![0.; 33];
+            model.velocity.x = vec![0., 12.];
+            let mut starts = 0;
+            for i in 0..=34 {
+                let now = 10. + f64::from(i) * 0.05;
+                let mut radar = Radar::default();
+                radar.lead_two.status = scenario == "lead" && i == 29;
+                if scenario == "model_stop" && i >= 10 {
+                    model.position.x.fill(2.);
+                    model.velocity.x.fill(0.);
+                }
+                let car = CarState {
+                    standstill: true,
+                    // A short tap may fit in one model frame and still
+                    // carry the previous carControl.longActive value.
+                    gas_pressed: if scenario == "active_edge" {
+                        i == 27
+                    } else {
+                        (25..28).contains(&i)
+                    },
+                    standstill_gas_tap_time: if i >= 28 && scenario != "no_tap" {
+                        11.4
+                    } else {
+                        0.
+                    },
+                    brake_pressed: scenario == "brake" && i == 29,
+                    ..CarState::default()
+                };
+                let mut input = observation(&car, &model, &radar);
+                input.model_ns = (now * 1e9) as u64;
+                let context = Context {
+                    now,
+                    selfdrive_enabled: true,
+                    enabled: scenario == "active_edge" || !(25..29).contains(&i),
+                    valid: true,
+                    drive: true,
+                };
+                let red = i < 9
+                    || scenario == "red"
+                    || (scenario == "brief_loss" && i < 24)
+                    || (scenario == "red_returns" && i >= 29);
+                let ts = match scenario {
+                    "delayed_frame" => now - 0.11,
+                    "expired" => now - 0.35,
+                    _ => now,
+                };
+                let session = if scenario == "camera_restart" && i >= 29 {
+                    "new"
+                } else {
+                    "road"
+                };
+                let tracks = if red {
+                    serde_json::json!([{"box":[640,250,680,270],"raw":"red"}])
+                } else if scenario == "bad_box" {
+                    serde_json::json!([{"box":[0,0,0,0],"raw":"unknown"}])
+                } else {
+                    serde_json::json!([])
+                };
+                let mut signals = Signals {
+                    suspended: false, start: context.clone(), prepare: context,
+                    start_observation: (!(scenario == "missing" && !red)).then(|| {
+                        serde_json::json!({"timestamp":ts,"frame_id":i,"session":session,"tracks":tracks})
+                    }),
+                    prepare_observation: None, prepare_actuate: false, turning: false,
+                    geometry: &mut NoGeometry,
+                };
+                planner.update_with_signals(
+                    &input,
+                    70.,
+                    PlannerMode::Acc,
+                    &mut Settings,
+                    &mut || now,
+                    &mut || now,
+                    Some(&mut signals),
+                )?;
+                let d = planner.start_decision.as_ref().unwrap();
+                assert!(!d.green_confirmed && !planner.signal_green_active);
+                starts += usize::from(d.driver_start);
+                if d.driver_start {
+                    assert!(!planner.signal_stop_owned, "{scenario} {i}");
+                }
+                if scenario == "active_edge" && i == 27 {
+                    assert!(!d.hold);
+                    assert!(planner.signal_stop_owned);
+                    assert_eq!(planner.x_state, XState::E2eStopped);
+                } else if (9..=28).contains(&i) && !(scenario == "active_edge" && i == 28) {
+                    assert!(
+                        d.hold && planner.x_state == XState::E2eStopped,
+                        "{scenario} {i}"
+                    );
+                    assert_eq!(planner.cruise_speed, 0.);
+                }
+            }
+            let allowed = matches!(scenario, "tap" | "delayed_frame" | "active_edge");
+            assert_eq!(
+                starts,
+                usize::from(allowed || scenario == "model_stop"),
+                "{scenario}"
+            );
+            assert_eq!(planner.x_state == XState::E2eCruise, allowed, "{scenario}");
+            assert_eq!(planner.cruise_speed > 0., allowed, "{scenario}");
+            assert_eq!(planner.traffic_starting_count, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn separate_gap_only_applies_to_unassisted_red_approaches() -> Result<(), Error> {
+        let mut car = CarState {
+            v_ego: 11.,
+            ..CarState::default()
+        };
+        let mut radar = Radar::default();
+        let mut red = Model::default();
+        red.position.x = vec![25.; 33];
+        red.position.y = vec![0.; 33];
+        red.velocity.x = vec![11., 0.];
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        let mut input = observation(&car, &red, &radar);
+        for _ in 0..10 {
+            input.model_ns += 50_000_000;
+            step(&mut planner, &input)?;
+        }
+        assert_eq!(planner.signal_gap, None);
+        planner.config.traffic_stop_gap = Some(3.);
+        input.model_ns += 50_000_000;
+        step(&mut planner, &input)?;
+        assert_eq!(planner.signal_gap, Some(3.));
+        planner.paddle.stop = true;
+        car.paddle_stop_active = true;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert!(planner.paddle.stop);
+        assert_eq!(planner.signal_gap, None);
+        car.paddle_stop_active = false;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, Some(3.));
+        radar.lead_two.status = true;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, None);
+        radar.lead_two.status = false;
+        car.soft_hold_active = 1;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, None);
+        car.soft_hold_active = 0;
+        radar.lead_one.status = true;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, None);
+        radar.lead_one.status = false;
+        planner.user_stop_distance = 8.;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, None);
+        planner.user_stop_distance = -1.;
+        car.gas_pressed = true;
+        step(&mut planner, &observation(&car, &red, &radar))?;
+        assert_eq!(planner.signal_gap, None);
         Ok(())
     }
 

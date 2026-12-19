@@ -330,6 +330,7 @@ struct CarState {
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
   paddlePause @148 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
   clusterSpeedLimit @149 :Float32; # joongyu01: road-limit sign the cluster shows (CAN-FD CCNC 0x162 SPEEDLIMIT), kph; 0 blank, stale or unknown. Read only by AutoRoadSpeedOnEngage, never folded into speedLimit
+  standstillGasTapTime @150 :Float64; # release of a short accelerator tap begun at standstill while engaged, monotonic seconds; 0 if absent
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

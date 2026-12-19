@@ -16,6 +16,7 @@ pub struct Config {
     pub navigation_decel: f64,
     pub change_cost_starting: f64,
     pub traffic_stop_adjust: f64,
+    pub traffic_stop_gap: Option<f64>,
     pub stop_go_assist: i32,
     pub stop_go_stop_strength: i32,
     pub stop_go_start_strength: i32,
@@ -37,6 +38,7 @@ impl Default for Config {
             navigation_decel: 1.5,
             change_cost_starting: 10.,
             traffic_stop_adjust: 2.5,
+            traffic_stop_gap: None,
             stop_go_assist: 0,
             stop_go_stop_strength: 5,
             stop_go_start_strength: 5,
@@ -133,6 +135,14 @@ impl CarrotPlanner {
                 let adjust = parameters.float("TrafficStopDistanceAdjust")? / 100.;
                 if adjust.is_finite() {
                     self.config.traffic_stop_adjust = adjust;
+                }
+                // Zero links to the lead gap. Keep the last good value on a read error.
+                match parameters.integer("TrafficStopGap") {
+                    Ok(0) => self.config.traffic_stop_gap = None,
+                    Ok(cm @ 100..=1000) => {
+                        self.config.traffic_stop_gap = Some(f64::from(cm) / 100.)
+                    }
+                    _ => (),
                 }
                 self.paddle.enabled = parameters.integer("PaddleSignalPriority")? > 0;
                 self.config.stop_go_assist = parameters.integer("StopGoLongAssist")?;
@@ -268,8 +278,12 @@ mod tests {
     }
 
     impl Parameters for Settings {
-        fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
-            Ok(0)
+        fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+            Ok(match key {
+                "TrafficStopGap" if self.corrupt => -100,
+                "TrafficStopGap" => 300,
+                _ => 0,
+            })
         }
 
         fn float(&mut self, key: &'static str) -> Result<f64, Error> {
@@ -311,6 +325,7 @@ mod tests {
             assert_eq!(planner.config.stop_distance, 5.5);
             assert_eq!(planner.config.change_cost_starting, 10.);
             assert_eq!(planner.config.traffic_stop_adjust, -1.5);
+            assert_eq!(planner.config.traffic_stop_gap, Some(3.));
         }
         Ok(())
     }

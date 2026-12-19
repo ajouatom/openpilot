@@ -28,6 +28,7 @@ pub struct Key {
     enabled: bool,
     experimental: bool,
     cruise: f64,
+    cruise_target: f64,
     gear: u16,
     pedals: [bool; 3],
     soft_hold: i16,
@@ -152,6 +153,7 @@ impl State {
             enabled: ss.get_enabled(),
             experimental: ss.get_experimental_mode(),
             cruise: f64::from(cs.get_v_cruise_cluster()),
+            cruise_target: f64::from(lp.get_cruise_target()),
             gear: raw(cs.get_gear_shifter()),
             pedals: [
                 cs.get_brake_pressed(),

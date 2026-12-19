@@ -150,11 +150,10 @@ impl LongitudinalMpc {
         self.solver
             .set(12, Field::Reference, &self.reference[12][..5])?;
         for (i, row) in self.parameters.iter_mut().enumerate() {
-            row[2] = trajectory::numpy_min(&obstacles.rows[i][..obstacles.columns]);
+            (row[2], row[7]) = obstacles.solver_target(i, stop);
             row[3] = self.previous_acceleration[i];
             row[4] = following;
             row[6] = brake;
-            row[7] = stop;
         }
         self.following_time = following;
         if close_brake {

@@ -8,6 +8,7 @@ pub struct CarState {
     pub v_ego_cluster: f64,
     pub v_clu_ratio: f64,
     pub gas_pressed: bool,
+    pub standstill_gas_tap_time: f64,
     pub brake_pressed: bool,
     pub standstill: bool,
     pub steering_angle_deg: f64,

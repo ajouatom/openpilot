@@ -6,6 +6,25 @@ use crate::{
 };
 use openpilot_cereal::car_capnp::car_control;
 use openpilot_control_policy::math::maximum;
+
+// The IONIQ 5 PE cluster displays this field as the driver's SET speed.
+// The planner's end-of-horizon velocity can vary rapidly at a red light.
+fn cluster_set_speed(
+    fingerprint: &str,
+    openpilot_long: bool,
+    pcm_cruise: bool,
+    enabled: bool,
+    set_kph: f64,
+) -> Option<f64> {
+    (fingerprint == "HYUNDAI_IONIQ_5_PE"
+        && openpilot_long
+        && !pcm_cruise
+        && enabled
+        && set_kph > 0.
+        && set_kph < 255.)
+        .then_some(set_kph / 3.6)
+}
+
 pub(crate) fn write(
     controls: &mut Controls,
     input: &Inputs,
@@ -29,7 +48,15 @@ pub(crate) fn write(
     if controls.config.meb() {
         navigation(controls, input, params, hud.reborrow())?;
     }
-    let speed = if controls.config.pcm_cruise {
+    let speed = if let Some(set) = cluster_set_speed(
+        &controls.config.fingerprint,
+        controls.config.openpilot_long,
+        controls.config.pcm_cruise,
+        command.enabled,
+        input.car.cluster,
+    ) {
+        set
+    } else if controls.config.pcm_cruise {
         match params.integer("SpeedFromPCM")? {
             1 => input.car.cluster * (1. / 3.6),
             2 => maximum(30. / 3.6, desired * (1. / 3.6)),
@@ -202,4 +229,28 @@ fn narrow(value: i32) -> Result<i16, Error> {
     value
         .try_into()
         .map_err(|_| Error::Contract("HUD integer out of range"))
+}
+
+#[cfg(test)]
+mod cluster_set_tests {
+    use super::cluster_set_speed;
+
+    #[test]
+    fn keep_the_drivers_set_only_for_active_ioniq_pe_openpilot_cruise() {
+        let pe = "HYUNDAI_IONIQ_5_PE";
+        assert_eq!(
+            cluster_set_speed(pe, true, false, true, 64.4),
+            Some(64.4 / 3.6)
+        );
+        for invalid in [-1., 0., 255., f64::NAN, f64::INFINITY] {
+            assert_eq!(cluster_set_speed(pe, true, false, true, invalid), None);
+        }
+        assert_eq!(cluster_set_speed(pe, false, false, true, 60.), None);
+        assert_eq!(cluster_set_speed(pe, true, true, true, 60.), None);
+        assert_eq!(cluster_set_speed(pe, true, false, false, 60.), None);
+        assert_eq!(
+            cluster_set_speed("HYUNDAI_IONIQ_5", true, false, true, 60.),
+            None
+        );
+    }
 }

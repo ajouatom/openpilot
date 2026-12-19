@@ -8,6 +8,7 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         v_ego_cluster: f64::from(value.get_v_ego_cluster()),
         v_clu_ratio: f64::from(value.get_v_clu_ratio()),
         gas_pressed: value.get_gas_pressed(),
+        standstill_gas_tap_time: value.get_standstill_gas_tap_time(),
         brake_pressed: value.get_brake_pressed(),
         standstill: value.get_standstill(),
         steering_angle_deg: f64::from(value.get_steering_angle_deg()),
@@ -24,4 +25,16 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         v_cruise_cluster: f64::from(value.get_v_cruise_cluster()),
         paddle_stop_active: value.get_paddle_stop_active(),
     }
+}
+
+#[test]
+fn standstill_tap_time_is_optional_and_preserves_monotonic_seconds() {
+    let mut message = capnp::message::Builder::new_default();
+    let mut cs = message.init_root::<car_state::Builder<'_>>();
+    assert_eq!(state(cs.reborrow_as_reader()).standstill_gas_tap_time, 0.);
+    cs.set_standstill_gas_tap_time(12345.56789);
+    assert_eq!(
+        state(cs.reborrow_as_reader()).standstill_gas_tap_time,
+        12345.56789
+    );
 }

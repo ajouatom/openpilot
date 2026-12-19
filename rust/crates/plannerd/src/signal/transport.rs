@@ -5,6 +5,7 @@ use std::{
     io::{self, Read},
     path::Path,
 };
+pub(crate) const SERVICE_MAX_AGE: f64 = 0.25;
 pub const MAX_BYTES: usize = 32768;
 pub const START_PATH: &str = "/dev/shm/carrot_signal_start_observation.json";
 pub const PREPARE_PATH: &str = "/dev/shm/carrot_signal_prepare_observation.json";
@@ -57,6 +58,9 @@ pub struct VehicleContext {
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Context {
     pub now: f64,
+    /// Unlike enabled, this remains true during a gas override with ACC engaged.
+    #[serde(default)]
+    pub selfdrive_enabled: bool,
     pub enabled: bool,
     pub valid: bool,
     pub drive: bool,
@@ -158,10 +162,14 @@ impl Reader {
         }
         let context = Context {
             now,
+            selfdrive_enabled: self.enabled && vehicle.selfdrive_enabled,
             enabled: self.enabled && vehicle.selfdrive_enabled && vehicle.longitudinal_active,
             valid: self.enabled
                 && vehicle.can_valid
-                && vehicle.services.iter().all(|s| s.fresh(now, 0.25)),
+                && vehicle
+                    .services
+                    .iter()
+                    .all(|s| s.fresh(now, SERVICE_MAX_AGE)),
             drive: self.enabled && vehicle.drive,
         };
         (observation, context)
@@ -238,6 +246,19 @@ mod tests {
         assert!(obs.is_none());
         let (obs, _) = reader.read_with(10.1, || true, || Ok(b"{".to_vec()), &vehicle(10.1));
         assert!(obs.is_none());
+    }
+
+    #[test]
+    fn an_inactive_controller_does_not_imply_acc_cancel() {
+        let mut reader = Reader::new(true);
+        let mut car = vehicle(10.);
+        car.longitudinal_active = false;
+        for engaged in [true, false] {
+            car.selfdrive_enabled = engaged;
+            let (_, context) = reader.read_with(10., || true, || Ok(Vec::new()), &car);
+            assert!(context.valid && !context.enabled);
+            assert_eq!(context.selfdrive_enabled, engaged);
+        }
     }
 
     #[test]

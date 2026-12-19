@@ -173,6 +173,16 @@ pub struct SetSpeed<'a> {
     pub vehicle_navi_active: bool,
 }
 impl SetSpeed<'_> {
+    /// A live cruise target uses the same units as SET. Keep zero for a stop.
+    pub fn plan_target(&self, active: bool) -> Option<f64> {
+        self.cruise_target.filter(|target| {
+            active
+                && self.set_speed_kph > 0.
+                && self.set_speed_kph < 255.
+                && (0.0..255.0).contains(target)
+        })
+    }
+
     pub fn compute(&self) -> Override {
         if let Some(target) = self
             .cruise_target
@@ -206,5 +216,35 @@ impl SetSpeed<'_> {
             speed_color_mode: ColorMode::Default.code(),
             force_persist: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod plan_target_tests {
+    use super::SetSpeed;
+
+    #[test]
+    fn display_live_target_even_at_set_or_zero_and_never_substitute_desired_speed() {
+        let mut speed = SetSpeed {
+            cruise_target: Some(80.),
+            desired_speed: Some(40.),
+            source: "cam",
+            provider: "",
+            set_speed_kph: 80.,
+            max_label: "MAX",
+            vehicle_navi_active: false,
+        };
+        for target in [80., 46., 0., 82.] {
+            speed.cruise_target = Some(target);
+            assert_eq!(speed.plan_target(true), Some(target));
+            assert_eq!(speed.plan_target(false), None);
+        }
+        for invalid in [None, Some(-1.), Some(255.), Some(f64::NAN)] {
+            speed.cruise_target = invalid;
+            assert_eq!(speed.plan_target(true), None);
+        }
+        speed.cruise_target = Some(50.);
+        speed.set_speed_kph = 255.;
+        assert_eq!(speed.plan_target(true), None);
     }
 }

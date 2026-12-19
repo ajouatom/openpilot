@@ -345,7 +345,8 @@
                 "SignalAssistMode",
                 "NooSignalStop",
                 "LeadBrakeLights",
-                "TrafficStopDistanceAdjust"
+                "TrafficStopDistanceAdjust",
+                "TrafficStopGap"
               ]
             }
           ]
@@ -1457,6 +1458,23 @@
       "min": -600,
       "max": 600,
       "default": -150,
+      "unit": 100,
+      "display_unit": "distanceCm"
+    },
+    {
+      "group": "주행튜닝",
+      "name": "TrafficStopGap",
+      "title": "신호 정차 여유 거리(0)",
+      "descr": "앞차 없이 신호에 접근할 때 모델 정지점에서 남길 거리입니다. 0은 기존 차간 거리 연동입니다. 값이 작을수록 더 전진합니다. 실제 정지선까지의 거리는 다를 수 있습니다.",
+      "egroup": "LONG",
+      "etitle": "Traffic stop gap",
+      "edescr": "Gap to a predicted signal stop with no lead. 0 keeps the lead gap. Smaller positive values move the target forward. The actual line may differ.",
+      "cgroup": "纵向控制",
+      "ctitle": "信号停车预留距离",
+      "cdescr": "无前车时与预测停车点的间距。0 沿用跟车间距。正值越小，目标越靠前。实际停止线可能不同。",
+      "min": 0,
+      "max": 1000,
+      "default": 0,
       "unit": 100,
       "display_unit": "distanceCm"
     },

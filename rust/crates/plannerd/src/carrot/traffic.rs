@@ -106,7 +106,17 @@ impl CarrotPlanner {
         } else {
             match self.x_state {
                 XState::E2eStopped => {
+                    let driver_start = self.start_decision.as_ref().is_some_and(|d| d.driver_start);
+                    // A tap can retire the previous camera hold, but the
+                    // model still owns any independent stop it sees now.
                     if car.gas_pressed {
+                        // The pedal can arrive one cycle before longActive drops.
+                        // Preserve an owned camera stop until the release edge
+                        // without asserting a control veto during override.
+                        if !self.signal_stop_owned || !self.start_guard.holding() {
+                            self.x_state = XState::E2eCruise;
+                        }
+                    } else if driver_start && self.traffic_state != TrafficState::Red {
                         self.x_state = XState::E2eCruise;
                     } else if follow {
                         self.x_state = XState::Lead;

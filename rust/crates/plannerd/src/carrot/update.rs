@@ -300,10 +300,35 @@ impl CarrotPlanner {
             None => None,
         };
         self.signal_prepare(input, prepare_read);
+        self.signal_gap = self.approach_gap(input, hold_line);
         if let (Some(source), Some(decision)) = (signals, &self.prepare_decision) {
             source.record_prepare(decision)?;
         }
         Ok(cruise_kph)
+    }
+
+    // Keep the same reference during a held red frame. A lead handover,
+    // driver stop or launch guard takes priority over the signal-only gap.
+    fn approach_gap(&self, input: &Input<'_>, hold_line: bool) -> Option<f64> {
+        self.config.traffic_stop_gap.filter(|_| {
+            self.x_state == XState::E2eStop
+                && (self.traffic_state == TrafficState::Red || hold_line)
+                && !self.signal_detection_suspended
+                && !self.signal_stop_owned
+                && !self.start_guard.holding()
+                && self.stop_distance > 0.
+                && self.stop_distance < 300.
+                && self.user_stop_distance < 0.
+                && !self.paddle.stop
+                && self.soft_hold_active == 0
+                && !self.carrot_stay_stop
+                && !input.car.gas_pressed
+                && !input.car.brake_pressed
+                && input.car.v_ego > 0.1
+                && !input.radar.lead_one.status
+                && !input.radar.lead_two.status
+                && self.traffic_stop_model_lead_offset == 0.
+        })
     }
 
     pub fn following_time(

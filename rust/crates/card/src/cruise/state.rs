@@ -33,6 +33,10 @@ pub(super) struct CruiseState {
     pub _gas_pressed_value: f64,
     pub _gas_tok_timer: i64,
     pub _gas_tok: bool,
+    #[serde(skip)]
+    pub standstill_tap_pending: bool,
+    #[serde(skip)]
+    pub standstill_gas_tap_time: f64,
     pub _brake_pressed_count: i64,
     pub _soft_hold_count: i64,
     pub _soft_hold_active: i16,
@@ -171,6 +175,8 @@ impl CruiseState {
             _gas_pressed_value: 0.,
             _gas_tok_timer: 40,
             _gas_tok: false,
+            standstill_tap_pending: false,
+            standstill_gas_tap_time: 0.,
             _brake_pressed_count: 0,
             _soft_hold_count: 0,
             _soft_hold_active: 0,

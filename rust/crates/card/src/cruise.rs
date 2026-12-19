@@ -170,8 +170,9 @@ impl CruiseCarrot {
         };
         let cc = cc?;
         let control = sm.topic("carControl")?;
-        self.assistant_speed_valid =
+        let control_fresh =
             control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
+        self.assistant_speed_valid = control_fresh;
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
         // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
@@ -207,6 +208,7 @@ impl CruiseCarrot {
         }
         let previous_lat_enabled = self.s._lat_enabled;
         let mut speed = self.update_buttons(cs, cc.get_enabled(), self.s.v_cruise_kph, now)?;
+        self.update_standstill_gas_tap(cs, cc.get_enabled() && control_fresh, now)?;
         if self.assistant_speed.active() {
             // A speed request must not enable lateral control.
             self.s._lat_enabled = previous_lat_enabled;
@@ -359,6 +361,7 @@ impl CruiseCarrot {
     }
     pub fn project(&self, mut cs: car_state::Builder<'_>) -> Result<(), Error> {
         cs.set_log_carrot(self.s.log.as_str());
+        cs.set_standstill_gas_tap_time(self.s.standstill_gas_tap_time);
         cs.set_v_cruise(if self.s._paddle_decel_active {
             0.
         } else {

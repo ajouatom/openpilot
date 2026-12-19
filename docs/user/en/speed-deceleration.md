@@ -43,6 +43,12 @@ Holding cruise +/− moves to the next/previous 10 km/h boundary in metric mode 
 4. [Curves and turns](#curve-turn)
 5. [Traffic-light detection](#traffic-light)
 
+### Set speed and cruise target
+
+When engaged on comma four, `SET` shows the driver's set speed and `TGT` shows the current planned cruise target while the plan is valid and fresh. The vehicle can travel below both values while following a lead or stopping. The IONIQ 5 PE cluster shows `SET` with openpilot longitudinal control and non-PCM cruise.
+
+With cruise engaged, a tap that starts at standstill during an `E2eStopped` plan requests departure. Even if the plan changes before release, the same tap does not raise the set speed. Taps while driving follow `AutoGasTokSpeed` and the configured speed steps.
+
 ## The lowest candidate becomes the final desired speed
 
 The code collects several candidates and selects their minimum as `desired_speed`:
@@ -403,6 +409,18 @@ This uses the model's predicted path end and future speed changes, together with
 > While decelerating, mode `1` still has a branch that can cancel the stop plan after a green decision. It cannot be interpreted as “never use any departure judgment.”
 
 Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`), above roughly 20 degrees of steering angle, when the model lacks stop-path confidence, during selected strong-deceleration conditions, or when a lead is ahead of the stop target.
+
+### Accelerator tap at a signal stop
+
+After a red-light stop with cruise engaged, a short accelerator tap from standstill can request departure once if the camera has continued reporting without recognizing a signal color for at least 0.65 s. A fresh frame captured after pedal release and active longitudinal control are required within 0.25 s. This tap leaves the set speed unchanged.
+
+A renewed red light or a missing observation stream prevents this release. Lead, brake, independent hold and model stop decisions still apply. An unrecognized signal does not mean green. The driver must check the signal and path.
+
+### `TrafficStopGap`
+
+This is the margin to the predicted stop point when approaching a light with no lead. The default 0 uses `StopDistanceCarrot`. Values 100–1000 set a separate 1–10 m margin. The planner subtracts this margin after applying `TrafficStopDistanceAdjust`. A smaller positive margin moves the target forward.
+
+This setting does not apply during lead following, a confirmed stopped-vehicle match, pedal or paddle overrides, hold, or restart. The predicted endpoint may differ from the painted line. Keep the default until you have checked replay and stopping positions in a controlled environment.
 
 ### `TrafficStopDistanceAdjust`
 

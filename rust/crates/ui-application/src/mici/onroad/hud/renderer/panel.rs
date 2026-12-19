@@ -4,7 +4,7 @@ use crate::{
     onroad::hud::{
         common::{GREEN, WHITE},
         presentation::{self, SetSpeed},
-        slots::{self, Slot},
+        slots,
         style::{self, Anchor, Text},
     },
     paint::{color, Image},
@@ -122,18 +122,6 @@ impl Hud {
         } else {
             "--".into()
         };
-        let measured = text_layout::measure(draw, Font::Display, &set, 40.0, 0.0);
-        common::styled(
-            draw,
-            &set,
-            [
-                (x + width * 0.76 - f64::from(measured.x) * 0.5).trunc(),
-                (y + height * 0.33 - f64::from(measured.y) * 0.5).trunc(),
-            ],
-            40.0,
-            GREEN,
-            Anchor::LeftTop,
-        )?;
         let messages = self.context.messages.borrow();
         let man = messages::carrot_man(&messages.state)?;
         let source = man
@@ -141,7 +129,7 @@ impl Hud {
             .map_err(crate::Error::from)?
             .to_str()
             .map_err(crate::Error::from)?;
-        let override_ = SetSpeed {
+        let speeds = SetSpeed {
             cruise_target: Some(f64::from(
                 messages::longitudinal_plan(&messages.state)?.get_cruise_target(),
             )),
@@ -152,57 +140,73 @@ impl Hud {
             set_speed_kph: self.set_speed,
             max_label: &self.context.tr("MAX"),
             vehicle_navi_active: false,
-        }
-        .compute();
-        let mut curve = None;
-        if override_.active {
-            let family = slots::curve_family(&override_.label);
-            let (set, label, tint) = if self.debug_speed {
-                ("111".into(), "vturn".into(), color(255, 165, 0, 230))
-            } else {
-                (
-                    format!("{:.0}", override_.speed_kph * speed_scale),
-                    override_.label,
-                    match override_.speed_color_mode {
-                        2 => color(255, 165, 0, 230),
-                        3 => color(199, 125, 255, 230),
-                        4 => color(244, 172, 54, 230),
-                        _ => GREEN,
-                    },
-                )
-            };
-            if family {
-                curve = Some(Slot {
-                    value: set,
-                    label,
-                    color: tint,
-                });
-            } else {
-                for (text, size, ratio, shift) in
-                    [(&set, 40.0, 0.25, 0.0), (&label, 30.0, 0.10, -20.0)]
-                {
-                    let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
-                    common::styled(
-                        draw,
-                        text,
-                        [
-                            (x + width * 0.90 - f64::from(measured.x) * 0.5 + 50.0).trunc(),
-                            (y + height * ratio - f64::from(measured.y) * 0.5 + shift).trunc(),
-                        ],
-                        size,
-                        tint,
-                        Anchor::LeftTop,
-                    )?;
-                }
+        };
+        let plan = messages
+            .state
+            .topic("longitudinalPlan")
+            .map_err(crate::Error::from)?;
+        let target =
+            speeds.plan_target(self.engaged && self.cruise_set && plan.alive && plan.valid);
+        let reason = speeds.compute();
+        let reason_matches =
+            reason.active && target.is_some_and(|v| (v - reason.speed_kph).abs() < 0.5);
+        let tint = if reason_matches {
+            match reason.speed_color_mode {
+                2 => color(255, 165, 0, 230),
+                3 => color(199, 125, 255, 230),
+                4 => color(244, 172, 54, 230),
+                _ => GREEN,
+            }
+        } else {
+            WHITE
+        };
+        let target_text = if self.debug_speed {
+            Some("111".to_owned())
+        } else {
+            target.map(|v| format!("{:.0}", v * speed_scale))
+        };
+        let right = x + width * 0.90 + 50.0;
+        for (value, label, cx, ink) in [
+            (Some(set.as_str()), "SET", x + width * 0.76, GREEN),
+            (target_text.as_deref(), "TGT", right, tint),
+        ] {
+            let Some(value) = value else { continue };
+            for (text, size, cy) in [(value, 40.0, y + height * 0.25), (label, 22.0, y - 6.0)] {
+                let measured = text_layout::measure(draw, Font::Display, text, size, 0.0);
+                common::styled(
+                    draw,
+                    text,
+                    [
+                        (cx - f64::from(measured.x) * 0.5).trunc(),
+                        (cy - f64::from(measured.y) * 0.5).trunc(),
+                    ],
+                    size,
+                    ink,
+                    Anchor::LeftTop,
+                )?;
             }
         }
-        let curve = curve.or_else(|| {
-            slots::navi_curve(
-                man.get_vehicle_navi_curve_current_speed(),
-                man.get_vehicle_navi_curve_is_ramp(),
-                speed_scale,
-            )
+        // Reserve the third column for a distinct curve preview or the reason.
+        let curve = slots::navi_curve(
+            man.get_vehicle_navi_curve_current_speed(),
+            man.get_vehicle_navi_curve_is_ramp(),
+            speed_scale,
+        )
+        .filter(|slot| {
+            !reason_matches
+                || !slots::curve_family(&reason.label)
+                || Some(&slot.value) != target_text.as_ref()
         });
+        if reason_matches {
+            common::styled(
+                draw,
+                &reason.label,
+                [right + 83.0, y + if curve.is_some() { 66.0 } else { 27.0 }],
+                20.0,
+                tint,
+                Anchor::Center,
+            )?;
+        }
         if let Some(slot) = curve {
             for (text, size, ratio, shift) in [
                 (&slot.value, 34.0, 0.25, 0.0),

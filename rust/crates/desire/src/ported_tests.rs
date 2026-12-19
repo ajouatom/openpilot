@@ -107,3 +107,92 @@ fn a_lamp_that_is_already_on_owns_nothing() {
         assert_eq!(owned_again, refreshed, "lamp {lamp}");
     }
 }
+
+fn kick_road() -> (DesireHelper, Input) {
+    let mut road = three_lanes();
+    road.indicator.valid = true;
+    road.indicator.config = Some(crate::types::IndicatorConfig {
+        kick: true,
+        kick_model: true,
+        ..Default::default()
+    });
+    road.car.turn_signal_driver_valid = true;
+    let mut helper = DesireHelper::new(true, None).with_kick_stalk(true);
+    for _ in 0..20 {
+        step(&mut helper, &road);
+    }
+    (helper, road)
+}
+
+#[test]
+fn unowned_kick_needs_a_real_press_even_with_matching_torque() {
+    let (mut helper, mut road) = kick_road();
+    road.car.right_blinker = true;
+    // Independent lever support alone must never enable remote requests.
+    road.indicator.bluetooth_lane = 2;
+    road.car.steering_pressed = true;
+    road.car.steering_torque = -550.;
+    for _ in 0..25 {
+        assert_eq!(step(&mut helper, &road), State::Off);
+    }
+    road.car.turn_signal_driver_valid = false;
+    road.car.stalk_counts[1] += 1;
+    assert_eq!(step(&mut helper, &road), State::Off);
+    road.car.turn_signal_driver_valid = true;
+    assert_eq!(step(&mut helper, &road), State::Off);
+    // A short press and release can land in a single batch with the lamp already lit.
+    road.car.stalk_counts[1] += 1;
+    assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+    assert_eq!(step(&mut helper, &road), State::Starting);
+}
+
+#[test]
+fn a_held_kick_lever_keeps_the_next_lane_torque_and_queue_rules() {
+    for request in ["held", "dropout", "fresh", "queued"] {
+        let (mut helper, mut road) = kick_road();
+        road.car.left_blinker = true;
+        road.car.turn_signal_driver_direction = 1;
+        road.car.stalk_counts[0] = 1;
+        road.car.blinker_lever = 2;
+        road.car.steering_pressed = true;
+        road.car.steering_torque = 480.;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+        road.lane_change_prob = 0.;
+        for _ in 0..15 {
+            if step(&mut helper, &road) == State::Finishing {
+                break;
+            }
+        }
+        assert_eq!(helper.lane_change_state, State::Finishing);
+        for _ in 0..10 {
+            step(&mut helper, &road);
+        }
+        road.car.steering_pressed = false;
+        road.car.steering_torque = 0.;
+        if request == "queued" {
+            road.car.stalk_counts[0] += 1;
+        }
+        for _ in 0..10 {
+            step(&mut helper, &road);
+        }
+        assert_eq!(helper.lane_change_state, State::PreLaneChange, "{request}");
+        if request == "dropout" {
+            road.car.left_blinker = false;
+            assert_eq!(step(&mut helper, &road), State::Off);
+            road.car.left_blinker = true;
+            assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+        }
+        if request != "queued" {
+            // A held lever alone is still waiting, even across a lost flash.
+            assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+            if request == "fresh" {
+                road.car.stalk_counts[0] += 1;
+            } else {
+                road.car.steering_pressed = true;
+                road.car.steering_torque = 480.;
+            }
+        }
+        assert_eq!(step(&mut helper, &road), State::Starting, "{request}");
+    }
+}

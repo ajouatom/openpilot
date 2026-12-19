@@ -1,5 +1,8 @@
+use super::transport::SERVICE_MAX_AGE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const OBSERVATION_MAX_AGE: f64 = 0.65;
 
 #[derive(Clone, Debug, Deserialize)]
 struct Track {
@@ -26,6 +29,9 @@ pub struct Decision {
     pub released: bool,
     pub reason: String,
     pub green_confirmed: bool,
+    /// A single driver request is not evidence that the light turned green.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub driver_start: bool,
 }
 #[derive(Debug)]
 pub struct Guard {
@@ -44,6 +50,8 @@ pub struct Guard {
     green_evidence: bool,
     last_now: f64,
     cooldown: f64,
+    last_override: Option<f64>,
+    unrecognized_since: Option<f64>,
 }
 /// A stopped-car veto owns only the stop/creep phase, up to 5 km/h.
 pub fn departed_signal_stop(speed: f64) -> bool {
@@ -68,10 +76,12 @@ impl Default for Guard {
             green_evidence: false,
             last_now: f64::NEG_INFINITY,
             cooldown: f64::NEG_INFINITY,
+            last_override: None,
+            unrecognized_since: None,
         }
     }
 }
-fn front(b: [f64; 4]) -> bool {
+fn valid_box(b: [f64; 4]) -> bool {
     b.iter().all(|v| v.is_finite())
         && 0. <= b[0]
         && b[0] < b[2]
@@ -79,6 +89,9 @@ fn front(b: [f64; 4]) -> bool {
         && 0. <= b[1]
         && b[1] < b[3]
         && b[3] <= 760.
+}
+fn front(b: [f64; 4]) -> bool {
+    valid_box(b)
         && (0.3..=0.75).contains(&((b[0] + b[2]) / 2688.))
         && (0.08..=0.55).contains(&((b[1] + b[3]) / 1520.))
 }
@@ -207,6 +220,9 @@ impl Guard {
         None
     }
     fn observe(&mut self, now: f64, value: Option<&Value>) -> &'static str {
+        // Only consecutive, valid observer frames count as loss of color.
+        // A missing service, a camera restart or invalid data breaks the run.
+        let previous_unknown = self.unrecognized_since.take();
         let Some(value) = value.filter(|v| match v {
             Value::Null => false,
             Value::Bool(v) => *v,
@@ -222,7 +238,7 @@ impl Guard {
             self.reset_votes();
             return "malformed";
         };
-        if !ts.is_finite() || !(0. ..=0.65).contains(&(now - ts)) {
+        if !ts.is_finite() || !(0. ..=OBSERVATION_MAX_AGE).contains(&(now - ts)) {
             self.reset_votes();
             return "stale_or_future";
         }
@@ -251,6 +267,9 @@ impl Guard {
             self.anchors.clear();
         }
         if ts <= self.timestamp || frame <= self.frame {
+            if ts == self.timestamp && frame == self.frame {
+                self.unrecognized_since = previous_unknown;
+            }
             return "repeated_or_reordered";
         }
         let gap = ts - self.timestamp;
@@ -261,6 +280,7 @@ impl Guard {
             self.reset_votes();
             return "malformed";
         };
+        let mut unrecognized = true;
         for value in values {
             if value.get("box").is_none() {
                 self.reset_votes();
@@ -270,8 +290,11 @@ impl Guard {
                 .get("box")
                 .and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok())
             else {
+                unrecognized = false;
                 continue;
             };
+            unrecognized &=
+                valid_box(bounds) && value.get("raw").and_then(Value::as_str) == Some("unknown");
             if !front(bounds) {
                 continue;
             }
@@ -288,6 +311,14 @@ impl Guard {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             });
+        }
+        // Empty tracks are a valid observation. Invalid boxes are not.
+        if unrecognized {
+            self.unrecognized_since = if gap <= OBSERVATION_MAX_AGE {
+                previous_unknown.or(Some(ts))
+            } else {
+                Some(ts)
+            };
         }
         let group = self.group(&tracks, ts, gap);
         let candidates: Vec<_> = tracks
@@ -360,12 +391,54 @@ impl Guard {
                 Some(v)
             }
         }
-        serde_json::json!({"hold":self.hold,"warned":self.warned,"session":self.session,"box":self.bounds,
+        let mut state = serde_json::json!({"hold":self.hold,"warned":self.warned,"session":self.session,"box":self.bounds,
             "frame":self.frame,"timestamp":self.timestamp,"pending":pending(&self.pending),"since":self.since,"count":self.count,
             "red_anchors":self.anchors.iter().map(|a|serde_json::json!({"box":a.bounds,"id":a.id,"red":a.red,"pending":pending(&a.pending),"count":a.count,"since":a.since})).collect::<Vec<_>>(),
             "track_id":self.track_id,"release_authorized":self.release_authorized,"green_evidence":self.green_evidence,
-            "last_now":self.last_now,"cooldown":self.cooldown})
+            "last_now":self.last_now,"cooldown":self.cooldown});
+        if let Some(t) = self.last_override {
+            state["last_override"] = Value::from(t);
+        }
+        state
     }
+    /// A gas override drops longActive even though ACC is still engaged.
+    /// Keep only a confirmed red, without carrying green votes across the
+    /// handover. The controller may consume the last inactive plan on release.
+    pub(crate) fn update_vehicle(&mut self, input: &Input, acc_engaged: bool) -> Decision {
+        // Bound the inactive tail from the last pedal sample, not from each
+        // inactive frame. Use the same freshness window as carControl.
+        let handover = !input.enabled
+            && self
+                .last_override
+                .is_some_and(|t| (0. ..=SERVICE_MAX_AGE).contains(&(input.now - t)));
+        if self.hold
+            && acc_engaged
+            && input.drive
+            && input.valid
+            && input.speed.is_finite()
+            && !departed_signal_stop(input.speed)
+            && (0. ..=SERVICE_MAX_AGE).contains(&(input.now - self.last_now))
+            && (input.gas || handover)
+        {
+            if input.gas {
+                self.last_override = Some(input.now);
+            }
+            self.last_now = input.now;
+            // Read the real observer during override. The published color is
+            // intentionally zero when longitudinal control is inactive.
+            self.observe(input.now, input.observation.as_ref());
+            self.reset_votes();
+            self.warned = false;
+            return Decision {
+                hold: !input.enabled,
+                reason: "pedal_override".into(),
+                ..Decision::default()
+            };
+        }
+        self.last_override = None;
+        self.update(input)
+    }
+
     pub fn update(&mut self, input: &Input) -> Decision {
         let Input {
             now,
@@ -417,6 +490,7 @@ impl Guard {
             return decision(false, "departed_stop");
         }
         if !now.is_finite() || now < self.last_now {
+            self.unrecognized_since = None;
             self.pending.clear();
             self.count = 0;
             self.bounds = None;
@@ -431,6 +505,7 @@ impl Guard {
             return decision(false, "driver_cooldown");
         }
         if !valid || !speed.is_finite() {
+            self.unrecognized_since = None;
             self.reset_votes();
             return decision(self.hold, "invalid_context");
         }
@@ -439,6 +514,26 @@ impl Guard {
             return decision(false, "moving_no_entry");
         }
         let evidence = self.observe(now, input.observation.as_ref());
+        let tap = input.standstill_tap_time;
+        if self.hold
+            && tap > 0.
+            && (0. ..=SERVICE_MAX_AGE).contains(&(now - tap))
+            && self.timestamp >= tap
+            && (0. ..=SERVICE_MAX_AGE).contains(&(now - self.timestamp))
+            && self
+                .unrecognized_since
+                .is_some_and(|since| tap - since >= OBSERVATION_MAX_AGE)
+            && matches!(evidence, "unconfirmed" | "repeated_or_reordered")
+        {
+            // Give the ordinary departure state machine one driver edge.
+            // No green authorization, gas cooldown or release of future reds.
+            self.reset();
+            return Decision {
+                driver_start: true,
+                reason: "driver_tap".into(),
+                ..Decision::default()
+            };
+        }
         let mut released = false;
         let green = ["green", "green_group", "green_transition"].contains(&evidence);
         if evidence != "repeated_or_reordered" {
@@ -460,10 +555,11 @@ impl Guard {
             warn,
             released,
             reason: evidence.into(),
+            driver_start: false,
             green_confirmed: self.release_authorized
                 && self.green_evidence
                 && !self.hold
-                && (0. ..=0.65).contains(&(now - self.timestamp)),
+                && (0. ..=OBSERVATION_MAX_AGE).contains(&(now - self.timestamp)),
         }
     }
 }
@@ -477,6 +573,8 @@ pub struct Input {
     pub gas: bool,
     pub speed: f64,
     pub departure: bool,
+    #[serde(default)]
+    pub standstill_tap_time: f64,
 }
 pub fn observation_color(input: &Input) -> u8 {
     if !(input.enabled && input.valid && input.drive && input.now.is_finite()) {
@@ -488,7 +586,7 @@ pub fn observation_color(input: &Input) -> u8 {
     let Some(ts) = value.get("timestamp").and_then(super::transport::numeric) else {
         return 0;
     };
-    if !ts.is_finite() || !(0. ..=0.65).contains(&(input.now - ts)) {
+    if !ts.is_finite() || !(0. ..=OBSERVATION_MAX_AGE).contains(&(input.now - ts)) {
         return 0;
     }
     let Some(tracks) = value.get("tracks").and_then(Value::as_array) else {
@@ -512,4 +610,110 @@ pub fn observation_color(input: &Input) -> u8 {
         }
     }
     color
+}
+
+#[cfg(test)]
+mod pedal_tests {
+    use super::*;
+
+    fn sample(now: f64, speed: f64, gas: bool, color: &str) -> Input {
+        Input {
+            now,
+            speed,
+            enabled: !gas,
+            drive: true,
+            valid: true,
+            gas,
+            departure: true,
+            standstill_tap_time: 0.,
+            observation: Some(serde_json::json!({
+                "timestamp": now, "frame_id": (now * 1000.) as i64, "session": "road",
+                "tracks": [{"box":[640,250,680,270],"raw":color}]
+            })),
+        }
+    }
+
+    fn stopped() -> Guard {
+        let mut guard = Guard::default();
+        for t in [0., 0.2, 0.4] {
+            guard.update_vehicle(&sample(t, 0., false, "red"), true);
+        }
+        assert!(guard.holding());
+        guard
+    }
+
+    #[test]
+    fn pedal_yields_control_then_recovers_only_the_confirmed_stop() {
+        let mut guard = stopped();
+        for t in [0.5, 0.7, 0.9, 1.] {
+            let decision = guard.update_vehicle(&sample(t, 0.1, true, "green"), true);
+            assert!(decision.hold && !decision.warn && !decision.green_confirmed);
+        }
+        let mut handover = sample(1.05, 0.5, false, "red");
+        handover.enabled = false;
+        assert!(guard.update_vehicle(&handover, true).hold);
+        let d = guard.update_vehicle(&sample(1.1, 0.60, false, "red"), true);
+        assert!(d.hold && d.warn && !d.green_confirmed);
+        let mut missing = sample(1.2, 0.5, false, "red");
+        missing.observation = None;
+        assert!(guard.update_vehicle(&missing, true).hold);
+        let mut stale = sample(1.25, 0., false, "green");
+        stale.observation.as_mut().unwrap()["timestamp"] = serde_json::json!(0.);
+        let d = guard.update_vehicle(&stale, true);
+        assert!(d.hold && !d.green_confirmed);
+        for t in [1.3, 1.7] {
+            assert!(
+                guard
+                    .update_vehicle(&sample(t, 0., false, "green"), true)
+                    .hold
+            );
+        }
+        let green = guard.update_vehicle(&sample(2.1, 0., false, "green"), true);
+        assert!(green.green_confirmed && green.released && !green.hold);
+    }
+
+    #[test]
+    fn active_driver_and_expired_handover_get_no_veto() {
+        let mut guard = stopped();
+        let mut pedal = sample(0.5, 0.1, true, "red");
+        pedal.enabled = true;
+        assert!(!guard.update_vehicle(&pedal, true).hold);
+        assert!(guard.holding());
+        let mut handover = sample(0.7, 0.6, false, "red");
+        handover.enabled = false;
+        assert!(guard.update_vehicle(&handover, true).hold);
+        handover.now = 0.8;
+        assert!(!guard.update_vehicle(&handover, true).hold);
+        assert!(!guard.holding());
+    }
+
+    #[test]
+    fn no_hold_in_free_creep_or_after_departure_cancel_or_invalid_override() {
+        for (speed, engaged, valid, drive) in [
+            (1.5, true, true, true),
+            (0.1, false, true, true),
+            (0.1, true, false, true),
+            (0.1, true, true, false),
+        ] {
+            let mut guard = stopped();
+            let mut pedal = sample(0.5, speed, true, "red");
+            pedal.valid = valid;
+            pedal.drive = drive;
+            assert!(!guard.update_vehicle(&pedal, engaged).hold);
+            assert!(!guard.holding());
+            assert!(
+                !guard
+                    .update_vehicle(&sample(0.6, 0.60, false, "red"), true)
+                    .hold
+            );
+        }
+        let mut guard = Guard::default();
+        for t in [0.5, 0.7, 0.9] {
+            assert!(
+                !guard
+                    .update_vehicle(&sample(t, 0.60, false, "red"), true)
+                    .hold
+            );
+        }
+    }
 }

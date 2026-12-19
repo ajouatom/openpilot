@@ -118,7 +118,44 @@ impl CarrotPlanner {
             return false;
         };
         let context = &s.context;
+        // card samples the short press at 100 Hz. Consume its release once
+        // on handover, never after another stop, brake or lead took priority.
+        let tap = input.car.standstill_gas_tap_time;
+        let mut standstill_tap_time = 0.;
+        if tap.is_finite() && tap > self.last_signal_tap {
+            let eligible = self.signal_stop_owned
+                && self.x_state == XState::E2eStopped
+                && self.soft_hold_active == 0
+                && !self.carrot_stay_stop
+                && self.user_stop_distance < 0.
+                && !self.paddle.stop
+                && !input.car.paddle_stop_active
+                && !input.car.brake_pressed
+                && !input.car.gas_pressed
+                && !input.radar.lead_one.status
+                && !input.radar.lead_two.status
+                && !self.signal_detection_suspended
+                && context.selfdrive_enabled
+                && context.valid
+                && context.drive
+                && (0. ..=crate::signal::transport::SERVICE_MAX_AGE).contains(&(context.now - tap));
+            // Don't decide from a frame captured before the release. Wait
+            // at most one service freshness window for the next camera frame.
+            let current_frame = s
+                .observation
+                .as_ref()
+                .and_then(|o| o.get("timestamp"))
+                .and_then(Value::as_f64)
+                .is_some_and(|ts| ts >= tap && ts <= context.now);
+            if !eligible || s.observation.is_none() {
+                self.last_signal_tap = tap;
+            } else if context.enabled && current_frame {
+                self.last_signal_tap = tap;
+                standstill_tap_time = tap;
+            }
+        }
         let request = start::Input {
+            standstill_tap_time,
             now: context.now,
             observation: s.observation.clone(),
             enabled: context.enabled && !self.signal_detection_suspended,
@@ -131,13 +168,22 @@ impl CarrotPlanner {
                 || !self.stopping(),
         };
         self.signal_observation_color = start::observation_color(&request);
-        let mut decision = self.start_guard.update(&request);
+        let mut decision = self.start_guard.update_vehicle(
+            &request,
+            context.selfdrive_enabled
+                && !self.signal_detection_suspended
+                && !input.car.brake_pressed,
+        );
         if lead_follow && decision.hold {
             self.start_guard.clear_unemitted_warning();
             decision = start::Decision {
                 reason: "lead_follow".into(),
                 ..start::Decision::default()
             };
+        }
+        if decision.driver_start {
+            // The camera latch was retired. A model stop may still apply.
+            self.signal_stop_owned = false;
         }
         if decision.green_confirmed
             && input.car.v_ego < 5. / 3.6
@@ -168,6 +214,8 @@ impl CarrotPlanner {
         if decision.warn {
             self.insert_signal_event(EventName::AudioRefuse);
         }
+        // The inactive handover plan and its MPC input must agree about
+        // ownership. The accelerator remains under the driver's control.
         let hold = decision.hold;
         self.start_decision = Some(decision);
         hold

@@ -67,6 +67,9 @@ pub struct DesireHelper {
     pub atc_dashed: DashedConfirm,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
+    /// A flash after a lamp dropout still belongs to the held lever.
+    #[serde(skip)]
+    last_lane_stalk: u8,
     #[serde(skip)]
     queued_lane_change: u8,
     /// joongyu01/carrot-wip-dev: a double one-touch asks for a second lane
@@ -97,11 +100,12 @@ pub struct DesireHelper {
     /// any non-passive car, or a Kick car).
     #[serde(skip)]
     pub indicator_supported: bool,
-    /// carrot `kick_supported`: the panda may kick the lamp itself
-    /// (HyundaiSafetyFlags.CANFD_BLINKER_KICK); the lamp is then read through
-    /// the verified lever while it is masked.
+    /// Kick observers and journal-based TBT / Bluetooth authorizations.
     #[serde(skip)]
     pub kick_supported: bool,
+    /// Independently verified stalk. Does not authorize remote requests.
+    #[serde(skip)]
+    kick_stalk: bool,
     #[serde(skip)]
     pub indicator_config: IndicatorConfig,
     #[serde(skip)]
@@ -213,6 +217,7 @@ impl Default for DesireHelper {
             atc_lamp_conflict: 0,
             atc_dashed: DashedConfirm::default(),
             stalk_counts: None,
+            last_lane_stalk: 0,
             queued_lane_change: 0,
             double_tap: DoubleTap::default(),
             lane_change_double: false,
@@ -225,6 +230,7 @@ impl Default for DesireHelper {
             lever_turn: false,
             indicator_supported: false,
             kick_supported: false,
+            kick_stalk: false,
             indicator_config: IndicatorConfig::default(),
             boundary_indicator: BoundaryIndicator::new(
                 None,
@@ -266,6 +272,13 @@ impl DesireHelper {
     /// carrot `DesireHelper(kick_supported=...)`: also runs the observers.
     pub fn with_kick(mut self, kick: bool) -> Self {
         self.kick_supported = kick;
+        self.with_kick_stalk(kick)
+    }
+
+    /// Use an independent stalk for driver intent without enabling new
+    /// sources of lane-change requests.
+    pub fn with_kick_stalk(mut self, supported: bool) -> Self {
+        self.kick_stalk = supported;
         self
     }
 
@@ -609,6 +622,10 @@ impl DesireHelper {
         }
         preparation.unwrap_or((0, ""))
     }
+    fn kick_uses_stalk(&self) -> bool {
+        self.kick_stalk && (self.indicator_config.kick || self.boundary_indicator.blocked != 0)
+    }
+
     /// Side of a lever press since the last update. The lamp cannot show a press while
     /// already flashing; the counters can, and never miss a press between updates.
     fn stalk_press(&mut self, car: &crate::types::Car, valid: bool) -> u8 {
@@ -616,7 +633,7 @@ impl DesireHelper {
         let Some(last) = self.stalk_counts.replace(counts) else {
             return 0;
         };
-        if self.tesla.enabled || (self.kick_supported && self.boundary_indicator.blocked != 0) {
+        if self.tesla.enabled || self.kick_uses_stalk() {
             let (left, right) = (counts[0] != last[0], counts[1] != last[1]);
             if (car.left_blinker && car.right_blinker)
                 || !valid
@@ -807,15 +824,26 @@ impl DesireHelper {
         // joongyu01/carrot-wip-dev `_update_driver_blinker`: a lamp the comma
         // journalled as its own is never the driver's, whatever lit it.
         let lamp = self.boundary_indicator.filter_lamp(raw_lamps);
-        // carrot 6393f9518: on a Kick car the verified lever, not the masked
-        // lamp, says what the driver asked for while the lamp is owned.
-        let driver_input_valid = !self.kick_supported || (input.indicator.valid && car.can_valid);
-        let kick_masked = self.kick_supported && self.boundary_indicator.blocked != 0;
-        let mut driver = if self.tesla.enabled || kick_masked {
-            let driver_lamps = if self.kick_supported { raw_lamps } else { lamp };
-            self.tesla_driver(car, lamp, driver_lamps, driver_input_valid)
+        // The driver's lane-crossing Kick sends its lamp without a journal.
+        // Require independent stalk evidence even when the mask is empty.
+        let driver_input_valid = !self.kick_stalk || (input.indicator.valid && car.can_valid);
+        let mut driver = if self.tesla.enabled || self.kick_uses_stalk() {
+            let driver_lamps = if self.kick_stalk { raw_lamps } else { lamp };
+            // Grace bridges a press to its first flash only. Once a
+            // confirmed lamp goes dark it cannot lend its press to a Kick.
+            if self.kick_stalk && raw_lamps == 0 && self.driver_blinker_state != 0 {
+                self.tesla.manual_grace = 0.;
+            }
+            let verified = self.tesla_driver(car, lamp, driver_lamps, driver_input_valid);
+            // Keep the existing lamp edge for ordinary presses. A masked
+            // lamp still permits the verified lever to override ownership.
+            if self.kick_stalk && self.boundary_indicator.blocked == 0 && verified != lamp {
+                0
+            } else {
+                verified
+            }
         } else {
-            if self.kick_supported {
+            if self.kick_stalk {
                 self.tesla.manual_direction = 0;
                 self.tesla.manual_grace = 0.;
                 self.tesla.driver_counts = Some(car.stalk_counts);
@@ -834,7 +862,7 @@ impl DesireHelper {
         } else {
             0
         };
-        if requested != 0
+        let authorized_remote = requested != 0
             && driver_input_valid
             && raw_lamps == requested
             && driver == 0
@@ -843,8 +871,8 @@ impl DesireHelper {
             && (self.bluetooth_lane_signal != 0 || !car.steering_pressed)
             && car.blinker_lever == 0
             && car.turn_signal_driver_valid
-            && car.turn_signal_driver_direction == 0
-        {
+            && car.turn_signal_driver_direction == 0;
+        if authorized_remote {
             driver = requested;
             self.tbt_lane_input = self.tbt_lane_signal && self.bluetooth_lane_signal == 0;
         }
@@ -853,12 +881,17 @@ impl DesireHelper {
         let mut driver_enabled = matches!(driver, 1 | 2) && self.config.need_torque >= 0;
         let previous_state = self.lane_change_state;
         let physical_stalk_press = self.stalk_press(car, driver_input_valid);
-        let stalk_press = if self.kick_supported && car.turn_signal_driver_valid {
+        let stalk_press = if self.kick_stalk && car.turn_signal_driver_valid {
             physical_stalk_press
         } else {
             self.boundary_indicator.filter_lamp(physical_stalk_press)
         };
         let lever = car.blinker_lever;
+        // During a change only the crossing, finishing and double-tap
+        // queue rules below may authorize another lane.
+        if stalk_press != 0 && matches!(previous_state, State::Off | State::PreLaneChange) {
+            self.last_lane_stalk = 0;
+        }
         self.double_tap.press(stalk_press, lever, self.frame);
         let forced_turn = self.lever_forced_turn.update(lever, car.blinker_lamp);
         if self.lever_wait.update(
@@ -987,6 +1020,11 @@ impl DesireHelper {
         }
         let mut enabled = driver_enabled || atc_enabled;
         let blinker = if driver_enabled { driver } else { atc };
+        let held_stalk = self.kick_uses_stalk()
+            && driver_enabled
+            && self.last_lane_stalk == blinker
+            && self.queued_lane_change != blinker
+            && !authorized_remote;
         let side = match blinker {
             1 => Some(&self.left),
             2 => Some(&self.right),
@@ -1231,7 +1269,9 @@ impl DesireHelper {
                             self.lane_change_ll_prob = 1.0;
                             self.lane_change_delay = self.config.delay_tenths * 0.1;
                             self.auto_lane_change_enable = last_lane(side);
-                            self.next_lane_change = false;
+                            // On a lamp dropout, resume the same torque/queue
+                            // policy as a continuous lever through Finishing.
+                            self.next_lane_change = held_stalk;
                         }
                     }
                     State::PreLaneChange => {
@@ -1391,6 +1431,9 @@ impl DesireHelper {
                                         // kicked lamp must never read back as
                                         // the driver's blinker.
                                         self.boundary_indicator.own(now, blinker);
+                                    }
+                                    if self.kick_uses_stalk() && driver_enabled {
+                                        self.last_lane_stalk = blinker;
                                     }
                                     self.lane_change_state = State::Starting;
                                 }

@@ -180,9 +180,9 @@ pub fn run(
                 None
             },
         )
-        // joongyu01/carrot-wip-dev modeld.py passes no kick_supported: its Kick
-        // has its own path, so the lamp is read like any car's.
-        .with_kick(false)
+        // Only the Kick variant with an independent, verified lever can
+        // distinguish a driver press from its own lane-crossing lamp.
+        .with_kick_stalk(support.kick)
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)
         .with_assistant(&fingerprint, native_voice),
     );

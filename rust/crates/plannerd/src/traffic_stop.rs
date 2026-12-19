@@ -108,6 +108,22 @@ pub fn distance_adjust(configured: f64, speed: f64, model_lead_offset: f64) -> f
     }
 }
 
+/// Blend in the signal's coordinate system. Keep the gap beside its
+/// obstacle until the MPC selects a candidate for each prediction stage.
+pub(crate) fn signal_obstacle(
+    stop: f64,
+    cruise: f64,
+    adjustment: f64,
+    lead_gap: f64,
+    signal_gap: Option<f64>,
+) -> Result<(f64, f64), Error> {
+    let Some(gap) = signal_gap else {
+        return Ok((obstacle_distance(stop, cruise, adjustment)?, lead_gap));
+    };
+    let reference = cruise - (lead_gap - gap);
+    Ok((obstacle_distance(stop, reference, adjustment)?, gap))
+}
+
 pub fn obstacle_distance(stop: f64, cruise: f64, adjustment: f64) -> Result<f64, Error> {
     let signal = maximum(0., stop + adjustment);
     let cruise = maximum(0., cruise);
@@ -122,6 +138,29 @@ pub fn obstacle_distance(stop: f64, cruise: f64, adjustment: f64) -> Result<f64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_gap_blends_in_signal_coordinates_and_clamps_the_obstacle() -> Result<(), Error> {
+        for stop in [1., 9.65, 51.49, 51.5, 51.51, 58., 100.] {
+            let old = obstacle_distance(stop, 84., -1.5)?;
+            for gap in [None, Some(4.)] {
+                let (x, gap) = signal_obstacle(stop, 84., -1.5, 4., gap)?;
+                assert_eq!(x.to_bits(), old.to_bits());
+                assert_eq!(gap, 4.);
+            }
+            for gap in [3., 4.] {
+                let expected = obstacle_distance(stop, 80. + gap, -1.5)?;
+                for lead in [2., 4., 6.] {
+                    assert_eq!(
+                        signal_obstacle(stop, 80. + lead, -1.5, lead, Some(gap))?,
+                        (expected, gap),
+                    );
+                }
+            }
+        }
+        assert_eq!(signal_obstacle(1., 5., -1.5, 4., Some(6.))?, (0., 6.));
+        Ok(())
+    }
 
     #[test]
     fn a_match_needs_five_camera_observations_and_a_live_lead_cancels_it() -> Result<(), Error> {

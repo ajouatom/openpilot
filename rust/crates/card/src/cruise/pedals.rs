@@ -142,6 +142,47 @@ impl CruiseCarrot {
         }
         Ok(())
     }
+    // carControl.enabled survives the pedal override; longActive does not.
+    // Publish the release time so the 20 Hz planner need not see the 10 ms tap flag.
+    pub(super) fn update_standstill_gas_tap(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        engaged: bool,
+        now: f64,
+    ) -> Result<(), Error> {
+        if !engaged
+            || !self.s._cruise_available
+            || self.s._cruise_cancel_state
+            || self.s._activate_cruise < 0
+            || self.s.disengage_on_accelerator
+            || self.s._hold_interlock_active
+            || cs.get_brake_pressed()
+            || !cs.get_can_valid()
+            || cs.get_can_timeout()
+            || cs.get_gear_shifter()? != car_state::GearShifter::Drive
+            || !now.is_finite()
+            || now <= 0.
+            || cs
+                .get_button_events()?
+                .iter()
+                .any(|b| matches!(b.get_type(), Ok(car_state::button_event::Type::Cancel)))
+        {
+            self.s.standstill_tap_pending = false;
+            self.s.standstill_gas_tap_time = 0.;
+        } else if self.s._gas_pressed_count == 1 {
+            // Capture E2eStopped on the down edge. The pedal override can
+            // already have moved xState to E2eCruise before the up edge.
+            self.s.standstill_tap_pending = cs.get_standstill() && self.s.x_state == 5;
+            self.s.standstill_gas_tap_time = 0.;
+        } else if self.s._gas_pressed_count == -1 {
+            if self.s.standstill_tap_pending && self.s._gas_tok {
+                self.s.standstill_gas_tap_time = now;
+            }
+            self.s.standstill_tap_pending = false;
+        }
+        Ok(())
+    }
+
     pub(super) fn update_cruise_state(
         &mut self,
         cs: car_state::Reader<'_>,
@@ -179,7 +220,9 @@ impl CruiseCarrot {
                 if ego.value > speed.value {
                     speed = ego;
                 }
-            } else {
+            } else if !self.s.standstill_tap_pending {
+                // A departure tap belongs to the planner. All other taps
+                // keep the driver's configured threshold and speed steps.
                 speed = self.desired(speed)?;
             }
         } else if self.s._gas_pressed_count == -1 {
@@ -525,6 +568,164 @@ pub(super) mod tests {
             writes: Vec::new(),
             prints: Vec::new(),
         }
+    }
+
+    #[test]
+    fn standstill_tap_reaches_the_planner_after_the_release_frame() {
+        use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
+        use openpilot_messaging::state::State;
+
+        let mut c = cruise();
+        c.s.x_state = 5;
+        let mut sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        cs.set_can_valid(true);
+        cs.set_gear_shifter(car_state::GearShifter::Drive);
+        cs.reborrow().init_cruise_state().set_available(true);
+        let mut tick = |cs: &mut car_state::Builder<'_>, now: f64, enabled: bool, gas: bool| {
+            let mut control = capnp::message::Builder::new_default();
+            let mut event = control.init_root::<event::Builder<'_>>();
+            event.set_valid(true);
+            let mut cc = event.init_car_control();
+            cc.set_enabled(enabled);
+            cc.set_long_active(enabled && !gas);
+            sm.update(now, &[capnp::serialize::write_message_to_words(&control)])
+                .unwrap();
+            cs.set_gas_pressed(gas);
+            c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                .unwrap();
+            c.project(cs.reborrow()).unwrap();
+            cs.reborrow_as_reader().get_standstill_gas_tap_time()
+        };
+        cs.set_standstill(true);
+        assert_eq!(tick(&mut cs, 10., true, true), 0.);
+        cs.set_standstill(false);
+        assert_eq!(tick(&mut cs, 10.01, true, false), 10.01);
+        assert_eq!(tick(&mut cs, 10.06, true, false), 10.01);
+        assert_eq!(tick(&mut cs, 10.07, false, false), 0.);
+        assert_eq!(tick(&mut cs, 10.08, true, false), 0.);
+        cs.set_standstill(true);
+        assert_eq!(tick(&mut cs, 10.09, true, true), 0.);
+        assert_eq!(tick(&mut cs, 10.10, true, false), 10.10);
+        cs.set_brake_pressed(true);
+        assert_eq!(tick(&mut cs, 10.11, true, false), 0.);
+        cs.set_brake_pressed(false);
+        assert_eq!(tick(&mut cs, 10.12, true, true), 0.);
+        assert_eq!(tick(&mut cs, 10.13, true, false), 10.13);
+        let mut cancel = cs.reborrow().init_button_events(1).get(0);
+        cancel.set_type(car_state::button_event::Type::Cancel);
+        cancel.set_pressed(true);
+        assert_eq!(tick(&mut cs, 10.14, true, false), 0.);
+    }
+
+    #[test]
+    fn a_standstill_tap_cannot_survive_a_cancel_or_use_a_consumed_or_long_press() {
+        use openpilot_cereal::car_capnp::car_state;
+        for case in ["brake", "cancel", "off", "moving", "consumed", "long"] {
+            let mut c = cruise();
+            c.s._cruise_available = true;
+            c.s.x_state = 5;
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.set_standstill(case != "moving");
+            let frames = if case == "long" { 40 } else { 13 };
+            for i in 0..=frames {
+                cs.set_gas_pressed(i < frames);
+                cs.set_brake_pressed(case == "brake" && i == 5);
+                c.s._cruise_cancel_state = case == "cancel" && i == 5;
+                c.set_speedcam_gas_tok_consumed(case == "consumed" && i == frames);
+                let input = cs.reborrow_as_reader();
+                c.prepare_brake_gas(input).unwrap();
+                c.update_standstill_gas_tap(
+                    input,
+                    !(case == "off" && i == 5),
+                    1. + f64::from(i) / 100.,
+                )
+                .unwrap();
+            }
+            assert_eq!(c.s.standstill_gas_tap_time, 0., "{case}");
+        }
+    }
+
+    fn tap(c: &mut CruiseCarrot, enabled: bool, kph: f32, angle: f32, standstill: bool) -> f64 {
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+        cs.set_v_ego(kph / 3.6);
+        cs.set_steering_angle_deg(angle);
+        cs.set_standstill(standstill);
+        c.s.v_ego_kph_set = f64::from(kph);
+        cs.set_gas_pressed(true);
+        c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
+        cs.set_gas_pressed(false);
+        c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
+        assert!(c.s._gas_tok);
+        c.update_cruise_state(cs.reborrow_as_reader(), enabled, Number::float(45.25))
+            .unwrap()
+            .value
+    }
+
+    #[test]
+    fn the_press_state_routes_a_tap_once_even_if_the_plan_changes_before_release() {
+        use openpilot_cereal::car_capnp::car_state;
+        // Only a tap starting during a planned stop is a departure request.
+        // Moving inputs include turns with a close lead and two highway taps.
+        for (stopped, state, frames, kph, angle, lead, initial, expected, departure) in [
+            (true, 5, 13, 0., 1., 0., 70., 70., true),
+            (true, 2, 13, 0., 1., 0., 70., 80., false),
+            (false, 5, 13, 6., 0., 0., 70., 80., false),
+            (false, 3, 13, 32., 0., 0., 70., 80., false),
+            (false, 0, 29, 30.2, -36., 7.8, 45.25, 50., false),
+            (false, 0, 34, 16.9, 50., 12.1, 67., 70., false),
+            (false, 0, 26, 19.1, 59., 11.2, 70., 80., false),
+            (false, 0, 6, 102.9, 4.2, 0., 130., 140., false),
+            (false, 0, 6, 102.9, 3.9, 0., 140., 150., false),
+        ] {
+            let mut c = cruise();
+            c.s._cruise_available = true;
+            c.s._cruise_speed_unit = 10;
+            c.s.v_ego_kph_set = f64::from(kph).round();
+            c.s.d_rel = lead;
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.set_steering_angle_deg(angle);
+            cs.set_v_ego(kph / 3.6);
+            // The captured taps occur mid-drive with the brake already up.
+            c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
+            let mut speed = Number::float(initial);
+            for i in 0..=frames + 1 {
+                cs.set_standstill(stopped && i == 0);
+                cs.set_gas_pressed(i < frames);
+                c.s.x_state = if stopped && i > 0 { 2 } else { state };
+                let car = cs.reborrow_as_reader();
+                c.prepare_brake_gas(car).unwrap();
+                speed = c.update_cruise_state(car, true, speed).unwrap();
+                c.update_standstill_gas_tap(car, true, 1. + f64::from(i) / 100.)
+                    .unwrap();
+            }
+            assert_eq!(speed.value, expected, "{kph} km/h, SET {initial}");
+            assert_eq!(c.s.standstill_gas_tap_time > 0., departure);
+            assert!(!c.s.standstill_tap_pending);
+        }
+    }
+
+    #[test]
+    fn a_clear_road_tap_still_steps_up_and_a_disabled_tap_can_resume() {
+        let mut c = cruise();
+        c.s.auto_gas_tok_speed = 35.;
+        assert_eq!(tap(&mut c, true, 30., 0., false), 45.25);
+        c.s.auto_gas_tok_speed = 0.;
+        assert_eq!(tap(&mut c, true, 30., 0., false), 50.);
+        c.s.d_rel = 12.;
+        assert_eq!(tap(&mut c, true, 55., 0., false), 50.);
+        c.s.auto_cruise_control = 1.;
+        c.s._cruise_available = true;
+        assert_eq!(tap(&mut c, false, 18., 0., false), 45.25);
+        assert_eq!(c.s._activate_cruise, 1);
     }
 
     #[test]
