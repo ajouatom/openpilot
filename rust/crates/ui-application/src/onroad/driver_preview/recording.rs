@@ -28,9 +28,8 @@ pub(super) struct Indicator {
 #[derive(Default)]
 pub(super) struct Recording {
     started_frame: Option<i64>,
-    paused: bool,
-    min_write_frame: i64,
-    on_write: Option<&'static str>,
+    paused: Option<bool>,
+    resume_from_frame: Option<i64>,
     notice: Option<&'static str>,
     remaining: f64,
     visible_at: Option<f64>,
@@ -54,7 +53,6 @@ impl Recording {
         if self.started_frame != Some(started_frame) {
             *self = Self {
                 started_frame: Some(started_frame),
-                on_write: Some("실내 녹화 시작"),
                 ..Self::default()
             };
         }
@@ -62,26 +60,27 @@ impl Recording {
         if let Some(last) = self.visible_at.take() {
             self.remaining -= (now - last).max(0.);
         }
+        // The first valid pause state is a baseline, even after a UI restart.
+        // A missing sample or a new encoder index alone is not a user action.
         let status = match paused {
             None => Status::Waiting,
             Some(true) => {
-                if !self.paused {
-                    self.paused = true;
-                    self.on_write = Some("실내 녹화 재개");
+                if self.paused.replace(true) == Some(false) {
+                    self.resume_from_frame = None;
                     self.announce("실내 녹화 중지");
                 }
                 Status::Paused
             }
             Some(false) => {
-                if self.paused {
-                    self.paused = false;
+                if self.paused.replace(false) == Some(true) {
                     self.notice = None;
                     // A short pause may leave a fresh index from before the pause.
-                    self.min_write_frame = frame;
+                    self.resume_from_frame = Some(frame);
                 }
-                if write_frame.is_some_and(|seen| seen >= self.min_write_frame) {
-                    if let Some(text) = self.on_write.take() {
-                        self.announce(text);
+                if write_frame.is_some_and(|seen| self.resume_from_frame.is_none_or(|f| seen >= f))
+                {
+                    if self.resume_from_frame.take().is_some() {
+                        self.announce("실내 녹화 재개");
                     }
                     Status::Recording
                 } else {
@@ -241,14 +240,15 @@ mod tests {
         assert!(!visibility::visible(input()));
         for (ms, paused, written, status, notice) in [
             (1000, false, false, Waiting, None),
-            (1100, false, true, Recording, Some("실내 녹화 시작")),
-            (4000, false, true, Recording, Some("실내 녹화 시작")),
+            (1100, false, true, Recording, None),
+            (4000, false, true, Recording, None),
             (4200, false, true, Recording, None),
             (4300, true, false, Paused, Some("실내 녹화 중지")),
             // The pre-pause index is still fresh, but must not announce a restart.
             (4400, false, false, Waiting, None),
             (5000, false, true, Recording, Some("실내 녹화 재개")),
-            (8100, false, true, Recording, None),
+            (7999, false, true, Recording, Some("실내 녹화 재개")),
+            (8000, false, true, Recording, None),
             (8200, true, false, Paused, Some("실내 녹화 중지")),
             (11300, true, false, Paused, None),
         ] {
@@ -265,6 +265,34 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn startup_and_reconnect_are_silent_even_after_a_pending_resume() {
+        let mut state = Recording::default();
+        let recording = Some(Indicator {
+            status: Status::Recording,
+            notice: None,
+        });
+        assert!(state.step(0, 1, Some(false), Some(1), true, 1.).is_none());
+        assert_eq!(
+            state.step(0, 2, Some(false), Some(2), false, 1.1),
+            recording
+        );
+        state.step(0, 3, None, None, false, 2.);
+        assert_eq!(state.step(0, 4, Some(false), Some(4), false, 3.), recording);
+        state.step(0, 5, Some(true), None, false, 4.);
+        state.step(0, 6, Some(false), None, false, 5.);
+        assert_eq!(state.step(7, 8, Some(false), Some(8), false, 6.), recording);
+        // Opening the UI during an existing pause must not report a new stop.
+        state.step(9, 10, None, None, false, 7.);
+        assert_eq!(
+            state.step(9, 11, Some(true), None, false, 8.),
+            Some(Indicator {
+                status: Status::Paused,
+                notice: None
+            })
+        );
     }
 
     #[test]
@@ -336,8 +364,11 @@ mod tests {
         }
         sm.update(12., &[car(12000, false), index(72000, true)])?;
         assert_eq!(
-            state.update(input(), &sm, 0, 12., 72.)?.unwrap().notice,
-            Some("실내 녹화 시작")
+            state.update(input(), &sm, 0, 12., 72.)?.unwrap(),
+            Indicator {
+                status: Status::Recording,
+                notice: None
+            }
         );
         sm.update(12.5, &[car(12500, false)])?;
         assert_eq!(
