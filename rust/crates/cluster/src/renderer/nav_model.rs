@@ -8,6 +8,7 @@
 //! changed, shown while under 2 s old, a waiting line otherwise.
 use super::tokens::{NAVI_LIVE_PANEL_W, NAVI_LIVE_PANEL_X};
 use super::{geometry::Anchor, ClusterUiRenderer, Point, Rect, Result};
+use openpilot_mapsd::{output, preview};
 use openpilot_startup_ui::{
     draw::PixelBuffer,
     renderer::{DynamicTexture, TextureFilter},
@@ -29,6 +30,7 @@ pub(super) struct NavModelMap {
     checked: Option<Instant>,
     modified: Option<SystemTime>,
     fresh: bool,
+    message: Option<&'static str>,
     rgba: Vec<u8>,
 }
 
@@ -36,6 +38,40 @@ impl NavModelMap {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+
+    fn pending_map(&mut self, path: &Path, status: &Path) -> Option<(SystemTime, output::Map)> {
+        self.fresh = false;
+        // Status can change without a new image. Image-only bridges have no status.
+        self.message = preview::fresh(status)
+            .then(|| preview::reason(status))
+            .flatten()
+            .as_deref()
+            .and_then(waiting_message);
+        let stamp = modified(path)?;
+        if self.message.is_some() || SystemTime::now().duration_since(stamp).ok()? >= MAX_AGE {
+            return None;
+        }
+        if self.modified == Some(stamp) {
+            self.fresh = true;
+            return None;
+        }
+        let map = output::read(path).filter(|map| map.valid)?;
+        Some((stamp, map))
+    }
+}
+
+fn waiting_message(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "position" => "NAV MAP: waiting for GPS",
+        "route" => "NAV MAP: waiting for route",
+        "tiles" => "NAV MAP: waiting for map tiles",
+        "instruction" => "NAV MAP: waiting for guidance",
+        "route_position" => "NAV MAP: off route",
+        "route_match" => "NAV MAP: matching route",
+        "route_recalculating" => "NAV MAP: recalculating route",
+        "slow" => "NAV MAP: loading map",
+        _ => return None,
+    })
 }
 
 /// The gray map as RGBA, into `rgba`'s reused storage.
@@ -64,16 +100,10 @@ impl ClusterUiRenderer {
             return Ok(());
         }
         self.nav_model.checked = Some(now);
-        let path = Path::new(openpilot_mapsd::output::PATH);
-        let stamp = modified(path);
-        self.nav_model.fresh = stamp
-            .and_then(|stamp| SystemTime::now().duration_since(stamp).ok())
-            .is_some_and(|age| age < MAX_AGE);
-        if !self.nav_model.fresh || stamp == self.nav_model.modified {
-            return Ok(());
-        }
-        let Some(map) = openpilot_mapsd::output::read(path) else {
-            self.nav_model.fresh = false;
+        let Some((stamp, map)) = self
+            .nav_model
+            .pending_map(Path::new(output::PATH), Path::new(preview::STATUS_PATH))
+        else {
             return Ok(());
         };
         let mut rgba = std::mem::take(&mut self.nav_model.rgba);
@@ -101,10 +131,9 @@ impl ClusterUiRenderer {
             },
         };
         self.nav_model.rgba = rgba;
+        self.nav_model.fresh = uploaded;
         if uploaded {
-            self.nav_model.modified = stamp;
-        } else {
-            self.nav_model.fresh = false;
+            self.nav_model.modified = Some(stamp);
         }
         Ok(())
     }
@@ -145,7 +174,9 @@ impl ClusterUiRenderer {
             )
         } else {
             self.draw_text(
-                "NAV MAP: waiting for route / GPS / tiles",
+                self.nav_model
+                    .message
+                    .unwrap_or("NAV MAP: waiting for route / GPS / tiles"),
                 center_x,
                 DESIGN_HEIGHT / 2.,
                 24.,
@@ -158,6 +189,60 @@ impl ClusterUiRenderer {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn status_can_hide_and_restore_a_cached_map_but_invalid_images_are_never_uploaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map");
+        let status = dir.path().join("status.json");
+        let mut nav = NavModelMap::default();
+        let mut map = output::Map {
+            route_id: 1,
+            rendered_ns: 1,
+            valid: true,
+            image: vec![200; output::MAP_BYTES],
+        };
+        output::write(&path, &map).unwrap();
+        fs::write(&status, r#"{"reason":"ready"}"#).unwrap();
+        let (stamp, _) = nav.pending_map(&path, &status).unwrap();
+        nav.modified = Some(stamp);
+        for reason in [
+            "position",
+            "route",
+            "tiles",
+            "instruction",
+            "route_position",
+            "route_match",
+            "route_recalculating",
+            "slow",
+        ] {
+            fs::write(&status, format!(r#"{{"reason":"{reason}"}}"#)).unwrap();
+            assert!(nav.pending_map(&path, &status).is_none());
+            assert!(!nav.fresh && nav.message.is_some());
+        }
+        fs::write(&status, r#"{"reason":"waiting"}"#).unwrap();
+        assert!(nav.pending_map(&path, &status).is_none());
+        assert!(nav.fresh && nav.message.is_none());
+        fs::remove_file(&status).unwrap();
+        assert!(nav.pending_map(&path, &status).is_none());
+        assert!(nav.fresh);
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert!(nav.pending_map(&path, &status).is_none());
+        assert!(!nav.fresh);
+        nav.modified = None;
+        map.valid = false;
+        map.image.fill(0);
+        output::write(&path, &map).unwrap();
+        fs::write(&status, r#"{"reason":"ready"}"#).unwrap();
+        assert!(nav.pending_map(&path, &status).is_none());
+        assert!(!nav.fresh);
+    }
+
     #[test]
     fn gray_expands_to_opaque_rgba_in_reused_storage() {
         let mut rgba = vec![9; 100];

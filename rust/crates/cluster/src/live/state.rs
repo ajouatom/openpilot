@@ -112,7 +112,7 @@ impl Input {
             state.speed_limit_source.as_deref(),
             state.navi_live.as_ref(),
         );
-        self.hud(&mut state)?;
+        self.hud(&mut state, now)?;
         state.egpu_active = self.params.as_ref().is_some_and(|params| params.egpu);
         state.external_compute_label = self
             .params

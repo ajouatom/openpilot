@@ -50,6 +50,8 @@ See [Carrot Web](https://github.com/ajouatom/openpilot/wiki/Guide-Carrot-Web) fo
 
 On a fresh install, `Tools > Web Settings > Layout` starts with **Area 1 full screen** in both orientations: Area 1 is **Carrot Vision** and Area 2 is **Carrot Navi**. **Default** restores both orientations to Area 1 full screen with Carrot Vision in Area 1 and Carrot Navi in Area 2. See [Carrot Web layout](carrot-web.md#layout) for the per-screen details.
 
+To view the route on the live Drive page, select **Mapbox Map** for Area 2 and choose **Split** or **Area 2 full screen**.
+
 ## Using the Settings screen
 
 Carrot Web provides:

@@ -11,7 +11,7 @@ struct Steering {
 }
 
 impl Input {
-    pub(super) fn hud(&self, state: &mut ClusterUiState) -> Result<(), Error> {
+    pub(super) fn hud(&self, state: &mut ClusterUiState, now: f64) -> Result<(), Error> {
         state.onroad = self.onroad_state()?.unwrap_or(false);
         let car = self.data("carState")?;
         let controls = self.data("controlsState")?;
@@ -33,7 +33,8 @@ impl Input {
         state.steering_output = steering.actual;
         state.steering_output_normalized = steering.normalized;
         state.steering_output_kind = steering.kind;
-        let man = self.data("carrotMan")?;
+        let topic = self.subscriber.state.topic("carrotMan")?;
+        let man = Data(topic.data()?);
         let navi = self.subscriber.state.topic("carrotNavi")?;
         let connected = navi.alive && navi.valid && Data(navi.data()?).flag("connected", false);
         let media_connected = state
@@ -80,9 +81,21 @@ impl Input {
             .filter(|_| state.cruise_display_state != CruiseDisplayState::Off)
         {
             let source = man.field("desiredSource").text().unwrap_or_default();
+            let maneuver = presentation::maneuver(
+                &source,
+                man.field("xTurnInfo").int(),
+                &man.field("atcType").text().unwrap_or_default(),
+            );
+            // A mirrored event can lack a receive timestamp.
+            let received = (topic.receive_time.is_finite() && topic.receive_time > 0.)
+                .then_some(topic.receive_time);
+            let fresh = received.is_none_or(|time| (0.0..1.0).contains(&(now - time)));
             let result = presentation::SetSpeed {
                 cruise_target: Data(plan.data()?).field("cruiseTarget").float(),
-                desired_speed: man.field("desiredSpeed").float(),
+                desired_speed: man
+                    .field("desiredSpeed")
+                    .float()
+                    .filter(|_| maneuver.is_none() || fresh),
                 source: &source,
                 // carrot cluster_live.py labels the reason alone ("cam", not "HDA cam").
                 provider: "",
@@ -90,7 +103,7 @@ impl Input {
                 max_label: "",
                 vehicle_navi_active: state.vehicle_navi_available && !state.external_nav_active,
             }
-            .compute();
+            .compute_with_maneuver(maneuver);
             if result.active {
                 state.cruise_override_kph = Some(result.speed_kph);
                 state.cruise_override_label = Some(result.label);
@@ -147,5 +160,50 @@ impl Input {
             });
         }
         Ok(Steering::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+
+    #[test]
+    fn only_maneuvers_expire_at_one_second() {
+        let mut input = Input::detached(0.).unwrap();
+        let mut state = ClusterUiState {
+            cruise_kph: Some(80),
+            cruise_display_state: CruiseDisplayState::Engaged,
+            ..Default::default()
+        };
+        for source in ["hda_atc", "cam"] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut man = message.init_root::<event::Builder>().init_carrot_man();
+            man.set_desired_source(source);
+            man.set_desired_speed(42);
+            man.set_x_turn_info(4);
+            man.set_atc_type("none");
+            let bytes = capnp::serialize::write_message_to_words(&message);
+            input
+                .subscriber
+                .state
+                .update(0., std::slice::from_ref(&bytes))
+                .unwrap();
+            input.hud(&mut state, 10.).unwrap();
+            assert_eq!(state.cruise_override_kph, Some(42.));
+            input.subscriber.state.update(10., &[bytes]).unwrap();
+            input.hud(&mut state, 10.999).unwrap();
+            assert_eq!(state.cruise_override_kph, Some(42.));
+            if source == "hda_atc" {
+                assert_eq!(state.cruise_override_label.as_deref(), Some("fork"));
+                assert_eq!(state.cruise_override_color_mode, 3);
+                input.hud(&mut state, 11.).unwrap();
+                assert!(state.cruise_override_label.is_none());
+                assert!(state.cruise_override_kph.is_none());
+            } else {
+                input.hud(&mut state, 11.).unwrap();
+                assert_eq!(state.cruise_override_label.as_deref(), Some("cam"));
+            }
+        }
     }
 }

@@ -36,6 +36,60 @@ fn label(source: &str) -> String {
         _ => source.chars().take(8).collect(),
     }
 }
+/// The winning constraint determines the label. Only the current ATC point
+/// can use xTurnInfo, which is present even in speed-only mode.
+pub fn maneuver(
+    source: &str,
+    turn_info: Option<i64>,
+    atc_type: &str,
+) -> Option<(String, ColorMode)> {
+    use ColorMode::{Apply, External, Vehicle};
+    let source = strip(source).to_ascii_lowercase();
+    let (base, mode) = match source.rsplit_once(':') {
+        Some((base, "v")) => (base, Vehicle),
+        Some((base, "n")) => (base, External),
+        Some((base, "c")) => (base, Apply),
+        _ => (source.as_str(), Apply),
+    };
+    let (label, color) = match base {
+        "atc" | "hda_atc" => {
+            let label = match turn_info {
+                Some(1 | 2) => "turn",
+                Some(3 | 4) => "fork",
+                Some(7) => "uturn",
+                Some(_) => "atc",
+                None => {
+                    let text = atc_type.to_ascii_lowercase();
+                    let mut words = text.split_whitespace();
+                    match (words.next(), words.next()) {
+                        (Some("uturn"), _) => "uturn",
+                        (Some("turn" | "atc"), Some("left" | "right")) => "turn",
+                        (Some("fork"), Some("left" | "right")) => "fork",
+                        _ => "atc",
+                    }
+                }
+            };
+            let color = if base == "hda_atc" {
+                Vehicle
+            } else if source == "atc" {
+                External
+            } else {
+                mode
+            };
+            (label, color)
+        }
+        "atc2" => ("atc2", External),
+        "stock_turn" => ("turn", Vehicle),
+        "stock_ramp" | "hda_ramp" => ("ramp", Vehicle),
+        "hda_curve" => ("curve", Vehicle),
+        "vturn" | "model" => (base, Apply),
+        "route" if source == "route" => (base, External),
+        "route" | "turn" | "curve" | "ramp" => (base, mode),
+        _ => return None,
+    };
+    Some((label.to_owned(), color))
+}
+
 /// `deceleration_source_presentation`; `vehicle_navi_active` is the stock
 /// navigation being the active guide (available and no external navigation).
 pub fn reason(source: &str, provider: &str, vehicle_navi_active: bool) -> (String, ColorMode) {
@@ -184,6 +238,10 @@ impl SetSpeed<'_> {
     }
 
     pub fn compute(&self) -> Override {
+        self.compute_with_maneuver(None)
+    }
+
+    pub fn compute_with_maneuver(&self, maneuver: Option<(String, ColorMode)>) -> Override {
         if let Some(target) = self
             .cruise_target
             .filter(|target| *target > self.set_speed_kph + 0.5)
@@ -200,7 +258,8 @@ impl SetSpeed<'_> {
             .desired_speed
             .filter(|speed| *speed > 0.0 && *speed < 200.0 && *speed < self.set_speed_kph)
         {
-            let (label, mode) = reason(self.source, self.provider, self.vehicle_navi_active);
+            let (label, mode) = maneuver
+                .unwrap_or_else(|| reason(self.source, self.provider, self.vehicle_navi_active));
             return Override {
                 active: true,
                 speed_kph: speed,
@@ -221,7 +280,58 @@ impl SetSpeed<'_> {
 
 #[cfg(test)]
 mod plan_target_tests {
-    use super::SetSpeed;
+    use super::{
+        maneuver,
+        ColorMode::{Apply, External, Vehicle},
+        SetSpeed,
+    };
+
+    #[test]
+    fn maneuver_uses_the_winning_source_and_only_falls_back_for_missing_turn_info() {
+        for (source, info, label, color) in [
+            ("atc", 1, "turn", External),
+            ("atc", 2, "turn", External),
+            ("atc", 3, "fork", External),
+            ("hda_atc", 4, "fork", Vehicle),
+            ("hda_atc", 7, "uturn", Vehicle),
+            ("atc", 0, "atc", External),
+            ("atc", 5, "atc", External),
+            ("atc:v", 8, "atc", Vehicle),
+            ("atc2", 7, "atc2", External),
+            (" VTURN:c ", 1, "vturn", Apply),
+            ("model", 3, "model", Apply),
+            ("route", 4, "route", External),
+            ("route:c", 1, "route", Apply),
+            ("stock_turn", 3, "turn", Vehicle),
+            ("stock_ramp", 3, "ramp", Vehicle),
+            ("hda_curve", 7, "curve", Vehicle),
+            ("hda_ramp", 1, "ramp", Vehicle),
+            ("turn:v", 3, "turn", Vehicle),
+            ("curve:n", 3, "curve", External),
+            ("ramp", 1, "ramp", Apply),
+        ] {
+            assert_eq!(
+                maneuver(source, Some(info), "turn left"),
+                Some((label.into(), color)),
+                "{source}"
+            );
+        }
+        for (text, label) in [
+            ("turn left prepare", "turn"),
+            ("atc right", "turn"),
+            ("fork left canceled", "fork"),
+            ("UTURN prepare", "uturn"),
+            ("merge left", "atc"),
+        ] {
+            assert_eq!(
+                maneuver("atc:n", None, text),
+                Some((label.into(), External))
+            );
+        }
+        for source in ["cam", "section", "bump", "hda", "school", "cam:v"] {
+            assert_eq!(maneuver(source, Some(1), "turn left"), None);
+        }
+    }
 
     #[test]
     fn display_live_target_even_at_set_or_zero_and_never_substitute_desired_speed() {
@@ -239,6 +349,10 @@ mod plan_target_tests {
             assert_eq!(speed.plan_target(true), Some(target));
             assert_eq!(speed.plan_target(false), None);
         }
+        speed.cruise_target = Some(82.);
+        let eco = speed.compute_with_maneuver(maneuver("atc", Some(3), "none"));
+        assert_eq!(eco.label, "eco");
+        assert_eq!(eco.speed_kph, 82.);
         for invalid in [None, Some(-1.), Some(255.), Some(f64::NAN)] {
             speed.cruise_target = invalid;
             assert_eq!(speed.plan_target(true), None);
