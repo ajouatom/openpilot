@@ -249,6 +249,7 @@ mod tests {
                 launcher: dir.path().join("openpilot-process-child"),
                 videos: dir.path().join("videos"),
                 logs: dir.path().join("logs"),
+                carrot: dir.path().join("carrot"),
                 calibration: [dir.path().join("cal1"), dir.path().join("cal2")],
                 tmux_log: dir.path().join("tmux.log"),
                 backup: dir.path().join("backup"),

@@ -322,7 +322,7 @@ impl Worker {
         let mode = crate::setting_int(settings, "AutoBlinkerControl");
         let mode = if (0..=2).contains(&mode) { mode } else { 0 };
         let flag = |key: &str| settings.get_bool(key).unwrap_or(false);
-        let auto_paused = cs.get_cruise_cancel_state();
+        let auto_paused = cs.get_auto_blinker_paused();
         let carrot_limit = if self.automatic.direction.is_some() {
             1.0
         } else {

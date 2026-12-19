@@ -17,6 +17,7 @@ pub fn matches(path: &str) -> bool {
             | "/api/tools/jobs"
             | "/api/tools/jobs/notice"
             | "/api/tools/device_info"
+            | "/api/tools/storage"
     )
 }
 fn internal(head: bool) -> Response<Body> {
@@ -57,7 +58,7 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
         .into_owned();
     let allow = match path.as_str() {
         "/api/tools/jobs" => "DELETE,GET,HEAD",
-        "/api/tools/job" | "/api/tools/device_info" => "GET,HEAD",
+        "/api/tools/job" | "/api/tools/device_info" | "/api/tools/storage" => "GET,HEAD",
         _ => "POST",
     };
     let allowed = match allow {
@@ -111,6 +112,7 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
                 })
             }
         }
+        "/api/tools/storage" => Ok(super::storage::snapshot(&service).await),
         "/api/tools/device_info" => {
             let config = Arc::clone(&service.config);
             tokio::task::spawn_blocking(move || super::info::snapshot(&config))

@@ -2,6 +2,12 @@
 
 [한국어](../ko/dashcam-log-sharing.md)
 
+## Driver video on C4
+
+C4 starts saving driver video locally on every drive, even when driver monitoring or sharing is off. On Hyundai, Kia and Genesis vehicles, press CANCEL twice within 0.5 seconds to pause or resume recording for this drive. Saving resumes at the next keyframe. A red dot indicates recent writes. A gray ring indicates a pause or no recent confirmed writes.
+
+Driver video may be included in individual downloads or transfers of all files. Check the file list before sharing.
+
 ## Automatic Dashcam mode after a suspected impact
 
 While onroad, two consecutive fresh accelerometer samples with a calibrated longitudinal/lateral magnitude of **1.5g (about 14.7 m/s²)** trigger an **Impact suspected** notice, a ten-second countdown, and the existing notification sound. Gravity and mounting orientation are compensated; vertical acceleration alone does not trigger it. Valid sensor, pose, and calibration data are required. Wheel-speed-derived `aEgo` is recorded only as supporting information.

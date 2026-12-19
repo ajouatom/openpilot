@@ -60,7 +60,8 @@ pub struct Input<'a> {
     /// crossing, because carState never reads the forged lamp back there.
     pub cgw: bool,
     pub gear_drive: bool,
-    /// carState.cruiseCancelState.
+    pub auto_paused: bool,
+    /// The model may not initiate a new lamp during a cruise CANCEL latch.
     pub cancel_latch: bool,
     /// carState.blinkerLever: the driver works the lever.
     pub lever: bool,
@@ -147,9 +148,7 @@ impl<C: Crossing> KickPulse<C> {
             4 => 7,
             _ => 0,
         };
-        // No Kick during a cruise CANCEL latch, while the driver works the
-        // lever, or with a trailer.
-        let drive = input.gear_drive && !input.cancel_latch && !input.lever && !input.trailer;
+        let drive = input.gear_drive && !input.auto_paused && !input.lever && !input.trailer;
         let changing = input
             .model
             .as_ref()
@@ -178,6 +177,7 @@ impl<C: Crossing> KickPulse<C> {
                 && view.bit != 0
                 && input.enabled
                 && model_kick
+                && !input.cancel_latch
                 && drive
                 && !input.lamp
                 && !input.tunnel
@@ -301,6 +301,7 @@ mod tests {
         enabled: bool,
         model_mode: i32,
         drive: bool,
+        paused: bool,
         cancel: bool,
         lamp: bool,
         tunnel: bool,
@@ -312,6 +313,7 @@ mod tests {
         enabled: true,
         model_mode: 0,
         drive: true,
+        paused: false,
         cancel: false,
         lamp: false,
         tunnel: false,
@@ -358,6 +360,7 @@ mod tests {
                         model_mode: car.model_mode,
                         cgw: car.cgw,
                         gear_drive: car.drive,
+                        auto_paused: car.paused,
                         cancel_latch: car.cancel,
                         lever: false,
                         trailer: false,
@@ -554,6 +557,53 @@ mod tests {
         let mut bench = Bench::default();
         bench.run(10, with(OFF), 4, 0);
         assert!(!bench.pulse.model_pulse && only(&bench.run(30, with(OFF), 0, 0), 4));
+    }
+
+    #[test]
+    fn cruise_cancel_blocks_model_starts_but_lamp_pause_controls_crossing() {
+        let mut bench = Bench::default();
+        assert!(only(
+            &bench.run(
+                1,
+                Car {
+                    cancel: true,
+                    ..with(OFF)
+                },
+                3,
+                0
+            ),
+            3
+        ));
+        assert!(dark(&bench.run(
+            1,
+            Car {
+                paused: true,
+                ..with(OFF)
+            },
+            0,
+            0
+        )));
+        assert!(dark(&bench.run(
+            1,
+            Car {
+                paused: true,
+                ..with(LEFT)
+            },
+            0,
+            0
+        )));
+        assert!(only(
+            &bench.run(
+                1,
+                Car {
+                    paused: true,
+                    ..with(OFF)
+                },
+                0,
+                4
+            ),
+            4
+        ));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod eyes;
 pub mod policy;
+mod recording;
 pub mod visibility;
 use crate::{context::Context, state::messages};
 use num_traits::ToPrimitive;
@@ -11,12 +12,20 @@ use openpilot_ui_framework::{
     text_layout::{self, float},
 };
 
+fn sample_fresh(topic: &openpilot_messaging::state::Topic, started_frame: i64, now: f64) -> bool {
+    topic.valid
+        && topic.alive
+        && topic.receive_frame > started_frame
+        && policy::sample_fresh(now, topic.log_mono_time.to_f64().unwrap_or(0.0) / 1e9)
+}
+
 /// Passive pearl-eye DM character shared by C3 and C4. No camera consumer;
 /// it neither writes IsDriverViewEnabled nor handles touches.
 pub struct DriverPreview {
     context: Context,
     compact: bool,
     eyes: eyes::Eyes,
+    recording: recording::Recording,
     started_frame: i64,
 }
 impl DriverPreview {
@@ -26,6 +35,7 @@ impl DriverPreview {
             context,
             compact,
             eyes: eyes::Eyes::default(),
+            recording: recording::Recording::default(),
             started_frame: -1,
         }
     }
@@ -36,12 +46,12 @@ impl DriverPreview {
         now: f64,
         draw: &mut dyn Draw,
     ) -> Result<bool, crate::Error> {
-        let (visible, started_frame) = {
+        let sm = self.context.messages.borrow();
+        let (input, started_frame) = {
             let ui = self.context.ui.borrow();
-            let sm = self.context.messages.borrow();
             let realtime = ui.realtime.value;
             (
-                visibility::visible(visibility::Input {
+                visibility::Input {
                     started: ui.started,
                     engaged: ui.started && messages::selfdrive_state(&sm.state)?.get_enabled(),
                     alert_visible,
@@ -49,10 +59,17 @@ impl DriverPreview {
                     always_on_dm: realtime.always_on_dm,
                     dm_preview_always: realtime.dm_preview_always,
                     dm_off: realtime.dm_off,
-                }),
+                },
                 ui.started_frame,
             )
         };
+        if let Some(indicator) = self
+            .recording
+            .update(input, &sm.state, started_frame, now)?
+        {
+            indicator.draw(parent, now, draw)?;
+        }
+        let visible = visibility::visible(input);
         // Hidden or a new drive: the next eyes never blend with the old pose.
         if !visible || self.started_frame != started_frame {
             self.eyes = eyes::Eyes::default();
@@ -61,13 +78,8 @@ impl DriverPreview {
         if !visible {
             return Ok(false);
         }
-        let sm = self.context.messages.borrow();
         let fresh = |service| -> Result<bool, crate::Error> {
-            let topic = sm.state.topic(service)?;
-            Ok(topic.valid
-                && topic.alive
-                && topic.receive_frame > started_frame
-                && policy::sample_fresh(now, topic.log_mono_time.to_f64().unwrap_or(0.0) / 1e9))
+            Ok(sample_fresh(sm.state.topic(service)?, started_frame, now))
         };
         let dm = messages::driver_monitoring_state(&sm.state)?;
         let vision = dm.get_vision_policy_state()?;

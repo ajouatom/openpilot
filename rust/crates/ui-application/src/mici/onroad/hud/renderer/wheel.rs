@@ -119,3 +119,86 @@ impl Hud {
         self.side(draw, wheel, [x, y])
     }
 }
+
+pub(super) fn cancel_arrows(
+    sm: &openpilot_messaging::state::State,
+    top_icons: bool,
+    rect: Rect,
+    wheel_width: f32,
+    mut line: impl FnMut(Point, Point, f32, u32) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let car = sm.topic("carState").map_err(crate::Error::from)?;
+    if !top_icons || !car.alive || !car.valid {
+        return Ok(());
+    }
+    let ink = if messages::car_state(sm)?.get_auto_blinker_paused() {
+        color(255, 110, 90, 255)
+    } else {
+        color(90, 245, 170, 255)
+    };
+    let cx = rect.x + 18. + wheel_width / 2.;
+    let y = rect.y + 9.;
+    for side in [-1_f32, 1.] {
+        let at = |dx: f32, dy: f32| Point {
+            x: cx + side * dx,
+            y: y + dy,
+        };
+        let tip = at(22., 0.);
+        for (width, tint) in [(4., color(0, 0, 0, 180)), (2., ink)] {
+            line(tip, at(4., 0.), width, tint)?;
+            for dy in [-5., 5.] {
+                line(tip, at(16., dy), width, tint)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+    use openpilot_messaging::state::State;
+
+    #[test]
+    fn cancel_arrows_follow_the_session_latch_and_hide_on_data_loss() -> Result<(), crate::Error> {
+        let mut sm = State::new(&["carState"], Default::default())?;
+        let draw = |sm: &State, top_icons| {
+            let mut lines = Vec::new();
+            let rect = Rect {
+                x: 10.,
+                y: 20.,
+                ..Rect::default()
+            };
+            cancel_arrows(sm, top_icons, rect, 80., |a, b, width, ink| {
+                if width == 2. {
+                    lines.push((a.x, a.y, b.y, ink));
+                }
+                Ok(())
+            })
+            .unwrap();
+            lines
+        };
+        for (now, paused, expected) in [
+            (10., true, color(255, 110, 90, 255)),
+            (10.01, false, color(90, 245, 170, 255)),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut car = root.init_car_state();
+            car.set_cruise_cancel_state(true);
+            car.set_auto_blinker_paused(paused);
+            sm.update(now, &[capnp::serialize::write_message_to_words(&message)])?;
+            let lines = draw(&sm, true);
+            assert_eq!(lines.len(), 6);
+            assert!(lines.iter().all(|line| line.3 == expected));
+            assert_eq!(lines[0], (46., 29., 29., expected));
+            assert_eq!(lines[3], (90., 29., 29., expected));
+            assert!(draw(&sm, false).is_empty());
+        }
+        sm.update(11., &[])?;
+        assert!(draw(&sm, true).is_empty());
+        Ok(())
+    }
+}

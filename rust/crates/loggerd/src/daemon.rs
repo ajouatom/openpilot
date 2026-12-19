@@ -55,12 +55,16 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 service,
                 counter: 0,
                 encoder: stream
-                    .map(|stream| Encoder::new(stream, &params))
+                    .map(|stream| Encoder::new(stream, &params, environment.device))
                     .transpose()?,
             });
         }
     }
     states.sort_unstable_by_key(|state| state.service.name);
+    let driver = states
+        .iter()
+        .position(|state| state.service.name == "driverEncodeData")
+        .ok_or(Error::Invalid("driver encoder service missing"))?;
     for state in &states {
         diagnostics::emit(
             log_site!(),
@@ -124,6 +128,11 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 };
                 if !subscribers.receive_one_into(index, bytes)? {
                     break;
+                }
+                if name == "carState" {
+                    if let Some(encoder) = &mut states[driver].encoder {
+                        encoder.observe_car_state(bytes)?;
+                    }
                 }
                 if name == "rawAudioData" && record_audio {
                     let message = capnp::serialize::read_message_from_flat_slice(

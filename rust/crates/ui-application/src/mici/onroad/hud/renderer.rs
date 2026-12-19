@@ -334,6 +334,14 @@ impl Widget for Hud {
         self.overlay = overlay;
         result?;
         self.animate(draw)?;
+        // Session state changes independently of the cached HUD and lamp activity.
+        wheel::cancel_arrows(
+            &self.context.messages.borrow().state,
+            self.top_icons,
+            self.state.rect,
+            self.wheel.width,
+            |from, to, thick, ink| draw.line(from, to, thick, ink),
+        )?;
         // The automatic-indicator badge, above the cached layer like on C3.
         crate::indicator_display::draw_hud(draw, (self.context.now_monotonic)(), self.state.rect)?;
         Ok(RenderResult::None)

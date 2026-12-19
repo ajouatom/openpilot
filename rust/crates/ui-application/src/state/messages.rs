@@ -1,8 +1,8 @@
-//! Typed cereal extraction from the final-source 31-service SubMaster boundary.
+//! Typed cereal extraction from the UI SubMaster.
 use super::{ControlState, Input, Panda};
 use crate::Error;
 use openpilot_messaging::state::State;
-pub const SERVICES: [&str; 31] = [
+pub const SERVICES: [&str; 32] = [
     "modelV2",
     "controlsState",
     "onroadEvents",
@@ -13,6 +13,7 @@ pub const SERVICES: [&str; 31] = [
     "pandaStates",
     "carParams",
     "driverMonitoringState",
+    "driverEncodeIdx",
     "carState",
     "driverStateV2",
     "roadCameraState",

@@ -11,7 +11,7 @@ The Python that prepares models, the existing C/C++ libraries and the Panda firm
 
 ## Getting and building on the device
 
-On `joongyu01/test01` the device looks for ARM64 executables matching the full commit and installed AGNOS version. It still prepares models, camera libraries, DBCs and Panda firmware. Missing or invalid packages fall back to local compilation. If the new manager fails to initialize, the next launch restores the previous executables and builds the current checkout locally. Set `OPENPILOT_PREBUILT=0` to select local compilation.
+On `joongyu01/carrot-wip-optimized` the device looks for ARM64 executables matching the full commit and installed AGNOS version. It still prepares models, camera libraries, DBCs and Panda firmware. Missing or invalid packages fall back to local compilation. If the new manager fails to initialize, the next launch restores the previous executables and builds the current checkout locally. Set `OPENPILOT_PREBUILT=0` to select local compilation.
 
 1. With the car stopped, update `/data/openpilot` on the device to the commit you want.
 2. Restart openpilot to install or compile the executables. Progress is shown on screen and in `/data/openpilot-build/build.log`.

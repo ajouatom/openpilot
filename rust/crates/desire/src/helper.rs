@@ -542,9 +542,8 @@ impl DesireHelper {
         }
         if self.indicator_supported {
             let now = indicator.now;
-            // Reset parking evidence while CANCEL is latched; keep lamp
-            // isolation so an OEM one-touch tail cannot become steering.
-            let busy = input.car.cruise_cancel_state
+            // Keep lamp isolation active even when automatic lamps are paused.
+            let busy = input.car.auto_blinker_paused
                 || matches!(self.lane_change_state, State::Starting | State::Finishing);
             let config = self.indicator_config;
             self.boundary_indicator.update(

@@ -87,3 +87,47 @@ fn the_gesture_never_turns_on_a_monitor_that_is_off_in_the_settings() {
     assert_eq!(packets, [true; 20]);
     assert!(!params.get_bool("DriverMonitoringEnabled").unwrap());
 }
+
+#[test]
+fn hyundai_window_uses_physical_edges_even_when_openpilot_requests_cancel() {
+    for (brand, openpilot_long, interval_ms, trigger) in [
+        ("hyundai", true, 100, true),
+        ("hyundai", true, 125, true),
+        ("hyundai", true, 200, false),
+        ("hyundai", false, 100, false),
+        ("toyota", false, 200, true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        params.put_bool("DriverMonitoringEnabled", true).unwrap();
+        let mut dm = Controller::new(&params).unwrap();
+        let mut cp = capnp::message::Builder::new_default();
+        let mut car = cp.init_root::<openpilot_cereal::car_capnp::car_params::Builder>();
+        car.set_brand(brand);
+        car.set_openpilot_longitudinal_control(openpilot_long);
+        dm.configure_cancel_filter(car.reborrow_as_reader())
+            .unwrap();
+        for frame in 0..6 {
+            let stamp: u64 = 100_000_000_000 + frame * interval_ms * 1_000_000;
+            let now = stamp as f64 / 1e9;
+            if brand == "hyundai" {
+                let mut message = capnp::message::Builder::new_default();
+                let mut root = message.init_root::<event::Builder>();
+                root.set_log_mono_time(stamp);
+                root.set_valid(true);
+                root.init_car_control()
+                    .init_cruise_control()
+                    .set_cancel(true);
+                dm.control_packet(&capnp::serialize::write_message_to_words(&message), now)
+                    .unwrap();
+            }
+            dm.car_packet(&cancel(stamp, frame % 2 == 0), now, &params)
+                .unwrap();
+        }
+        assert_eq!(
+            params.get_bool(SESSION).unwrap(),
+            trigger,
+            "{brand} {openpilot_long} {interval_ms}"
+        );
+    }
+}

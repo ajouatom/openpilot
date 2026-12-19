@@ -111,6 +111,35 @@ impl Card {
             )?;
         }
         tail.project(state.reborrow())?;
+        // DM counts the same edges using the published timestamp. Two clock
+        // reads could disagree at the 500 ms boundary.
+        let state_time = publication::event_time(io)?;
+        if let Some(cancel) = &mut self.blinker_cancel {
+            let cs = state.reborrow_as_reader();
+            let now = if self.replay {
+                cs.get_radar_input()?.get_receive_mono_time() as f64 / 1e9
+            } else {
+                state_time as f64 / 1e9
+            };
+            let automatic = !self
+                .params
+                .get_root_as_reader::<car_params::Reader>()?
+                .get_openpilot_longitudinal_control()
+                && io.subscribers().topic("carControl")?.updated
+                && input::control(io.subscribers())?
+                    .get_cruise_control()?
+                    .get_cancel();
+            let (lamps, recording) = cancel.update(
+                now,
+                openpilot_monitoring::context::button_events(cs)?,
+                cs.get_can_valid(),
+                automatic,
+            );
+            state.set_auto_blinker_paused(lamps);
+            state.set_driver_recording_paused(recording);
+        } else {
+            state.set_auto_blinker_paused(state.reborrow_as_reader().get_cruise_cancel_state());
+        }
         vehicle.set_soft_hold(state.reborrow_as_reader().get_soft_hold_active());
         vehicle.commit_state(state.reborrow_as_reader())?;
         let state_done = io.monotonic_ns();
@@ -157,7 +186,7 @@ impl Card {
             }
         }
         let publish_start = io.monotonic_ns();
-        publication::publish(self, state.into_reader(), io)?;
+        publication::publish(self, state.into_reader(), state_time, io)?;
         let published = io.monotonic_ns();
         self.diagnostics.stage(6, publish_start, published);
         let initialized = input::initialized(io.subscribers())?;

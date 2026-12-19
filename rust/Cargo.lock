@@ -2349,6 +2349,7 @@ dependencies = [
  "openpilot-logging",
  "openpilot-managed-entry",
  "openpilot-messaging",
+ "openpilot-monitoring",
  "openpilot-msgq",
  "openpilot-params",
  "openpilot-runtime-core",

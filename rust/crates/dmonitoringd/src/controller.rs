@@ -244,11 +244,11 @@ impl Controller {
             cp.get_openpilot_longitudinal_control() || setting(params, "SpeedFromPCM")? == 0;
         self.configure_cancel_filter(cp)
     }
-    /// joongyu01 dm2d.py: the startup CarParams only chooses the cancel echo
-    /// filter. Side coverage and speed-button credit wait for the first
-    /// carParams message.
+    /// Startup CarParams selects the gesture window and echo filter before
+    /// any carState packets. Coverage waits for the first carParams message.
     pub fn configure_cancel_filter(&mut self, cp: car_params::Reader<'_>) -> Result<(), Error> {
         let hyundai = cp.get_brand()?.to_str().ok() == Some("hyundai");
+        self.cancel.set_hyundai(hyundai);
         let filter = !hyundai || !cp.get_openpilot_longitudinal_control();
         if filter != self.filter_automatic {
             self.automatic = AutomaticCancelFilter::default();
@@ -282,7 +282,7 @@ impl Controller {
                 self.response_pending = false;
                 self.traffic = TrafficContext::default();
                 self.inputs = InteractionEdges::default();
-                self.cancel = CancelPressSequence::default();
+                self.cancel.reset_input_stream();
                 self.automatic = AutomaticCancelFilter::default();
                 self.camera = CameraAvailability::default();
                 self.touch = SteeringTouchEvidence::default();
@@ -333,11 +333,7 @@ impl Controller {
             self.automatic.reset_input_stream();
         }
         self.last_fresh = time;
-        let raw: Vec<_> = cs
-            .get_button_events()?
-            .iter()
-            .map(|b| Ok((button_name(b.get_type()?).to_owned(), b.get_pressed())))
-            .collect::<Result<_, Error>>()?;
+        let raw = button_events(cs)?;
         let physical = if self.filter_automatic {
             self.automatic.filter_buttons(time, raw)
         } else {
@@ -631,22 +627,6 @@ impl Controller {
         Ok(())
     }
 }
-fn button_name(kind: openpilot_cereal::car_capnp::car_state::button_event::Type) -> &'static str {
-    use openpilot_cereal::car_capnp::car_state::button_event::Type::*;
-    match kind {
-        AccelCruise => "accelCruise",
-        DecelCruise => "decelCruise",
-        ResumeCruise => "resumeCruise",
-        SetCruise => "setCruise",
-        GapAdjustCruise => "gapAdjustCruise",
-        Cancel => "cancel",
-        MainCruise => "mainCruise",
-        Lkas => "lkas",
-        LfaButton => "lfaButton",
-        _ => "other",
-    }
-}
-
 pub fn runtime_clock(state: &State) -> f64 {
     if std::env::var_os("REPLAY").is_some() {
         let route = ["driverStateV2", "modelV2", "carState", "selfdriveState"]

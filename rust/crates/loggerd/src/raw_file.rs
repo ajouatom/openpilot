@@ -22,6 +22,15 @@ impl RawFile {
 
     #[expect(
         unsafe_code,
+        reason = "read the error indicator of the live buffered stream"
+    )]
+    pub fn healthy(&self) -> bool {
+        // SAFETY: the FILE stays open for the lifetime of this borrow.
+        unsafe { libc::ferror(self.0.as_ptr()) == 0 }
+    }
+
+    #[expect(
+        unsafe_code,
         reason = "retain source safe_fwrite buffering and EINTR behavior"
     )]
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

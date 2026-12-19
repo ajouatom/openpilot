@@ -3,6 +3,18 @@ use ffmpeg_next::{codec::Context, ffi};
 
 #[expect(
     unsafe_code,
+    reason = "ffmpeg-next does not expose the AVIO error indicator"
+)]
+pub fn output_healthy(output: &ffmpeg_next::format::context::Output) -> bool {
+    // SAFETY: the borrowed output owns its AVFormatContext and any attached AVIOContext.
+    unsafe {
+        let io = (*output.as_ptr()).pb;
+        !io.is_null() && (*io).error == 0
+    }
+}
+
+#[expect(
+    unsafe_code,
     reason = "Observe the AVIO close result which ffmpeg-next's destructor discards"
 )]
 pub fn close_output(

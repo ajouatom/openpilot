@@ -126,6 +126,13 @@ impl VideoWriter {
         Ok(Self { destination, lock })
     }
 
+    pub fn healthy(&self) -> bool {
+        match &self.destination {
+            Destination::Raw(file) => file.healthy(),
+            Destination::Mux(muxer) => muxer.header_written && codec::output_healthy(&muxer.output),
+        }
+    }
+
     pub fn write(&mut self, packet: Packet<'_>) -> Result<(), Error> {
         match &mut self.destination {
             Destination::Raw(file) => {
@@ -142,6 +149,10 @@ impl VideoWriter {
             }
             Destination::Mux(muxer) => {
                 if packet.configuration {
+                    // A resumed stream needs a new HEVC header, but only one container header.
+                    if muxer.header_written {
+                        return Ok(());
+                    }
                     codec::set_extradata(&mut muxer.context, packet.data)?;
                     muxer
                         .output

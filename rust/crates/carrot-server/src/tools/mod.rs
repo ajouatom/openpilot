@@ -30,5 +30,6 @@ pub mod runner;
 pub mod service;
 pub(crate) mod shell;
 mod shell_action;
+mod storage;
 mod sync_capture;
 mod system_actions;

@@ -53,7 +53,7 @@ pub(super) fn download(
         // full-res road / wide road, only recorded with RecordRoadCam >= 1 / 2
         "fcamera" => &["fcamera.hevc"],
         "ecamera" => &["ecamera.hevc"],
-        // full-res driver camera, only recorded with RecordFront
+        // full-res driver camera, recorded locally on C4 or with RecordFront
         "dcamera" => &["dcamera.hevc"],
         "rlog" => &["rlog.zst", "rlog.bz2", "rlog"],
         "qlog" => &["qlog.zst", "qlog.bz2", "qlog"],

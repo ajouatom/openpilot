@@ -123,28 +123,17 @@ fn update(gate: &mut Gate, state: &State, car: car_state::Reader<'_>) -> Result<
     }))
 }
 
-/// carrot's card.py `native_cancelled`: while the cruise CANCEL latch is set a
-/// requested turn signal is not passed to the vehicle.
-#[cfg(test)]
-pub(super) fn cancelled_blinkers(
-    control: car_control::Reader<'_>,
-    car: car_state::Reader<'_>,
-) -> Result<Option<Message>, Error> {
-    cancelled_voice_blinkers(control, car, true)
-}
-
-/// carrot card.py: a cruise CANCEL latch, or a native voice id no longer
-/// backed by a fresh admitted model request, clears the lamps and the id.
-/// `voice_backed` is that freshness check (always true without an id).
+/// A paused lamp suppresses automatic requests. A native voice request
+/// also needs a fresh model match and remains subject to cruise CANCEL.
 pub(super) fn cancelled_voice_blinkers(
     control: car_control::Reader<'_>,
     car: car_state::Reader<'_>,
     voice_backed: bool,
 ) -> Result<Option<Message>, Error> {
     let id = !control.get_assistant_lane_signal_id()?.is_empty();
-    let native_cancelled = car.get_cruise_cancel_state()
-        && (control.get_left_blinker() || control.get_right_blinker() || id);
-    if !native_cancelled && !(id && !voice_backed) {
+    let lamp_paused = car.get_auto_blinker_paused()
+        && (control.get_left_blinker() || control.get_right_blinker());
+    if !lamp_paused && !(id && (car.get_cruise_cancel_state() || !voice_backed)) {
         return Ok(None);
     }
     let mut message = Message::new_default();
@@ -324,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_signal_request_is_dropped_only_while_cruise_cancel_is_latched() {
+    fn automatic_lamp_pause_and_voice_cancellation_are_independent() {
         let control = |left, right| {
             let mut message = Message::new_default();
             let mut cc = message.init_root::<car_control::Builder>();
@@ -333,30 +322,41 @@ mod tests {
             cc.set_lat_active(true);
             message
         };
-        let car = |cancelled| {
+        let car = |paused, cancelled| {
             let mut message = Message::new_default();
-            message
-                .init_root::<car_state::Builder>()
-                .set_cruise_cancel_state(cancelled);
+            let mut cs = message.init_root::<car_state::Builder>();
+            cs.set_auto_blinker_paused(paused);
+            cs.set_cruise_cancel_state(cancelled);
             message
         };
         let run = |cc: &Message, cs: &Message| {
-            cancelled_blinkers(
+            cancelled_voice_blinkers(
                 cc.get_root_as_reader().unwrap(),
                 cs.get_root_as_reader().unwrap(),
+                true,
             )
             .unwrap()
         };
         for (left, right) in [(true, false), (false, true), (true, true)] {
-            let replaced = run(&control(left, right), &car(true)).expect("blinkers removed");
+            let replaced = run(&control(left, right), &car(true, false)).expect("blinkers removed");
             let cc = replaced
                 .get_root_as_reader::<car_control::Reader>()
                 .unwrap();
             assert!(!cc.get_left_blinker() && !cc.get_right_blinker());
             // Nothing else in the command changes.
             assert!(cc.get_lat_active());
-            assert!(run(&control(left, right), &car(false)).is_none());
+            assert!(run(&control(left, right), &car(false, true)).is_none());
         }
-        assert!(run(&control(false, false), &car(true)).is_none());
+        assert!(run(&control(false, false), &car(true, false)).is_none());
+        let mut voice = control(true, false);
+        voice
+            .get_root::<car_control::Builder>()
+            .unwrap()
+            .set_assistant_lane_signal_id("turn");
+        assert!(run(&voice, &car(false, false)).is_none());
+        let blocked = run(&voice, &car(false, true)).unwrap();
+        let cc = blocked.get_root_as_reader::<car_control::Reader>().unwrap();
+        assert!(!cc.get_left_blinker());
+        assert!(cc.get_assistant_lane_signal_id().unwrap().is_empty());
     }
 }

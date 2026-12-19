@@ -26,7 +26,7 @@ const DEFINITIONS: &[(&str, &str, bool)] = &[
     ("IsMetric", "use metric units", false),
     ("IsLdwEnabled", "lane departure warnings", false),
     ("AlwaysOnDM", "always-on driver monitor", false),
-    ("RecordFront", "record & upload driver camera", true),
+    ("RecordFront", "share driver camera data", true),
     ("RecordAudio", "record & upload mic audio", true),
     ("OpenpilotEnabledToggle", "enable openpilot", true),
 ];

@@ -271,6 +271,7 @@ pub struct Card {
     replay: bool,
     replay_time: Option<u64>,
     toggle: MainToggle,
+    blinker_cancel: Option<openpilot_monitoring::context::BlinkerCancel>,
     vision: Option<VisionResult>,
     vision_error_at: u64,
     vision_sources: [bool; 4],
@@ -290,7 +291,9 @@ impl Card {
         replay: bool,
         has_controller: bool,
     ) -> Result<Self, Error> {
-        params.get_root_as_reader::<car_params::Reader>()?;
+        let cp = params.get_root_as_reader::<car_params::Reader>()?;
+        let blinker_cancel = (cp.get_brand()?.to_str()? == "hyundai")
+            .then(openpilot_monitoring::context::BlinkerCancel::default);
         let metric = settings.get_bool("IsMetric")?;
         let experimental = settings.get_bool("ExperimentalMode")?;
         let mut previous_state = Message::new_default();
@@ -313,6 +316,7 @@ impl Card {
             has_controller,
             replay,
             replay_time: None,
+            blinker_cancel,
             toggle: MainToggle::new(car_state::button_event::Type::MainCruise as u16),
             vision: None,
             vision_error_at: 0,

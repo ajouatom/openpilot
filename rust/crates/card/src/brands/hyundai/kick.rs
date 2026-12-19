@@ -393,6 +393,7 @@ impl Kick {
             model_mode: self.model_mode,
             cgw: false,
             gear_drive,
+            auto_paused: cs.get_auto_blinker_paused(),
             cancel_latch: cs.get_cruise_cancel_state(),
             lever: cs.get_blinker_lever() != 0,
             trailer: cs.get_trailer_connected(),

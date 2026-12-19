@@ -166,6 +166,10 @@ CAN diagnostics are uploaded automatically only when a currently received `carSt
 
 After deleting logs or videos, Carrot Web cannot replay or upload them for analysis. Complete any support upload first.
 
+### Storage
+
+Below Settings on the Tools page, check free space and usage by drive logs, video, screen recordings, software, Carrot data and other files. Use **⇄ GB** or **⇄ GiB** to switch units. Capacity refreshes every ten seconds while Tools is visible. Category totals can be up to one minute old.
+
 ### Settings backup and restore
 
 The page provides file backup/restore, QR backup/restore, setting-value copy, and a full value view. Compare current and backup values before restoring. A backup from another vehicle or an older branch can have different meaning or recommended ranges even when parameter names match.

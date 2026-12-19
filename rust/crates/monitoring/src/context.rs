@@ -1,4 +1,5 @@
 //! Non-actuating context and physical interaction filters from final dm2_context.py.
+use openpilot_cereal::car_capnp::car_state;
 use std::collections::{HashSet, VecDeque};
 #[derive(Clone, Copy, Debug)]
 pub struct ObjectObservation {
@@ -118,26 +119,71 @@ impl TrafficContext {
         )
     }
 }
+pub fn button_events(car: car_state::Reader<'_>) -> capnp::Result<Vec<(String, bool)>> {
+    car.get_button_events()?
+        .iter()
+        .map(|event| {
+            Ok((
+                button_name(event.get_type()?).to_owned(),
+                event.get_pressed(),
+            ))
+        })
+        .collect()
+}
+
+fn button_name(kind: car_state::button_event::Type) -> &'static str {
+    use car_state::button_event::Type::*;
+    match kind {
+        AccelCruise => "accelCruise",
+        DecelCruise => "decelCruise",
+        ResumeCruise => "resumeCruise",
+        SetCruise => "setCruise",
+        GapAdjustCruise => "gapAdjustCruise",
+        Cancel => "cancel",
+        MainCruise => "mainCruise",
+        Lkas => "lkas",
+        LfaButton => "lfaButton",
+        _ => "other",
+    }
+}
+
 #[derive(Default)]
 pub struct CancelPressSequence {
+    hyundai: bool,
     count: u32,
     first: Option<f64>,
     held: bool,
 }
 impl CancelPressSequence {
+    pub fn set_hyundai(&mut self, hyundai: bool) {
+        if self.hyundai != hyundai {
+            self.hyundai = hyundai;
+            self.reset_input_stream();
+        }
+    }
+    fn window(&self) -> f64 {
+        if self.hyundai {
+            0.5
+        } else {
+            3.0
+        }
+    }
+    fn reset_sequence(&mut self) {
+        self.count = 0;
+        self.first = None;
+    }
     pub fn reset_input_stream(&mut self) {
-        *self = Self::default();
+        self.reset_sequence();
+        self.held = false;
     }
     pub fn update(&mut self, now: f64, buttons: &[(String, bool)]) -> bool {
         if !now.is_finite() {
-            self.count = 0;
-            self.first = None;
+            self.reset_sequence();
         }
         let mut triggered = false;
         for (kind, pressed) in buttons {
             if kind != "cancel" {
-                self.count = 0;
-                self.first = None;
+                self.reset_sequence();
                 triggered = false;
                 continue;
             }
@@ -155,7 +201,7 @@ impl CancelPressSequence {
             if self.count == 0
                 || self
                     .first
-                    .is_none_or(|first| !(0. ..=3.).contains(&(now - first)))
+                    .is_none_or(|first| !(0. ..=self.window()).contains(&(now - first)))
             {
                 self.count = 1;
                 self.first = Some(now);
@@ -164,8 +210,7 @@ impl CancelPressSequence {
             }
             if self.count == 3 {
                 triggered = true;
-                self.count = 0;
-                self.first = None;
+                self.reset_sequence();
             }
         }
         triggered
@@ -229,6 +274,74 @@ impl AutomaticCancelFilter {
             .collect()
     }
 }
+/// Hyundai CANCEL taps affect the current drive only. Cruise disengagement
+/// is handled separately, immediately, by the cruise controller.
+pub struct BlinkerCancel {
+    sequence: CancelPressSequence,
+    echo: AutomaticCancelFilter,
+    last: Option<f64>,
+    lamps: bool,
+    recording: bool,
+}
+
+impl Default for BlinkerCancel {
+    fn default() -> Self {
+        Self {
+            sequence: CancelPressSequence {
+                hyundai: true,
+                ..Default::default()
+            },
+            echo: AutomaticCancelFilter::default(),
+            last: None,
+            lamps: false,
+            recording: false,
+        }
+    }
+}
+
+impl BlinkerCancel {
+    pub fn update(
+        &mut self,
+        now: f64,
+        buttons: Vec<(String, bool)>,
+        valid: bool,
+        automatic_cancel: bool,
+    ) -> (bool, bool) {
+        self.echo.record(now, automatic_cancel);
+        let seq = &mut self.sequence;
+        if !valid
+            || self
+                .last
+                .is_none_or(|last| !(0.0..0.25).contains(&(now - last)))
+        {
+            seq.reset_input_stream();
+            self.echo.reset_input_stream();
+        }
+        self.last = Some(now);
+        if valid {
+            // Keep the exact 500 ms boundary open to a third press. Only an
+            // expired one- or two-press sequence changes these preferences.
+            if seq.first.is_some_and(|first| now > first + seq.window()) {
+                match seq.count {
+                    1 => self.lamps = !self.lamps,
+                    2 => self.recording = !self.recording,
+                    _ => {}
+                }
+                seq.reset_sequence();
+            }
+            let physical = self.echo.filter_buttons(now, buttons);
+            if physical
+                .iter()
+                .any(|(kind, down)| *down && InteractionEdges::speed_button(kind))
+            {
+                self.lamps = false;
+            }
+            seq.update(now, &physical);
+        }
+        (self.lamps, self.recording)
+    }
+}
+
 #[derive(Default)]
 pub struct InteractionEdges {
     previous: [bool; 3],
@@ -322,6 +435,87 @@ impl CameraAvailability {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tap() -> Vec<(String, bool)> {
+        vec![("cancel".into(), true), ("cancel".into(), false)]
+    }
+
+    #[test]
+    fn hyundai_cancel_counts_are_exclusive_at_half_a_second() {
+        for (presses, expected) in [
+            (vec![0], (true, false, false)),
+            (vec![0, 200], (false, true, false)),
+            (vec![0, 220, 500], (false, false, true)),
+            (vec![0, 300, 600], (true, true, false)),
+        ] {
+            let mut latch = BlinkerCancel::default();
+            let mut dm = CancelPressSequence::default();
+            dm.set_hyundai(true);
+            let mut triggered = false;
+            let mut paused = (false, false);
+            for ms in (0..1150).step_by(10) {
+                let events = if presses.contains(&ms) {
+                    tap()
+                } else {
+                    Vec::new()
+                };
+                let now = f64::from(ms) / 1000.;
+                triggered |= dm.update(now, &events);
+                paused = latch.update(now, events, true, false);
+                if ms <= 500 {
+                    assert_eq!(paused, (false, false));
+                }
+            }
+            assert_eq!((paused.0, paused.1, triggered), expected, "{presses:?}");
+        }
+    }
+
+    #[test]
+    fn cancel_echo_stream_breaks_speed_buttons_and_session_reset() {
+        let mut latch = BlinkerCancel::default();
+        for ms in (0..3000).step_by(50) {
+            let events = if [50, 800, 1600, 1800].contains(&ms) {
+                tap()
+            } else {
+                Vec::new()
+            };
+            latch.update(f64::from(ms) / 1000., events, ms != 900, ms == 0);
+        }
+        assert_eq!(latch.update(3., tap(), true, false), (false, true));
+        for t in [3.2, 3.4, 3.6] {
+            latch.update(t, vec![], true, false);
+        }
+        assert_eq!(latch.update(3.7, vec![], true, false), (true, true));
+        assert_eq!(
+            latch.update(3.8, vec![("resumeCruise".into(), true)], true, false),
+            (false, true)
+        );
+        assert_eq!(latch.update(4., tap(), true, false), (false, true));
+        assert_eq!(latch.update(4.25, vec![], true, false), (false, true));
+        assert_eq!(latch.update(4.45, vec![], true, false), (false, true));
+        assert_eq!(latch.update(4.6, vec![], true, false), (false, true));
+        assert_eq!(
+            BlinkerCancel::default().update(5., vec![], true, false),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn held_cancel_only_counts_once_and_other_brands_keep_three_seconds() {
+        let mut seq = CancelPressSequence::default();
+        for time in [0., 0.1, 0.2] {
+            assert!(!seq.update(time, &[("cancel".into(), true)]));
+        }
+        assert!(!seq.update(0.3, &[("cancel".into(), false)]));
+        assert!(!seq.update(1., &tap()));
+        assert!(seq.update(3., &tap()));
+        assert!(!seq.update(4., &tap()));
+        seq.set_hyundai(true);
+        assert!(!seq.update(4.1, &tap()));
+        assert!(!seq.update(4.2, &tap()));
+        seq.set_hyundai(true);
+        assert!(seq.update(4.3, &tap()));
+    }
 
     fn moving(x: f64) -> ObjectObservation {
         ObjectObservation {

@@ -478,9 +478,73 @@ function syncToolsUpdateAgo() {
   el.hidden = !ago;
 }
 
+async function refreshToolsStorage() {
+  const el = document.getElementById("toolsStorage");
+  if (!el) return;
+  try {
+    const { free, total, sizes } = await getJson("/api/tools/storage");
+    if (!Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free < 0 || free > total) throw Error();
+    const percent = free * 100 / total;
+    const unitButton = el.querySelector("#storageUnit");
+    const format = bytes => {
+      const unit = unitButton.dataset.unit || "GiB";
+      const amount = (bytes / (unit === "GiB" ? 2 ** 30 : 1e9)).toFixed(1);
+      return (bytes > 0 && amount === "0.0" ? "<0.1" : amount) + " " + unit;
+    };
+    const renderUnits = () => {
+      const next = unitButton.dataset.unit === "GB" ? "GiB" : "GB";
+      unitButton.textContent = "⇄ " + next;
+      unitButton.setAttribute("aria-label", getUIText("storage_switch", "Switch to") + " " + next);
+      el.querySelector("strong").textContent = format(free) + " " + getUIText("storage_free", "free");
+      el.querySelector(".storage-line span").textContent = getUIText("storage_total", "Total") + " " + format(total);
+      for (const value of el.querySelectorAll("b[data-bytes]")) value.textContent = format(Number(value.dataset.bytes));
+    };
+    unitButton.onclick = () => {
+      unitButton.dataset.unit = unitButton.dataset.unit === "GB" ? "GiB" : "GB";
+      renderUnits();
+    };
+    const track = el.querySelector(".storage-track"), legend = el.querySelector(".storage-legend");
+    track.replaceChildren();
+    legend.replaceChildren();
+    const parts = [
+      ["software", "Software", "#65cddf"], ["carrot", "Carrot data", "#ec8999"],
+      ["logs", "Logs", "#78afff"], ["video", "Drive video", "#bb9afa"],
+      ["screen", "Screen recordings", "#efae60"], ["other", "Other", "#69d5ae"], ["free", "Free", "#484f59"],
+    ];
+    let remaining = total - free;
+    for (const [key, label, color] of parts) {
+      const bytes = key === "free" ? free : key === "other" ? remaining : Math.min(remaining, sizes[key]);
+      if (!Number.isFinite(bytes) || bytes < 0) throw Error();
+      remaining -= bytes;
+      const segment = document.createElement("div");
+      segment.style.width = `${bytes * 100 / total}%`;
+      segment.style.setProperty("--swatch", color);
+      track.append(segment);
+      if (key === "free") {
+        segment.className = "storage-free";
+        if (percent >= 18) segment.textContent = Math.round(percent) + "%";
+        continue;
+      }
+      const item = document.createElement("span"), value = document.createElement("b");
+      item.style.setProperty("--swatch", color);
+      item.textContent = getUIText("storage_" + key, label);
+      value.dataset.bytes = bytes;
+      item.append(value);
+      legend.append(item);
+    }
+    renderUnits();
+    el.hidden = false;
+  } catch {
+    el.hidden = true;
+  }
+}
+
 function ensureToolsUpdateAgoTicker() {
   if (toolsUpdateAgoTimer) return;
-  toolsUpdateAgoTimer = window.setInterval(syncToolsUpdateAgo, 10000);
+  toolsUpdateAgoTimer = window.setInterval(() => {
+    syncToolsUpdateAgo();
+    if (!document.hidden && CURRENT_PAGE === "tools") refreshToolsStorage();
+  }, 10000);
 }
 
 function renderToolsMeta() {
@@ -686,6 +750,7 @@ function rerenderPageLangUi() {
   syncToolsMetaStatusLocale();
   renderToolsMeta();
   renderToolsShortcuts();
+  refreshToolsStorage();
   globalThis.CarrotEgpuModel?.render?.();
   refreshToolsMetaInfo().catch(() => {});
   if (CURRENT_PAGE === "logs") {
@@ -1113,6 +1178,7 @@ function initToolsPage() {
 
   toolsMetaSet(getUIText("ready", "Ready"));
   renderToolsShortcuts();
+  refreshToolsStorage();
   toolsProgressSet(null, { active: false });
   refreshToolsMetaInfo().catch(() => {});
   refreshGitPullStatus({ force: true }).catch(() => {});

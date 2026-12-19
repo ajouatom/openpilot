@@ -8,6 +8,7 @@ pub struct Paths {
     pub launcher: PathBuf,
     pub videos: PathBuf,
     pub logs: PathBuf,
+    pub carrot: PathBuf,
     pub calibration: [PathBuf; 2],
     pub tmux_log: PathBuf,
     pub backup: PathBuf,
@@ -38,6 +39,12 @@ impl Config {
                 launcher,
                 videos: "/data/media/0/videos".into(),
                 logs: "/data/media/0/realdata".into(),
+                carrot: app
+                    .config
+                    .state
+                    .parent()
+                    .unwrap_or(&app.config.state)
+                    .to_owned(),
                 calibration: [
                     "/data/params/d_tmp/CalibrationParams".into(),
                     "/data/params/d/CalibrationParams".into(),

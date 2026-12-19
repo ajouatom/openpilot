@@ -17,6 +17,7 @@ use tokio::{
 pub struct Service {
     pub jobs: Arc<Store>,
     pub config: Arc<Config>,
+    pub(super) storage: super::storage::Cache,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     stop: watch::Sender<bool>,
     count: Arc<Counter>,
@@ -27,6 +28,7 @@ impl Service {
         Arc::new(Self {
             jobs: Store::new(config.paths.history.clone()),
             config: Arc::new(config),
+            storage: Default::default(),
             tasks: Mutex::new(Vec::new()),
             stop,
             count: Counter::new(),

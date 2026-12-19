@@ -12,6 +12,7 @@ fn time(io: &mut impl StepIo) -> Result<u64, Error> {
 pub(super) fn publish(
     card: &mut Card,
     state: car_state::Reader<'_>,
+    state_time: u64,
     io: &mut impl StepIo,
 ) -> Result<(), Error> {
     if io.subscribers().frame() % 5000 == 0 {
@@ -61,7 +62,7 @@ pub(super) fn publish(
     let mut message = Builder::new_default();
     let mut event = message.init_root::<event::Builder>();
     event.set_valid(state.get_can_valid());
-    event.set_log_mono_time(time(io)?);
+    event.set_log_mono_time(state_time);
     event.set_car_state(state)?;
     let event::Which::CarState(state) = event.which()? else {
         return Err(Error::Event("carState"));

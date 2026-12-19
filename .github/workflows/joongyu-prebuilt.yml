@@ -1,7 +1,7 @@
 name: Joongyu ARM64 prebuilt
 on:
   push:
-    branches: ['joongyu01/test01']
+    branches: ['joongyu01/carrot-wip-optimized']
 
 permissions: {}
 concurrency:
@@ -14,7 +14,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'ajouatom/openpilot' && github.ref == 'refs/heads/joongyu01/test01' && !github.event.deleted
+    if: github.repository == 'ajouatom/openpilot' && github.ref == 'refs/heads/joongyu01/carrot-wip-optimized' && !github.event.deleted
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     permissions:

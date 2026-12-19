@@ -288,6 +288,7 @@ impl CgwKick {
             // flashes also apply to the driver's own crossing.
             cgw: true,
             gear_drive,
+            auto_paused: cs.get_auto_blinker_paused(),
             cancel_latch: cs.get_cruise_cancel_state(),
             lever: cs.get_blinker_lever() != 0,
             trailer: cs.get_trailer_connected(),
