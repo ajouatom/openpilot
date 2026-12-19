@@ -11,8 +11,8 @@ use hyper::{
 use std::{path::PathBuf, sync::Arc};
 
 pub struct MetadataFiles {
-    service: Arc<Service>,
-    mime: DownloadMime,
+    pub(super) service: Arc<Service>,
+    pub(super) mime: DownloadMime,
 }
 impl MetadataFiles {
     pub fn original(service: Arc<Service>) -> Arc<Self> {
@@ -32,7 +32,6 @@ enum Route<'a> {
     Summary(&'a str),
     Replay(&'a str),
     ReplayFile(&'a str, &'a str),
-    Download(&'a str, &'a str),
 }
 fn decoded_is(value: &str, literal: &str) -> bool {
     percent_encoding::percent_decode_str(value)
@@ -58,10 +57,6 @@ fn route(path: &str) -> Option<Route<'_>> {
             Some(kind) if !kind.is_empty() => Some(Route::ReplayFile(id, kind)),
             Some(_) => None,
         }
-    } else if decoded_is(kind, "download") {
-        suffix
-            .filter(|value| !value.is_empty())
-            .map(|kind| Route::Download(id, kind))
     } else {
         None
     }
@@ -184,12 +179,6 @@ pub async fn handle(request: Request<RequestBody>, files: Arc<MetadataFiles>) ->
             let segment = Value::text(&decoded(raw));
             let kind = stripped(&decoded(kind));
             let result = raw_files::replay(&files.service, &segment, &kind);
-            file(request, result).await
-        }
-        Route::Download(raw, kind) => {
-            let segment = Value::text(&decoded(raw));
-            let kind = stripped(&decoded(kind));
-            let result = raw_files::download(&files.service, &files.mime, &segment, &kind);
             file(request, result).await
         }
     }

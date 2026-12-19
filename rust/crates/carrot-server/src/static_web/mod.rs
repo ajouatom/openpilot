@@ -5,7 +5,7 @@ mod html;
 mod index;
 mod manifest;
 pub(crate) mod mime;
-mod request;
+pub(crate) mod request;
 
 use crate::{config::Config, http::Body, http_response::text, static_assets::Assets, Error, Value};
 use hyper::{header, Request, Response, StatusCode};

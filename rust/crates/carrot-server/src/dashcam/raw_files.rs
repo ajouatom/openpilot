@@ -1,11 +1,8 @@
-use super::{catalog, metadata, mime::DownloadMime, Failure, Service};
-use crate::{Error, Value};
+use super::{catalog, metadata, Failure, Service};
+use crate::Value;
 use hyper::header::{self, HeaderMap, HeaderValue};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
-fn header(value: &str) -> Result<HeaderValue, Failure> {
-    HeaderValue::from_str(value).map_err(|error| Error::Source(error.to_string()).into())
-}
 pub(super) fn replay(
     service: &Service,
     segment: &Value,
@@ -40,34 +37,4 @@ pub(super) fn replay(
         HeaderValue::from_static("nosniff"),
     );
     Ok((path, headers))
-}
-pub(super) fn download(
-    service: &Service,
-    mime: &DownloadMime,
-    segment: &Value,
-    kind: &str,
-) -> Result<(PathBuf, HeaderMap), Failure> {
-    let directory = metadata::directory(service, segment)?;
-    let names: &[&str] = match kind {
-        "qcamera" => &["qcamera.ts", "qcamera.mp4"],
-        "rlog" => &["rlog.zst", "rlog.bz2", "rlog"],
-        "qlog" => &["qlog.zst", "qlog.bz2", "qlog"],
-        _ => &[],
-    };
-    for name in names {
-        let path = directory.join(name);
-        if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-            continue;
-        }
-        let content_type = mime.content_type(name)?;
-        let mut headers = HeaderMap::new();
-        headers.insert(header::CONTENT_TYPE, header(&content_type)?);
-        let segment = segment.string().map_err(Error::from)?;
-        headers.insert(
-            header::CONTENT_DISPOSITION,
-            header(&format!("attachment; filename=\"{segment}--{name}\""))?,
-        );
-        return Ok((path, headers));
-    }
-    Err(Failure::http(404, "artifact not found"))
 }
