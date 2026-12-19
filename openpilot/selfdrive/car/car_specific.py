@@ -17,6 +17,7 @@ GearShifter = structs.CarState.GearShifter
 EventName = log.OnroadEvent.EventName
 NetworkLocation = structs.CarParams.NetworkLocation
 TESLA_STANDSTILL_STEER_FAULT_DEBOUNCE_FRAMES = int(2.0 / DT_CTRL)
+PARK_SHUTDOWN_HOLD_FRAMES = int(1.0 / DT_CTRL)  # cancel held this long in P shuts the device down
 TESLA_STANDSTILL_STEER_FAULT_SPEED = 0.5
 
 
@@ -47,6 +48,7 @@ class CarSpecificEvents:
     self.cruise_buttons: deque = deque([], maxlen=HYUNDAI_PREV_BUTTON_SAMPLES)
 
     self.do_shutdown = False
+    self.park_cancel_frames = -1  # >= 0 while a qualifying cancel press is held in P
     self.params = Params()
     self.frame = 0
     self.mute_door = False
@@ -255,9 +257,16 @@ class CarSpecificEvents:
       # TODO: only check the cancel button with openpilot longitudinal on all brands to match panda safety
       if b.type == ButtonType.cancel and (allow_button_cancel or not self.CP.pcmCruise):
         events.add(EventName.buttonCancel)
-        if CS.gearShifter == GearShifter.park and not self.do_shutdown:
-          self.do_shutdown = True
-          self.params.put_bool("DoShutdown", True)
+        self.park_cancel_frames = 0 if b.pressed else -1
+
+    # owner 12-13: in P, shut down only after the cancel button is held for 1 s (a brush used to shut the device down)
+    if self.park_cancel_frames >= 0 and CS.gearShifter == GearShifter.park:
+      self.park_cancel_frames += 1
+      if self.park_cancel_frames >= PARK_SHUTDOWN_HOLD_FRAMES and not self.do_shutdown:
+        self.do_shutdown = True
+        self.params.put_bool("DoShutdown", True)
+    elif CS.gearShifter != GearShifter.park:
+      self.park_cancel_frames = -1
 
     # Handle permanent and temporary steering faults
     self.steering_unpressed = 0 if CS.steeringPressed else self.steering_unpressed + 1
