@@ -1,5 +1,5 @@
 //! A separate Orin preference: never sent in an Android/Mac HELLO.
-use crate::{app_pick::AppPick, model_spec::ModelSpec, Error};
+use crate::{model_spec::ModelSpec, Error};
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -12,6 +12,16 @@ pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2
 pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 pub const LS2_NAV_V2_A0_SHA: &str =
     "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7";
+
+/// The model the comma asks a Jetson Orin for.
+#[derive(Clone, Debug)]
+pub struct Pick {
+    pub model: String,
+    pub name: String,
+    /// The ONNX download for a Jetson that has not got the model.
+    pub url: String,
+    pub spec: ModelSpec,
+}
 
 struct OrinModel {
     key: &'static str,
@@ -105,7 +115,7 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
+pub fn resolve_key(key: &str) -> Result<Option<Pick>, Error> {
     if key == "default" {
         return Ok(None);
     }
@@ -116,16 +126,15 @@ pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
     let mut spec = ModelSpec::parse(model.spec_json)?;
     spec.sha256 = model.sha256.into();
     spec.validate()?;
-    Ok(Some(AppPick {
+    Ok(Some(Pick {
         model: model.key.into(),
         name: model.name.into(),
         url: model.url.into(),
-        at: 1.,
         spec,
     }))
 }
 
-pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
+pub fn resolve(cache: &Path) -> Result<Option<Pick>, Error> {
     resolve_key(&read(cache)?)
 }
 

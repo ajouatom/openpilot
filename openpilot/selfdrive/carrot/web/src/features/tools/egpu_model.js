@@ -93,6 +93,7 @@ const FALLBACK_STRINGS = {
   host_not_connected: "Host not connected",
   host_unavailable: "Host connection unavailable",
   host_health_unavailable: "Host health unavailable",
+  host_choose_model: "Choose a model in the Jetlink App",
 };
 
 function t(key) {
@@ -107,6 +108,7 @@ function hostReason(reason) {
     "Host not connected": t("host_not_connected"),
     "Host connection unavailable": t("host_unavailable"),
     "Host health unavailable": t("host_health_unavailable"),
+    "Choose a model in the Jetlink App": t("host_choose_model"),
   })[reason] || reason;
 }
 

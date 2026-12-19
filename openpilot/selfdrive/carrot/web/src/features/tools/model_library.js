@@ -6,14 +6,14 @@ const EN = {
   internal_running: "Last drive ran", internal_pending: "applies at the next ignition",
   internal_failed: "could not be loaded; the drive ran on CD210", internal_failed_short: "failed",
   internal_unavailable: "not installed",
-  help: "One choice for eGPU and Jetlink hosts. eGPU applies it after the next reboot. A Jetlink App (phone, tablet, Mac) or Jetson switches to it while parked, at its next connection; if the host lacks the model, the comma downloads it and sends it over the cable. A model chosen later in the App wins over this one.",
+  help: "For the eGPU only, from the next reboot. A Jetlink App (phone, tablet, Mac) runs the model chosen in the App. A Jetson has its own choice below.",
   change: "Change model", close: "Close", pending_apply: "Apply after restart",
-  current: "eGPU this boot", next: "Model", saved: "Saved. eGPU: reboot to apply. Jetlink host: switches while parked.",
-  host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
-  app_pick_failed: "download or preparation failed; choose it again to retry",
+  current: "eGPU this boot", next: "Model", saved: "Saved. The eGPU changes after a reboot.",
+  host_running: "Jetlink host running", host_preparing: "Jetlink host preparing",
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
   orin_trial: "trial", orin_pending: "waiting for reconnect",
+  orin_sent: "Sent to Jetson", orin_saved: "Saved. The Jetson switches while parked.",
 
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
@@ -31,7 +31,7 @@ async function action(kind, model, host = null) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
     renderLibrary(response.library, true, host);
-    if (typeof showAppToast === "function") showAppToast(t(kind === "internal" ? "internal_saved" : "saved"));
+    if (typeof showAppToast === "function") showAppToast(t({ internal: "internal_saved", orin: "orin_saved" }[kind] || "saved"));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
   } catch (error) {
@@ -108,7 +108,8 @@ export function renderLibrary(library, force = false, host = null) {
     root.append(summary, button);
     document.getElementById("btnCloseModelLibrary").addEventListener("click", () => dialog.close());
   }
-  root.querySelector("strong").textContent = selected?.name || library.selected;
+  // The library's choice is the eGPU's alone; a Jetlink App's model is in the line below.
+  root.querySelector("strong").textContent = `eGPU · ${selected?.name || library.selected}`;
   const card = document.getElementById("egpuModelCard");
   const internal = library.internal_model;
   const internalName = internalModelName(internal, internal?.selected);
@@ -124,7 +125,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
+    library.effective_name, library.effective_noo, library.reboot_required, library.orin_model, internal,
     host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
@@ -203,12 +204,10 @@ export function renderLibrary(library, force = false, host = null) {
     if (sha) {
       const connected = host?.state === "ready" && host.severity !== "error" && host.sha256 === sha;
       const pending = connected ? "" : ` · ${t("orin_pending")}`;
-      editor.append(text("p", `${t("app_pick")}: ${name}${pending}`));
+      editor.append(text("p", `${t("orin_sent")}: ${name}${pending}`));
     }
   }
   if (hostText) editor.append(text("p", hostText));
-  const picked = library.models.find(m => m.id === library.app_pick?.model);
-  if (picked && !orinChoice?.[2]) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
   editor.append(text("p", t("shared")));
   if (library.reboot_required) editor.append(text("p", t("saved")));
 }

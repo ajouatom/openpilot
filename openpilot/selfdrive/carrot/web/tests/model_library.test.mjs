@@ -36,7 +36,7 @@ test('model choice distinguishes current/pending/NOO and preserves in-flight cho
   assert.match(select.children[0].textContent, /NOO supported/);
   assert.match(select.children[1].textContent, /NOO not supported/);
   assert.match(root.querySelector('p').textContent, /eGPU this boot N16/);
-  assert.equal(root.querySelector('strong').textContent, 'Flip Flop');
+  assert.equal(root.querySelector('strong').textContent, 'eGPU · Flip Flop');
   assert.equal(root.querySelector('select'), undefined);
   assert.equal(root.querySelector('button').textContent, 'Change model');
   assert.equal(root.children.length, 2);
@@ -107,15 +107,16 @@ test('status updates preserve the open dialog and focused selection across inven
   assert.equal(root.querySelector('p').textContent, 'eGPU unavailable');
 });
 
-test('shows the model a Jetlink host runs or prepares and the pick sent to it', t => {
+test('shows the model a Jetlink host runs or prepares, and the library as the eGPU alone', t => {
   const old = globalThis.document;
   t.after(() => { globalThis.document = old; });
   const { root, editor } = setupDocument();
   const host = { sha256: 'f'.repeat(64), preparation: null };
-  renderLibrary({ ...data, app_pick: { model: 'n16' } }, true, host);
+  renderLibrary(data, true, host);
   const lines = editor.children.map(x => x.textContent || '');
   assert.ok(lines.some(x => x === 'Jetlink host running: Flip Flop · NOO not supported'));
-  assert.ok(lines.some(x => x === 'Sent to Jetlink host: N16 Nav'));
+  assert.ok(lines.some(x => x.startsWith('For the eGPU only')));
+  assert.ok(!lines.some(x => x.startsWith('Sent to')));
   renderLibrary(data, true, { ...host, preparation: { stage: 'upload', fraction: 0.5, message: 'Uploading' } });
   assert.ok(editor.children.some(x => x.textContent === 'Jetlink host preparing: Flip Flop · NOO not supported · Uploading · 50%'));
   // A phone or tablet switches while parked: its state shows without opening the dialog.
@@ -207,7 +208,7 @@ test('USB selection updates immediately while the host still serves the old mode
   const old = { document: globalThis.document, postJson: globalThis.postJson };
   t.after(() => Object.assign(globalThis, old));
   const { editor } = setupDocument();
-  const library = { ...data, orin_model: 'n16', app_pick: { model: 'n16' } };
+  const library = { ...data, orin_model: 'n16' };
   const host = { state: 'ready', severity: 'ok', sha256: '01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a' };
   globalThis.postJson = async (_url, body) => ({ library: { ...library, orin_model: body.model } });
   renderLibrary(library, true, host);
@@ -215,11 +216,11 @@ test('USB selection updates immediately while the host still serves the old mode
   select.value = 'n16-kr-v8';
   await select.events.change();
   const lines = () => editor.children.map(e => e.textContent);
-  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8 · waiting for reconnect'));
+  assert.ok(lines().includes('Sent to Jetson: N16 KR v8 · waiting for reconnect'));
   assert.ok(lines().includes('Jetlink host running: N16 Nav · NOO supported'));
-  assert.ok(!lines().includes('Sent to Jetlink host: N16 Nav'));
+  assert.ok(!lines().includes('Sent to Jetson: N16 Nav'));
   renderLibrary({ ...library, orin_model: 'n16-kr-v8' }, false, {
     ...host, sha256: '82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e',
   });
-  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
+  assert.ok(lines().includes('Sent to Jetson: N16 KR v8'));
 });
