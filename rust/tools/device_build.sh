@@ -142,10 +142,13 @@ clock_floor() {
 }
 clock_floor
 
+# The compile settings and unzstd_stream, shared with the prebuilt build.
+source rust/tools/device_env.sh || fail 'Could not read the build settings'
+
 unpack() {  # bundle destination
   local name=$1 destination=$2
   mkdir -p "$destination" || return 1
-  cat device-inputs/"$name".tar.zst.* | zstd -dc -T0 | tar -x -C "$destination"
+  cat device-inputs/"$name".tar.zst.* | unzstd_stream | tar -x -C "$destination"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 # The path stays the same across SDK updates so cargo reuses what did not change.
@@ -243,8 +246,6 @@ if grep -q " tlight\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
-# The compile settings live in device_env.sh, shared with the prebuilt build.
-source rust/tools/device_env.sh || fail 'Could not read the build settings'
 device_env "$root" "$sdk" "$store"
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
 pinned=
@@ -343,25 +344,77 @@ exit 0
 HOOK
   done
 }
+# AGNOS 20.8 ships neither GCC nor CMake, so there the prebuilt runtime is the
+# only one that can be installed.
+can_compile=0
+[[ -x /usr/bin/gcc ]] && can_compile=1
+
+# A Python carrot branch builds with SCons, which writes these tracked files
+# again, and Git carries them along when the branch is changed. They counted as
+# local source changes: the prebuilt was refused, and a C3X on 20.8 stopped at
+# "Compilation failed" (EV6, 2026-12-20). No binary is built from them, but the
+# car's DBC is read from here, so this commit's own files have to be back. What
+# they replace is kept in STORE/restored-files.diff.
+restore_build_output() {
+  local files=(':(glob)opendbc_repo/opendbc/dbc/*_generated.dbc'
+    ':(glob)openpilot/selfdrive/assets/fonts/*.fnt'
+    ':(glob)openpilot/selfdrive/assets/fonts/*.png')
+  git diff --quiet HEAD -- "${files[@]}" 2>> "$log" && return 0
+  status 'Restoring generated DBC and font files'
+  git diff --binary HEAD -- "${files[@]}" > "$store/restored-files.diff" 2>> "$log"
+  git checkout -q HEAD -- "${files[@]}" 2>> "$log" || status 'Could not restore the generated files'
+}
+
 prebuilt_try() {
   [[ ${CARROT_PREBUILT:-1} != 0 ]] || return 1
-  # Binaries of the commit, not of local edits.
-  if ! git diff --quiet HEAD -- . ':(exclude)*.onnx' 2> /dev/null; then
-    status 'Local source changes: compiling instead of the prebuilt runtime'
-    return 1
+  local changes code installs=0
+  # Binaries of the commit, not of local edits. The models and the two icons
+  # are LFS files: unpacked, they differ from Git where its LFS filter is not
+  # set up.
+  changes=$(git diff --name-only HEAD -- . ':(exclude)*.onnx' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_camera.svg' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_police.svg' 2>> "$log") ||
+    changes='unknown (git diff failed)'
+  if [[ -n $changes ]]; then
+    echo "[$(($(uptime_s) - started))s] Changed files: $(head -n 10 <<< "$changes" | paste -sd ' ')" >> "$log"
+    if (( can_compile )); then
+      status 'Local source changes: compiling instead of the prebuilt runtime'
+      return 1
+    fi
+    status 'This OS cannot compile local source changes: using the prebuilt runtime'
   fi
   status 'Looking for a prebuilt runtime'
-  bash rust/tools/prebuilt.sh fetch "$root" "$store" "$head" "${CARROT_PREBUILT_WAIT:-30}" 2>> "$log" |
-    while IFS= read -r line; do status "$line"; done
-  (( PIPESTATUS[0] == 0 )) || return 1
-  status 'Installing the prebuilt runtime'
-  if ! bash rust/tools/prebuilt.sh install "$root" "$store" "$head" >> "$log" 2>&1; then
-    status 'Prebuilt runtime did not match; compiling instead'
-    return 1
-  fi
+  while :; do
+    bash rust/tools/prebuilt.sh fetch "$root" "$store" "$head" "${CARROT_PREBUILT_WAIT:-30}" 2>> "$log" |
+      while IFS= read -r line; do status "$line"; done
+    code=${PIPESTATUS[0]}
+    case $code in
+      0)
+        status 'Installing the prebuilt runtime'
+        bash rust/tools/prebuilt.sh install "$root" "$store" "$head" >> "$log" 2>&1 && return 0
+        if (( can_compile || ++installs == 3 )); then
+          status 'Prebuilt runtime did not match; compiling instead'
+          return 1
+        fi
+        ;;
+      3 | 4)
+        (( can_compile )) && return 1
+        # Compiling cannot work here, so wait: a phone's hotspot or the home
+        # Wi-Fi may come up minutes after the start. Port 6999 stays open.
+        if (( code == 3 )); then
+          status 'Waiting for the internet to download this version'
+        else
+          status 'Download interrupted; trying again'
+        fi
+        ;;
+      *) return 1 ;;
+    esac
+    sleep 5
+  done
 }
 
 compiled=0
+restore_build_output
 if prebuilt_try; then
   result="prebuilt runtime installed for ${head:0:9}"
 else
@@ -372,8 +425,14 @@ else
       break
     fi
     status "Compile stopped with $jobs jobs"
+    # Fewer jobs help against a full memory, not against a missing compiler.
+    (( can_compile )) || break
   done
-  [[ -n $built ]] || fail 'Compilation failed'
+  if [[ -z $built ]]; then
+    (( can_compile )) || fail 'No prebuilt runtime for this version, and this OS cannot compile it.
+Restart later with internet, or choose another version on port 6999.'
+    fail 'Compilation failed'
+  fi
 
   status 'Installing'
   output=$store/target/aarch64-unknown-linux-gnu/release

@@ -3,6 +3,27 @@
 # at the same /data paths), so a prebuilt binary is compiled exactly the way
 # the device itself would compile it.
 
+# unzstd_stream: decompress stdin to stdout. AGNOS 20.8 dropped the zstd
+# program, so no prebuilt runtime or bundle could be unpacked there (EV6,
+# 2026-12-20); its Python environment has the zstandard module.
+unzstd_stream() {
+  if command -v zstd > /dev/null; then
+    zstd -dcq -T0
+    return
+  fi
+  local python
+  for python in /usr/local/venv/bin/python3 python3; do
+    "$python" -I -c 'import zstandard' 2> /dev/null || continue
+    "$python" -I -c '
+import sys, zstandard
+zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, sys.stdout.buffer)
+'
+    return
+  done
+  echo 'Neither zstd nor the Python zstandard module is installed' >&2
+  return 127
+}
+
 # device_env ROOT SDK STORE: export the compiler, Cargo and SDK settings.
 device_env() {
   local root=$1 sdk=$2 store=$3 directory
