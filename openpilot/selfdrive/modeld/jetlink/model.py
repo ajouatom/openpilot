@@ -47,7 +47,43 @@ def warm_parent_qcom(width, height, inputs):
   return frames
 
 
+class WarpDispatch:
+  """Reuse the static TinyJit input binding, never a frame or a transform value."""
+  def __init__(self, jit):
+    from tinygrad.helpers import JIT
+    self.jit = jit
+    self.bindings = {}
+    self.capture = getattr(jit, 'captured', None) if JIT else None
+    if self.capture is not None and (self.capture.expected_names != ['big_frame', 'big_tfm', 'frame', 'tfm']
+                                     or any(variables for _, variables, _, _ in self.capture.expected_input_info)):
+      self.capture = None
+
+  def __call__(self, inputs, frames):
+    from tinygrad.helpers import JIT
+    jit = self.jit
+    if (self.capture is None or jit.captured is not self.capture or not JIT or jit.cnt < 2
+        or len(inputs) != 2 or len(frames) != 2):
+      return jit(**inputs, **frames)
+    # The camera ring and the two NPY matrix tensors have stable identities.
+    # Let TinyJit check names, views, types, devices and aliases on each miss.
+    key = (frames['big_frame'].uop, inputs['big_tfm'].uop, frames['frame'].uop, inputs['tfm'].uop)
+    binding = self.bindings.get(key)
+    if binding is not None and all(u.realized is not None for u in binding):
+      result = self.capture(binding, {})
+      jit.cnt += 1
+      return result
+    result = jit(**inputs, **frames)
+    bases = [u.base for u in key]
+    if len(set(bases)) == 4 and all(u.realized is not None for u in bases):
+      if len(self.bindings) >= 64:
+        self.bindings.clear()
+      self.bindings[key] = bases
+    return result
+
+
 class Warp:
+  dispatch = None
+
   def __init__(self, width, height, prepared=None, input_buffers=None):
     started, cpu_started = time.monotonic(), time.thread_time()
     from tinygrad import Device
@@ -67,6 +103,8 @@ class Warp:
       if value['identity'] != (width, height, self.size, SPEC.sha256):
         raise ValueError('prepared Jetlink warp contract mismatch')
       self.run_warp = value['warp']
+      if input_buffers is not None and px.V8:
+        self.dispatch = WarpDispatch(self.run_warp)
       self.init_timings = (inputs_ready - started, time.monotonic() - inputs_ready, time.thread_time() - cpu_started)
       return
     from tinygrad import Tensor, TinyJit
@@ -134,12 +172,14 @@ class Warp:
       if cache_key not in self.blobs:
         if len(self.blobs) >= 64:
           self.blobs.clear()
+          if self.dispatch is not None:
+            self.dispatch.bindings.clear()
         self.blobs[cache_key] = Tensor.from_blob(source.ctypes.data, (self.size,), dtype='uint8', device='QCOM')
       frames[arg] = self.blobs[cache_key]
     self.transforms['tfm'][:] = transforms['img']
     self.transforms['big_tfm'][:] = transforms['big_img']
     prepared = time.monotonic()
-    result = self.run_warp(**self.inputs, **frames)
+    result = self.dispatch(self.inputs, frames) if self.dispatch is not None else self.run_warp(**self.inputs, **frames)
     submitted = time.monotonic()
     if prepare is None:
       self.stage_timings = {}

@@ -169,3 +169,57 @@ def test_same_submission_copyout_uses_reserved_buffer_and_keeps_fence(monkeypatc
     assert warp(bufs, transforms, prepare=prepare, output_buffer=target) is target
   assert calls == ['submit', 'prepare', 'read']
   assert target.tobytes() == np.arange(16, dtype=np.uint8).tobytes()
+
+
+@pytest.mark.parametrize('dynamic,enabled', [(False, True), (True, True), (False, False)])
+def test_warp_binding_reuses_only_checked_ring_entries(monkeypatch, dynamic, enabled):
+  monkeypatch.setitem(sys.modules, 'tinygrad.helpers', NS(JIT=enabled))
+  calls = []
+
+  class Buffer:
+    def __init__(self, value):
+      self.base = self
+      self.realized = value
+
+  class Capture:
+    expected_names = ['big_frame', 'big_tfm', 'frame', 'tfm']
+    expected_input_info = [(None, ('dim',) if dynamic else (), None, None)] * 4
+
+    def __call__(self, bases, variables):
+      calls.append('cached')
+      assert variables == {}
+      return tuple(b.realized for b in bases)
+
+  class Checked:
+    captured = Capture()
+    cnt = 2
+
+    def __call__(self, **tensors):
+      calls.append('checked')
+      bases = [tensors[k].uop for k in sorted(tensors)]
+      if len(set(bases)) != 4 or any(b.realized is None for b in bases):
+        raise ValueError('invalid buffer')
+      self.cnt += 1
+      return tuple(b.realized for b in bases)
+
+  jit = Checked()
+  dispatch = model.WarpDispatch(jit)
+  inputs = dict(tfm=NS(uop=Buffer(4)), big_tfm=NS(uop=Buffer(2)))
+  frames = dict(frame=NS(uop=Buffer(3)), big_frame=NS(uop=Buffer(1)))
+  assert dispatch(inputs, frames) == (1, 2, 3, 4)
+  inputs['tfm'].uop.realized = 5
+  frames['big_frame'].uop.realized = 6
+  assert dispatch(inputs, frames) == (6, 2, 3, 5)
+  assert calls == ['checked', 'cached' if enabled and not dynamic else 'checked']
+  for i in range(75):
+    frames['frame'].uop = Buffer(100 + i)
+    assert dispatch(inputs, frames) == (6, 2, 100 + i, 5)
+    assert calls[-1] == 'checked' and len(dispatch.bindings) <= 64
+  assert jit.cnt == 79
+  frames['frame'].uop.realized = None
+  with pytest.raises(ValueError):
+    dispatch(inputs, frames)
+  frames['frame'] = frames['big_frame']
+  with pytest.raises(ValueError):
+    dispatch(inputs, frames)
+  assert calls[-2:] == ['checked', 'checked']
