@@ -1,6 +1,6 @@
-# Parallax Personal v3.9 for Carrot Cruise
+# Parallax Personal v3.10.1 for Carrot Cruise
 
-The Jetson uses [Personal v3.9](https://github.com/commaai/openpilot/tree/0d354b1c1acd4dfa2af35f3302debd5c10e80d86/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
+The Jetson uses [Personal v3.10.1](https://github.com/commaai/openpilot/tree/46575f1f1e903a5657eeb7097cd9063374f9c279/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
 
 While Drive is selected and the inputs are fresh, valid mode 1/2 sessions can keep history during disengagement, manual pedals or stationary hold. These history frames cannot emit a control candidate. Missing or stale inputs reset the stream. Filtering residue down to -0.002 m/s counts as zero only at standstill in Drive with exactly zero raw wheel speed. Speed and pedal gates remain in the controller.
 
