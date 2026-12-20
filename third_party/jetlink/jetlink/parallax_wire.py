@@ -9,6 +9,10 @@ from jetlink.output_projection import canonical
 
 # v3.10.4 shares the camera ONNX with v3.5. Require a matching policy handshake.
 CAPABILITY = 'carrot_parallax_v3104'
+# Same graph, different head. Tag the mode on every request and action, including passive history.
+V4_CAPABILITY = 'carrot_parallax_v402'
+V4_SHA = '03f0cb2f3083b5144c84b85966e26856fee12d11a0dc297628ac6b40ec9216bb'
+V4_TAG = 4020
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 HEADER = 10
@@ -77,11 +81,26 @@ class HostPolicy:
     validate(spec)
     from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
     from openpilot.selfdrive.modeld.parallax.context.runtime import Context
-    self.runner = ParallaxRunner(context=Context(max_bridge=1))
+    self.runner = self.v3 = ParallaxRunner(context=Context(max_bridge=1))
+    self.v4 = None
     self.next_log = 0.
 
   def reset(self):
     self.runner.reset()
+
+  def _select_runner(self, v4):
+    if v4 and self.v4 is None:
+      from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+      from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
+      from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
+      if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != V4_SHA:
+        raise ValueError('Parallax V4 version mismatch')
+      self.v4 = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
+    selected = self.v4 if v4 else self.v3
+    if selected is not self.runner:
+      self.reset()
+      self.runner = selected
+      self.reset()
 
   def reply(self, row, sample, traffic):
     # The caller validates the entire row and updates recurrent state before projection.
@@ -95,6 +114,12 @@ class HostPolicy:
       if sample.shape != (MOTION,):
         raise ValueError('Invalid Parallax packet size')
       mode, speed, curvature, blinkers, hi, lo, a, b, c, d = sample[:HEADER].tolist()
+      wire_mode = mode
+      v4 = wire_mode in (V4_TAG, V4_TAG + 1, V4_TAG + 2)
+      if v4:
+        mode -= V4_TAG
+        if sample[HEADER:].any():
+          raise ValueError('V4 does not accept side or audio data')
       if (mode not in (0, 1, 2) or blinkers not in range(4) or not np.isfinite(sample).all() or
           any(not x.is_integer() or not 0 <= x <= 65535 for x in (hi, lo, a, b, c, d))):
         raise ValueError('Invalid Parallax motion sample')
@@ -103,16 +128,17 @@ class HostPolicy:
       side = traffic.reshape(-1).tolist()
       if side not in ([1., 0.], [0., 1.]):
         raise ValueError('Invalid traffic convention')
+      self._select_runner(v4)
       self.runner.context.rhd = bool(side[1])
       frame = int(hi) << 16 | int(lo)
       eof = int(a) << 48 | int(b) << 32 | int(c) << 16 | int(d)
-      strips, audio = sensors(sample)
+      strips, audio = (None, None) if v4 else sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
       pred = self.runner.step_output(frame, eof, speed, curvature, bool(int(blinkers) & 1), bool(int(blinkers) & 2), row,
                                      audio=audio, history_only=mode == 0)
       if mode in (1, 2) and pred is not None:
-        result[PREFIX:] = mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
+        result[PREFIX:] = wire_mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
     except Exception:
       self.reset()
       result[PREFIX:] = 0.

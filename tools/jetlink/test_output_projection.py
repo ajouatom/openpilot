@@ -321,7 +321,8 @@ def test_future_full_2066_model_keeps_the_original_parser_contract():
 
 
 @pytest.mark.parametrize('compressed', [False, True])
-def test_parallax_motion_and_compact_response(monkeypatch, compressed):
+@pytest.mark.parametrize('v4', [False, True])
+def test_parallax_motion_and_compact_response(monkeypatch, compressed, v4):
   from pathlib import Path
   from jetlink import parallax_wire as px
   from jetlink.spec import ModelSpec
@@ -331,23 +332,29 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   monkeypatch.setitem(globals(), 'SPEC', spec)
   client, session, loaded, outputs = pair()
   assert client._parallax_negotiated and not client.output_projection_available
+  assert client.hello()[px.V4_CAPABILITY] == px.V4_SHA
   loaded.policy = px.HostPolicy(spec)
+  wire_mode = 2 + (px.V4_TAG if v4 else 0)
   image = np.zeros(spec.warped_shape, np.uint8)
   packed = np.zeros(spec.wire_packed_nelem, np.float32)
   client._lz4 = compressed and client._lz4
   outputs['outputs'][0, :px.PREFIX] = .125
   packed[8:10] = [0., 1.]
   for i in range(32):
-    packed[-px.MOTION:] = px.motion(2, 13., .001, False, True, i, 20_000_000_000 + i * 50_000_000)
+    packed[-px.MOTION:] = px.motion(wire_mode, 13., .001, False, True, i, 20_000_000_000 + i * 50_000_000)
     strips = np.random.default_rng(i).integers(0, 256, (2, 80, 80), dtype=np.uint8)
-    px.add_sensors(packed[-px.MOTION:], strips, None)
+    if not v4:
+      px.add_sensors(packed[-px.MOTION:], strips, None)
     result = client.infer(image, packed, i, reset=(i in (0, 31)), want_state=True)
-    np.testing.assert_array_equal(loaded.policy.runner.context.strips[i], strips)
+    if v4:
+      assert not loaded.policy.runner.context.strips
+    else:
+      np.testing.assert_array_equal(loaded.policy.runner.context.strips[i], strips)
     assert result.shape == (2070,) and (result[:px.PREFIX] == .125).all()
     assert client.last_state == {'temperature': 42}
     assert (client.last_request_bytes < spec.infer_req_nbytes) == client._lz4
     assert loaded.policy.runner.context.rhd
-    assert result[px.PREFIX] == (2 if i == 30 else 0)
+    assert result[px.PREFIX] == (wire_mode if i == 30 else 0)
   session._parallax_negotiated = False
   with pytest.raises(LinkError, match='BAD_SHAPE'):
     client.infer(image, packed, 32)
