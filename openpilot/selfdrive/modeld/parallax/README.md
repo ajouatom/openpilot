@@ -8,7 +8,7 @@ While Drive is selected and the inputs are fresh, valid mode 1/2/3 sessions can 
 
 The comma extracts two calibrated 80×80 wide-camera luma strips during warp preparation. A single lookup combines 2×2 downsampling and luma conversion. The Jetson encodes the strips from the source frame and ten frames earlier. A missing side token can use the most recent preceding token within four frames. This never reuses a driving command. The optional microphone path is disabled by default. For an offline bench with permission, CARROT_PARALLAX_AUDIO=1 at modeld startup enables transmission of masked log-mel features. No raw samples or driver-camera frames are forwarded by this path.
 
-[V4.0.1](https://github.com/commaai/openpilot/commit/035f6ef9946ad2b59e8e187d70e4e92441e1392d) is included for offline evaluation in `test_parallax_v4.py`. Training now includes all driver takeovers with matching V4 inputs. V4 uses a different context and ignores Big's plan and lane lines. The signed runtime always selects Personal v3.10.4. The compact reply carries no distance plan, blinker or reverse requests.
+[V4.0.2](https://github.com/commaai/openpilot/commit/58889e870c3fd43338eef8025ca637664b3709ff) is included for offline evaluation in `test_parallax_v4.py`. Training includes all driver takeovers with matching V4 inputs. At standstill the target curvature comes from the steering wheel position 250 ms later. V4 uses a different context and ignores Big's plan and lane lines. The signed runtime always selects Personal v3.10.4. The compact reply carries no distance plan, blinker or reverse requests.
 
 ## Signed release
 
