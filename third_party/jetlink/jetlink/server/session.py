@@ -696,6 +696,8 @@ class Session:
     offered_projection = None
     try:
       d = json.loads(bytes(msg.payload) or b'{}').get('client') or {}
+      if not isinstance(d, dict):
+        raise ValueError('Invalid client descriptor')
       # A NOO installation also owns the stock engine and the unmodified
       # Parallax policy. Select exactly one contract for this session.
       if px.STANDARD_CAPABILITY in d and px.NOO_CAPABILITY not in d:

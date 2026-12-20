@@ -1579,6 +1579,7 @@ window.CarrotTranslations.register("zh", {
     model_library_protected: "使用中 · 已选择",
     model_library_saved: "已保存 · 重启 comma 与 Jetson 后生效",
     model_library_shared: "N16 Nav、K-model Nav 和 Springbock NOO v8 支持导航路线输入。v8 仅支持 Jetson，eGPU 运行标准 Springbock。",
+    model_library_px_card: "Jetson Parallax V4.1.0 · b5764aa25dec. 根据视频估计车辆运动并读取盲区信号。制动可能过晚或不足，请注意提前起步和转弯过宽。请勿依赖行人响应。",
     model_library_v8_warning: "⚠ 注意", model_library_v8_confirm: "仅限 Jetson 的实验模型。转向和加减速可能发生变化，尚未验证道路表现。请仅在停车时切换。",
     model_library_unknown: "Jetson 存储空间：等待 offroad 检测",
     report_analyzing: "正在设备上分析行车数据…",

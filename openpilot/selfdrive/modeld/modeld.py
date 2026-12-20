@@ -607,7 +607,7 @@ def main(demo=False):
             action.parallaxCurvature = steering
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.0.7'
+          modelv2_send.modelV2.parallaxHead = 'V4.1.0'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)

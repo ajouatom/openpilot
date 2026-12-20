@@ -1,6 +1,7 @@
 """Real NumPy head, Jetlink parsing, mode selection and loss of eligibility."""
 from types import SimpleNamespace as NS
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,7 +26,8 @@ class State(dict):
 
 
 def state():
-  cs = NS(gearShifter='drive', carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, softHoldActive=0)
+  cs = NS(gearShifter='drive', carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False,
+          leftBlindspot=False, rightBlindspot=False, brakePressed=False, gasPressed=False, softHoldActive=0)
   sm = State(carState=cs, modelV2=log.ModelDataV2.new_message(), longitudinalPlan=None, controlsState=NS(curvature=0.), liveCalibration=None)
   sm.tick(20.)
   sm['modelV2'].timestampEof = 20_000_000_000
@@ -80,6 +82,9 @@ def test_real_policy(monkeypatch, mode):
     ts = 20_000_000_000 + i * 50_000_000
     meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
     row = rng.normal(0., .1, spec.output_nelem).astype(np.float32)
+    cs = sm['carState']
+    cs.leftBlindspot, cs.rightBlindspot = i % 5 == 0, i % 7 == 0
+    reference.set_blindspot(cs.leftBlindspot, cs.rightBlindspot)
     pred = reference.step_output(i, ts, 13., 0., False, False, row)
     sample = policy.request(mode, sm, meta, meta, True, now)
     reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32), np.array([1., 0.]))
@@ -162,9 +167,15 @@ def test_wire_contract():
   sample = px.motion(2, 20., .001, True, False, frame, ts)
   assert host.reply(row, sample, np.array([0., 1.]))[-4] == 0.
   assert host.runner.context.rhd
+  assert host.runner.context.blindspot == (False, False)
   assert (host.runner.context.last_frame_id, host.runner.context.timestamp_ns) == (frame, ts)
   assert not host.reply(row, sample, np.array([1., 1.]))[-4:].any()
   assert host.runner.context.last_frame_id is None
+  for value in (-1, .5, 16):
+    sample[3] = value
+    assert not host.reply(row, sample, np.array([1., 0.]))[px.PREFIX:].any()
+    assert host.runner.context.last_frame_id is None
+  sample[3] = 1
   sample[-1] = .5
   assert not host.reply(row, sample, np.array([1., 0.]))[-4:].any()
   assert host.runner.context.last_frame_id is None
@@ -295,7 +306,10 @@ def test_sensor_history_and_reply():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
-  assert host.runner.heads.name == 'V4.0.7' and host.runner.heads.has_audio and host.runner.heads.side is not None
+  card = json.loads((Path(__file__).parents[1] / 'parallax/heads/model_card.json').read_text())
+  assert card['id'] == px.WEIGHTS_SHA[:12] and card['name'] == host.runner.heads.name
+  assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
+  assert host.runner.heads.name == 'V4.1.0' and host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
   for i in range(40):
