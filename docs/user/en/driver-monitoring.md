@@ -2,7 +2,7 @@
 
 Selecting Parallax steering in [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect.
 
-Entering or leaving Parallax in mode 3 does not reset monitoring alerts. Keep watching the road and be ready to take control throughout each transition.
+In mode 3, toggling PX READY with the LFA button, adding deceleration for a curve or stopped vehicle, and returning to regular cruise all preserve monitoring alerts. Selecting Springbock NOO v8 leaves the driver monitoring model and settings unchanged. Keep watching the road and be ready to take control throughout each transition.
 
 `DriverMonitoringEnabled` defaults to ON and saves your choice across drives and restarts. While monitoring is enabled, `DriverMonitoringMode` defaults to `0: Standard`; select `1: Experimental` separately. Mode changes apply live at roughly half-second intervals without rebooting. Switching preserves accumulated monitoring time, warning counts and lockout, and ends the previous interaction grace and forward-attention streak. Old `DisableDM` values do not opt into experimental monitoring.
 
