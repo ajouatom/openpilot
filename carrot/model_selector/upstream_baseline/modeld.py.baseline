@@ -605,9 +605,13 @@ def main(demo=False):
             action.desiredCurvature = base
           if steering is not None and actual == 2 and action.parallaxMode:
             action.parallaxCurvature = steering
+        horn = model_output.pop('_parallax_horn', None)
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.1.2'
+          if horn is not None:
+            from openpilot.selfdrive.modeld.parallax.scene import publish_horn
+            publish_horn(modelv2_send.modelV2, horn)
+          modelv2_send.modelV2.parallaxHead = 'V4.1.3'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
