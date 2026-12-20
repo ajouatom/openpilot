@@ -61,7 +61,8 @@ def request(mode, sm, main, extra, calibrated, now):
     mode = 0
   elif mode == 3:
     mode = wire_mode(cs, mode)
-  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
+  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof,
+                left_blindspot=cs.leftBlindspot, right_blindspot=cs.rightBlindspot)
 
 
 def publish(outputs, action, mode, sm, main, extra, calibrated, started):

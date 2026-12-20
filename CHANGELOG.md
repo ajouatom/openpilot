@@ -4,6 +4,10 @@
 
 ## 2026년 12월 20일
 
+### Jetson Parallax V4.1.0
+
+일반 Springbock과 NOO v8에서 [Parallax](docs/user/ko/cruise-gap.md)가 영상으로 움직임을 추정하고 좌우 사각지대 신호 이력을 읽습니다. 조향과 가감속이 달라질 수 있습니다. 당근웹의 모델 변경 창에 버전과 주의 사항을 표시합니다. V4.0.7과 혼용할 수 없어 콤마와 Jetson을 함께 업데이트해야 합니다.
+
 ### Jetson 모델 변경과 영상 처리
 
 Jetson에 Springbock NOO v8이 실행 중일 때 콤마에서 같은 버전의 일반 Springbock과 Parallax를 요청하면 경로 보정 없이 일반 모델로 연결합니다. 측면 영상과 마이크 입력 준비 시간을 줄이고 지연 측정 항목을 추가했습니다. 설치 후에는 [모델 변경 안내](docs/user/ko/carrot-web.md)에 따라 정차 상태에서 콤마와 Jetson을 함께 업데이트하고 재시작하세요.

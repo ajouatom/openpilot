@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderLibrary } from '../src/features/tools/model_library.js';
 class Element {
@@ -171,4 +171,5 @@ test('warn before switching to v8, restore on cancel and mark the saved model', 
   assert.deepEqual(calls, [{ action: 'select', model: model.id }]);
   assert.match(root.querySelector('strong').textContent, /⚠ Caution/);
   assert.ok(editor.children.some(e => e.textContent?.includes('Experimental Jetson')));
+  assert.ok(editor.children.some(e => e.textContent?.includes('V4.1.0 · b5764aa25dec')));
 });

@@ -75,6 +75,7 @@ window.CarrotTranslations.register("ko", {
     model_library_noo: "NOO 지원",
     model_library_no_noo: "NOO 미지원",
     model_library_shared: "N16 Nav, K-model Nav와 Springbock NOO v8은 내비 경로를 사용합니다. v8은 Jetson 전용이며 eGPU에서는 기본 Springbock이 실행됩니다.",
+    model_library_px_card: "Jetson Parallax V4.1.0 · b5764aa25dec. 영상에서 차량 움직임을 추정하고 사각지대 신호를 읽습니다. 감속이 늦거나 약할 수 있습니다. 이른 출발과 회전 시 바깥으로 밀리는 현상에 주의하세요. 보행자 대응에 의존하지 마세요.",
     model_library_v8_warning: "⚠ 주의", model_library_v8_confirm: "Jetson 전용 실험 모델입니다. 조향·가감속이 달라질 수 있으며 도로 주행 성능은 검증되지 않았습니다. 주차 중에만 변경하세요.",
     model_library_remove: "미사용 파일 삭제·목록 숨김",
     model_library_restore: "목록에 다시 표시",
