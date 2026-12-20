@@ -853,6 +853,8 @@ def test_only_navigation_or_kisa_make_carrot_road_limit_live(monkeypatch, active
 @pytest.mark.parametrize("road, live, car_limit, model_speed, expected", [
   (30, False, 0, 1.1, 20),   # 505 seg 2: a stale boot 30 no longer raises the cruise (was 33)
   (60, False, 0, 1.1, 20),   # 505 seg 25: a stale 60 on a 30 road no longer raises to 66
+  (60, False, 30, 1.1, 33),  # stock limit fell before carrotMan refreshed
+  (30, False, 60, 1.1, 33),  # no premature increase while waiting for confirmation
   (40, True, 0, 1.1, 44),    # live navigation / KISA limit: unchanged
   (40, False, 40, 1.1, 44),  # the car reports a limit this cycle: unchanged
   (60, False, 0, -1.1, 66),  # model-lowers mode keeps carrot_serv's value as before

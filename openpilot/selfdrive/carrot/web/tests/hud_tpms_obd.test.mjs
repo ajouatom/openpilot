@@ -6,7 +6,7 @@ import test from "node:test";
 import { deriveVehicleHudPayload } from "../src/features/drive/contents/vision/hud/data_bridge.js";
 import { createTpmsBadge } from "../src/features/drive/contents/vision/hud/widgets/tpms_badge.js";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 class FakeNode {
   constructor(name) { this.nodeName = name; this.attrs = {}; this.children = []; this.textContent = ""; this.style = {}; }
