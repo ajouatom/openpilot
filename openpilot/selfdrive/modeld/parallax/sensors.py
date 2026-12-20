@@ -11,6 +11,12 @@ class Sensors:
     self.log = log
     self.side = self.audio = None
     self.next_log = 0.
+    # Load the sampler and its static projection tables before the camera loop.
+    # Leave calibration, pixels and microphone history to the real frame.
+    try:
+      from .vision import side  # noqa: F401
+    except Exception:
+      log.exception('Parallax side preload failed, will retry on first sample')
     if os.getenv('CARROT_PARALLAX_AUDIO', '1') == '1':
       try:
         from .audio import AudioBuffer
