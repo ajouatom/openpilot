@@ -339,7 +339,10 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   packed[8:10] = [0., 1.]
   for i in range(32):
     packed[-px.MOTION:] = px.motion(2, 13., .001, False, True, i, 20_000_000_000 + i * 50_000_000)
+    strips = np.random.default_rng(i).integers(0, 256, (2, 80, 80), dtype=np.uint8)
+    px.add_sensors(packed[-px.MOTION:], strips, None)
     result = client.infer(image, packed, i, reset=(i in (0, 31)), want_state=True)
+    np.testing.assert_array_equal(loaded.policy.runner.context.strips[i], strips)
     assert result.shape == (2070,) and (result[:px.PREFIX] == .125).all()
     assert client.last_state == {'temperature': 42}
     assert (client.last_request_bytes < spec.infer_req_nbytes) == client._lz4
@@ -352,3 +355,12 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   client._parallax_negotiated = False
   with pytest.raises(LinkError, match='Parallax'):
     client.infer(image, packed, 33)
+
+
+def test_v3102_peer_cannot_negotiate_side_input():
+  from jetlink import parallax_wire as px
+
+  _, session, _, _ = pair()
+  legacy = json.dumps({'client': {'carrot_parallax_v3102': px.SPEC_SHA}}).encode()
+  session._greet(Message(P.Msg.HELLO_REQ, 1, 0, memoryview(legacy)))
+  assert not session._parallax_negotiated

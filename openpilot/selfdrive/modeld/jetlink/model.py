@@ -307,10 +307,13 @@ class JoiningModel:
         started = time.monotonic()
         # Same-frame CPU context only; Warp drains this submission even if
         # preparation fails, before the existing local-model fallback runs.
-        if self.spec.sha256 == PARALLAX_SHA:
-          self.packed[self.spec.packed_nelem:] = 0 if self.parallax_input is None else self.parallax_input
-          self.parallax_input = None
-        prepare = lambda: fill_inputs(self.views, inputs, self.prev_desire)
+        def prepare():
+          fill_inputs(self.views, inputs, self.prev_desire)
+          if self.spec.sha256 == PARALLAX_SHA:
+            pending, self.parallax_input = self.parallax_input, None
+            sample = pending() if pending is not None else None
+            self.packed[self.spec.packed_nelem:] = 0 if sample is None else sample
+
         if os.getenv('JETLINK_CPU_OVERLAP', '1') == '0':
           prepare()
           prepare = None

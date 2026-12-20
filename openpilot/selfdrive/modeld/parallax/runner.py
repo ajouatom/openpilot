@@ -18,6 +18,8 @@ K2_LOW, K2_HIGH = 3., 5.
 PLAN_REFERENCE = 1.75
 # Verified Big output_slices for the graph accepted by vision.taps.
 SLICES = {'lane_lines': slice(0, 528), 'lane_lines_prob': slice(528, 536), 'plan': slice(917, 1907)}
+# horizons of Forecast.blinker, seconds from the frame
+BLINKER_T = (0., 2., 4., 6., 8., 10.)
 
 
 @dataclass(frozen=True)
@@ -31,20 +33,47 @@ class Forecast:
   source_timestamp_ns: int
   # the head's own plan of the driver's path, heads.head.Head.path, None without plan weights
   plan: np.ndarray | None = None
+  # probability of the left and right blinker on at BLINKER_T, float32 [len(BLINKER_T), 2], None without blinker weights
+  blinker: np.ndarray | None = None
+  # the head's plan by distance along the path: distance (m), y right (m), heading right (deg), time to get there (s),
+  # from the same point as plan. None without distance plan weights
+  distance_plan: np.ndarray | None = None
 
   def ui_plan(self):
     """The head's plan moved to Big's plan point, so it starts where Big's path starts. Columns as Head.path."""
     if self.plan is None:
       return None
     t, x, y, speed, accel, heading = self.plan.T.astype(float)
-    psi = np.radians(heading)
-    x = x + PLAN_REFERENCE * (np.cos(psi) - 1.)
-    y = y + PLAN_REFERENCE * np.sin(psi)
+    x, y = to_big_plan_point(x, y, heading)
     return np.column_stack((t, x, y, speed, accel, heading)).astype(np.float32)
+
+  def ui_distance_plan(self):
+    """The distance plan with x added, moved to Big's plan point like ui_plan.
+    Columns: distance (m), x forward (m), y right (m), heading right (deg), time to get there (s)."""
+    if self.distance_plan is None:
+      return None
+    distance, y, heading, time_to = self.distance_plan.T.astype(float)
+    x = distance_x(distance, heading)
+    x, y = to_big_plan_point(x, y, heading)
+    return np.column_stack((distance, x, y, heading, time_to)).astype(np.float32)
 
   def as_action(self):
     """Create fields for a local ModelDataV2.Action builder without sending a message."""
     return {'desiredAcceleration': self.acceleration, 'desiredCurvature': self.curvature, 'shouldStop': self.should_stop}
+
+
+def to_big_plan_point(x, y, heading):
+  """Move plan points from the head's reference point to Big's plan point, PLAN_REFERENCE further forward on the car."""
+  psi = np.radians(heading)
+  return x + PLAN_REFERENCE * (np.cos(psi) - 1.), y + PLAN_REFERENCE * np.sin(psi)
+
+
+def distance_x(distance, heading):
+  """Forward position of points at these distances along the path, from the heading: the heading is taken to change
+  linearly between the points, starting at 0 at the car."""
+  s = np.r_[0., distance]
+  psi = np.radians(np.r_[0., heading])
+  return np.cumsum(np.diff(s) * np.cos((psi[1:] + psi[:-1]) / 2.))
 
 
 PARSER = Parser(ignore_missing=True)
@@ -55,10 +84,6 @@ PATH_FIT = np.linalg.pinv(np.polynomial.polynomial.polyvander(np.asarray(ModelCo
 def decode_plan(row):
   """Mirror fill_model_msg and drivingModelData float32 rounding without serializing a message."""
   parsed = PARSER.parse_outputs({key: row[None, section].copy() for key, section in SLICES.items()})
-  return path_and_lanes(parsed)
-
-
-def path_and_lanes(parsed):
   trajectory = parsed['plan'][0]
   lane_y = parsed['lane_lines'][0, 1:3, 0, 0]
   lane_probs = parsed['lane_lines_prob'][0, 3:6:2]
@@ -75,16 +100,21 @@ class ParallaxRunner:
     self.heads = Head() if heads is None else heads
     self.last_action = None  # the last forecast's controls, modeld holds them through short skips
     self.last_plan = None  # the last forecast's Forecast.ui_plan, held with the controls
+    self.last_distance_plan = None  # the last forecast's Forecast.ui_distance_plan, held with the controls
+    self.last_requests = None  # the last forecast's Forecast.blinker, held with the controls
     self.held = 0
 
   def reset(self):
     self.context.reset()
     self.last_action = None
     self.last_plan = None
+    self.last_distance_plan = None
+    self.last_requests = None
     self.held = 0
 
-  def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False, history_only=False):
-    """The first 30 motion frames and optional earlier prefix return None."""
+  def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False,
+           audio=None, history_only=False):
+    """The first 30 motion frames and optional earlier prefix return None. audio = audio.AudioBuffer.features() or None."""
     try:
       if not np.isfinite([speed, curvature]).all() or speed < 0:
         raise ValueError('Invalid measured speed or curvature')
@@ -94,7 +124,16 @@ class ParallaxRunner:
                                  prefix=prefix)
       if inputs is None or history_only:
         return None
-      prediction = self.heads.predict(*inputs)
+      # extra inputs go only to a head that reads them; V4 and heads without audio / side weights run as before
+      kw = {}
+      if audio is not None and getattr(self.heads, 'has_audio', False):
+        kw['audio'] = audio
+      if getattr(self.heads, 'side', None) is not None:
+        # side view: the tokens prepare_side made for each slot frame (black strips where a slot frame has none)
+        kw['side_tokens'], kw['delta'] = self.context.side_inputs
+        if getattr(self.heads, 'dcam', None) is not None:
+          kw['dcam_tokens'] = self.context.dcam_inputs
+      prediction = self.heads.predict(*inputs, **kw)
       if prediction.shape != (6,) or not np.isfinite(prediction).all():
         raise ValueError('Invalid prediction')
       # Preserve the simulator's direct policy. Do not blend a second plan or apply a steering smoother. The planner limits curve speed.
@@ -112,7 +151,31 @@ class ParallaxRunner:
       self.reset()
       raise
 
-  def step_output(self, frame_id, timestamp_ns, speed, curvature, left, right, output, *, prefix=False, history_only=False):
+  def prepare_side(self, frame_id, strips, encode=True):
+    """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - 3, the oldest
+    of the 4 views), so the encoder runs while the GPU runs Big. Each source frame is encoded once; its tokens stay for as long
+    as it can be a history slot. With encode off or after an error, that frame has no tokens (its slot reads black strips).
+    Heads without a side view ignore this."""
+    if getattr(self.heads, 'side', None) is None:
+      return
+    self.context.add_strips(frame_id, strips)
+    source = int(frame_id) - (self.context.views.maxlen - 1)
+    pair = self.context.side_pair(source)
+    if encode and pair is not None:
+      self.context.add_side_tokens(source, self.heads.side.tokens(pair))
+
+  def prepare_driver(self, frame_id, frame, encode=True):
+    """Store a resized driver-camera frame [96, 160] and encode the pair of the source frame the next step will use (frame_id - 3),
+    while the GPU runs Big. A frame without tokens has its driver cells masked. Heads without a driver view ignore this."""
+    if getattr(self.heads, 'dcam', None) is None:
+      return
+    self.context.add_driver(frame_id, frame)
+    source = int(frame_id) - (self.context.views.maxlen - 1)
+    pair = self.context.driver_pair(source)
+    if encode and pair is not None and source not in self.context.dcam_tokens:
+      self.context.add_dcam_tokens(source, self.heads.dcam.tokens(pair))
+
+  def step_output(self, frame_id, timestamp_ns, speed, curvature, left, right, output, *, prefix=False, audio=None, history_only=False):
     """Accept one augmented Big row before parsing. An older 18,456-value Big row has no taps."""
     try:
       row = np.asarray(output)
@@ -123,4 +186,4 @@ class ParallaxRunner:
     except Exception:
       self.reset()
       raise
-    return self.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, **taps, prefix=prefix, history_only=history_only)
+    return self.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, **taps, prefix=prefix, audio=audio, history_only=history_only)
