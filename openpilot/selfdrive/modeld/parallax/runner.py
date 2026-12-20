@@ -43,6 +43,7 @@ class Forecast:
   reverse: np.ndarray | None = None
   # the head's lane lines, road edges and leads (heads.v4.V4Head.scene), None without those weights; the UI draws them
   scene: dict | None = None
+  horn: np.ndarray | None = None  # UI only, probabilities at BLINKER_T
 
   def ui_plan(self):
     """The head's plan moved to Big's plan point, so it starts where Big's path starts. Columns as Head.path."""
@@ -210,8 +211,9 @@ class ParallaxRunner:
     distance_plan = self.heads.distance_path() if hasattr(self.heads, 'distance_path') else None
     reverse = self.heads.reverse_probs() if hasattr(self.heads, 'reverse_probs') else None
     scene = self.heads.scene(speed) if hasattr(self.heads, 'scene') else None
+    horn = self.heads.horn_probs() if hasattr(self.heads, "horn_probs") else None
     return Forecast(prediction, acceleration, desired_curvature, bool(speed < 0.3 and acceleration < 0.1),
-                    self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene)
+                    self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene, horn)
 
   def prepare_side(self, frame_id, strips, encode=True):
     """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),

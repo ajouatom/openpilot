@@ -1063,6 +1063,19 @@ struct ModelDataV2 {
   # the Parallax head's lane lines, road edges and leads (trained on the driving model's), for the UI only: no other process reads them
   parallaxScene @28 :ParallaxScene;
 
+  # UI-only driver predictions. Carrot does not issue horn commands or alerts.
+  modelRequests @29 :ModelRequests;
+
+  struct ModelRequests {
+    t @0 :List(Float32);  # horizons, seconds from the frame
+    # probability that the driver has it on at each horizon in t
+    leftBlinkerProbs @1 :List(Float32);
+    rightBlinkerProbs @2 :List(Float32);
+    reverseProbs @3 :List(Float32);
+    # probability that the driver presses the horn between now and each horizon in t (0 = pressed now); for the UI only, no alert
+    hornProbs @4 :List(Float32);
+  }
+
   struct ParallaxScene {
     x @0 :List(Float32);  # metres ahead of each point
     # 4 lines (far left, left, right, far right) x len(x) points, flattened by line: y right (m) and its std

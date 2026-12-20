@@ -633,6 +633,7 @@
             "ShowDeviceState",
             "ShowLaneInfo",
             "ShowRadarInfo",
+            "ParallaxHorn",
             "ShowRouteInfo",
             "ShowPlotMode"
           ]
@@ -2887,6 +2888,22 @@
       "cdescr": "0: 隐藏\n1: 雷达信息\n2: 相对位置\n3: 静止车辆",
       "min": 0,
       "max": 3,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "화면",
+      "name": "ParallaxHorn",
+      "title": "Parallax 경적 예측 표시(0)",
+      "descr": "Parallax 사용 중 운전자가 경적을 누를 확률을 지금, 2초 이내, 4초 이내로 나눠 표시함. 실제 경적이나 경고음은 울리지 않음.",
+      "egroup": "DISP",
+      "etitle": "Parallax horn prediction",
+      "edescr": "While Parallax is active, show the probability of driver horn use now, within 2 seconds and within 4 seconds. Display only. No horn or alert sound.",
+      "cgroup": "显示设置",
+      "ctitle": "显示 Parallax 鸣笛预测",
+      "cdescr": "Parallax 启用时，显示驾驶员当前、2 秒内和 4 秒内鸣笛的概率。仅供显示，不会触发喇叭或提示音。",
+      "min": 0,
+      "max": 1,
       "default": 0,
       "unit": 1
     },

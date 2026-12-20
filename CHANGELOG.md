@@ -4,6 +4,12 @@
 
 ## 2026년 12월 21일
 
+### Jetson Parallax V4.1.3
+
+일반 Springbock과 NOO v8에서 여러 차량의 주행 자료를 학습할 때부터 측면 영상을 사용한 [Parallax V4.1.3](docs/user/ko/cruise-gap.md)을 적용했습니다. 공식 모의 시험에서 보행자 앞에 정지하지 않았습니다. 교차 차량이 올 때 긴 대기와 고속도로에서 속도 저하나 차로 쏠림에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요.
+
+[화면 표시 → 정보 표시](docs/user/ko/settings.md)에서 **Parallax 경적 예측 표시**를 켜면 운전자가 경적을 누를 확률을 볼 수 있습니다. 기본값은 꺼짐이며 경적을 제어하거나 경고음을 내지 않습니다.
+
 ### Jetson Parallax V4.1.2
 
 일반 Springbock과 NOO v8에 [Parallax V4.1.2](docs/user/ko/cruise-gap.md)를 적용했습니다. 운전자 개입 사례를 추가하고 학습 자료의 측면 영상 밝기와 방향지시등 입력을 보정했습니다. 교차 차량이 오면 오래 기다리거나 출발할 때 과하게 조향할 수 있습니다. [모델 변경 창](docs/user/ko/carrot-web.md)에서 주의 사항을 확인하세요. 기존 설정은 유지됩니다. 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
