@@ -262,21 +262,23 @@ def test_retired_alias_never_deletes_available_flip_onnx(store, monkeypatch):
 
 
 @pytest.mark.parametrize('mode', [0, 1, 2, 3, 4])
-def test_parallax_signed_boot_selection(store, monkeypatch, mode):
+@pytest.mark.parametrize('v4', [0, 1, 2])
+def test_parallax_signed_boot_selection(store, monkeypatch, mode, v4):
   from openpilot.common import jetson_model as jet
   from update_host import validate_manifest, verify_signature
   from pathlib import Path
   original = Path.is_file
   monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or original(path))
-  setting = [mode]
+  setting = [mode, v4]
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', SimpleNamespace(
-    Params=lambda: SimpleNamespace(get_int=lambda key: setting[0] if key == 'CarrotCruiseMode' else 0)))
+    Params=lambda: SimpleNamespace(get_int=lambda key: {'CarrotCruiseMode': setting[0], 'CarrotParallaxV4': setting[1]}.get(key, 0))))
   assert C.freeze_boot() == 'n16'
   assert C.parallax_profile() is None
   C.select('springbock')
   monkeypatch.setattr(C, 'boot_id', lambda: 'spring')
   C.freeze_boot()
   setting[0] = 0 if mode in (1, 2, 3) else 2
+  setting[1] = int(v4 != 1)
   C.freeze_boot()
   pin = jet.selected_release(store / 'host_release.json', required=True)
   validate_manifest(pin)
@@ -284,7 +286,28 @@ def test_parallax_signed_boot_selection(store, monkeypatch, mode):
   assert pin['model']['sha256'] == jet.read_spec()['sha256']
   assert pin['model']['size'] == jet.read_spec()['nbytes']
   assert (C.parallax_profile() is not None) == (mode in (1, 2, 3))
-  assert pin == C.read_json(C.DIRECTORY / ('parallax-release.json' if mode in (1, 2, 3) else 'springbock-release.json'))
+  assert C.parallax_v4_active() == (mode in (1, 2, 3) and v4 == 1)
+  expected = 'parallax-v4-release.json' if v4 == 1 else 'parallax-release.json'
+  assert pin == C.read_json(C.DIRECTORY / (expected if mode in (1, 2, 3) else 'springbock-release.json'))
+  if mode in (1, 2, 3):
+    from openpilot.selfdrive.modeld.jetlink.contracts import model_name
+    assert model_name(SimpleNamespace(sha256=pin['model']['sha256'])).endswith('V4.0.2' if v4 == 1 else 'v3.10.4')
   monkeypatch.setattr(C, 'boot_id', lambda: 'next')
   C.freeze_boot()
   assert (C.parallax_profile() is not None) == (setting[0] == 2)
+  assert C.parallax_v4_active() == (setting[0] == 2 and setting[1] == 1)
+
+
+def test_switch_parallax_release_without_changing_graph(store, monkeypatch):
+  monkeypatch.setattr(C, 'parallax_requested', lambda: True)
+  C.select('springbock')
+  releases = []
+  for boot, v4 in [('a', False), ('b', True), ('c', False)]:
+    monkeypatch.setattr(C, 'boot_id', lambda: boot)
+    monkeypatch.setattr(C, 'parallax_v4_requested', lambda: v4)
+    C.freeze_boot()
+    releases.append(C.parallax_profile())
+    assert C.parallax_v4_active() == v4
+  assert releases[0] == releases[2]
+  assert releases[0]['model'] == releases[1]['model']
+  assert releases[0]['source_commit'] != releases[1]['source_commit']
