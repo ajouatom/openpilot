@@ -1,4 +1,5 @@
 """Camera-side preparation, called once during the Jetlink warp for eligible frames."""
+from functools import partial
 import os
 import time
 
@@ -20,7 +21,14 @@ class Sensors:
       except Exception:
         log.exception('Parallax microphone unavailable')
 
-  def read_audio(self, *, active=True):
+  def _features(self, frames, alerts, timestamp):
+    try:
+      return self.audio.step(frames, alerts, timestamp, self.log.error)
+    except Exception:
+      self.audio.reset()
+      return None
+
+  def read_audio(self, *, active=True, defer=False):
     if self.audio is not None:
       try:
         frames, alerts = self.drain(self.mic), self.drain(self.alert)
@@ -29,13 +37,18 @@ class Sensors:
           if self.audio.total:
             self.audio.reset()
           return None
-        return self.audio.step(frames, alerts, time.monotonic_ns(), self.log.error)
+        # Freeze the same microphone batch and timestamp before warp submission.
+        # Only the CPU feature extraction can run during the asynchronous GPU work.
+        batch = partial(self._features, frames, alerts, time.monotonic_ns())
+        return batch if defer else batch()
       except Exception:
         self.audio.reset()
     return None
 
   def prepare(self, sample, buf, intrinsics, rpy, audio):
     from jetlink.parallax_wire import add_sensors
+    if callable(audio):
+      audio = audio()
     try:
       from .vision.side import SideStrips
       if self.side is None or not np.array_equal(self.side.intrinsics, intrinsics):

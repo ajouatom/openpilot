@@ -20,6 +20,7 @@ def pipeline(monkeypatch):
       'openpilot/selfdrive/modeld/model_catalog/parallax.json').read_text()))
   monkeypatch.setattr(harness, 'SPEC', spec)
   monkeypatch.setattr(px, 'V8', True)
+  monkeypatch.setattr(px, 'CAPABILITY', px.NOO_CAPABILITY)
   monkeypatch.setattr(px, 'WIRE', px.PIXELS.stop)
   client, _, loaded, out = harness.pair()
   client._lz4 = False
@@ -96,3 +97,49 @@ def test_failed_stock_drains_preparation_before_reset(pipeline, monkeypatch):
   assert completed.is_set() and p.px.runner.context.last_frame_id is None
   monkeypatch.setattr(p.stock, 'run', lambda: outputs)
   assert not infer(1, reset=True)[px.PREFIX:].any()
+
+
+def test_standard_session_on_noo_host(monkeypatch):
+  spec = ModelSpec.from_dict(json.loads((Path(__file__).resolve().parents[2] /
+      'openpilot/selfdrive/modeld/model_catalog/parallax.json').read_text()))
+  monkeypatch.setattr(harness, 'SPEC', spec)
+  # Keep the client standard. Only the receiving side has a v8 installation.
+  client, session, loaded, outputs = harness.pair()
+  transport = session.t
+  handle = transport.handler
+  def serve(message):
+    with monkeypatch.context() as host:
+      host.setattr(px, 'V8', True)
+      host.setattr(px, 'CAPABILITY', px.NOO_CAPABILITY)
+      host.setattr(px, 'WIRE', px.PIXELS.stop)
+      handle(message)
+  transport.handler = serve
+  p = loaded.policy = object.__new__(Policy)
+  p.stock = loaded.engine
+  p.px = px.HostPolicy(spec)
+  p.reset = p.px.reset
+  reference = px.HostPolicy(spec)
+  image = np.zeros(spec.warped_shape, np.uint8)
+  packed = np.zeros(spec.wire_packed_nelem, np.float32)
+  packed[8] = 1.
+  with ThreadPoolExecutor(max_workers=1) as p.executor:
+    client.hello()
+    assert session._standard_on_noo and client._parallax_negotiated
+    for i in range(36):
+      sample = px.motion(2, 10., .001, False, True, i, 1_000_000_000 + 50_000_000*i)
+      packed[spec.packed_nelem:] = sample
+      actual = client.infer(image, packed, i, reset=i == 0)
+      expected = reference.reply(outputs['outputs'].reshape(-1), sample, loaded.host_inputs['traffic_convention'])
+      np.testing.assert_array_equal(actual, expected)
+    assert actual[px.PREFIX] == 2
+    client.hello()
+    assert not client.infer(image, packed, 36)[px.PREFIX:].any()
+    with monkeypatch.context() as v8:
+      v8.setattr(px, 'CAPABILITY', px.NOO_CAPABILITY)
+      client.hello()
+      assert not session._standard_on_noo and client._parallax_negotiated
+    for fields in ({px.STANDARD_CAPABILITY: 'wrong'},
+                   {px.STANDARD_CAPABILITY: px.SPEC_SHA, px.NOO_CAPABILITY: px.SPEC_SHA}):
+      body = json.dumps({'client': fields}).encode()
+      serve(harness.Message(harness.P.Msg.HELLO_REQ, 1, 0, memoryview(body)))
+      assert not session._standard_on_noo and not session._parallax_negotiated

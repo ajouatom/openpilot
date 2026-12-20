@@ -142,6 +142,7 @@ class Warp:
     result = self.run_warp(**self.inputs, **frames)
     submitted = time.monotonic()
     if prepare is None:
+      self.stage_timings = {}
       output = self.read_result(result, output_buffer)
       self.timings = (prepared - started, submitted - prepared, time.monotonic() - submitted)
       return output

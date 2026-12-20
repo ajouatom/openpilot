@@ -8,7 +8,8 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-CAPABILITY = 'carrot_parallax_v407_grid8'
+STANDARD_CAPABILITY = 'carrot_parallax_v407_grid8'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px407_grid8'
 WEIGHTS_SHA = '2797200a7c5ad0098fd480f54f78a9f96a28e37c0d89d76142c90d3b7cb0cd40'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
@@ -24,8 +25,7 @@ def _v8_selected():
 
 
 V8 = _v8_selected()
-if V8:
-  CAPABILITY = 'carrot_springbock_noo_v8_px407_grid8'
+CAPABILITY = NOO_CAPABILITY if V8 else STANDARD_CAPABILITY
 HEADER = 10
 # Two uint8 luma pixels per finite float32 (every uint16 is exact).
 SIDE = slice(HEADER + 1, HEADER + 1 + 80 * 80)
