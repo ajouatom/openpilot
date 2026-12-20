@@ -1,9 +1,12 @@
 """Side views for Parallax: two 80x80 luma strips cut from the wide road camera, 43 deg left and right of calibrated
 forward, 30 deg wide, with the same live calibration as the model warp (rpyCalib). Pixels outside the sensor are 0.
 
-NumPy only (no OpenCV on the device). Same steps as training (W/park54/fov/strips.py): the luma is halved with a 2x2 mean,
+Native sampler with a NumPy fallback. Same steps as training (W/park54/fov/strips.py): the luma is halved with a 2x2 mean,
 then each strip pixel is sampled bilinearly through the inverse warp, with 0 outside the halved image.
 """
+import ctypes as ct
+from pathlib import Path
+
 import numpy as np
 
 from openpilot.common.transformations.camera import view_frame_from_device_frame
@@ -22,6 +25,19 @@ FULL_RANGE = np.clip(np.round((np.arange(256) - 16) * 255 / 219.), 0, 255).astyp
 HALF_RANGE = np.clip(np.round((np.arange(1021) / 4. - 16) * 255 / 219.), 0, 255).astype(np.uint8)
 PIXELS = np.stack([*np.mgrid[0:SIZE, 0:SIZE][::-1].reshape(2, -1), np.ones(SIZE * SIZE)])  # u, v, 1
 PIX_TO_RAY = np.array([[0., 0., 1.], [1 / FL, 0., -SIZE / 2 / FL], [0., 1 / FL, -CY / FL]])
+
+
+def _load_sampler(path):
+  try:
+    sampler = ct.CDLL(str(path)).sample_strips
+  except (OSError, AttributeError):
+    return None
+  sampler.argtypes = (ct.c_void_p, ct.c_size_t, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_size_t)
+  sampler.restype = None
+  return sampler
+
+
+_sampler = _load_sampler(Path(__file__).with_name('libstrips.so'))
 
 
 def rot_z(deg):
@@ -79,6 +95,14 @@ class SideStrips:
     """luma [H, W] uint8 (W, H even) -> [2 sides, 80, 80] uint8."""
     if self.grid is None:
       raise ValueError("Side strips need a calibration first")
+    if (_sampler is not None and luma.ndim == 2 and luma.dtype == np.uint8 and luma.strides[1] == 1
+        and luma.strides[0] >= luma.shape[1] and max(luma.shape) <= 2**31 - 1
+        and self.grid.shape == (2, SIZE * SIZE, 2) and self.grid.dtype == np.float64
+        and self.grid.flags.c_contiguous and self.grid.flags.aligned):
+      out = np.empty((2, SIZE, SIZE), np.uint8)
+      _sampler(luma.ctypes.data, luma.strides[0], luma.shape[1] // 2, luma.shape[0] // 2, self.grid.ctypes.data,
+               HALF_RANGE.ctypes.data, out.ctypes.data, out.size)
+      return out
     if self.table is None or self.table_shape != luma.shape:
       self._build(luma.shape)
     out = np.empty((2, SIZE * SIZE), np.uint8)

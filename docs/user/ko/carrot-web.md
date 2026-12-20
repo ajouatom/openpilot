@@ -279,6 +279,8 @@ CD210 전용 신호등 관찰 기능은 Scarab과 K-model Nav에서 동작하지
 
 외부 모델은 eGPU와 Jetson이 공유하며 N16 Nav(기본값), Flip Flop, Light speed, Light speed 2, Springbock, Springbock NOO v8 중 선택합니다.
 
+USB 연결 후에도 Jetson의 실행 버전이나 모델 구성이 맞지 않으면 내부 모델이 유지됩니다. 새 v8 실행부는 같은 버전의 일반 Springbock + Parallax 요청도 처리하며 이때 v8의 경로 보정을 실행하지 않습니다. 일반 실행부에서 v8으로 전환할 때는 전용 파일이 필요합니다. 주차 후 시동을 끄고 인터넷에 연결한 다음 두 기기를 함께 업데이트하고 재시작하세요.
+
 **⚠ 주의 · Springbock NOO v8**은 Jetson Orin Nano Super용 실험 모델입니다. L4T 36.4.7과 TensorRT 10.3.0을 사용하는 당근 Jetson 부팅 업데이트 환경이 필요합니다. 경로 입력에 따라 조향이 달라질 수 있습니다. 도로 주행 성능은 검증되지 않았습니다. 경고창에서 취소하면 이전 선택이 유지됩니다. eGPU에서는 일반 Springbock이 실행됩니다.
 
 저장만으로 실행 중인 모델은 바뀌지 않습니다. 시동을 끈 상태에서 인터넷을 유지하고

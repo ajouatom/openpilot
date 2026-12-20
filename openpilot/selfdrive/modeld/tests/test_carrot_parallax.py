@@ -246,7 +246,11 @@ def test_default_microphone_missing_stale_and_disabled(monkeypatch):
   mel, ok = packet()
   assert ok.all() and mel.shape == (16, 128) and np.isfinite(mel).all()
   messages.clear()
+  batch = source.read_audio(defer=True)
   now += 200_000_000
+  deferred_mel, deferred_ok = batch()
+  np.testing.assert_array_equal(deferred_ok, ok)
+  np.testing.assert_array_equal(deferred_mel, mel)
   assert packet() is None
   assert source.read_audio(active=False) is None and source.audio.total == 0
   bus.sub_sock.side_effect = RuntimeError('missing microphone')

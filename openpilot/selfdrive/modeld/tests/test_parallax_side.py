@@ -132,3 +132,33 @@ def test_side_history_bounded_and_never_uses_future_tokens():
   assert ctx.slot_tokens(17) is None
   ctx.reset()
   assert ctx.slot_tokens(12) is None
+
+
+def test_native_matches_numpy_across_calibrations_and_strides(tmp_path, monkeypatch):
+  import shutil
+  import subprocess
+  import pytest
+  from pathlib import Path
+  from openpilot.selfdrive.modeld.parallax.vision import side as module
+
+  native = module._sampler
+  if native is None:
+    if not shutil.which('cc'):
+      pytest.skip('native compiler unavailable')
+    path = tmp_path / 'strips.so'
+    subprocess.run(['cc', '-O2', '-shared', '-fPIC', '-ffp-contract=off', '-fno-fast-math',
+                    str(Path(module.__file__).with_name('strips.c')), '-o', str(path)], check=True)
+    native = module._load_sampler(path)
+  assert native is not None
+  cam = DEVICE_CAMERAS[('mici', 'os04c10')].ecam
+  side = SideStrips(cam.intrinsics)
+  rng = np.random.default_rng(807)
+  for width, height in ((cam.width, cam.height), (1928, 1208), (320, 240)):
+    for rpy in ([0., 0., 0.], [.1, -.025, .025], [0., -.12, -.3]):
+      side.calibrate(rpy)
+      luma = rng.integers(256, size=(height, width+64), dtype=np.uint8)[:, :width]
+      monkeypatch.setattr(module, '_sampler', None)
+      expected = side.extract(luma)
+      monkeypatch.setattr(module, '_sampler', native)
+      np.testing.assert_array_equal(side.extract(luma), expected)
+      np.testing.assert_array_equal(side.extract(luma.copy()), expected)
