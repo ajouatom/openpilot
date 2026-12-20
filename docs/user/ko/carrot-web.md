@@ -276,7 +276,7 @@ CD210 전용 신호등 관찰 기능은 Scarab과 K-model Nav에서 동작하지
 
 외부 모델은 eGPU와 Jetson이 공유하며 N16 Nav(기본값), Flip Flop, Light speed, Light speed 2, Springbock, Springbock NOO v8 중 선택합니다.
 
-Springbock 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md) 주의 사항이 표시됩니다. 버전 줄을 눌러 학습 자료의 변경 내용을 펼쳐 볼 수 있습니다. [화면 표시 → 정보 표시](settings.md)에서 경적 예측 표시를 별도로 켤 수 있습니다. 이 표시는 콤마에 설치된 버전 기준입니다.
+Springbock 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md) 주의 사항이 표시됩니다. 버전 줄을 눌러 학습 자료의 변경 내용을 펼쳐 볼 수 있습니다. 이 표시는 콤마에 설치된 버전 기준입니다.
 
 USB 연결 후에도 Jetson의 실행 버전이나 모델 구성이 맞지 않으면 내부 모델이 유지됩니다. 새 v8 실행부는 같은 버전의 일반 Springbock + Parallax 요청도 처리하며 이때 v8의 경로 보정을 실행하지 않습니다. 일반 실행부에서 v8으로 전환할 때는 전용 파일이 필요합니다. 주차 후 시동을 끄고 인터넷에 연결한 다음 두 기기를 함께 업데이트하고 재시작하세요.
 

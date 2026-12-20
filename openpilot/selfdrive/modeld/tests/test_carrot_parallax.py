@@ -160,7 +160,7 @@ def test_no_stale_command(monkeypatch, fault):
 def test_wire_contract():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   assert spec.wire_packed_nbytes == spec.packed_nbytes + 4 * (10 + 1 + 6400 + 2048 + 16)
-  assert spec.wire_output_nelem * 4 == 8880 and spec.output_nbytes == 88160
+  assert spec.wire_output_nelem * 4 == 8856 and spec.output_nbytes == 88160
   host = px.HostPolicy(spec)
   row = np.zeros(22040, np.float32)
   frame, ts = 2**32 - 2, 2**58 + 1234567
@@ -314,7 +314,7 @@ def test_sensor_history_and_reply():
   for section in card['sections']:
     assert 1 <= len(section['items']) <= 4 and all(0 < len(line) <= 34 for line in section['items'])
   assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
-  assert host.runner.heads.name == 'V4.1.3' and host.runner.heads.has_audio and host.runner.heads.side is not None
+  assert host.runner.heads.name == 'V4.1.2' and host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
   for i in range(40):
@@ -335,9 +335,7 @@ def test_sensor_history_and_reply():
     else:
       assert host.runner.heads.side_used
       expected_scene = np.concatenate([expected.scene[key].reshape(count) for key, count in px.SCENE_FIELDS])
-      np.testing.assert_allclose(actual[px.ACTION_END:px.SCENE_END], expected_scene, atol=1e-6)
-      assert expected.horn.shape == (6,) and np.all((expected.horn >= 0.) & (expected.horn <= 1.))
-      np.testing.assert_allclose(actual[px.SCENE_END:], expected.horn, atol=1e-6)
+      np.testing.assert_allclose(actual[px.ACTION_END:], expected_scene, atol=1e-6)
       np.testing.assert_allclose(actual[px.PREFIX:px.ACTION_END], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
   for index, value in [(px.HEADER, 2), (px.SIDE.start, .5), (px.SIDE.start, 65536), (px.MASK.start, .5), (px.MEL.start, 1.)]:
     sample = px.motion(2, 9., .001, False, True, 40, ts + 50_000_000)
@@ -345,60 +343,3 @@ def test_sensor_history_and_reply():
     sample[index] = value
     assert not host.reply(row, sample, np.array([1., 0.]))[px.PREFIX:].any()
     assert host.runner.context.last_frame_id is None
-
-
-def test_horn_only_changes_display_payload():
-  from openpilot.selfdrive.modeld.parallax.runner import BLINKER_T
-  from openpilot.selfdrive.modeld.parallax.scene import publish_horn
-  from openpilot.selfdrive.ui.onroad.horn_indicator import current_horn, horn_text
-
-  assert tuple(BLINKER_T) == px.HORN_T
-  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
-  host = px.HostPolicy(spec)
-  host.runner.finish = lambda _: None
-  pred = NS(acceleration=.2, curvature=.002, should_stop=False, scene=None)
-  row = np.zeros(spec.output_nelem, np.float32)
-  cases = [None, np.zeros(4), np.full(6, np.nan), np.full(6, 1.1), np.full(6, -.1), np.ones(6),
-           np.array([.012, .1, .25, .3, .35, .4], np.float32)]
-  baseline = None
-  for i, horn in enumerate(cases):
-    pred.horn = horn
-    reply = host.reply_prepared(row, (2, pred))
-    assert np.isfinite(reply).all()
-    if baseline is None:
-      baseline = reply[:px.SCENE_END].copy()
-    np.testing.assert_array_equal(reply[:px.SCENE_END], baseline)
-    parsed = parse_outputs(Parser(), spec, reply)
-    assert parsed['_parallax'][0] == 2
-    model = log.ModelDataV2.new_message()
-    model.parallaxHead = 'V4.1.3'
-    model.action.parallaxMode = 2
-    publish_horn(model, parsed['_parallax_horn'])
-    with log.ModelDataV2.from_bytes(model.to_bytes()) as received:
-      requests = received.modelRequests
-      assert not requests.leftBlinkerProbs and not requests.rightBlinkerProbs and not requests.reverseProbs
-      if i < 5:
-        assert not requests.hornProbs
-      else:
-        np.testing.assert_array_equal(list(requests.hornProbs), horn)
-        assert list(requests.t) == list(px.HORN_T)
-  sm = State(modelV2=model)
-  sm.tick(10.)
-  sm.recv_frame = {'modelV2': 2}
-  state = NS(sm=sm, started=True, started_frame=1, parallax_horn=False)
-  assert current_horn(state, 10.) is None
-  state.parallax_horn = True
-  assert current_horn(state, 10.01) == ('horn now 1.2% · 2s 10% · 4s 25%', .25)
-  assert current_horn(state, 9.99) is None and current_horn(state, 10.16) is None
-  for field in (sm.valid, sm.alive):
-    field['modelV2'] = False
-    assert current_horn(state, 10.) is None
-    field['modelV2'] = True
-  state.started_frame = 2
-  assert current_horn(state, 10.) is None
-  state.started_frame = 1
-  model.action.parallaxMode = 0
-  assert current_horn(state, 10.) is None
-  assert horn_text(px.HORN_T, []) is None and horn_text(px.HORN_T, [0., 1.]) is None
-  assert horn_text(px.HORN_T, [np.nan, .6, .2, .3, .4, .5]) == ('horn 2s 60% · 4s 20%', .6)
-  assert horn_text(px.HORN_T, [.0004, .003, .0061, .02, .02, .02]) == ('horn now 0.0% · 2s 0.3% · 4s 0.6%', .0061)

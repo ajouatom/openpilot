@@ -8,9 +8,9 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-STANDARD_CAPABILITY = 'carrot_parallax_v413_horn'
-NOO_CAPABILITY = 'carrot_springbock_noo_v8_px413_horn'
-WEIGHTS_SHA = '3aa00cb6b93d56b1cf17c4e29a49a6dc76864bcab4c3157605359dfa94aa1d52'
+STANDARD_CAPABILITY = 'carrot_parallax_v412_bsd'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px412_bsd'
+WEIGHTS_SHA = 'c73bd77221d739c2d19c90e082f15bd5e32594c5423fcfea9ea6e4175cc80e46'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 
@@ -43,9 +43,7 @@ ACTION_END = PREFIX + 4
 SCENE_FIELDS = (('x', 5), ('lane_y', 20), ('lane_std', 20), ('lane_prob', 4), ('edge_y', 10), ('edge_std', 10),
                 ('lead_prob', 3), ('lead', 72))
 SCENE_SIZE = sum(n for _, n in SCENE_FIELDS)
-SCENE_END = ACTION_END + SCENE_SIZE
-HORN_T = (0., 2., 4., 6., 8., 10.)
-REPLY = SCENE_END + len(HORN_T)
+REPLY = ACTION_END + SCENE_SIZE
 
 
 def compact_noo(packed, spec):
@@ -135,7 +133,7 @@ class HostPolicy:
     from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
     from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
     if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
-      raise ValueError('Parallax V4.1.3 weights do not match the USB policy')
+      raise ValueError('Parallax V4.1.2 weights do not match the USB policy')
     self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
@@ -172,7 +170,7 @@ class HostPolicy:
       strips, audio = sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
-      # V4.1.3 forecasts from the preceding real frame. Finish this frame only
+      # V4.1.2 forecasts from the preceding real frame. Finish this frame only
       # after Springbock has returned its validated, unmodified camera row.
       self.runner.set_blindspot(int(signals) & 4, int(signals) & 8)
       pred = self.runner.begin(frame, eof, speed, curvature, bool(int(signals) & 1), bool(int(signals) & 2),
@@ -196,14 +194,6 @@ class HostPolicy:
       self.runner.finish(row)
       if mode in (1, 2) and pred is not None:
         result[PREFIX:ACTION_END] = mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
-        # Keep display-only probabilities out of the action and scene slices.
-        # An unavailable head uses a finite sentinel so it cannot fault the driving link.
-        horn = getattr(pred, 'horn', None)
-        if (isinstance(horn, np.ndarray) and horn.shape == (len(HORN_T),) and
-            np.all((horn >= 0.) & (horn <= 1.))):
-          result[SCENE_END:] = horn
-        else:
-          result[SCENE_END:] = -1.
         if pred.scene is not None:
           at = ACTION_END
           for key, count in SCENE_FIELDS:
