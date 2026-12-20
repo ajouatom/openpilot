@@ -155,7 +155,7 @@ def test_no_stale_command(monkeypatch, fault):
 def test_wire_contract():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   assert spec.wire_packed_nbytes == spec.packed_nbytes + 4 * (10 + 1 + 6400 + 2048 + 16)
-  assert spec.wire_output_nelem * 4 == 8280 and spec.output_nbytes == 88160
+  assert spec.wire_output_nelem * 4 == 8856 and spec.output_nbytes == 88160
   host = px.HostPolicy(spec)
   row = np.zeros(22040, np.float32)
   frame, ts = 2**32 - 2, 2**58 + 1234567
@@ -291,7 +291,7 @@ def test_sensor_history_and_reply():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
-  assert host.runner.heads.name == 'V4.0.4' and host.runner.heads.has_audio and host.runner.heads.side is not None
+  assert host.runner.heads.name == 'V4.0.7' and host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
   for i in range(40):
@@ -311,7 +311,9 @@ def test_sensor_history_and_reply():
       assert not actual[px.PREFIX:].any()
     else:
       assert host.runner.heads.side_used
-      np.testing.assert_allclose(actual[px.PREFIX:], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
+      expected_scene = np.concatenate([expected.scene[key].reshape(count) for key, count in px.SCENE_FIELDS])
+      np.testing.assert_allclose(actual[px.ACTION_END:], expected_scene, atol=1e-6)
+      np.testing.assert_allclose(actual[px.PREFIX:px.ACTION_END], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
   for index, value in [(px.HEADER, 2), (px.SIDE.start, .5), (px.SIDE.start, 65536), (px.MASK.start, .5), (px.MEL.start, 1.)]:
     sample = px.motion(2, 9., .001, False, True, 40, ts + 50_000_000)
     px.add_sensors(sample, strips, None)

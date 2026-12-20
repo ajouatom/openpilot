@@ -142,7 +142,7 @@ class ModelSpec:
   # --- wire sizes ---
   @property
   def wire_packed_nelem(self) -> int:
-    return self.packed_nelem + (px.MOTION if self.sha256 == px.MODEL_SHA else 0)
+    return self.packed_nelem + (px.WIRE if self.sha256 == px.MODEL_SHA else 0)
 
   @property
   def wire_packed_nbytes(self) -> int:

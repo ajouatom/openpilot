@@ -461,7 +461,7 @@ def test_legacy_carrot_down_selects_and_up_exits_at_current_speed(button_mode):
     assert helper.carrot_cruise_active == expected
 
 
-def test_lfa_auto_mode_arms_and_disarms_without_engagement_or_fixed_deceleration():
+def test_lfa_auto_mode_pauses_and_resumes_without_engagement_or_fixed_deceleration():
   from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
   helper, CS, CC = make_remote_helper(None, enabled=True)
   helper.parallax_auto = ParallaxAuto()

@@ -18,6 +18,10 @@ from ..audio import STEPS, read as audio_read
 from openpilot.selfdrive.modeld.parallax.heads.edge import Encoder, FrameEncoder
 
 NAME = "v3.10.4"  # shown on the home screen, the same as the README title (tests/test_name.py)
+# shown in the model settings, a few plain lines written with the head
+DESCRIPTION = ("Follows the big model's plan and corrects it.\n" +
+               "Reads the wide camera's side view and the microphone.\n" +
+               "Trained on all of the driver's drives and takeovers.")
 WEIGHTS = Path(__file__).with_name("parallax_v2.npz")
 SHA256 = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2"
 SIGNATURE = "f9ec31b515fd0f1df24a03c8e7ce21a26b036ae682fe2b13288ad9d9f8501920"
@@ -26,6 +30,11 @@ OUTPUTS = ("accel", "yawrate", "lateral", "side", "dv", "heading")
 INPUTS = ("x", "valid", "sig", "summary", "grid", "older", "available", "cells", "history")
 SHAPES = ((4, 40), (4,), (4, 5), (64,), (32, 512), (6, 72), (6,), (8, 128, 36), (8,))
 PLAN_CHANNELS = ("x", "y", "speed", "accel", "heading")
+# the plan's distance part (heads trained with it): points along the driven path, metres
+PLAN_DISTANCES = np.array([5., 10., 20., 30., 45., 60., 80., 100., 150., 200.], np.float32)
+DISTANCE_CHANNELS = ("y", "heading", "log1p_time")
+# the blinker and reverse heads: seconds from the frame (runner.BLINKER_T)
+BLINKER_HORIZONS = (0., 2., 4., 6., 8., 10.)
 # side view (arm C): 50 tokens per history slot, 5 x 5 per side of the wide camera, 28 to 58 deg left and right
 SIDE_YAW, SIDE_FOV, SIDE_CELLS = 43., 30., 50
 _COLUMN = (np.arange(5) + .5) / 5 * SIDE_FOV - SIDE_FOV / 2
@@ -123,6 +132,9 @@ class Head:
     self.linear = {k[:-7]: (v.transpose(0, 2, 1), p.get(k[:-7]+".bias")) for k, v in p.items()
                    if k.endswith(".weight") and v.ndim == 3}
     self.has_plan = "plan_head.1" in self.linear
+    self.has_blinker = "blink_head.1" in self.linear
+    self.has_reverse = "reverse_head.1" in self.linear
+    self.blinker = self.reverse = None
     self.has_audio = "audio.out.weight" in p
     self.plan = None
     # side view: present when the head file carries side_* weights (one seed)
@@ -223,6 +235,12 @@ class Head:
       raise ValueError("Nonfinite Parallax forecast")
     if self.has_plan:
       self.plan = fc("plan_head.3", _silu(fc("plan_head.1", self._norm("plan_head.0", features))))[:, 0].mean(axis=0)
+    if self.has_blinker:
+      logits = fc("blink_head.3", _silu(fc("blink_head.1", self._norm("blink_head.0", features))))[:, 0]
+      self.blinker = (1. / (1. + np.exp(-logits))).mean(axis=0).reshape(len(BLINKER_HORIZONS), 2)
+    if self.has_reverse:
+      logits = fc("reverse_head.3", _silu(fc("reverse_head.1", self._norm("reverse_head.0", features))))[:, 0]
+      self.reverse = (1. / (1. + np.exp(-logits))).mean(axis=0)
     return out[:, 0]
 
   def zero_tokens(self):
@@ -242,7 +260,7 @@ class Head:
         # one entry per slot; a slot frame without tokens (no strips, or not encoded in time) reads black strips, as training
         zero = self.zero_tokens()
         side_tokens = np.stack([zero[j] if t is None else np.asarray(t, np.float32).reshape(SIDE_CELLS, -1) for j, t in enumerate(side_tokens)])
-    self.plan = None
+    self.plan = self.blinker = self.reverse = None
     if audio is not None:
       mel, ok = np.asarray(audio[0], dtype=np.float32), np.asarray(audio[1], dtype=bool)
       if mel.shape != (STEPS, 128) or ok.shape != (STEPS,) or not np.isfinite(mel).all():
@@ -259,9 +277,41 @@ class Head:
       return None
     p = self.params
     horizons = p["plan_horizons"]
-    out = (self.plan * p["plan_std"] + p["plan_mean"]).reshape(len(horizons), len(PLAN_CHANNELS))
+    n = len(horizons) * len(PLAN_CHANNELS)
+    out = (self.plan[:n] * p["plan_std"][:n] + p["plan_mean"][:n]).reshape(len(horizons), len(PLAN_CHANNELS))
     out[:, 0] += speed * horizons
     out[:, 2] += speed
     if not np.isfinite(out).all():
       raise ValueError("Nonfinite Parallax plan")
     return np.column_stack((horizons, out)).astype(np.float32)
+
+  @property
+  def has_distance_plan(self):
+    """the plan head also plans by distance (its outputs go past the time plan)"""
+    p = self.params
+    return self.has_plan and len(p["plan_mean"]) == len(p["plan_horizons"]) * len(PLAN_CHANNELS) + len(PLAN_DISTANCES) * len(DISTANCE_CHANNELS)
+
+  def distance_path(self):
+    """The last predict() call's plan by distance along the path, or None when the plan has no distance part.
+
+    Returns float32 [len(PLAN_DISTANCES), 4]: distance (m), y right (m), heading right (°), time to get there (s), from the
+    same point as path()."""
+    p = self.params
+    n = len(p["plan_horizons"]) * len(PLAN_CHANNELS)
+    if self.plan is None or len(self.plan) != n + len(PLAN_DISTANCES) * len(DISTANCE_CHANNELS):
+      return None
+    out = (self.plan[n:] * p["plan_std"][n:] + p["plan_mean"][n:]).reshape(len(PLAN_DISTANCES), len(DISTANCE_CHANNELS))
+    out[:, 2] = np.expm1(np.maximum(out[:, 2], 0.))   # trained as log1p(time)
+    if not np.isfinite(out).all():
+      raise ValueError("Nonfinite Parallax distance plan")
+    return np.column_stack((PLAN_DISTANCES, out)).astype(np.float32)
+
+  def blinker_probs(self):
+    """The last predict() call's probability that the driver has the left and right blinker on at BLINKER_HORIZONS, float32
+    [len(BLINKER_HORIZONS), 2] (left, right), or None without blinker weights."""
+    return None if self.blinker is None else self.blinker.astype(np.float32)
+
+  def reverse_probs(self):
+    """The last predict() call's probability that the car is in reverse at BLINKER_HORIZONS, float32 [len(BLINKER_HORIZONS)], or None
+    without reverse weights."""
+    return None if getattr(self, "reverse", None) is None else self.reverse.astype(np.float32)
