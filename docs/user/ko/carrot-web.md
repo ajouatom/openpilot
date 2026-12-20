@@ -277,13 +277,16 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 내부 모델만 바꿀 때는 주차 후 콤마만 재부팅하세요. Scarab과 K-model Nav는 처음에 컴파일 시간이 걸리며 준비에 실패하면 이번 부팅에는 CD210을 사용합니다.
 CD210 전용 신호등 관찰 기능은 Scarab과 K-model Nav에서 동작하지 않습니다.
 
-외부 모델은 eGPU와 Jetson이 공유하며 N16 Nav(기본값), Flip Flop, Light speed, Light speed 2, Springbock 중 선택합니다.
+외부 모델은 eGPU와 Jetson이 공유하며 N16 Nav(기본값), Flip Flop, Light speed, Light speed 2, Springbock, Springbock NOO v8 중 선택합니다.
+
+**⚠ 주의 · Springbock NOO v8**은 Jetson Orin Nano Super용 실험 모델입니다. L4T 36.4.7과 TensorRT 10.3.0을 사용하는 당근 Jetson 부팅 업데이트 환경이 필요합니다. 경로 입력에 따라 조향이 달라질 수 있습니다. 도로 주행 성능은 검증되지 않았습니다. 경고창에서 취소하면 이전 선택이 유지됩니다. eGPU에서는 일반 Springbock이 실행됩니다.
+
 저장만으로 실행 중인 모델은 바뀌지 않습니다. 시동을 끈 상태에서 인터넷을 유지하고
 콤마와 Jetson을 모두 재부팅하면 다운로드·검증 후 적용합니다. 처음 사용하는 Jetson
 모델은 엔진 준비 시간이 추가로 필요합니다. 연결된 eGPU에는 공식 사전 컴파일 PKL을
 다운로드하며, 모델 자체를 다시 컴파일하지 않습니다.
 
-`NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. 외부 N16 Nav와
+`NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. 외부 N16 Nav, Jetson의 Springbock NOO v8과
 내부 K-model Nav가 지원합니다. 이 표시는 경로 입력의 현재 유효성이나
 주행 성능을 보장하지 않습니다. MD v3는 목록에서 제외했습니다. Flip Flop은 2026-10-24에
 교체된 공식 ONNX를 사용합니다. 과거 MD v3 ONNX와는 파일 해시가 다릅니다.
