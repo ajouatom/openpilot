@@ -543,6 +543,35 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn a_red_light_at_the_end_of_a_curve_starts_a_stop_but_a_turn_does_not() -> Result<(), Error> {
+        let car = CarState {
+            v_ego: 17.8,
+            ..CarState::default()
+        };
+        let radar = Radar::default();
+        for (y, end_speed, stops) in [
+            (0., 1., true),
+            (-12., 1., true),
+            (12., 1., true),
+            (-12., 6., false),
+            (-20., 1., false),
+        ] {
+            let mut model = Model::default();
+            model.position.x = vec![105.; 33];
+            model.position.y = vec![y; 33];
+            model.velocity.x = vec![17.8, end_speed];
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            let mut input = observation(&car, &model, &radar);
+            for _ in 0..10 {
+                input.model_ns += 50_000_000;
+                step(&mut planner, &input)?;
+            }
+            assert_eq!(planner.x_state == XState::E2eStop, stops, "{y} {end_speed}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn gap_relief_needs_matching_model_and_lamp_directions() -> Result<(), Error> {
         use crate::lane_change_gap::Reason;
         use openpilot_cereal::log_capnp::{LaneChangeDirection as D, LaneChangeState};

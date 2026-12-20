@@ -320,13 +320,11 @@ pub fn car_pose(
 
 /// Which `navRoute` the map follows.
 ///
-/// carrot-nav's carrot_man stamps every navRoute with a `carrotRouteId` that
-/// changes only when the selected route is replaced, and mapsd.py follows
-/// that id. Our carrot_man is carrot-wip's: it never sets the id (always 0)
-/// and interleaves the navd route (empty every ~5 s without a Mapbox route)
-/// with the external navigation's route (~1 Hz, with gaps up to ~20 s).
-/// Without an id the geometry is the identity and an empty route is ignored;
-/// the fresh-instruction gate and the 50 m on-route check already turn the
+/// carrot_man stamps every navRoute with a `carrotRouteId` that changes only
+/// when its RouteSource selects another route, and mapsd.py follows that id.
+/// A route without an id (an older carrot_man, which interleaved navd's route
+/// with the external one) is followed by its geometry and an empty one is
+/// ignored; the fresh-instruction gate and the 50 m on-route check turn the
 /// map black when guidance ends or the car leaves the route.
 #[derive(Default)]
 pub struct RouteSelection {

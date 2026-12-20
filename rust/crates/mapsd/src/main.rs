@@ -12,6 +12,7 @@ use openpilot_logging::{
 };
 use openpilot_mapsd::{
     display,
+    heading::FusedHeading,
     output::{self, Map, DEMAND_PATH, MAP_BYTES},
     policy::{map_retry_policy, CarrotManNavi, StockNavi, TURN_PROBE_INTERVAL_S},
     preview,
@@ -287,6 +288,24 @@ fn sample(sub: &SubMaster, now: f64) -> Sample {
     sample
 }
 
+/// The newest `livePose` yaw rate, (receive time, deg/s turning right), when
+/// it is new this loop and the pose filter trusts its sensors.
+fn yaw_rate(sub: &SubMaster) -> Option<(f64, f64)> {
+    let topic = sub.state.topic("livePose").ok()?;
+    if !topic.updated || !topic.valid {
+        return None;
+    }
+    let event::Which::LivePose(Ok(pose)) = topic.event().ok()?.which().ok()? else {
+        return None;
+    };
+    if !pose.get_sensors_o_k() {
+        return None;
+    }
+    // Device frame: z points down, so a positive z rate turns right.
+    let z = pose.get_angular_velocity_device().ok()?.get_z();
+    Some((topic.receive_time, f64::from(z).to_degrees()))
+}
+
 /// mapsd.py's demand, checked once a second: an eGPU, a Jetlink/driving nav
 /// graph (DEMAND_PATH), the cluster HUD's nav-model view, or a web page.
 fn demand(params: &openpilot_params::Params) -> bool {
@@ -465,6 +484,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "navRoute",
             "navInstructionCarrot",
             "carState",
+            "livePose",
         ],
         Options::default(),
     )?;
@@ -485,7 +505,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut next_render, mut next_config, mut was_ready) = (0f64, 0f64, false);
     let (mut demand_checked, mut wanted, mut retry_at, mut next_preview) =
         (0f64, false, 0f64, 0f64);
-    let (mut car_heading, mut route_align) = (true, false);
+    let (mut car_heading, mut route_align, mut imu_heading) = (true, false, false);
+    let mut fused = FusedHeading::default();
     let mut map_failures = 0u32;
     let mut synthesizer = VehicleNaviRouteSynthesizer::default();
     // VehicleNaviRouteDrive; whether the last navRoute had no route to draw.
@@ -542,7 +563,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        if let Some(rate) = yaw_rate(&sub) {
+            fused.yaw_rate(rate.0, rate.1);
+        }
         let fix = position.update(&sample(&sub, now), 0.5);
+        if let Some(fix) = &fix {
+            fused.navigation(now, fix.bearing, fix.speed);
+        }
         let instruction = sub
             .state
             .topic("navInstructionCarrot")
@@ -553,7 +580,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             route_drive = params.get_bool("VehicleNaviRouteDrive").unwrap_or(false);
             let mode = text(&params, "MapCarHeading");
             car_heading = mode != "0";
-            route_align = mode == "2";
+            // 3: as 2, headed by the IMU-fused heading (heading.rs).
+            route_align = mode == "2" || mode == "3";
+            imu_heading = mode == "3";
             demand_checked = now + 1.;
             panel_style = display::read_demand(Path::new(display::DEMAND_PATH));
         }
@@ -678,11 +707,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match tracker.update_pose(fix.longitude, fix.latitude, advance, 50.) {
                     Some(pose) => {
                         let (lon, lat, bearing) = if car_heading {
+                            let bearing = if imu_heading {
+                                fused.or(now, fix.bearing)
+                            } else {
+                                fix.bearing
+                            };
                             car_pose(
                                 pose,
                                 fix.longitude,
                                 fix.latitude,
-                                fix.bearing,
+                                bearing,
                                 fix.speed,
                                 advance,
                             )

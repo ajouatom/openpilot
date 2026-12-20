@@ -16,6 +16,8 @@ pub struct ModelLead {
     pub prob: f64,
     pub x: Vec<f64>,
     pub v: Vec<f64>,
+    /// Lead acceleration forecast at `MODEL_LEAD_TIMES` (0, 2, … 10 s).
+    pub a: Vec<f64>,
     pub x_std: Vec<f64>,
     pub y_std: Vec<f64>,
     pub v_std: Vec<f64>,

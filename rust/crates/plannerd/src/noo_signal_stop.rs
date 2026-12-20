@@ -12,6 +12,10 @@
 //! - a red too close to stop at [`ENTRY_MAX_DECEL`] is not started (dilemma zone);
 //! - a light lost while moving releases after [`LIGHT_LOST_NS`]; standing or rolling out at
 //!   the line ([`AT_LINE_M`], [`AT_LINE_SPEED`]) the stop is held until a green or the gas.
+//!
+//! A stop the driver made with the brake is held by the planner (`E2eStopped`), not by this;
+//! [`NooSignalStop::green_start`] tells when the light at hand ends it: a red seen while
+//! standing here with the control on, then a green, and the driving model plans to go as well.
 use crate::tesla_traffic_stop::{Car, Decision, STOP_BUFFER};
 
 pub const MAX_AGE_NS: u64 = 500_000_000;
@@ -33,6 +37,12 @@ pub const AT_LINE_M: f64 = 6.;
 pub const AT_LINE_SPEED: f64 = 2.;
 /// Past the line by this much: the stop is over.
 pub const PASSED_M: f64 = -3.;
+/// Below this the car stands.
+pub const STANDING_SPEED: f64 = 0.3;
+/// The driving model's plan ends (10 s ahead) at this speed or more: it wants to go. Standing
+/// first at a red it ends at 0-2 m/s, after the green at 8-15 m/s (12-14 drives d1d, d1e); the
+/// light alone or the plan alone is not enough to move off.
+pub const MODEL_GO_SPEED: f64 = 5.;
 
 const RED: u8 = 1;
 const GREEN: u8 = 2;
@@ -43,6 +53,11 @@ const YELLOW: u8 = 3;
 pub(crate) fn held_light(light: u8, raw: u8, turn: i8, arrow: f32) -> bool {
     !matches!(raw, RED | GREEN | YELLOW)
         || (turn == -1 && light == GREEN && !(0.5..=1.).contains(&arrow))
+}
+
+/// Whether the model's planned speeds end at a driving speed.
+pub(crate) fn model_go(speeds: &[f64]) -> bool {
+    speeds.last().is_some_and(|v| *v >= MODEL_GO_SPEED)
 }
 
 fn idle(reason: &str) -> Decision {
@@ -69,12 +84,38 @@ pub struct NooSignalStop {
     line: f64,
     /// Released by the gas: metres still to drive before a red is taken again.
     released: Option<f64>,
+    /// A red was confirmed while standing here with the control on.
+    stood_at_red: bool,
 }
 
 impl NooSignalStop {
     fn green_confirmed(&self) -> bool {
         self.green_count >= GREEN_CONFIRM_FRAMES
             && self.last_observed.saturating_sub(self.green_since) >= GREEN_CONFIRM_NS
+    }
+
+    fn red_confirmed(&self, now: u64) -> bool {
+        now.saturating_sub(self.last_red) <= MAX_AGE_NS
+            && self.red_count >= RED_CONFIRM_FRAMES
+            && self.last_red.saturating_sub(self.red_since) >= RED_CONFIRM_NS
+    }
+
+    /// The car may leave a stop the driver made at this red. A guided left turn's green
+    /// already needs the arrow (`noo_aux.rs`); a right turn, or a blinker the route does not
+    /// explain, is the driver's.
+    /// Known limit, accepted by the user (12-15): straight on, a red with a left arrow can be
+    /// read as green (5 of 21 recorded stops). A full-resolution light model is to replace it.
+    pub fn green_start(&self, cs: &Car) -> bool {
+        self.stood_at_red
+            && self.green_confirmed()
+            && cs.model_go
+            && !cs.gas_pressed
+            && !cs.brake_pressed
+            && match cs.turn {
+                -1 => !cs.blinkers[1],
+                0 => cs.blinkers == [false; 2],
+                _ => false,
+            }
     }
 
     fn release(&mut self, extra_m: f64) {
@@ -179,11 +220,17 @@ impl NooSignalStop {
             self.red_count = 0;
             self.green_count = 0;
             self.active = false;
+            self.stood_at_red = false;
             return idle(if self.released.is_some() {
                 "driver_released"
             } else {
                 "inactive"
             });
+        }
+        if !(speed_valid && speed < STANDING_SPEED) {
+            self.stood_at_red = false;
+        } else if self.red_confirmed(now) {
+            self.stood_at_red = true;
         }
         if let Some(left) = self.released {
             let clear = now.saturating_sub(self.last_red) >= REARM_CLEAR_NS;
@@ -218,10 +265,7 @@ impl NooSignalStop {
                 return warn("signal_lost");
             }
         } else {
-            let confirmed = red_now
-                && self.red_count >= RED_CONFIRM_FRAMES
-                && self.last_red.saturating_sub(self.red_since) >= RED_CONFIRM_NS;
-            if !confirmed {
+            if !self.red_confirmed(now) {
                 return idle(if red_now { "confirming" } else { "idle" });
             }
             if !(self.line.is_finite() && 0. < self.line && self.line < ENTRY_DISTANCE_M) {
@@ -243,7 +287,7 @@ impl NooSignalStop {
 
         let available = self.distance - STOP_BUFFER - speed * 0.3;
         let required = speed * speed / (2. * available.max(0.1));
-        let hold = speed < 0.3 && self.distance <= STOP_BUFFER + 1.;
+        let hold = speed < STANDING_SPEED && self.distance <= STOP_BUFFER + 1.;
         let late = required > 3.48 && !hold;
         Decision {
             active: true,
@@ -503,6 +547,54 @@ mod tests {
         let mut drive = Drive::new(0., 12.);
         assert!(drive.run(6, RED, false).active);
         assert_eq!(drive.run(41, 0, false).reason, "signal_lost");
+    }
+
+    #[test]
+    fn a_driver_stop_at_a_red_starts_on_the_green() {
+        // Standing at the line with the control on: red, then green, and the model plans to go.
+        let go = |drive: &Drive, light: u8, edit: fn(&mut Car)| {
+            let mut car = drive.car(light, false);
+            car.model_go = true;
+            edit(&mut car);
+            drive.stop.green_start(&car)
+        };
+        let mut drive = Drive::new(0., 5.);
+        drive.run(6, RED, false);
+        assert!(!go(&drive, RED, |_| {}));
+        drive.run(5, GREEN, false);
+        assert!(!go(&drive, GREEN, |_| {}), "before the green is confirmed");
+        drive.run(7, GREEN, false);
+        assert!(go(&drive, GREEN, |_| {}));
+        assert!(!go(&drive, GREEN, |c| c.model_go = false));
+        assert!(!go(&drive, GREEN, |c| c.brake_pressed = true));
+        assert!(!go(&drive, GREEN, |c| c.blinkers = [true, false]));
+        assert!(go(&drive, GREEN, |c| {
+            c.turn = -1;
+            c.blinkers = [true, false];
+        }));
+        assert!(!go(&drive, GREEN, |c| c.turn = 1));
+        // Once it moves the red here is over.
+        drive.speed = 1.;
+        drive.run(1, GREEN, false);
+        drive.speed = 0.;
+        drive.run(12, GREEN, false);
+        assert!(!go(&drive, GREEN, |_| {}));
+    }
+
+    #[test]
+    fn a_green_without_a_red_here_or_with_the_control_off_starts_nothing() {
+        let mut drive = Drive::new(0., 5.);
+        drive.run(20, GREEN, false);
+        let mut car = drive.car(GREEN, false);
+        car.model_go = true;
+        assert!(!drive.stop.green_start(&car));
+        // The red was seen, but a soft hold or a disengagement came before the green.
+        drive.run(6, RED, false);
+        drive.now += FRAME;
+        let off = drive.car(RED, false);
+        drive.stop.update(&off, drive.now, true, false);
+        drive.run(12, GREEN, false);
+        assert!(!drive.stop.green_start(&car));
     }
 
     #[test]

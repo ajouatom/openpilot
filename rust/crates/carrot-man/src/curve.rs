@@ -5,6 +5,25 @@ use std::collections::VecDeque;
 pub const NO_LIMIT_KPH: f64 = 250.;
 /// Fastest descent (m/s2) of the published curve target.
 pub const FALL_RATE: f64 = 1.5;
+/// Lateral acceleration (m/s2) a curve is taken at, divided by
+/// AutoCurveSpeedFactor.
+pub const LATERAL_BUDGET: f64 = 1.9;
+/// Deceleration (m/s2) the approach profile assumes. The planner follows a
+/// falling target about 2.5 s late, so at 1 m/s2 most of the slowing came
+/// inside the curve (see far_scale); 0.8 starts it about half a second sooner.
+const APPROACH_DECEL: f64 = 0.8;
+
+/// The model reads a curve gentler the farther it is: against the curvature
+/// the car then drove at that spot (12-16..12-19 logs, 64k curve points on
+/// EV6, Niro HEV, Sonata HEV and IONIQ 5), its median reading is 0.97 at
+/// 30-50 m, 0.92 at 50-75 m, 0.88 at 75-100 m and 0.86 beyond, so the
+/// approach saw a curve's real speed only once inside it. Points past 30 m
+/// are scaled up to 1.15 at 100 m. On straight road the model drew no curve
+/// sharper than 300 m radius in 0.1 % of points or less, so this adds no
+/// false braking.
+fn far_scale(distance: f64) -> f64 {
+    1. + 0.15 * ((distance - 30.) / 70.).clamp(0., 1.)
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ModelPath {
@@ -99,7 +118,7 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
     let curvature: Vec<_> = (0..end)
         .map(|i| {
             if valid[i] {
-                model.yaw_rate[i] / model.velocity[i]
+                model.yaw_rate[i] / model.velocity[i] * far_scale(distance[i])
             } else {
                 0.
             }
@@ -109,11 +128,11 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
     // carrot reserved 1.6-2.4 s of travel (v * (1 + (a + 1) / 1.6)) before
     // the 1 m/s2 approach: at 76 km/h it ignored the first ~36 m of a curve
     // it already saw and left the rest to a late, steep drop. One second
-    // covers the planner's response.
+    // covers the planner's response; APPROACH_DECEL starts the slowing early.
     let _ = a_ego;
     let response_distance = v_ego;
     let floor = lower_limit_kph.max(5.) * ratio / 3.6;
-    let lateral_budget = 1.9 / sensitivity.clamp(0.5, 3.);
+    let lateral_budget = LATERAL_BUDGET / sensitivity.clamp(0.5, 3.);
     let mut best = CurveSpeed::default();
     let mut found = false;
     for i in 0..end {
@@ -132,7 +151,9 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
             continue;
         }
         let curve_ms = floor.max((lateral_budget / curve.abs()).sqrt());
-        let approach = (curve_ms.powi(2) + 2. * (distance[i] - response_distance).max(0.)).sqrt();
+        let approach = (curve_ms.powi(2)
+            + 2. * APPROACH_DECEL * (distance[i] - response_distance).max(0.))
+        .sqrt();
         let approach_kph = NO_LIMIT_KPH.min(approach * 3.6 / ratio);
         if approach_kph < best.approach_kph {
             best = CurveSpeed {
@@ -144,6 +165,30 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
         }
     }
     found.then_some(best)
+}
+
+/// The model path's bend, 1/m: its curvature now (median of the first three
+/// points) and the largest |curvature| 1-3 s ahead (points 10..=17, 0.98-2.82
+/// s). Points slower than 3 m/s count as straight; None while the path itself
+/// is slow or malformed. serv::PathExit reads it to see a corner unwind.
+pub fn path_bend(model: &ModelPath) -> Option<(f64, f64)> {
+    if model.velocity.len() != 33 || model.yaw_rate.len() != 33 {
+        return None;
+    }
+    let curvature = |i: usize| {
+        let (v, r) = (model.velocity[i], model.yaw_rate[i]);
+        if v.is_finite() && r.is_finite() && v >= 3. {
+            Some(r / v)
+        } else {
+            None
+        }
+    };
+    let mut now = [curvature(0)?, curvature(1)?, curvature(2)?];
+    now.sort_by(f64::total_cmp);
+    let ahead = (10..=17)
+        .map(|i| curvature(i).map_or(0., f64::abs))
+        .fold(0., f64::max);
+    Some((now[1], ahead))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -293,7 +338,31 @@ impl VisionCurveSpeed {
 
 #[cfg(test)]
 mod tests {
-    use super::{CurveSpeed, VisionCurveSpeed, FALL_RATE, NO_LIMIT_KPH};
+    use super::{path_bend, CurveSpeed, ModelPath, VisionCurveSpeed, FALL_RATE, NO_LIMIT_KPH};
+
+    fn bend_path(now: f64, ahead: f64) -> ModelPath {
+        let curvature = |i: usize| if i < 10 { now } else { ahead };
+        ModelPath {
+            x: vec![0.; 33],
+            y: vec![0.; 33],
+            z: vec![0.; 33],
+            velocity: vec![15.; 33],
+            yaw_rate: (0..33).map(|i| curvature(i) * 15.).collect(),
+        }
+    }
+
+    #[test]
+    fn the_path_bend_reads_the_curvature_now_and_the_largest_ahead() {
+        let (now, ahead) = path_bend(&bend_path(0.01, -0.004)).unwrap();
+        assert!((now - 0.01).abs() < 1e-9 && (ahead - 0.004).abs() < 1e-9);
+        let mut slow = bend_path(0.01, 0.);
+        slow.velocity[1] = 2.;
+        assert!(path_bend(&slow).is_none(), "the car's own point too slow");
+        slow = bend_path(0.01, 0.02);
+        slow.velocity[12] = 2.;
+        assert!((path_bend(&slow).unwrap().1 - 0.02).abs() < 1e-9);
+        assert!(path_bend(&ModelPath::default()).is_none());
+    }
 
     fn curve(kph: f64) -> Option<CurveSpeed> {
         Some(CurveSpeed {

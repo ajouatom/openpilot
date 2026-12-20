@@ -347,6 +347,12 @@ impl CarrotServ {
             turn_distance: self.nav.x_turn_distance,
             ego_kph: car.map_or(0., cluster_kph),
         });
+        // Before the rear camera (carrot_serv `bump_target`).
+        let bump_target = if legacy && self.nav.speed_type == 22 {
+            (sdi_speed, "bump")
+        } else {
+            (vehicle_bump, "hda_bump")
+        };
         let rear_holding = rear_speed < 250. && rear_speed <= sdi_speed;
         sdi_speed = sdi_speed.min(rear_speed);
         if rear_holding {
@@ -363,8 +369,11 @@ impl CarrotServ {
                 _ => "cam",
             }
         };
+        // 3: vision and the route always (it dropped vision until 12-16, so
+        // a curve the route line missed or drew wrong went unbraked); 4: the
+        // route alone, as 3 was.
         let mode = self.settings.turn_speed_mode;
-        let vision_cap = if matches!(mode, 1 | 2) {
+        let vision_cap = if matches!(mode, 1..=3) {
             input.vision_speed.abs().max(curve_floor)
         } else {
             f64::INFINITY
@@ -407,11 +416,16 @@ impl CarrotServ {
             (route_cap, "route"),
         ];
         if let Some(car) = car {
-            if self.corner_exit(car.steering_angle_deg) {
+            let wheel = self.corner_exit(car.steering_angle_deg);
+            let path = self.path_exit.update(input.path_bend, car.v_ego);
+            if wheel || path {
                 release_curve_limits(&mut candidates, cluster_kph(car));
+            } else if vision_hold(input.path_bend, car.v_ego, self.settings.curve_factor) {
+                hold_vision_limit(&mut candidates, cluster_kph(car));
             }
         } else {
             self.corner_peak = 0.;
+            self.path_exit = PathExit::default();
         }
         let (desired, source) = candidates
             .into_iter()
@@ -419,7 +433,7 @@ impl CarrotServ {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((250., "none"));
         let (desired_speed, source) = if let Some(car) = car {
-            self.gas_floor(car, desired, source, road_changed, input.now)
+            self.navigation_overrides(car, desired, source, road_changed, input.now, bump_target)
         } else {
             (desired, source.into())
         };
@@ -534,6 +548,57 @@ const CORNER_PEAK_MIN_DEG: f64 = 45.;
 const CORNER_UNWIND: f64 = 0.8;
 const CORNER_STRAIGHT_DEG: f64 = 15.;
 
+/// The model path's corner exit, for the curves the wheel never turns 45 deg
+/// through (a 60 km/h curve at 2 m/s2 is about 17 deg): the path's curvature
+/// now has fallen below PATH_UNWIND of the corner's peak, and 1-3 s ahead it
+/// stays under PATH_AHEAD of now (an S-bend's second half keeps it closed).
+/// Lateral acceleration (v2 * curvature) of PATH_MIN_LAT m/s2 makes a
+/// corner; under PATH_STRAIGHT_LAT the car is straight and it resets. Ahead
+/// above PATH_TIGHTEN of now (a tightening corner) closes it again. On 54
+/// engaged corners of 12-15 drives (IONIQ 5 PE 00000d1f/d21, Niro HEV
+/// 00000a03/a07/a0a) it opened 0.5 s after the lateral peak (median); 3
+/// opened up to 0.4 s before it, all junction turns past 200 deg of wheel
+/// that the wheel exit releases too. Users pressed the gas out of curves
+/// held at the curve speed to their end.
+const PATH_UNWIND: f64 = 0.8;
+const PATH_AHEAD: f64 = 0.6;
+const PATH_TIGHTEN: f64 = 0.9;
+const PATH_MIN_LAT: f64 = 1.0;
+const PATH_STRAIGHT_LAT: f64 = 0.5;
+
+#[derive(Clone, Debug, Default)]
+pub struct PathExit {
+    peak: f64,
+    open: bool,
+}
+
+impl PathExit {
+    /// Whether the curve limits may release, from the model path's
+    /// (curvature now, largest |curvature| 1-3 s ahead) at v_ego m/s.
+    pub fn update(&mut self, bend: Option<(f64, f64)>, v_ego: f64) -> bool {
+        let Some((now, ahead)) = bend.filter(|(n, a)| n.is_finite() && a.is_finite()) else {
+            *self = Self::default();
+            return false;
+        };
+        let now = now.abs();
+        let lateral = now * v_ego.max(0.).powi(2);
+        if !lateral.is_finite() || lateral < PATH_STRAIGHT_LAT {
+            *self = Self::default();
+            return false;
+        }
+        self.peak = self.peak.max(now);
+        if ahead > PATH_TIGHTEN * now {
+            self.open = false;
+        } else if lateral >= PATH_MIN_LAT
+            && ahead <= PATH_AHEAD * now
+            && now <= PATH_UNWIND * self.peak
+        {
+            self.open = true;
+        }
+        self.open
+    }
+}
+
 /// The ego speed in the speed targets' units (cluster km/h), as actor_tick
 /// gives the vision curve speed.
 fn cluster_kph(car: &super::types::CarState) -> f64 {
@@ -558,6 +623,43 @@ fn release_curve_limits(candidates: &mut [(f64, &str)], ego_kph: f64) {
         }
     }
 }
+
+/// Inside a curve the vision limit stops asking for less than the current
+/// speed while the sharpest point of the model path within about 3 s stays
+/// under HOLD_BUDGET_RATIO of the vision curve's lateral budget, and never
+/// above HOLD_MAX_LAT. The car reaches a curve above the vision curve speed
+/// (the model sharpens the curve as it closes in and the planner follows the
+/// falling target late), so in 25 vision-limited curves of the 12-17..12-19
+/// logs 85 % of the slowing came after entry, hardest at or after the apex,
+/// where the path at the current speed asked a median 1.39 times the budget.
+/// This hold removes 44 % of that in-curve braking; a curve still sharper
+/// than the bound ahead keeps braking. The route and ATC limits are left alone.
+pub(super) fn vision_hold(bend: Option<(f64, f64)>, v_ego: f64, factor: f64) -> bool {
+    let Some((now, ahead)) = bend.filter(|(n, a)| n.is_finite() && a.is_finite()) else {
+        return false;
+    };
+    if !v_ego.is_finite() || v_ego <= 0. || !factor.is_finite() || factor <= 0. {
+        return false;
+    }
+    let speed_squared = v_ego * v_ego;
+    if now.abs() * speed_squared < HOLD_MIN_LAT {
+        return false;
+    }
+    let budget = crate::curve::LATERAL_BUDGET / factor.clamp(0.5, 3.);
+    now.abs().max(ahead.abs()) * speed_squared <= (budget * HOLD_BUDGET_RATIO).min(HOLD_MAX_LAT)
+}
+
+fn hold_vision_limit(candidates: &mut [(f64, &str)], ego_kph: f64) {
+    for (value, name) in candidates.iter_mut() {
+        if *name == "vturn" && ego_kph.is_finite() {
+            *value = value.max(ego_kph);
+        }
+    }
+}
+
+const HOLD_MIN_LAT: f64 = 1.0;
+const HOLD_BUDGET_RATIO: f64 = 1.4;
+const HOLD_MAX_LAT: f64 = 2.5;
 
 impl CarrotServ {
     /// Unwinding from a corner's peak: the wheel came back below CORNER_UNWIND
@@ -614,6 +716,7 @@ mod camera_tests {
             gps: Default::default(),
             nav_instruction: None,
             lane_change_wait: 0,
+            path_bend: None,
         };
         s.nav.active_count = 80;
         s.nav.active_sdi_count = 80;
@@ -665,6 +768,7 @@ mod camera_tests {
             gps: Default::default(),
             nav_instruction: None,
             lane_change_wait: 0,
+            path_bend: None,
         })
     }
 
@@ -930,7 +1034,40 @@ mod camera_tests {
 
 #[cfg(test)]
 mod corner_exit_tests {
-    use super::release_curve_limits;
+    use super::{hold_vision_limit, release_curve_limits, vision_hold, PathExit};
+
+    #[test]
+    fn inside_a_curve_the_vision_limit_holds_the_speed_up_to_the_lateral_bound() {
+        let v = 70. / 3.6;
+        // Factor 1.0: budget 1.9, bound min(2.66, 2.5) = 2.5 m/s2.
+        let k = |a: f64| a / (v * v);
+        assert!(vision_hold(Some((k(1.6), k(2.2))), v, 1.0));
+        assert!(
+            !vision_hold(Some((k(1.6), k(2.6))), v, 1.0),
+            "sharper ahead"
+        );
+        assert!(
+            !vision_hold(Some((k(0.8), k(2.0))), v, 1.0),
+            "not in the curve yet"
+        );
+        // Factor 1.25: budget 1.52, bound 2.13 m/s2.
+        assert!(!vision_hold(Some((k(1.6), k(2.2))), v, 1.25));
+        assert!(
+            vision_hold(Some((k(-1.6), k(2.0))), v, 1.25),
+            "either direction"
+        );
+        assert!(!vision_hold(None, v, 1.0));
+        assert!(
+            !vision_hold(Some((k(1.6), k(1.6))), v, 0.),
+            "no factor read"
+        );
+        let mut c = [(55., "vturn"), (50., "route"), (40., "atc"), (60., "cam")];
+        hold_vision_limit(&mut c, 66.);
+        assert_eq!(
+            c,
+            [(66., "vturn"), (50., "route"), (40., "atc"), (60., "cam")]
+        );
+    }
     use crate::serv::{settings::Settings, CarrotServ};
 
     fn serv() -> CarrotServ {
@@ -965,6 +1102,44 @@ mod corner_exit_tests {
         }
         assert!(t.corner_exit(75.), "unwinding: 75 < 80");
         assert!(!t.corner_exit(110.), "tightening again");
+    }
+
+    #[test]
+    fn the_model_path_opens_the_exit_of_a_curve_the_wheel_never_turns_45_deg() {
+        let mut e = PathExit::default();
+        let v = 60. / 3.6;
+        // 2 m/s2 at 60 km/h: curvature 0.0072. Entry, apex, unwinding.
+        let steps = [
+            (0.004, 0.0072),  // entering: the curve ahead is sharper
+            (0.0072, 0.0070), // apex
+            (0.0068, 0.0030), // ahead eases, but not yet below 80 % of the peak
+            (0.0055, 0.0025), // unwinding
+            (0.0045, 0.0040), // ahead still under the 90 % tightening line
+            (0.0004, 0.),     // straight
+        ];
+        let open: Vec<bool> = steps.iter().map(|b| e.update(Some(*b), v)).collect();
+        assert_eq!(open, [false, false, false, true, true, false]);
+    }
+
+    #[test]
+    fn an_s_bend_a_tightening_curve_or_no_model_keeps_the_exit_shut() {
+        let v = 50. / 3.6;
+        let mut e = PathExit::default();
+        e.update(Some((0.01, 0.01)), v);
+        assert!(
+            !e.update(Some((0.007, 0.009)), v),
+            "the S-bend's other half ahead"
+        );
+        assert!(e.update(Some((0.007, 0.003)), v));
+        assert!(!e.update(Some((0.007, 0.0065)), v), "tightening again");
+        assert!(!e.update(None, v));
+        assert_eq!(e.peak, 0.);
+        let mut slow = PathExit::default();
+        slow.update(Some((0.01, 0.)), 5.);
+        assert!(
+            !slow.update(Some((0.007, 0.)), 5.),
+            "0.18 m/s2 is no corner"
+        );
     }
 
     #[test]
@@ -1009,6 +1184,7 @@ mod camera_target_tests {
             gps: GpsInput::default(),
             nav_instruction: None,
             lane_change_wait: 0,
+            path_bend: None,
         });
         (decision.desired_speed, decision.source)
     }

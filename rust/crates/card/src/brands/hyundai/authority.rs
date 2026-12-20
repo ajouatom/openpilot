@@ -1,6 +1,23 @@
 use super::Error;
 use openpilot_control_policy::math::{clip, interp};
 
+/// Frames the wheel must stay pressed before authority drops fast. carrot
+/// PR580 already treats a blip shorter than 0.3 s as a resting hand.
+const OVERRIDE_CONFIRM_FRAMES: u32 = 30;
+/// Per-frame drop while a press is still unconfirmed, and the most the
+/// pre-override yield may take per frame.
+///
+/// IONIQ 5 PE 00000d23 seg 37 (12-16, a 20 km/h right turn, the driver's hand
+/// only resting on the wheel): as the EPS swung the wheel, the dragged hand
+/// read 270-330 against a 250 threshold for 0.1-0.2 s at a time. Each blip
+/// cut the authority from 250 to 25 within 0.1 s (-20 per frame, or the
+/// pre-override yield just before), the wheel stalled 25-35° behind the
+/// command, the reading fell, authority came back and the wheel jumped: six
+/// stalls in four seconds. A real hold still hands over: after 0.3 s the
+/// authority is down to about 160 and reaches the minimum 0.07 s later
+/// (0.37 s in all, against 0.11 s before).
+const UNCONFIRMED_DELTA: f64 = -3.;
+
 #[derive(Default, Debug, serde::Serialize)]
 pub struct AngleAuthority {
     pub max_torque: f64,
@@ -38,7 +55,7 @@ impl AngleAuthority {
         } else {
             0
         };
-        if self.pressed_frames == 30 {
+        if self.pressed_frames == OVERRIDE_CONFIRM_FRAMES {
             if self.recovery_frames > 0 && self.recovery_frames < 500 {
                 self.override_count = (self.override_count + 1).min(3);
             }
@@ -76,12 +93,14 @@ impl AngleAuthority {
         };
         let mut delta = 0.;
         let mut recovery = false;
-        if i.pressed {
+        if i.pressed && self.pressed_frames >= OVERRIDE_CONFIRM_FRAMES {
             self.override_latched = true;
             self.release_frames = 0;
             delta = -20.;
+        } else if i.pressed {
+            delta = UNCONFIRMED_DELTA;
         } else if yield_ratio > 0. {
-            delta = -10. * yield_ratio;
+            delta = (-10. * yield_ratio).max(UNCONFIRMED_DELTA);
         } else if self.max_torque >= 250. {
             delta = 0.;
         } else if self.override_latched {
@@ -123,5 +142,58 @@ impl AngleAuthority {
         }
         self.steering_pressed_prev = i.pressed && i.active;
         Ok(self.max_torque)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AngleAuthority, AuthorityInput};
+
+    fn step(a: &mut AngleAuthority, torque: f64) -> f64 {
+        a.update(AuthorityInput {
+            active: true,
+            pressed: torque.abs() > 250.,
+            torque,
+            threshold: 250.,
+            y_std: Some(0.2),
+        })
+        .unwrap()
+    }
+
+    fn warmed() -> AngleAuthority {
+        let mut a = AngleAuthority::default();
+        for _ in 0..300 {
+            step(&mut a, 0.);
+        }
+        assert_eq!(a.max_torque, 250.);
+        a
+    }
+
+    #[test]
+    fn a_resting_hand_dragged_by_the_wheel_keeps_most_authority() {
+        // 00000d23 seg 37: 0.1-0.2 s readings of 270-330 every ~0.6 s.
+        let mut a = warmed();
+        let mut lowest = f64::MAX;
+        for _ in 0..6 {
+            for n in 0..60 {
+                let torque = if n < 20 { 320. } else { 120. };
+                lowest = lowest.min(step(&mut a, torque));
+            }
+        }
+        assert!(lowest > 150., "authority fell to {lowest}");
+    }
+
+    #[test]
+    fn a_driver_holding_the_wheel_still_takes_over() {
+        let mut a = warmed();
+        let mut reached = None;
+        for n in 0..100 {
+            if step(&mut a, 400.) <= 25. && reached.is_none() {
+                reached = Some(n);
+            }
+        }
+        let frames = reached.expect("never reached the minimum");
+        assert!(frames <= 40, "minimum after {frames} frames");
+        assert!(a.override_latched);
     }
 }

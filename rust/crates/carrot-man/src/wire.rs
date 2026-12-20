@@ -21,14 +21,15 @@ fn count(value: usize) -> Result<u32, Error> {
     u32::try_from(value).map_err(|_| Error::Contract("cereal list size"))
 }
 
-pub fn route(coordinates: &[Coordinate], timestamp: u64) -> Result<Vec<u8>, Error> {
+/// navRoute, stamped with carrot_man's `carrotRouteId` (RouteSource).
+pub fn route(coordinates: &[Coordinate], route_id: u64, timestamp: u64) -> Result<Vec<u8>, Error> {
     let mut output = capnp::message::Builder::new_default();
     let mut event = output.init_root::<event::Builder>();
     event.set_log_mono_time(timestamp);
     event.set_valid(true);
-    let mut list = event
-        .init_nav_route()
-        .init_coordinates(count(coordinates.len())?);
+    let mut route = event.init_nav_route();
+    route.set_carrot_route_id(route_id);
+    let mut list = route.init_coordinates(count(coordinates.len())?);
     for (i, coordinate) in coordinates.iter().enumerate() {
         let mut point = list.reborrow().get(count(i)?);
         point.set_latitude(float(coordinate.latitude)?);
@@ -343,6 +344,28 @@ mod tests {
         )
     }
 
+    /// carrot_man send_routes: navRoute carries the selection's carrotRouteId.
+    #[test]
+    fn a_route_carries_its_carrot_route_id() {
+        let bytes = route(&[Coordinate::new(37.5, 127.25)], 42, 1).unwrap();
+        let mut slice = bytes.as_slice();
+        let message = capnp::serialize::read_message_from_flat_slice(
+            &mut slice,
+            capnp::message::ReaderOptions::new(),
+        )
+        .unwrap();
+        let event = message.get_root::<event::Reader>().unwrap();
+        let event::NavRoute(Ok(r)) = event.which().unwrap() else {
+            panic!("not navRoute");
+        };
+        assert_eq!(r.get_carrot_route_id(), 42);
+        let point = r.get_coordinates().unwrap().get(0);
+        assert_eq!(
+            (point.get_latitude(), point.get_longitude()),
+            (37.5, 127.25)
+        );
+    }
+
     fn stock_decision(state: &mut CarrotServ, car: crate::serv::CarState) -> Decision {
         state.tick(crate::serv::TickInput {
             now: 1.,
@@ -354,6 +377,7 @@ mod tests {
             gps: Default::default(),
             nav_instruction: None,
             lane_change_wait: 0,
+            path_bend: None,
         })
     }
 

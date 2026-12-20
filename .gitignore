@@ -114,3 +114,5 @@ Pipfile
 
 # Unpacked by rust/tools/device_build.sh from device-inputs/recog.tar.zst.*
 openpilot/selfdrive/carrot/xiaoge/assets/recog/
+# Unpacked by rust/tools/device_build.sh from device-inputs/tlight.tar.zst.*
+openpilot/selfdrive/carrot/xiaoge/assets/tlight/

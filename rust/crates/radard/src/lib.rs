@@ -6,6 +6,7 @@ pub mod load_shed;
 pub mod math;
 pub mod model;
 pub mod path;
+pub mod planned_stop;
 pub mod point;
 pub mod predictor;
 pub mod primary;

@@ -125,3 +125,25 @@ impl Blindspot {
         }
     }
 }
+
+/// The NOO traffic light recognizer's result (`inference::light`), published as
+/// `light` for drivingd.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Light {
+    /// After R2: -1 unsure, 0 none, 1 red, 2 green, 3 yellow.
+    pub state: i8,
+    /// Before R2.
+    pub raw: i8,
+    /// The left arrow probability of my light (and lights as big).
+    pub arrow: f32,
+    /// My light's angular width (rad), 0 without one.
+    pub size: f32,
+    pub wide: bool,
+    /// Boxes found (both cameras) and classified.
+    pub boxes: usize,
+    pub classified: usize,
+    pub frame_id: u32,
+    pub run_ms: f64,
+    pub device: String,
+}

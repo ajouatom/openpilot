@@ -108,6 +108,14 @@ pub struct DesireHelper {
     turn_near_wait: u8,
     #[serde(skip)]
     turn_near_open: bool,
+    /// ATC 회전 깜박이를 이어 켜는 쪽(0 없음)과, 요청이 끊긴 뒤 지난 시간(`atc_turn_lamp`)
+    #[serde(skip)]
+    atc_lamp_side: u8,
+    #[serde(skip)]
+    atc_lamp_gap: f64,
+    /// 이번 주행의 내비 앱이 지금 차로를 알려 준 적이 있나 (TMAP 은 예, 네이버는 아니오)
+    #[serde(skip)]
+    nav_tells_lane: bool,
     /// md: the recognizer's stop line in this turn phase — last distance seen
     /// and seconds since.
     #[serde(skip)]
@@ -243,6 +251,9 @@ impl Default for DesireHelper {
             turn_hold_time: 0.0,
             turn_near_wait: 0,
             turn_near_open: false,
+            atc_lamp_side: 0,
+            atc_lamp_gap: 0.0,
+            nav_tells_lane: false,
             turn_stop_seen: None,
             turn_stop_lost: 0.0,
             indicator_supported: false,
@@ -767,6 +778,7 @@ impl DesireHelper {
         remote: Option<&str>,
     ) -> (u8, bool) {
         let kind = navigation.atc_type.as_str();
+        self.nav_tells_lane |= navigation.lane_known();
         let tesla = self.tesla.enabled;
         let app = self.tesla.app_direction;
         let mut blinker = 0;
@@ -828,11 +840,11 @@ impl DesireHelper {
                 self.atc_active = 0;
             } else if matches!(kind, "atc left" | "atc right")
                 && navigation.x_dist_to_turn > LAST_LANE_WAIT_M
-                && no_lane_yet(if kind == "atc left" {
-                    &self.left
+                && if kind == "atc left" {
+                    !far_lane_seen(navigation, &self.left, 1, self.nav_tells_lane)
                 } else {
-                    &self.right
-                })
+                    !far_lane_seen(navigation, &self.right, 2, self.nav_tells_lane)
+                }
             {
                 // No lane on that side yet (the last lane, or no lane-wide room
                 // to the road edge even where a curb or parking line reads as
@@ -840,9 +852,9 @@ impl DesireHelper {
                 // turn: nothing to change into yet. Blinking here waits for a
                 // pocket that is not there; on the Hanam drive it blinked 75-190 m before a right
                 // turn in a queue beside the curb (00000d0c 107-116 min). Wait
-                // silently: a pocket that opens ends `no_lane_yet` and the
-                // request resumes; within LAST_LANE_WAIT_M the request blinks
-                // and waits for the pocket as before.
+                // silently; within LAST_LANE_WAIT_M the request blinks and
+                // waits for the pocket as before. Room to the road edge alone
+                // is not a lane this far out (`far_lane_seen`).
                 self.atc_active = 0;
             } else if self.atc_active != 2 {
                 blinker = if matches!(kind, "fork left" | "atc left") {
@@ -1771,12 +1783,15 @@ impl DesireHelper {
         // An ATC turn whose desire waits for the turn point keeps its lamp on
         // from the turn cue: lamps that follow the desire (CAN-FD SPAS) stayed
         // dark until 9-18 m before the junction (00000d17 segments 3-5).
+        let atc_lamp = self.atc_turn_lamp(input, turn_allowed && driver == 0, atc_only, cancel);
         let desire_turning = matches!(self.desire, 1 | 2);
-        let turning = desire_turning || self.turn_near_wait != 0;
+        let turning = desire_turning || self.turn_near_wait != 0 || atc_lamp != 0;
         let turn_side = if desire_turning {
             self.lane_change_direction
-        } else {
+        } else if self.turn_near_wait != 0 {
             self.turn_near_wait
+        } else {
+            atc_lamp
         };
         let (continuing, signal_side) = if self.auto_turn_signal_lane_change {
             (changing, self.lane_change_direction)
@@ -1810,7 +1825,67 @@ impl DesireHelper {
                 self.auto_turn_signal_lane_change = true;
             }
         }
+        if self.auto_turn_signal == 0 && atc_lamp != 0 && !desire_turning {
+            self.auto_turn_signal = atc_lamp;
+            self.auto_turn_signal_lane_change = false;
+        }
         Ok(self.desire)
+    }
+
+    /// The side an ATC turn's lamp is lit for before its turn desire (0 none).
+    /// The lamp only: the lane change request and its checks are untouched.
+    ///
+    /// The lamp followed the lane change request, which drops on one frame of
+    /// lost lane width, at the end of each change and in the turn phase while
+    /// a lane is beside the car; a SPAS lamp then stays dark at least 1.8 s.
+    /// Over 4 drives (00000d17-d1e, 31 turns) it went dark 30 times before the
+    /// turn. Once lit for a turn it now stays over gaps up to ATC_LAMP_GAP_S,
+    /// within ATC_LAMP_KEEP_M until the turn, and through the turn phase.
+    /// `allowed`: turns are allowed now (lateral control on, valid car data, no
+    /// trailer) and the driver's lever is neutral. `asked`: the ATC lane change
+    /// request is on. `cancel`: the driver pushed the change away.
+    fn atc_turn_lamp(&mut self, input: &Input, allowed: bool, asked: bool, cancel: bool) -> u8 {
+        let navigation = &input.navigation;
+        let kind = navigation.atc_type.as_str();
+        let side = match kind {
+            "turn left" | "atc left" => 1,
+            "turn right" | "atc right" => 2,
+            _ => 0,
+        };
+        let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        if side == 0 || side != self.atc_lamp_side || cancel {
+            self.atc_lamp_side = 0;
+            self.atc_lamp_gap = 0.0;
+        }
+        if side == 0
+            || cancel
+            || !allowed
+            || self.tesla.enabled
+            || self.atc_active == 2
+            || navigation.x_dist_to_turn <= 0.0
+            || (self.lane_change_state != State::Off && self.lane_change_direction != side)
+        {
+            return 0;
+        }
+        let turn_phase = kind.starts_with("turn");
+        // A request the driver pushed away waits ATC_RETRY_S without the lamp.
+        let asked = asked && (self.lane_change_state != State::Off || self.atc_cancels == 0);
+        if turn_phase || asked || changing {
+            self.atc_lamp_side = side;
+            self.atc_lamp_gap = 0.0;
+        } else if self.atc_lamp_side != 0 {
+            self.atc_lamp_gap += DT;
+            if navigation.x_dist_to_turn > ATC_LAMP_KEEP_M && self.atc_lamp_gap >= ATC_LAMP_GAP_S {
+                self.atc_lamp_side = 0;
+            }
+        }
+        // A lane change lights its own lamp; after the turn desire has begun
+        // the lamp follows the desire and the wheel (SignalHold).
+        if changing || (turn_phase && self.turn_near_open) {
+            0
+        } else {
+            self.atc_lamp_side
+        }
     }
 }
 
@@ -1948,6 +2023,13 @@ fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
 /// the legal 30 m before the turn with room to spare. At 100 m the Hanam
 /// queue still blinked toward the curb for 28 s (00000d0c 116 min, 90 m).
 const LAST_LANE_WAIT_M: f64 = 60.0;
+/// Frames an outer lane line must have been seen for a lane on the right to
+/// count farther out than LAST_LANE_WAIT_M without TMAP's lane guidance.
+const FAR_LANE_LINE_FRAMES: i64 = 20;
+/// An ATC turn's lamp stays lit over a gap in its request this long, and
+/// within this distance of the turn until the turn.
+const ATC_LAMP_GAP_S: f64 = 2.0;
+const ATC_LAMP_KEEP_M: f64 = 100.0;
 /// A driver push against an ATC fork change must last this long to end it.
 const FORK_CANCEL_HOLD_S: f64 = 0.5;
 
@@ -1955,6 +2037,28 @@ const FORK_CANCEL_HOLD_S: f64 = 0.5;
 /// lane's width (2.5 m, held over frames) to the road edge.
 fn no_lane_yet(side: &SideState) -> bool {
     last_lane(side) || (!side.lane_available && !side.edge_available)
+}
+
+/// A lane to change into on `direction` (1 left, 2 right) farther than
+/// LAST_LANE_WAIT_M from the turn. With an app that tells the car's lane
+/// (`nav_tells_lane`, TMAP) 2.5 m to the road edge alone is not one: the edge
+/// beside a yellow line, a parking row or the curb wavers around 2.5 m and the
+/// request blinked toward it (00000d1d segment 25: lane 1 of a one-way road).
+/// TMAP must show a route lane on that side, or on the right an outer line must
+/// be seen; on the left that line may be the oncoming lane's.
+/// Naver never tells the car's lane (13 drives): there the room beside the car
+/// is all there is and the request blinks as before. Nearly every far change of
+/// those drives, to the left as well, began as that room opened.
+fn far_lane_seen(
+    navigation: &Navigation,
+    side: &SideState,
+    direction: u8,
+    nav_tells_lane: bool,
+) -> bool {
+    !no_lane_yet(side)
+        && (!nav_tells_lane
+            || navigation.route_lane_beside(direction)
+            || (direction == 2 && side.lane_exist_count.counter >= FAR_LANE_LINE_FRAMES))
 }
 
 fn last_lane(side: &SideState) -> bool {
@@ -2107,7 +2211,7 @@ mod atc_last_lane_tests {
     fn blink(kind: &str, right_last: bool, distance: f64) -> u8 {
         let mut helper = DesireHelper::new(false, None);
         // last_lane: no outer line for a while and no room to the edge
-        helper.right.lane_exist_count.counter = if right_last { -5 } else { 5 };
+        helper.right.lane_exist_count.counter = if right_last { -5 } else { 40 };
         helper.right.lane_available = !right_last;
         helper.right.lane_change_available_geom = !right_last;
         let navigation = Navigation {
@@ -2137,6 +2241,71 @@ mod atc_last_lane_tests {
             ..Navigation::default()
         };
         assert_eq!(helper.atc_blinker(&navigation, 0, None).0, 0);
+    }
+
+    #[test]
+    fn room_to_the_edge_far_from_the_turn_is_not_a_lane_without_guidance() {
+        for (kind, direction) in [("atc left", 1), ("atc right", 2)] {
+            let ask = |line: i64, route: &[i64]| {
+                let mut helper = DesireHelper::new(false, None);
+                helper.nav_tells_lane = true;
+                for side in [&mut helper.left, &mut helper.right] {
+                    side.lane_exist_count.counter = line;
+                    side.edge_available = true;
+                    side.lane_change_available_geom = true;
+                }
+                let navigation = Navigation {
+                    atc_type: kind.into(),
+                    x_dist_to_turn: 150.,
+                    lane_distance: 150.,
+                    lane_count: 3,
+                    current_lane: 2,
+                    lanes_on_route: route.to_vec(),
+                    ..Navigation::default()
+                };
+                helper.atc_blinker(&navigation, 0, None).0
+            };
+            assert_eq!(ask(-185, &[]), 0, "{kind}: a parking row or the curb");
+            // an outer line on the left may be the oncoming lane's
+            assert_eq!(ask(40, &[]), if direction == 2 { 2 } else { 0 }, "{kind}");
+            let beside = if direction == 1 { 1 } else { 3 };
+            assert_eq!(ask(-185, &[beside]), direction, "{kind}: TMAP's lane");
+            assert_eq!(ask(-185, &[4 - beside]), 0, "{kind}: TMAP's other side");
+        }
+    }
+
+    #[test]
+    fn an_app_that_never_tells_the_lane_asks_into_the_room_beside_the_car() {
+        for (kind, direction) in [("atc left", 1), ("atc right", 2)] {
+            let mut helper = DesireHelper::new(false, None);
+            for side in [&mut helper.left, &mut helper.right] {
+                side.lane_exist_count.counter = -185;
+                side.edge_available = true;
+                side.lane_change_available_geom = true;
+            }
+            // Naver: the lane count and the route lanes, never the car's lane
+            let mut navigation = Navigation {
+                atc_type: kind.into(),
+                x_dist_to_turn: 150.,
+                lane_distance: 150.,
+                lane_count: 3,
+                current_lane: -1,
+                lanes_on_route: vec![1, 2],
+                ..Navigation::default()
+            };
+            assert_eq!(
+                helper.atc_blinker(&navigation, 0, None).0,
+                direction,
+                "{kind}: Naver"
+            );
+            navigation.current_lane = 1;
+            navigation.lane_distance = 900.; // TMAP, about another point
+            assert_eq!(
+                helper.atc_blinker(&navigation, 0, None).0,
+                0,
+                "{kind}: TMAP"
+            );
+        }
     }
 
     #[test]
@@ -2501,6 +2670,46 @@ mod pocket_tests {
             run(&mut helper, &wait, 5);
             assert_eq!(helper.desire, side, "{kind}: kept after a distance jump");
         }
+    }
+
+    /// The lamp of an ATC turn, from its lane request to the turn desire.
+    #[test]
+    fn an_atc_turns_lamp_does_not_drop_before_the_turn() {
+        let at = |kind: &str, distance: f64, current: i64| {
+            let mut input = guided(middle_lane(40., kind), 3, current, &[3]);
+            input.navigation.x_turn_info = 2;
+            input.navigation.x_dist_to_turn = distance;
+            input.navigation.lane_distance = distance;
+            input
+        };
+        let mut helper = DesireHelper::new(false, None);
+        run(&mut helper, &at("", 160., 2), 20);
+        run(&mut helper, &at("atc right", 150., 2), 4);
+        assert_eq!(helper.auto_turn_signal, 2, "waiting for the change");
+        // Far out the lamp bridges a short gap in the request, not a long one.
+        run(&mut helper, &at("atc right", 140., 3), 20);
+        assert_eq!(helper.lane_change_state, State::Off, "already in the lane");
+        assert_eq!(helper.auto_turn_signal, 2, "1 s without a request");
+        run(&mut helper, &at("atc right", 130., 3), 40);
+        assert_eq!(helper.auto_turn_signal, 0, "no request for 2 s");
+        // Near the turn it stays on to the turn.
+        run(&mut helper, &at("atc right", 95., 2), 4);
+        run(&mut helper, &at("atc right", 80., 3), 80);
+        assert_eq!(helper.auto_turn_signal, 2, "in the lane, 80 m to go");
+        let mut stopped = at("atc right", 80., 3);
+        stopped.lateral_active = false;
+        run(&mut helper, &stopped, 5);
+        assert_eq!(helper.auto_turn_signal, 0, "lateral control off");
+        run(&mut helper, &at("atc right", 80., 3), 5);
+        assert_eq!(helper.auto_turn_signal, 2, "on again after the stop");
+        run(&mut helper, &at("turn right", 40., 3), 20);
+        assert_eq!(helper.auto_turn_signal, 2, "turn phase, a lane beside");
+        assert_eq!(helper.desire, 0, "the desire still waits");
+        // The driver's own lamp on the other side ends it.
+        let mut left = at("turn right", 35., 3);
+        left.car.left_blinker = true;
+        run(&mut helper, &left, 5);
+        assert_eq!(helper.auto_turn_signal, 0, "the driver's left lamp");
     }
 
     #[test]

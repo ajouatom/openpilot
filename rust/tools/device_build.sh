@@ -225,6 +225,23 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
     fi
   fi
 fi
+# The NOO traffic light recognizer (NooLightVision) for the Jetlink App: xiaoge
+# sends the road and wide camera tops there. Optional: without it drivingd keeps
+# the NOO model's light.
+if grep -q " tlight\.tar\.zst\." device-inputs/MANIFEST; then
+  tlight_id=$(bundle_id tlight)
+  tlight_stamp=rust/bin/.tlight
+  if [[ ! -f $tlight_stamp || $(<"$tlight_stamp") != "$tlight_id" ]]; then
+    status 'Preparing traffic light model'
+    rm -rf openpilot/selfdrive/carrot/xiaoge/assets/tlight
+    if unpack tlight .; then
+      echo "$tlight_id" > "$tlight_stamp"
+    else
+      rm -rf openpilot/selfdrive/carrot/xiaoge/assets/tlight
+      status 'Traffic light model unavailable; NOO keeps the model light'
+    fi
+  fi
+fi
 
 # The compile settings live in device_env.sh, shared with the prebuilt build.
 source rust/tools/device_env.sh || fail 'Could not read the build settings'

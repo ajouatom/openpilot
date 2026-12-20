@@ -258,13 +258,18 @@ impl Navigation {
             && (self.lane_distance - self.x_dist_to_turn).abs() <= LANE_GUIDANCE_MATCH_M
     }
 
+    /// A route lane lies on `side` (1 left, 2 right) of the car's lane.
+    pub fn route_lane_beside(&self, side: u8) -> bool {
+        self.lane_guides_turn()
+            && self.lanes_on_route.iter().any(|lane| match side {
+                1 => (1..self.current_lane).contains(lane),
+                2 => (self.current_lane + 1..=self.lane_count).contains(lane),
+                _ => false,
+            })
+    }
     /// For automatic left changes, a route lane must actually be to our left.
     pub fn route_lane_left(&self) -> bool {
-        self.lane_guides_turn()
-            && self
-                .lanes_on_route
-                .iter()
-                .any(|lane| (1..self.current_lane).contains(lane))
+        self.route_lane_beside(1)
     }
     /// Already in a lane that keeps to the route: no ATC lane change needed.
     pub fn in_route_lane(&self) -> bool {

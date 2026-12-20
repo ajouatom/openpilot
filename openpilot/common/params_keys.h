@@ -241,7 +241,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DisableMinSteerSpeed", {PERSISTENT, INT, "0"}},
     {"AutoCurveSpeedLowerLimit", {PERSISTENT, INT, "30"}},
     {"AutoCurveSpeedTurnLowerLimit", {PERSISTENT, INT, "0"}},
-    {"AutoCurveSpeedFactor", {PERSISTENT, INT, "120"}},
+    {"AutoCurveSpeedFactor", {PERSISTENT, INT, "100"}},
 
     {"AutoTurnControl", {PERSISTENT, INT, "0"}},
     {"AutoTurnControlRightLaneChange", {PERSISTENT, INT, "0"}},
@@ -256,6 +256,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MapCarHeading", {PERSISTENT, INT, "2"}},
     {"NavModelCommand", {PERSISTENT, INT, "0"}},
     {"NooSignalStop", {PERSISTENT, INT, "1"}},
+    {"NooLightVision", {PERSISTENT, INT, "1"}},
     {"NooLaneLineGuard", {PERSISTENT, INT, "0"}},
     {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
     {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
@@ -295,7 +296,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoNaviCountDownMode", {PERSISTENT, INT, "2"}},
     {"TurnSpeedControlMode", {PERSISTENT, INT, "1"}},
 
-    {"MapTurnSpeedFactor", {PERSISTENT, INT, "90"}},
+    {"MapTurnSpeedFactor", {PERSISTENT, INT, "100"}},
     {"AutoSpeedUptoRoadSpeedLimit", {PERSISTENT, INT, "0"}},
     {"AutoRoadSpeedAdjust", {PERSISTENT, INT, "50"}},
     {"AutoRoadSpeedOnEngage", {PERSISTENT, BOOL, "0"}},
@@ -397,6 +398,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TFollowDecelBoost", {PERSISTENT, INT, "0"}},
     {"StopGoLongAssist", {PERSISTENT, INT, "0"}},
     {"StopGoStopStrength", {PERSISTENT, INT, "5"}},
+    {"LongModelLeadTraj", {PERSISTENT, INT, "1"}},
     {"StopGoStartStrength", {PERSISTENT, INT, "5"}},
     {"SpeedTFFactor", {PERSISTENT, INT, "10"}},
     {"AChangeCostStarting", {PERSISTENT, INT, "10"}},

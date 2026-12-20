@@ -87,12 +87,15 @@ impl LongitudinalPlanner {
             // Non-Tesla cars: the NOO model's light and stop line (noo_signal_stop.rs:
             // gas releases this red only, newest line distance, NooSignalStop default 1).
             let car = input.noo.clone().unwrap_or_default();
-            let decision = self.noo_stop.update(
+            let mut decision = self.noo_stop.update(
                 &car,
                 input.boot_ns,
                 input.enabled,
                 !reset && input.long_active_checks,
             );
+            if self.noo_stop.green_start(&car) && carrot.start_on_noo_green(mono_clock) {
+                decision.reason = "green_start".into();
+            }
             self.tesla_blended = self.mpc.mode == PlannerMode::Blended && decision.active;
             if decision.active {
                 self.mpc.mode = PlannerMode::Acc;
@@ -195,10 +198,18 @@ impl LongitudinalPlanner {
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
+        let model_lead_accel = if self.vehicle.longitudinal_control && carrot.config.model_lead_traj
+        {
+            let leads = &input.carrot.model.leads_v3;
+            [0, 1].map(|i| leads.get(i).map(|lead| lead.a.as_slice()))
+        } else {
+            [None, None]
+        };
         let warning = self.mpc.update(
             longitudinal_mpc::Input {
                 carrot,
                 radar: input.carrot.radar,
+                model_lead_accel,
                 reset,
                 cruise,
                 reference,

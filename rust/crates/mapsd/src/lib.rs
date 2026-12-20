@@ -2,6 +2,7 @@
 //! road raster carrot's N16 navigation graph takes, rendered on the CPU from
 //! vector tiles that are kept locally and refreshed from a remote archive.
 pub mod display;
+pub mod heading;
 pub mod noo;
 pub mod output;
 pub mod pmtiles;
