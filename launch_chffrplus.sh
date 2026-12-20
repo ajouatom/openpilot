@@ -220,6 +220,9 @@ function agnos_init {
     MODEL="${MODEL#comma }"
     if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
       MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
+    elif [[ ! "$MODEL" =~ ^(tizi|mici|c3x|c4)$ ]]; then
+      show_agnos_update_failure "Unknown device model. Cannot select an AGNOS image."
+      return 1
     fi
     echo "AGNOS_PY=${AGNOS_PY}"
     echo "MANIFEST=${MANIFEST}"

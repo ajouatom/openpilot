@@ -57,6 +57,74 @@ pub(super) fn enable_recovery_ssh(paths: &Paths) -> Result<(), Error> {
     Ok(())
 }
 
+/// The OS each device runs, and its manifest. Must match launch_env.sh, which
+/// the background updater sources. C3 and its clones keep 19.8: AGNOS 20 drops
+/// the ModemManager/QMI stack their modem path needs. Unknown models: None.
+pub(super) fn agnos_target(model: &str) -> Option<(&'static str, &'static str)> {
+    let model = model.replace(['\0', '\r', '\n'], "").to_lowercase();
+    match model.strip_prefix("comma ").unwrap_or(&model) {
+        "tici" | "c3" => Some(("19.8-carrot-bt1", "agnos-tici.json")),
+        "tizi" | "c3x" | "mici" | "c4" => Some(("20.8-carrot-bt1", "agnos.json")),
+        _ => None,
+    }
+}
+
+/// Replace a /data/etc/localtime link with a copy of the zone it names (a
+/// dangling or foreign link becomes an empty file, which reads as UTC).
+fn migrate_localtime(paths: &Paths) {
+    let localtime = paths.data.join("etc/localtime");
+    let Ok(link) = fs::read_link(&localtime) else {
+        return;
+    };
+    let source = localtime_source(paths, &link);
+    let temporary = paths.data.join("etc/.localtime.carrot-migrate");
+    let copied = match &source {
+        Some(zone) => Command::new("sudo")
+            .args(["-n", "install", "-m", "0644"])
+            .arg(zone)
+            .arg(&temporary)
+            .status(),
+        None => Command::new("sudo")
+            .args(["-n", "install", "-m", "0644", "/dev/null"])
+            .arg(&temporary)
+            .status(),
+    };
+    let moved = copied.is_ok_and(|status| status.success())
+        && Command::new("sudo")
+            .args(["-n", "mv", "-T"])
+            .arg(&temporary)
+            .arg(&localtime)
+            .status()
+            .is_ok_and(|status| status.success());
+    if moved {
+        println!("localtime: replaced link {} with a file", link.display());
+    } else {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-f"])
+            .arg(&temporary)
+            .status();
+        eprintln!("localtime: could not replace link {}", link.display());
+    }
+}
+
+/// The zone file a localtime link points at, if it is a real zone under
+/// /usr/share/zoneinfo of this system root.
+fn localtime_source(paths: &Paths, link: &std::path::Path) -> Option<std::path::PathBuf> {
+    let name = link.strip_prefix("/usr/share/zoneinfo").ok()?;
+    if name.as_os_str().is_empty()
+        || name
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let zone = paths.system.join("usr/share/zoneinfo").join(name);
+    let mut magic = [0; 4];
+    use std::io::Read;
+    fs::File::open(&zone).ok()?.read_exact(&mut magic).ok()?;
+    (magic == *b"TZif").then_some(zone)
+}
+
 pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
     if !paths.system.join("AGNOS").is_file() {
         return Ok(());
@@ -85,27 +153,27 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         .args(["chmod", "660"])
         .args(&devices)
         .status();
+    // Before any flash: the next OS may be AGNOS 20.8, whose boot.sh fails on a
+    // localtime link into the read-only zoneinfo.
+    migrate_localtime(paths);
     let confirmation = env::var_os("AGNOS_UPDATE_CONFIRMATION_FILE")
         .map_or_else(|| paths.data.join("agnos-update-confirmed"), Into::into);
+    let model =
+        fs::read(paths.system.join("sys/firmware/devicetree/base/model")).unwrap_or_default();
+    let Some((wanted, filename)) = agnos_target(&String::from_utf8_lossy(&model)) else {
+        println!("AGNOS: unknown device model, keeping the installed OS");
+        let _ = fs::remove_file(confirmation);
+        return Ok(());
+    };
     if fs::read_to_string(paths.system.join("VERSION"))
         .unwrap_or_default()
         .trim_end_matches('\n')
-        == "19.8-carrot-bt1"
+        == wanted
     {
         let _ = fs::remove_file(confirmation);
         return Ok(());
     }
-    let model =
-        fs::read(paths.system.join("sys/firmware/devicetree/base/model")).unwrap_or_default();
-    let model = String::from_utf8_lossy(&model)
-        .replace(['\0', '\r', '\n'], "")
-        .to_lowercase();
-    let model = model.strip_prefix("comma ").unwrap_or(&model);
-    let filename = if matches!(model, "c3" | "tici") {
-        "agnos-tici.json"
-    } else {
-        "agnos.json"
-    };
+    println!("AGNOS: installing {wanted} from {filename}");
     let manifest = paths
         .repository
         .join("openpilot/system/hardware/tici")
@@ -150,4 +218,63 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         pause(Duration::from_secs(2), stopped);
     }
     Err(Error::Configuration("AGNOS automatic updater stopped three times; inspect agnos-updater-ui.log and use recovery port 6999".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{agnos_target, localtime_source, Paths};
+
+    #[test]
+    fn each_device_gets_its_os() {
+        for model in ["comma tici\0", "C3", "comma c3\n"] {
+            assert_eq!(
+                agnos_target(model),
+                Some(("19.8-carrot-bt1", "agnos-tici.json"))
+            );
+        }
+        for model in ["comma tizi\0", "C3X", "comma mici\0", "c4"] {
+            assert_eq!(agnos_target(model), Some(("20.8-carrot-bt1", "agnos.json")));
+        }
+        for model in ["", "other", "comma pc"] {
+            assert_eq!(agnos_target(model), None);
+        }
+    }
+
+    #[test]
+    fn launch_env_declares_the_same_versions() {
+        let launch_env = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../launch_env.sh"),
+        )
+        .unwrap();
+        assert!(launch_env.contains(r#"tici|c3) export AGNOS_VERSION="19.8-carrot-bt1" ;;"#));
+        assert!(
+            launch_env.contains(r#"tizi|c3x|mici|c4) export AGNOS_VERSION="20.8-carrot-bt1" ;;"#)
+        );
+    }
+
+    #[test]
+    fn only_real_zone_files_are_copied() {
+        let root = std::env::temp_dir().join(format!("launcher-localtime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let zoneinfo = root.join("usr/share/zoneinfo");
+        std::fs::create_dir_all(zoneinfo.join("Asia")).unwrap();
+        std::fs::write(zoneinfo.join("Asia/Seoul"), b"TZif2 seoul").unwrap();
+        std::fs::write(zoneinfo.join("Asia/Fake"), b"not a zone").unwrap();
+        let paths = Paths {
+            system: root.clone(),
+            ..Paths::default()
+        };
+        let source = |link: &str| localtime_source(&paths, std::path::Path::new(link));
+
+        assert_eq!(
+            source("/usr/share/zoneinfo/Asia/Seoul"),
+            Some(zoneinfo.join("Asia/Seoul"))
+        );
+        assert_eq!(source("/usr/share/zoneinfo/Asia/Fake"), None);
+        assert_eq!(source("/usr/share/zoneinfo/Asia/Missing"), None);
+        assert_eq!(source("/usr/share/zoneinfo/../zoneinfo/Asia/Seoul"), None);
+        assert_eq!(source("/etc/somewhere"), None);
+        assert_eq!(source("/usr/share/zoneinfo"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

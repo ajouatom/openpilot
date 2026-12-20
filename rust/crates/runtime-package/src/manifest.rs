@@ -91,7 +91,10 @@ impl Manifest {
                 .source_commit
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit())
-            || self.agnos_version != "19.8-carrot-bt1"
+            || !matches!(
+                self.agnos_version.as_str(),
+                "19.8-carrot-bt1" | "20.8-carrot-bt1"
+            )
         {
             return Err(Error::Configuration(
                 "invalid runtime manifest identity or required AGNOS version".into(),

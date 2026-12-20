@@ -180,6 +180,16 @@ fi
 if ! git diff --quiet -- panda/board/obj; then
   git checkout -q -- panda/board/obj || true
 fi
+# AGNOS 20.8 dropped libx264, which the bundled libavcodec needs: without it
+# the manager, loggerd, encoderd and webrtc do not start. These are Ubuntu
+# noble's own builds (see rust/runtime-libs/README.md), so 19.8 is unchanged.
+for library in rust/runtime-libs/*.so.*; do
+  [[ -f $library ]] || continue
+  if ! cmp -s "$library" "rust/bin/lib/${library##*/}"; then
+    install -D -m 644 "$library" "rust/bin/lib/${library##*/}" \
+      || fail "Could not install ${library##*/}"
+  fi
+done
 # Downloaded eGPU weights share the installed camera kernels and firmware.
 cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'

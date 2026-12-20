@@ -10,11 +10,20 @@ device_env() {
   export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
   export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
   export OPENPILOT_BUILD_STORE=$store
-  export CC=/usr/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
-  # Collect more often; generated code does not change.
-  export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
+  if [[ -x /usr/bin/gcc ]]; then
+    export CC=/usr/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+    # Collect more often; generated code does not change.
+    export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
+  else
+    # AGNOS 20.8 has clang 20 and binutils but no GCC. Crates that run bindgen
+    # (ffmpeg-sys-next, encoderd) still need a libclang it does not ship, so
+    # only rebuilds that leave them cached can finish; prebuilt covers the rest.
+    CC=$(command -v clang-20 || command -v clang) || CC=/usr/bin/cc
+    export CC CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib CXXFLAGS=
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$CC
+  fi
   export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
-  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
   export LIBCLANG_PATH=/usr/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
   export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
   export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen

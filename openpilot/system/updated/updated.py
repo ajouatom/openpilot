@@ -228,9 +228,10 @@ def handle_agnos_update() -> None:
     if model in ("c3", "tici"):
       manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/tici/agnos-tici.json")
       print(f"[agnos] manifest_path: {manifest_path}", flush=True)
+    elif model not in ("tizi", "mici", "c3x", "c4"):
+      raise RuntimeError(f"Unknown AGNOS device model {model!r}")
   except OSError as e:
-    print(f"[agnos] model read failed: {e}", flush=True)
-    pass
+    raise RuntimeError("Unable to select AGNOS device image") from e
   target_slot_number = get_target_slot_number()
   flash_agnos_update(manifest_path, target_slot_number, cloudlog)
   set_offroad_alert("Offroad_NeosUpdate", False)

@@ -1,8 +1,9 @@
 import datetime
-import os
 import subprocess
 import time
 from typing import Any
+
+from openpilot.system.zone_file import install_zone
 
 
 TIME_SYNC_THRESHOLD_SEC = 10
@@ -32,9 +33,7 @@ def sync_system_time_from_browser(epoch_ms: int, timezone_name: str, debug: bool
   target_epoch = int(epoch_ms // 1000)
   diff_sec = target_epoch - server_epoch
 
-  localtime_path = "/data/etc/localtime"
   timezone_name = (timezone_name or "").strip() or "UTC"
-  zoneinfo_path = f"/usr/share/zoneinfo/{timezone_name}"
 
   result: dict[str, Any] = {
     "ok": True,
@@ -53,50 +52,16 @@ def sync_system_time_from_browser(epoch_ms: int, timezone_name: str, debug: bool
 
   log(f"request tz={timezone_name} target_epoch={target_epoch} server_epoch={server_epoch} diff_sec={diff_sec}")
 
-  # 1) timezone 링크 설정
-  if timezone_name:
-    if not os.path.exists(zoneinfo_path):
-      result["ok"] = False
-      result["message"] = f"zoneinfo not found: {zoneinfo_path}"
-      log(result["message"])
-      return result
-
-    current_target = ""
-    try:
-      if os.path.exists(localtime_path) or os.path.islink(localtime_path):
-        current_target = os.path.realpath(localtime_path)
-    except Exception as e:
-      log(f"failed to read current localtime link: {e}")
-
-    if current_target == zoneinfo_path:
-      result["steps"].append({"timezone": "already matched"})
-      log(f"timezone already matched: {timezone_name}")
-    else:
-      try:
-        if os.path.exists(localtime_path) or os.path.islink(localtime_path):
-          subprocess.run(["sudo", "rm", "-f", localtime_path], check=True)
-          result["steps"].append({"remove_localtime": localtime_path})
-          log(f"removed existing localtime: {localtime_path}")
-
-        subprocess.run(["sudo", "ln", "-s", zoneinfo_path, localtime_path], check=True)
-        result["steps"].append({"set_timezone_link": zoneinfo_path})
-        log(f"timezone set to: {timezone_name}")
-      except subprocess.CalledProcessError as e:
-        result["ok"] = False
-        result["message"] = f"failed to set timezone: {e}"
-        log(result["message"])
-        return result
-
-  # 2) timezone이 없었는지 확인
-  no_timezone = False
   try:
-    if os.path.getsize(localtime_path) == 0:
-      no_timezone = True
-  except (FileNotFoundError, OSError):
-    no_timezone = True
+    changed = install_zone(timezone_name)
+    result["steps"].append({"timezone": "installed" if changed else "already matched"})
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+    result["ok"] = False
+    result["message"] = f"failed to set timezone: {e}"
+    log(result["message"])
+    return result
 
-  # 3) diff가 작고 timezone도 있으면 스킵
-  if abs(diff_sec) <= TIME_SYNC_THRESHOLD_SEC and not no_timezone:
+  if abs(diff_sec) <= TIME_SYNC_THRESHOLD_SEC:
     log(f"skip date set: within threshold ({diff_sec}s) and timezone exists")
     result["message"] = "skip: time diff within threshold"
     return result

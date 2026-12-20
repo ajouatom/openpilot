@@ -8,6 +8,8 @@ pub struct ImportConfig {
     pub carrot_web_external: bool,
     pub darwin: bool,
     pub bodyteleop_available: bool,
+    /// AGNOS 20.8 runs the modem daemon itself; a second PPP owner conflicts.
+    pub os_modem: bool,
 }
 impl ImportConfig {
     /// Capture once, as the original module does at import. Bodyteleop module
@@ -22,6 +24,7 @@ impl ImportConfig {
                 .is_some_and(|value| value == "1"),
             darwin: cfg!(target_os = "macos"),
             bodyteleop_available,
+            os_modem: std::path::Path::new("/usr/lib/systemd/system/modem.service").is_file(),
         }
     }
 }
@@ -564,7 +567,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
                 module: "openpilot.system.hardware.tici.modem",
             },
             Always,
-            config.tici,
+            config.tici && !config.os_modem,
             false,
         ),
         Descriptor::new(
@@ -748,6 +751,7 @@ mod tests {
             carrot_web_external: false,
             darwin: false,
             bodyteleop_available: false,
+            os_modem: false,
         })
         .into_iter()
         .find(|descriptor| descriptor.name == "carrot_man")
@@ -805,6 +809,7 @@ mod tests {
             carrot_web_external: false,
             darwin: false,
             bodyteleop_available: false,
+            os_modem: false,
         })
         .into_iter()
         .find(|descriptor| descriptor.name == "signalcolord")
@@ -870,6 +875,7 @@ mod tests {
                 carrot_web_external: false,
                 darwin: false,
                 bodyteleop_available: false,
+                os_modem: false,
             })
             .into_iter()
             .find(|descriptor| descriptor.name == "obdd")
@@ -942,6 +948,7 @@ mod tests {
             carrot_web_external: false,
             darwin: false,
             bodyteleop_available: false,
+            os_modem: false,
         })
         .into_iter()
         .find(|descriptor| descriptor.name == "updated")

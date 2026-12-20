@@ -15,7 +15,7 @@ fn run() -> Result<(), Error> {
     let cycles = match args.next().as_deref() {
         None => None,
         Some("--help") if args.next().is_none() => {
-            println!("openpilot-timed [--cycles N]\nNative GPS clock and timezone daemon. --cycles bounds host validation.\nUses normal Params, msgq, sudo date/rm/ln and the existing logging path.");
+            println!("openpilot-timed [--cycles N]\nNative GPS clock and timezone daemon. --cycles bounds host validation.\nUses normal Params, msgq, sudo date/rm/install and the existing logging path.");
             return Ok(());
         }
         Some("--cycles") => Some(

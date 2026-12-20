@@ -65,10 +65,7 @@ pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bo
         return Ok(false);
     }
     let localtime = &services.paths.localtime;
-    let resolved_target = target.canonicalize()?;
-    let already = localtime.is_symlink()
-        && std::fs::canonicalize(localtime).is_ok_and(|path| path == resolved_target);
-    if !already {
+    if !holds_zone(localtime, &target) {
         std::fs::create_dir_all(
             localtime
                 .parent()
@@ -80,9 +77,12 @@ pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bo
                 OsString::from("-f"),
                 localtime.as_os_str().to_owned(),
             ],
+            // AGNOS 20.8 boot.sh touches /data/etc/localtime on every boot: a
+            // link into the read-only zoneinfo makes that touch, and boot, fail.
             vec![
-                OsString::from("ln"),
-                OsString::from("-s"),
+                OsString::from("install"),
+                OsString::from("-m"),
+                OsString::from("0644"),
                 target.into_os_string(),
                 localtime.as_os_str().to_owned(),
             ],
@@ -110,6 +110,39 @@ pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bo
     )?;
     Ok(true)
 }
+/// True when localtime is already a regular-file copy of the zone. A symlink,
+/// even to the right zone, is rewritten as a file.
+pub fn holds_zone(localtime: &std::path::Path, zone: &std::path::Path) -> bool {
+    !localtime.is_symlink()
+        && localtime.is_file()
+        && std::fs::read(localtime)
+            .ok()
+            .is_some_and(|current| std::fs::read(zone).is_ok_and(|wanted| current == wanted))
+}
+
+#[cfg(test)]
+mod localtime_tests {
+    use super::holds_zone;
+
+    #[test]
+    fn only_a_matching_regular_file_holds_the_zone() {
+        let dir = tempfile::tempdir().unwrap();
+        let seoul = dir.path().join("Seoul");
+        let tokyo = dir.path().join("Tokyo");
+        std::fs::write(&seoul, b"TZif seoul").unwrap();
+        std::fs::write(&tokyo, b"TZif tokyo").unwrap();
+        let localtime = dir.path().join("localtime");
+
+        assert!(!holds_zone(&localtime, &seoul));
+        std::os::unix::fs::symlink(&seoul, &localtime).unwrap();
+        assert!(!holds_zone(&localtime, &seoul));
+        std::fs::remove_file(&localtime).unwrap();
+        std::fs::copy(&seoul, &localtime).unwrap();
+        assert!(holds_zone(&localtime, &seoul));
+        assert!(!holds_zone(&localtime, &tokyo));
+    }
+}
+
 pub fn from_gps(longitude: f64) -> Result<String, Error> {
     if !longitude.is_finite() {
         return Err(Error::Contract("nonfinite longitude"));
