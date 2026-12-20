@@ -1,4 +1,4 @@
-"""Compare actual compiled Scarab aliases with separate state destinations."""
+"""Compare actual compiled internal model aliases with separate state destinations."""
 import argparse
 from pathlib import Path
 
@@ -25,6 +25,10 @@ def check(path):
     reference.outputs[next_name] = Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
   for index in range(40):
     for adapter in (candidate, reference):
+      if 'nav_map' in adapter.views:
+        adapter.views['nav_map'][:, :, :, 100:140] = 210 + index
+        adapter.views['navigation'][0, 10] = 1
+        adapter.views['navigation'][0, -1] = np.log1p((100 - index) / 100)
       adapter.views['img'][:] = 80 + index % 11
       adapter.views['big_img'][:] = 120 + index % 7
       adapter.views['desire'][:] = 0
@@ -33,7 +37,7 @@ def check(path):
     for name, next_name in reference.state_pairs.items():
       reference.queues[name]._buffer().copy_from(reference.outputs[next_name]._buffer())
     np.testing.assert_array_equal(actual, expected, err_msg=f'recurrent frame {index}')
-  print('Scarab actual model: 40 aliased and separately copied recurrent frames match exactly', flush=True)
+  print(f'{path.name}: 40 aliased and separately copied recurrent frames match exactly', flush=True)
 
 
 if __name__ == '__main__':

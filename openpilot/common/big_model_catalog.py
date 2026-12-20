@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
-INTERNAL = {'cd210': 'CD210', 'scarab': 'Scarab'}
+INTERNAL = {'cd210': 'CD210', 'scarab': 'Scarab', 'k-model': 'K-model Nav'}
 
 
 _LOCK = threading.RLock()
@@ -113,7 +113,7 @@ def internal_failed():
   # Never retry a failed worker on every modeld restart during this boot.
   path = storage() / 'boot-selection.json'
   boot = read_json(path)
-  if boot.get('boot') == boot_id() and boot.get('internal') == 'scarab':
+  if boot.get('boot') == boot_id() and boot.get('internal') in ('scarab', 'k-model'):
     atomic_json(path, {**boot, 'internal': 'cd210', 'internal_failed': True})
 
 
