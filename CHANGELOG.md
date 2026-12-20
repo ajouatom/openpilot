@@ -4,6 +4,10 @@
 
 ## 2026년 12월 21일
 
+### Jetson Parallax 입력 처리 최적화
+
+[Parallax](docs/user/ko/cruise-gap.md)를 사용하는 콤마에서 측면 영상 처리 비용을 줄이고, 마이크 입력이 준비되는 동안 소리 특징을 나눠 계산합니다. 일반 Springbock과 NOO v8 모두 적용됩니다. 기존 오디오 입력과 모델 설정은 유지됩니다. 콤마 업데이트 후 재시작하면 적용되며 Jetson 실행부는 그대로 사용합니다.
+
 ### Jetson Parallax V4.1.3 철회
 
 [공식 브랜치](https://github.com/commaai/openpilot/commit/b5a30116eb9f16a2bba5f0a3b89505f2e3b8ac24)에서 Model Y의 정차 전 제동 지연과 조향 성능 저하를 보고해 일반 Springbock과 NOO v8 모두 V4.1.2로 복귀했습니다. V4.1.3의 경적 예측 표시는 중단되며 저장한 설정은 유지됩니다. 두 버전은 호환되지 않습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 주의 사항](docs/user/ko/cruise-gap.md)을 확인하세요.
