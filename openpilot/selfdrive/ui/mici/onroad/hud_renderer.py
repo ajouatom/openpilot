@@ -1114,6 +1114,10 @@ class HudRenderer(Widget):
       return tr("brake hold"), rl.Color(255, 0, 0, 230)
     elif carState.softHoldActive:
       return tr("soft hold"), rl.Color(255, 165, 0, 230)
+    elif getattr(carState, 'parallaxAutoState', 0) == 2:
+      return "PX OFF", rl.Color(255, 165, 0, 230)
+    elif getattr(carState, 'parallaxAutoState', 0) == 1 and ui_state.sm['carControl'].actuators.parallaxActive:
+      return "PX AUTO", rl.Color(0, 255, 0, 230)
     elif carState.carrotCruise:
       return tr("carrot"), rl.Color(0, 255, 0, 230)
 

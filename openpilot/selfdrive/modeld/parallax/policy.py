@@ -26,7 +26,7 @@ def motion_speed(cs):
 
 def valid_input(mode, sm, main, extra, calibrated, now):
   cs = sm['carState']
-  if (mode not in (1, 2) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
+  if (mode not in (1, 2, 3) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
       not sm.valid['liveCalibration'] or not sm.alive['liveCalibration'] or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.recv_time[k] < .15 for k in ('carState', 'controlsState')) or
       not 0 <= now - main.timestamp_eof * 1e-9 < .15 or abs(main.timestamp_sof - extra.timestamp_sof) > 10_000_000 or
@@ -35,12 +35,13 @@ def valid_input(mode, sm, main, extra, calibrated, now):
   return True
 
 
-def engaged(cs):
-  return cs.carrotCruise > 0 and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
+def engaged(cs, mode):
+  selected = getattr(cs, 'parallaxAutoState', 0) == 1 if mode == 3 else cs.carrotCruise > 0
+  return selected and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
 
 
 def eligible(mode, sm, main, extra, calibrated, now):
-  return engaged(sm['carState']) and valid_input(mode, sm, main, extra, calibrated, now)
+  return engaged(sm['carState'], mode) and valid_input(mode, sm, main, extra, calibrated, now)
 
 
 def request(mode, sm, main, extra, calibrated, now):
@@ -48,9 +49,12 @@ def request(mode, sm, main, extra, calibrated, now):
     return None
   from jetlink.parallax_wire import motion
   cs = sm['carState']
-  if not engaged(cs):
+  if not engaged(cs, mode):
     # Valid history only. A zeroed packet still resets the current stream.
     mode = 0
+  elif mode == 3:
+    # The Jetson already supports both axes on wire mode 2.
+    mode = 2
   return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
 
 
@@ -61,11 +65,11 @@ def publish(outputs, action, mode, sm, main, extra, calibrated, started):
       not eligible(mode, sm, main, extra, calibrated, now)):
     return
   actual, accel, curvature, stop = result
-  if (actual != mode or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
+  if (actual != (2 if mode == 3 else mode) or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
       or (mode == 1 and curvature != 0.)):
     return
   action.parallaxAcceleration = float(accel)
   action.parallaxShouldStop = bool(stop)
-  if mode == 2:
+  if mode in (2, 3):
     action.parallaxCurvature = float(curvature)
   action.parallaxMode = mode
