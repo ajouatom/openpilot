@@ -1,5 +1,6 @@
 use crate::{
     centering::{Centering, Sample},
+    centering_strength::{Observation, Strength},
     config::Config,
     inputs::{Inputs, Pose},
     interface::ControlInterface,
@@ -156,6 +157,10 @@ pub struct Controls {
     pub lat_err_frames: u32,
     /// LanelessCentering's state (see `centering.rs`).
     pub centering: Centering,
+    /// LanelessCenteringAuto: the strength learnt on this car (see
+    /// `centering_strength.rs`), and a new value for runtime.rs to store.
+    pub centering_strength: Strength,
+    pub centering_learnt: Option<i32>,
     /// JetlinkLaneChangeBoost's state (see `lane_change_boost.rs`).
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
@@ -218,6 +223,8 @@ impl Controls {
             lane_lines: false,
             lat_err_frames: 0,
             centering: Centering::default(),
+            centering_strength: Strength::default(),
+            centering_learnt: None,
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
             turn_speed,
@@ -350,8 +357,17 @@ impl Controls {
                 && !cs.steering_pressed
                 && atc_idle
                 && keeping_lane(&model.desire);
+            let setting = params.integer("LanelessCentering")?.max(0);
+            let auto = setting > 0 && params.integer("LanelessCenteringAuto")? > 0;
+            let strength = if auto {
+                self.centering_strength
+                    .apply(setting, params.integer("LanelessCenteringLearned")?)
+            } else {
+                f64::from(setting) * 0.01
+            };
             let correction = self.centering.update(&Sample {
-                strength: f64::from(params.integer("LanelessCentering")?) * 0.01,
+                strength,
+                limit: f64::from(setting) * 0.01,
                 allowed: lane_keeping,
                 speed: cs.speed,
                 model_curvature: model.desired_curvature,
@@ -363,6 +379,17 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
+            if auto {
+                let square = cs.speed.powi(2);
+                let learnt = self.centering_strength.learn(&Observation {
+                    clear: self.centering.clear,
+                    strength,
+                    accel: self.centering.accel,
+                    commanded: self.desired * square,
+                    driven: self.curvature * square,
+                });
+                self.centering_learnt = learnt.or(self.centering_learnt);
+            }
             let boost = self
                 .lane_change_boost
                 .update(&crate::lane_change_boost::Sample {
@@ -416,6 +443,7 @@ impl Controls {
         };
         if !lateral || requested || meb || !model_current {
             self.centering = Centering::default();
+            self.centering_strength.pause();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
         }

@@ -18,7 +18,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        mpsc, Arc,
     },
     thread,
     time::Duration,
@@ -59,7 +59,24 @@ impl Monitor {
         self.frames += 1;
     }
 }
+/// Stores the learnt centring strength from its own thread: a put syncs the
+/// file and its directory, which can take longer than a control step.
+fn centering_store() -> Result<mpsc::Sender<i32>, Error> {
+    use crate::parameters::Parameters;
+    let mut params = Params::for_runtime()?;
+    let (sender, values) = mpsc::channel();
+    thread::spawn(move || {
+        for value in values {
+            // not stored this time; the next change tries again
+            let _ = params.put_integer("LanelessCenteringLearned", value);
+        }
+    });
+    Ok(sender)
+}
+
 pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Error> {
+    // before configure(): this thread must not run at the control priority
+    let store = centering_store()?;
     platform::configure()?;
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -113,6 +130,9 @@ pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Er
             model,
         )?;
         let command = controls.control(&input, &mut params)?;
+        if let Some(value) = controls.centering_learnt.take() {
+            let _ = store.send(value);
+        }
         for error in &command.errors {
             logger.emit(log_site!(), Record::text(Level::Error, error.clone()))?;
         }

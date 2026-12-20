@@ -408,6 +408,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UseLaneLineSpeed", {PERSISTENT, INT, "0"}},
     {"UseLaneLineCurveSpeed", {PERSISTENT, INT, "0"}},
     {"LanelessCentering", {PERSISTENT, INT, "0"}},
+    {"LanelessCenteringAuto", {PERSISTENT, INT, "1"}},
+    {"LanelessCenteringLearned", {PERSISTENT, INT, "80"}},  // learned strength in % (controlsd centering_strength.rs)
     {"JetlinkLaneChangeBoost", {PERSISTENT, INT, "100"}},
     {"PocketLaneHold", {PERSISTENT, INT, "0"}},
     {"TurnCurvGain", {PERSISTENT, INT, "100"}},

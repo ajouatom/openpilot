@@ -1,4 +1,5 @@
 pub mod centering;
+pub mod centering_strength;
 pub mod config;
 pub mod controller;
 mod feedback;

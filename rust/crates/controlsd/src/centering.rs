@@ -1,11 +1,9 @@
 //! Laneless lane centring (`LanelessCentering`, 0 = off, 100 = the gains below).
 //!
-//! In laneless mode controlsd follows the model's own curvature. On drive
-//! 00000ccb N16 held its path about 0.19 m left of the lane centre whenever no
-//! lead car was ahead (p90 0.34 m) and was centred behind a lead; controls
-//! tracked the model's curvature to within 1e-5, so steer ratio and actuator
-//! delay were not the cause and lane mode (`UseLaneLineSpeed`) is too rigid in
-//! the city. This adds a small, bounded curvature on top of the model's:
+//! In laneless mode controlsd follows the model's own curvature, and the driving
+//! models hold a line of their own: N16 sat 0.19 m left of the lane centre on
+//! drive 00000ccb and 0.32 m inside firm curves on 00000cdf. This adds a small,
+//! bounded curvature on top of the model's:
 //!
 //! * P: the pure-pursuit curvature that moves the model's path point at
 //!   lookahead `L` (2 s of travel, 15..50 m) onto the lane centre at `L`,
@@ -15,47 +13,36 @@
 //!   remove what the model pulls back.
 //!
 //! Both work in lateral acceleration (curvature × v²) so a setting feels the
-//! same at any speed; the sum is capped at 0.15 m/s² at 100 % (0.30 at the
-//! 200 % maximum) on a straight road. How much offset that removes depends on
-//! how hard the model pulls back to its own line, which only a drive shows:
-//! start at 100 and raise it if the car stays off centre. It ramps in over 1 s
-//! and out over 0.5 s, and only acts above 30 km/h with both ego lane lines
-//! seen (probability ≥ 0.5, 2.6..4.3 m apart), no lane change, turn or ATC, no
-//! driver steering and a road gentler than an 80 m radius.
+//! same at any speed. The sum is capped at 0.15 m/s² at 100 % plus 0.2 per
+//! m/s² of the road's own lateral acceleration (up to 3 m/s²): the models cut a
+//! firm curve harder than they lean on a straight. The road's is what the lane
+//! lines and the model agree on, so a turn at a junction does not raise the cap.
 //!
-//! Curves. The driving models hold the inside of a firm curve: on drive
-//! 00000cdf (IONIQ 5, 11/23) N16 ran 0.32 m inside the lane centre above
-//! 1 m/s² of lateral acceleration, 0.37 m on segment 11 with its path still
-//! 0.28 m inside 30 m ahead, and exactly so on the same frames run on a CPU,
-//! so it is the model's own line, not the accelerator's; Cheddar held 0.33 m
-//! on 00000ce3. Until this change centring stopped at a 200 m radius, where
-//! those curves begin. Now it works up to an 80 m radius, and as the road's
-//! lateral acceleration grows (the model's curvature × v², up to 2 m/s²) so
-//! do its cap, by 0.10 m/s² per m/s² (0.30 at 1.5 m/s², at 100 %), and the
-//! path offset it accepts as real, from 0.6 m to 0.9 m by 1.5 m/s²: in
-//! segment 11 a tenth of the curve frames had the path 0.6 m or more inside.
+//! No switching (2026-12). Until then centring was on or off: off when a line's
+//! probability went below 0.5, the curvature past 1/80 (1/50 with sure lines),
+//! the width or an offset past its limit. On 171 one-minute logs of five cars
+//! where it really ran, the push changed by more than 0.1 m/s² within 0.5 s 7.8
+//! times a minute in curves (0.9 on straights), which drivers felt as a wheel
+//! that jerks in curves, and in 6 % of the 6 s before a turn it pushed against
+//! the turn. Now every condition is a weight that moves between 0 and 1:
 //!
-//! Sure lines. The offset limits are there for lane lines the model has wrong;
-//! they also stopped it where N16 cut hardest: PHEV 0000000f seg 64 (55 km/h,
-//! a 95 m radius, 2.5 m/s²) had the correction at 0.49 m/s² until the path
-//! went 1.0 m inside, the 0.9 m limit shut it off with both lines at 0.8-0.9
-//! probability, and the car crossed the centre line 1.5 s later. With both
-//! lines at 0.6 or more, a normal width and no jump of the lane centre (which
-//! a lane the model has just swapped for its neighbour shows), a curve
-//! accepts up to 2.0 m of path offset and 1.5 m of car offset; the cap grows
-//! with the road's lateral acceleration up to 3 m/s² (0.6 m/s² at 2.5 at
-//! 150 %). A jump of more than 0.7 m in the centre holds it off for 1 s.
+//! * The centre comes from both lines; as one fades, from the other line and
+//!   the width driven so far. With neither, the push dies out over
+//!   `HOLD_S` instead of stopping.
+//! * It lets go gradually from a 75 m to a 40 m radius and from 36 to 28 km/h,
+//!   as the path leaves the lane (a turn or a lane change the model has begun),
+//!   and as the car's offset or the width stops being plausible.
+//! * The push itself changes by at most `OUT_RATE`; `RELEASE_RATE` when the
+//!   driver steers, a turn, lane change or ATC starts or the path leaves the lane.
+//! * A path within 5 cm of the centre is left alone.
 //!
-//! Never away from the centre. The pursuit looks at the model's path 2 s
-//! ahead, not at the car, and in a firm curve that path stays inside even
-//! when the car has already gone wide. Niro HEV 00000a0f seg 12 (12-16, 120 %,
-//! 38 km/h, a 50 m radius): the car ran 0.2-0.5 m outside the centre while the
-//! path 20 m ahead was 0.5-1.6 m inside, so the correction kept pushing out
-//! (-3.5, then -4.7 ×10⁻³ of curvature); each time the model's curvature
-//! crossed 1/50 it shut off within 0.5 s and the wheel wound in, then the
-//! model eased below 1/50 and the push came back: wide, snap in, wide, snap
-//! in. So a correction that would push the car further from the centre than
-//! it already is fades out by 0.2 m of car offset on that side.
+//! Never away from the centre: the pursuit looks at the path 2 s ahead, and in
+//! a firm curve that path stays inside even when the car has already gone wide
+//! (Niro HEV 00000a0f seg 12, 0.2-0.5 m outside and still pushed out). So a push
+//! that would take the car further from the centre than it is fades out by
+//! 0.2 m of car offset on that side.
+//!
+//! Model y and curvature are positive to the right.
 
 const DT: f64 = 0.01;
 const MIN_SPEED: f64 = 30. / 3.6;
@@ -70,54 +57,95 @@ const INTEGRAL_LEAK_S: f64 = 2.;
 /// At 100 %; scales with the setting up to `STRENGTH_MAX`.
 const ACCEL_MAX: f64 = 0.15;
 const STRENGTH_MAX: f64 = 2.;
-const RAMP_IN_S: f64 = 1.;
-const RAMP_OUT_S: f64 = 0.5;
-const LINE_PROB_MIN: f64 = 0.5;
-const WIDTH_MIN: f64 = 2.6;
-const WIDTH_MAX: f64 = 4.3;
-const CAR_OFFSET_MAX: f64 = 0.8;
-const PATH_OFFSET_MAX: f64 = 0.6;
-/// The path offset accepted at a lateral acceleration of `CURVE_FULL` or more.
-const PATH_OFFSET_MAX_CURVE: f64 = 0.9;
 /// m/s² of cap added per m/s² of the road's lateral acceleration, at 100 %.
-const CURVE_CAP_GAIN: f64 = 0.15;
-/// The road's lateral acceleration past which the curve allowances stop growing.
+const CURVE_CAP_GAIN: f64 = 0.2;
+/// The road's lateral acceleration past which the cap stops growing.
 const CURVE_ACCEL_MAX: f64 = 3.;
-/// Where the path-offset allowance reaches `PATH_OFFSET_MAX_CURVE`.
+/// How fast the bend of the lane lines is followed.
+const BEND_TAU_S: f64 = 0.3;
+/// Below these nothing happens, above them the condition counts in full.
+const SPEED_RANGE: (f64, f64) = (28. / 3.6, 36. / 3.6);
+const LINE_PROB_RANGE: (f64, f64) = (0.25, 0.6);
+const WIDTH_LOW_RANGE: (f64, f64) = (2.3, 2.6);
+/// The other way round: in full up to the first, nothing past the second.
+const WIDTH_HIGH_RANGE: (f64, f64) = (4.2, 4.6);
+/// The model's curvature is the road's plus its pull toward its own line:
+/// where N16 cuts a 95 m curve it asks for a 60 m one.
+const CURVATURE_RANGE: (f64, f64) = (1. / 75., 1. / 40.);
+const CAR_OFFSET_RANGE: (f64, f64) = (1., 1.5);
+/// The path's offset from the centre: past the second value (0.9 m more in a
+/// curve of 1.5 m/s² with sure lines: PHEV 0000000f seg 64, where N16 went 1.6 m
+/// inside a 95 m curve) the model is leaving the lane, or the lines are wrong.
+const PATH_OFFSET_RANGE: (f64, f64) = (0.9, 1.5);
+const PATH_OFFSET_CURVE: f64 = 0.9;
 const CURVE_FULL: f64 = 1.5;
-const CURVATURE_MAX: f64 = 1. / 80.;
-/// Both lines at least this sure let a curve accept the larger offsets below.
-const CONFIDENT_PROB: f64 = 0.6;
-const PATH_OFFSET_MAX_CONFIDENT: f64 = 2.0;
-const CAR_OFFSET_MAX_CONFIDENT: f64 = 1.5;
-/// With sure lines: the model's curvature is the road's plus its pull toward
-/// its own line, so where N16 cuts a 95 m curve it asks for a 60 m one; the
-/// 80 m limit shut the correction off just as it pushed back.
-const CURVATURE_MAX_CONFIDENT: f64 = 1. / 50.;
+const SURE_RANGE: (f64, f64) = (0.5, 0.7);
+/// Together the lines must be at least this sure (1 = one clear line).
+const LINES_MIN: f64 = 0.3;
+const LINES_FULL: f64 = 0.8;
+/// The width the car has driven in, learnt while both lines are clear.
+const WIDTH_START: f64 = 3.3;
+const WIDTH_TAU_S: f64 = 2.;
+const DEADBAND: f64 = 0.05;
+/// This far off the centre the driver's setting takes over from the learnt
+/// strength: staying in the lane counts for more than a quiet wheel.
+const FAR_RANGE: (f64, f64) = (0.3, 0.8);
+/// Car offset (m) on the far side of the centre at which a push that would
+/// take the car further that way is gone.
+const AWAY_FADE: f64 = 0.2;
 /// A move of the lane centre at the car point this large between two steps
 /// is the model swapping lanes, not the car moving: hold off `LANE_JUMP_HOLD_S`.
-const LANE_JUMP: f64 = 0.7;
+const LANE_JUMP: f64 = 0.5;
 const LANE_JUMP_HOLD_S: f64 = 1.;
+/// Without a lane to follow the last push dies out with this time constant.
+const HOLD_S: f64 = 1.5;
+const FRAME_S: f64 = 0.05;
 /// The correction's time constant: it acts over seconds, the model's frames
 /// jitter within 0.1-0.2 s.
 const ACCEL_TAU_S: f64 = 0.5;
 /// m/s² per second the correction may change at 100 %; scales with the setting.
 const ACCEL_RATE_MAX: f64 = 0.4;
-/// Car offset (m) on the far side of the centre at which a correction that
-/// would push the car further that way is gone.
-const AWAY_FADE: f64 = 0.2;
+const RAMP_IN_S: f64 = 1.5;
+const RAMP_OUT_S: f64 = 0.7;
+/// The same limit on what is finally added, ramps included.
+const OUT_RATE: f64 = 0.25;
+/// The same two as the correction lets go of a turn, a lane change or the driver.
+const RELEASE_TAU_S: f64 = 0.15;
+const RELEASE_RATE: f64 = 1.;
+/// The limits above do not get slower than at 50 %.
+const RATE_STRENGTH_MIN: f64 = 0.5;
+/// What `clear` asks of the road: nearly straight, over 36 km/h.
+const CLEAR_ROAD_ACCEL: f64 = 0.6;
+const CLEAR_ROAD_TAU_S: f64 = 1.;
 
-/// The road's lateral acceleration as the model drives it, capped for the allowances.
-fn curve_accel(sample: &Sample<'_>) -> f64 {
-    (sample.model_curvature * sample.speed.powi(2))
-        .abs()
-        .min(CURVE_ACCEL_MAX)
+/// 0 at `range.0` and below, 1 at `range.1` and above; 0 for NaN.
+fn rising(value: f64, range: (f64, f64)) -> f64 {
+    let t = (value - range.0) / (range.1 - range.0);
+    if t.is_nan() {
+        0.
+    } else {
+        t.clamp(0., 1.)
+    }
+}
+
+/// 1 at `range.0` and below, 0 at `range.1` and above; 0 for NaN.
+fn falling(value: f64, range: (f64, f64)) -> f64 {
+    if value.is_nan() {
+        0.
+    } else {
+        1. - rising(value, range)
+    }
 }
 
 /// What one control step needs from modelV2, carState and the lateral state.
 pub struct Sample<'a> {
-    /// `LanelessCentering` / 100; 0 switches it off.
+    /// How hard to pull, 1 = the gains above: `LanelessCentering` / 100 or the
+    /// learnt strength; 0 switches it off.
     pub strength: f64,
+    /// What the push may reach, 1 = the caps above: the driver's setting, also
+    /// where the learnt strength is lower. It takes over as the car gets far
+    /// from the centre.
+    pub limit: f64,
     /// Laneless lateral control is active and nothing else owns the path
     /// (no lane change, turn desire or ATC, no driver steering).
     pub allowed: bool,
@@ -134,139 +162,235 @@ pub struct Sample<'a> {
     pub path_y: &'a [f64],
 }
 
-#[derive(Default)]
+/// Where the lane centre is, as far as the lines tell.
+struct Lane {
+    /// The centre from the car (5 m ahead, less the car's own bend).
+    car: f64,
+    /// The centre from the model's path at the lookahead.
+    path: f64,
+    /// The lane's own curvature between the two.
+    bend: f64,
+    /// 0..1: how far to believe it.
+    trust: f64,
+    /// 0..1: how normal the width is; a pocket opening beside the lane widens it.
+    plausible: f64,
+    /// Both lines clear and a normal width.
+    both: bool,
+}
+
 pub struct Centering {
+    /// The width the car has driven in.
+    width: f64,
+    /// 0..1: how far speed, curvature and `allowed` let the correction act.
     blend: f64,
     integral: f64,
+    /// m/s² asked for by the last believable lane, and the same smoothed.
+    target: f64,
+    smoothed: f64,
     /// The lane centre at the car point last step, to see a lane swap.
     last_car: Option<f64>,
     /// Seconds left of a hold after a lane swap.
     hold: f64,
-    /// Last lateral acceleration added (m/s²), for tests and diagnostics.
+    /// The lane lines' curvature, smoothed.
+    bend: f64,
+    /// The model's lateral acceleration, smoothed, for `clear`.
+    road: f64,
+    /// Lateral acceleration added this step (m/s²).
     pub accel: f64,
+    /// Acting in full on a nearly straight road with both lines clear: what
+    /// the strength is learnt from (see `centering_strength.rs`).
+    pub clear: bool,
+}
+
+impl Default for Centering {
+    fn default() -> Self {
+        Self {
+            width: WIDTH_START,
+            blend: 0.,
+            integral: 0.,
+            target: 0.,
+            smoothed: 0.,
+            last_car: None,
+            hold: 0.,
+            bend: 0.,
+            road: 0.,
+            accel: 0.,
+            clear: false,
+        }
+    }
 }
 
 impl Centering {
     /// The curvature to add to the model's this step.
     pub fn update(&mut self, sample: &Sample<'_>) -> f64 {
-        if !sample.strength.is_finite() || !sample.speed.is_finite() || sample.speed < 0. {
+        if !sample.strength.is_finite()
+            || !sample.speed.is_finite()
+            || !sample.model_curvature.is_finite()
+            || sample.speed < 0.
+        {
             *self = Self::default();
             return 0.;
         }
-        let car = car_offset(sample);
-        if let (Some(now), Some(before)) = (car, self.last_car) {
-            if (now - before).abs() > LANE_JUMP {
+        // Above 100 % the limits grow too (to 2×): a model that pulls back to
+        // its own line hard needs more than 0.15 m/s².
+        let scale = sample.strength.clamp(0., STRENGTH_MAX);
+        let reach = if scale > 0. && sample.limit.is_finite() {
+            sample.limit.clamp(scale, STRENGTH_MAX)
+        } else {
+            scale
+        };
+        let gate = if sample.allowed && scale > 0. {
+            rising(sample.speed, SPEED_RANGE)
+                * falling(sample.model_curvature.abs(), CURVATURE_RANGE)
+        } else {
+            0.
+        };
+        let lane = (scale > 0.).then(|| self.lane(sample)).flatten();
+        if let Some(lane) = &lane {
+            self.bend += (lane.bend - self.bend) * DT / BEND_TAU_S;
+            if self
+                .last_car
+                .is_some_and(|before| (lane.car - before).abs() > LANE_JUMP)
+            {
                 self.hold = LANE_JUMP_HOLD_S;
             }
+            self.last_car = Some(lane.car);
         }
-        self.last_car = car;
+        // The road's lateral acceleration, as far as the lane lines and the
+        // model agree on it: at a junction the model bends, the lane does not.
+        let along = self.bend * sample.model_curvature.signum();
+        let curve = (sample.model_curvature.abs().min(along.max(0.)) * sample.speed.powi(2))
+            .min(CURVE_ACCEL_MAX);
+        let cap = (ACCEL_MAX + CURVE_CAP_GAIN * curve) * reach;
         let held = self.hold > 0.;
         self.hold = (self.hold - DT).max(0.);
-        let offsets = (sample.strength > 0. && !held)
-            .then(|| offsets(sample))
-            .flatten();
-        match offsets {
-            Some((car, path)) => {
-                self.blend = (self.blend + DT / RAMP_IN_S).min(1.);
-                // Above 100 % the limits grow too (to 2×): a model that pulls
-                // back to its own line hard needs more than 0.15 m/s².
-                let scale = sample.strength.min(STRENGTH_MAX);
+        let trust = lane
+            .as_ref()
+            .filter(|_| !held)
+            .map_or(0., |lane| lane.trust);
+        // The driver steers, or a turn or a lane change begins: let go now.
+        let mut leaving = gate == 0.;
+        if let Some(lane) = lane.as_ref().filter(|_| trust > 0.) {
+            if gate > 0. {
                 let limit = INTEGRAL_MAX * scale;
-                self.integral =
-                    (self.integral + INTEGRAL_GAIN * scale * car * DT).clamp(-limit, limit);
-                let lookahead = lookahead(sample.speed);
-                let pursuit = 2. * path * sample.speed.powi(2) / lookahead.powi(2);
-                let cap = (ACCEL_MAX + CURVE_CAP_GAIN * curve_accel(sample)) * scale;
-                let target = (scale * pursuit + self.integral).clamp(-cap, cap);
-                // + car: the centre is to the left; a - target would push the
-                // car further right, away from it.
-                let target = if target * car < 0. {
-                    target * (1. - car.abs() / AWAY_FADE).max(0.)
-                } else {
-                    target
-                };
-                // The lane centre and the path 25-30 m ahead move a little
-                // from one model frame to the next; taken as they come the
-                // correction shook at 2-3 Hz (PHEV 0000000f seg 14 at 150 %:
-                // 0.17, 0.26, 0.12, 0.20 m/s² 0.2 s apart), which drivers
-                // felt as a tapping wheel. Smoothed over 0.5 s and limited in
-                // how fast it may change, it follows the road, not the noise.
-                let filtered = self.accel + (target - self.accel) * DT / ACCEL_TAU_S;
-                let step = ACCEL_RATE_MAX * scale * DT;
-                self.accel += (filtered - self.accel).clamp(-step, step);
+                self.integral = (self.integral + INTEGRAL_GAIN * scale * lane.car * DT * trust)
+                    .clamp(-limit, limit);
             }
-            None => {
-                self.blend = (self.blend - DT / RAMP_OUT_S).max(0.);
-                self.integral *= (-DT / INTEGRAL_LEAK_S).exp();
-                if sample.strength <= 0. {
-                    self.integral = 0.;
-                }
+            let path = lane.path.signum() * (lane.path.abs() - DEADBAND).max(0.);
+            let pursuit = 2. * path * sample.speed.powi(2) / lookahead(sample.speed).powi(2);
+            let strength = scale + (reach - scale) * rising(lane.car.abs(), FAR_RANGE);
+            let push = (strength * pursuit + self.integral).clamp(-cap, cap);
+            // + car: the centre is to the right; a - push would take the car
+            // further left, away from it.
+            let push = if push * lane.car < 0. {
+                push * (1. - lane.car.abs() / AWAY_FADE).max(0.)
+            } else {
+                push
+            };
+            let wider = PATH_OFFSET_CURVE
+                * (curve / CURVE_FULL).min(1.)
+                * rising(sample.left_prob.min(sample.right_prob), SURE_RANGE);
+            let staying = falling(
+                lane.path.abs(),
+                (PATH_OFFSET_RANGE.0 + wider, PATH_OFFSET_RANGE.1 + wider),
+            );
+            leaving |= staying < 0.5;
+            // a lane half believed moves the target half as fast
+            self.target += (push * staying * lane.plausible - self.target) * trust * DT / FRAME_S;
+        }
+        if trust < LINES_MIN {
+            self.target *= (-DT / HOLD_S).exp();
+        }
+        self.target = self.target.clamp(-cap, cap);
+        if gate == 0. {
+            self.integral *= (-DT / INTEGRAL_LEAK_S).exp();
+        }
+        self.blend += (gate - self.blend).clamp(-DT / RAMP_OUT_S, DT / RAMP_IN_S);
+        // The lane centre and the path 25-30 m ahead move a little from one
+        // model frame to the next; taken as they come the correction shook at
+        // 2-3 Hz (PHEV 0000000f seg 14 at 150 %: 0.17, 0.26, 0.12, 0.20 m/s²
+        // 0.2 s apart), which drivers felt as a tapping wheel.
+        let rate = scale.max(RATE_STRENGTH_MIN) * DT;
+        let (tau, change, out) = if leaving && self.target.abs() < self.smoothed.abs() {
+            (RELEASE_TAU_S, RELEASE_RATE * rate, RELEASE_RATE * rate)
+        } else {
+            (ACCEL_TAU_S, ACCEL_RATE_MAX * rate, OUT_RATE * rate)
+        };
+        self.smoothed += ((self.target - self.smoothed) * DT / tau).clamp(-change, change);
+        if self.blend <= 0. {
+            self.smoothed = 0.;
+            self.target = 0.;
+        }
+        self.accel += (self.blend * self.smoothed - self.accel).clamp(-out, out);
+        self.road +=
+            (sample.model_curvature * sample.speed.powi(2) - self.road) * DT / CLEAR_ROAD_TAU_S;
+        self.clear = !held
+            && self.blend > 0.9
+            && self.road.abs() < CLEAR_ROAD_ACCEL
+            && sample.speed > SPEED_RANGE.1
+            && lane.is_some_and(|lane| lane.both && lane.car.abs() < CAR_OFFSET_RANGE.0);
+        self.accel / sample.speed.max(MIN_SPEED).powi(2)
+    }
+
+    /// The lane centre from both lines, or from the clearer one and the width
+    /// driven so far as the other fades; None without usable geometry.
+    fn lane(&mut self, sample: &Sample<'_>) -> Option<Lane> {
+        let ahead = lookahead(sample.speed);
+        let near_left = at(sample.lane_x, sample.left_y, CAR_POINT)?;
+        let near_right = at(sample.lane_x, sample.right_y, CAR_POINT)?;
+        let far_left = at(sample.lane_x, sample.left_y, ahead)?;
+        let far_right = at(sample.lane_x, sample.right_y, ahead)?;
+        let half = (ahead - CAR_POINT) / 2.;
+        let middle_left = at(sample.lane_x, sample.left_y, CAR_POINT + half)?;
+        let middle_right = at(sample.lane_x, sample.right_y, CAR_POINT + half)?;
+        let path = at(sample.path_x, sample.path_y, ahead)?;
+        let weight = |prob: f64| {
+            if (0. ..=1.).contains(&prob) {
+                rising(prob, LINE_PROB_RANGE)
+            } else {
+                0.
             }
+        };
+        let (left, right) = (weight(sample.left_prob), weight(sample.right_prob));
+        let width = near_right - near_left;
+        let both = left > 0.9 && right > 0.9;
+        if both && (2.5..4.4).contains(&width) {
+            self.width += (width - self.width) * DT / WIDTH_TAU_S;
         }
-        if self.blend == 0. {
-            self.accel = 0.;
-            return 0.;
+        let plausible = rising(width, WIDTH_LOW_RANGE) * falling(width, WIDTH_HIGH_RANGE);
+        if left + right <= LINES_MIN || plausible <= 0. {
+            return None;
         }
-        self.blend * self.accel / sample.speed.max(MIN_SPEED).powi(2)
+        let shared = left.min(right) / left.max(right);
+        let centre = |l: f64, r: f64| {
+            let alone = if left >= right {
+                l + self.width / 2.
+            } else {
+                r - self.width / 2.
+            };
+            shared * (l + r) / 2. + (1. - shared) * alone
+        };
+        // The centre 5 m ahead, less the bend the car's own curvature puts
+        // there: on a curve it is already κ·5²/2 to the inside (8 cm at a
+        // 150 m radius), which is not an offset of the car.
+        let near = centre(near_left, near_right);
+        let car = near - sample.model_curvature * CAR_POINT * CAR_POINT / 2.;
+        let far = centre(far_left, far_right);
+        Some(Lane {
+            car,
+            path: far - path,
+            bend: (near - 2. * centre(middle_left, middle_right) + far) / half.powi(2),
+            trust: plausible
+                * ((left + right) / LINES_FULL).min(1.)
+                * falling(car.abs(), CAR_OFFSET_RANGE),
+            plausible,
+            both: both && plausible >= 1.,
+        })
     }
 }
 
 fn lookahead(speed: f64) -> f64 {
     (speed * LOOKAHEAD_S).clamp(LOOKAHEAD_MIN, LOOKAHEAD_MAX)
-}
-
-/// The car's offset from the lane centre and the path's offset from it at the
-/// lookahead (both + when the centre is to the left), or None when the
-/// geometry or the conditions do not allow centring.
-fn offsets(sample: &Sample<'_>) -> Option<(f64, f64)> {
-    let sure = sample.left_prob >= CONFIDENT_PROB && sample.right_prob >= CONFIDENT_PROB;
-    let curvature_max = if sure {
-        CURVATURE_MAX_CONFIDENT
-    } else {
-        CURVATURE_MAX
-    };
-    if !sample.allowed
-        || sample.speed < MIN_SPEED
-        || !(-curvature_max..=curvature_max).contains(&sample.model_curvature)
-        || !(LINE_PROB_MIN..=1.).contains(&sample.left_prob)
-        || !(LINE_PROB_MIN..=1.).contains(&sample.right_prob)
-    {
-        return None;
-    }
-    let (_, width) = centre(sample, CAR_POINT)?;
-    let car = car_offset(sample)?;
-    let lookahead = lookahead(sample.speed);
-    let (far, _) = centre(sample, lookahead)?;
-    let path = far - at(sample.path_x, sample.path_y, lookahead)?;
-    let curve = (curve_accel(sample) / CURVE_FULL).min(1.);
-    let (path_max, car_max) = if sure {
-        (
-            PATH_OFFSET_MAX + (PATH_OFFSET_MAX_CONFIDENT - PATH_OFFSET_MAX) * curve,
-            CAR_OFFSET_MAX + (CAR_OFFSET_MAX_CONFIDENT - CAR_OFFSET_MAX) * curve,
-        )
-    } else {
-        (
-            PATH_OFFSET_MAX + (PATH_OFFSET_MAX_CURVE - PATH_OFFSET_MAX) * curve,
-            CAR_OFFSET_MAX,
-        )
-    };
-    ((WIDTH_MIN..=WIDTH_MAX).contains(&width) && car.abs() <= car_max && path.abs() <= path_max)
-        .then_some((car, path))
-}
-
-/// The lane centre and width at `x`.
-fn centre(sample: &Sample<'_>, x: f64) -> Option<(f64, f64)> {
-    let left = at(sample.lane_x, sample.left_y, x)?;
-    let right = at(sample.lane_x, sample.right_y, x)?;
-    Some(((left + right) / 2., right - left))
-}
-
-/// The centre 5 m ahead, less the bend the car's own curvature puts there: on
-/// a curve the centre at 5 m is already κ·5²/2 to the inside (8 cm at a 150 m
-/// radius), which is not an offset of the car.
-fn car_offset(sample: &Sample<'_>) -> Option<f64> {
-    let (car, _) = centre(sample, CAR_POINT)?;
-    Some(car - sample.model_curvature * CAR_POINT * CAR_POINT / 2.)
 }
 
 /// Linear interpolation of y at x along increasing xs; None outside the data.
@@ -315,6 +439,7 @@ mod tests {
     fn sample<'a>(speed: f64, lines: &'a ([f64; 33], [f64; 33], [f64; 33])) -> Sample<'a> {
         Sample {
             strength: 1.,
+            limit: 1.,
             allowed: true,
             speed,
             model_curvature: 0.,
@@ -336,15 +461,125 @@ mod tests {
     }
 
     #[test]
-    fn steers_toward_the_centre_when_the_model_holds_left_of_it() {
-        // Drive 00000ccb without a lead: centre 0.19 m right of the car and of
-        // the path. Curvature + is left, so the correction is negative.
-        let lines = straight(-0.19, 0.);
+    fn steers_toward_the_centre_when_the_model_holds_to_one_side() {
+        // Drive 00000ccb without a lead: the car and the path 0.19 m off.
+        for side in [1., -1.] {
+            let lines = straight(0.19 * side, 0.);
+            let mut c = Centering::default();
+            let curvature = settle(&mut c, &sample(70. / 3.6, &lines), 300);
+            assert!(curvature * side > 0., "{curvature}");
+            // 2 s lookahead at 70 km/h, 5 cm left alone: 2 × 0.14 / 2² = 0.07
+            // m/s², plus a little integral
+            assert!((0.07..0.10).contains(&(c.accel * side)), "{}", c.accel);
+        }
+    }
+
+    #[test]
+    fn a_path_within_five_centimetres_is_left_alone() {
+        let lines = straight(0., 0.04);
         let mut c = Centering::default();
-        let curvature = settle(&mut c, &sample(70. / 3.6, &lines), 150);
-        assert!(curvature < 0., "{curvature}");
-        // 2 s lookahead at 70 km/h: 2 × 0.19 / 2² ≈ 0.095 m/s², plus a little integral.
-        assert!((0.09..0.12).contains(&-c.accel), "{}", c.accel);
+        assert_eq!(settle(&mut c, &sample(70. / 3.6, &lines), 300), 0.);
+    }
+
+    #[test]
+    fn a_fading_line_changes_the_push_little_and_never_at_once() {
+        // The car in a 3.5 m lane, 0.3 m off its centre; the right line fades
+        // to nothing over 1 s, wandering off as it goes, and comes back.
+        let speed = 60. / 3.6;
+        let mut c = Centering::default();
+        let lines = straight(0.3, 0.);
+        let steady = {
+            settle(&mut c, &sample(speed, &lines), 1500);
+            c.accel
+        };
+        let mut before = c.accel;
+        for step in 0..600 {
+            let t = f64::from(step) * super::DT;
+            let gone = t.min(1.) - (t - 5.).clamp(0., 1.);
+            let faint = (lines.0, lines.1.map(|y| y + 0.5 * gone), lines.2);
+            let s = Sample {
+                right_prob: 0.9 - 0.9 * gone,
+                ..sample(speed, &faint)
+            };
+            c.update(&s);
+            assert!((c.accel - before).abs() <= super::OUT_RATE * super::DT + 1e-12);
+            before = c.accel;
+            assert!(
+                (0.6..1.4).contains(&(c.accel / steady)),
+                "{t} s: {} vs {steady}",
+                c.accel
+            );
+        }
+    }
+
+    #[test]
+    fn without_any_line_the_push_dies_out_and_the_model_drives_alone() {
+        // a junction: both lines gone
+        let lines = straight(0.3, 0.);
+        let mut c = Centering::default();
+        settle(&mut c, &sample(60. / 3.6, &lines), 1500);
+        let push = c.accel;
+        let none = Sample {
+            left_prob: 0.05,
+            right_prob: 0.05,
+            ..sample(60. / 3.6, &lines)
+        };
+        settle(&mut c, &none, 50);
+        assert!((0.5..1.).contains(&(c.accel / push)), "{}", c.accel / push);
+        settle(&mut c, &none, 450);
+        assert!((c.accel / push).abs() < 0.1, "{}", c.accel / push);
+        settle(&mut c, &none, 1500);
+        assert!(c.accel.abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_turn_the_model_begins_is_not_steered_against() {
+        // 35 km/h, the lane straight and clear, the model bending into a 20 m
+        // turn over 1.5 s: its path leaves the lane long before the car does.
+        let speed = 35. / 3.6;
+        let mut c = Centering::default();
+        settle(&mut c, &sample(speed, &straight(0., 0.)), 300);
+        for step in 0..200 {
+            let curvature = (f64::from(step) / 150.).min(1.) / 20.;
+            let mut lines = straight(0., 0.);
+            lines.2 = XS.map(|x| curvature * x * x / 2.);
+            let s = Sample {
+                model_curvature: curvature,
+                ..sample(speed, &lines)
+            };
+            c.update(&s);
+            assert!(c.accel > -0.06, "{step}: {}", c.accel);
+        }
+        assert_eq!(c.accel, 0.);
+    }
+
+    #[test]
+    fn far_from_the_centre_the_drivers_setting_counts_not_the_learnt_strength() {
+        let speed = 55. / 3.6;
+        let push = |offset: f64, strength: f64, limit: f64| {
+            let lines = curve(1. / 95., offset);
+            // the car as far inside as the path
+            let shifted = (
+                lines.0.map(|y| y - offset),
+                lines.1.map(|y| y - offset),
+                XS.map(|x| x * x / 95. / 2.),
+            );
+            let mut c = Centering::default();
+            settle(
+                &mut c,
+                &Sample {
+                    strength,
+                    limit,
+                    model_curvature: 1. / 95.,
+                    ..sample(speed, &shifted)
+                },
+                600,
+            );
+            c.accel.abs()
+        };
+        // near the centre as strong as learnt, 0.8 m off as strong as set
+        assert!(push(0.2, 0.6, 1.5) < 0.75 * push(0.2, 1.5, 1.5));
+        assert!(push(0.85, 0.6, 1.5) > 0.9 * push(0.85, 1.5, 1.5));
     }
 
     /// A curve of `curvature` (+ the same side as + y): lane centre and car on
@@ -458,8 +693,12 @@ mod tests {
 
     #[test]
     fn a_path_far_off_the_lane_on_a_straight_is_still_taken_for_bad_lines() {
-        // 0.8 m off is accepted in a firm curve, not on a straight road
-        let lines = straight(-0.8, 0.);
+        // 1.5 m off is accepted in a firm curve, not on a straight road
+        let mut lines = straight(0., -1.5);
+        let mut c = Centering::default();
+        assert_eq!(settle(&mut c, &sample(70. / 3.6, &lines), 300), 0.);
+        // nor a car that far from the centre
+        lines = straight(-1.5, 0.);
         let mut c = Centering::default();
         assert_eq!(settle(&mut c, &sample(70. / 3.6, &lines), 300), 0.);
     }
@@ -480,10 +719,9 @@ mod tests {
         let mut s = sample(20., &lines);
         let mut c = Centering::default();
         s.left_prob = f64::NAN;
-        assert_eq!(settle(&mut c, &s, 100), 0.);
-        s.left_prob = 0.9;
         s.right_prob = 1.1;
         assert_eq!(settle(&mut c, &s, 100), 0.);
+        s.left_prob = 0.9;
         s.right_prob = 0.9;
         s.model_curvature = f64::NAN;
         assert_eq!(settle(&mut c, &s, 100), 0.);
@@ -494,6 +732,10 @@ mod tests {
         s.speed = 20.;
         s.allowed = false;
         assert_eq!(c.update(&s), 0.);
+        let bad = [f64::NAN; 33];
+        s.allowed = true;
+        s.left_y = &bad;
+        assert_eq!(settle(&mut c, &s, 300), 0.);
     }
 
     #[test]
@@ -514,25 +756,24 @@ mod tests {
     }
 
     #[test]
-    fn ramps_in_over_a_second_and_out_when_conditions_end() {
-        let lines = straight(-0.19, 0.);
+    fn comes_in_slowly_and_is_gone_within_a_second_when_the_driver_steers() {
+        let lines = straight(-0.5, 0.);
         let mut c = Centering::default();
         let first = c.update(&sample(70. / 3.6, &lines));
-        let full = settle(&mut c, &sample(70. / 3.6, &lines), 100);
+        let full = settle(&mut c, &sample(70. / 3.6, &lines), 300);
         assert!(first.abs() < full.abs() * 0.05, "{first} vs {full}");
         let mut off = sample(70. / 3.6, &lines);
         off.allowed = false;
-        let half = settle(&mut c, &off, 25);
-        assert!(half.abs() < full.abs() * 0.6 && half.abs() > 0.);
-        assert_eq!(settle(&mut c, &off, 30), 0.);
+        let part = settle(&mut c, &off, 10);
+        assert!(part.abs() < full.abs() && part.abs() > full.abs() * 0.4);
+        assert_eq!(settle(&mut c, &off, 70), 0.);
     }
 
     #[test]
     fn does_nothing_when_switched_off_slow_curved_or_unsure_of_the_lane() {
         let lines = straight(-0.19, 0.);
-        let base = sample(70. / 3.6, &lines);
         let wide = straight(-0.19, 0.);
-        let wide = ([0.; 33].map(|_| -3.), wide.1, wide.2);
+        let wide = (wide.0.map(|y| y - 1.2), wide.1, wide.2);
         for (why, s) in [
             (
                 "off",
@@ -543,16 +784,17 @@ mod tests {
             ),
             ("slow", sample(25. / 3.6, &lines)),
             (
-                "a curve tighter than 50 m",
+                "a curve tighter than 40 m",
                 Sample {
                     model_curvature: 0.03,
                     ..sample(50. / 3.6, &lines)
                 },
             ),
             (
-                "faint line",
+                "both lines faint",
                 Sample {
-                    left_prob: 0.3,
+                    left_prob: 0.25,
+                    right_prob: 0.25,
                     ..sample(70. / 3.6, &lines)
                 },
             ),
@@ -567,14 +809,17 @@ mod tests {
         ] {
             let mut c = Centering::default();
             assert_eq!(settle(&mut c, &s, 300), 0., "{why}");
+            assert!(!c.clear, "{why}");
         }
-        let _ = base;
+        let mut c = Centering::default();
+        settle(&mut c, &sample(70. / 3.6, &lines), 300);
+        assert!(c.clear);
     }
 
-    /// A model that steers by pure pursuit toward its own line 0.19 m left
-    /// of the lane centre, looking `model_seconds` ahead, a first-order
+    /// A model that steers by pure pursuit toward its own line 0.19 m to one
+    /// side of the lane centre, looking `model_seconds` ahead, a first-order
     /// steering lag of 0.25 s, 70 km/h. Returns the car's offset from the
-    /// centre (+ left) after `seconds` and the largest overshoot to the right.
+    /// centre (+ that side) after `seconds` and the largest overshoot to the right.
     fn simulate(strength: f64, model_seconds: f64, seconds: f64) -> (f64, f64) {
         let v = 70. / 3.6;
         let preferred = 0.19;
@@ -593,6 +838,7 @@ mod tests {
             let model = 2. * ((preferred - y) - psi * model_lookahead) / model_lookahead.powi(2);
             let sample = Sample {
                 strength,
+                limit: strength,
                 allowed: true,
                 speed: v,
                 model_curvature: model,
@@ -652,12 +898,43 @@ mod tests {
         lag: f64,
         seconds: f64,
     ) -> (f64, f64) {
+        let mut c = Centering::default();
+        let mut update = |sample: &Sample<'_>| {
+            c.update(&Sample {
+                strength,
+                limit: strength,
+                ..*sample
+            })
+        };
+        simulate_curve_with(
+            &mut update,
+            curvature,
+            speed,
+            inside,
+            start,
+            model_seconds,
+            lag,
+            seconds,
+        )
+    }
+
+    /// `simulate_curve_from` with the centring to use.
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_curve_with(
+        update: &mut dyn FnMut(&Sample<'_>) -> f64,
+        curvature: f64,
+        speed: f64,
+        inside: f64,
+        start: f64,
+        model_seconds: f64,
+        lag: f64,
+        seconds: f64,
+    ) -> (f64, f64) {
         let preferred = inside * curvature.signum();
         let model_lookahead = speed * model_seconds;
         // y: the car's offset from the centre (+ left), psi: its heading
         // against the road's tangent, starting on the model's own line
         let (mut y, mut psi, mut steer) = (start * curvature.signum(), 0., curvature);
-        let mut c = Centering::default();
         let mut outside: f64 = 0.;
         for _ in 0..(seconds / super::DT) as usize {
             // the lane centre and the model's path in the car's frame
@@ -668,7 +945,8 @@ mod tests {
             let model = curvature
                 + 2. * ((preferred - y) - psi * model_lookahead) / model_lookahead.powi(2);
             let sample = Sample {
-                strength,
+                strength: 1.,
+                limit: 1.,
                 allowed: true,
                 speed,
                 model_curvature: model,
@@ -680,7 +958,7 @@ mod tests {
                 path_x: &XS,
                 path_y: &path,
             };
-            let target = model + c.update(&sample);
+            let target = model + update(&sample);
             steer += (target - steer) * super::DT / lag;
             psi += speed * (steer - curvature) * super::DT;
             y += speed * psi * super::DT;
@@ -727,13 +1005,30 @@ mod tests {
     }
 
     #[test]
+    fn a_learnt_strength_still_holds_a_hard_cut_to_the_drivers_setting() {
+        // the same cut with 80 % learnt under a setting of 150 %
+        let speed = 55. / 3.6;
+        let mut c = Centering::default();
+        let mut learnt = |sample: &Sample<'_>| {
+            c.update(&Sample {
+                strength: 0.8,
+                limit: 1.5,
+                ..*sample
+            })
+        };
+        let (on, outside) =
+            simulate_curve_with(&mut learnt, 1. / 95., speed, 1.6, 0., 1.5, 0.3, 30.);
+        assert!(on < 0.75 && outside < 0.05, "{on}, {outside}");
+    }
+
+    #[test]
     fn unsure_lines_keep_the_tight_limits() {
-        // the same 1.2 m cut with lines at 0.55 is taken for lines gone wrong
-        let lines = curve(1. / 95., 1.2);
+        // a 1.6 m cut with lines at 0.5 is taken for lines gone wrong
+        let lines = curve(1. / 95., 1.6);
         let s = Sample {
             model_curvature: 1. / 95.,
-            left_prob: 0.55,
-            right_prob: 0.55,
+            left_prob: 0.5,
+            right_prob: 0.5,
             ..sample(55. / 3.6, &lines)
         };
         let mut c = Centering::default();
@@ -857,7 +1152,8 @@ mod tests {
         let (uncorrected, _) = simulate(0., 1.5, 30.);
         assert!((uncorrected - 0.19).abs() < 0.01, "{uncorrected}");
         let (corrected, overshoot) = simulate(1., 1.5, 30.);
-        assert!(corrected.abs() < 0.05, "still {corrected} m off after 30 s");
+        // the last 5 cm are left alone
+        assert!(corrected.abs() < 0.06, "still {corrected} m off after 30 s");
         assert!(overshoot < 0.05, "swung {overshoot} m past the centre");
     }
 
