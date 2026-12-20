@@ -386,8 +386,10 @@ def main(demo=False):
 
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
+  from openpilot.common.big_model_catalog import parallax_v4_active
   parallax_enabled = parallax.prepare(cloudlog)
-  if parallax_enabled:
+  px_v4 = parallax_enabled and parallax_v4_active()
+  if parallax_enabled and not px_v4:
     from openpilot.selfdrive.modeld.parallax.sensors import Sensors
     px_sensors = Sensors(messaging, cloudlog)
   extra_services = ["controlsState"] if parallax_enabled else []
@@ -530,11 +532,15 @@ def main(demo=False):
       px_mode = params.get_int('CarrotCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if hasattr(model, 'parallax_input'):
-        sample = parallax.request(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
-        audio = px_sensors.read_audio()
+        sample = parallax.request(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started, v4=px_v4)
         model.parallax_input = None
-        if sample is not None:
-          model.parallax_input = partial(px_sensors.prepare, sample, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
+        if px_v4:
+          if sample is not None:
+            model.parallax_input = lambda sample=sample: sample
+        else:
+          audio = px_sensors.read_audio()
+          if sample is not None:
+            model.parallax_input = partial(px_sensors.prepare, sample, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
     mt1 = time.perf_counter()
     camera_age_at_run_ms = (inference_started - meta_main.timestamp_eof * 1e-9) * 1000
     inference_cpu_start = time.thread_time()
@@ -593,7 +599,9 @@ def main(demo=False):
 
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
       if parallax_enabled:
-        parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
+        parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started, v4=px_v4)
+        if action.parallaxMode:
+          modelv2_send.modelV2.parallaxHead = 'V4.0.2' if px_v4 else 'Personal v3.10.4'
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
