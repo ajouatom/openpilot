@@ -531,7 +531,7 @@ def main(demo=False):
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if hasattr(model, 'parallax_input'):
         sample = parallax.request(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
-        audio = px_sensors.read_audio()
+        audio = px_sensors.read_audio(active=sample is not None)
         model.parallax_input = None
         if sample is not None:
           model.parallax_input = partial(px_sensors.prepare, sample, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
@@ -595,7 +595,7 @@ def main(demo=False):
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
         if action.parallaxMode:
-          modelv2_send.modelV2.parallaxHead = 'Personal v3.10.4'
+          modelv2_send.modelV2.parallaxHead = 'V4.0.4'
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

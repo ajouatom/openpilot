@@ -7,8 +7,9 @@ import numpy as np
 
 from jetlink.output_projection import canonical
 
-# v3.10.4 shares the camera ONNX with v3.5. Require a matching policy handshake.
-CAPABILITY = 'carrot_parallax_v3104'
+# The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
+CAPABILITY = 'carrot_parallax_v404'
+WEIGHTS_SHA = '3d158844411ed763a7afa8aba3df868b3f2edcb22576ed11f4a4563ee90d832b'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 HEADER = 10
@@ -76,8 +77,11 @@ class HostPolicy:
   def __init__(self, spec):
     validate(spec)
     from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
-    from openpilot.selfdrive.modeld.parallax.context.runtime import Context
-    self.runner = ParallaxRunner(context=Context(max_bridge=1))
+    from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+    from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
+    if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
+      raise ValueError('Parallax V4.0.4 weights do not match the USB policy')
+    self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
   def reset(self):
