@@ -26,6 +26,10 @@ class TestV4Head(unittest.TestCase):
   def setUpClass(cls):
     cls.model = V4Head()
 
+  def test_packaged_version(self):
+    self.assertEqual(json.loads(v4.MANIFEST.read_text())["name"], f"Parallax {v4.NAME}")
+    self.assertGreater(len(REFERENCE), 0)
+
   def test_forecast(self):
     for case, expected in enumerate(REFERENCE):
       args = inputs(case)
