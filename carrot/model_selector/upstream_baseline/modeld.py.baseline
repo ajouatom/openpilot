@@ -530,6 +530,10 @@ def main(demo=False):
       px_mode = params.get_int('CarrotCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if hasattr(model, 'parallax_input'):
+        model.noo_motion = None
+        if parallax.valid_input(1, sm, meta_main, meta_extra, px_calibrated, inference_started):
+          model.noo_motion = (meta_main.frame_id, meta_main.timestamp_eof, parallax.motion_speed(sm['carState']),
+                              sm['controlsState'].curvature)
         sample = parallax.request(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
         audio = px_sensors.read_audio(active=sample is not None)
         model.parallax_input = None
@@ -594,8 +598,21 @@ def main(demo=False):
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
+        corrections = model_output.pop('_noo', None)
+        if corrections is not None:
+          base, steering, actual = corrections
+          if base is not None:
+            action.desiredCurvature = base
+          if steering is not None and actual == 2 and action.parallaxMode:
+            action.parallaxCurvature = steering
         if action.parallaxMode:
-          modelv2_send.modelV2.parallaxHead = 'V4.0.4'
+          scene = model_output.pop('_parallax_scene', None)
+          modelv2_send.modelV2.parallaxHead = 'V4.0.7'
+          if scene is not None:
+            from openpilot.selfdrive.modeld.parallax.scene import publish_scene
+            publish_scene(modelv2_send.modelV2, scene)
+        else:
+          model_output.pop('_parallax_scene', None)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
