@@ -366,7 +366,7 @@ While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses P
 
 Select Springbock and save mode 1, 2 or 3. While parked, reboot both the comma and the Jetson. A Jetson with boot updates and internet access automatically prepares the signed server and dedicated model. Wait for preparation to finish. Mode 0 stops policy requests immediately and restores regular Springbock after both devices reboot. N16 Nav and eGPU operation are unchanged. Warm-up, invalid or late results restore standard behavior. This setting cannot engage controls.
 
-Personal v3.10.4 adds left and right views from the wide camera. Microphone input defaults to off. V4.0 is included for offline comparisons only. Both the comma and Jetson need matching Parallax versions.
+Personal v3.10.4 adds left and right views from the wide camera. A missing side feature can use an earlier feature up to four frames old. Previous control commands are never reused. Microphone input defaults to off. V4.0 is included for offline comparisons only. Both the comma and Jetson need matching Parallax versions.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 
