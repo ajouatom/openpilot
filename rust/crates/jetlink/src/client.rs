@@ -1131,7 +1131,7 @@ impl<T: Transport> Client<T> {
         let output_count = session.spec.output_count()?;
         let has_noo_aux = session.spec.output_slices.contains_key("noo_aux");
         let ready_sha = session.spec.sha256.clone();
-        let packed = vec![0.; session.packed_count()];
+        let packed = session.resting_packed()?;
         self.session = Some(session);
         self.ready = true;
         let warped = vec![0; contract::WARPED_BYTES];
