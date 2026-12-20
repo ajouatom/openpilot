@@ -403,6 +403,64 @@ def test_remote_gap_long_cycles_driving_mode_without_changing_gap():
   assert values == {'MyDrivingMode': 1, 'LongitudinalPersonality': 2}
 
 
+@pytest.mark.parametrize('mode', [0, 1, 2])
+@pytest.mark.parametrize('enabled', [False, True])
+def test_lfa_carrot_short_press_toggles_only_in_parallax_modes(mode, enabled):
+  helper, CS, CC = make_remote_helper(None, enabled=enabled)
+  helper._lfa_button_mode = 2
+  helper._carrot_cruise_mode = mode
+  for expected in (True, mode == 0, True):
+    before = helper.carrot_cruise_active
+    for pressed in (True, None, False, False):
+      CS.buttonEvents = [] if pressed is None else [{'type': 'lfaButton', 'pressed': pressed}]
+      assert helper._update_cruise_buttons(CS, CC, 80) == 80
+      assert helper.carrot_cruise_active == (expected if pressed is False else before)
+      assert helper._activate_cruise == 0
+      assert not helper._lat_enabled
+
+
+@pytest.mark.parametrize('mode', [1, 2])
+def test_parallax_lfa_toggle_around_speed_adjustments(mode):
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  helper._lfa_button_mode = 2
+  helper._carrot_cruise_mode = mode
+  speed = 80
+  for button, target, active in [
+    ('lfaButton', 80, True), ('accelCruise', 81, True), ('decelCruise', 80, True),
+    ('lfaButton', 80, False), ('accelCruise', 81, False), ('decelCruise', 80, False),
+  ]:
+    for pressed in (True, False):
+      CS.buttonEvents = [{'type': button, 'pressed': pressed}]
+      speed = helper._update_cruise_buttons(CS, CC, speed)
+    assert (speed, helper.carrot_cruise_active) == (target, active)
+    assert helper._activate_cruise == 0
+
+
+@pytest.mark.parametrize('mode', [1, 2])
+def test_lfa_long_release_keeps_parallax_selection(mode):
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  helper._lfa_button_mode = 2
+  helper._carrot_cruise_mode = mode
+  helper.carrot_cruise_active = True
+  for pressed in [True] + [None] * 85 + [False]:
+    CS.buttonEvents = [] if pressed is None else [{'type': 'lfaButton', 'pressed': pressed}]
+    assert helper._update_cruise_buttons(CS, CC, 80) == 80
+    assert helper.carrot_cruise_active
+  assert helper.useLaneLineSpeedApply == 50
+
+
+@pytest.mark.parametrize('button_mode', [2, 3])
+def test_legacy_carrot_down_selects_and_up_exits_at_current_speed(button_mode):
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  helper._lfa_button_mode = 2
+  helper._cruise_button_mode = button_mode
+  for button, expected in [('decelCruise', True), ('accelCruise', False)]:
+    for pressed in (True, False):
+      CS.buttonEvents = [{'type': button, 'pressed': pressed}]
+      assert helper._update_cruise_buttons(CS, CC, 70) == 70
+    assert helper.carrot_cruise_active == expected
+
+
 def test_remote_lfa_short_and_long_follow_existing_distinct_handlers():
   helper, CS, CC = make_remote_helper('lfaButton', enabled=True)
   helper._update_cruise_buttons(CS, CC, 80)
