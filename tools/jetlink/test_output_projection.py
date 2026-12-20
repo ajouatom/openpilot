@@ -357,10 +357,11 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
     client.infer(image, packed, 33)
 
 
-def test_v3102_peer_cannot_negotiate_side_input():
+@pytest.mark.parametrize('old_capability', ['carrot_parallax_v3102', 'carrot_parallax_v3104', 'carrot_parallax_v402'])
+def test_older_parallax_peer_cannot_negotiate_v404(old_capability):
   from jetlink import parallax_wire as px
 
   _, session, _, _ = pair()
-  legacy = json.dumps({'client': {'carrot_parallax_v3102': px.SPEC_SHA}}).encode()
+  legacy = json.dumps({'client': {old_capability: px.SPEC_SHA}}).encode()
   session._greet(Message(P.Msg.HELLO_REQ, 1, 0, memoryview(legacy)))
   assert not session._parallax_negotiated

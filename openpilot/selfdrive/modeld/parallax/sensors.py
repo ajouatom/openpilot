@@ -10,7 +10,7 @@ class Sensors:
     self.log = log
     self.side = self.audio = None
     self.next_log = 0.
-    if os.getenv('CARROT_PARALLAX_AUDIO') == '1':
+    if os.getenv('CARROT_PARALLAX_AUDIO', '1') == '1':
       try:
         from .audio import AudioBuffer
         self.mic = messaging.sub_sock('rawAudioData', conflate=False)
@@ -20,10 +20,16 @@ class Sensors:
       except Exception:
         log.exception('Parallax microphone unavailable')
 
-  def read_audio(self):
+  def read_audio(self, *, active=True):
     if self.audio is not None:
       try:
-        return self.audio.step(self.drain(self.mic), self.drain(self.alert), time.monotonic_ns(), self.log.error)
+        frames, alerts = self.drain(self.mic), self.drain(self.alert)
+        if not active:
+          # Discard queued samples while off. Do not carry audio into the next session.
+          if self.audio.total:
+            self.audio.reset()
+          return None
+        return self.audio.step(frames, alerts, time.monotonic_ns(), self.log.error)
       except Exception:
         self.audio.reset()
     return None

@@ -1,14 +1,14 @@
-# Parallax Personal v3.10.4 for Carrot Cruise
+# Parallax V4.0.4 for Carrot Cruise
 
-The Jetson uses [Personal v3.10.4](https://github.com/commaai/openpilot/tree/c64cb37e95da90a6a46395b884cf7dee0224ac0c/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
+The Jetson uses [V4.0.4](https://github.com/commaai/openpilot/tree/b43d63c7445146d9334602700d62ec3a21ff8323/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
 
 While Drive is selected and the inputs are fresh, valid mode 1/2/3 sessions can keep history during disengagement, manual pedals or stationary hold. These history frames cannot emit a control candidate. Missing or stale inputs reset the stream. Filtering residue down to -0.002 m/s counts as zero only at standstill in Drive with exactly zero raw wheel speed. Speed and pedal gates remain in the controller.
 
 ## Inputs and heads
 
-The comma extracts two calibrated 80×80 wide-camera luma strips during warp preparation. A single lookup combines 2×2 downsampling and luma conversion. The Jetson encodes the strips from the source frame and ten frames earlier. A missing side token can use the most recent preceding token within four frames. This never reuses a driving command. The optional microphone path is disabled by default. For an offline bench with permission, CARROT_PARALLAX_AUDIO=1 at modeld startup enables transmission of masked log-mel features. No raw samples or driver-camera frames are forwarded by this path.
+The comma extracts two calibrated 80×80 wide-camera luma strips during warp preparation. A single lookup combines 2×2 downsampling and luma conversion. The Jetson encodes the strips from the source frame and ten frames earlier. A missing side token can use the most recent preceding token within four frames. This never reuses a driving command. By default, the comma sends masked log-mel features from the last 1.6 seconds over USB while building Parallax inputs. No raw samples or driver-camera frames are forwarded by this path. Missing, stale or fully masked audio contributes zero. Set CARROT_PARALLAX_AUDIO=0 before modeld starts to disable this input.
 
-[V4.0.2](https://github.com/commaai/openpilot/commit/58889e870c3fd43338eef8025ca637664b3709ff) is included for offline evaluation in `test_parallax_v4.py`. Training includes all driver takeovers with matching V4 inputs. At standstill the target curvature comes from the steering wheel position 250 ms later. V4 uses a different context and ignores Big's plan and lane lines. The signed runtime always selects Personal v3.10.4. The compact reply carries no distance plan, blinker or reverse requests.
+The V4.0.4 head uses camera features, motion history, turn signals, wide-camera side tokens and optional audio features. It ignores Big's plan and lane lines. The v3 archive is still needed for shared geometry statistics. Only V4.0.4 runs for Parallax. Both peers must negotiate the V4.0.4 capability. The compact reply carries no distance plan, blinker or reverse requests.
 
 ## Signed release
 

@@ -290,7 +290,7 @@ def test_parallax_signed_boot_selection(store, monkeypatch, mode, legacy_v4):
   assert pin == C.read_json(C.DIRECTORY / expected)
   if mode in (1, 2, 3):
     from openpilot.selfdrive.modeld.jetlink.contracts import model_name
-    assert model_name(SimpleNamespace(sha256=pin['model']['sha256'])).endswith('Personal v3.10.4')
+    assert model_name(SimpleNamespace(sha256=pin['model']['sha256'])).endswith('V4.0.4')
   monkeypatch.setattr(C, 'boot_id', lambda: 'next')
   C.freeze_boot()
   assert C.parallax_profile() == (C.signed_parallax() if setting[0] == 2 else None)

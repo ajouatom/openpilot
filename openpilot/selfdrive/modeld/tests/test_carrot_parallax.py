@@ -11,6 +11,8 @@ from openpilot.common import big_model_catalog as catalog
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate, longitudinal_targets
 from openpilot.selfdrive.modeld.jetlink.contracts import ModelSpec, parse_outputs, validate_model_spec
 from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA, policy
+from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 
@@ -66,7 +68,7 @@ def test_real_policy(monkeypatch, mode):
   if mode == 3:
     sm['carState'].carrotCruise = 0
     sm['carState'].parallaxAutoState = 1
-  reference = ParallaxRunner()
+  reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   rng = np.random.default_rng(19)
@@ -220,13 +222,44 @@ def test_passive_context_never_supplies_control(blocked):
   assert host.runner.context.last_frame_id is None
 
 
+def test_default_microphone_missing_stale_and_disabled(monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.selfdrive.modeld.parallax import sensors
+
+  monkeypatch.delenv('CARROT_PARALLAX_AUDIO', raising=False)
+  bus = Mock()
+  bus.sub_sock.side_effect = lambda name, conflate: name
+  now = 20_000_000_000
+  monkeypatch.setattr(sensors, 'time', NS(monotonic_ns=lambda: now))
+  messages = []
+  bus.drain_sock.side_effect = lambda sock: messages if sock == 'rawAudioData' else []
+  source = sensors.Sensors(bus, Mock())
+  assert source.audio is not None
+  def packet():
+    sample = px.motion(2, 9., .001, False, True, 35, now)
+    px.add_sensors(sample, None, source.read_audio())
+    return px.sensors(sample)[1]
+
+  assert packet() is None
+  pcm = np.arange(800, dtype=np.int16).tobytes()
+  messages.extend(NS(logMonoTime=now - (32 - i) * 50_000_000, rawAudioData=NS(data=pcm)) for i in range(33))
+  mel, ok = packet()
+  assert ok.all() and mel.shape == (16, 128) and np.isfinite(mel).all()
+  messages.clear()
+  now += 200_000_000
+  assert packet() is None
+  assert source.read_audio(active=False) is None and source.audio.total == 0
+  bus.sub_sock.side_effect = RuntimeError('missing microphone')
+  assert sensors.Sensors(bus, Mock()).read_audio() is None
+
+
 def test_camera_sensors(monkeypatch):
   from unittest.mock import Mock
   from openpilot.common.transformations.camera import DEVICE_CAMERAS
   from openpilot.selfdrive.modeld.parallax.sensors import Sensors
   from openpilot.selfdrive.modeld.parallax.vision.side import SideStrips
 
-  monkeypatch.delenv('CARROT_PARALLAX_AUDIO', raising=False)
+  monkeypatch.setenv('CARROT_PARALLAX_AUDIO', '0')
   messaging = Mock()
   sensors = Sensors(messaging, Mock())
   messaging.sub_sock.assert_not_called()
@@ -247,9 +280,18 @@ def test_camera_sensors(monkeypatch):
   assert sensors.prepare(sample, buf, cam.intrinsics, rpy, None) is None
 
 
+def test_wrong_weights_cannot_start_usb_policy(monkeypatch):
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  monkeypatch.setattr(px, 'WEIGHTS_SHA', '0' * 64)
+  with pytest.raises(ValueError, match='weights'):
+    px.HostPolicy(spec)
+
+
 def test_sensor_history_and_reply():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
-  host, reference = px.HostPolicy(spec), ParallaxRunner()
+  host = px.HostPolicy(spec)
+  reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
+  assert host.runner.heads.name == 'V4.0.4' and host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
   for i in range(40):
@@ -268,6 +310,7 @@ def test_sensor_history_and_reply():
     if i < 35:
       assert not actual[px.PREFIX:].any()
     else:
+      assert host.runner.heads.side_used
       np.testing.assert_allclose(actual[px.PREFIX:], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
   for index, value in [(px.HEADER, 2), (px.SIDE.start, .5), (px.SIDE.start, 65536), (px.MASK.start, .5), (px.MEL.start, 1.)]:
     sample = px.motion(2, 9., .001, False, True, 40, ts + 50_000_000)
