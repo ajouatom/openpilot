@@ -498,7 +498,11 @@ class EngineHost:
     queues.step_into(warped, packed, host_inputs)
     log.info("%s", engine.warm())
     queues.reset()
-    policy = px.HostPolicy(spec) if spec.sha256 == px.MODEL_SHA else None
+    if px.V8 and spec.sha256 == px.MODEL_SHA:
+      from jetlink.noo_host import Policy
+      policy = Policy(spec, engine)
+    else:
+      policy = px.HostPolicy(spec) if spec.sha256 == px.MODEL_SHA else None
     return Loaded(spec.sha256, spec, engine, queues, host_inputs, policy)
 
   def unload(self) -> None:
@@ -509,6 +513,8 @@ class EngineHost:
     with self.lock:
       loaded, self.loaded = self.loaded, None
     if loaded is not None:
+      if px.V8 and loaded.policy is not None:
+        loaded.policy.close()
       loaded.engine.close()
       log.info("engine %s unloaded", loaded.sha256[:16])
       self.emit('engine', self.snapshot())
@@ -822,7 +828,11 @@ class Session:
       if len(frame) < off:
         raise ValueError('Incomplete image')
       direct_map = getattr(loaded.queues, 'direct_map', None) if flags & FLAG else None
-      if flags & FLAG:
+      if px.V8 and spec.sha256 == px.MODEL_SHA:
+        if flags & (FLAG | LZ4_FLAG):
+          raise ValueError('Unexpected NOO codec')
+        context = px.expand_noo(frame[off:], spec)
+      elif flags & FLAG:
         context = direct_map.validate_size(frame[off:]) if direct_map is not None else decode(frame[off:], spec)
       else:
         if len(frame) != spec.warped_nbytes + spec.wire_packed_nbytes:
@@ -848,7 +858,11 @@ class Session:
       loaded.queues.step_into(warped, packed, loaded.host_inputs)
     queue_us = int((time.perf_counter() - t0) * 1e6)
 
-    outputs = loaded.engine.run()
+    if px.V8 and policy is not None:
+      sample = np.frombuffer(context, np.float32, px.WIRE, spec.packed_nbytes)
+      outputs, prepared = policy.run_stock(sample, loaded.host_inputs)
+    else:
+      outputs = loaded.engine.run()
     out = outputs['outputs'].reshape(-1)
 
     # asarray, not astype: a no-op when the engine already outputs float32.
@@ -870,8 +884,11 @@ class Session:
 
     if policy is not None:
       if status == P.Status.OK:
-        sample = np.frombuffer(context, np.float32, px.MOTION, spec.packed_nbytes)
-        out32 = policy.reply(out32, sample, loaded.host_inputs['traffic_convention'])
+        if px.V8:
+          out32 = policy.reply(out32, sample, loaded.host_inputs, prepared=prepared)
+        else:
+          sample = np.frombuffer(context, np.float32, px.WIRE, spec.packed_nbytes)
+          out32 = policy.reply(out32, sample, loaded.host_inputs['traffic_convention'])
       else:
         policy.reset()
         out32 = np.empty(0, np.float32)

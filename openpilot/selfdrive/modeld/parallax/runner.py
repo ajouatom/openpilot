@@ -5,8 +5,9 @@ import numpy as np
 
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
-from .context.runtime import Context
+from .context.runtime import SOURCE_LAG, Context
 from .heads.head import Head
+from .plan_view import TIME_VIEW_MIN, PlanView
 from .vision.taps import WIDTH, unpack
 
 MIN_SPEED = 1.0
@@ -38,6 +39,10 @@ class Forecast:
   # the head's plan by distance along the path: distance (m), y right (m), heading right (deg), time to get there (s),
   # from the same point as plan. None without distance plan weights
   distance_plan: np.ndarray | None = None
+  # probability that the car is in reverse at BLINKER_T, float32 [len(BLINKER_T)], None without reverse weights
+  reverse: np.ndarray | None = None
+  # the head's lane lines, road edges and leads (heads.v4.V4Head.scene), None without those weights; the UI draws them
+  scene: dict | None = None
 
   def ui_plan(self):
     """The head's plan moved to Big's plan point, so it starts where Big's path starts. Columns as Head.path."""
@@ -102,6 +107,8 @@ class ParallaxRunner:
     self.last_plan = None  # the last forecast's Forecast.ui_plan, held with the controls
     self.last_distance_plan = None  # the last forecast's Forecast.ui_distance_plan, held with the controls
     self.last_requests = None  # the last forecast's Forecast.blinker, held with the controls
+    self.last_reverse = None  # the last forecast's Forecast.reverse, held with the controls
+    self.last_scene = None  # the last forecast's Forecast.scene, held with the controls
     self.held = 0
 
   def reset(self):
@@ -110,67 +117,123 @@ class ParallaxRunner:
     self.last_plan = None
     self.last_distance_plan = None
     self.last_requests = None
+    self.last_reverse = None
+    self.last_scene = None
     self.held = 0
+
+  def plan_views(self) -> set[PlanView]:
+    """The UI plan views this head fills: the 10 s path when its time plan goes past TIME_VIEW_MIN, the metre path with a distance plan"""
+    views = set()
+    if self.heads.has_plan and float(np.max(self.heads.params["plan_horizons"])) > TIME_VIEW_MIN:
+      views.add(PlanView.TIME)
+    if getattr(self.heads, "has_distance_plan", False):
+      views.add(PlanView.DISTANCE)
+    return views
 
   def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False,
            audio=None, history_only=False):
     """The first 30 motion frames and optional earlier prefix return None. audio = audio.AudioBuffer.features() or None."""
     try:
-      if not np.isfinite([speed, curvature]).all() or speed < 0:
-        raise ValueError('Invalid measured speed or curvature')
-      if left not in (0, 1) or right not in (0, 1) or not isinstance(prefix, (bool, np.bool_)):
-        raise ValueError('Invalid blinker or history prefix')
+      self._check(speed, curvature, left, right, prefix)
       inputs = self.context.step(frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary,
                                  prefix=prefix)
-      if inputs is None or history_only:
-        return None
-      # extra inputs go only to a head that reads them; V4 and heads without audio / side weights run as before
-      kw = {}
-      if audio is not None and getattr(self.heads, 'has_audio', False):
-        kw['audio'] = audio
-      if getattr(self.heads, 'side', None) is not None:
-        # side view: the tokens prepare_side made for each slot frame (black strips where a slot frame has none)
-        kw['side_tokens'], kw['delta'] = self.context.side_inputs
-        if getattr(self.heads, 'dcam', None) is not None:
-          kw['dcam_tokens'] = self.context.dcam_inputs
-      prediction = self.heads.predict(*inputs, **kw)
-      if prediction.shape != (6,) or not np.isfinite(prediction).all():
-        raise ValueError('Invalid prediction')
-      # Preserve the simulator's direct policy. Do not blend a second plan or apply a steering smoother. The planner limits curve speed.
-      acceleration = float(np.clip(prediction[0], MIN_ACCEL, MAX_ACCEL))
-      # walking pace: steer from the curvature output (column 2 = 2 x degrees of curvature); above it from yaw / speed
-      blend = float(np.clip((K2_HIGH - speed) / (K2_HIGH - K2_LOW), 0., 1.))
-      from_yaw = np.deg2rad(prediction[1]) / max(speed, MIN_SPEED)
-      from_curvature = np.deg2rad(prediction[2] / 2.)
-      # also when stopped: the curvature output needs no speed, so the wheel can move before the car does
-      desired_curvature = float(blend * from_curvature + (1. - blend) * from_yaw)
-      plan = self.heads.path(speed)
-      return Forecast(prediction, acceleration, desired_curvature, bool(speed < 0.3 and acceleration < 0.1),
-                      self.context.source_frame, self.context.source_timestamp_ns, plan)
+      return None if inputs is None or history_only else self._forecast(inputs, speed, audio)
     except Exception:
       self.reset()
       raise
 
+  def begin(self, frame_id, timestamp_ns, speed, curvature, left, right, *, audio=None, history_only=False):
+    """The forecast of this frame before its Big outputs exist (a context with EARLY: V4), for modeld to run during the Big
+    wait; finish() or finish_missing() must follow after Big. Equal to step() on the same frames."""
+    try:
+      self._check(speed, curvature, left, right, False)
+      inputs = self.context.begin(frame_id, timestamp_ns, speed, curvature, left, right)
+      return None if inputs is None or history_only else self._forecast(inputs, speed, audio)
+    except Exception:
+      self.reset()
+      raise
+
+  def finish(self, output):
+    """Add this frame's augmented Big row to the context begin() advanced."""
+    try:
+      row = np.asarray(output)
+      if row.shape == (1, WIDTH):
+        row = row[0]
+      taps = unpack(row)
+      lanes, path = decode_plan(row)
+      self.context.finish(lanes, path, **taps)
+    except Exception:
+      self.reset()
+      raise
+
+  def finish_missing(self):
+    """This frame has no Big row: the context holds the last one, as for a skipped frame."""
+    try:
+      self.context.finish_missing()
+    except Exception:
+      self.reset()
+      raise
+
+  def _check(self, speed, curvature, left, right, prefix):
+    if not np.isfinite([speed, curvature]).all() or speed < 0:
+      raise ValueError('Invalid measured speed or curvature')
+    if left not in (0, 1) or right not in (0, 1) or not isinstance(prefix, (bool, np.bool_)):
+      raise ValueError('Invalid blinker or history prefix')
+
+  def _forecast(self, inputs, speed, audio):
+    # extra inputs go only to a head that reads them; V4 and heads without audio / side weights run as before
+    kw = {}
+    if audio is not None and getattr(self.heads, 'has_audio', False):
+      kw['audio'] = audio
+    if getattr(self.heads, 'past', 0) and getattr(self.context, 'past_inputs', None) is not None:
+      kw['past'] = self.context.past_inputs   # rich memory: the past grids and their validity
+    if getattr(self.heads, 'lamp_hist', 0) and getattr(self.context, 'lamp_inputs', None) is not None:
+      kw['lamp_history'] = self.context.lamp_inputs   # the blinker history columns
+    if getattr(self.heads, 'side', None) is not None:
+      # side view: the tokens prepare_side made for each slot frame (black strips where a slot frame has none)
+      kw['side_tokens'], kw['delta'] = self.context.side_inputs
+      if getattr(self.heads, 'dcam', None) is not None:
+        kw['dcam_tokens'] = self.context.dcam_inputs
+    prediction = self.heads.predict(*inputs, **kw)
+    if prediction.shape != (6,) or not np.isfinite(prediction).all():
+      raise ValueError('Invalid prediction')
+    # Preserve the simulator's direct policy. Do not blend a second plan or apply a steering smoother. The planner limits curve speed.
+    acceleration = float(np.clip(prediction[0], MIN_ACCEL, MAX_ACCEL))
+    # walking pace: steer from the curvature output (column 2 = 2 x degrees of curvature); above it from yaw / speed
+    blend = float(np.clip((K2_HIGH - speed) / (K2_HIGH - K2_LOW), 0., 1.))
+    from_yaw = np.deg2rad(prediction[1]) / max(speed, MIN_SPEED)
+    from_curvature = np.deg2rad(prediction[2] / 2.)
+    # also when stopped: the curvature output needs no speed, so the wheel can move before the car does
+    desired_curvature = float(blend * from_curvature + (1. - blend) * from_yaw)
+    plan = self.heads.path(speed)
+    # heads without these outputs (or without the methods, as V4) give None: modeld then publishes no requests / distance plan
+    blinker = self.heads.blinker_probs() if hasattr(self.heads, 'blinker_probs') else None
+    distance_plan = self.heads.distance_path() if hasattr(self.heads, 'distance_path') else None
+    reverse = self.heads.reverse_probs() if hasattr(self.heads, 'reverse_probs') else None
+    scene = self.heads.scene(speed) if hasattr(self.heads, 'scene') else None
+    return Forecast(prediction, acceleration, desired_curvature, bool(speed < 0.3 and acceleration < 0.1),
+                    self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene)
+
   def prepare_side(self, frame_id, strips, encode=True):
-    """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - 3, the oldest
-    of the 4 views), so the encoder runs while the GPU runs Big. Each source frame is encoded once; its tokens stay for as long
+    """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),
+    so the encoder runs while the GPU runs Big. Each source frame is encoded once; its tokens stay for as long
     as it can be a history slot. With encode off or after an error, that frame has no tokens (its slot reads black strips).
     Heads without a side view ignore this."""
     if getattr(self.heads, 'side', None) is None:
       return
     self.context.add_strips(frame_id, strips)
-    source = int(frame_id) - (self.context.views.maxlen - 1)
+    source = int(frame_id) - SOURCE_LAG
     pair = self.context.side_pair(source)
     if encode and pair is not None:
       self.context.add_side_tokens(source, self.heads.side.tokens(pair))
 
   def prepare_driver(self, frame_id, frame, encode=True):
-    """Store a resized driver-camera frame [96, 160] and encode the pair of the source frame the next step will use (frame_id - 3),
+    """Store a resized driver-camera frame [96, 160] and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),
     while the GPU runs Big. A frame without tokens has its driver cells masked. Heads without a driver view ignore this."""
     if getattr(self.heads, 'dcam', None) is None:
       return
     self.context.add_driver(frame_id, frame)
-    source = int(frame_id) - (self.context.views.maxlen - 1)
+    source = int(frame_id) - SOURCE_LAG
     pair = self.context.driver_pair(source)
     if encode and pair is not None and source not in self.context.dcam_tokens:
       self.context.add_dcam_tokens(source, self.heads.dcam.tokens(pair))

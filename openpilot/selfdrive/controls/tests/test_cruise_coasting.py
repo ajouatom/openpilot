@@ -437,3 +437,23 @@ def test_catalog_and_persistent_default_agree():
   assert (setting['default'], setting['min'], setting['max'], setting['unit'], setting['display_unit']) == (0, 0, 10, 1, 'percent')
   assert 'CruiseCoastingPercent' in next(x for x in entries if x.get('id') == 'CRUISE_CARROT')['params']
   assert '{"CruiseCoastingPercent", {PERSISTENT, INT, "0"}}' in (root / 'openpilot/common/params_keys.h').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('section', [4, 5])
+def test_parallax_brake_trim_is_bounded_and_preserves_pid_and_stop(control, section):
+  stock, assisted = control(), control()
+  cs, plan, radar = inputs()
+  cs.vEgo = plan.vTargetNow = 15.
+  plan.cruiseCoastingPercent = 0
+  action = SimpleNamespace(parallaxMode=3, parallaxSection=section, parallaxAcceleration=-2.)
+  for tick in range(100):
+    args = (True, cs, plan, (-3.5, 2.), .01, radar)
+    baseline, ff, jerk = stock.update(*args)
+    value, ff2, jerk2 = assisted.update(*args, action)
+    assert value == pytest.approx(baseline - min(.35, (tick + 1) * .005))
+    assert (ff, jerk, stock.pid.i) == (ff2, jerk2, assisted.pid.i)
+  assert stock.update(*args) == assisted.update(*args)
+  plan.aTarget = -2.5
+  assert stock.update(*args) == assisted.update(*args, action)
+  plan.shouldStop = True
+  assert stock.update(*args) == assisted.update(*args, action)

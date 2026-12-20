@@ -1,12 +1,14 @@
 """Select a section for mode 3. Never issue cruise, steering or turn-signal commands."""
 import math
+from bisect import bisect_left
 
-# carState.parallaxAutoState. Only SECTION is a control request. Keep 6 for compatibility with recorded drives.
-SECTION, OFF, READY = 1, 2, 6
+SECTION, OFF, CROSSING, CURVE, STOPPED_LEAD, READY = range(1, 7)
+DECEL_ONLY = (CURVE, STOPPED_LEAD)
+REQUESTS = (SECTION, CROSSING, *DECEL_ONLY)
 
 
 def fresh(sm, key, now, limit):
-  return (sm.seen[key] and sm.valid[key] and sm.alive[key] and
+  return (sm.seen.get(key, False) and sm.valid[key] and sm.alive[key] and
           0 <= now - sm.logMonoTime[key] * 1e-9 < limit)
 
 
@@ -72,14 +74,132 @@ class ManeuverExit:
     return self.straight_since is None or now - self.straight_since < .5
 
 
-class ParallaxAuto:
+def predicts_braking(velocity, speed):
+  times, values = list(velocity.t), list(velocity.x)
+  if (len(times) != len(values) or len(times) < 3 or times[0] != 0 or times[-1] < 5 or
+      not all(math.isfinite(t) and math.isfinite(v) for t, v in zip(times, values, strict=True)) or
+      any(a >= b for a, b in zip(times, times[1:])) or abs(values[0] - speed) >= 5 / 3.6):
+    return False
+
+  def loss(t):
+    i = bisect_left(times, t)
+    f = (t - times[i-1]) / (times[i] - times[i-1])
+    return values[0] - (values[i-1] + f * (values[i] - values[i-1]))
+
+  return loss(3) >= 4 / 3.6 and loss(5) >= 8 / 3.6
+
+
+class Approach:
+  """Demand a sustained speed prediction AND an independent target, never a speed drop alone."""
   def __init__(self):
-    self.paused = True
+    self.frame = self.key = self.since = self.forecast_since = None
+
+  def update(self, cs, sm, now, curves):
+    plan = sm['longitudinalPlan']
+    frame = sm.logMonoTime['modelV2']
+    if frame != self.frame:
+      if self.frame is None or not 0 < frame - self.frame < 150_000_000:
+        self.key = self.forecast_since = None
+      self.frame = frame
+      if not predicts_braking(sm['modelV2'].velocity, cs.vEgo):
+        self.forecast_since = None
+      elif self.forecast_since is None:
+        self.forecast_since = frame
+    if (self.forecast_since is None or not 25 <= cs.vEgo * 3.6 < 82 or plan.shouldStop or
+        plan.signalAssistAction != 0 or plan.trafficState == 1 or plan.signalObservationColor in (1, 3)):
+      self.key = None
+      return 0
+    lead = sm['radarState'].leadOne
+    key = None
+    if lead.status:
+      if (lead.radar and lead.radarTrackId >= 0 and 4 < lead.dRel <= 80 and abs(lead.vLead) < 2 and
+          -cs.vEgo - 3 < lead.vRel < -2 and abs(cs.vEgo + lead.vRel - lead.vLead) < 3):
+        key = (STOPPED_LEAD, lead.radarTrackId)
+    elif curves and not plan.hasLead and fresh(sm, 'carrotMan', now, .3):
+      limit = sm['carrotMan'].vTurnSpeed
+      if 0 < abs(limit) <= cs.vEgo * 3.6 + 5:
+        key = (CURVE, limit > 0)
+    if key != self.key:
+      self.key, self.since = key, frame
+    # Radar often confirms a vehicle after the speed prediction has already fallen.
+    if key is not None and frame - self.since >= 250_000_000 and frame - self.forecast_since >= 500_000_000:
+      return key[0]
+    return 0
+
+
+class Crossing:
+  """Observe a guarded departure. Never authorize or initiate one."""
+  def __init__(self):
     self.reset()
 
   def reset(self):
-    self.since = None
+    self.red = self.green = self.started = self.last = self.straight = None
+    self.distance = 0.
+
+  def update(self, cs, sm, now):
+    p = sm['longitudinalPlan']
+    if p.signalDetectionSuspended or p.hasLead or sm['radarState'].leadOne.status:
+      self.reset()
+      return 0
+    if p.trafficState == 1 or p.signalAssistAction == 1 or p.signalObservationColor in (1, 3):
+      self.green = self.started = None
+      if (cs.standstill and abs(cs.vEgo) < .1 and p.trafficState == 1 and p.xState == 5 and
+          p.signalObservationColor == 1 and p.signalAssistAction == 1):
+        self.red = now
+      elif not cs.standstill or p.signalObservationColor == 3:
+        self.red = None
+      return 0
+
+    if self.green is None:
+      if (self.red is None or now - self.red > 3 or p.signalAssistAction != 3 or
+          p.trafficState != 2 or p.signalObservationColor != 2 or cs.vEgo >= 5 / 3.6):
+        return 0
+      self.red, self.green = None, now
+
+    if self.started is None:
+      if now - self.green > 4 or p.signalAssistAction == 2 or (cs.standstill and p.signalAssistAction != 3):
+        self.reset()
+        return 0
+      if cs.standstill or cs.vEgo < 5 / 3.6 or p.shouldStop:
+        return 0
+      self.started = self.last = now
+      self.distance, self.straight = 0., None
+
+    pose = sm['livePose']
+    yaw = abs(math.degrees(pose.angularVelocityDevice.z))
+    angle = abs(cs.steeringAngleDeg)
+    self.distance += cs.vEgo * (now - self.last)
+    self.last = now
+    if (cs.standstill or cs.vEgo < .3 or p.shouldStop or not sm['carControl'].latActive or
+        not fresh(sm, 'livePose', now, .15) or not pose.inputsOK or not pose.sensorsOK or
+        not pose.posenetOK or not pose.angularVelocityDevice.valid or not (yaw <= 8 and angle <= 25) or
+        now - self.started >= 9 or self.distance >= 65):
+      self.reset()
+      return 0
+    if self.distance < 35 or yaw > 3 or angle > 12:
+      self.straight = None
+    elif self.straight is None:
+      self.straight = now
+    elif now - self.straight >= .5:
+      self.reset()
+      return 0
+    return CROSSING if now - self.started >= .2 else 0
+
+
+class ParallaxAuto:
+  def __init__(self):
+    self.paused = True
+    self.crossing = Crossing()
+    self.reset()
+
+  def reset(self):
     self.last_update = None
+    self.crossing.reset()
+    self.approach = Approach()
+    self.clear_section()
+
+  def clear_section(self):
+    self.since = None
     self.nearest = None
     self.exit = None
     self.source = None
@@ -89,18 +209,18 @@ class ParallaxAuto:
     self.paused = not self.paused
     self.reset()
 
-  def state(self, cs, sm, now):
-    # An armed selector can be idle, even with cruise completely disengaged.
-    return self.update(cs, sm, now) or READY
+  def state(self, cs, sm, now, curves):
+    return self.update(cs, sm, now, curves) or READY
 
-  def update(self, cs, sm, now):
+  def update(self, cs, sm, now, curves=False):
     if self.paused:
       return OFF
     if self.last_update is not None and not 0 <= now - self.last_update < .15:
       self.reset()
     self.last_update = now
     cc = sm['carControl']
-    if (not cs.canValid or str(cs.gearShifter) != 'drive' or not math.isfinite(cs.vEgo) or cs.vEgo < 0 or
+    if (not cs.canValid or str(cs.gearShifter) != 'drive' or not math.isfinite(cs.vEgo) or
+        (cs.vEgo < 0 and not (cs.standstill and cs.vEgo >= -.002 and cs.vEgoRaw == 0)) or
         cs.gasPressed or cs.brakePressed or cs.softHoldActive or cs.brakeHoldActive or cs.parkingBrake or cs.steeringPressed or
         cs.cruiseCancelState or cs.activateCruise < 0 or not cc.enabled or not cc.longActive or
         not fresh(sm, 'carControl', now, .15) or not fresh(sm, 'longitudinalPlan', now, .15) or
@@ -131,9 +251,21 @@ class ParallaxAuto:
       source = 'signal'
       self.nearest = None
       self.exit = None
+    extra = 0
+    if (source not in (None, 'signal') or plan.fcw or cs.leftBlinker or cs.rightBlinker or
+        not fresh(sm, 'modelV2', now, .15) or not fresh(sm, 'radarState', now, .15) or
+        str(sm['modelV2'].meta.laneChangeState) != 'off'):
+      self.crossing.reset()
+      self.approach = Approach()
+    else:
+      extra = self.crossing.update(cs, sm, now)
+      if self.crossing.green is None:
+        extra = self.approach.update(cs, sm, now, curves)
+      else:
+        self.approach = Approach()
     if source is None:
-      self.reset()
-      return 0
+      self.clear_section()
+      return extra
 
     if source != self.source:
       self.source = source

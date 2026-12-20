@@ -3,7 +3,7 @@ import numpy as np
 from openpilot.cereal import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
-from openpilot.selfdrive.controls.lib.carrot_cruise import longitudinal_targets
+from openpilot.selfdrive.controls.lib.carrot_cruise import brake_trim, decel_only, longitudinal_targets
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.common.params import Params
@@ -73,6 +73,7 @@ class LongControl:
                              k_f=CP.longitudinalTuning.kf, rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
     self.coasting = CruiseCoastingControl()
+    self.parallax_trim = 0.
 
 
     self.params = Params()
@@ -134,6 +135,7 @@ class LongControl:
   def reset(self):
     self.pid.reset()
     self.coasting.reset()
+    self.parallax_trim = 0.
 
   def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState, parallax=None):
 
@@ -187,7 +189,7 @@ class LongControl:
       if (target > 0.0 and percent > 0 and self.CP.openpilotLongitudinalControl and
           0.0 <= t_since_plan <= MAX_PLAN_AGE and
           long_plan.longitudinalPlanSource == 'cruise' and not long_plan.fcw and not should_stop and
-          not CS.brakePressed and not CS.gasPressed and not CS.carrotCruise and parallax is None and
+          not CS.brakePressed and not CS.gasPressed and not CS.carrotCruise and (parallax is None or decel_only(parallax)) and
           abs(long_plan.cruiseTarget - CS.vCruise) < 0.001 and
           not CS.cruiseState.standstill and no_coasting_lead(radarState) and
           math.isfinite(CS.aEgo) and math.isfinite(a_target_ff) and math.isfinite(v_target_now) and
@@ -210,5 +212,8 @@ class LongControl:
       else:
         self.coasting.reset()
 
-    self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
+    self.parallax_trim = (brake_trim(parallax, self.parallax_trim, output_accel, DT_CTRL)
+                          if active and self.long_control_state == LongCtrlState.pid and not should_stop and
+                          0. <= t_since_plan <= MAX_PLAN_AGE and decel_only(parallax) else 0.)
+    self.last_output_accel = np.clip(output_accel - self.parallax_trim, accel_limits[0], accel_limits[1])
     return self.last_output_accel, a_target_ff, j_target_now

@@ -504,7 +504,9 @@ class JetlinkClient:
         if compressed:
           flags |= FLAG
       parts = (warped, packed)
-      if version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
+      if px.V8 and self.spec.sha256 == px.MODEL_SHA:
+        parts = (warped, *px.compact_noo(packed, self.spec))
+      elif version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
         from jetlink.block_codec import encode as encode_block, FLAG as LZ4_FLAG
         block = encode_block(parts)
         if block is not None:

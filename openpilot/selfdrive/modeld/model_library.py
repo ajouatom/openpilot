@@ -24,6 +24,9 @@ def protected_ids():
   protected = {C.effective_id(), C.preferences()['selected']}
   active = C.read_json(C.storage() / 'state.json').get('active') or {}
   protected.update(key for key, entry in C.catalog().items() if entry['egpu']['sha256'] == active.get('sha256'))
+  # Never evict the base PKL or shared Parallax engine through an alias.
+  if protected.intersection({'springbock', 'springbock-noo-v8'}):
+    protected.update({'springbock', 'springbock-noo-v8'})
   return protected
 
 

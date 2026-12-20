@@ -1,12 +1,31 @@
 """Use a fresh optional Carrot Cruise candidate only inside normal control permissions."""
 import math
 
+from openpilot.selfdrive.car.parallax_auto import CROSSING, DECEL_ONLY, REQUESTS, SECTION
+
+
+def decel_only(action):
+  return getattr(action, 'parallaxMode', 0) == 3 and action.parallaxSection in DECEL_ONLY
+
+
+def uses_steering(action):
+  return action is not None and (action.parallaxMode == 2 or
+                                 (action.parallaxMode == 3 and action.parallaxSection in (SECTION, CROSSING)))
+
+
+def brake_trim(action, previous, output, dt):
+  # Only trim the normal PID result. Never feed back a modified speed, integral or stop request.
+  if not decel_only(action) or action.parallaxAcceleration >= 0.:
+    return 0.
+  return min(.35, previous + .5 * dt, max(0., output - action.parallaxAcceleration))
+
 
 def candidate(sm, cs, enabled, now, params):
   model = sm['modelV2']
   action = model.action
   if action.parallaxMode == 3:
-    if (getattr(cs, 'parallaxAutoState', 0) != 1 or cs.steeringPressed or cs.cruiseCancelState or
+    if (action.parallaxSection not in REQUESTS or cs.parallaxAutoState != action.parallaxSection or
+        cs.steeringPressed or cs.cruiseCancelState or cs.brakeHoldActive or cs.parkingBrake or
         cs.activateCruise < 0 or str(cs.gearShifter) != 'drive' or not cs.canValid):
       return None
   elif cs.carrotCruise <= 0 or action.parallaxMode not in (1, 2):
@@ -19,12 +38,20 @@ def candidate(sm, cs, enabled, now, params):
       not 0 <= now - model.timestampEof * 1e-9 < .20 or
       not -3.5 <= action.parallaxAcceleration <= 2. or not math.isfinite(action.parallaxCurvature)):
     return None
+  if action.parallaxMode == 3 and action.parallaxSection != SECTION:
+    plan = sm['longitudinalPlan']
+    if (cs.standstill or cs.leftBlinker or cs.rightBlinker or plan.fcw or plan.shouldStop or
+        plan.trafficState == 1 or plan.signalAssistAction == 1 or plan.signalObservationColor in (1, 3)):
+      return None
+    if decel_only(action) and (not 25 <= cs.vEgo * 3.6 < 82 or not math.isfinite(plan.aTarget) or action.parallaxShouldStop or
+                               action.parallaxCurvature != 0 or not action.parallaxAcceleration < min(0., plan.aTarget)):
+      return None
   return action
 
 
 def longitudinal_targets(action, speed, accel, velocity, stop):
   # Keep stronger braking, speed constraints, stop requests and existing jerk controls.
-  if action is None:
+  if action is None or decel_only(action):
     return accel, velocity, stop
   target = min(accel, action.parallaxAcceleration)
   if target < accel:

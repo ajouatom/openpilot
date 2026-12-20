@@ -1,4 +1,5 @@
 """Native camera warp and a guarded switch between local and Jetlink inference."""
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import time
 import numpy as np
 
 from openpilot.selfdrive.modeld.jetlink.link import ClientConnection, SPEC, FAULT, state
+from jetlink import parallax_wire as px
 from openpilot.selfdrive.modeld.jetlink.prepare import WarpPreparation
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name, parse_outputs
 from openpilot.selfdrive.modeld.jetlink.inputs import fill_inputs
@@ -42,6 +44,7 @@ def warm_parent_qcom(width, height, inputs):
   size = get_nv12_info(width, height)[3]
   frames = {name: Tensor(np.zeros(size, np.uint8), device='QCOM').realize() for name in ('frame', 'big_frame')}
   warp(**inputs, **frames).numpy()
+  return frames
 
 
 class Warp:
@@ -78,6 +81,15 @@ class Warp:
     from openpilot.selfdrive.modeld.jetlink.warp import validated_warp
     self.run_warp = validated_warp(self.run_warp, NV12Frame(width, height, *get_nv12_info(width, height)),
                                    self.transforms, self.inputs, SPEC.frame_skip, HARDWARE.get_device_type())
+
+  def prime(self, frames):
+    # A different process validated the pixels. Exercise this restored JIT's
+    # first dispatch and its completion fence on private QCOM allocations.
+    started = time.monotonic()
+    result = self.run_warp(**self.inputs, **frames)
+    submitted = time.monotonic()
+    self.read_result(result, np.empty(SPEC.warped_shape, np.uint8))
+    return (submitted - started) * 1000, (time.monotonic() - submitted) * 1000
 
   def save_prepared(self, path, width, height):
     from tinygrad import Tensor
@@ -152,12 +164,33 @@ class Warp:
     return output
 
 
+def _prime_worker_init():
+  if hasattr(os, 'sched_setscheduler'):
+    os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+    os.sched_setaffinity(0, {0, 1, 2})
+
+
+def prime_restored_warp(size, prepared, inputs, frames):
+  """Only Scarab has a separate GPU process. The adapter stays private until completion."""
+  warp = Warp(*size, prepared=prepared, input_buffers=inputs)
+  timings = warp.prime(frames)
+  navigation = None
+  if px.V8:
+    from openpilot.selfdrive.modeld.jetlink.noo_v8 import Navigation
+    navigation = Navigation()
+  return warp, navigation, timings
+
+
 class JoiningModel:
   warp_cache_enabled = False
   refresh_warp_cache = False
   prewarm_allowed = False
   prewarming = False
   prewarm_attempted = False
+  priming = None
+  primed_noo = None
+  camera_frame = None
+
   def __init__(self, small, width, height):
     from openpilot.selfdrive.modeld.parse_model_outputs import Parser
     from openpilot.system.hardware import HARDWARE
@@ -170,7 +203,13 @@ class JoiningModel:
     # Keep small NPY-only inputs ready, independent of the local model's buffers.
     self.warp_inputs = make_warp_inputs()
     if getattr(small, 'isolated_runtime', False):
-      warm_parent_qcom(width, height, self.warp_inputs[1])
+      frames = warm_parent_qcom(width, height, self.warp_inputs[1])
+      if self.phase_enabled:
+        # Reuse the dummy buffers and create the thread before the first live
+        # frame. No dummy allocation or thread migration on the handoff path.
+        self.prime_frames = frames
+        self.prime_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='jetlink-prime')
+        self.prime_pool.submit(_prime_worker_init).result()
     self.preparation = None
     self.parser = Parser()
     self.client = None
@@ -195,6 +234,7 @@ class JoiningModel:
     self.last_slow_log = 0.
 
   def update(self, sm, metadata):
+    self.camera_frame = getattr(metadata, 'frame_id', None)
     self.source_sof = metadata.timestamp_sof if self.phase_enabled else 0
     now = time.monotonic()
     self.join_allowed = may_join(now, {k: sm[k] for k in ('carState', 'selfdriveState', 'carControl')},
@@ -206,8 +246,8 @@ class JoiningModel:
     if now >= self.next_status:
       self.ready = state().get('state') == 'ready'
       record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
-                'nav_model': 'nav_map' in self.spec.input_shapes,
-                'error': self.error, 'updated': now, 'warp_preparing': self.preparation is not None,
+                'nav_model': 'nav_map' in self.spec.input_shapes or (px.V8 and self.spec.sha256 == PARALLAX_SHA),
+                'error': self.error, 'updated': now, 'warp_preparing': self.preparation is not None or self.priming is not None,
                 'execution': {'cpu_overlap': os.getenv('JETLINK_CPU_OVERLAP', '1') != '0',
                               'shared_input': getattr(self.client, 'shared', None) is not None,
                               'compact_reply': self.spec.sha256 == PARALLAX_SHA or bool(getattr(self.client, 'project_output', False))}}
@@ -235,7 +275,7 @@ class JoiningModel:
     from openpilot.common.swaglog import cloudlog
     # The low-priority isolated worker needs the camera dimensions, not a USB
     # session. Never install its result or create a client before normal admission.
-    if (self.warp is None and self.preparation is None and not self.ready and self.prewarm_allowed
+    if (self.warp is None and self.priming is None and self.preparation is None and not self.ready and self.prewarm_allowed
         and not self.prewarm_attempted and self.small_runs >= 3 and time.monotonic() >= self.next_join
         and os.getenv('JETLINK_WARP_EARLY', '1') == '1'):
       self.prewarm_attempted = True
@@ -255,7 +295,20 @@ class JoiningModel:
     if self.preparation is not None and not self.ready and not self.prewarming:
       self.preparation.close()
       self.preparation = None
-    if self.warp is None and self.small_runs >= 3 and self.ready and self.join_allowed and time.monotonic() >= self.next_join:
+    if self.priming is not None and self.priming.done():
+      try:
+        self.warp, self.primed_noo, timings = self.priming.result()
+        self.prime_pool.shutdown(wait=False)
+        self.prime_frames = self.prime_pool = None
+        cloudlog.warning('Jetlink modeld warp primed camera=%s submit/read ms %.2f/%.2f', self.camera_frame, *timings)
+      except Exception as exc:
+        self.refresh_warp_cache = True
+        self.error = str(exc)
+        self.next_join = time.monotonic() + 30
+        cloudlog.exception('Jetlink warp prime failed; retaining internal model')
+      self.priming = None
+    if (self.warp is None and self.priming is None and self.small_runs >= 3 and self.ready and
+        self.join_allowed and time.monotonic() >= self.next_join):
       try:
         if self.preparation is None:
           cloudlog.warning('Jetlink warp preparation starting after %d internal outputs', self.small_runs)
@@ -263,14 +316,19 @@ class JoiningModel:
                                             refresh_cache=self.refresh_warp_cache)
         if self.preparation.future.done():
           prepared, seconds = self.preparation.future.result()
-          started = time.monotonic()
-          self.warp = Warp(*self.warp_size, prepared=prepared, input_buffers=self.warp_inputs)
+          if getattr(self.small, 'isolated_runtime', False) and self.phase_enabled:
+            # No camera borrow and no worker wakeup on the warmup thread.
+            # Continue normal local inference and recheck admission every frame.
+            self.priming = self.prime_pool.submit(prime_restored_warp, self.warp_size, prepared, self.warp_inputs,
+                                                    self.prime_frames)
+            cloudlog.warning('Jetlink warp prime started camera=%s', self.camera_frame)
+          else:
+            self.warp = Warp(*self.warp_size, prepared=prepared, input_buffers=self.warp_inputs)
+            cloudlog.warning('Jetlink warp install input/restore/cpu seconds: %s', getattr(self.warp, 'init_timings', ()))
           cache_status = self.preparation.cache_status
           self.preparation = None
           self.refresh_warp_cache = False
-          cloudlog.warning('Jetlink warp prepared in %.3fs; installed in %.3fs; cache=%s',
-                           seconds, time.monotonic() - started, cache_status)
-          cloudlog.warning('Jetlink warp install input/restore/cpu seconds: %s', getattr(self.warp, 'init_timings', ()))
+          cloudlog.warning('Jetlink warp prepared in %.3fs; cache=%s', seconds, cache_status)
       except Exception as exc:
         cloudlog.exception('Jetlink warp preparation failed; retaining internal model')
         if self.preparation is not None:
@@ -295,9 +353,16 @@ class JoiningModel:
           self.packed = np.zeros(self.spec.wire_packed_nelem, np.float32)
           fields = np.split(self.packed[:self.spec.packed_nelem], np.cumsum(self.spec.packed_sizes[:-1]))
           self.views = {name: a.reshape(shape) for (name, shape), a in zip(self.spec.packed_shapes.items(), fields, strict=True)}
+          if px.V8 and self.spec.sha256 == PARALLAX_SHA:
+            from openpilot.selfdrive.modeld.jetlink.noo_v8 import Navigation
+            self.noo, self.primed_noo = self.primed_noo or Navigation(), None
+            self.views.update(self.noo.views)
           self.prev_desire[:] = 0
           self.reset = True
       except Exception as exc:
+        if self.client is not None:
+          self.client.close()
+          self.client = None
         self.connection = None
         self.error = str(exc)
         self.next_join = time.monotonic() + 5
@@ -312,7 +377,10 @@ class JoiningModel:
           if self.spec.sha256 == PARALLAX_SHA:
             pending, self.parallax_input = self.parallax_input, None
             sample = pending() if pending is not None else None
-            self.packed[self.spec.packed_nelem:] = 0 if sample is None else sample
+            wire = self.packed[self.spec.packed_nelem:]
+            wire[:px.MOTION] = 0 if sample is None else sample
+            if px.V8:
+              self.noo.pack(wire, getattr(self, 'nav_metadata', None), self.noo_motion)
 
         if os.getenv('JETLINK_CPU_OVERLAP', '1') == '0':
           prepare()
@@ -327,13 +395,20 @@ class JoiningModel:
         if 'prev_feat' in self.views:
           self.views['prev_feat'][:] = result[self.spec.output_slices['hidden_state']]
         if not self.active:
-          cloudlog.warning('Jetlink active: %s %s', model_name(self.spec), self.spec.sha256)
+          timings = getattr(self.warp, 'timings', (0., 0., 0.))
+          cloudlog.warning('Jetlink active: %s %s camera=%s prepare/submit/read/roundtrip ms %.2f/%.2f/%.2f/%.2f',
+                           model_name(self.spec), self.spec.sha256, self.camera_frame, *(v*1000 for v in timings), (replied-warped)*1000)
           self.active = True
           self.error = ''
           self.next_status = 0
         # As in the generic eGPU runtime, run the full recurrent graph for each
         # received pair. Camera gaps still propagate unchanged into pose validity.
+        correction = None
+        if px.V8 and self.spec.sha256 == PARALLAX_SHA:
+          correction = self.noo.predict(result)
         parsed = parse_outputs(self.parser, self.spec, result)
+        if correction is not None:
+          parsed['_noo'] = correction
         if os.getenv('SEND_RAW_PRED'):
           parsed['raw_pred'] = result.copy()
         finished = time.monotonic()
