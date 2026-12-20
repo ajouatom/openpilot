@@ -2,7 +2,7 @@
 
 [한국어](#한국어) · [English](#english) · [简体中文](#简体中文)
 
-[사용 설명서](https://g4iwnl.gitbook.io/carrotpilot) · [CarrotPilot Wiki](https://github.com/ajouatom/openpilot/wiki)
+[주요 업데이트](CHANGELOG.md) · [사용 설명서](https://g4iwnl.gitbook.io/carrotpilot) · [CarrotPilot Wiki](https://github.com/ajouatom/openpilot/wiki)
 
 ![carrotpilot](https://github.com/user-attachments/assets/4d80d256-7e66-4473-a289-04a50733b7e0)
 

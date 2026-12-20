@@ -1,5 +1,14 @@
 # Repository memory
 
+## Public update log
+
+- Before publishing to `carrot-wip`, review the release against the last public version. For substantial user-facing changes, update the root `CHANGELOG.md` in the same release. Keep the README link working.
+- Write in Korean, newest first, using the public release date in Korea. Group related commits into one short heading with a brief explanation of what users will notice. Mention affected devices, prerequisites, changed defaults or buttons, required restarts and experimental status when relevant. Link to an existing guide for details.
+- Include major features, important behavior changes, significant compatibility changes and fixes that materially affect users. Skip routine tuning, minor UI edits, refactors, tests, packaging bumps, repeated version pins and internal work. If nothing qualifies, leave the log unchanged.
+- Check each entry against the public diff. Exclude private vehicle experiments and unpublished features. Distinguish offline models from versions users can run. Never auto-post to Discord as part of this rule.
+
+## Project notes
+
 - 2026-12-18: Restore only the manual right lane indication's 2.5 m clearance
   from right boundary to road edge at samples 0/4/8. Check at request time,
   preserving intent and active holds. Full approach gating lost 12 requests
