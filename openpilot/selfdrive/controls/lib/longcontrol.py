@@ -187,7 +187,7 @@ class LongControl:
       if (target > 0.0 and percent > 0 and self.CP.openpilotLongitudinalControl and
           0.0 <= t_since_plan <= MAX_PLAN_AGE and
           long_plan.longitudinalPlanSource == 'cruise' and not long_plan.fcw and not should_stop and
-          not CS.brakePressed and not CS.gasPressed and not CS.carrotCruise and
+          not CS.brakePressed and not CS.gasPressed and not CS.carrotCruise and parallax is None and
           abs(long_plan.cruiseTarget - CS.vCruise) < 0.001 and
           not CS.cruiseState.standstill and no_coasting_lead(radarState) and
           math.isfinite(CS.aEgo) and math.isfinite(a_target_ff) and math.isfinite(v_target_now) and

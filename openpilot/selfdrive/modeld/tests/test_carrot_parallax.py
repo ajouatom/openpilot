@@ -60,9 +60,12 @@ def test_local_experiment_uses_exact_boot_pin(tmp_path, monkeypatch):
   assert not policy.prepare(None)
 
 
-@pytest.mark.parametrize('mode', [0, 1, 2, 3])
+@pytest.mark.parametrize('mode', [0, 1, 2, 3, 4])
 def test_real_policy(monkeypatch, mode):
   sm = state()
+  if mode == 3:
+    sm['carState'].carrotCruise = 0
+    sm['carState'].parallaxAutoState = 1
   reference = ParallaxRunner()
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
@@ -84,10 +87,10 @@ def test_real_policy(monkeypatch, mode):
     action = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=.5)
     policy.publish(outputs, action, mode, sm, meta, meta, True, now - .035)
     assert action.desiredAcceleration == .5 and action.desiredCurvature == pytest.approx(.001)
-    if mode in (1, 2) and i >= 30:
+    if mode in (1, 2, 3) and i >= 30:
       assert action.parallaxMode == mode
       assert action.parallaxAcceleration == pytest.approx(pred.acceleration)
-      assert action.parallaxCurvature == pytest.approx(pred.curvature if mode == 2 else 0.)
+      assert action.parallaxCurvature == pytest.approx(pred.curvature if mode in (2, 3) else 0.)
       assert action.parallaxShouldStop == pred.should_stop
     else:
       assert action.parallaxMode == 0
@@ -188,29 +191,30 @@ def test_stationary_filter_residue(speed, standstill, gear, raw, accepted):
     assert sample is None
 
 
-@pytest.mark.parametrize('blocked', ['gasPressed', 'brakePressed', 'softHoldActive', 'carrotCruise'])
+@pytest.mark.parametrize('blocked', ['gasPressed', 'brakePressed', 'softHoldActive', 'carrotCruise', 'parallaxAutoState'])
 def test_passive_context_never_supplies_control(blocked):
   sm = state()
   cs = sm['carState']
+  mode = 3 if blocked == 'parallaxAutoState' else 2
   cs.gearShifter = 'drive'
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   row = np.zeros(spec.output_nelem, np.float32)
   for i in range(37):
-    setattr(cs, blocked, int(i >= 35) if blocked == 'carrotCruise' else i < 35)
+    setattr(cs, blocked, int(i >= 35) if blocked in ('carrotCruise', 'parallaxAutoState') else i < 35)
     ts = 20_000_000_000 + i * 50_000_000
     now = ts / 1e9 + .06
     sm.tick(now)
     meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
-    sample = policy.request(2, sm, meta, meta, True, now)
+    sample = policy.request(mode, sm, meta, meta, True, now)
     assert sample[0] == (0 if i < 35 else 2)
     reply = host.reply(row, sample, np.array([1., 0.]))
     if i < 35:
       assert not np.any(reply[px.PREFIX:])
-      assert not policy.eligible(2, sm, meta, meta, True, now)
+      assert not policy.eligible(mode, sm, meta, meta, True, now)
     else:
       assert reply[px.PREFIX] == 2
   assert policy.request(0, sm, meta, meta, True, now) is None
-  assert policy.request(2, sm, meta, meta, True, now + .5) is None
+  assert policy.request(mode, sm, meta, meta, True, now + .5) is None
   assert not host.reply(row, np.zeros(px.MOTION, np.float32), np.array([1., 0.]))[px.PREFIX:].any()
   assert host.runner.context.last_frame_id is None

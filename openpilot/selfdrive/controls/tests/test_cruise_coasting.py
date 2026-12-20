@@ -184,7 +184,7 @@ def test_no_integral_windup_and_no_extra_positive_acceleration(control):
 
 
 @pytest.mark.parametrize('veto', ['leadOne', 'leadTwo', 'leadCutInRisk', 'source', 'fcw', 'gas', 'brake',
-                                  'carrot', 'stale', 'target_change', 'disabled', 'negative_limit'])
+                                  'carrot', 'parallax_auto', 'stale', 'target_change', 'disabled', 'negative_limit'])
 def test_new_veto_restores_braking_without_coasting_delay(control, veto):
   c = control()
   cs, plan, radar = inputs()
@@ -211,7 +211,8 @@ def test_new_veto_restores_braking_without_coasting_delay(control, veto):
   elif veto == 'negative_limit':
     limits = (-3.5, -.1)
   plan.aTarget = -1.0
-  out, _, _ = c.update(True, cs, plan, limits, age, radar)
+  action = SimpleNamespace(parallaxAcceleration=-.5, parallaxShouldStop=False) if veto == 'parallax_auto' else None
+  out, _, _ = c.update(True, cs, plan, limits, age, radar, action)
   assert out == pytest.approx(plan.vTargetNow - cs.vEgo + plan.aTarget)
   assert c.coasting.correction == 0
 

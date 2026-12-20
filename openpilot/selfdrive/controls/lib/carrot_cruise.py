@@ -5,7 +5,13 @@ import math
 def candidate(sm, cs, enabled, now, params):
   model = sm['modelV2']
   action = model.action
-  if (not enabled or cs.carrotCruise <= 0 or action.parallaxMode not in (1, 2) or
+  if action.parallaxMode == 3:
+    if (getattr(cs, 'parallaxAutoState', 0) != 1 or cs.steeringPressed or cs.cruiseCancelState or
+        cs.activateCruise < 0 or str(cs.gearShifter) != 'drive' or not cs.canValid):
+      return None
+  elif cs.carrotCruise <= 0 or action.parallaxMode not in (1, 2):
+    return None
+  if (not enabled or
       cs.brakePressed or cs.gasPressed or cs.softHoldActive or
       params.get_int('CarrotCruiseMode') != action.parallaxMode or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.logMonoTime[k] * 1e-9 < .15

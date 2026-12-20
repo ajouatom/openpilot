@@ -209,7 +209,7 @@ class Controls:
 
     if not CC.latActive:
       new_desired_curvature = self.curvature
-    elif parallax is not None and parallax.parallaxMode == 2:
+    elif parallax is not None and parallax.parallaxMode in (2, 3):
       new_desired_curvature = parallax.parallaxCurvature
     elif self.is_vw_meb:
       # VW MEB(ID.4/ID.5): 기본은 레인리스(raw 모델곡률 = infiniteCable2 동일).
