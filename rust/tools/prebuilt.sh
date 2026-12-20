@@ -9,7 +9,9 @@
 # device_build.sh compiles on the device as before.
 #
 #   prebuilt.sh fetch ROOT STORE COMMIT WAIT   download into STORE/prebuilt/COMMIT,
-#                                              waiting up to WAIT s for the network
+#                                              waiting up to WAIT s for the network;
+#                                              1 = this commit has none, 3 = not
+#                                              reachable, 4 = download interrupted
 #   prebuilt.sh install ROOT STORE COMMIT      move the download into ROOT/rust/bin
 #   prebuilt.sh pack ROOT OUTPUT COMMIT BUILT  (runner) manifest + <binary>.zst
 #
@@ -44,26 +46,27 @@ fetch() {
   local root=$1 store=$2 commit=$3 wait=${4:-0}
   [[ $commit =~ ^[0-9a-f]{40}$ && $wait =~ ^[0-9]+$ ]] || return 2
   local top=$store/prebuilt dir=$store/prebuilt/$commit url=$base/prebuilt-$commit
-  lock "$top" || { echo 'Prebuilt runtime: download busy'; return 1; }
+  lock "$top" || { echo 'Prebuilt runtime: download busy'; return 4; }
   [[ -f $dir/.complete ]] && return 0
   local old
   for old in "$top"/*; do
     [[ -d $old && $old != "$dir" ]] && rm -rf -- "$old"
   done
   mkdir -p "$dir" || return 1
-  local deadline=$(($(uptime_s) + wait)) rc
+  local deadline=$(($(uptime_s) + wait)) rc http
   while :; do
-    curl -fsSL --connect-timeout 5 --max-time 30 -o "$dir/manifest.tmp" "$url/manifest"
+    http=$(curl -fsSL --connect-timeout 5 --max-time 30 -w '%{http_code}' -o "$dir/manifest.tmp" "$url/manifest")
     rc=$?
     (( rc == 0 )) && break
-    if (( rc == 22 )); then
+    # Only 404 says there is none; a busy or failing server is tried again.
+    if (( rc == 22 )) && [[ $http == 404 ]]; then
       echo "No prebuilt runtime for ${commit:0:9}"
       rm -rf -- "$dir"
       return 1
     fi
     if (( $(uptime_s) >= deadline )); then
       echo "Prebuilt runtime not reachable (curl $rc)"
-      return 1
+      return 3
     fi
     sleep 3
   done
@@ -87,11 +90,11 @@ fetch() {
     echo "Downloading $count/$total $name"
     expected=$(awk -v n="$name" '$3 == n {print $1}' "$dir/manifest")
     if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 900 "$url/$name.zst" |
-      zstd -dcq > "$dir/.$name.tmp" ||
+      unzstd_stream > "$dir/.$name.tmp" ||
       [[ $(digest "$dir/.$name.tmp") != "$expected" ]]; then
       rm -f -- "$dir/.$name.tmp"
       echo "Prebuilt $name failed to download"
-      return 1
+      return 4
     fi
     chmod 755 "$dir/.$name.tmp" && mv "$dir/.$name.tmp" "$dir/$name" || return 1
   done
