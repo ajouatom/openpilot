@@ -13,6 +13,7 @@ from . import (
   intro,
   mapbox_tokens,
   navigation,
+  obd_diag,
   params,
   screenrecord,
   settings,
@@ -41,6 +42,7 @@ def register_all(app: web.Application) -> None:
   assistant_settings.register(app)
   assistant_tools.register(app)
   bluetooth.register(app)
+  obd_diag.register(app)
   static.register(app)
   intro.register(app)
   carrot_navi.register(app)

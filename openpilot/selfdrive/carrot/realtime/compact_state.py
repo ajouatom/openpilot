@@ -183,6 +183,12 @@ TPMS_SCHEMA = (
   ("rr", "f32"),
 )
 
+# BLE OBD dongle (obdd) per-tire read, FL FR RL RR; obdd empties the list once the read is older than 40 s.
+OBD_TIRE_SCHEMA = (
+  ("pressurePsi", "f32"),
+  ("temperatureC", "f32"),
+)
+
 
 # This is deliberately a display schema, not a second cereal transport. Every
 # field consumed by Carrot Vision is retained, while unused model tensors and
@@ -430,6 +436,16 @@ SERVICE_SCHEMAS: dict[str, tuple[int, tuple[tuple[Any, ...], ...]]] = {
     ("posenetOK", "bool"),
     ("sensorsOK", "bool"),
     ("timestamp", "u64"),
+  )),
+  # 1 Hz, drive HUD OBD badge only. The native encoder has no id 22 and falls back to this schema.
+  "obdData": (22, (
+    ("connected", "bool"),
+    ("tires", ("struct_list", OBD_TIRE_SCHEMA)),
+    ("battTempMax", "text"),  # text keeps NaN (non-EV / not read) apart from a real 0 degC; f32 would send 0
+    ("packVoltage", "text"),
+    ("packPower", "text"),  # kW, + driving / - regen; 0 kW is a real value, so NaN must stay NaN
+    ("availDischargePower", "text"),  # BMS limits, kW
+    ("availChargePower", "text"),
   )),
 }
 

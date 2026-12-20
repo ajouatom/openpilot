@@ -172,6 +172,7 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverPreview(compact=True)
     self._confidence_ball = ConfidenceBall()
+    self._side_shown = False  # last frame was settled on this screen while onroad (side column label trigger)
     self._traffic_light = TrafficLight()
     self._offroad_label = UnifiedLabel("start the car to\nuse openpilot", 54, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
@@ -216,8 +217,15 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
-    if not self._bookmark_icon.interacting():
-      super()._handle_mouse_release(mouse_pos)
+    if self._bookmark_icon.interacting():
+      return
+    # owner 12-12: with the OBD dongle connected the first tap names the side numbers for 5 s and stays here; a tap while
+    # they show (or without the dongle) goes home as before
+    sm = ui_state.sm
+    if (ui_state.started and ui_state.obd_ble_dongle and sm.alive['obdData'] and sm['obdData'].connected and
+        self._hud_renderer.show_side_labels()):
+      return
+    super()._handle_mouse_release(mouse_pos)
 
   def _render(self, _):
     # plotMode 갱신(가끔 파일 읽기)은 drawTime 창 밖에서 — total을 오염시키지 않는다
@@ -304,6 +312,13 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
     ds_ms = (time.monotonic() - _t) * 1000.0
     _t = time.monotonic()
+    # Driving screen scrolled in (hand-over after boot, or back from home): name the side numbers once. More than half
+    # in view, not "exactly settled": the scroller can rest a few px off 0, which left the labels out (owner 12-12 video).
+    shown = ui_state.started and abs(self.rect.x) < self.rect.width / 2
+    if shown and not self._side_shown:
+      self._hud_renderer.show_side_labels()
+    self._side_shown = shown
+    self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball
     self._traffic_light.render(self.rect)
     if not self._traffic_light.is_visible():
       self._confidence_ball.render(self.rect)
