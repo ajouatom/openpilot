@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace as NS
 
 import pytest
@@ -12,6 +13,8 @@ class Scene(dict):
   def __init__(self):
     super().__init__(carControl=car.CarControl(enabled=True, longActive=True, latActive=True),
                      carState=car.CarState(canValid=True, gearShifter='drive', vEgo=15.),
+                     livePose=log.LivePose(inputsOK=True, sensorsOK=True, posenetOK=True,
+                                           angularVelocityDevice={'valid': True, 'z': 0.}),
                      longitudinalPlan=log.LongitudinalPlan(trafficState=0, xState=1),
                      carrotMan=NS(externalRouteActive=True, vehicleNaviAtcActive=False,
                                   atcType='turn left', xTurnInfo=1, xDistToTurn=200),
@@ -67,6 +70,109 @@ def test_tbt_without_automatic_turn_control_survives_braking_but_not_a_new_dista
   assert sm.step() == 1
   nav.xDistToTurn = 95
   assert not sm.step()
+
+
+def at_point(kind=1):
+  sm = Scene()
+  nav = sm['carrotMan']
+  nav.xTurnInfo, nav.xDistToTurn = kind, 8
+  nav.atcType = ('turn left', 'turn right', 'fork left', 'fork right')[kind - 1]
+  sm['carState'].vEgo = 6.
+  sm.enter()
+  nav.xDistToTurn = 0
+  return sm
+
+
+@pytest.mark.parametrize('kind,sign', [(1, 1), (2, -1)])
+def test_turn_continues_past_tbt_until_heading_and_wheel_settle(kind, sign):
+  sm = at_point(kind)
+  nav, cs, rotation = sm['carrotMan'], sm['carState'], sm['livePose'].angularVelocityDevice
+  assert sm.step() == 1
+  nav.xDistToTurn = -2
+  for _ in range(9):
+    assert sm.step() == 1
+  cs.steeringAngleDeg, rotation.z = sign * 80., -sign * math.radians(25)
+  nav.xTurnInfo, nav.xDistToTurn, nav.atcType = 2, 300, 'turn right prepare'
+  for _ in range(55):
+    assert sm.step() == 1
+  cs.steeringAngleDeg = 0.
+  for _ in range(12):
+    assert sm.step() == 1
+  rotation.z = 0.
+  for _ in range(8):
+    assert sm.step() == 1
+  cs.steeringAngleDeg = sign * 25.
+  assert sm.step() == 1
+  cs.steeringAngleDeg = 0.
+  for _ in range(10):
+    assert sm.step() == 1
+  sm.step()
+  assert not sm.step()
+
+
+@pytest.mark.parametrize('speed,turning,limit', [(6., False, 1.5), (15., False, .8), (4., True, 8.), (13., True, 5.)])
+def test_turn_exit_time_and_distance_limits(speed, turning, limit):
+  sm = at_point()
+  sm['carState'].vEgo = speed
+  if turning:
+    sm['carState'].steeringAngleDeg = 65.
+    sm['livePose'].angularVelocityDevice.z = -.25
+  start = sm.now + .05
+  for _ in range(180):
+    if not sm.step():
+      break
+  assert limit - .001 <= sm.now - start <= limit + .051
+  assert not sm.step()
+
+
+def test_tbt_zero_crossing_jitter_cannot_restart_the_turn_timer():
+  sm = at_point()
+  for i in range(34):
+    sm['carrotMan'].xDistToTurn = i % 2
+    sm.step()
+  assert not sm.auto.active
+
+
+@pytest.mark.parametrize('condition', ['stale', 'invalid', 'brake', 'cancel', 'stopped', 'opposite', 'nan', 'off_route', 'lfa'])
+def test_turn_extension_has_no_priority_over_vetoes(condition):
+  sm = at_point()
+  cs = sm['carState']
+  cs.steeringAngleDeg = 80.
+  sm['livePose'].angularVelocityDevice.z = -.2
+  assert sm.step() == 1
+  if condition == 'invalid':
+    sm['livePose'].sensorsOK = False
+  elif condition == 'brake':
+    cs.brakePressed = True
+  elif condition == 'cancel':
+    sm['carrotMan'].atcType = 'turn left canceled'
+  elif condition == 'stopped':
+    cs.standstill = True
+  elif condition == 'opposite':
+    cs.steeringAngleDeg = -60.
+  elif condition == 'nan':
+    sm['livePose'].angularVelocityDevice.z = math.nan
+  elif condition == 'off_route':
+    sm['carrotMan'].externalRouteActive = False
+  elif condition == 'lfa':
+    sm.auto.toggle_pause()
+  assert sm.step('livePose' if condition == 'stale' else None) != 1
+  assert sm.step() != 1
+
+
+@pytest.mark.parametrize('kind,direction', [(3, 'left'), (4, 'right')])
+def test_fork_exit_only_follows_a_matching_lane_change(kind, direction):
+  sm = at_point(kind)
+  meta = sm['modelV2'].meta
+  meta.laneChangeDirection = direction
+  for phase in ('laneChangeStarting', 'laneChangeFinishing', 'off'):
+    meta.laneChangeState = phase
+    assert sm.step() == (phase != 'off')
+  for phase, side, stale in [('preLaneChange', direction, None), ('laneChangeStarting', 'none', None),
+                             ('laneChangeFinishing', direction, 'modelV2')]:
+    sm = at_point(kind)
+    sm['modelV2'].meta.laneChangeState, sm['modelV2'].meta.laneChangeDirection = phase, side
+    assert not sm.step(stale)
 
 
 def test_interrupted_approach_needs_new_confirmation():
