@@ -1,6 +1,7 @@
 import time
 import numpy as np
 import pyray as rl
+from openpilot.selfdrive.ui.onroad.horn_indicator import draw_horn
 from openpilot.cereal import messaging, car, log
 from msgq.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -292,6 +293,8 @@ class AugmentedRoadView(CameraView):
     _t = time.monotonic()
     self._hud_renderer.render(self._content_rect)
     self._vision_renderer.render(self._content_rect)
+    if ui_state.parallax_horn and not self._suppress_camera_for_cluster and alert_to_render is None and road_view_mode in (0, 1):
+      draw_horn(ui_state, self._content_rect)
     hud_ms = (time.monotonic() - _t) * 1000.0
     if ui_state.started:
       _t = time.monotonic()
