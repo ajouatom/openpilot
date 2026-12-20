@@ -4,13 +4,13 @@ from types import SimpleNamespace as NS
 import pytest
 
 from openpilot.cereal import car, log
-from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
+from openpilot.selfdrive.car.parallax_auto import OFF, READY, SECTION, ParallaxAuto
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate
 from openpilot.selfdrive.modeld.parallax import policy
 
 
 class Scene(dict):
-  def __init__(self):
+  def __init__(self, armed=True):
     super().__init__(carControl=car.CarControl(enabled=True, longActive=True, latActive=True),
                      carState=car.CarState(canValid=True, gearShifter='drive', vEgo=15.),
                      livePose=log.LivePose(inputsOK=True, sensorsOK=True, posenetOK=True,
@@ -23,14 +23,17 @@ class Scene(dict):
     self.alive = dict(self.valid)
     self.seen = dict(self.valid)
     self.auto = ParallaxAuto()
+    if armed:
+      self.auto.toggle_pause()
     self.now = 10.
 
-  def step(self, stale=None):
+  def step(self, stale=None, *, published=False):
     self.now += .05
     self.logMonoTime = {key: int((self.now - (1 if key == stale else 0)) * 1e9) for key in self}
     self.recv_time = dict.fromkeys(self, self.now)
     cs = self['carState']
-    cs.parallaxAutoState = self.auto.update(cs, self, self.now)
+    select = self.auto.state if published else self.auto.update
+    cs.parallaxAutoState = select(cs, self, self.now)
     assert cs.activateCruise == cs.carrotCruise == 0
     return cs.parallaxAutoState
 
@@ -39,6 +42,60 @@ class Scene(dict):
     for _ in range(5):
       self.step()
     assert self.auto.active
+
+
+@pytest.mark.parametrize('trigger', ['signal', 'turn'])
+def test_lfa_ready_cycle_and_reboot(trigger):
+  sm = Scene(armed=False)
+  cs, cc, nav, plan = sm['carState'], sm['carControl'], sm['carrotMan'], sm['longitudinalPlan']
+  if trigger == 'turn':
+    nav.xDistToTurn = 45
+  else:
+    plan.trafficState, plan.xState = 1, 3
+  for _ in range(12):
+    assert sm.step(published=True) == OFF
+    assert not policy.engaged(cs, 3)
+
+  cc.enabled = cc.longActive = False
+  sm.auto.toggle_pause()
+  for _ in range(10):
+    assert sm.step(published=True) == READY
+    assert not policy.engaged(cs, 3)
+  cc.enabled = cc.longActive = True
+  assert sm.step(published=True) == READY
+  for _ in range(5):
+    sm.step(published=True)
+  assert cs.parallaxAutoState == SECTION and policy.engaged(cs, 3)
+  assert sm.step('longitudinalPlan', published=True) == READY
+  assert not policy.engaged(cs, 3)
+  for _ in range(6):
+    sm.step(published=True)
+  assert cs.parallaxAutoState == SECTION
+  nav.xDistToTurn, plan.trafficState = 200, 0
+  assert sm.step(published=True) == READY
+  sm.auto.toggle_pause()
+  assert sm.step(published=True) == OFF
+  sm.auto.toggle_pause()
+  assert sm.step(published=True) == READY
+  sm.auto = ParallaxAuto()
+  assert sm.step(published=True) == OFF
+
+
+def test_lfa_off_blocks_previous_model_reply():
+  sm = Scene()
+  sm['carrotMan'].xDistToTurn = 60
+  sm.enter()
+  cs, model = sm['carState'], sm['modelV2']
+  model.timestampEof = int((sm.now - .03) * 1e9)
+  model.action.parallaxMode = 3
+  params = NS(get_int=lambda _: 3)
+  assert candidate(sm, cs, True, sm.now, params) is not None
+  sm.auto.toggle_pause()
+  assert sm.step(published=True) == OFF
+  assert candidate(sm, cs, True, sm.now, params) is None
+  sm.auto.toggle_pause()
+  assert sm.step(published=True) == READY
+  assert candidate(sm, cs, True, sm.now, params) is None
 
 
 @pytest.mark.parametrize('turn,kind', [(1, 'turn left'), (2, 'turn right'), (3, 'fork left'), (4, 'fork right'),

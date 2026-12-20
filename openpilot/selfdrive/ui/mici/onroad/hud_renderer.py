@@ -17,7 +17,8 @@ from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
-from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.multilang import multilang, tr
+from openpilot.selfdrive.car.parallax_auto import OFF, READY, SECTION
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
@@ -914,8 +915,8 @@ class HudRenderer(Widget):
       mode_color = rl.Color(0, 255, 0, 230)
 
     if mode_text:
-      mode_font = 25
-      mode_size = measure_text_cached(self._font_semi_bold, mode_text, mode_font)
+      mode_font = 21 if len(mode_text) > 4 else 25
+      mode_size = measure_text_cached(self._font_display, mode_text, mode_font)
 
       mode_x = panel_x + 5
       mode_y = int(panel_y + panel_h * 0.05 - mode_size.y * 0.5 - 15)
@@ -1114,11 +1115,15 @@ class HudRenderer(Widget):
       return tr("brake hold"), rl.Color(255, 0, 0, 230)
     elif carState.softHoldActive:
       return tr("soft hold"), rl.Color(255, 165, 0, 230)
-    elif getattr(carState, 'parallaxAutoState', 0) == 2:
-      return "PX OFF", rl.Color(255, 165, 0, 230)
-    elif getattr(carState, 'parallaxAutoState', 0) == 1 and ui_state.sm['carControl'].actuators.parallaxActive:
-      return "PX AUTO", rl.Color(0, 255, 0, 230)
-    elif carState.carrotCruise:
+    section = getattr(carState, 'parallaxAutoState', 0)
+    korean = multilang.language == 'ko'
+    if section == OFF:
+      return ("당크 꺼짐" if korean else "PX OFF"), rl.Color(255, 165, 0, 230)
+    if section in (READY, SECTION):
+      if section == SECTION and ui_state.sm['carControl'].actuators.parallaxActive:
+        return ("당크 작동" if korean else "PX AUTO"), rl.Color(0, 255, 0, 230)
+      return ("당크 레디" if korean else "PX READY"), rl.Color(100, 220, 255, 230)
+    if carState.carrotCruise:
       return tr("carrot"), rl.Color(0, 255, 0, 230)
 
     try:

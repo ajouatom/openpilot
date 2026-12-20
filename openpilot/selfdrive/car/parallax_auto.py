@@ -1,6 +1,9 @@
 """Select a section for mode 3. Never issue cruise, steering or turn-signal commands."""
 import math
 
+# carState.parallaxAutoState. Only SECTION is a control request. Keep 6 for compatibility with recorded drives.
+SECTION, OFF, READY = 1, 2, 6
+
 
 def fresh(sm, key, now, limit):
   return (sm.seen[key] and sm.valid[key] and sm.alive[key] and
@@ -71,7 +74,7 @@ class ManeuverExit:
 
 class ParallaxAuto:
   def __init__(self):
-    self.paused = False
+    self.paused = True
     self.reset()
 
   def reset(self):
@@ -86,9 +89,13 @@ class ParallaxAuto:
     self.paused = not self.paused
     self.reset()
 
+  def state(self, cs, sm, now):
+    # An armed selector can be idle, even with cruise completely disengaged.
+    return self.update(cs, sm, now) or READY
+
   def update(self, cs, sm, now):
     if self.paused:
-      return 2
+      return OFF
     if self.last_update is not None and not 0 <= now - self.last_update < .15:
       self.reset()
     self.last_update = now
@@ -133,4 +140,4 @@ class ParallaxAuto:
       self.since = now
     # Debounce entry, but never extend a stale or canceled request.
     self.active = self.active or now - self.since >= .2
-    return int(self.active)
+    return SECTION if self.active else 0
