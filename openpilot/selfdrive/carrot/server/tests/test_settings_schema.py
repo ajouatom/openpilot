@@ -865,9 +865,17 @@ def test_declared_nonzero_min_and_zero_labels_are_well_formed(params):
 def test_carrot_cruise_mode(params):
   item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
   assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 3, 1)
-  assert item['related'] == ['LfaButtonMode', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  assert item['related'] == ['LfaButtonMode', 'CarrotParallaxV4', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
   assert '당크 레디' in item['descr'] and '부팅 시 꺼짐' in item['descr']
   assert 'PX READY' in item['edescr'] and 'PX READY' in item['cdescr']
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:5]] == ['0:', '1:', '2:', '3:']
     assert 'Jetson' in item[key] and 'Parallax' in item[key]
+
+
+def test_parallax_v4_is_a_separate_opt_in(params):
+  item = next(p for p in params if p['name'] == 'CarrotParallaxV4')
+  assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 1, 1)
+  assert '{"CarrotParallaxV4", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for key in ('descr', 'edescr', 'cdescr'):
+    assert all(word in item[key] for word in ('v3.10.4', 'V4.0.2', 'Springbock', 'Jetson'))

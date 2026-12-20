@@ -136,6 +136,19 @@ def fault_active():
     return False
 
 
+def check_parallax_peer(hello):
+  from jetlink import parallax_wire as px
+  from openpilot.common.big_model_catalog import parallax_profile, parallax_v4_active
+  if hello.get(px.CAPABILITY) != px.SPEC_SHA:
+    raise ValueError('Jetlink daemon lacks Parallax support')
+  if parallax_v4_active():
+    peer = hello.get('peer') or {}
+    profile = parallax_profile()
+    if (not profile or peer.get(px.V4_CAPABILITY) != px.V4_SHA or
+        peer.get('carrot_source_commit') != profile['source_commit']):
+      raise ValueError('Jetson needs the selected signed Parallax V4.0.2 release')
+
+
 class Client:
   def __init__(self, path=SOCKET, timeout=.15):
     self.timeout = timeout
@@ -147,8 +160,8 @@ class Client:
       hello = json.loads(receive(self.sock, time.monotonic() + timeout))
       self.spec = validate_model_spec(ModelSpec.from_dict(hello['spec']))
       from jetlink import parallax_wire as px
-      if self.spec.sha256 == px.MODEL_SHA and hello.get(px.CAPABILITY) != px.SPEC_SHA:
-        raise ValueError('Jetlink daemon lacks Parallax support')
+      if self.spec.sha256 == px.MODEL_SHA:
+        check_parallax_peer(hello)
       self.project_output = (os.getenv('JETLINK_COMPACT_REPLY', '1') != '0' and
                              not os.getenv('SEND_RAW_PRED') and projection.eligible(self.spec) and
                              projection.matches(hello.get(projection.IPC_CAPABILITY)))

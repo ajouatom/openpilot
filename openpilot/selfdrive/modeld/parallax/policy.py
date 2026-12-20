@@ -44,10 +44,10 @@ def eligible(mode, sm, main, extra, calibrated, now):
   return engaged(sm['carState'], mode) and valid_input(mode, sm, main, extra, calibrated, now)
 
 
-def request(mode, sm, main, extra, calibrated, now):
+def request(mode, sm, main, extra, calibrated, now, *, v4=False):
   if not valid_input(mode, sm, main, extra, calibrated, now):
     return None
-  from jetlink.parallax_wire import motion
+  from jetlink.parallax_wire import V4_TAG, motion
   cs = sm['carState']
   if not engaged(cs, mode):
     # Valid history only. A zeroed packet still resets the current stream.
@@ -55,17 +55,21 @@ def request(mode, sm, main, extra, calibrated, now):
   elif mode == 3:
     # The Jetson already supports both axes on wire mode 2.
     mode = 2
-  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
+  return motion(mode + (V4_TAG if v4 else 0), motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
 
 
-def publish(outputs, action, mode, sm, main, extra, calibrated, started):
+def publish(outputs, action, mode, sm, main, extra, calibrated, started, *, v4=False):
   result = outputs.pop('_parallax', None)
   now = time.monotonic()
   if (result is None or not 0 <= now - started < FRAME_BUDGET or
       not eligible(mode, sm, main, extra, calibrated, now)):
     return
   actual, accel, curvature, stop = result
-  if (actual != (2 if mode == 3 else mode) or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
+  expected = 2 if mode == 3 else mode
+  if v4:
+    from jetlink.parallax_wire import V4_TAG
+    expected += V4_TAG
+  if (actual != expected or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
       or (mode == 1 and curvature != 0.)):
     return
   action.parallaxAcceleration = float(accel)

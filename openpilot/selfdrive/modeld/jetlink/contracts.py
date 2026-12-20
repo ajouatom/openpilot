@@ -96,7 +96,8 @@ def validate_model_spec(spec):
 def model_name(spec):
   from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
   if spec.sha256 == PARALLAX_SHA:
-    return 'Springbock + Parallax Personal v3.10.4'
+    from openpilot.common.big_model_catalog import parallax_v4_active
+    return 'Springbock + Parallax V4.0.2' if parallax_v4_active() else 'Springbock + Parallax Personal v3.10.4'
   from openpilot.common.big_model_catalog import available, model_spec
   for key, entry in available().items():
     if spec.sha256 == model_spec(key)['sha256']:

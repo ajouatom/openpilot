@@ -61,12 +61,18 @@ def test_local_experiment_uses_exact_boot_pin(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('mode', [0, 1, 2, 3, 4])
-def test_real_policy(monkeypatch, mode):
+@pytest.mark.parametrize('v4', [False, True])
+def test_real_policy(monkeypatch, mode, v4):
   sm = state()
   if mode == 3:
     sm['carState'].carrotCruise = 0
     sm['carState'].parallaxAutoState = 1
-  reference = ParallaxRunner()
+  if v4:
+    from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+    from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
+    reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
+  else:
+    reference = ParallaxRunner()
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   rng = np.random.default_rng(19)
@@ -79,13 +85,13 @@ def test_real_policy(monkeypatch, mode):
     meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
     row = rng.normal(0., .1, spec.output_nelem).astype(np.float32)
     pred = reference.step_output(i, ts, 13., 0., False, False, row)
-    sample = policy.request(mode, sm, meta, meta, True, now)
+    sample = policy.request(mode, sm, meta, meta, True, now, v4=v4)
     reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32), np.array([1., 0.]))
     np.testing.assert_array_equal(reply[:px.PREFIX], row[:px.PREFIX])
     outputs = parse_outputs(Parser(), spec, reply)
     assert 'hidden_state' not in outputs
     action = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=.5)
-    policy.publish(outputs, action, mode, sm, meta, meta, True, now - .035)
+    policy.publish(outputs, action, mode, sm, meta, meta, True, now - .035, v4=v4)
     assert action.desiredAcceleration == .5 and action.desiredCurvature == pytest.approx(.001)
     if mode in (1, 2, 3) and i >= 30:
       assert action.parallaxMode == mode
@@ -275,3 +281,51 @@ def test_sensor_history_and_reply():
     sample[index] = value
     assert not host.reply(row, sample, np.array([1., 0.]))[px.PREFIX:].any()
     assert host.runner.context.last_frame_id is None
+
+
+@pytest.mark.parametrize('v4', [True, False])
+def test_cross_version_action_is_never_applied(monkeypatch, v4):
+  sm = state()
+  now = 15.
+  sm.tick(now)
+  monkeypatch.setattr(policy, 'time', NS(monotonic=lambda: now))
+  meta = NS(frame_id=7, timestamp_eof=14_960_000_000, timestamp_sof=14_960_000_000)
+  action = log.ModelDataV2.Action()
+  wrong = 2 if v4 else px.V4_TAG + 2
+  policy.publish({'_parallax': (wrong, .2, .003, 1)}, action, 2, sm, meta, meta, True, now, v4=v4)
+  assert not action.parallaxMode and not action.parallaxShouldStop
+  sm['carState'].parallaxAutoState = 6
+  sample = policy.request(3, sm, meta, meta, True, now, v4=v4)
+  assert sample[0] == (px.V4_TAG if v4 else 0)
+
+
+def test_v4_standstill_history_handover_and_sensor_rejection():
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  host = px.HostPolicy(spec)
+  row = np.zeros(spec.output_nelem, np.float32)
+  side = np.array([1., 0.])
+  def reply(frame, mode, bad=False):
+    sample = px.motion(mode, 0., .01, False, False, frame, 20_000_000_000 + frame * 50_000_000)
+    if bad:
+      sample[px.HEADER] = 1
+    return host.reply(row, sample, side)[px.PREFIX:]
+  for i in range(31):
+    assert not reply(i, px.V4_TAG).any()
+  active = reply(31, px.V4_TAG + 2)
+  assert active[0] == px.V4_TAG + 2 and np.isfinite(active).all()
+  assert not reply(32, 2).any()
+  assert not reply(33, px.V4_TAG + 2).any()
+  assert not reply(34, px.V4_TAG + 2, True).any()
+  assert host.runner.context.last_frame_id is None
+
+
+def test_v4_only_accepts_current_signed_peer(monkeypatch):
+  from openpilot.selfdrive.modeld.jetlink.link import check_parallax_peer
+  monkeypatch.setattr(catalog, 'parallax_v4_active', lambda: True)
+  monkeypatch.setattr(catalog, 'parallax_profile', lambda: {'source_commit': 'a'*40})
+  hello = {px.CAPABILITY: px.SPEC_SHA}
+  for peer in ({}, {px.V4_CAPABILITY: px.V4_SHA}, {'carrot_source_commit': 'a'*40},
+               {px.V4_CAPABILITY: 'wrong', 'carrot_source_commit': 'a'*40}):
+    with pytest.raises(ValueError):
+      check_parallax_peer({**hello, 'peer': peer})
+  check_parallax_peer({**hello, 'peer': {px.V4_CAPABILITY: px.V4_SHA, 'carrot_source_commit': 'a'*40}})
