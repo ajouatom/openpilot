@@ -125,6 +125,7 @@ def make_engine(runtime, enabled, monkeypatch, dtype=np.float16):
   monkeypatch.setenv('CARROT_TRT_DEVICE_STATE', '1' if enabled else '0')
   e = runtime.engine.TrtEngine.__new__(runtime.engine.TrtEngine)
   e.stream, e.graph_exec, e.device_state, e._state_host_sources = 1, None, None, {}
+  e.state_taps, e.gpu_inputs = (), frozenset()
   e.bindings = {}
   pairs = {'state_a': 'next_state_a', 'state_b': 'next_state_b'}
   names = {'new_img': ((2, 2), dtype), 'desire': ((1, 2), np.float32),
@@ -201,6 +202,23 @@ def test_nonfinite_output_rejected_and_next_reset_frame_is_fresh(runtime, monkey
   q.feedback(e.run())
   np.testing.assert_array_equal(e.outputs['outputs'].host, [[3, 2]])
   e.close()
+
+
+def test_tapped_state_precedes_inference_and_skips_host_upload(runtime, monkeypatch):
+  e, q, host = make_engine(runtime, True, monkeypatch)
+  src, dst = e.inputs['state_b'], e.inputs['desire']
+  e.state_taps = ((src, dst),)
+  e.gpu_inputs = frozenset({'desire'})
+  try:
+    for reset, expected in ((False, [3, 2]), (False, [9, 6]), (True, [3, 2])):
+      if reset:
+        q.reset()
+      q.step_into(np.ones((2, 2), np.uint8), np.full(2, 99, np.float32), host)
+      q.feedback(e.run())
+      np.testing.assert_array_equal(e.outputs['outputs'].host, [expected])
+    assert not any(op == 'h2d' and addr == dst.device_ptr for op, addr, _, _ in runtime.cuda.calls)
+  finally:
+    e.close()
 
 
 def test_state_is_not_transferred_to_host_and_explicit_upload_is_rejected(runtime, monkeypatch):
