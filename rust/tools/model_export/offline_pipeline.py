@@ -173,13 +173,18 @@ RECURRENT_PACKED = 12
 # A recurrent model that also takes v_ego [1,1] (the 2024 supercombo wrapper,
 # wrap_legacy_supercombo.py) gets it as a thirteenth packed value.
 RECURRENT_SPEED = "v_ego"
+# K-model Nav: the 256x256 route map as mapsd writes it (bytes 0..255, which
+# the graph takes as that many floats) and the 47-value maneuver. Both are
+# inputs of their own, so a frame without a new map leaves the bytes in place.
+RECURRENT_NAVIGATION = {"nav_map": ((1, 1, 256, 256), dtypes.uint8), "navigation": ((1, 47), dtypes.float32)}
+RECURRENT_NAVIGATION_STATES = ("state_map_features_q", "state_navigation_features_q")
 
 
 def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, nv12: NV12Frame,
                                raw: dict) -> OfflinePipeline:
     """Cheddar: image, desire and feature history live inside the ONNX graph.
 
-    The three state tensors stay resident on the GPU between frames. The policy
+    The state tensors stay resident on the GPU between frames. The policy
     stage first computes the prediction and every next state from the old
     state, then copies the next states over it, so no kernel reads a state
     buffer that another kernel of the same frame has already overwritten.
@@ -193,7 +198,13 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
     if speed and tuple(shapes[RECURRENT_SPEED]) != (1, 1):
         raise ExportError("unsupported recurrent speed input")
     packed_len = RECURRENT_PACKED + int(speed)
-    names = {"state_img_q": dtypes.uint8, "state_desire_q": dtypes.float32, "state_feat_q": dtypes.float32}
+    navigation = RECURRENT_NAVIGATION if "nav_map" in shapes else {}
+    if any(tuple(shapes.get(name, ())) != shape for name, (shape, _) in navigation.items()):
+        raise ExportError("unsupported recurrent navigation input contract")
+    state_names = RECURRENT_STATES + (RECURRENT_NAVIGATION_STATES if navigation else ())
+    if {name for name in shapes if name.startswith("state_")} != set(state_names):
+        raise ExportError("unsupported recurrent model state")
+    names = {name: dtypes.uint8 if name == "state_img_q" else dtypes.float32 for name in state_names}
     initialized = list(loaded.initialized)
     states = {}
     for name, dtype in names.items():
@@ -202,6 +213,8 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
     with Context(DEV="CPU:LLVM"):
         host = {name: Tensor(np.zeros(shape, dtype=np.float32), device="NPY").realize()
                 for name, shape in (("tfm", (3, 3)), ("big_tfm", (3, 3)), ("packed_npy_inputs", (packed_len,)))}
+        route = {name: Tensor(np.zeros(shape, dtype=np.uint8 if dtype == dtypes.uint8 else np.float32), device="NPY").realize()
+                 for name, (shape, dtype) in navigation.items()}
     frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
     big_frame = Tensor.empty(nv12.size, dtype=dtypes.uint8, device="QCOM")
     frame_skip = ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ
@@ -211,20 +224,22 @@ def recurrent_driving_pipeline(loaded: OfflineOnnx, spec: OfflinePipelineSpec, n
     def policy() -> tuple[Tensor, ...]:
         packed = host["packed_npy_inputs"].to("QCOM")
         image = warped.to("QCOM")
-        Tensor.realize(packed, image)
+        guidance = {name: value.to("QCOM") for name, value in route.items()}
+        Tensor.realize(packed, image, *guidance.values())
         extra = {RECURRENT_SPEED: packed[12:13].reshape(1, 1)} if speed else {}
+        extra |= {name: value.cast(dtypes.float32) for name, value in guidance.items()}
         outputs = loaded.runner({"new_img": image, "desire": packed[0:8], "traffic_convention": packed[8:10].reshape(1, 2),
                                  "action_t": packed[10:12].reshape(1, 2), **extra, **states})
         realize_prediction_heads(loaded.runner)
         model = outputs["outputs"].cast(dtypes.float32).contiguous()
-        following = [outputs[f"next_{name}"].contiguous() for name in RECURRENT_STATES]
+        following = [outputs[f"next_{name}"].contiguous() for name in state_names]
         Tensor.realize(model, *following)
-        Tensor.realize(*(states[name].assign(value) for name, value in zip(RECURRENT_STATES, following, strict=True)))
-        return (model, *(states[name] for name in RECURRENT_STATES))
+        Tensor.realize(*(states[name].assign(value) for name, value in zip(state_names, following, strict=True)))
+        return (model, *(states[name] for name in state_names))
 
     policy_stage, (output, *_) = capture_stage("policy", policy)
     bindings = Bindings({"tfm": host["tfm"], "big_tfm": host["big_tfm"], "frame": frame, "big_frame": big_frame,
-                         "packed_npy_inputs": host["packed_npy_inputs"], **states},
+                         "packed_npy_inputs": host["packed_npy_inputs"], **route, **states},
                         {"model": output, "warped": warped, **states})
     # Only the flat prediction is a model output for drivingd; next states are
     # the resident state buffers above.

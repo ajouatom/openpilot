@@ -123,6 +123,35 @@ pub fn car_params(params: &Params, stop: &Arc<AtomicBool>) -> Result<Option<Vec<
     }
 }
 
+/// Why a model that has to be timed first (`internal_model::FRAME_LIMIT`)
+/// cannot drive; `None` when it can.
+pub fn too_slow(
+    runtime: &mut DrivingRuntime<'_>,
+    camera: &mut Source,
+    stop: &AtomicBool,
+    logger: &mut Logger,
+) -> Result<Option<String>, Error> {
+    use openpilot_driving_modeld::internal_model::FRAME_LIMIT;
+    use openpilot_modeld::camera::CameraSource as _;
+    while !stop.load(Ordering::Relaxed) {
+        let Some(frame) = camera.receive()? else {
+            continue;
+        };
+        let time = match runtime.warm_internal(&frame.buffer, 10) {
+            Ok(time) => time,
+            Err(error) => return Ok(Some(format!("run: {error}"))),
+        };
+        let text = format!("{:.0} ms a frame", time.as_secs_f64() * 1e3);
+        logger.emit(
+            log_site!(),
+            Record::text(Level::Warning, format!("internal model: {text}")),
+        )?;
+        return Ok((time > FRAME_LIMIT)
+            .then(|| format!("too slow: {text}, limit {} ms", FRAME_LIMIT.as_millis())));
+    }
+    Ok(None)
+}
+
 pub fn model<'a>(
     catalog: &'a Catalog,
     layout: &VisionLayout,

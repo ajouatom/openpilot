@@ -1,4 +1,5 @@
 use crate::camera::Image;
+use crate::navigation::RouteInput;
 use crate::usb_model::{Controls, UsbModel};
 use crate::Error;
 use openpilot_model_runtime::{
@@ -8,6 +9,7 @@ use openpilot_model_runtime::{
 };
 use openpilot_modeld::{inputs::PolicyInputs, parse::RawOutputs, prediction::DrivingPrediction};
 use openpilot_msgq::VisionMetadata;
+use std::time::{Duration, Instant};
 
 enum Backend {
     Cpu(CpuModel),
@@ -69,6 +71,8 @@ pub struct DrivingRuntime<'a> {
     /// Image, desire and feature history kept inside the graph (Cheddar):
     /// every call runs the policy, and features are not fed back from here.
     recurrent: bool,
+    /// K-model Nav's map and maneuver inputs; no other internal model has them.
+    route: Option<RouteInput>,
     usb: Option<UsbModel>,
     internal_dirty: bool,
 }
@@ -130,6 +134,15 @@ impl<'a> DrivingRuntime<'a> {
         if output % 4 != 0 || hidden[1] > output / 4 {
             return Err(Error::Contract("invalid float32 model output"));
         }
+        let route_bytes = |name| {
+            let input = bundle.descriptor.inputs.iter().find(|i| i.name == name);
+            input.map(|input| input.bytes()).transpose()
+        };
+        let route = match (route_bytes("nav_map")?, route_bytes("navigation")?) {
+            (None, None) => None,
+            (Some(openpilot_mapsd::output::MAP_BYTES), Some(188)) => Some(RouteInput::default()),
+            _ => return Err(Error::Contract("invalid navigation inputs")),
+        };
         let backend = match bundle.backend.as_str() {
             // SAFETY: the caller guarantees trusted immutable executable kernels.
             "cpu-clang" | "cpu-llvm" => Backend::Cpu(unsafe { CpuModel::load(&bundle.directory) }?),
@@ -146,6 +159,7 @@ impl<'a> DrivingRuntime<'a> {
             output_values: vec![0.0; output / 4],
             hidden,
             recurrent: is_recurrent(bundle),
+            route,
             usb: None,
             internal_dirty: false,
         })
@@ -165,6 +179,9 @@ impl<'a> DrivingRuntime<'a> {
         self.input_bytes.fill(0);
         self.output_bytes.fill(0);
         self.output_values.fill(0.);
+        if let Some(route) = &mut self.route {
+            route.resend();
+        }
         self.internal_dirty = false;
         Ok(())
     }
@@ -176,20 +193,24 @@ impl<'a> DrivingRuntime<'a> {
         Ok(())
     }
 
-    /// Exercise actual warp, policy and readback, then discard synthetic history.
-    pub fn warm_internal(&mut self, image: &Image) -> Result<(), Error> {
+    /// Exercise actual warp, policy and readback, then discard synthetic
+    /// history. Returns the fastest frame: other GPU work only adds time.
+    pub fn warm_internal(&mut self, image: &Image, frames: usize) -> Result<Duration, Error> {
         if self.uses_usb() {
             return Err(Error::Contract("warm standby before selecting eGPU"));
         }
         let identity = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
         self.inputs.update(0, false, 0., 0.);
         let result = (|| {
-            for _ in 0..3 {
+            let mut fastest = Duration::MAX;
+            for _ in 0..frames {
+                let started = Instant::now();
                 if self.infer(image, image, [identity; 2], false)?.is_none() {
                     return Err(Error::Contract("internal standby warmup omitted output"));
                 }
+                fastest = fastest.min(started.elapsed());
             }
-            Ok(())
+            Ok(fastest)
         })();
         self.reset_internal()?;
         result
@@ -238,6 +259,13 @@ impl<'a> DrivingRuntime<'a> {
             target.copy_from_slice(&value.to_ne_bytes());
         }
         self.backend.write("packed_npy_inputs", &self.input_bytes)?;
+        if let Some(route) = &mut self.route {
+            if let Some(map) = route.take_map() {
+                self.backend.write("nav_map", map)?;
+            }
+            let command: Vec<u8> = route.command.iter().flat_map(|v| v.to_ne_bytes()).collect();
+            self.backend.write("navigation", &command)?;
+        }
         self.internal_dirty = true;
         self.backend.execute("prepare")?;
         // Cheddar advances its whole history inside the graph, so a catch-up
@@ -309,10 +337,31 @@ impl<'a> DrivingRuntime<'a> {
             .as_ref()
             .map_or(&self.output_bytes, |usb| usb.client.raw_output())
     }
-    pub fn update_inputs(&mut self, controls: Controls) {
+    pub fn update_inputs(&mut self, mut controls: Controls) {
         match &mut self.usb {
             Some(usb) => usb.update(controls),
-            None => controls.apply(&mut self.inputs),
+            None => {
+                // As comma's K-model modeld: the map carries the route, so turn
+                // and keep desires are dropped; lane changes are not.
+                if self.route.as_ref().is_some_and(RouteInput::live)
+                    && matches!(controls.desire, 1 | 2 | 5 | 6)
+                {
+                    controls.desire = 0;
+                }
+                controls.apply(&mut self.inputs);
+            }
+        }
+    }
+    /// Whether the internal model takes the route map (K-model Nav).
+    pub fn takes_route(&self) -> bool {
+        self.route.is_some()
+    }
+    /// Refresh the internal model's route before `update_inputs`; nothing for
+    /// a model without one. `driving`: no external model answers the frames.
+    pub fn update_route(&mut self, driving: bool) {
+        let driving = driving && self.usb.is_none();
+        if let Some(route) = &mut self.route {
+            route.update(driving);
         }
     }
     pub fn enable_usb(&mut self, model: UsbModel) {

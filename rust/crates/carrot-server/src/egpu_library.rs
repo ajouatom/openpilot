@@ -24,13 +24,14 @@ fn jetlink_cache() -> std::path::PathBuf {
 /// drivingd reads it when it starts, so a change applies from the next drive.
 /// Keep in the order of drivingd's `internal_model::MODELS`.
 const INTERNAL_KEY: &str = "InternalDrivingModel";
-const INTERNAL_MODELS: [(&str, &str, &str); 6] = [
+const INTERNAL_MODELS: [(&str, &str, &str); 7] = [
     ("cd210", "CD210", "driving-models"),
     ("cheddar", "Cheddar", "driving-models-cheddar"),
     ("popv2", "POPv2", "driving-models-popv2"),
     ("nd", "North Dakota", "driving-models-nd"),
     ("dtr6", "DTR6", "driving-models-dtr6"),
     ("scarab", "Scarab", "driving-models-scarab"),
+    ("k-model", "K-model Nav", "driving-models-k-model"),
 ];
 
 fn internal_status(repository: &Path) -> serde_json::Value {

@@ -88,6 +88,13 @@ pub fn run(
         }
         None => process::model(&catalog, &layout, logger)?,
     };
+    if runtime.takes_route() {
+        if let Some(error) = process::too_slow(&mut runtime, &mut main, stop, logger)? {
+            selection_error = Some(error);
+            drop(runtime);
+            runtime = process::model(&catalog, &layout, logger)?;
+        }
+    }
     if let Some(error) = &selection_error {
         logger.emit(
             log_site!(),
@@ -270,6 +277,7 @@ pub fn run(
             longitudinal_time: longitudinal,
             speed: f64::from(sources.car.get_v_ego()),
         };
+        runtime.update_route(!internal_stale);
         runtime.update_inputs(model_controls);
         let start = Instant::now();
         let inference_started = process::monotonic();

@@ -22,6 +22,8 @@ STATIC_OPERATORS: Final = frozenset({
     # 2024 supercombo (North Dakota): elementwise ops, constant axes/exponents;
     # ArgMax picks the plan hypothesis in wrap_legacy_supercombo.py.
     "Tanh", "Elu", "Pow", "Sqrt", "ReduceSum", "ArgMax",
+    # K-model Nav: map encoder norms and pooling, rotary embedding, attention mask.
+    "InstanceNormalization", "AveragePool", "Reciprocal", "Sin", "Cos", "Not",
 })
 
 
