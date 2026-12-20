@@ -26,12 +26,15 @@ impl NooHud {
             return;
         }
         self.next = now + PERIOD;
-        let egpu = context.ui.borrow().slow.usbgpu_active;
+        let (egpu, internal) = {
+            let ui = context.ui.borrow();
+            (ui.slow.usbgpu_active, ui.slow.internal_navigation)
+        };
         let sm = context.messages.borrow();
         let guided = messages::carrot_man(&sm.state).is_ok_and(|man| man.get_n_go_pos_dist() > 0);
         self.state = self.tracker.read(
             now,
-            || egpu || status::model_active(Path::new(status::MODEL_STATUS), now),
+            || egpu || internal || status::model_active(Path::new(status::MODEL_STATUS), now),
             guided,
         );
     }

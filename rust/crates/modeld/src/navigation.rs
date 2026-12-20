@@ -79,6 +79,67 @@ pub fn navigation_input<'a>(
     navigation
 }
 
+/// K-model Nav's maneuver input (commaai k-model 5ee4d510 `odin.py`, carrot-wip
+/// 683732e11): its own Mapbox to Valhalla table, arrivals included, and the
+/// distance as ln(1 + m / 100). N16 takes `navigation_input` instead.
+#[must_use]
+pub fn odin_log_input(kind: &str, modifier: &str, distance: f32) -> [f32; NAVIGATION_LEN] {
+    let mut navigation = [0.; NAVIGATION_LEN];
+    let command = odin_command(&kind.trim().to_lowercase(), &modifier.trim().to_lowercase());
+    if command >= 4 && distance.is_finite() {
+        navigation[command] = 1.;
+        navigation[NAVIGATION_LEN - 1] = (distance.max(0.) / 100.).ln_1p();
+    }
+    navigation
+}
+
+/// `odin.py` `mapbox_to_odin`; 0 is no command.
+fn odin_command(kind: &str, modifier: &str) -> usize {
+    // (right, left, straight, any other modifier)
+    let (right, left, straight, other) = match kind {
+        "turn" | "end of road" | "new name" | "continue" => {
+            return match modifier {
+                "straight" => 8,
+                "slight right" => 9,
+                "right" => 10,
+                "sharp right" => 11,
+                "uturn" => 13,
+                "sharp left" => 14,
+                "left" => 15,
+                "slight left" => 16,
+                _ if kind == "new name" => 7,
+                _ => 8,
+            }
+        }
+        "exit rotary" | "exit roundabout" => return 27,
+        "roundabout" | "rotary" | "roundabout turn" => return 26,
+        "on ramp" => (18, 19, 17, 17),
+        "off ramp" => (20, 21, 17, 20),
+        "fork" => (23, 24, 22, 22),
+        "merge" => {
+            return match modifier {
+                "right" | "slight right" => 37,
+                "left" | "slight left" => 38,
+                _ => 25,
+            }
+        }
+        "arrive" => {
+            return match modifier {
+                "right" => 5,
+                "left" => 6,
+                _ => 4,
+            }
+        }
+        _ => return 0,
+    };
+    match modifier {
+        "right" | "slight right" | "sharp right" => right,
+        "left" | "slight left" | "sharp left" => left,
+        "straight" => straight,
+        _ => other,
+    }
+}
+
 // carrot helpers.py zero-distance arrival policy for `NavigationInputTracker`:
 // the turn direction is kept apart from the confidence in a 0 m distance. A
 // maneuver reaching 0 m after a positive countdown keeps its turn input
@@ -265,6 +326,42 @@ mod tests {
             kind,
             modifier,
         }
+    }
+
+    #[test]
+    fn k_model_takes_the_odin_table_and_a_log_distance() {
+        let command = |kind, modifier| {
+            odin_log_input(kind, modifier, 100.)[..VALHALLA_COMMAND_COUNT]
+                .iter()
+                .position(|&v| v == 1.)
+        };
+        for (kind, modifier, expected) in [
+            ("turn", "left", Some(15)),
+            ("end of road", "sharp right", Some(11)),
+            ("new name", "", Some(7)),
+            ("continue", "", Some(8)),
+            ("on ramp", "slight left", Some(19)),
+            ("off ramp", "straight", Some(17)),
+            ("off ramp", "", Some(20)),
+            ("fork", "slight right", Some(23)),
+            ("merge", "left", Some(38)),
+            ("merge", "", Some(25)),
+            ("exit rotary", "right", Some(27)),
+            ("roundabout", "", Some(26)),
+            ("arrive", "right", Some(5)),
+            ("arrive", "", Some(4)),
+            ("depart", "left", None),
+            ("notification", "straight", None),
+        ] {
+            assert_eq!(command(kind, modifier), expected, "{kind} {modifier}");
+        }
+        let distance = |m| odin_log_input("turn", "left", m)[VALHALLA_COMMAND_COUNT];
+        assert!((distance(100.) - 2f32.ln()).abs() < 1e-6);
+        assert_eq!(distance(-5.), 0.);
+        assert_eq!(
+            odin_log_input("turn", "left", f32::NAN),
+            [0.; NAVIGATION_LEN]
+        );
     }
 
     #[test]

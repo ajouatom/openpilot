@@ -54,7 +54,10 @@ fn noo_state(app: &Application, query: &str) -> Value {
         tracker.read(
             now,
             || {
-                read_text(params(app).as_ref(), "UsbGpuActive") == "1"
+                let params = params(app);
+                let internal = read_text(params.as_ref(), "InternalDrivingModelStatus");
+                read_text(params.as_ref(), "UsbGpuActive") == "1"
+                    || noo::internal_model(Some(internal.as_bytes()))
                     || status::model_active(Path::new(status::MODEL_STATUS), now)
             },
             guided,

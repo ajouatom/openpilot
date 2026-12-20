@@ -93,6 +93,9 @@ pub struct SlowParams {
     /// (red); none for CD210.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_model_badge: Option<Badge>,
+    /// The internal model takes the route map (`noo::internal_model`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal_navigation: bool,
 }
 
 /// The badge for drivingd's InternalDrivingModelStatus (ids such as cheddar
@@ -152,8 +155,9 @@ impl SlowParams {
         self.usbgpu_loading = params.boolean("UsbGpuLoading")?;
         self.usbgpu_active = params.boolean("UsbGpuActive")?;
         self.usbgpu_startup_failed = params.boolean("UsbGpuStartupFailed")?;
-        self.internal_model_badge =
-            internal_model_badge(params.bytes("InternalDrivingModelStatus")?.as_deref());
+        let internal = params.bytes("InternalDrivingModelStatus")?;
+        self.internal_model_badge = internal_model_badge(internal.as_deref());
+        self.internal_navigation = openpilot_mapsd::noo::internal_model(internal.as_deref());
         Ok(())
     }
 }

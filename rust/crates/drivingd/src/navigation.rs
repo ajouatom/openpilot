@@ -4,9 +4,13 @@
 //! must not join modeld's ordinary input checks.
 use crate::Error;
 use openpilot_cereal::log_capnp::event;
-use openpilot_mapsd::output::{route_live, DEMAND_PATH, PATH as MAP_PATH};
+use openpilot_mapsd::output::{
+    changed_image, route_live, DEMAND_PATH, MAP_BYTES, PATH as MAP_PATH,
+};
 use openpilot_messaging::{runtime::SubMaster, state::Options as SubscriberOptions};
-use openpilot_modeld::navigation::{Maneuver, NavigationInputTracker, NAVIGATION_LEN};
+use openpilot_modeld::navigation::{
+    odin_log_input, Maneuver, NavigationInputTracker, NAVIGATION_LEN,
+};
 use openpilot_params::Params;
 use std::{path::Path, time::Duration};
 
@@ -131,5 +135,138 @@ impl NavigationInput {
         Ok(self
             .tracker
             .update(&maneuvers, speed.max(0.) * age, now, speed, map_valid))
+    }
+}
+
+/// K-model Nav's route: mapsd's map and the next maneuver, for the internal
+/// model only (carrot-wip 683732e11). Without a fresh map or instruction both
+/// are zeros, never the last ones. `NavModelCommand` is N16's and not read.
+pub struct RouteInput {
+    subscriber: Option<SubMaster>,
+    demand_at: f64,
+    map: Vec<u8>,
+    render: Option<u64>,
+    /// The map has not been written to the model yet.
+    changed: bool,
+    pub command: [f32; NAVIGATION_LEN],
+}
+
+impl Default for RouteInput {
+    fn default() -> Self {
+        Self {
+            subscriber: None,
+            demand_at: 0.,
+            map: vec![0; MAP_BYTES],
+            render: Some(0),
+            changed: true,
+            command: [0.; NAVIGATION_LEN],
+        }
+    }
+}
+
+impl RouteInput {
+    /// `wanted`: the internal model drives, so mapsd should draw for it.
+    pub fn update(&mut self, wanted: bool) {
+        if !wanted {
+            self.subscriber = None;
+            self.clear();
+            return;
+        }
+        let now = crate::clock::monotonic();
+        if now - self.demand_at >= 1. {
+            self.demand_at = now;
+            let _ = std::fs::write(DEMAND_PATH, b"1");
+        }
+        let Ok(Some(command)) = self.instruction(now) else {
+            self.clear();
+            return;
+        };
+        if let Some(map) = changed_image(&mut self.render, (now * 1e9) as u64) {
+            self.map = map;
+            self.changed = true;
+        }
+        self.command = if self.live() {
+            command
+        } else {
+            [0.; NAVIGATION_LEN]
+        };
+    }
+
+    /// A route map reaches the model (`changed_image` leaves stamp 0 for none).
+    #[must_use]
+    pub fn live(&self) -> bool {
+        self.render != Some(0)
+    }
+
+    /// The map when the model does not have it yet.
+    pub fn take_map(&mut self) -> Option<&[u8]> {
+        std::mem::take(&mut self.changed).then_some(&self.map[..])
+    }
+
+    /// The model's buffers were cleared: hand the map over again.
+    pub fn resend(&mut self) {
+        self.changed = true;
+    }
+
+    fn clear(&mut self) {
+        if self.live() {
+            self.map.fill(0);
+            self.changed = true;
+        }
+        self.render = Some(0);
+        self.command = [0.; NAVIGATION_LEN];
+    }
+
+    fn instruction(&mut self, now: f64) -> Result<Option<[f32; NAVIGATION_LEN]>, Error> {
+        let subscriber = match &mut self.subscriber {
+            Some(subscriber) => subscriber,
+            None => self.subscriber.insert(SubMaster::for_runtime(
+                &["navInstructionCarrot"],
+                SubscriberOptions::default(),
+            )?),
+        };
+        subscriber.update(Duration::ZERO)?;
+        let topic = subscriber.state.topic("navInstructionCarrot")?;
+        if !topic.seen || !topic.valid || !(0. ..2.).contains(&(now - topic.receive_time)) {
+            return Ok(None);
+        }
+        let event::Which::NavInstructionCarrot(instruction) = topic.event()?.which()? else {
+            return Ok(None);
+        };
+        let instruction = instruction?;
+        Ok(Some(odin_log_input(
+            instruction.get_maneuver_type()?.to_str().unwrap_or(""),
+            instruction.get_maneuver_modifier()?.to_str().unwrap_or(""),
+            instruction.get_maneuver_distance(),
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RouteInput, NAVIGATION_LEN};
+
+    #[test]
+    fn a_lost_route_blanks_the_map_once_and_a_reset_hands_it_over_again() {
+        let mut route = RouteInput::default();
+        assert!(!route.live());
+        assert!(route
+            .take_map()
+            .is_some_and(|map| map.iter().all(|&v| v == 0)));
+        assert!(route.take_map().is_none());
+        // As after a fresh render.
+        (route.render, route.command[15]) = (Some(7), 1.);
+        route.map.fill(255);
+        assert!(route.live());
+        route.clear();
+        assert!(!route.live());
+        assert_eq!(route.command, [0.; NAVIGATION_LEN]);
+        assert!(route
+            .take_map()
+            .is_some_and(|map| map.iter().all(|&v| v == 0)));
+        route.clear();
+        assert!(route.take_map().is_none());
+        route.resend();
+        assert!(route.take_map().is_some());
     }
 }

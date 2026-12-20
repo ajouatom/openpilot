@@ -33,14 +33,24 @@ pub struct Tracker {
     mapped: Option<f64>,
 }
 
+/// Whether `InternalDrivingModelStatus` names the internal model that takes
+/// the map (K-model Nav). It asks for the map only while it drives itself.
+#[must_use]
+pub fn internal_model(status: Option<&[u8]>) -> bool {
+    status
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .is_some_and(|status| status["running"] == "k-model")
+}
+
 impl Tracker {
     pub const fn new() -> Self {
         Self { mapped: None }
     }
 
     /// `now` is the monotonic clock in seconds; `external` says whether an
-    /// eGPU or Jetlink model drives: one can be connected while the internal
-    /// model still does. `None` hides the badge.
+    /// eGPU or Jetlink model drives (one can be connected while the internal
+    /// model still does) or the internal model takes the map itself
+    /// (`internal_model`). `None` hides the badge.
     pub fn read(
         &mut self,
         now: f64,
