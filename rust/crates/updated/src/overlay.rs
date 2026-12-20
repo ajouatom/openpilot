@@ -274,10 +274,14 @@ impl Updater<'_> {
                         .merged()
                         .join("openpilot/system/hardware/tici/agnos-tici.json");
                     println!("[agnos] manifest_path: {}", manifest.display());
+                } else if !matches!(model, "tizi" | "mici" | "c3x" | "c4") {
+                    // C3X/C4 now get a different OS than C3: never guess the image.
+                    return Err(Error::Contract("unknown AGNOS device model"));
                 }
             }
             Err(error) if error.kind() != std::io::ErrorKind::InvalidData => {
-                println!("[agnos] model read failed: {error}")
+                println!("[agnos] model read failed: {error}");
+                return Err(Error::Contract("unable to select the AGNOS device image"));
             }
             Err(error) => return Err(error.into()),
         }

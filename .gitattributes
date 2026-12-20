@@ -31,3 +31,6 @@ device-inputs/*.tar.zst.* -filter -diff -merge -text
 
 # Pinned PEAK source hashes must be identical on Windows and Linux.
 tools/jetlink/peak_usb/* text eol=lf
+
+# Prebuilt shared libraries copied into rust/bin/lib on the device.
+rust/runtime-libs/*.so.* binary

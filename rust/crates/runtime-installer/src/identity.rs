@@ -75,7 +75,10 @@ impl Descriptor {
             || self.source_commit != sha
             || !hex(sha, 40)
             || self.architecture != "aarch64"
-            || self.agnos_version != "19.8-carrot-bt1"
+            || !matches!(
+                self.agnos_version.as_str(),
+                "19.8-carrot-bt1" | "20.8-carrot-bt1"
+            )
             || !hex(&self.manifest_sha256, 64)
             || !hex(&self.archive.sha256, 64)
             || self.archive.name != format!("openpilot-rust-{sha}-aarch64.tar.gz")
@@ -111,7 +114,10 @@ impl Manifest {
         if self.schema != 1
             || self.source_commit != sha
             || !hex(sha, 40)
-            || self.agnos_version != "19.8-carrot-bt1"
+            || !matches!(
+                self.agnos_version.as_str(),
+                "19.8-carrot-bt1" | "20.8-carrot-bt1"
+            )
             || self.files.len() > 10000
         {
             return Err(invalid("invalid runtime manifest identity or size"));

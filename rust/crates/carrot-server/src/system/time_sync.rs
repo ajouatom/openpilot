@@ -106,12 +106,13 @@ impl TimeSync {
             return Ok(result);
         }
         let mut steps = Vec::new();
-        let current = if self.exists_or_link() {
-            fs::canonicalize(&self.localtime).ok()
-        } else {
-            None
-        };
-        if current.is_some_and(|path| path.as_os_str() == std::ffi::OsStr::new(&zone)) {
+        // Only a regular-file copy counts: AGNOS 20.8 boot.sh touches localtime
+        // on every boot and fails on a link into the read-only zoneinfo.
+        let matched = !self.localtime.is_symlink()
+            && fs::read(&self.localtime)
+                .ok()
+                .is_some_and(|current| fs::read(&zone).is_ok_and(|wanted| current == wanted));
+        if matched {
             steps.push(Value::object([(
                 "timezone",
                 Value::text("already matched"),
@@ -132,12 +133,13 @@ impl TimeSync {
                 }
                 (self.command)(&Invocation::Argv(vec![
                     "sudo".into(),
-                    "ln".into(),
-                    "-s".into(),
+                    "install".into(),
+                    "-m".into(),
+                    "0644".into(),
                     zone.clone(),
                     self.localtime.to_string_lossy().into(),
                 ]))?;
-                steps.push(Value::object([("set_timezone_link", Value::text(&zone))]));
+                steps.push(Value::object([("set_timezone_file", Value::text(&zone))]));
                 Ok::<_, Failure>(())
             })();
             if let Err(error) = link {
@@ -202,5 +204,69 @@ impl TimeSync {
                 Ok(result)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Invocation, Request, TimeSync};
+    use num_bigint::BigInt;
+    use std::sync::{Arc, Mutex};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("time-sync-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("zoneinfo/Asia")).unwrap();
+        std::fs::write(dir.join("zoneinfo/Asia/Seoul"), b"TZif seoul").unwrap();
+        dir
+    }
+
+    fn sync(dir: &std::path::Path) -> Vec<Vec<String>> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let record = calls.clone();
+        let sync = TimeSync {
+            localtime: dir.join("localtime"),
+            zoneinfo: dir.join("zoneinfo"),
+            now: Arc::new(|| 1_700_000_000),
+            command: Arc::new(move |invocation| {
+                if let Invocation::Argv(args) = invocation {
+                    record.lock().unwrap().push(args.clone());
+                }
+                Ok(())
+            }),
+        };
+        let request = Request {
+            epoch_ms: BigInt::from(1_700_000_000_000_i64),
+            timezone: "Asia/Seoul".into(),
+        };
+        sync.sync(&request).unwrap();
+        let calls = calls.lock().unwrap().clone();
+        calls
+    }
+
+    #[test]
+    fn a_link_is_replaced_by_a_file_copy() {
+        let dir = scratch("link");
+        std::os::unix::fs::symlink(dir.join("zoneinfo/Asia/Seoul"), dir.join("localtime")).unwrap();
+        let calls = sync(&dir);
+        let install = calls.iter().find(|args| args[1] == "install").unwrap();
+        assert_eq!(
+            install[2..5],
+            [
+                "-m",
+                "0644",
+                &*dir.join("zoneinfo/Asia/Seoul").to_string_lossy()
+            ]
+        );
+        assert!(calls.iter().all(|args| args[1] != "ln"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_matching_file_is_left_alone() {
+        let dir = scratch("file");
+        std::fs::copy(dir.join("zoneinfo/Asia/Seoul"), dir.join("localtime")).unwrap();
+        assert!(sync(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
