@@ -152,7 +152,7 @@ def test_no_stale_command(monkeypatch, fault):
 
 def test_wire_contract():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
-  assert spec.wire_packed_nbytes == spec.packed_nbytes + 40
+  assert spec.wire_packed_nbytes == spec.packed_nbytes + 4 * (10 + 1 + 6400 + 2048 + 16)
   assert spec.wire_output_nelem * 4 == 8280 and spec.output_nbytes == 88160
   host = px.HostPolicy(spec)
   row = np.zeros(22040, np.float32)
@@ -218,3 +218,60 @@ def test_passive_context_never_supplies_control(blocked):
   assert policy.request(mode, sm, meta, meta, True, now + .5) is None
   assert not host.reply(row, np.zeros(px.MOTION, np.float32), np.array([1., 0.]))[px.PREFIX:].any()
   assert host.runner.context.last_frame_id is None
+
+
+def test_camera_sensors(monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.common.transformations.camera import DEVICE_CAMERAS
+  from openpilot.selfdrive.modeld.parallax.sensors import Sensors
+  from openpilot.selfdrive.modeld.parallax.vision.side import SideStrips
+
+  monkeypatch.delenv('CARROT_PARALLAX_AUDIO', raising=False)
+  messaging = Mock()
+  sensors = Sensors(messaging, Mock())
+  messaging.sub_sock.assert_not_called()
+  assert sensors.read_audio() is None
+  cam = DEVICE_CAMERAS[('mici', 'os04c10')].ecam
+  pixels = np.random.default_rng(17).integers(0, 256, (cam.height, cam.width + 24), dtype=np.uint8)
+  buf = NS(width=cam.width, height=cam.height, stride=pixels.shape[1], data=pixels)
+  for i in range(2):
+    rpy = np.array([.01, .01, i * .05])
+    sample = px.motion(2, 5., 0., False, False, i, 20_000_000_000)
+    packet = sensors.prepare(sample, buf, cam.intrinsics, rpy, None)
+    strips, audio = px.sensors(packet)
+    expected = SideStrips(cam.intrinsics)
+    expected.calibrate(rpy)
+    np.testing.assert_array_equal(strips, expected.extract(pixels[:, :cam.width]))
+    assert audio is None
+  buf.data = b''
+  assert sensors.prepare(sample, buf, cam.intrinsics, rpy, None) is None
+
+
+def test_sensor_history_and_reply():
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  host, reference = px.HostPolicy(spec), ParallaxRunner()
+  rng = np.random.default_rng(43)
+  row = np.zeros(22040, np.float32)
+  for i in range(40):
+    ts = 20_000_000_000 + 50_000_000 * i
+    sample = px.motion(0 if i < 35 else 2, 9., .001, False, True, i, ts)
+    strips = rng.integers(0, 256, (2, 80, 80), dtype=np.uint8)
+    mel = rng.standard_normal((16, 128)).astype(np.float32)
+    ok = np.arange(16) % 2 == 0
+    px.add_sensors(sample, strips, (mel, ok))
+    assert not sample[px.MEL].reshape(16, 128)[~ok].any()
+    reference.prepare_side(i, strips)
+    expected = reference.step_output(i, ts, 9., .001, False, True, row, audio=(np.where(ok[:, None], mel, 0.), ok))
+    actual = host.reply(row, sample, np.array([1., 0.]))
+    sample.fill(0)
+    np.testing.assert_array_equal(host.runner.context.strips[i], strips)
+    if i < 35:
+      assert not actual[px.PREFIX:].any()
+    else:
+      np.testing.assert_allclose(actual[px.PREFIX:], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
+  for index, value in [(px.HEADER, 2), (px.SIDE.start, .5), (px.SIDE.start, 65536), (px.MASK.start, .5), (px.MEL.start, 1.)]:
+    sample = px.motion(2, 9., .001, False, True, 40, ts + 50_000_000)
+    px.add_sensors(sample, strips, None)
+    sample[index] = value
+    assert not host.reply(row, sample, np.array([1., 0.]))[px.PREFIX:].any()
+    assert host.runner.context.last_frame_id is None
