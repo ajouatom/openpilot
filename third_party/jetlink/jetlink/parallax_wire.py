@@ -7,8 +7,8 @@ import numpy as np
 
 from jetlink.output_projection import canonical
 
-# v3.9 shares the camera ONNX with v3.5. Require a matching policy handshake.
-CAPABILITY = 'carrot_parallax_v39'
+# v3.10.1 shares the camera ONNX with v3.5. Require a matching policy handshake.
+CAPABILITY = 'carrot_parallax_v3101'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 MOTION = 10
