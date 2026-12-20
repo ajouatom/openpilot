@@ -9,6 +9,7 @@ from openpilot.common.time_helpers import min_date, MAX_DATE, system_time_valid
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.gps import get_gps_location_service
+from openpilot.system.zone_file import migrate_zone_link
 from openpilot.system.timezone_helper import (
   SOURCE_PRIORITY, current_source, apply_timezone,
   timezone_from_internet, timezone_from_gps,
@@ -42,6 +43,12 @@ def main() -> NoReturn:
   """
 
   params = Params()
+  # Older versions stored a symlink into the read-only root filesystem.
+  try:
+    migrate_zone_link()
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    cloudlog.exception("timezone: could not migrate localtime")
+
   gps_location_service = get_gps_location_service(params)
 
   pm = messaging.PubMaster(['clocks'])
