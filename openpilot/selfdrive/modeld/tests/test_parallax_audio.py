@@ -42,6 +42,37 @@ class TestAudioBuffer(unittest.TestCase):
     self.assertEqual(mel.shape, (STEPS, 128))
     self.assertTrue(np.isfinite(mel).all())
 
+  def test_incremental_matches_full_window(self):
+    from openpilot.selfdrive.modeld.parallax import audio
+    rng = np.random.default_rng(142)
+    b = AudioBuffer()
+    t = 0
+    for n in [800] * 48 + [0, 1600, 7, 153, 801, 799, 160, 32000, 800]:
+      t += 50*MS
+      b.add_audio(t, rng.integers(-32768, 32768, n, dtype=np.int16).tobytes())
+      mel, ok = b.features(t)
+      if len(b.pcm) < NEED:
+        self.assertFalse(ok.any())
+      else:
+        self.assertTrue(ok.all())
+        reference = audio.logmel(b.pcm[-NEED:].astype(np.float32) / 32768.)
+        np.testing.assert_array_equal(mel, reference.astype(np.float32))
+        np.testing.assert_array_equal(b.features(t)[0], mel)
+
+  def test_no_full_fft_burst_when_audio_becomes_valid(self):
+    from openpilot.selfdrive.modeld.parallax import audio
+    b = AudioBuffer()
+    with patch.object(audio, 'frame_logmel', wraps=audio.frame_logmel) as fft:
+      for i in range(45):
+        t = (i+1)*50*MS
+        b.add_audio(t, bytes(1600))
+        _, ok = b.features(t)
+        self.assertEqual(ok.all(), i >= 32)
+      self.assertEqual(fft.call_count, 45)
+      self.assertLessEqual(max(len(c.args[0]) for c in fft.call_args_list), 5)
+      b.reset()
+      self.assertFalse(b.features(t)[1].any())
+
   def test_stale_and_gap(self):
     b = AudioBuffer()
     t = fill(b, 0, 40)
