@@ -85,7 +85,9 @@ A **long cancel press always disengages lateral control**, regardless of this mo
 |---:|---|
 | `0` normal | Toggle lateral control |
 | `1` decelerate-to-stop and ready | Enable the automatic-deceleration/ready flow |
-| `2` Carrot cruise | Activate Carrot cruise |
+| `2` Carrot cruise | Enable Carrot Cruise in mode 0. Toggle it in Parallax modes 1 and 2. |
+
+Regular cruise can remain engaged when you turn off Carrot Cruise. In mode 0, the up and down buttons follow the existing cruise button settings.
 
 Mode `1` does not immediately command a fixed deceleration. It enables an internal paddle-deceleration waiting state; subsequent stop, lead, and cruise states determine Ready and reactivation behavior. Treat it as experimental because the current code still marks this flow for further work.
 
