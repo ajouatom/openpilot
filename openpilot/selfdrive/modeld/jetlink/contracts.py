@@ -96,7 +96,7 @@ def validate_model_spec(spec):
 def model_name(spec):
   from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
   if spec.sha256 == PARALLAX_SHA:
-    return 'Springbock NOO v8 / Parallax V4.1.3' if px.V8 else 'Springbock + Parallax V4.1.3'
+    return 'Springbock NOO v8 / Parallax V4.1.2' if px.V8 else 'Springbock + Parallax V4.1.2'
   from openpilot.common.big_model_catalog import available, model_spec
   for key, entry in available().items():
     if spec.sha256 == model_spec(key)['sha256']:
@@ -113,8 +113,8 @@ def parse_outputs(parser, spec, result):
     parsed = parser.parse_outputs({name: result[None, at] for name, at in spec.output_slices.items()
                                    if name not in ('pad', 'hidden_state')})
     parsed['_parallax'] = result[px.PREFIX:px.ACTION_END]
-    parsed['_parallax_scene'] = result[px.ACTION_END:px.SCENE_END]
-    parsed['_parallax_horn'] = result[px.SCENE_END:]
+    if result.size > px.ACTION_END:
+      parsed['_parallax_scene'] = result[px.ACTION_END:]
     return parsed
   # Full outputs take precedence even when another model has the N16 prefix length.
   if result.size != spec.output_nelem and result.size == projection.COUNT:

@@ -2,12 +2,6 @@
 import numpy as np
 
 
-def publish_horn(model, values):
-  from jetlink.parallax_wire import HORN_T
-  if values.shape == (len(HORN_T),) and np.all((values >= 0.) & (values <= 1.)):
-    model.modelRequests = dict(t=list(HORN_T), hornProbs=values.tolist())
-
-
 def publish_scene(model, values):
   from jetlink.parallax_wire import SCENE_FIELDS, SCENE_SIZE
   if values.shape != (SCENE_SIZE,) or not np.isfinite(values).all() or not (np.diff(values[:5]) > 0).all():

@@ -1063,7 +1063,7 @@ struct ModelDataV2 {
   # the Parallax head's lane lines, road edges and leads (trained on the driving model's), for the UI only: no other process reads them
   parallaxScene @28 :ParallaxScene;
 
-  # UI-only driver predictions. Carrot does not issue horn commands or alerts.
+  # Retain the V4.1.3 schema for recorded logs. V4.1.2 does not publish these predictions.
   modelRequests @29 :ModelRequests;
 
   struct ModelRequests {

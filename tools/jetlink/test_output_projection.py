@@ -343,7 +343,7 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
     px.add_sensors(packed[-px.MOTION:], strips, None)
     result = client.infer(image, packed, i, reset=(i in (0, 31)), want_state=True)
     np.testing.assert_array_equal(loaded.policy.runner.context.strips[i], strips)
-    assert result.shape == (2220,) and (result[:px.PREFIX] == .125).all()
+    assert result.shape == (2214,) and (result[:px.PREFIX] == .125).all()
     assert client.last_state == {'temperature': 42}
     assert (client.last_request_bytes < spec.infer_req_nbytes) == client._lz4
     assert loaded.policy.runner.context.rhd
@@ -366,8 +366,8 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
                                                  'carrot_parallax_v407_grid8', 'carrot_springbock_noo_v8_px407_grid8',
                                                  'carrot_parallax_v410_bsd', 'carrot_springbock_noo_v8_px410_bsd',
                                                  'carrot_parallax_v411_bsd', 'carrot_springbock_noo_v8_px411_bsd',
-                                                 'carrot_parallax_v412_bsd', 'carrot_springbock_noo_v8_px412_bsd'])
-def test_older_parallax_peer_cannot_negotiate_v413(old_capability):
+                                                 'carrot_parallax_v413_horn', 'carrot_springbock_noo_v8_px413_horn'])
+def test_mismatched_parallax_peer_cannot_negotiate_v412(old_capability):
   from jetlink import parallax_wire as px
 
   _, session, _, _ = pair()
