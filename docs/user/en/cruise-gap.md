@@ -362,11 +362,11 @@ A zero SCC acceleration request does not guarantee zero regeneration or braking.
 
 ### Carrot Cruise Mode (CarrotCruiseMode)
 
-While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 uses both axes only during a planned traffic light stop or near a guided turn or fork. It returns to regular cruise when the section ends.
+While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off. With LFA button mode 2 selected, tap LFA to toggle PX READY. This does not engage cruise. With cruise engaged and suitable inputs, it assists with steering and speed during signal stops, straight departures, guided turns and forks. It only adds deceleration on approaches to curves or stopped vehicles. Curve assistance requires TurnSpeedControlMode 1 or 2.
 
-Select Springbock and save mode 1, 2 or 3. While parked, reboot both the comma and the Jetson. A Jetson with boot updates and internet access automatically prepares the signed server and dedicated model. Wait for preparation to finish. Mode 0 stops policy requests immediately and restores regular Springbock after both devices reboot. N16 Nav and eGPU operation are unchanged. Warm-up, invalid or late results restore standard behavior. This setting cannot engage controls.
+Select Springbock or Springbock NOO v8 and save mode 1, 2 or 3. Park, switch off the ignition and reboot both devices with internet access. A Jetson with boot updates prepares the signed runtime and model. Mode 0 disables Parallax. Standard Springbock returns to its regular runtime after both devices reboot. With v8 selected, navigation corrections remain available in mode 0. Parallax is unavailable on N16 Nav and eGPU.
 
-Personal v3.10.4 adds left and right views from the wide camera. A missing side feature can use an earlier feature up to four frames old. Previous control commands are never reused. Microphone input defaults to off. V4.0 is included for offline comparisons only. Both the comma and Jetson need matching Parallax versions.
+V4.0.7 uses the previous frame's model outputs and the sides of the wide camera image. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late. Both devices require matching versions.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 

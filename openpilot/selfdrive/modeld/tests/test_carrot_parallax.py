@@ -303,7 +303,7 @@ def test_sensor_history_and_reply():
     px.add_sensors(sample, strips, (mel, ok))
     assert not sample[px.MEL].reshape(16, 128)[~ok].any()
     reference.prepare_side(i, strips)
-    expected = reference.step_output(i, ts, 9., .001, False, True, row, audio=(np.where(ok[:, None], mel, 0.), ok))
+    expected = reference.step_output(i, ts, 9., float(sample[2]), False, True, row, audio=(np.where(ok[:, None], mel, 0.), ok))
     actual = host.reply(row, sample, np.array([1., 0.]))
     sample.fill(0)
     np.testing.assert_array_equal(host.runner.context.strips[i], strips)
