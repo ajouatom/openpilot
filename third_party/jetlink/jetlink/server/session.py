@@ -727,7 +727,6 @@ class Session:
       resp['trt_version'] = info['runtime_version']
     if self._parallax_negotiated:
       resp[px.CAPABILITY] = px.SPEC_SHA
-      resp[px.V4_CAPABILITY] = px.V4_SHA
     if self._projection_negotiated:
       resp[projection.CAPABILITY] = projection.descriptor()
     self._send_json(P.Msg.HELLO_RESP, msg.seq, resp)
