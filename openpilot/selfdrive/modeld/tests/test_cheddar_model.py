@@ -16,6 +16,7 @@ def fake_model():
   model.views.update(desire=np.zeros(8, np.float32), traffic_convention=np.zeros((1, 2), np.float32),
                      action_t=np.zeros((1, 2), np.float32), tfm=np.zeros((3, 3)), big_tfm=np.zeros((3, 3)))
   model.prev_desire = np.zeros(8, np.float32)
+  model.output_count = 2580
   model.output = np.arange(2580, dtype=np.float32)
   model.output_slices = {'outputs': slice(0, 2580)}
   model.parser = SimpleNamespace(parse_outputs=lambda value: value)
@@ -34,6 +35,28 @@ def arguments():
   inputs = {'desire_pulse': np.array([1, 1, 0, 0, 0, 0, 0, 0], np.float32),
             'traffic_convention': [1, 0], 'action_t': [.2, .3]}
   return frames, transforms, inputs
+
+
+def test_k_model_map_and_command_never_reuse_stale_or_external_inputs():
+  model = fake_model()
+  model.output_count = 18580
+  model.output = np.arange(model.output_count, dtype=np.float32)
+  model.views.update(nav_map=np.zeros((1, 1, 256, 256), np.float32), navigation=np.zeros((1, 47), np.float32))
+  frames, transforms, inputs = arguments()
+  inputs['navigation'] = np.ones(47, np.float32)
+  inputs['k_navigation'] = np.full((1, 47), .3, np.float32)
+  inputs['nav_map'] = np.full((256, 256), 255, np.uint8)
+  try:
+    model.run(frames, transforms, inputs, False)
+    np.testing.assert_array_equal(model.views['navigation'], inputs['k_navigation'])
+    assert model.views['nav_map'].min() == 255
+    assert not model.views['desire'].any() and inputs['desire_pulse'][1] == 1
+    del inputs['nav_map'], inputs['k_navigation']
+    model.run(frames, transforms, inputs, False)
+    assert not model.views['navigation'].any() and not model.views['nav_map'].any()
+    assert model.views['desire'][1] == 1
+  finally:
+    model.close()
 
 
 def test_full_history_policy_runs_on_catch_up_without_mutating_caller_desire():

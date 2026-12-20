@@ -49,6 +49,17 @@ test('internal changes leave the shared selection alone and survive inventory re
   assert.deepEqual(selects().map(x => x.value), ['flip-flop', 'scarab']);
   assert.match(root.querySelector('p').textContent, /CD210 → Scarab/);
 });
+test('K-model Nav is an independent NOO internal choice', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  renderLibrary({ ...data, internal: 'CD210', internal_models: { cd210: 'CD210', 'k-model': 'K-model Nav' },
+    internal_selected: 'k-model', internal_noo: ['k-model'] });
+  const [external, local] = editor.children.filter(x => x.tag === 'label').map(x => x.querySelector('select'));
+  assert.equal(local.value, 'k-model');
+  assert.equal(external.value, 'flip-flop');
+  assert.deepEqual(local.children.map(x => x.textContent), ['CD210', 'K-model Nav · NOO supported']);
+});
 test('model choice distinguishes current/pending/NOO and preserves in-flight choice across polls', t => {
   const old = globalThis.document;
   t.after(() => { globalThis.document = old; });

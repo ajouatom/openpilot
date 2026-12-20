@@ -1,12 +1,12 @@
 ﻿"use strict";
 const EN = {
   title: "Driving models", internal: "Internal model", external: "External model",
-  internal_help: "Used without an external GPU or when it disconnects. Restart comma to apply. Scarab compiles on first use.",
-  internal_saved: "Saved. Restart comma to apply.", failed: "Scarab failed to start. Using CD210.",
+  internal_help: "Used without an external GPU or when it disconnects. Restart comma to apply. Scarab and K-model Nav compile on first use.",
+  internal_saved: "Saved. Restart comma to apply.", failed: "Internal model failed to start. Using CD210.",
   help: "One choice for eGPU and Jetson. Choosing saves the next-boot selection. Reboot comma and Jetson while parked with ignition off and internet available. First use downloads files; Jetson also prepares its engine.",
   change: "Change model", close: "Close", pending_apply: "Apply after restart",
   current: "This boot", next: "Next boot", saved: "Saved. Reboot comma and Jetson to apply.",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "Only N16 Nav supports navigation inputs.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and K-model Nav support navigation inputs.",
 
 };
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
@@ -64,7 +64,7 @@ export function renderLibrary(library, force = false) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, internal, current, next, library.internal_failed, t("title")]);
+    library.effective_name, library.effective_noo, library.reboot_required, internal, library.internal_noo, current, next, library.internal_failed, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   editor.replaceChildren(text("strong", t("external")), text("p", t("help")));
@@ -100,7 +100,7 @@ export function renderLibrary(library, force = false) {
   const choice = document.createElement("select");
   choice.setAttribute("aria-label", t("internal"));
   for (const [id, name] of Object.entries(internal)) {
-    const option = text("option", name);
+    const option = text("option", library.internal_noo?.includes(id) ? `${name} · ${t("noo")}` : name);
     option.value = id;
     choice.append(option);
   }

@@ -122,7 +122,7 @@ def status():
   boot = C.read_json(C.storage() / 'boot-selection.json')
   return {'models': rows, 'effective': C.effective_id(), 'selected': prefs['selected'],
           'reboot_required': C.effective_id() != prefs['selected'], 'internal': C.INTERNAL[internal],
-          'internal_models': C.INTERNAL, 'internal_effective': internal, 'internal_selected': pending,
+          'internal_models': C.INTERNAL, 'internal_noo': ['k-model'], 'internal_effective': internal, 'internal_selected': pending,
           'internal_failed': boot.get('boot') == C.boot_id() and boot.get('internal_failed') is True,
           'effective_name': C.catalog()[C.effective_id()]['name'], 'effective_noo': C.noo(C.effective_id()),
           'jetson_inventory_fresh': host_fresh}

@@ -275,9 +275,9 @@ If only video is missing, check whether another browser owns the stream, whether
 ### Driving model selection (`carrot-wip`)
 
 In Tools, open **Change model**. Internal and external choices save separately.
-Choose CD210 (default) or Scarab for use without external hardware or after a disconnect.
-Park and restart comma for an internal change. Scarab compiles on first use. If preparation fails, CD210 runs for that boot.
-The optional CD210 signal observer is unavailable on Scarab.
+Choose CD210 (default), Scarab or K-model Nav for use without external hardware or after a disconnect.
+Park and restart comma for an internal change. Scarab and K-model Nav compile on first use. If preparation fails, CD210 runs for that boot.
+The optional CD210 signal observer is unavailable on Scarab and K-model Nav.
 
 The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2 and Springbock.
 Saving does not switch a running model. With ignition off and internet available, reboot
@@ -286,7 +286,7 @@ needs engine preparation. The eGPU downloads the official precompiled PKL withou
 recompiling the driving model itself.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
-only N16 Nav supports these inputs. This label does not establish current
+external N16 Nav and internal K-model Nav support these inputs. This label does not establish current
 route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 
