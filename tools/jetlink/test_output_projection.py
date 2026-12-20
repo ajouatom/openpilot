@@ -361,7 +361,8 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
     client.infer(image, packed, 33)
 
 
-@pytest.mark.parametrize('old_capability', ['carrot_parallax_v3102', 'carrot_parallax_v3104', 'carrot_parallax_v402', 'carrot_parallax_v404'])
+@pytest.mark.parametrize('old_capability', ['carrot_parallax_v3102', 'carrot_parallax_v3104', 'carrot_parallax_v402', 'carrot_parallax_v404',
+                                                 'carrot_parallax_v407', 'carrot_springbock_noo_v8_px407_3'])
 def test_older_parallax_peer_cannot_negotiate_v407(old_capability):
   from jetlink import parallax_wire as px
 

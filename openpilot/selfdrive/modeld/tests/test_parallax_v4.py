@@ -115,6 +115,18 @@ class TestV4Head(unittest.TestCase):
       np.testing.assert_array_equal(self.model.predict(*args, audio=(mel, np.zeros(16, bool))), plain)
       np.testing.assert_allclose(plain, REFERENCE[case], atol=.0002, rtol=.0001)
 
+  def test_past_grid_spacing(self):
+    # V4.0.7 was fitted with 16 grids at 0.4 s intervals on a 20 Hz timeline.
+    context = V4Context()
+    context.source_frame = 200
+    context.past = {frame: (frame, frame) for frame in range(72, 200) if frame != 184}
+    tokens, spatial, valid = context._past()
+    expected = np.arange(192, 71, -8)
+    np.testing.assert_array_equal(valid, expected != 184)
+    expected[1] = 0
+    for grids in (tokens, spatial):
+      np.testing.assert_array_equal(grids[:, 0, 0], expected)
+
   def test_past(self):
     if not self.model.past:
       self.skipTest("weights without rich memory")
