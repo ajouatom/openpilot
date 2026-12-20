@@ -7,7 +7,7 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.modeld.parallax.heads.edge import LAYERS
 from openpilot.selfdrive.modeld.parallax.heads.geometry import from_grid, make_cells
 from openpilot.selfdrive.modeld.parallax.heads.head import Head
-from openpilot.selfdrive.modeld.parallax.vision.side import FULL_RANGE, SIZE, SideStrips
+from openpilot.selfdrive.modeld.parallax.vision.side import FULL_RANGE, HALF_RANGE, SIZE, SideStrips
 from openpilot.selfdrive.modeld.tests.test_parallax310_head import fixture
 
 # armc.SideHistoryWide (W/park54/fov/fixed/armc.py) with the packaged weights, seed-4242 strips at every slot (side_refs.py)
@@ -92,7 +92,7 @@ def test_strips_match_direct_sampling():
   cam = DEVICE_CAMERAS[('mici', 'os04c10')].ecam
   side = SideStrips(cam.intrinsics)
   luma = np.random.default_rng(7).integers(0, 256, (cam.height, cam.width), dtype=np.uint8)
-  half = np.floor(FULL_RANGE[luma].reshape(cam.height // 2, 2, cam.width // 2, 2).astype(float).mean(axis=(1, 3)) + .5)
+  half = HALF_RANGE[luma.reshape(cam.height // 2, 2, cam.width // 2, 2).astype(int).sum(axis=(1, 3))].astype(float)
   padded = np.pad(half, 400)  # 0 outside the image
   for rpy in ([0., 0., 0.], [.01, .06, -.05], [0., -.09, .08]):
     side.calibrate(np.array(rpy))
@@ -105,6 +105,30 @@ def test_strips_match_direct_sampling():
     np.testing.assert_array_equal(side.extract(luma), np.floor(expected + .5).reshape(2, SIZE, SIZE))
 
 
+def test_half_range_map():
+  # the halved pixel of a flat 2x2 block equals the full-range map of that value; a block inside the camera's limited range
+  # (16 to 235, where the map does not clip) is within 1 level of map-then-mean
+  rng = np.random.default_rng(1)
+  assert all(HALF_RANGE[4 * v] == FULL_RANGE[v] for v in range(256))
+  blocks = rng.integers(16, 236, (20000, 4))
+  exact = np.floor(FULL_RANGE[blocks].mean(axis=1) + .5)
+  assert np.abs(HALF_RANGE[blocks.sum(axis=1)] - exact).max() <= 1
+
+
 def test_full_range_map():
   # PyAV 'gray' (training) on limited-range luma: (Y - 16) * 255 / 219, rounded and clipped
   assert FULL_RANGE[16] == 0 and FULL_RANGE[235] == 255 and FULL_RANGE[0] == 0 and FULL_RANGE[255] == 255 and FULL_RANGE[126] == 128
+
+
+def test_side_history_bounded_and_never_uses_future_tokens():
+  from openpilot.selfdrive.modeld.parallax.context.runtime import Context
+  ctx = Context()
+  early, recent, future = object(), object(), object()
+  ctx.side_tokens.update({10: early, 12: recent, 19: future})
+  assert ctx.slot_tokens(9) is None
+  assert ctx.slot_tokens(11) is early
+  assert ctx.slot_tokens(12) is recent
+  assert ctx.slot_tokens(16) is recent
+  assert ctx.slot_tokens(17) is None
+  ctx.reset()
+  assert ctx.slot_tokens(12) is None
