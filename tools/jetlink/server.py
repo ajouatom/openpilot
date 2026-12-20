@@ -36,6 +36,9 @@ if __name__ == '__main__' and not CHECK_IMPORTS:
   print(f'jetlink_boot approved_at={time.monotonic():.3f}', flush=True)
   if on_jetson and not reading_plan:
     prefetch(early=False)
+  if on_jetson and '--backend' in sys.argv and 'trt' in sys.argv:
+    from stock_boot import start
+    start()
 
 from hud_protocol import HUD_CAPABILITY, HUD_MESSAGE, MAX_HUD_BYTES, HUD_PACKET, HEADER
 from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, HostForwarder
