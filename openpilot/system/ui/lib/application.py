@@ -22,6 +22,7 @@ from importlib.resources import as_file
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
+from openpilot.system.ui.lib.display_calibration import display_calibration
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
 import datetime
@@ -518,7 +519,10 @@ class GuiApplication:
         flags |= rl.ConfigFlags.FLAG_VSYNC_HINT
       rl.set_config_flags(flags)
 
-      rl.init_window(self._scaled_width, self._scaled_height, title)
+      with display_calibration(HARDWARE) as calibrated:
+        if calibrated:
+          cloudlog.info("C3X: using AGNOS display calibration, skipping the raylib color shader")
+        rl.init_window(self._scaled_width, self._scaled_height, title)
       self._read_framebuffer = _make_framebuffer_reader()
 
       needs_render_texture = self._scale != 1.0 or BURN_IN_MODE or RECORD
