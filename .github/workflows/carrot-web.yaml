@@ -139,7 +139,7 @@ jobs:
         run: |
           corepack enable pnpm
           pnpm install --frozen-lockfile
-          pnpm --filter @carrot/web --filter @carrot/intro run build:device
+          pnpm run build
       - name: Test read-only cereal bridge
         working-directory: openpilot/selfdrive/carrot/webapp
         run: |
