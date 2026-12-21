@@ -1,0 +1,16 @@
+@layer cw.patterns {
+  .device-panel {
+    display: grid;
+    min-width: 0;
+    gap: var(--cw-space-3);
+  }
+  .device-panel .system-row__side {
+    flex-basis: 45%;
+  }
+  .device-guide {
+    display: block;
+    width: 100%;
+    max-height: 55dvh;
+    object-fit: contain;
+  }
+}

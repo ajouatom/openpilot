@@ -1,0 +1,56 @@
+[
+  {
+    "id": "n16",
+    "name": "N16 Nav",
+    "noo": true,
+    "download_bytes": 822465506,
+    "sha256": "52205044e136efb64a6a841c9b016cf35b1db81186dd0f941b62eee5ebdcde24",
+    "jetson_sha256": "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a",
+    "jetson_size": 814591107
+  },
+  {
+    "id": "flip-flop",
+    "name": "Flip Flop",
+    "noo": false,
+    "download_bytes": 775663355,
+    "sha256": "f0667cf6cf7827db467f7a5212620b876477cfea172257dcd97e26132344a3a4",
+    "jetson_sha256": "35976b11be3904eb78e32f7dc55a6abf8e9433ac5aa391a1998f1e9ce001b199",
+    "jetson_size": 768750198
+  },
+  {
+    "id": "light-speed",
+    "name": "Light speed",
+    "noo": false,
+    "download_bytes": 790445184,
+    "sha256": "33ba092837e85c20ead465050673d11fbac1dd17dbaebc6c9fd77e64186019a3",
+    "jetson_sha256": "6274eb4a3f3eb7ad1ab341d222bbba2ba709b06645dbbd15ac4971d6cb22ab21",
+    "jetson_size": 792305602
+  },
+  {
+    "id": "light-speed-2",
+    "name": "Light speed 2",
+    "noo": false,
+    "download_bytes": 767228907,
+    "sha256": "b4dead3ee091d66ab002a6b8e716c26f4f79e3c931e4be5f48e017ba92f6e960",
+    "jetson_sha256": "909a140019050a9d7f00db22dd4f4085928d2af9474a82244672ddab964f95a8",
+    "jetson_size": 768749892
+  },
+  {
+    "id": "springbock",
+    "name": "Springbock",
+    "noo": false,
+    "download_bytes": 764648487,
+    "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+    "jetson_sha256": "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432",
+    "jetson_size": 766137036
+  },
+  {
+    "id": "springbock-noo-v8",
+    "name": "Springbock NOO v8 (Jetson)",
+    "noo": true,
+    "download_bytes": 764648487,
+    "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+    "jetson_sha256": "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9",
+    "jetson_size": 766236295
+  }
+]

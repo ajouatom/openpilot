@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bundleGuard, checkModule } from './bundle-guard.mjs';
+import { inspectText } from './outputs.mjs';
+
+test('only the device entry can import the protocol, only demos can import fixtures', () => {
+  assert.throws(() => bundleGuard('production'));
+  for (const path of ['packages/device-entry/src/discovery.ts', 'packages/protocol/src/session.ts', 'apps/web/src/device/main.tsx']) {
+    assert.throws(() => checkModule('demo', path));
+    checkModule('device', path);
+  }
+  for (const path of ['apps/web/src/entities/system/mock.ts', 'apps/intro/src/main.tsx', 'apps/gallery/mount.tsx']) {
+    assert.throws(() => checkModule('device', path));
+    checkModule('demo', path);
+  }
+});
+
+test('reject leaked content even in copied assets and omit the value from diagnostics', () => {
+  for (const mode of ['device', 'demo']) {
+    checkModule(mode, 'packages/ui/src/Button.tsx');
+    for (const value of ['https://upload.example.invalid', 'Bearer ' + 'x'.repeat(20), '192.168.9.100']) {
+      assert.throws(() => inspectText(mode, 'example.js', value), error => !error.message.includes(value));
+    }
+  }
+  assert.throws(() => inspectText('device', 'index.html', '/fixtures/photos'));
+  assert.throws(() => inspectText('demo', 'example.js', '/api/v1/jobs'));
+});

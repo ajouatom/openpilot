@@ -1,0 +1,276 @@
+@layer cw.patterns {
+  .maintenance-release {
+    grid-template-columns: minmax(0, 1fr);
+    container-type: inline-size;
+  }
+
+  .maintenance-release__row {
+    flex-wrap: wrap;
+  }
+
+  .maintenance-release__row .system-row__copy {
+    flex-basis: 0;
+    align-content: center;
+    min-block-size: var(--cw-control-height-md);
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .maintenance-release__row .system-actions {
+    max-width: 100%;
+    margin-inline-start: auto;
+    justify-content: end;
+  }
+
+  .maintenance-release__row:has(.maintenance-changes) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .maintenance-changes {
+    display: grid;
+    gap: var(--cw-space-1);
+    padding-block-start: var(--cw-space-2);
+    border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .maintenance-changes__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--cw-space-2);
+  }
+
+  .maintenance-changes__meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    column-gap: var(--cw-space-3);
+  }
+
+  .maintenance-changes__head .cw-btn { padding-inline: var(--cw-space-2); }
+
+  .maintenance-changes__body {
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+    max-block-size: calc(var(--_preview-lines) * 1lh);
+    overflow: clip;
+  }
+
+  .maintenance-changes__body[data-expanded] {
+    max-block-size: clamp(4lh, 40dvh, 12lh);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .maintenance-changes__body ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .maintenance-changes__body ul:has(> li + li) {
+    list-style: disc;
+    padding-inline-start: var(--cw-space-4);
+  }
+
+  .maintenance-changes__body li::marker,
+  .maintenance-changes__hash {
+    color: var(--cw-fg-muted);
+  }
+
+  .maintenance-changes__hash {
+    display: inline-block;
+    font-size: var(--cw-text-size-xs);
+    font-variant-numeric: tabular-nums;
+    margin-inline-start: var(--cw-space-2);
+  }
+
+  .maintenance-release .cw-btn,
+  .maintenance-git .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .maintenance-feedback {
+    padding: var(--cw-system-row-padding-y) var(--cw-system-row-padding-x);
+  }
+
+  /* Share the list gap on both sides of the separator, outside the hit area. */
+  :is(.maintenance-tools, .maintenance-git .system-card__list) > li + li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: inherit;
+  }
+
+  :is(.maintenance-tools, .maintenance-git .system-card__list) > li + li::before {
+    content: '';
+    block-size: var(--cw-border-width-thin);
+    background: var(--cw-border-subtle);
+  }
+
+  .maintenance-tools .system-row__side,
+  .maintenance-git .system-row__side {
+    max-width: 55%;
+  }
+
+  .maintenance-tools .system-row:disabled,
+  .maintenance-git .system-row:disabled {
+    cursor: default;
+    background: transparent;
+  }
+
+  .maintenance-git .system-row:disabled .system-row__chevron {
+    visibility: hidden;
+  }
+
+  .maintenance-simulation {
+    min-width: 0;
+    padding-inline: var(--cw-system-list-padding);
+  }
+
+  .maintenance-simulation summary {
+    min-height: var(--cw-size-touch);
+    padding: var(--cw-space-3) var(--cw-system-row-padding-x);
+    cursor: pointer;
+  }
+
+  .maintenance-simulation[open] {
+    padding-bottom: var(--cw-space-2);
+  }
+
+  @container (max-width: 34rem) {
+    .maintenance-release__row .system-actions {
+      flex-basis: 100%;
+      width: 100%;
+      flex-wrap: nowrap;
+    }
+
+    .maintenance-release__row .system-actions .cw-btn {
+      flex: 1 1 0;
+      min-inline-size: 0;
+      padding-inline: var(--cw-space-2);
+    }
+  }
+
+  .maintenance-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .maintenance-stack > .cw-btn {
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .maintenance-git .maintenance-stack > .cw-btn {
+    justify-self: end;
+  }
+
+  .maintenance-git .cw-select-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .maintenance-git--history .cw-dialog__body {
+    block-size: 100dvh;
+    max-height: none;
+    container-type: inline-size;
+    scrollbar-gutter: stable;
+  }
+
+  .maintenance-git--branches .cw-dialog__body {
+    block-size: min(100dvh, 17rem);
+  }
+
+  .maintenance-git .cw-dialog__body > .maintenance-stack {
+    align-content: start;
+  }
+
+  .maintenance-history__search {
+    position: sticky;
+    top: 0;
+    z-index: var(--cw-z-sticky);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    padding-block: var(--cw-space-1) var(--cw-space-2);
+    background: var(--cw-dialog-bg);
+  }
+
+  .maintenance-history__fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 10rem);
+    gap: var(--cw-space-2);
+  }
+
+  .maintenance-history__fields > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  .maintenance-commit {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .maintenance-commit h3 {
+    padding-block: var(--cw-space-3) var(--cw-space-1);
+  }
+
+  .maintenance-commit__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "message action" "metadata action";
+    align-items: center;
+    gap: var(--cw-space-1) var(--cw-space-2);
+    padding-block: var(--cw-space-3);
+  }
+
+  .maintenance-commit__row > p {
+    grid-area: message;
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  .maintenance-commit__row > div {
+    grid-area: metadata;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .maintenance-commit__row > :last-child {
+    grid-area: action;
+  }
+
+  @container (max-width: 26rem) {
+    .maintenance-history__fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .maintenance-commit__row {
+      grid-template-areas: "message message" "metadata action";
+      padding-bottom: var(--cw-space-1);
+    }
+
+    .maintenance-commit__row > div {
+      min-height: var(--cw-control-height-sm);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: var(--cw-space-1);
+    }
+  }
+
+  @media (max-height: 30rem) {
+    .maintenance-history__search {
+      position: static;
+    }
+  }
+}

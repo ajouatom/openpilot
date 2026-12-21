@@ -1,0 +1,1370 @@
+{
+  "Audi A3 2014-19": [
+    "volkswagen",
+    "AUDI_A3_MK3"
+  ],
+  "Audi A3 Sportback e-tron 2017-18": [
+    "volkswagen",
+    "AUDI_A3_MK3"
+  ],
+  "Audi Q2 2018": [
+    "volkswagen",
+    "AUDI_Q2_MK1"
+  ],
+  "Audi Q3 2019-23": [
+    "volkswagen",
+    "AUDI_Q3_MK2"
+  ],
+  "Audi RS3 2018": [
+    "volkswagen",
+    "AUDI_A3_MK3"
+  ],
+  "Audi S3 2015-17": [
+    "volkswagen",
+    "AUDI_A3_MK3"
+  ],
+  "Buick Baby Enclave 2020-23": [
+    "gm",
+    "BUICK_BABYENCLAVE"
+  ],
+  "Buick LaCrosse 2017-19": [
+    "gm",
+    "BUICK_LACROSSE"
+  ],
+  "Buick Regal Essence 2018": [
+    "gm",
+    "BUICK_REGAL"
+  ],
+  "CT6-2019 Advanced ACC": [
+    "gm",
+    "CADILLAC_CT6_ACC"
+  ],
+  "CUPRA Ateca 2018-23": [
+    "volkswagen",
+    "SEAT_ATECA_MK1"
+  ],
+  "Cadillac ATS Premium Performance 2018": [
+    "gm",
+    "CADILLAC_ATS"
+  ],
+  "Cadillac CT6 No ACC": [
+    "gm",
+    "CADILLAC_CT6_CC"
+  ],
+  "Cadillac Escalade 2017": [
+    "gm",
+    "CADILLAC_ESCALADE"
+  ],
+  "Cadillac Escalade ESV 2016": [
+    "gm",
+    "CADILLAC_ESCALADE_ESV"
+  ],
+  "Cadillac Escalade ESV 2019": [
+    "gm",
+    "CADILLAC_ESCALADE_ESV_2019"
+  ],
+  "Cadillac XT4 2023": [
+    "gm",
+    "CADILLAC_XT4"
+  ],
+  "Cadillac XT5 No ACC": [
+    "gm",
+    "CADILLAC_XT5_CC"
+  ],
+  "Chevrolet Bolt EUV 2022-23": [
+    "gm",
+    "CHEVROLET_BOLT_EUV"
+  ],
+  "Chevrolet Bolt EUV 2022-23 - No-ACC": [
+    "gm",
+    "CHEVROLET_BOLT_CC"
+  ],
+  "Chevrolet Bolt EV 2017-23 - No-ACC": [
+    "gm",
+    "CHEVROLET_BOLT_CC"
+  ],
+  "Chevrolet Bolt EV 2022-23": [
+    "gm",
+    "CHEVROLET_BOLT_EUV"
+  ],
+  "Chevrolet Equinox 2019-22": [
+    "gm",
+    "CHEVROLET_EQUINOX"
+  ],
+  "Chevrolet Equinox NO ACC 2019-22": [
+    "gm",
+    "CHEVROLET_EQUINOX_CC"
+  ],
+  "Chevrolet Malibu No ACC": [
+    "gm",
+    "CHEVROLET_MALIBU_CC"
+  ],
+  "Chevrolet Malibu Premier 2017": [
+    "gm",
+    "CHEVROLET_MALIBU"
+  ],
+  "Chevrolet Silverado 1500 2020-21": [
+    "gm",
+    "CHEVROLET_SILVERADO"
+  ],
+  "Chevrolet Suburban 2016-20": [
+    "gm",
+    "CHEVROLET_SUBURBAN_CC"
+  ],
+  "Chevrolet Suburban Premier 2016-20": [
+    "gm",
+    "CHEVROLET_SUBURBAN"
+  ],
+  "Chevrolet TRAX 2024": [
+    "gm",
+    "CHEVROLET_TRAX"
+  ],
+  "Chevrolet Trailblazer 2021-22": [
+    "gm",
+    "CHEVROLET_TRAILBLAZER"
+  ],
+  "Chevrolet Trailblazer NO ACC 2021-22": [
+    "gm",
+    "CHEVROLET_TRAILBLAZER_CC"
+  ],
+  "Chevrolet Traverse 2022-23": [
+    "gm",
+    "CHEVROLET_TRAVERSE"
+  ],
+  "Chevrolet Volt 2017-18": [
+    "gm",
+    "CHEVROLET_VOLT"
+  ],
+  "Chevrolet Volt 2019": [
+    "gm",
+    "CHEVROLET_VOLT_2019"
+  ],
+  "Chevrolet Volt LT 2017-18": [
+    "gm",
+    "CHEVROLET_VOLT_CC"
+  ],
+  "Ford Bronco Sport 2021-24": [
+    "ford",
+    "FORD_BRONCO_SPORT_MK1"
+  ],
+  "Ford Escape 2020-22": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Escape 2023-24": [
+    "ford",
+    "FORD_ESCAPE_MK4_5"
+  ],
+  "Ford Escape Hybrid 2020-22": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Escape Hybrid 2023-24": [
+    "ford",
+    "FORD_ESCAPE_MK4_5"
+  ],
+  "Ford Escape Plug-in Hybrid 2020-22": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Escape Plug-in Hybrid 2023-24": [
+    "ford",
+    "FORD_ESCAPE_MK4_5"
+  ],
+  "Ford Expedition 2022-24": [
+    "ford",
+    "FORD_EXPEDITION_MK4"
+  ],
+  "Ford Explorer 2020-24": [
+    "ford",
+    "FORD_EXPLORER_MK6"
+  ],
+  "Ford Explorer Hybrid 2020-24": [
+    "ford",
+    "FORD_EXPLORER_MK6"
+  ],
+  "Ford F-150 2021-23": [
+    "ford",
+    "FORD_F_150_MK14"
+  ],
+  "Ford F-150 Hybrid 2021-23": [
+    "ford",
+    "FORD_F_150_MK14"
+  ],
+  "Ford Focus 2018": [
+    "ford",
+    "FORD_FOCUS_MK4"
+  ],
+  "Ford Focus Hybrid 2018": [
+    "ford",
+    "FORD_FOCUS_MK4"
+  ],
+  "Ford Kuga 2020-23": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Kuga Hybrid 2020-23": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Kuga Hybrid 2024": [
+    "ford",
+    "FORD_ESCAPE_MK4_5"
+  ],
+  "Ford Kuga Plug-in Hybrid 2020-23": [
+    "ford",
+    "FORD_ESCAPE_MK4"
+  ],
+  "Ford Kuga Plug-in Hybrid 2024": [
+    "ford",
+    "FORD_ESCAPE_MK4_5"
+  ],
+  "Ford Maverick 2022": [
+    "ford",
+    "FORD_MAVERICK_MK1"
+  ],
+  "Ford Maverick 2023-24": [
+    "ford",
+    "FORD_MAVERICK_MK1"
+  ],
+  "Ford Maverick Hybrid 2022": [
+    "ford",
+    "FORD_MAVERICK_MK1"
+  ],
+  "Ford Maverick Hybrid 2023-24": [
+    "ford",
+    "FORD_MAVERICK_MK1"
+  ],
+  "Ford Mustang Mach-E 2021-24": [
+    "ford",
+    "FORD_MUSTANG_MACH_E_MK1"
+  ],
+  "Ford Ranger 2024": [
+    "ford",
+    "FORD_RANGER_MK2"
+  ],
+  "GMC Acadia 2018": [
+    "gm",
+    "GMC_ACADIA"
+  ],
+  "GMC Sierra 1500 2020-21": [
+    "gm",
+    "CHEVROLET_SILVERADO"
+  ],
+  "GMC Yukon 2019-20": [
+    "gm",
+    "GMC_YUKON"
+  ],
+  "GMC Yukon No ACC": [
+    "gm",
+    "GMC_YUKON_CC"
+  ],
+  "Genesis EQ900 2017": [
+    "hyundai",
+    "GENESIS_EQ900"
+  ],
+  "Genesis EQ900 LIMOUSINE": [
+    "hyundai",
+    "GENESIS_EQ900_L"
+  ],
+  "Genesis G70 2018": [
+    "hyundai",
+    "GENESIS_G70"
+  ],
+  "Genesis G70 2019-21": [
+    "hyundai",
+    "GENESIS_G70_2020"
+  ],
+  "Genesis G70 2022-23": [
+    "hyundai",
+    "GENESIS_G70_2020"
+  ],
+  "Genesis G80 (2.5T Advanced Trim, with HDA II) 2024": [
+    "hyundai",
+    "GENESIS_G80_2ND_GEN_FL"
+  ],
+  "Genesis G80 2017": [
+    "hyundai",
+    "HYUNDAI_GENESIS"
+  ],
+  "Genesis G80 2018-19": [
+    "hyundai",
+    "GENESIS_G80"
+  ],
+  "Genesis G90 2017-20": [
+    "hyundai",
+    "GENESIS_G90"
+  ],
+  "Genesis G90 2019": [
+    "hyundai",
+    "GENESIS_G90_2019"
+  ],
+  "Genesis GV60 (Advanced Trim) 2023": [
+    "hyundai",
+    "GENESIS_GV60_EV_1ST_GEN"
+  ],
+  "Genesis GV60 (Performance Trim) 2022-23": [
+    "hyundai",
+    "GENESIS_GV60_EV_1ST_GEN"
+  ],
+  "Genesis GV70 (2.5T Trim, without HDA II) 2022-24": [
+    "hyundai",
+    "GENESIS_GV70_1ST_GEN"
+  ],
+  "Genesis GV70 (3.5T Trim, without HDA II) 2022-23": [
+    "hyundai",
+    "GENESIS_GV70_1ST_GEN"
+  ],
+  "Genesis GV70 EV 2020-2023": [
+    "hyundai",
+    "GENESIS_GV70_EV_1ST_GEN"
+  ],
+  "Genesis GV70 Electrified (Australia Only) 2022": [
+    "hyundai",
+    "GENESIS_GV70_ELECTRIFIED_1ST_GEN"
+  ],
+  "Genesis GV70 Electrified (with HDA II) 2023-24": [
+    "hyundai",
+    "GENESIS_GV70_ELECTRIFIED_1ST_GEN"
+  ],
+  "Genesis GV80 2023": [
+    "hyundai",
+    "GENESIS_GV80"
+  ],
+  "Genesis GV80 PE (with HDA II) 2027": [
+    "hyundai",
+    "GENESIS_GV80_PE"
+  ],
+  "Holden Astra 2017": [
+    "gm",
+    "HOLDEN_ASTRA"
+  ],
+  "Hyundai Azera 2022": [
+    "hyundai",
+    "HYUNDAI_AZERA_6TH_GEN"
+  ],
+  "Hyundai Azera 2023-2024": [
+    "hyundai",
+    "HYUNDAI_AZERA_7TH_GEN"
+  ],
+  "Hyundai Azera Hybrid 2019": [
+    "hyundai",
+    "HYUNDAI_AZERA_HEV_6TH_GEN"
+  ],
+  "Hyundai Azera Hybrid 2020": [
+    "hyundai",
+    "HYUNDAI_AZERA_HEV_6TH_GEN"
+  ],
+  "Hyundai Casper 2023": [
+    "hyundai",
+    "HYUNDAI_CASPER"
+  ],
+  "Hyundai Casper EV 2024": [
+    "hyundai",
+    "HYUNDAI_CASPER_EV"
+  ],
+  "Hyundai Custin 2023": [
+    "hyundai",
+    "HYUNDAI_CUSTIN_1ST_GEN"
+  ],
+  "Hyundai Elantra 2017-18": [
+    "hyundai",
+    "HYUNDAI_ELANTRA"
+  ],
+  "Hyundai Elantra 2019": [
+    "hyundai",
+    "HYUNDAI_ELANTRA"
+  ],
+  "Hyundai Elantra 2021-23": [
+    "hyundai",
+    "HYUNDAI_ELANTRA_2021"
+  ],
+  "Hyundai Elantra GT 2017-20": [
+    "hyundai",
+    "HYUNDAI_ELANTRA_GT_I30"
+  ],
+  "Hyundai Elantra Hybrid 2021-23": [
+    "hyundai",
+    "HYUNDAI_ELANTRA_HEV_2021"
+  ],
+  "Hyundai Genesis 2015-16": [
+    "hyundai",
+    "HYUNDAI_GENESIS"
+  ],
+  "Hyundai Grandeur 2018-19": [
+    "hyundai",
+    "HYUNDAI_GRANDEUR_IG"
+  ],
+  "Hyundai Grandeur HEV 2018-19": [
+    "hyundai",
+    "HYUNDAI_GRANDEUR_IG_HEV"
+  ],
+  "Hyundai IONIQ 5 PE (NE1)": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5_PE"
+  ],
+  "Hyundai Ioniq 5 (Southeast Asia and Europe only) 2022-24": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5"
+  ],
+  "Hyundai Ioniq 5 (with HDA II) 2022-24": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5"
+  ],
+  "Hyundai Ioniq 5 (without HDA II) 2022-24": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5"
+  ],
+  "Hyundai Ioniq 5 N (with HDA II) 2024": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5_N"
+  ],
+  "Hyundai Ioniq 5 PE (with HDA II) 2024": [
+    "hyundai",
+    "HYUNDAI_IONIQ_5_PE"
+  ],
+  "Hyundai Ioniq 6 (with HDA II) 2023-24": [
+    "hyundai",
+    "HYUNDAI_IONIQ_6"
+  ],
+  "Hyundai Ioniq 9": [
+    "hyundai",
+    "HYUNDAI_IONIQ_9"
+  ],
+  "Hyundai Ioniq Electric 2019": [
+    "hyundai",
+    "HYUNDAI_IONIQ_EV_LTD"
+  ],
+  "Hyundai Ioniq Electric 2020": [
+    "hyundai",
+    "HYUNDAI_IONIQ_EV_2020"
+  ],
+  "Hyundai Ioniq Hybrid 2017-19": [
+    "hyundai",
+    "HYUNDAI_IONIQ"
+  ],
+  "Hyundai Ioniq Hybrid 2020-22": [
+    "hyundai",
+    "HYUNDAI_IONIQ_HEV_2022"
+  ],
+  "Hyundai Ioniq Plug-in Hybrid 2019": [
+    "hyundai",
+    "HYUNDAI_IONIQ_PHEV_2019"
+  ],
+  "Hyundai Ioniq Plug-in Hybrid 2020-22": [
+    "hyundai",
+    "HYUNDAI_IONIQ_PHEV"
+  ],
+  "Hyundai Kona 2020": [
+    "hyundai",
+    "HYUNDAI_KONA"
+  ],
+  "Hyundai Kona 2022": [
+    "hyundai",
+    "HYUNDAI_KONA_2022"
+  ],
+  "Hyundai Kona Electric (with HDA II, Korea only) 2023": [
+    "hyundai",
+    "HYUNDAI_KONA_EV_2ND_GEN"
+  ],
+  "Hyundai Kona Electric 2018-21": [
+    "hyundai",
+    "HYUNDAI_KONA_EV"
+  ],
+  "Hyundai Kona Electric 2022-23": [
+    "hyundai",
+    "HYUNDAI_KONA_EV_2022"
+  ],
+  "Hyundai Kona Hybrid 2020": [
+    "hyundai",
+    "HYUNDAI_KONA_HEV"
+  ],
+  "Hyundai Kona Hybrid 2024": [
+    "hyundai",
+    "HYUNDAI_KONA_HEV_2ND_GEN"
+  ],
+  "Hyundai Nexo": [
+    "hyundai",
+    "HYUNDAI_NEXO"
+  ],
+  "Hyundai Nexo 2021": [
+    "hyundai",
+    "HYUNDAI_NEXO_1ST_GEN"
+  ],
+  "Hyundai Palisade 2020-22": [
+    "hyundai",
+    "HYUNDAI_PALISADE"
+  ],
+  "Hyundai Porter II EV 2024": [
+    "hyundai",
+    "HYUNDAI_PORTER_II_EV"
+  ],
+  "Hyundai SANTAFE (MX5)": [
+    "hyundai",
+    "HYUNDAI_SANTAFE_MX5"
+  ],
+  "Hyundai SANTAFE HYBRID (MX5)": [
+    "hyundai",
+    "HYUNDAI_SANTAFE_MX5_HEV"
+  ],
+  "Hyundai Santa Cruz 2022-24": [
+    "hyundai",
+    "HYUNDAI_SANTA_CRUZ_1ST_GEN"
+  ],
+  "Hyundai Santa Fe 2019-20": [
+    "hyundai",
+    "HYUNDAI_SANTA_FE"
+  ],
+  "Hyundai Santa Fe 2021-23": [
+    "hyundai",
+    "HYUNDAI_SANTA_FE_2022"
+  ],
+  "Hyundai Santa Fe Hybrid 2022-23": [
+    "hyundai",
+    "HYUNDAI_SANTA_FE_HEV_2022"
+  ],
+  "Hyundai Santa Fe Plug-in Hybrid 2022-23": [
+    "hyundai",
+    "HYUNDAI_SANTA_FE_PHEV_2022"
+  ],
+  "Hyundai Sonata 2018-19": [
+    "hyundai",
+    "HYUNDAI_SONATA_LF"
+  ],
+  "Hyundai Sonata 2020-23": [
+    "hyundai",
+    "HYUNDAI_SONATA"
+  ],
+  "Hyundai Sonata 2024-25": [
+    "hyundai",
+    "HYUNDAI_SONATA_2024"
+  ],
+  "Hyundai Sonata Hybrid 2020-23": [
+    "hyundai",
+    "HYUNDAI_SONATA_HYBRID"
+  ],
+  "Hyundai Staria 2023": [
+    "hyundai",
+    "HYUNDAI_STARIA_4TH_GEN"
+  ],
+  "Hyundai Staria EV 2026": [
+    "hyundai",
+    "HYUNDAI_STARIA_EV"
+  ],
+  "Hyundai Tucson 2021": [
+    "hyundai",
+    "HYUNDAI_TUCSON"
+  ],
+  "Hyundai Tucson 2022": [
+    "hyundai",
+    "HYUNDAI_TUCSON_4TH_GEN"
+  ],
+  "Hyundai Tucson 2023-24": [
+    "hyundai",
+    "HYUNDAI_TUCSON_4TH_GEN"
+  ],
+  "Hyundai Tucson Diesel 2019": [
+    "hyundai",
+    "HYUNDAI_TUCSON"
+  ],
+  "Hyundai Tucson Hybrid 2022-24": [
+    "hyundai",
+    "HYUNDAI_TUCSON_4TH_GEN"
+  ],
+  "Hyundai Tucson Plug-in Hybrid 2024": [
+    "hyundai",
+    "HYUNDAI_TUCSON_4TH_GEN"
+  ],
+  "Hyundai Veloster 2019-20": [
+    "hyundai",
+    "HYUNDAI_VELOSTER"
+  ],
+  "Hyundai i30 2017-19": [
+    "hyundai",
+    "HYUNDAI_ELANTRA_GT_I30"
+  ],
+  "Kia Carnival (China only) 2023": [
+    "hyundai",
+    "KIA_CARNIVAL_4TH_GEN"
+  ],
+  "Kia Carnival 2022-24": [
+    "hyundai",
+    "KIA_CARNIVAL_4TH_GEN"
+  ],
+  "Kia Ceed 2019-21": [
+    "hyundai",
+    "KIA_CEED"
+  ],
+  "Kia EV3 (SV1)": [
+    "hyundai",
+    "KIA_EV3"
+  ],
+  "Kia EV4 2025": [
+    "hyundai",
+    "KIA_EV4"
+  ],
+  "Kia EV5 (with HDA II) 2026": [
+    "hyundai",
+    "KIA_EV5"
+  ],
+  "Kia EV6 (Southeast Asia only) 2022-24": [
+    "hyundai",
+    "KIA_EV6"
+  ],
+  "Kia EV6 (with HDA II) 2022-24": [
+    "hyundai",
+    "KIA_EV6"
+  ],
+  "Kia EV6 (without HDA II) 2022-24": [
+    "hyundai",
+    "KIA_EV6"
+  ],
+  "Kia EV6 PE (CV1)": [
+    "hyundai",
+    "KIA_EV6_PE"
+  ],
+  "Kia EV6 PE (with HDA II) 2025": [
+    "hyundai",
+    "KIA_EV6_PE"
+  ],
+  "Kia EV9 (MV)": [
+    "hyundai",
+    "KIA_EV9"
+  ],
+  "Kia Forte 2019-21": [
+    "hyundai",
+    "KIA_FORTE"
+  ],
+  "Kia Forte 2022-23": [
+    "hyundai",
+    "KIA_FORTE"
+  ],
+  "Kia K5 2019 & 2016": [
+    "hyundai",
+    "KIA_K5"
+  ],
+  "Kia K5 2021-24": [
+    "hyundai",
+    "KIA_K5_2021"
+  ],
+  "Kia K5 2024": [
+    "hyundai",
+    "KIA_K5_DL3_24"
+  ],
+  "Kia K5 Hybrid 2017": [
+    "hyundai",
+    "KIA_K5_HEV"
+  ],
+  "Kia K5 Hybrid 2020-22": [
+    "hyundai",
+    "KIA_K5_HEV_2020"
+  ],
+  "Kia K5 Hybrid 2022": [
+    "hyundai",
+    "KIA_K5_HEV_2022"
+  ],
+  "Kia K5 Hybrid 2024": [
+    "hyundai",
+    "KIA_K5_DL3_24_HEV"
+  ],
+  "Kia K7 2016-2019": [
+    "hyundai",
+    "KIA_K7"
+  ],
+  "Kia K7 2020": [
+    "hyundai",
+    "KIA_K7_PE"
+  ],
+  "Kia K7 Hybrid 2016-2019": [
+    "hyundai",
+    "KIA_K7_HEV"
+  ],
+  "Kia K7 Hybrid 2020": [
+    "hyundai",
+    "KIA_K7_HEV_PE"
+  ],
+  "Kia K8 Hybrid (with HDA II) 2023": [
+    "hyundai",
+    "KIA_K8_HEV_1ST_GEN"
+  ],
+  "Kia K9 2016-2019": [
+    "hyundai",
+    "KIA_K9"
+  ],
+  "Kia Mohave 2019": [
+    "hyundai",
+    "KIA_MOHAVE"
+  ],
+  "Kia Niro EV 2019": [
+    "hyundai",
+    "KIA_NIRO_EV"
+  ],
+  "Kia Niro EV 2020": [
+    "hyundai",
+    "KIA_NIRO_EV"
+  ],
+  "Kia Niro EV 2021": [
+    "hyundai",
+    "KIA_NIRO_EV"
+  ],
+  "Kia Niro EV 2022": [
+    "hyundai",
+    "KIA_NIRO_EV"
+  ],
+  "Kia Niro EV 2023": [
+    "hyundai",
+    "KIA_NIRO_EV_2ND_GEN"
+  ],
+  "Kia Niro Hybrid 2018": [
+    "hyundai",
+    "KIA_NIRO_PHEV"
+  ],
+  "Kia Niro Hybrid 2021": [
+    "hyundai",
+    "KIA_NIRO_HEV_2021"
+  ],
+  "Kia Niro Hybrid 2022": [
+    "hyundai",
+    "KIA_NIRO_HEV_2021"
+  ],
+  "Kia Niro Hybrid 2023": [
+    "hyundai",
+    "KIA_NIRO_HEV_2ND_GEN"
+  ],
+  "Kia Niro Plug-in Hybrid 2018-19": [
+    "hyundai",
+    "KIA_NIRO_PHEV"
+  ],
+  "Kia Niro Plug-in Hybrid 2020": [
+    "hyundai",
+    "KIA_NIRO_PHEV"
+  ],
+  "Kia Niro Plug-in Hybrid 2021": [
+    "hyundai",
+    "KIA_NIRO_PHEV_2022"
+  ],
+  "Kia Niro Plug-in Hybrid 2022": [
+    "hyundai",
+    "KIA_NIRO_PHEV_2022"
+  ],
+  "Kia Optima 2017": [
+    "hyundai",
+    "KIA_OPTIMA_G4"
+  ],
+  "Kia Optima 2019-20": [
+    "hyundai",
+    "KIA_OPTIMA_G4_FL"
+  ],
+  "Kia Optima Hybrid 2017": [
+    "hyundai",
+    "KIA_OPTIMA_H"
+  ],
+  "Kia Optima Hybrid 2019": [
+    "hyundai",
+    "KIA_OPTIMA_H_G4_FL"
+  ],
+  "Kia PV5 (SW1)": [
+    "hyundai",
+    "KIA_PV5"
+  ],
+  "Kia Ray EV": [
+    "hyundai",
+    "KIA_RAY_EV"
+  ],
+  "Kia Seltos 2021": [
+    "hyundai",
+    "KIA_SELTOS"
+  ],
+  "Kia Sorento 2018": [
+    "hyundai",
+    "KIA_SORENTO"
+  ],
+  "Kia Sorento 2019": [
+    "hyundai",
+    "KIA_SORENTO"
+  ],
+  "Kia Sorento 2021-23": [
+    "hyundai",
+    "KIA_SORENTO_4TH_GEN"
+  ],
+  "Kia Sorento Hybrid 2021-23": [
+    "hyundai",
+    "KIA_SORENTO_HEV_4TH_GEN"
+  ],
+  "Kia Sorento Plug-in Hybrid 2022-23": [
+    "hyundai",
+    "KIA_SORENTO_HEV_4TH_GEN"
+  ],
+  "Kia Soul EV 2019": [
+    "hyundai",
+    "KIA_EV_SK3"
+  ],
+  "Kia Sportage 2023-24": [
+    "hyundai",
+    "KIA_SPORTAGE_5TH_GEN"
+  ],
+  "Kia Sportage Hybrid 2023": [
+    "hyundai",
+    "KIA_SPORTAGE_5TH_GEN"
+  ],
+  "Kia Stinger 2018-20": [
+    "hyundai",
+    "KIA_STINGER"
+  ],
+  "Kia Stinger 2022-23": [
+    "hyundai",
+    "KIA_STINGER_2022"
+  ],
+  "Kia Telluride 2020-22": [
+    "hyundai",
+    "HYUNDAI_PALISADE"
+  ],
+  "Lexus CT Hybrid 2017-18": [
+    "toyota",
+    "LEXUS_CTH"
+  ],
+  "Lexus ES 2017-18": [
+    "toyota",
+    "LEXUS_ES"
+  ],
+  "Lexus ES 2019-24": [
+    "toyota",
+    "LEXUS_ES_TSS2"
+  ],
+  "Lexus ES Hybrid 2017-18": [
+    "toyota",
+    "LEXUS_ES"
+  ],
+  "Lexus ES Hybrid 2019-25": [
+    "toyota",
+    "LEXUS_ES_TSS2"
+  ],
+  "Lexus GS F 2016": [
+    "toyota",
+    "LEXUS_GS_F"
+  ],
+  "Lexus IS 2017-19": [
+    "toyota",
+    "LEXUS_IS"
+  ],
+  "Lexus IS 2022-23": [
+    "toyota",
+    "LEXUS_IS_TSS2"
+  ],
+  "Lexus LC 2024": [
+    "toyota",
+    "LEXUS_LC_TSS2"
+  ],
+  "Lexus NX 2018-19": [
+    "toyota",
+    "LEXUS_NX"
+  ],
+  "Lexus NX 2020-21": [
+    "toyota",
+    "LEXUS_NX_TSS2"
+  ],
+  "Lexus NX Hybrid 2018-19": [
+    "toyota",
+    "LEXUS_NX"
+  ],
+  "Lexus NX Hybrid 2020-21": [
+    "toyota",
+    "LEXUS_NX_TSS2"
+  ],
+  "Lexus RC 2018-20": [
+    "toyota",
+    "LEXUS_RC"
+  ],
+  "Lexus RX 2016": [
+    "toyota",
+    "LEXUS_RX"
+  ],
+  "Lexus RX 2017-19": [
+    "toyota",
+    "LEXUS_RX"
+  ],
+  "Lexus RX 2020-22": [
+    "toyota",
+    "LEXUS_RX_TSS2"
+  ],
+  "Lexus RX Hybrid 2016": [
+    "toyota",
+    "LEXUS_RX"
+  ],
+  "Lexus RX Hybrid 2017-19": [
+    "toyota",
+    "LEXUS_RX"
+  ],
+  "Lexus RX Hybrid 2020-22": [
+    "toyota",
+    "LEXUS_RX_TSS2"
+  ],
+  "Lexus UX Hybrid 2019-24": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Lincoln Aviator 2020-24": [
+    "ford",
+    "FORD_EXPLORER_MK6"
+  ],
+  "Lincoln Aviator Plug-in Hybrid 2020-24": [
+    "ford",
+    "FORD_EXPLORER_MK6"
+  ],
+  "MAN TGE 2017-24": [
+    "volkswagen",
+    "VOLKSWAGEN_CRAFTER_MK2"
+  ],
+  "MAN eTGE 2020-24": [
+    "volkswagen",
+    "VOLKSWAGEN_CRAFTER_MK2"
+  ],
+  "Mazda 3 2017-18": [
+    "mazda",
+    "MAZDA_3"
+  ],
+  "Mazda 6 2017-20": [
+    "mazda",
+    "MAZDA_6"
+  ],
+  "Mazda CX-5 2017-21": [
+    "mazda",
+    "MAZDA_CX5"
+  ],
+  "Mazda CX-5 2022-25": [
+    "mazda",
+    "MAZDA_CX5_2022"
+  ],
+  "Mazda CX-9 2016-20": [
+    "mazda",
+    "MAZDA_CX9"
+  ],
+  "Mazda CX-9 2021-23": [
+    "mazda",
+    "MAZDA_CX9_2021"
+  ],
+  "SEAT Alhambra 2018-20": [
+    "volkswagen",
+    "VOLKSWAGEN_SHARAN_MK2"
+  ],
+  "SEAT Ateca 2016-23": [
+    "volkswagen",
+    "SEAT_ATECA_MK1"
+  ],
+  "SEAT Leon 2014-20": [
+    "volkswagen",
+    "SEAT_ATECA_MK1"
+  ],
+  "Tesla Model 3 (with HW3) 2019-23": [
+    "tesla",
+    "TESLA_MODEL_3"
+  ],
+  "Tesla Model 3 (with HW4) 2024-26": [
+    "tesla",
+    "TESLA_MODEL_3"
+  ],
+  "Tesla Model X (with HW4) 2024": [
+    "tesla",
+    "TESLA_MODEL_X"
+  ],
+  "Tesla Model Y (with HW3) 2020-23": [
+    "tesla",
+    "TESLA_MODEL_Y"
+  ],
+  "Tesla Model Y (with HW4) 2024-25": [
+    "tesla",
+    "TESLA_MODEL_Y"
+  ],
+  "Toyota Alphard 2019-20": [
+    "toyota",
+    "TOYOTA_ALPHARD_TSS2"
+  ],
+  "Toyota Alphard Hybrid 2021": [
+    "toyota",
+    "TOYOTA_ALPHARD_TSS2"
+  ],
+  "Toyota Avalon 2016": [
+    "toyota",
+    "TOYOTA_AVALON"
+  ],
+  "Toyota Avalon 2017-18": [
+    "toyota",
+    "TOYOTA_AVALON"
+  ],
+  "Toyota Avalon 2019-21": [
+    "toyota",
+    "TOYOTA_AVALON_2019"
+  ],
+  "Toyota Avalon 2022": [
+    "toyota",
+    "TOYOTA_AVALON_TSS2"
+  ],
+  "Toyota Avalon Hybrid 2019-21": [
+    "toyota",
+    "TOYOTA_AVALON_2019"
+  ],
+  "Toyota Avalon Hybrid 2022": [
+    "toyota",
+    "TOYOTA_AVALON_TSS2"
+  ],
+  "Toyota C-HR 2017-20": [
+    "toyota",
+    "TOYOTA_CHR"
+  ],
+  "Toyota C-HR 2021": [
+    "toyota",
+    "TOYOTA_CHR_TSS2"
+  ],
+  "Toyota C-HR Hybrid 2017-20": [
+    "toyota",
+    "TOYOTA_CHR"
+  ],
+  "Toyota C-HR Hybrid 2021-22": [
+    "toyota",
+    "TOYOTA_CHR_TSS2"
+  ],
+  "Toyota Camry 2018-20": [
+    "toyota",
+    "TOYOTA_CAMRY"
+  ],
+  "Toyota Camry 2021-24": [
+    "toyota",
+    "TOYOTA_CAMRY_TSS2"
+  ],
+  "Toyota Camry Hybrid 2018-20": [
+    "toyota",
+    "TOYOTA_CAMRY"
+  ],
+  "Toyota Camry Hybrid 2021-24": [
+    "toyota",
+    "TOYOTA_CAMRY_TSS2"
+  ],
+  "Toyota Corolla 2017-19": [
+    "toyota",
+    "TOYOTA_COROLLA"
+  ],
+  "Toyota Corolla 2020-22": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Corolla Cross (Non-US only) 2020-23": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Corolla Cross Hybrid (Non-US only) 2020-22": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Corolla Hatchback 2019-22": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Corolla Hybrid (South America only) 2020-23": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Corolla Hybrid 2020-22": [
+    "toyota",
+    "TOYOTA_COROLLA_TSS2"
+  ],
+  "Toyota Highlander 2017-19": [
+    "toyota",
+    "TOYOTA_HIGHLANDER"
+  ],
+  "Toyota Highlander 2020-23": [
+    "toyota",
+    "TOYOTA_HIGHLANDER_TSS2"
+  ],
+  "Toyota Highlander Hybrid 2017-19": [
+    "toyota",
+    "TOYOTA_HIGHLANDER"
+  ],
+  "Toyota Highlander Hybrid 2020-23": [
+    "toyota",
+    "TOYOTA_HIGHLANDER_TSS2"
+  ],
+  "Toyota Mirai 2021": [
+    "toyota",
+    "TOYOTA_MIRAI"
+  ],
+  "Toyota Prius 2016": [
+    "toyota",
+    "TOYOTA_PRIUS"
+  ],
+  "Toyota Prius 2017-20": [
+    "toyota",
+    "TOYOTA_PRIUS"
+  ],
+  "Toyota Prius 2021-22": [
+    "toyota",
+    "TOYOTA_PRIUS_TSS2"
+  ],
+  "Toyota Prius Prime 2017-20": [
+    "toyota",
+    "TOYOTA_PRIUS"
+  ],
+  "Toyota Prius Prime 2021-22": [
+    "toyota",
+    "TOYOTA_PRIUS_TSS2"
+  ],
+  "Toyota Prius v 2017": [
+    "toyota",
+    "TOYOTA_PRIUS_V"
+  ],
+  "Toyota RAV4 2016": [
+    "toyota",
+    "TOYOTA_RAV4"
+  ],
+  "Toyota RAV4 2017-18": [
+    "toyota",
+    "TOYOTA_RAV4"
+  ],
+  "Toyota RAV4 2019-21": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2"
+  ],
+  "Toyota RAV4 2022": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2_2022"
+  ],
+  "Toyota RAV4 2023-25": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2_2023"
+  ],
+  "Toyota RAV4 Hybrid 2016": [
+    "toyota",
+    "TOYOTA_RAV4H"
+  ],
+  "Toyota RAV4 Hybrid 2017-18": [
+    "toyota",
+    "TOYOTA_RAV4H"
+  ],
+  "Toyota RAV4 Hybrid 2019-21": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2"
+  ],
+  "Toyota RAV4 Hybrid 2022": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2_2022"
+  ],
+  "Toyota RAV4 Hybrid 2023-25": [
+    "toyota",
+    "TOYOTA_RAV4_TSS2_2023"
+  ],
+  "Toyota Sienna 2018-20": [
+    "toyota",
+    "TOYOTA_SIENNA"
+  ],
+  "Volkswagen Arteon 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ARTEON_MK1"
+  ],
+  "Volkswagen Arteon R 2020-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ARTEON_MK1"
+  ],
+  "Volkswagen Arteon Shooting Brake 2020-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ARTEON_MK1"
+  ],
+  "Volkswagen Arteon eHybrid 2020-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ARTEON_MK1"
+  ],
+  "Volkswagen Atlas 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ATLAS_MK1"
+  ],
+  "Volkswagen Atlas Cross Sport 2020-22": [
+    "volkswagen",
+    "VOLKSWAGEN_ATLAS_MK1"
+  ],
+  "Volkswagen CC 2018-22": [
+    "volkswagen",
+    "VOLKSWAGEN_ARTEON_MK1"
+  ],
+  "Volkswagen Caddy 2019": [
+    "volkswagen",
+    "VOLKSWAGEN_CADDY_MK3"
+  ],
+  "Volkswagen Caddy Maxi 2019": [
+    "volkswagen",
+    "VOLKSWAGEN_CADDY_MK3"
+  ],
+  "Volkswagen California 2021-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TRANSPORTER_T61"
+  ],
+  "Volkswagen Caravelle 2020": [
+    "volkswagen",
+    "VOLKSWAGEN_TRANSPORTER_T61"
+  ],
+  "Volkswagen Crafter 2017-24": [
+    "volkswagen",
+    "VOLKSWAGEN_CRAFTER_MK2"
+  ],
+  "Volkswagen Golf 2015-20": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf Alltrack 2015-19": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf GTD 2015-20": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf GTE 2015-20": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf GTI 2015-21": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf R 2015-19": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Golf SportsVan 2015-20": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Volkswagen Grand California 2019-24": [
+    "volkswagen",
+    "VOLKSWAGEN_CRAFTER_MK2"
+  ],
+  "Volkswagen ID.4 2021-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ID4_MK1"
+  ],
+  "Volkswagen ID.4 2024-25": [
+    "volkswagen",
+    "VOLKSWAGEN_ID4_MK2"
+  ],
+  "Volkswagen ID.5 2022-23": [
+    "volkswagen",
+    "VOLKSWAGEN_ID4_MK1"
+  ],
+  "Volkswagen Jetta 2015-18": [
+    "volkswagen",
+    "VOLKSWAGEN_JETTA_MK6"
+  ],
+  "Volkswagen Jetta 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_JETTA_MK7"
+  ],
+  "Volkswagen Jetta GLI 2021-23": [
+    "volkswagen",
+    "VOLKSWAGEN_JETTA_MK7"
+  ],
+  "Volkswagen Passat 2015-22": [
+    "volkswagen",
+    "VOLKSWAGEN_PASSAT_MK8"
+  ],
+  "Volkswagen Passat Alltrack 2015-22": [
+    "volkswagen",
+    "VOLKSWAGEN_PASSAT_MK8"
+  ],
+  "Volkswagen Passat GTE 2015-22": [
+    "volkswagen",
+    "VOLKSWAGEN_PASSAT_MK8"
+  ],
+  "Volkswagen Passat NMS 2017-22": [
+    "volkswagen",
+    "VOLKSWAGEN_PASSAT_NMS"
+  ],
+  "Volkswagen Polo 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_POLO_MK6"
+  ],
+  "Volkswagen Polo GTI 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_POLO_MK6"
+  ],
+  "Volkswagen Sharan 2018-22": [
+    "volkswagen",
+    "VOLKSWAGEN_SHARAN_MK2"
+  ],
+  "Volkswagen T-Cross 2021": [
+    "volkswagen",
+    "VOLKSWAGEN_TCROSS_MK1"
+  ],
+  "Volkswagen T-Roc 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TROC_MK1"
+  ],
+  "Volkswagen Taos 2022-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TAOS_MK1"
+  ],
+  "Volkswagen Teramont 2018-22": [
+    "volkswagen",
+    "VOLKSWAGEN_ATLAS_MK1"
+  ],
+  "Volkswagen Teramont Cross Sport 2021-22": [
+    "volkswagen",
+    "VOLKSWAGEN_ATLAS_MK1"
+  ],
+  "Volkswagen Teramont X 2021-22": [
+    "volkswagen",
+    "VOLKSWAGEN_ATLAS_MK1"
+  ],
+  "Volkswagen Tiguan 2018-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TIGUAN_MK2"
+  ],
+  "Volkswagen Tiguan eHybrid 2021-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TIGUAN_MK2"
+  ],
+  "Volkswagen Touran 2016-23": [
+    "volkswagen",
+    "VOLKSWAGEN_TOURAN_MK2"
+  ],
+  "Volkswagen e-Crafter 2018-24": [
+    "volkswagen",
+    "VOLKSWAGEN_CRAFTER_MK2"
+  ],
+  "Volkswagen e-Golf 2014-20": [
+    "volkswagen",
+    "VOLKSWAGEN_GOLF_MK7"
+  ],
+  "Škoda Fabia 2022-23": [
+    "volkswagen",
+    "SKODA_FABIA_MK4"
+  ],
+  "Škoda Kamiq 2021-23": [
+    "volkswagen",
+    "SKODA_KAMIQ_MK1"
+  ],
+  "Škoda Karoq 2019-23": [
+    "volkswagen",
+    "SKODA_KAROQ_MK1"
+  ],
+  "Škoda Kodiaq 2017-23": [
+    "volkswagen",
+    "SKODA_KODIAQ_MK1"
+  ],
+  "Škoda Octavia 2015-19": [
+    "volkswagen",
+    "SKODA_OCTAVIA_MK3"
+  ],
+  "Škoda Octavia RS 2016": [
+    "volkswagen",
+    "SKODA_OCTAVIA_MK3"
+  ],
+  "Škoda Octavia Scout 2017-19": [
+    "volkswagen",
+    "SKODA_OCTAVIA_MK3"
+  ],
+  "Škoda Scala 2020-23": [
+    "volkswagen",
+    "SKODA_KAMIQ_MK1"
+  ],
+  "Škoda Superb 2015-22": [
+    "volkswagen",
+    "SKODA_SUPERB_MK3"
+  ]
+}

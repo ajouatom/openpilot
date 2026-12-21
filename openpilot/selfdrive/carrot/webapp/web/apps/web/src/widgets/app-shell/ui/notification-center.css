@@ -1,0 +1,118 @@
+@layer cw.patterns {
+  .notification-center__body,
+  .notification-center .app-notification,
+  .notification-result,
+  .notification-result__changes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .notification-center .app-notification {
+    padding: 0;
+    gap: 0;
+  }
+
+  .notification-center__bar,
+  .notification-center__heading,
+  .notification-result__actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .notification-center__bar,
+  .notification-result__actions {
+    justify-content: space-between;
+  }
+
+  .notification-center__bar p {
+    flex-basis: 100%;
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .notification-center__bar [role="alert"] {
+    color: var(--cw-status-danger-fg);
+  }
+
+  .notification-center .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .notification-center__toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-2);
+    min-height: var(--cw-size-touch);
+    padding: var(--cw-space-3);
+    text-align: start;
+    border-radius: inherit;
+  }
+
+  @media (hover: hover) {
+    .notification-center__toggle:hover {
+      background: var(--cw-bg-hover);
+    }
+  }
+
+  .notification-center__toggle:focus-visible {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  .notification-center__toggle[aria-expanded="true"] .cw-icon {
+    transform: rotate(180deg);
+  }
+
+  .notification-center .app-notification__unread {
+    margin: 0;
+  }
+
+  .notification-center .app-notification__body {
+    white-space: pre-line;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .notification-center__toggle[aria-expanded="true"] .app-notification__body {
+    display: block;
+  }
+
+  .notification-center .cw-progress {
+    width: auto;
+    margin: 0 var(--cw-space-3) var(--cw-space-3);
+  }
+
+  .notification-result:not([hidden]) {
+    padding: 0 var(--cw-space-3) var(--cw-space-3);
+    font-size: var(--cw-text-size-xs);
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  .notification-result[hidden] {
+    display: none;
+  }
+
+  .notification-result__log {
+    min-width: 0;
+    max-height: max(calc(var(--cw-size-touch) * 2), 28dvh);
+    margin: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--cw-space-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: var(--cw-radius-lg);
+    color: var(--cw-fg-default);
+    background: var(--cw-bg-inset);
+    font-family: var(--cw-text-family-mono);
+  }
+}

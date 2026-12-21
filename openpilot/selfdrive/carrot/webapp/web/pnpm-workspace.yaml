@@ -5,5 +5,20 @@ packages:
 catalogMode: strict
 
 catalog:
+  '@babel/core': 8.1.8
+  '@solidjs/router': 2.0.1
+  '@solidjs/vite-plugin': 3.0.1
+  '@solidjs/web': 2.0.5
+  '@types/node': 26.6.12
+  axe-core: 4.14.1
+  jsqr: 1.4.0
   openapi-typescript: 7.13.0
-  typescript: 5.9.3
+  playwright-core: 1.66.1
+  qrcode-generator: 1.4.4
+  solid-js: 2.0.5
+  typescript: 7.1.2
+  vite: 8.4.4
+
+catalogs:
+  schema:
+    typescript: 5.9.3

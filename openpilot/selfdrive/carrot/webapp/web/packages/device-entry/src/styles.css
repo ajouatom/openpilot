@@ -1,0 +1,40 @@
+@layer cw.base {
+  body {
+    margin: 0;
+    background: var(--cw-bg-canvas);
+    color: var(--cw-fg-default);
+    font-family: var(--cw-text-family);
+    font-size: var(--cw-text-size-md);
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  #root {
+    display: grid;
+    min-block-size: 100dvh;
+    place-items: center;
+    box-sizing: border-box;
+    padding: var(--cw-space-5);
+  }
+
+  main {
+    max-inline-size: 32ch;
+    text-align: center;
+    justify-items: center;
+  }
+
+  img {
+    inline-size: var(--cw-control-height-lg);
+  }
+
+  p {
+    margin: 0 0 var(--cw-space-2);
+    color: var(--cw-fg-muted);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .cw-spinner {
+    margin-inline-end: var(--cw-space-2);
+    vertical-align: middle;
+  }
+}

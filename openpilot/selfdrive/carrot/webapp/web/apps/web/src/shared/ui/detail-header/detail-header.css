@@ -1,0 +1,124 @@
+@layer cw.patterns {
+  /* Inset the *content* here so the shared header can span either scroll container. */
+  .cw-page:has(> .detail-header) {
+    --_detail-top: var(--cw-navigation-appbar-height);
+    margin-block-start: calc(-1 * var(--app-main-pad-top));
+    margin-inline: calc(-1 * var(--app-main-pad-inline));
+    padding-inline: var(--app-main-pad-inline);
+  }
+
+  html:has(.cw-page > .detail-header) {
+    scroll-padding-top: calc(var(--cw-navigation-appbar-height) + var(--cw-control-height-md) + var(--cw-space-3));
+  }
+
+  .detail-header {
+    position: sticky;
+    top: var(--_detail-top, 0);
+    z-index: var(--cw-z-sticky);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-3);
+    min-height: var(--cw-control-height-md);
+    margin-inline: calc(-1 * var(--app-main-pad-inline));
+    padding-inline: var(--app-main-pad-inline);
+    background: var(--cw-bg-canvas);
+    border-bottom: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  /* The sticky surface still covers both gutters. Only the rule is inset. */
+  @media (min-width: 820px) {
+    .detail-header {
+      border-bottom: 0;
+    }
+
+    .detail-header::after {
+      content: '';
+      position: absolute;
+      inset-inline: var(--app-main-pad-inline);
+      inset-block-end: 0;
+      border-block-end: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity var(--cw-motion-duration-micro) var(--cw-motion-ease-standard);
+    }
+
+    .detail-header[data-scrolled]::after {
+      opacity: 1;
+    }
+  }
+
+  .detail-heading {
+    display: flex;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .cw-page-back {
+    max-width: 100%;
+    min-height: var(--cw-size-touch);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    padding: 0 var(--cw-space-2) 0 0;
+    background: transparent;
+    border: 0;
+    border-radius: var(--cw-radius-lg);
+    color: var(--cw-fg-default);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      transform var(--cw-motion-duration-micro) var(--cw-motion-ease-standard);
+  }
+
+  .cw-page-back:active {
+    transform: scale(var(--cw-motion-scale-press));
+  }
+
+  .cw-page-back:focus-visible {
+    outline: var(--cw-border-width-thick) solid var(--cw-focus-ring);
+    outline-offset: var(--cw-border-width-thick);
+  }
+
+  @media (hover: hover) {
+    .cw-page-back:hover {
+      color: var(--cw-accent-fg-default);
+    }
+  }
+
+  .detail-back__icon {
+    flex: none;
+    width: var(--cw-size-icon-md);
+    height: var(--cw-size-icon-md);
+    color: var(--cw-fg-muted);
+    transition:
+      transform var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+  }
+
+  @media (hover: hover) {
+    .cw-page-back:hover .detail-back__icon {
+      color: var(--cw-accent-fg-default);
+      transform: translateX(calc(-1 * var(--cw-motion-offset-nudge)));
+    }
+  }
+
+  .detail-back__title {
+    color: inherit;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  .detail-header__meta {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 45%;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+}
