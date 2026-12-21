@@ -389,6 +389,7 @@ def main(demo=False):
   parallax_enabled = parallax.prepare(cloudlog)
   if parallax_enabled:
     from openpilot.selfdrive.modeld.parallax.sensors import Sensors
+    from openpilot.selfdrive.modeld.jetlink.noo_readout import apply_readout
     from openpilot.selfdrive.modeld.lane_assist import LaneAssist, Switch as LaneAssistSwitch
     px_sensors = Sensors(messaging, cloudlog)
     lane_assist = LaneAssist()
@@ -603,11 +604,7 @@ def main(demo=False):
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
         corrections = model_output.pop('_noo', None)
         if corrections is not None:
-          base, steering, actual = corrections
-          if base is not None:
-            action.desiredCurvature = base
-          if steering is not None and actual == 2 and action.parallaxMode:
-            action.parallaxCurvature = steering
+          apply_readout(action, corrections, modelv2_send.modelV2.nooReadout)
         now = time.monotonic()
         lane_assist.apply(action, model_output, sm, meta_main.frame_id,
                           DH.lane_change_state != log.LaneChangeState.off, now, enabled=lane_switch.update(now))
