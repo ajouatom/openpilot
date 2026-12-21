@@ -64,6 +64,8 @@ public final class MainActivity extends Activity {
   private long started;
   private boolean scanning, choosing, foregroundActivity;
   private boolean returnToPicker;
+  private String overlayBack;
+  private int backPending = -1;
   private String currentAddress;
   private SharedPreferences preferences;
   private AppUpdater updater;
@@ -715,20 +717,45 @@ public final class MainActivity extends Activity {
     }
   }
   @Override public void onBackPressed() { navigateBack(); }
+  private String overlayBackScript() {
+    if (overlayBack == null) {
+      try (java.util.Scanner input = new java.util.Scanner(getAssets().open("back.js"), "UTF-8")) {
+        overlayBack = input.useDelimiter("\\A").next();
+      } catch (java.io.IOException error) {
+        android.util.Log.e("CarrotAssist", "Cannot read back.js", error);
+        overlayBack = "(() => false)";
+      }
+    }
+    return overlayBack;
+  }
   private void navigateBack() {
-    if (isFinishing() || isDestroyed()) return;
+    if (isFinishing() || isDestroyed() || backPending == generation) return;
     if (web != null && currentAddress != null && !recovering) {
       // Carrot Web pushes same-URL entries for menus, search and dialogs. Chromium's
       // browser Back may skip entries created without a fresh user gesture. Use
       // history.back() like the web headers, bounded to this device's history.
       android.webkit.WebBackForwardList history = web.copyBackForwardList();
       int index = history.getCurrentIndex();
-      if (index > 0 && isCurrent(Uri.parse(history.getItemAtIndex(index).getUrl()))
-          && isCurrent(Uri.parse(history.getItemAtIndex(index - 1).getUrl()))) {
-        web.evaluateJavascript("history.back()", null);
+      if (index >= 0 && isCurrent(Uri.parse(history.getItemAtIndex(index).getUrl()))) {
+        boolean previous = index > 0 && isCurrent(Uri.parse(history.getItemAtIndex(index - 1).getUrl()));
+        // Native HTML dialogs do not add a history entry, even at the root.
+        // Decide in one JS turn so a single press never pops two layers.
+        String action = overlayBackScript() + "(" + previous + ")" + (previous ? " || (history.back(), true)" : "");
+        final int token = generation;
+        final WebView target = web;
+        backPending = token;
+        target.evaluateJavascript(onDevicePage(action), handled -> {
+          if (token != generation) return;
+          backPending = -1;
+          if (web != target || !foregroundActivity || recovering || isFinishing() || isDestroyed()) return;
+          if ("false".equals(handled)) leaveDevice();
+        });
         return;
       }
     }
+    leaveDevice();
+  }
+  private void leaveDevice() {
     // A multi-device picker is a real menu. Do not immediately auto-open its only
     // remaining device. Automatic discovery and about:blank are startup steps.
     if (returnToPicker) { startSearch(true); return; }

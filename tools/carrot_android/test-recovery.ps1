@@ -34,9 +34,22 @@ Check 'Compile instrumentation'
 Check 'Package test classes'
 & "$bin/d8.bat" --lib $platform --classpath "$build/app" --min-api 26 --output "$build/dex" "$build/classes.jar"
 Check 'Dex tests'
+# Exercise the real web controls offline. Keep these fixtures out of the app APK.
+$web = Join-Path $PSScriptRoot '../../openpilot/selfdrive/carrot/web'
+foreach ($path in @(
+  'index.html', 'js/pages/obd_diag.js', 'js/pages/car.js', 'js/pages/branch.js', 'js/pages/setting_device_actions.js',
+  'src/features/tools/model_library.js', 'src/features/tools/bluetooth.js', 'src/features/tools/bluetooth_mapping.js',
+  'src/features/settings/context_panel.js', 'src/features/logs/dashcam_download.js',
+  'src/ui/components/dialog/dialog.js', 'src/ui/components/dialog/focus_trap.js', 'src/ui/components/progress/progress.js'
+)) {
+  $destination = "$build/assets/web/$path"
+  [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+  Copy-Item -LiteralPath "$web/$path" -Destination $destination
+}
+Copy-Item -LiteralPath "$PSScriptRoot/tests/back-fixture.js" -Destination "$build/assets/web/"
 & "$bin/aapt2.exe" link -I $platform --manifest "$build/AndroidManifest.xml" -o "$build/unsigned.apk"
 Check 'Test APK'
-& "$Jdk/bin/jar.exe" uf "$build/unsigned.apk" -C "$build/dex" classes.dex
+& "$Jdk/bin/jar.exe" uf "$build/unsigned.apk" -C "$build/dex" classes.dex -C "$build" assets
 Check 'Add tests'
 & "$bin/zipalign.exe" -f -p 4 "$build/unsigned.apk" "$build/aligned.apk"
 Check 'Align tests'
