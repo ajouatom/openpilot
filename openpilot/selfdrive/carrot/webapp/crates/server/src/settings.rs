@@ -3,6 +3,8 @@
 pub(crate) mod audit;
 #[cfg(unix)]
 mod history;
+#[cfg(unix)]
+pub(crate) mod profiles;
 
 use carrot_protocol::settings::*;
 use serde::Deserialize;
@@ -220,13 +222,7 @@ pub(crate) fn read(
                         raw.clamp(2, max)
                     }));
                 }
-                // Some settings define 0 as an automatic value below the editable range.
-                let valid = raw == default
-                    || spec.unit_sentinels.contains(&raw)
-                    || (spec.min.is_none_or(|v| raw >= v)
-                        && spec.max.is_none_or(|v| raw <= v)
-                        && (raw == 0 || spec.nonzero_min.is_none_or(|v| raw >= v)));
-                valid.then_some(SettingValue::Number(raw))
+                valid_number(spec, default, raw).then_some(SettingValue::Number(raw))
             }),
         };
         if let Some(value) = value {
@@ -235,6 +231,16 @@ pub(crate) fn read(
     }
     let scope = identity.map(|id| audit::scope(&result, id));
     Some((result, scope))
+}
+
+// Sentinels and the automatic default can lie outside the editable range.
+#[cfg(unix)]
+fn valid_number(spec: &SettingSpec, default: i64, raw: i64) -> bool {
+    raw == default
+        || spec.unit_sentinels.contains(&raw)
+        || (spec.min.is_none_or(|v| raw >= v)
+            && spec.max.is_none_or(|v| raw <= v)
+            && (raw == 0 || spec.nonzero_min.is_none_or(|v| raw >= v)))
 }
 
 #[cfg(unix)]

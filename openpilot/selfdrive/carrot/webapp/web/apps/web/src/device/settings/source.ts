@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { createProfileTools } from './profiles';
 import { createSettingsTools, validFavorites } from './tools';
 import type { SaveSetting } from './NumberEditor';
 
@@ -47,19 +48,25 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
   let visit: AbortController | undefined;
   let writing: ReturnType<typeof updateSetting> | undefined;
 
+  async function sync(signal: AbortSignal) {
+    const data = await readSettings(signal);
+    signal.throwIfAborted();
+    if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
+    if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
+    setSnapshot(data);
+    setStatus(undefined);
+    return data;
+  }
+
+  const profiles = createProfileTools(capabilities, snapshot, sync);
+
   async function refresh(controller: AbortController) {
     // A quick return to Settings must not race a write already sent on the previous visit.
     if (writing) await writing;
     if (controller !== visit) return;
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      const data = await readSettings(controller.signal);
-      if (controller !== visit) return;
-      if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
-      if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
-      setSnapshot(data);
-      setStatus(undefined);
-      return data;
+      return await sync(controller.signal);
     } catch {
       if (controller === visit) {
         setSnapshot(undefined);
@@ -82,6 +89,7 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     setStatus('settingsLoading');
     void refresh(controller);
     return () => {
+      profiles.close();
       visit = undefined;
       controller.abort();
     };
@@ -104,5 +112,5 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     if (!data.versions?.[name]) return 'unknown';
     return data.versions[name] === result.version && data.values[name] === value ? 'saved' : 'conflict';
   };
-  return { setCapabilities, snapshot, status, save, tools };
+  return { setCapabilities, snapshot, status, save, tools, profiles };
 }

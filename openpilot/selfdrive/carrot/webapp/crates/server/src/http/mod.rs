@@ -57,7 +57,7 @@ async fn capabilities(
         supported_features: OPERATIONS
             .iter()
             .filter(|(path, _)| *path != WEB_SETTINGS || root.available())
-            .filter(|(path, _)| source.supports(path))
+            .filter(|(path, name)| source.supports(path, name))
             .map(|(_, name)| (*name).to_owned())
             .collect(),
     })
@@ -88,6 +88,15 @@ fn invalid_json(id: RequestId, error: axum::extract::rejection::JsonRejection) -
 }
 
 fn failure(id: RequestId, status: StatusCode, code: ErrorCode) -> Response {
+    problem_response(id, status, code, None)
+}
+
+fn problem_response(
+    id: RequestId,
+    status: StatusCode,
+    code: ErrorCode,
+    result: Option<carrot_protocol::ApplyResult>,
+) -> Response {
     let problem = ApiError {
         problem_type: "about:blank".into(),
         title: status.canonical_reason().unwrap_or("Unknown status").into(),
@@ -95,7 +104,7 @@ fn failure(id: RequestId, status: StatusCode, code: ErrorCode) -> Response {
         detail: None,
         code,
         request_id: id.0.to_string(),
-        result: None,
+        result,
     };
     (
         status,
@@ -129,7 +138,13 @@ macro_rules! routes {
         pub struct ApiDoc;
 
         fn api(access: Access) -> Router {
-            Router::new()$(.route($path, access.guard(Policy::$policy, $method($handler))))+
+            Router::new()$(.route($path, {
+                let route = access.guard(Policy::$policy, $method($handler));
+                if matches!($path, PROFILES | PROFILE_APPLY) {
+                    // A complete selection can exceed the single-key request budget.
+                    route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else { route }
+            }))+
         }
     };
 }
@@ -139,6 +154,10 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get PROFILES => setting_profiles: Read,
+    get PROFILE_DETAIL => preview_setting_profile: Read,
+    post PROFILES => manage_setting_profile: Maintenance,
+    post PROFILE_APPLY => apply_setting_profile: Maintenance,
     get SETTINGS_AUDIT => settings_audit: Read,
     post SETTINGS_BASELINE => save_settings_baseline: Maintenance,
     patch SETTINGS_FAVORITES => set_setting_favorite: Maintenance,

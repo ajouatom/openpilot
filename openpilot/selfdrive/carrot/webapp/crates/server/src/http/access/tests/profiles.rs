@@ -1,0 +1,289 @@
+use super::*;
+use crate::{
+    http::{PROFILE_APPLY, PROFILE_DETAIL, PROFILES, SettingsRoot, router_with_services},
+    jobs::JobStore,
+};
+use carrot_platform::BRIGHTNESS_KEY as LIGHT;
+use serde_json::json;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const VOLUME: &str = "SoundVolumeAdjust";
+const LEGACY: &str = "0123456789abcdef0123456789abcdef";
+
+fn fixture() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("cw-profiles-{}", getrandom::u64().unwrap()));
+    let dir = root.join("d");
+    fs::create_dir_all(&dir).unwrap();
+    for (key, value) in [
+        ("CarName", "KIA EXAMPLE"),
+        (LIGHT, "37"),
+        (VOLUME, "20"),
+        ("NNFF", "0"),
+        ("LongTuningKf", "100"),
+        ("ModelVSignalDecel", "0"),
+    ] {
+        fs::write(dir.join(key), value).unwrap();
+    }
+    root
+}
+
+fn host(root: &Path, params: SettingsRoot, state: Access) -> Router {
+    router_with_services(
+        state,
+        JobStore::memory(),
+        Some(root.into()),
+        Some(params),
+        Default::default(),
+    )
+}
+
+fn trial(root: &Path) -> SettingsRoot {
+    SettingsRoot::ProfileTrial(root.into(), "d".into())
+}
+
+fn parked() -> Access {
+    access().with_vehicle_state(|| VehicleState::Parked)
+}
+
+async fn index(app: &Router) -> Value {
+    send(app, request(Method::GET, PROFILES), StatusCode::OK).await
+}
+
+async fn preview(app: &Router, id: &str) -> Value {
+    let path = PROFILE_DETAIL.replace("{id}", id);
+    send(app, request(Method::GET, &path), StatusCode::OK).await
+}
+
+fn post(path: &str, base: &Value, mut body: Value) -> Request {
+    body["expected_revision"] = base["revision"].clone();
+    let mut req = request(Method::POST, path);
+    req.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    *req.body_mut() = Body::from(body.to_string());
+    req
+}
+
+fn apply(detail: &Value, keys: &[&str]) -> Request {
+    post(
+        PROFILE_APPLY,
+        detail,
+        json!({"id":detail["id"],"keys":keys}),
+    )
+}
+
+#[tokio::test]
+async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
+    let root = fixture();
+    let app = host(&root, trial(&root), parked());
+    let first = index(&app).await;
+    assert_eq!(first["can_manage"], true);
+    assert_eq!(first["profiles"][0]["id"], "__default");
+    let delete_default = post(
+        PROFILES,
+        &first,
+        json!({"action":"delete","id":"__default"}),
+    );
+    send(&app, delete_default, StatusCode::BAD_REQUEST).await;
+    let create = || post(PROFILES, &first, json!({"action":"create","name":"Day"}));
+    let saved = send(&app, create(), StatusCode::OK).await;
+    send(&app, create(), StatusCode::CONFLICT).await;
+    let id = saved["profiles"][1]["id"].as_str().unwrap();
+    let original = preview(&app, id).await;
+    assert_eq!(original["values"], json!({(LIGHT):37,(VOLUME):20}));
+    let edit = |values: Value| {
+        post(
+            PROFILES,
+            &saved,
+            json!({"action":"edit","id":id,"values":values}),
+        )
+    };
+    for invalid in [
+        json!({"NNFF":1}),
+        json!({(LIGHT):101}),
+        json!({"LongTuningKf":90}),
+    ] {
+        send(&app, edit(invalid), StatusCode::BAD_REQUEST).await;
+    }
+    let dimmed = send(&app, edit(json!({(LIGHT):42})), StatusCode::OK).await;
+    let volume = post(
+        PROFILES,
+        &dimmed,
+        json!({"action":"edit","id":id,"values":{(VOLUME):30}}),
+    );
+    send(&app, volume, StatusCode::OK).await;
+    let changed = preview(&app, id).await;
+    assert_eq!(changed["current"][LIGHT], 37);
+    assert_eq!(changed["current"][VOLUME], 20);
+    assert_eq!(changed["values"], json!({(LIGHT):42,(VOLUME):30}));
+    for keys in [&[][..], &[LIGHT, LIGHT], &[LIGHT, "NNFF"]] {
+        send(&app, apply(&changed, keys), StatusCode::BAD_REQUEST).await;
+    }
+    let result = send(&app, apply(&changed, &[LIGHT]), StatusCode::OK).await;
+    assert_eq!(
+        result,
+        json!({"applied":[LIGHT],"failed":[],"incomplete":false})
+    );
+    send(&app, apply(&changed, &[VOLUME]), StatusCode::CONFLICT).await;
+    let after = preview(&app, id).await;
+    assert_eq!(after["current"][LIGHT], 42);
+    assert_eq!(after["current"][VOLUME], 20);
+    send(&app, apply(&after, &[LIGHT]), StatusCode::BAD_REQUEST).await;
+    let replace = post(PROFILES, &after, json!({"action":"overwrite","id":id}));
+    let updated = send(&app, replace, StatusCode::OK).await;
+    assert_eq!(preview(&app, id).await["values"][VOLUME], 20);
+    let delete = post(PROFILES, &updated, json!({"action":"delete","id":id}));
+    let empty = send(&app, delete, StatusCode::OK).await;
+    assert_eq!(empty["profiles"].as_array().unwrap().len(), 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn default_application_requires_a_parked_profile_trial_and_current_vehicle() {
+    let root = fixture();
+    for params in [
+        SettingsRoot::ReadOnly(root.clone(), "d".into()),
+        SettingsRoot::BrightnessTrial(root.clone(), "d".into()),
+    ] {
+        let app = host(&root, params, parked());
+        let data = index(&app).await;
+        assert_eq!(data["can_manage"], false);
+        let create = post(PROFILES, &data, json!({"action":"create","name":"Day"}));
+        send(&app, create, StatusCode::SERVICE_UNAVAILABLE).await;
+        let default = preview(&app, "__default").await;
+        send(
+            &app,
+            apply(&default, &[LIGHT]),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+    }
+    let app = host(&root, trial(&root), parked());
+    let default = preview(&app, "__default").await;
+    let moving = host(
+        &root,
+        trial(&root),
+        access().with_vehicle_state(|| VehicleState::Moving),
+    );
+    send(&moving, apply(&default, &[LIGHT]), StatusCode::FORBIDDEN).await;
+    fs::write(root.join("d/CarName"), "KIA OTHER").unwrap();
+    send(&app, apply(&default, &[LIGHT]), StatusCode::CONFLICT).await;
+    let fresh = preview(&app, "__default").await;
+    send(&app, apply(&fresh, &[LIGHT]), StatusCode::OK).await;
+    assert_eq!(fs::read(root.join("d").join(LIGHT)).unwrap(), b"100");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn reopen_legacy_profile_and_report_only_confirmed_writes_when_motion_starts() {
+    let root = fixture();
+    fs::create_dir(root.join("state")).unwrap();
+    let file = root.join("state/setting_profiles.json");
+    let legacy = json!({"extra":true,"profiles":[{
+        "id":LEGACY,"name":"Old","created_at":"2026-07-20T00:00:00+00:00","meta":{"branch":"old"},
+        "values":{(LIGHT):42,(VOLUME):30,"NNFF":1,"LongTuningKf":90,"ModelVSignalDecel":1}
+    }]});
+    fs::write(&file, legacy.to_string()).unwrap();
+    let app = host(&root, trial(&root), parked());
+    let old = preview(&app, LEGACY).await;
+    assert_eq!(old["values"], json!({(LIGHT):42,(VOLUME):30}));
+    let rename = post(
+        PROFILES,
+        &old,
+        json!({"action":"rename","id":LEGACY,"name":"Night"}),
+    );
+    send(&app, rename, StatusCode::OK).await;
+    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(saved["extra"], true);
+    assert_eq!(saved["profiles"][0]["meta"]["branch"], "old");
+    assert_eq!(
+        saved["profiles"][0]["values"],
+        legacy["profiles"][0]["values"]
+    );
+
+    let volume = root.join("d").join(VOLUME);
+    let state = access().with_vehicle_state(move || {
+        if fs::read(&volume).unwrap() == b"30" {
+            VehicleState::Moving
+        } else {
+            VehicleState::Parked
+        }
+    });
+    let reopened = host(&root, trial(&root), state);
+    let detail = preview(&reopened, LEGACY).await;
+    assert_eq!(detail["name"], "Night");
+    let both = apply(&detail, &[VOLUME, LIGHT]);
+    let error = send(&reopened, both, StatusCode::INTERNAL_SERVER_ERROR).await;
+    assert_eq!(error["code"], "PARTIAL_FAILURE");
+    assert_eq!(
+        error["result"],
+        json!({"applied":[VOLUME],"failed":[LIGHT],"incomplete":false})
+    );
+    let after = preview(&app, LEGACY).await;
+    assert_eq!(after["current"][VOLUME], 30);
+    assert_eq!(after["current"][LIGHT], 37);
+    assert_ne!(after["revision"], detail["revision"]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn large_profile_edits_use_the_profile_request_limit() {
+    let root = fixture();
+    let app = host(&root, trial(&root), parked());
+    let snapshot = send(
+        &app,
+        request(Method::GET, crate::http::SETTINGS),
+        StatusCode::OK,
+    )
+    .await;
+    for (name, item) in snapshot["items"].as_object().unwrap() {
+        let value = &item["default"];
+        fs::write(
+            root.join("d").join(name),
+            value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string()),
+        )
+        .unwrap();
+    }
+    let first = index(&app).await;
+    let saved = send(
+        &app,
+        post(PROFILES, &first, json!({"action":"create","name":"All"})),
+        StatusCode::OK,
+    )
+    .await;
+    let id = saved["profiles"][1]["id"].as_str().unwrap();
+    let data = preview(&app, id).await;
+    let mut values = data["values"].clone();
+    assert!(values.to_string().len() > 4096);
+    for excluded in [
+        "NNFF",
+        "DriverMonitoringEnabled",
+        "ModelVSignalDecel",
+        "LongTuningKf",
+    ] {
+        assert!(values.get(excluded).is_none());
+    }
+    values["SoundLanguageSetting"] = json!("ko");
+    let patch = post(
+        PROFILES,
+        &data,
+        json!({"action":"edit","id":id,"values":values}),
+    );
+    send(&app, patch, StatusCode::OK).await;
+    assert_eq!(
+        preview(&app, id).await["values"]["SoundLanguageSetting"],
+        "ko"
+    );
+    assert_eq!(
+        fs::read(root.join("d/SoundLanguageSetting")).unwrap(),
+        b"auto"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

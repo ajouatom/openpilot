@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { SettingsSnapshot } from '@carrot/protocol';
-import { IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
+import { Button, IconChevronDown, IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
 import { auditHref } from '../navigation';
 import { LinkList } from '../LinkList';
 import type { Locale } from '@/shared/lib/shell-copy';
@@ -8,18 +8,20 @@ import { DetailHeader } from '@/shared/ui/detail-header';
 import { AuditDialog } from './AuditDialog';
 import { copy } from './labels';
 import { editableNumber, NumberEditor, type SaveSetting } from './NumberEditor';
+import { ProfilesDialog } from './ProfilesDialog';
+import type { ProfileTools } from './profiles';
 import { settingsPage } from './queries';
 import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting;
-  tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
+  profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
 }) {
   const page = createMemo(() => settingsPage(props.snapshot, props.href, props.locale));
   const editor = createMemo(() => editableNumber(props.snapshot, props.locale, page().detail?.name));
   const t = () => copy[props.locale];
   const [favoriteRequested, setFavoriteRequested] = createSignal(false);
-  createEffect(() => props.href, () => { setFavoriteRequested(false); });
+  createEffect(() => props.href, () => { setFavoriteRequested(false); props.profiles.close(); });
   const favorite = () => props.snapshot.favorites?.includes(page().detail?.name ?? '') ?? false;
   const toggle = () => {
     const name = page().detail?.name;
@@ -34,11 +36,17 @@ export function SettingsView(props: {
           <div class="cw-page-head__main">
             <h1 class="cw-page-head__title">{page().title}</h1>
             <Show when={!props.snapshot.versions}><span class="cw-page-head__meta">{t().readOnly}</span></Show>
+            <Show when={props.tools.enabled()}>
+              <IconButton size="sm" label={t().audit} aria-haspopup="dialog" onClick={() => props.navigate(auditHref)}>
+                <IconInfo />
+              </IconButton>
+            </Show>
           </div>
-          <Show when={props.tools.enabled()}>
-            <IconButton label={t().audit} aria-haspopup="dialog" onClick={() => props.navigate(auditHref)}>
-              <IconInfo />
-            </IconButton>
+          <Show when={props.profiles.enabled()}>
+            <Button class="cw-page-head__control" variant="secondary" size="sm" aria-haspopup="dialog"
+              aria-expanded={props.profiles.opened()} onClick={() => props.profiles.show()}>
+              {t().profile} <IconChevronDown class="cw-icon--sm" />
+            </Button>
           </Show>
         </header>
       }>{back =>
@@ -86,6 +94,9 @@ export function SettingsView(props: {
       }</For>
       <Show when={!page().detail && !page().sections.length}>
         <p class="app-sheet-empty">{page().empty ?? t().empty}</p>
+      </Show>
+      <Show when={props.profiles.opened()}>
+        <ProfilesDialog tools={props.profiles} locale={props.locale} snapshot={props.snapshot} onClose={props.profiles.close} />
       </Show>
       <Show when={props.tools.enabled() && props.href === auditHref}>
         <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} onClose={props.closeAudit} />

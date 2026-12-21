@@ -150,6 +150,54 @@ export interface paths {
         patch: operations["set_setting_favorite"];
         trace?: never;
     };
+    "/api/v1/settings/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["setting_profiles"];
+        put?: never;
+        post: operations["manage_setting_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["preview_setting_profile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/profiles/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_setting_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/snapshot": {
         parameters: {
             query?: never;
@@ -237,6 +285,11 @@ export interface components {
             title: string;
             type: string;
         };
+        ApplyProfile: {
+            expected_revision: string;
+            id: string;
+            keys: string[];
+        };
         /** @description Only confirmed keys. Re-read settings before retrying any unconfirmed key. */
         ApplyResult: {
             applied: string[];
@@ -294,6 +347,43 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        /** @enum {string} */
+        ProfileAction: "create" | "edit" | "rename" | "overwrite" | "delete";
+        ProfileDetail: {
+            current: {
+                [key: string]: components["schemas"]["SettingValue"];
+            };
+            id: string;
+            name: string;
+            revision: string;
+            skipped: number;
+            values: {
+                [key: string]: components["schemas"]["SettingValue"];
+            };
+        };
+        ProfileIndex: {
+            can_manage: boolean;
+            limit: number;
+            name_limit: number;
+            profiles: components["schemas"]["ProfileInfo"][];
+            revision: string;
+        };
+        ProfileInfo: {
+            id: string;
+            /** @description True for matching values, not evidence that an apply action ran. */
+            matches: boolean;
+            name: string;
+            updated_at: string;
+        };
+        ProfileMutation: {
+            action: components["schemas"]["ProfileAction"];
+            expected_revision: string;
+            id?: string | null;
+            name?: string | null;
+            values?: {
+                [key: string]: components["schemas"]["SettingValue"];
+            } | null;
+        };
         /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
         Reading: {
             /** Format: float */
@@ -798,6 +888,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingFavorites"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    setting_profiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default and saved profiles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileIndex"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    manage_setting_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileMutation"];
+            };
+        };
+        responses: {
+            /** @description Re-read saved profiles, active settings unchanged */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileIndex"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    preview_setting_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Profile ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved and current values visible to this vehicle */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDetail"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    apply_setting_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyProfile"];
+            };
+        };
+        responses: {
+            /** @description Selected keys written and verified */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResult"];
+                };
+            };
+            /** @description Partial or unconfirmed writes. Read settings again. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

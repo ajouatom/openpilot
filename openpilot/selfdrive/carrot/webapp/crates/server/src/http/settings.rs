@@ -1,3 +1,6 @@
+mod profiles;
+pub(super) use profiles::*;
+
 use super::{Access, RequestId, failure};
 use crate::settings;
 use axum::{
@@ -25,11 +28,12 @@ pub(super) const SETTINGS: &str = "/api/v1/settings/snapshot";
 pub(super) const SETTING_VALUE: &str = "/api/v1/settings/value";
 
 /// Supplying a readable Params root never implicitly enables writes.
-/// Only the isolated test host opts into the one-key trial.
+/// The host must explicitly choose a trial. Standalone has neither writer.
 #[derive(Clone)]
 pub enum SettingsRoot {
     ReadOnly(PathBuf, String),
     BrightnessTrial(PathBuf, String),
+    ProfileTrial(PathBuf, String),
 }
 
 #[derive(Clone)]
@@ -56,25 +60,42 @@ impl SettingsSource {
         }
     }
 
-    pub(super) fn supports(&self, path: &str) -> bool {
+    pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
-            SETTINGS_AUDIT => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
+            PROFILES if operation == stringify!(manage_setting_profile) => self.profiles_enabled(),
+            PROFILES | PROFILE_DETAIL | SETTINGS_AUDIT => {
+                cfg!(unix) && self.root.is_some() && self.state_root.is_some()
+            }
             SETTINGS_BASELINE | SETTINGS_FAVORITES => {
                 self.trial_enabled() && self.state_root.is_some()
             }
+            PROFILE_APPLY => self.profiles_enabled(),
             SETTING_VALUE => self.trial_enabled(),
             _ => true,
         }
     }
 
+    fn profiles_enabled(&self) -> bool {
+        cfg!(unix)
+            && self.state_root.is_some()
+            && matches!(self.root, Some(SettingsRoot::ProfileTrial(..)))
+    }
+
     fn trial_enabled(&self) -> bool {
-        cfg!(unix) && matches!(self.root, Some(SettingsRoot::BrightnessTrial(..)))
+        cfg!(unix)
+            && matches!(
+                self.root,
+                Some(SettingsRoot::BrightnessTrial(..) | SettingsRoot::ProfileTrial(..))
+            )
     }
 
     #[cfg(unix)]
     fn params(&self) -> Result<Params, ErrorCode> {
-        let Some(SettingsRoot::ReadOnly(dir, prefix) | SettingsRoot::BrightnessTrial(dir, prefix)) =
-            &self.root
+        let Some(
+            SettingsRoot::ReadOnly(dir, prefix)
+            | SettingsRoot::BrightnessTrial(dir, prefix)
+            | SettingsRoot::ProfileTrial(dir, prefix),
+        ) = &self.root
         else {
             return Err(ErrorCode::Unavailable);
         };
@@ -169,7 +190,10 @@ impl SettingsSource {
     #[cfg(unix)]
     fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
         use carrot_platform::{BRIGHTNESS_KEY, WriteError};
-        let Some(SettingsRoot::BrightnessTrial(dir, prefix)) = &self.root else {
+        let Some(
+            SettingsRoot::BrightnessTrial(dir, prefix) | SettingsRoot::ProfileTrial(dir, prefix),
+        ) = &self.root
+        else {
             return Err(ErrorCode::Unavailable);
         };
         if patch.name != BRIGHTNESS_KEY || patch.expected_version.is_empty() {
@@ -317,7 +341,13 @@ async fn execute<T: serde::Serialize + Send + 'static>(
         Ok(Err(code)) => code,
         Err(_) => ErrorCode::Unavailable,
     };
+    request_error(id, code)
+}
+
+#[cfg(unix)]
+fn request_error(id: RequestId, code: ErrorCode) -> Response {
     let status = match code {
+        ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
         ErrorCode::Forbidden => StatusCode::FORBIDDEN,
         ErrorCode::Conflict => StatusCode::CONFLICT,

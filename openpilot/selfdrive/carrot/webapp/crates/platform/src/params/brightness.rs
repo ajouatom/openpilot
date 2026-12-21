@@ -72,7 +72,13 @@ impl Params {
         if params.brightness()?.version != expected_version {
             return Err(WriteError::Conflict);
         }
-        if !replace(&directory, &params.0, value, can_write)? {
+        if !replace(
+            &directory,
+            &params.0,
+            BRIGHTNESS_KEY,
+            &value.to_string(),
+            can_write,
+        )? {
             return Err(WriteError::Forbidden);
         }
         let saved = params.brightness()?;
@@ -83,7 +89,7 @@ impl Params {
     }
 }
 
-fn lock(root: &Directory) -> Result<File, ReadError> {
+pub(super) fn lock(root: &Directory) -> Result<File, ReadError> {
     let file = File::from(openat(
         &root.0,
         ".lock",
@@ -97,10 +103,11 @@ fn lock(root: &Directory) -> Result<File, ReadError> {
     Ok(file)
 }
 
-fn replace(
+pub(super) fn replace(
     root: &Directory,
     namespace: &Directory,
-    value: u8,
+    key: &str,
+    value: &str,
     can_write: impl Fn() -> bool,
 ) -> Result<bool, ReadError> {
     // Keep staging files out of the Params namespace, like params.cc.
@@ -109,12 +116,12 @@ fn replace(
     let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
     let mut file = File::from(openat(&root.0, &temp, flags, Mode::RUSR | Mode::WUSR)?);
     let result = (|| -> Result<bool, ReadError> {
-        file.write_all(value.to_string().as_bytes())?;
+        file.write_all(value.as_bytes())?;
         file.sync_all()?;
         if !can_write() {
             return Ok(false);
         }
-        renameat(&root.0, &temp, &namespace.0, BRIGHTNESS_KEY)?;
+        renameat(&root.0, &temp, &namespace.0, key)?;
         Ok(true)
     })();
     if result == Ok(true) {

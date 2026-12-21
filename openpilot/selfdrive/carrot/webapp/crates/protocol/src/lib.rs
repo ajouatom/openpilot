@@ -1,6 +1,7 @@
 //! Browser-facing wire types. No device, HTTP framework or storage dependencies.
 pub mod jobs;
 pub mod preferences;
+pub mod profiles;
 pub mod settings;
 pub mod stream;
 use serde::{Deserialize, Serialize};

@@ -10,6 +10,8 @@ use tower::ServiceExt;
 
 #[cfg(unix)]
 mod audit;
+#[cfg(unix)]
+mod profiles;
 
 const HOST: &str = "127.0.0.1:31337";
 const ORIGIN: &str = "http://127.0.0.1:31337";

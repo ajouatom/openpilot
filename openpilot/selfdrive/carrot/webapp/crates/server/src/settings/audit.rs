@@ -20,7 +20,7 @@ fn now() -> u64 {
 }
 
 // BTreeMap gives the same sorted, compact UTF-8 serialization as param_fingerprint.
-fn digest(value: impl Serialize) -> String {
+pub(super) fn digest(value: impl Serialize) -> String {
     format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&value).expect("JSON settings data"))

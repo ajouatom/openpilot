@@ -11,7 +11,7 @@ mod params;
 mod state;
 mod web_settings;
 
-pub use params::{BRIGHTNESS_KEY, Brightness, Params, VehicleContext, WriteError};
+pub use params::{BRIGHTNESS_KEY, Brightness, Params, ProfileWriter, VehicleContext, WriteError};
 pub use state::{StateFile, StateFiles};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 

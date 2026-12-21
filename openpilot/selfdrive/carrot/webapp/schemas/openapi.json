@@ -308,6 +308,157 @@
         }
       }
     },
+    "/api/v1/settings/profiles": {
+      "get": {
+        "tags": [],
+        "operationId": "setting_profiles",
+        "responses": {
+          "200": {
+            "description": "Default and saved profiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileIndex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "operationId": "manage_setting_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileMutation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Re-read saved profiles, active settings unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileIndex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/profiles/apply": {
+      "post": {
+        "tags": [],
+        "operationId": "apply_setting_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Selected keys written and verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Partial or unconfirmed writes. Read settings again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/profiles/{id}": {
+      "get": {
+        "tags": [],
+        "operationId": "preview_setting_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Profile ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved and current values visible to this vehicle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/snapshot": {
       "get": {
         "tags": [],
@@ -534,6 +685,29 @@
           }
         }
       },
+      "ApplyProfile": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "id",
+          "keys"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "ApplyResult": {
         "type": "object",
         "description": "Only confirmed keys. Re-read settings before retrying any unconfirmed key.",
@@ -748,6 +922,156 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "ProfileAction": {
+        "type": "string",
+        "enum": [
+          "create",
+          "edit",
+          "rename",
+          "overwrite",
+          "delete"
+        ]
+      },
+      "ProfileDetail": {
+        "type": "object",
+        "required": [
+          "revision",
+          "id",
+          "name",
+          "current",
+          "values",
+          "skipped"
+        ],
+        "properties": {
+          "current": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingValue"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingValue"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ProfileIndex": {
+        "type": "object",
+        "required": [
+          "revision",
+          "profiles",
+          "can_manage",
+          "limit",
+          "name_limit"
+        ],
+        "properties": {
+          "can_manage": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileInfo"
+            }
+          },
+          "revision": {
+            "type": "string"
+          }
+        }
+      },
+      "ProfileInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "updated_at",
+          "matches"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "matches": {
+            "type": "boolean",
+            "description": "True for matching values, not evidence that an apply action ran."
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ProfileMutation": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ProfileAction"
+          },
+          "expected_revision": {
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingValue"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "Reading": {
         "oneOf": [

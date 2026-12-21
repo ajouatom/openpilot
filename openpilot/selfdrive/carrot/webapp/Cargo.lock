@@ -134,6 +134,7 @@ dependencies = [
  "carrot-protocol",
  "futures-util",
  "getrandom 0.4.4",
+ "httpdate",
  "rustix",
  "serde",
  "serde_json",

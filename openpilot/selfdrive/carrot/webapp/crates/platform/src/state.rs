@@ -21,6 +21,7 @@ pub enum StateFile {
     Favorites,
     Baseline,
     History,
+    Profiles,
 }
 
 impl StateFile {
@@ -29,6 +30,7 @@ impl StateFile {
             Self::Favorites => ("setting_favorites.json", 64 * 1024),
             Self::Baseline => ("fingerprint_baseline.json", 256 * 1024),
             Self::History => ("param_changes.jsonl", 2 * 1024 * 1024),
+            Self::Profiles => ("setting_profiles.json", 2 * 1024 * 1024),
         }
     }
 }
@@ -198,32 +200,42 @@ impl StateFiles {
 pub(super) type Fields = BTreeMap<String, Box<RawValue>>;
 
 pub(super) fn decode_object(bytes: &[u8]) -> Result<(Map<String, Value>, Fields), ReadError> {
-    struct SettingsVisitor;
-    impl<'de> Visitor<'de> for SettingsVisitor {
-        type Value = (Map<String, Value>, Fields);
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a JSON object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut raw = Fields::new();
-            let mut values = Map::new();
-            while let Some((key, field)) = map.next_entry::<String, Box<RawValue>>()? {
-                let value = serde_json::from_str(field.get()).map_err(de::Error::custom)?;
-                values.insert(key.clone(), value);
-                if raw.insert(key, field).is_some() {
-                    return Err(de::Error::custom("duplicate setting"));
-                }
-            }
-            Ok((values, raw))
-        }
+    let raw = StateFiles::decode_fields(bytes)?;
+    let mut values = Map::new();
+    for (key, field) in &raw {
+        let value = serde_json::from_str(field.get()).map_err(|_| ReadError::Malformed)?;
+        values.insert(key.clone(), value);
     }
+    Ok((values, raw))
+}
 
-    let mut json = serde_json::Deserializer::from_slice(bytes);
-    let settings = (&mut json)
-        .deserialize_map(SettingsVisitor)
-        .map_err(|_| ReadError::Malformed)?;
-    json.end().map_err(|_| ReadError::Malformed)?;
-    Ok(settings)
+impl StateFiles {
+    /// Keep unknown fields verbatim and reject ambiguous objects before editing.
+    pub fn decode_fields(bytes: &[u8]) -> Result<Fields, ReadError> {
+        struct SettingsVisitor;
+        impl<'de> Visitor<'de> for SettingsVisitor {
+            type Value = Fields;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut raw = Fields::new();
+                while let Some((key, field)) = map.next_entry::<String, Box<RawValue>>()? {
+                    if raw.insert(key, field).is_some() {
+                        return Err(de::Error::custom("duplicate setting"));
+                    }
+                }
+                Ok(raw)
+            }
+        }
+
+        let mut json = serde_json::Deserializer::from_slice(bytes);
+        let settings = (&mut json)
+            .deserialize_map(SettingsVisitor)
+            .map_err(|_| ReadError::Malformed)?;
+        json.end().map_err(|_| ReadError::Malformed)?;
+        Ok(settings)
+    }
 }

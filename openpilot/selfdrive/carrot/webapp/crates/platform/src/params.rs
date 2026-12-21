@@ -7,12 +7,27 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 mod brightness;
+mod profile;
 pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
+pub use profile::ProfileWriter;
 
 const MAX_CAR_PARAMS: usize = 512 * 1024;
+const MAX_SETTING_INT: u64 = 32;
+const MAX_SETTING_TEXT: u64 = 64;
+const LANGUAGE_KEY: &str = "SoundLanguageSetting";
 // HyundaiFlags in opendbc/car/hyundai/values.py (not HyundaiSafetyFlags).
 const CC_ONLY_CAR: u32 = 1 << 31;
 const PEDAL_INTERCEPTOR: u32 = 1 << 29;
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 255
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn valid_setting_text(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains(char::is_control)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct VehicleContext {
@@ -76,10 +91,7 @@ impl Params {
         key: &str,
         limit: u64,
     ) -> Result<(Vec<u8>, std::fs::Metadata), ReadError> {
-        if key.is_empty()
-            || key.len() > 255
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        if !valid_key(key) {
             return Err(ReadError::InvalidPath);
         }
         self.0
@@ -96,7 +108,7 @@ impl Params {
 
     /// Callers select keys from the settings catalog. Never substitute a catalog default.
     pub fn setting_int(&self, name: &str) -> Result<i64, ReadError> {
-        let bytes = self.value(name, 32)?;
+        let bytes = self.value(name, MAX_SETTING_INT)?;
         std::str::from_utf8(&bytes)
             .ok()
             .and_then(|text| text.trim().parse().ok())
@@ -104,11 +116,12 @@ impl Params {
     }
 
     pub fn setting_text(&self, name: &str) -> Result<String, ReadError> {
-        if name != "SoundLanguageSetting" {
+        if name != LANGUAGE_KEY {
             return Err(ReadError::InvalidPath);
         }
-        let text = String::from_utf8(self.value(name, 64)?).map_err(|_| ReadError::Malformed)?;
-        if text.trim().is_empty() || text.contains(char::is_control) {
+        let text = String::from_utf8(self.value(name, MAX_SETTING_TEXT)?)
+            .map_err(|_| ReadError::Malformed)?;
+        if !valid_setting_text(&text) {
             return Err(ReadError::Malformed);
         }
         Ok(text)

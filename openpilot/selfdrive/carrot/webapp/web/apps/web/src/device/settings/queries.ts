@@ -37,7 +37,9 @@ export function catalogLinks(snapshot: SettingsSnapshot) {
 export function itemTitle(item: Item, name: string, locale: Locale) {
   const title = item.title[lang(locale)].trim() || name;
   // Some catalog titles still end in the raw default. Never present it as the device value.
-  const suffix = '(' + item.default + (item.display_unit === 'percent' ? '%' : '') + ')';
+  // Legacy sound titles can show a nominal volume even when the default is automatic.
+  if (item.display_unit === 'percent') return title.replace(/\s*\(\d+%\)$/, '') || name;
+  const suffix = '(' + item.default + ')';
   return title.endsWith(suffix) ? title.slice(0, -suffix.length).trimEnd() || name : title;
 }
 
