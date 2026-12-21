@@ -34,7 +34,9 @@ export async function checkNavigation(page, base) {
   await git.press('Enter');
   await leaveGit('/system/update');
   await git.and(page.locator(':focus')).waitFor();
-  assert.ok(await git.evaluate(link => {
+  await page.locator('.device-update__policy .preference-list').waitFor();
+  assert.ok(await git.evaluate(async link => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
     const box = link.getBoundingClientRect();
     return link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }), 'the focused launcher must be visible outside sticky bars');

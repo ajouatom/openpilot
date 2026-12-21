@@ -23,7 +23,9 @@ import { VehicleView } from './vehicle/VehicleView';
 function DeviceApp() {
   const [locale, setLocale] = createSignal<Locale>(deviceLocale());
   const [query, setQuery] = createSignal<string>();
+  let focusLayout: ResizeObserver | undefined;
   const nav = createDeviceNavigation(createLayerHistory(), (next, restore) => {
+    focusLayout?.disconnect();
     setQuery(undefined);
     const settingsStep = next.page === 'settings' && route().page === 'settings';
     const stockGroup = next.path === '/system/device' && route().path === next.path;
@@ -37,8 +39,17 @@ function DeviceApp() {
         : restore && main?.querySelector<HTMLElement>(`a[href="${CSS.escape(restore.link)}"]`);
       (launcher ?? main)?.focus({ preventScroll: true });
       window.scrollTo(0, restore?.scroll ?? 0);
-      // A late-loading section can shift the link under a sticky bar.
-      if (launcher && !restore?.search) launcher.scrollIntoView({ block: 'nearest' });
+      if (main && launcher && !restore?.search) {
+        // A policy or status row can arrive after focus was restored. Only
+        // follow layout shifts while the user is still on the original link.
+        const reveal = () => launcher.scrollIntoView({ block: 'nearest' });
+        reveal();
+        const observer = focusLayout = new ResizeObserver(() => {
+          if (document.activeElement === launcher && launcher.isConnected) reveal();
+          else observer.disconnect();
+        });
+        observer.observe(main);
+      }
     });
   });
   const [route, setRoute] = createSignal(nav.initial);
@@ -120,6 +131,7 @@ function DeviceApp() {
     return () => {
       document.removeEventListener('click', click);
       document.removeEventListener('keydown', key);
+      focusLayout?.disconnect();
       nav.dispose();
     };
   });
