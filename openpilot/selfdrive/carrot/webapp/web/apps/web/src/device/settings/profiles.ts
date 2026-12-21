@@ -1,12 +1,13 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  supportsFeature, type ApiError, type ApplyProfile, type ApplyResult, type Capabilities, type paths,
+  apiJson, HttpError, supportsFeature, type ApplyProfile, type ApplyResult, type Capabilities, type paths,
   type ProfileDetail, type ProfileIndex, type ProfileMutation, type SettingsSnapshot,
 } from '@carrot/protocol';
 
 const listPath = '/api/v1/settings/profiles' satisfies keyof paths;
 const detailPath = '/api/v1/settings/profiles/{id}' satisfies keyof paths;
 const applyPath = '/api/v1/settings/profiles/apply' satisfies keyof paths;
+const profileRequest = { timeoutMs: 8000 };
 type Failure = 'invalid' | 'conflict' | 'failed' | 'unknown';
 type Change = Omit<ProfileMutation, 'expected_revision'>;
 
@@ -33,30 +34,33 @@ function validResult(result: ApplyResult, keys: string[]) {
     && (result.incomplete || reported.length === keys.length);
 }
 
-class RequestError extends Error {
-  constructor(readonly reason: Failure) { super(reason); }
+class RevisionConflict extends Error {}
+
+function failure(error: unknown, write: boolean): Failure {
+  if (error instanceof RevisionConflict) return 'conflict';
+  if (error instanceof HttpError) {
+    if (error.status === 409 || error.status === 404) return 'conflict';
+    if (error.status === 400) return 'invalid';
+    if (error.status === 403) return 'failed';
+  }
+  return write ? 'unknown' : 'failed';
 }
 
-async function request(path: string, signal: AbortSignal, body?: ProfileMutation | ApplyProfile) {
-  const response = await fetch(new URL(path, location.origin), {
-    method: body ? 'POST' : 'GET', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
-    redirect: 'error', referrerPolicy: 'no-referrer', signal,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined, body: JSON.stringify(body),
-  });
-  if (response.ok) return response.json();
-  if (response.status === 500 && path === applyPath) {
-    const problem: ApiError = await response.json();
-    if (problem.code === 'PARTIAL_FAILURE' && problem.result) return problem.result;
+async function applyProfile(signal: AbortSignal, body: ApplyProfile) {
+  try {
+    return await apiJson('post', applyPath, { signal, body, ...profileRequest });
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 500 && error.problem?.code === 'PARTIAL_FAILURE'
+      && error.problem.result) return error.problem.result;
+    throw error;
   }
-  throw new RequestError(response.status === 409 || response.status === 404 ? 'conflict'
-    : response.status === 400 ? 'invalid' : response.status === 403 || !body ? 'failed' : 'unknown');
 }
 
 export type ProfileTools = ReturnType<typeof createProfileTools>;
 
 export function createProfileTools(
   features: () => Capabilities | undefined, snapshot: () => SettingsSnapshot | undefined,
-  sync: (signal: AbortSignal) => Promise<SettingsSnapshot>,
+  sync: (signal: AbortSignal, options: typeof profileRequest) => Promise<SettingsSnapshot>,
 ) {
   const [opened, setOpened] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -87,14 +91,15 @@ export function createProfileTools(
   async function run(task: (signal: AbortSignal) => Promise<void>, write = false) {
     if (!opened() || pending) return false;
     const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    // One budget covers the change and all the reads needed to verify it.
+    const timer = setTimeout(() => controller.abort(new HttpError('timeout')), profileRequest.timeoutMs);
     setBusy(true);
     setError(undefined);
     try {
       await task(controller.signal);
       return controller === pending;
     } catch (err) {
-      if (controller === pending) setError(err instanceof RequestError ? err.reason : write ? 'unknown' : 'failed');
+      if (controller === pending) setError(failure(err, write));
       return false;
     } finally {
       clearTimeout(timer);
@@ -106,7 +111,9 @@ export function createProfileTools(
   }
 
   async function list(signal: AbortSignal, change?: ProfileMutation) {
-    const data: ProfileIndex = await request(listPath, signal, change);
+    const options = { signal, ...profileRequest };
+    const data = change ? await apiJson('post', listPath, { ...options, body: change })
+      : await apiJson('get', listPath, options);
     signal.throwIfAborted();
     if (!validIndex(data)) throw new Error('Invalid profile index');
     if (!supportsFeature(features(), 'manage_setting_profile') || !supportsFeature(features(), 'apply_setting_profile'))
@@ -116,10 +123,10 @@ export function createProfileTools(
   }
 
   async function readDetail(signal: AbortSignal, id: string, revision: string) {
-    const data: ProfileDetail = await request(detailPath.replace('{id}', encodeURIComponent(id)), signal);
+    const data = await apiJson('get', detailPath, { signal, path: { id }, ...profileRequest });
     signal.throwIfAborted();
     if (!validDetail(data, id)) throw new Error('Invalid profile');
-    if (data.revision !== revision) throw new RequestError('conflict');
+    if (data.revision !== revision) throw new RevisionConflict();
     setDetail(data);
     return data;
   }
@@ -128,7 +135,7 @@ export function createProfileTools(
     const recover = !!error();
     await run(async signal => {
       clear();
-      if (recover) await sync(signal);
+      if (recover) await sync(signal, profileRequest);
       await list(signal);
     });
   }
@@ -163,9 +170,9 @@ export function createProfileTools(
         // Never replay a request. An error can arrive after one or more keys were saved.
         let outcome: ApplyResult;
         try {
-          outcome = await request(applyPath, signal, { id: before.id, keys, expected_revision: before.revision });
+          outcome = await applyProfile(signal, { id: before.id, keys, expected_revision: before.revision });
         } finally {
-          await sync(signal);
+          await sync(signal, profileRequest);
         }
         if (!validResult(outcome, keys)) throw new Error('Invalid profile receipt');
         const current = await list(signal);

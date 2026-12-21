@@ -27,7 +27,6 @@ export function PopularPanel(props: {
   async function load(manual: boolean) {
     if (pending) return;
     const controller = pending = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
     setBusy(true);
     setError(false);
     try {
@@ -40,7 +39,6 @@ export function PopularPanel(props: {
         setError(true);
       }
     } finally {
-      clearTimeout(timeout);
       if (pending === controller) {
         pending = undefined;
         setBusy(false);

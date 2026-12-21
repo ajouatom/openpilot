@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js';
-import type { StockSnapshot } from '@carrot/protocol';
+import { guidePageUrl, type StockSnapshot } from '@carrot/protocol';
 import { Dialog, IconChevronRight } from '@carrot/ui';
 import { PreferenceRow as Row } from '@/shared/ui/preference-row';
 import { TrainingGuide } from '@/shared/ui/training-guide';
@@ -30,7 +30,7 @@ export function StockDetails(props: { data: StockSnapshot; t: Labels }) {
         <li>
           {trigger(props.t.dvGuide, () => showGuide(true))}
           <Show when={guide()}>
-            <TrainingGuide src={page => `/api/v1/device/guide/${page}`} pages={props.data.guide_pages} t={props.t} close={() => showGuide(false)} />
+            <TrainingGuide src={guidePageUrl} pages={props.data.guide_pages} t={props.t} close={() => showGuide(false)} />
           </Show>
         </li>
       </Show>

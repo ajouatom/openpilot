@@ -1,5 +1,5 @@
 import { createEffect, createSignal } from 'solid-js';
-import { supportsFeature, type Capabilities, type paths, type SystemSnapshot } from '@carrot/protocol';
+import { apiJson, supportsFeature, type Capabilities, type paths, type SystemSnapshot } from '@carrot/protocol';
 
 const path = '/api/v1/system/status' satisfies keyof paths;
 const refreshMs = 15_000;
@@ -11,11 +11,7 @@ function textFields(group: object) {
 }
 
 async function read(signal: AbortSignal) {
-  const response = await fetch(path, {
-    mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
-  });
-  if (!response.ok) throw new Error('System read failed');
-  const data: SystemSnapshot = await response.json();
+  const data = await apiJson('get', path, { signal, timeoutMs: 6000 });
   const runtime = data?.runtime;
   const uptime = runtime?.uptime_seconds;
   if (!textFields(data?.identity) || !textFields(data.software) || !textFields(data.connectivity)
@@ -58,7 +54,6 @@ export function createSystemSource(features: () => Capabilities | undefined) {
       }
       const request = new AbortController();
       controller = request;
-      const timeout = window.setTimeout(() => request.abort(), 6000);
       try {
         const snapshot = await read(request.signal);
         request.signal.throwIfAborted();
@@ -66,8 +61,6 @@ export function createSystemSource(features: () => Capabilities | undefined) {
         timer = window.setTimeout(refresh, refreshMs);
       } catch {
         if (request === controller) setResult('error');
-      } finally {
-        window.clearTimeout(timeout);
       }
     }
     document.addEventListener('visibilitychange', refresh);

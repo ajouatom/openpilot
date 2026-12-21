@@ -1,18 +1,13 @@
 import { createEffect, createSignal, onSettled } from 'solid-js';
-import { supportsFeature, type Capabilities, type paths, type VehiclePatch, type VehicleSnapshot } from '@carrot/protocol';
+import { apiJson, HttpError, supportsFeature, type Capabilities, type paths, type VehiclePatch, type VehicleSnapshot } from '@carrot/protocol';
 
 const endpoint = '/api/v1/device/vehicle' satisfies keyof paths;
-const options = {
-  mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-} as const;
 type Status = 'loading' | 'ready' | 'unsupported' | 'error';
 type Result = 'saved' | 'failed' | 'conflict';
 const text = (value: unknown) => typeof value === 'string' && value.trim() !== '';
 
 async function read(caps: Capabilities, signal: AbortSignal) {
-  const response = await fetch(endpoint, { ...options, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
-  if (!response.ok) throw new Error('Vehicle read failed');
-  const data: VehicleSnapshot = await response.json();
+  const data = await apiJson('get', endpoint, { signal });
   if (!Array.isArray(data?.vehicles) || !data.vehicles.every(v =>
     v && text(v.name) && (v.platform == null || text(v.platform)))
     || (data.selected != null && !text(data.selected)) || (data.fingerprint != null && !text(data.fingerprint))
@@ -24,17 +19,12 @@ async function read(caps: Capabilities, signal: AbortSignal) {
 
 async function write(patch: VehiclePatch) {
   try {
-    const response = await fetch(endpoint, {
-      ...options, method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch), signal: AbortSignal.timeout(5000),
-    });
-    if (response.status === 409) return { conflict: true };
-    if (response.ok) {
-      const receipt: VehicleSnapshot = await response.json();
-      if (receipt.selected === patch.name && text(receipt.version) && receipt.version !== patch.version)
-        return { version: receipt.version };
-    }
-  } catch { /* Fetch the current selection without repeating a write. */ }
+    const receipt = await apiJson('patch', endpoint, { body: patch });
+    if (receipt.selected === patch.name && text(receipt.version) && receipt.version !== patch.version)
+      return { version: receipt.version };
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409) return { conflict: true };
+  }
   return {};
 }
 

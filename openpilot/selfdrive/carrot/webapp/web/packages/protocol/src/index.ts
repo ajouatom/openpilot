@@ -1,6 +1,7 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
+export { apiJson, guidePageUrl, HttpError } from './http.ts';
 export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';
 export { connectStream, expireStream, reduceStream, type StreamState, type StreamTopic } from './stream.ts';

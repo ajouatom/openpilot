@@ -1,9 +1,8 @@
 //! Trusted domain adapters submit jobs. HTTP clients can only inspect or manage them.
-use super::{RequestId, failure};
+use super::{ApiPath, RequestId, failure};
 use crate::jobs::{JobError, JobStore};
 use axum::{
     Extension, Json,
-    extract::{Path, rejection::PathRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -19,8 +18,6 @@ pub(super) const JOBS: &str = "/api/v1/jobs";
 pub(super) const JOB: &str = "/api/v1/jobs/{job_id}";
 pub(super) const CANCEL_JOB: &str = "/api/v1/jobs/{job_id}/cancel";
 pub(super) const FINISHED_JOBS: &str = "/api/v1/jobs/finished";
-
-type JobPath = Result<Path<String>, PathRejection>;
 
 async fn respond<T: IntoResponse + Send + 'static>(
     id: RequestId,
@@ -58,13 +55,9 @@ pub(super) async fn list_jobs(
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn get_job(
-    Extension(id): Extension<RequestId>,
+    ApiPath(id, key): ApiPath,
     Extension(store): Extension<JobStore>,
-    path: JobPath,
 ) -> Response {
-    let Ok(Path(key)) = path else {
-        return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
-    };
     respond(id, move || store.get(&key).map(Json)).await
 }
 
@@ -75,13 +68,9 @@ pub(super) async fn get_job(
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn cancel_job(
-    Extension(id): Extension<RequestId>,
+    ApiPath(id, key): ApiPath,
     Extension(store): Extension<JobStore>,
-    path: JobPath,
 ) -> Response {
-    let Ok(Path(key)) = path else {
-        return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
-    };
     respond(id, move || {
         Ok((StatusCode::ACCEPTED, Json(store.request_cancel(&key)?)))
     })

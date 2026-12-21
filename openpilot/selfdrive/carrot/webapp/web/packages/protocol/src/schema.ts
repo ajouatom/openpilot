@@ -1077,7 +1077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": number[];
+                    "image/png": Blob;
                 };
             };
             /** @description Request failed */

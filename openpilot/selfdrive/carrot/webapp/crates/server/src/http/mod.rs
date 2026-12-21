@@ -24,8 +24,8 @@ use update::*;
 
 use axum::{
     Extension, Json, Router,
-    extract::{DefaultBodyLimit, Request},
-    http::{HeaderValue, StatusCode, header},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Request},
+    http::{HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
@@ -73,6 +73,33 @@ async fn capabilities(
 
 #[derive(Clone, Copy)]
 struct RequestId(u64);
+
+/// All parameterized routes have one segment. Keep extraction failures in ApiError.
+struct ApiPath(RequestId, String);
+
+impl<S: Send + Sync> FromRequestParts<S> for ApiPath {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Extension(id) = Extension::<RequestId>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        // Axum rejects invalid UTF-8 but leaves incomplete or non-hex escapes literal.
+        let valid = parts.uri.path().split('%').skip(1).all(|tail| {
+            tail.as_bytes()
+                .first_chunk::<2>()
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        });
+        if valid && let Ok(Path(value)) = Path::<String>::from_request_parts(parts, state).await {
+            return Ok(Self(id, value));
+        }
+        Err(failure(
+            id,
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+        ))
+    }
+}
 
 async fn response_headers(mut request: Request, next: Next) -> Response {
     static SEQUENCE: AtomicU64 = AtomicU64::new(1);

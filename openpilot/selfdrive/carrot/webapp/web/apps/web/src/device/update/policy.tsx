@@ -1,5 +1,5 @@
 import { createEffect, createSignal, Show } from 'solid-js';
-import { supportsFeature, type Capabilities, type GitPolicy, type paths } from '@carrot/protocol';
+import { apiJson, supportsFeature, type Capabilities, type GitPolicy, type paths } from '@carrot/protocol';
 import { Button, SelectField, Spinner, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { PreferenceRow } from '@/shared/ui/preference-row';
@@ -10,14 +10,9 @@ const modes = ['off', 'park', 'disengaged'] as const;
 type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'loadError' | 'saveError';
 
 async function request(signal: AbortSignal, patch?: GitPolicy): Promise<GitPolicy> {
-  const timeout = AbortSignal.timeout(6000);
-  const response = await fetch(path, {
-    mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-    signal: patch ? timeout : AbortSignal.any([signal, timeout]),
-    ...(patch && { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
-  });
-  if (!response.ok) throw new Error('Update policy request failed');
-  const data: GitPolicy = await response.json();
+  const timeoutMs = 6000;
+  const data = patch ? await apiJson('patch', path, { body: patch, timeoutMs })
+    : await apiJson('get', path, { signal, timeoutMs });
   if (typeof data?.auto_update_git_pull !== 'boolean' || !modes.includes(data.auto_update_reboot)
     || Object.keys(data).length !== 2) throw new Error('Invalid update policy');
   if (patch && (data.auto_update_git_pull !== patch.auto_update_git_pull

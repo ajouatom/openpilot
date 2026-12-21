@@ -1,9 +1,8 @@
 import { createEffect, createSignal } from 'solid-js';
-import { supportsFeature, type Capabilities, type GitBranch, type GitChange, type GitCommit, type GitOutcome,
+import { apiJson, HttpError, supportsFeature, type Capabilities, type GitBranch, type GitChange, type GitCommit, type GitOutcome,
   type GitResult, type HistoryPage, type HistoryRequest, type paths, type UpdateReport, type UpdateState } from '@carrot/protocol';
 
 const statusPath = '/api/v1/system/update' satisfies keyof paths;
-const reconcilePath = `${statusPath}?after_change=true` as const;
 const checkPath = '/api/v1/system/update/check' satisfies keyof paths;
 const applyPath = '/api/v1/system/update/apply' satisfies keyof paths;
 const historyPath = '/api/v1/system/update/history' satisfies keyof paths;
@@ -27,25 +26,6 @@ function validReport(data: UpdateReport) {
 
 export class HistoryConflict extends Error {}
 
-async function request<T>(path: keyof paths | typeof reconcilePath, controller: AbortController, ms: number, body?: GitChange | HistoryRequest): Promise<T> {
-  const timeout = window.setTimeout(() => controller.abort(), ms);
-  try {
-    const response = await fetch(path, {
-      method: path === statusPath || path === reconcilePath ? 'GET' : 'POST',
-      mode: 'same-origin', credentials: 'omit', redirect: 'error',
-      cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
-      ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-    if (path === historyPath && response.status === 409) throw new HistoryConflict();
-    if (!response.ok) throw new Error('Update request failed');
-    const data = await response.json();
-    controller.signal.throwIfAborted();
-    return data;
-  } finally {
-    window.clearTimeout(timeout);
-  }
-}
-
 export type Selection = Omit<GitChange, 'key'>;
 
 export function createUpdateSource(features: () => Capabilities | undefined) {
@@ -63,7 +43,13 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
 
   async function history(params: HistoryRequest, controller: AbortController) {
     if (!paged() || params.head !== report()?.head) throw new HistoryConflict();
-    const page = await request<HistoryPage>(historyPath, controller, 30_000, params);
+    let page: HistoryPage;
+    try {
+      page = await apiJson('post', historyPath, { signal: controller.signal, body: params, timeoutMs: 30_000 });
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 409) throw new HistoryConflict();
+      throw error;
+    }
     const next = page.next_offset;
     if (!Array.isArray(page.commits) || !page.commits.every(commit) || typeof page.shallow !== 'boolean'
       || (next != null && (!Number.isSafeInteger(next) || next <= params.offset || !page.commits.length))
@@ -82,9 +68,11 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     if (!remote && !result) setFailed(false);
     try {
       // Ordinary status reads bypass the writer. A lost write reply needs a barrier.
-      const path = result === 'unknown' ? reconcilePath : remote ? checkPath : statusPath;
-      const timeout = path === reconcilePath ? 180_000 : remote ? 30_000 : 10_000;
-      const data = await request<UpdateReport>(path, controller, timeout);
+      const { signal } = controller;
+      const data = result === 'unknown'
+        ? await apiJson('get', statusPath, { signal, query: { after_change: true }, timeoutMs: 180_000 })
+        : remote ? await apiJson('post', checkPath, { signal, timeoutMs: 30_000 })
+          : await apiJson('get', statusPath, { signal, timeoutMs: 10_000 });
       if (!validReport(data)) throw new Error('Invalid update report');
       if (active === controller) {
         if (expected && (data.head !== expected.head || data.branch !== expected.branch)
@@ -118,7 +106,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     let response: GitResult | undefined;
     try {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
-      response = await request<GitResult>(applyPath, controller, 180_000, { ...selection, key });
+      response = await apiJson('post', applyPath, { signal: controller.signal, body: { ...selection, key }, timeoutMs: 180_000 });
       if (outcomes.includes(response.outcome)) result = response.outcome;
       if ((result === 'applied' || result === 'unchanged') && response.head !== selection.target) result = 'unknown';
     } catch {

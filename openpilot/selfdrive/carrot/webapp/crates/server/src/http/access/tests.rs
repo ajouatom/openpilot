@@ -335,7 +335,10 @@ fn request(method: Method, path: &str) -> Request {
 async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
     let response = app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), expected);
-    let headers = response.headers();
+    let (parts, body) = response.into_parts();
+    let headers = &parts.headers;
+    let id = headers["x-request-id"].to_str().unwrap();
+    assert!(!id.is_empty());
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     for header in [
         "access-control-allow-origin",
@@ -345,17 +348,37 @@ async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
     ] {
         assert!(!headers.contains_key(header));
     }
-    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let bytes = to_bytes(body, 1024 * 1024).await.unwrap();
     if expected == StatusCode::NO_CONTENT {
         assert!(bytes.is_empty());
         return Value::Null;
     }
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    if expected.is_client_error() {
+    if expected.is_client_error() || expected.is_server_error() {
+        assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
         assert_eq!(body["status"], expected.as_u16());
-        assert_eq!(body.as_object().unwrap().len(), 5);
+        assert_eq!(body["request_id"], id);
+        if expected.is_client_error() {
+            assert_eq!(body.as_object().unwrap().len(), 5);
+        }
+    } else {
+        assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     }
     body
+}
+
+#[tokio::test]
+async fn malformed_path_parameters_return_problems_before_domain_access() {
+    let app = router(access());
+    for (method, path) in [
+        (Method::GET, "/api/v1/device/guide/%FF"),
+        (Method::GET, "/api/v1/settings/profiles/%C3%28"),
+        (Method::GET, "/api/v1/jobs/%ZZ"),
+        (Method::POST, "/api/v1/jobs/%1/cancel"),
+    ] {
+        let problem = send(&app, request(method, path), StatusCode::BAD_REQUEST).await;
+        assert_eq!(problem["code"], "INVALID_REQUEST");
+    }
 }
 
 #[tokio::test]

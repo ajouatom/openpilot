@@ -168,14 +168,32 @@ async fn stock_reads_limit_params_and_serve_host_network_and_one_based_guide_pag
         expected
     );
     let page = |n| request(Method::GET, &format!("/api/v1/device/guide/{n}"));
-    for (n, bytes) in [(1, pages[0]), (2, pages[1])] {
+    for (n, bytes) in [("1", pages[0]), ("%32", pages[1])] {
         let response = app.clone().oneshot(page(n)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers()["x-request-id"].is_empty());
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], bytes);
     }
-    for n in [0, 3] {
+    for n in ["0", "3"] {
         send(&app, page(n), StatusCode::NOT_FOUND).await;
     }
+}
+
+#[cfg(feature = "openapi")]
+#[test]
+fn guide_contract_describes_raw_png_and_problem_json() {
+    use crate::http::{ApiDoc, GUIDE_PAGE};
+    use utoipa::OpenApi;
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let responses = &doc["paths"][GUIDE_PAGE]["get"]["responses"];
+    assert_eq!(
+        responses["200"]["content"]["image/png"]["schema"],
+        json!({"type": "string", "format": "binary"})
+    );
+    assert_eq!(
+        responses["default"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ApiError"
+    );
 }

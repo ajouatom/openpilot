@@ -1,4 +1,4 @@
-import type { paths, PopularDistribution, PopularValues } from '@carrot/protocol';
+import { apiJson, type paths, type PopularDistribution } from '@carrot/protocol';
 
 const read = '/api/v1/settings/popular' satisfies keyof paths;
 const refresh = '/api/v1/settings/popular/refresh' satisfies keyof paths;
@@ -15,12 +15,8 @@ function valid(entry: PopularDistribution) {
 }
 
 export async function popularValues(name: string, manual: boolean, signal: AbortSignal) {
-  const res = await fetch(new URL(manual ? refresh : read, location.origin), {
-    method: manual ? 'POST' : 'GET', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
-    redirect: 'error', referrerPolicy: 'no-referrer', signal,
-  });
-  if (!res.ok) throw new Error('Popular values unavailable');
-  const data: PopularValues = await res.json();
+  const options = { signal, timeoutMs: 10_000 };
+  const data = manual ? await apiJson('post', refresh, options) : await apiJson('get', read, options);
   if (!['ready', 'stale', 'no_vehicle', 'unavailable'].includes(data.status)
     || !['disabled', 'not_requested', 'uploaded', 'failed'].includes(data.upload)
     || !Number.isSafeInteger(data.fetched_at) || data.fetched_at < 0

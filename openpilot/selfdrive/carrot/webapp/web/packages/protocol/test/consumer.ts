@@ -1,5 +1,5 @@
 import type { ApiError, Capabilities, Health, paths } from '@carrot/protocol';
-import { protocolVersion } from '@carrot/protocol';
+import { apiJson, protocolVersion } from '@carrot/protocol';
 
 type Responses = paths['/api/v1/capabilities']['get']['responses'];
 export const health = { server_build_id: 'test' } satisfies Health;
@@ -22,3 +22,19 @@ export const partial = {
 const incomplete: ApiError = { ...partial, result: { applied: [], failed: [] } };
 // @ts-expect-error Free-form server text is not a machine error code.
 const badCode: ApiError = { ...partial, code: 'arbitrary exception' };
+
+type Image = paths['/api/v1/device/guide/{page}']['get']['responses'][200]['content']['image/png'];
+export function guide(image: Image): Blob { return image; }
+
+function checkRequests() {
+  // @ts-expect-error Binary endpoints cannot be read as JSON.
+  apiJson('get', '/api/v1/device/guide/{page}', { path: { page: 1 } });
+  // @ts-expect-error Profile lookup needs an ID.
+  apiJson('get', '/api/v1/settings/profiles/{id}', {});
+  // @ts-expect-error The settings value endpoint does not accept POST.
+  apiJson('post', '/api/v1/settings/value', {});
+  // @ts-expect-error A write requires the corresponding request body.
+  apiJson('patch', '/api/v1/settings/value', {});
+  // @ts-expect-error The reconciliation flag is a boolean.
+  apiJson('get', '/api/v1/system/update', { query: { after_change: 'true' } });
+}

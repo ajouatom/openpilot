@@ -1,22 +1,13 @@
 import { createEffect, createSignal } from 'solid-js';
 import {
-  supportsFeature, type Capabilities, type paths, type StockControl, type StockNetwork,
+  apiJson, HttpError, supportsFeature, type Capabilities, type paths, type StockControl, type StockNetwork,
   type StockPatch, type StockSnapshot,
 } from '@carrot/protocol';
 
 const settings = '/api/v1/device/settings' satisfies keyof paths;
 const station = '/api/v1/device/network' satisfies keyof paths;
-const options = {
-  mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-} as const;
 type Feedback = 'saved' | 'failed' | 'conflict' | 'forbidden';
 type Status = 'loading' | 'error' | 'unsupported' | 'ready';
-
-async function read(path: typeof settings | typeof station, signal: AbortSignal) {
-  const response = await fetch(path, { ...options, signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-  if (!response.ok) throw new Error('Device read failed');
-  return response.json();
-}
 
 function fields(data: Record<string, string>) {
   return data && typeof data === 'object' && !Array.isArray(data)
@@ -24,7 +15,7 @@ function fields(data: Record<string, string>) {
 }
 
 async function readSettings(features: Capabilities, signal: AbortSignal) {
-  const data: StockSnapshot = await read(settings, signal);
+  const data = await apiJson('get', settings, { signal, timeoutMs: 6000 });
   const calibration = data?.calibration;
   if (!fields(data?.identity) || !fields(data.software) || !Array.isArray(data.controls)
     || !Number.isSafeInteger(data.guide_pages) || data.guide_pages < 0 || data.guide_pages > 255
@@ -45,7 +36,7 @@ async function readSettings(features: Capabilities, signal: AbortSignal) {
 }
 
 async function readNetwork(signal: AbortSignal) {
-  const data: StockNetwork = await read(station, signal);
+  const data = await apiJson('get', station, { signal, timeoutMs: 6000 });
   if (!Array.isArray(data?.networks) || (data.ipv4 != null && typeof data.ipv4 !== 'string')
     || !data.networks.every(row => row && typeof row.ssid === 'string' && typeof row.security === 'string'
       && typeof row.connected === 'boolean' && (row.signal == null
@@ -56,18 +47,13 @@ async function readNetwork(signal: AbortSignal) {
 
 async function write(patch: StockPatch): Promise<StockControl | Exclude<Feedback, 'saved'>> {
   try {
-    const response = await fetch(settings, {
-      ...options, method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch), signal: AbortSignal.timeout(5000),
-    });
-    if (response.status === 409) return 'conflict';
-    if (response.status === 403) return 'forbidden';
-    if (response.ok) {
-      const saved: StockControl = await response.json();
-      if (saved.key === patch.key && saved.value === patch.value && typeof saved.version === 'string'
-        && saved.version && saved.version !== patch.version) return saved;
-    }
-  } catch { /* Re-read the actual value. Never resend a request with an unknown outcome. */ }
+    const saved = await apiJson('patch', settings, { body: patch });
+    if (saved.key === patch.key && saved.value === patch.value && typeof saved.version === 'string'
+      && saved.version && saved.version !== patch.version) return saved;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409) return 'conflict';
+    if (error instanceof HttpError && error.status === 403) return 'forbidden';
+  }
   return 'failed';
 }
 

@@ -49,7 +49,8 @@ export function profileTrial(brightness) {
       attempts.push(data.keys);
       if (attempts.length === 1) {
         brightness.value = values[light];
-        return route.fulfill({ status: 500, json: {
+        return route.fulfill({ status: 500, contentType: 'application/problem+json', json: {
+          type: 'about:blank', title: 'Internal Server Error', status: 500, request_id: '23',
           code: 'PARTIAL_FAILURE', result: { applied: [light], failed: [volume], incomplete: false },
         } });
       }

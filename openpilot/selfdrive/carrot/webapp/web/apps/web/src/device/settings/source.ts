@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
-import { supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { apiJson, supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
 import { createProfileTools } from './profiles';
 import { createSettingsTools, validFavorites } from './tools';
 import type { SaveSetting } from './NumberEditor';
@@ -28,16 +28,6 @@ function validSnapshot(data: SettingsSnapshot) {
       && g.sections.every(s => (!s.labels || text(s.labels)) && s.items.every(validItem))));
 }
 
-async function readSettings(signal: AbortSignal): Promise<SettingsSnapshot> {
-  const response = await fetch(new URL(path, location.origin), {
-    mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
-  });
-  if (!response.ok) throw new Error('Settings unavailable');
-  const data: SettingsSnapshot = await response.json();
-  if (!validSnapshot(data)) throw new Error('Invalid settings snapshot');
-  return data;
-}
-
 // One read per visit. Moving within settings or refining a search reuses that read.
 export function createSettingsSource(wanted: () => boolean, auditOpen: () => boolean) {
   const [capabilities, setCapabilities] = createSignal<Capabilities>();
@@ -48,9 +38,10 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
   let visit: AbortController | undefined;
   let writing: ReturnType<typeof updateSetting> | undefined;
 
-  async function sync(signal: AbortSignal) {
-    const data = await readSettings(signal);
+  async function sync(signal: AbortSignal, options: { timeoutMs?: number } = {}) {
+    const data = await apiJson('get', path, { signal, ...options });
     signal.throwIfAborted();
+    if (!validSnapshot(data)) throw new Error('Invalid settings snapshot');
     if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
     if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
     setSnapshot(data);
@@ -64,7 +55,6 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     // A quick return to Settings must not race a write already sent on the previous visit.
     if (writing) await writing;
     if (controller !== visit) return;
-    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       return await sync(controller.signal);
     } catch {
@@ -72,8 +62,6 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
         setSnapshot(undefined);
         setStatus('settingsFailed');
       }
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

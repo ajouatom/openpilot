@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  supportsFeature, type Capabilities, type FavoritePatch, type paths, type SaveBaseline,
+  apiJson, HttpError, supportsFeature, type Capabilities, type FavoritePatch, type SaveBaseline,
   type SettingChange, type SettingsAudit, type SettingsSnapshot,
 } from '@carrot/protocol';
 
@@ -44,44 +44,34 @@ export function createSettingsTools(
   const enabled = createMemo(() => !!snapshot() && supportsFeature(features(), 'settings_audit'));
   let pending: AbortController | undefined;
 
-  async function run(path: keyof paths, patch?: SaveBaseline | FavoritePatch) {
+  async function run(patch?: SaveBaseline | FavoritePatch) {
     if (pending) return;
     const controller = pending = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
     setBusy(true);
     setError(undefined);
     const favorite = patch && 'favorite' in patch;
     try {
-      const response = await fetch(new URL(path, location.origin), {
-        method: !patch ? 'GET' : favorite ? 'PATCH' : 'POST',
-        headers: patch ? { 'Content-Type': 'application/json' } : undefined, body: JSON.stringify(patch),
-        mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        referrerPolicy: 'no-referrer', signal: controller.signal,
-      });
-      if (controller !== pending) return;
-      if (!response.ok) {
-        if (!favorite) setAudit(undefined);
-        setError(response.status === 409 ? 'conflict' : 'failed');
-        return;
-      }
-      const data = await response.json();
-      if (controller !== pending) return;
+      const { signal } = controller;
       if (favorite) {
+        const data = await apiJson('patch', '/api/v1/settings/favorites', { signal, body: patch });
+        if (controller !== pending) return;
         if (!validFavorites(data.favorites) || data.favorites.includes(patch.name) !== patch.favorite)
           throw new Error('Invalid favorites');
         updateFavorites(data.favorites);
       } else {
+        const data = patch ? await apiJson('post', '/api/v1/settings/baseline', { signal, body: patch })
+          : await apiJson('get', '/api/v1/settings/audit', { signal });
+        if (controller !== pending) return;
         if (!validAudit(data)) throw new Error('Invalid comparison');
         if (!supportsFeature(features(), 'save_settings_baseline')) data.can_save = false;
         setAudit(data);
       }
-    } catch {
+    } catch (error) {
       if (controller === pending) {
         if (!favorite) setAudit(undefined);
-        setError('failed');
+        setError(error instanceof HttpError && error.status === 409 ? 'conflict' : 'failed');
       }
     } finally {
-      clearTimeout(timeout);
       if (controller === pending) {
         pending = undefined;
         setBusy(false);
@@ -90,7 +80,7 @@ export function createSettingsTools(
   }
 
   async function refresh() {
-    if (enabled() && open()) await run('/api/v1/settings/audit');
+    if (enabled() && open()) await run();
   }
 
   createEffect(() => enabled() && open(), visible => {
@@ -106,16 +96,16 @@ export function createSettingsTools(
   return {
     enabled, audit, busy: () => busy() || saving(), error, refresh,
     async readHistory() {
-      if (enabled() && !open()) await run('/api/v1/settings/audit');
+      if (enabled() && !open()) await run();
     },
     async saveBaseline() {
       const current = audit();
       if (open() && current?.can_save && !error())
-        await run('/api/v1/settings/baseline', { expected_revision: current.revision });
+        await run({ expected_revision: current.revision });
     },
     async setFavorite(name, favorite) {
       if (!saving() && snapshot()?.can_customize && !open())
-        await run('/api/v1/settings/favorites', { name, favorite });
+        await run({ name, favorite });
     },
   };
 }

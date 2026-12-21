@@ -1,7 +1,7 @@
 use super::*;
+use crate::http::ApiPath;
 #[cfg(unix)]
 use crate::settings::profiles::Profiles;
-use axum::extract::{Path, rejection::PathRejection};
 use carrot_protocol::profiles::{ApplyProfile, ProfileMutation};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
@@ -37,13 +37,9 @@ pub(in crate::http) async fn setting_profiles(
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(in crate::http) async fn preview_setting_profile(
-    Extension(id): Extension<RequestId>,
+    ApiPath(id, key): ApiPath,
     Extension(source): Extension<SettingsSource>,
-    path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Ok(Path(key)) = path else {
-        return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
-    };
     #[cfg(unix)]
     return execute(id, move || {
         let files = source.files()?;
