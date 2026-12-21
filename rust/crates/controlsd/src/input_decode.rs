@@ -59,6 +59,7 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         orientation_x: floats(model.get_orientation()?.get_x()?),
         orientation_y: floats(model.get_orientation()?.get_y()?),
         acceleration_y: floats(model.get_acceleration()?.get_y()?),
+        parallax: decode_parallax(model)?,
         ..Model::default()
     };
     if centering {
@@ -87,6 +88,27 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         value.path_y = floats(position.get_y()?);
     }
     Ok(value)
+}
+
+fn decode_parallax(model: log_capnp::model_data_v2::Reader) -> Result<Option<Parallax>, Error> {
+    let action = model.get_action()?;
+    let mode = action.get_parallax_mode();
+    Ok((1..=3).contains(&mode).then(|| Parallax {
+        section: action.get_parallax_section(),
+        mode,
+        acceleration: f64::from(action.get_parallax_acceleration()),
+        curvature: f64::from(action.get_parallax_curvature()),
+        stop: action.get_parallax_should_stop(),
+        frame_time: model.get_timestamp_eof(),
+    }))
+}
+
+/// `carrot_cruise.candidate`: published less than 150 ms ago and alive.
+fn recent(topic: &Topic, now: f64) -> bool {
+    topic.valid
+        && topic.alive
+        && topic.log_mono_time != 0
+        && (0. ..0.15).contains(&(now - topic.log_mono_time as f64 * 1e-9))
 }
 
 // Both the stop-object display and coasting depend on a current plan and
@@ -131,7 +153,9 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         brake: car.get_brake_pressed(),
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
-        carrot_cruise: car.get_carrot_cruise() != 0,
+        carrot_cruise: car.get_carrot_cruise() > 0,
+        parallax_auto: car.get_parallax_auto_state(),
+        cancel: car.get_cruise_cancel_state() || car.get_activate_cruise() < 0,
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),
@@ -194,6 +218,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         fcw: plan.get_fcw(),
         cruise_target: f64::from(plan.get_cruise_target()),
         traffic_state: plan.get_traffic_state(),
+        signal_blocked: plan.get_signal_assist_action() == 1
+            || matches!(plan.get_signal_observation_color(), 1 | 3),
         desired_distance: f64::from(plan.get_desired_distance()),
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
@@ -301,6 +327,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             && current_motion(radar_topic, state.frame(), now)
             && state.all_checks(&["longitudinalPlan", "radarState"])?,
         frame: state.frame(),
+        parallax_inputs: recent(state.topic("modelV2")?, now)
+            && recent(plan_topic, now)
+            && recent(state.topic("carState")?, now),
+        now,
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,
         model_time: state.topic("modelV2")?.log_mono_time,

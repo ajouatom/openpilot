@@ -21,6 +21,7 @@ function text(tag, value) { const e = document.createElement(tag); e.textContent
 const ORIN_CHOICES = [
   ["default", null],
   ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
+  ["springbock-noo-v8", "Springbock NOO v8", "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9"],
   ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
   ["n16-kr-v9", "N16 KR v9", "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a"],
   ["ls2-nav-v2-a0", "LS2 Nav v2 A0", "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7"],

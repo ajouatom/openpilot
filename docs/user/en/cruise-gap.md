@@ -362,6 +362,23 @@ Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
+### Carrot Cruise Mode (`CarrotCruiseMode`)
+
+Experimental assistance with the supported Jetlink Springbock base or Springbock with the developer’s NOO v8 add-ons. The default is **0**.
+
+| Mode | Parallax requests |
+| --- | --- |
+| 0 | Off. NOO v8 route steering operates independently. |
+| 1 | Reduce acceleration or request a stop. Stronger braking and existing stop requests are retained. |
+| 2 | Add steering under normal curvature limits. |
+| 3 | Select sections automatically. Turns, forks and crossings after departure can use steering and deceleration. Curves and approaches to a stopped lead only use deceleration. |
+
+With `LfaButtonMode` set to 2, a short LFA press toggles Carrot cruise in modes 1 and 2. Mode 3 starts off each session. A short press toggles automatic selection between off and standby. This does not engage cruise or release a stop. Curve assistance requires `TurnSpeedControlMode` 1 or 2.
+
+Requests require drive gear, calibration, valid inputs and active control permissions. Pedals, soft hold or a response taking 50 ms or longer from inference start prevent their use. Audio is processed locally on the comma. Missing audio is optional and `CARROT_PARALLAX_AUDIO=0` disables it. The displayed lane and lead predictions are separate from MPC inputs.
+
+Normal ACC tracks leads through MPC using radar state. The model lead trajectory setting has been removed. Experimental mode retains its separate model acceleration logic. The developer supplies the NOO graphs for offline evaluation.
+
 ### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:

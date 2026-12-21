@@ -120,18 +120,18 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **229 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
+The current `carrot_settings.json` contains **272 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 147 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
-| Vehicle and hardware | 37 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
-| Display | 35 | Information, path, brightness/on-road view, external HUD |
-| System | 9 | Recording/power, network/map, sound, software |
+| Driving control | 184 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
+| Vehicle and hardware | 45 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
+| Display | 33 | Information, path, brightness/on-road view, external HUD |
+| System | 8 | Recording/power, network/map, sound, software |
 
 ## Driving control
 
-These 141 settings can affect driving behavior. Change one item at a time.
+These 184 settings can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 6 settings
@@ -277,11 +277,10 @@ In Speed cameras, set separate completion times of 3–20 seconds for external a
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | Stop position, stop entry, and restart behavior |
 | [Stop & go assist](#stop-go-assist) | `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength` | Low-speed slowing and stopping behind a lead, and following a departing lead at once (trial, off by default) |
-| [Lead future trajectory](#model-lead-trajectory) | `LongModelLeadTraj` | Take the lead's acceleration over the next 10 s from the driving model forecast (openpilot 1.0, on by default) |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Gap times, lane-change relief using selected leads, and deceleration margin (default 0%) |
 | [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
-| [Carrot cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
+| [Carrot cruise](cruise-gap.md#carrot-cruise) | `CarrotCruiseMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Parallax modes 0–3, Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
 
 `MyDrivingMode` is `1` eco, `2` safe, `3` normal, or `4` high speed. High-speed mode ignores traffic-light control and increases acceleration tendency, so read its behavior before selecting it.
 
@@ -301,9 +300,6 @@ Deceleration preview operates independently of the response level. During active
 
 <a id="stop-go-assist"></a>
 `StopGoLongAssist` (stop & go longitudinal assist) defaults to `0` (off). `1` adds up to 0.3 s of following time when closing on a slower lead inside the gap (up to 45 km/h, fading out by 65 km/h), strengthens weak braking behind a stopped lead below 3 m/s to fit the stop distance (down to -1.5 m/s²), and on CAN FD cars requests -0.5 m/s² braking if the car moves again after a stop that SCC has not confirmed as held. `2` also starts at once, without waiting for the stop distance, when a radar lead pulls away within 3 s of standstill (more than 0.3 m/s faster, 0.1 m/s² accelerating and 2.5 m away), up to 1.2 m/s²; it never does so during a signal stop, red light or E2E stop. `3` also eases the deceleration below 2 m/s behind a stopped lead, so the car may stop a little closer (at least 2.5 m from the lead). `StopGoStopStrength` and `StopGoStartStrength` (0–10, default 5 = the values above) scale the stop assist (0.06–0.6 s extra gap, braking floor -0.7 to -2.5 m/s²) and the departure assist (0.4–2.2 m/s², within the planner acceleration cap); `0` turns that part off. It does not act with the accelerator or brake pressed, during soft hold or a lane change. Trial feature, not yet verified on a car.
-
-<a id="model-lead-trajectory"></a>
-`LongModelLeadTraj` (lead future trajectory) defaults to `1` (on). When the longitudinal MPC draws the lead's next 10 s, distance and speed stay the radar values and only the acceleration comes from the driving model's lead forecast (`leadsV3.a`). The radar's present acceleration fades into the forecast over 2 s, and a lead pulling away is counted at no more than 2 m/s². When the radar alone needs more than 2.5 m/s² of braking, the trajectory blends back to the more cautious radar one (fully at 3.5 m/s²), so a forecast that the lead will move off never softens a hard stop. It applies only to radar-confirmed leads (model probability above 0.5) and only on openpilot-longitudinal cars. `0` is the old radar-only extrapolation. Ported from comma openpilot #39445; still a trial.
 
 `StoppingAccel` is adjustable again: default `-50`, range `-100 to -50`, step `10`. The stored value is multiplied by 0.01, with the same bounds enforced by control. Original stop-entry and braking behavior and vehicle-specific soft hold are restored; changes apply within about one second. See [Stopping and restarting](cruise-gap.md#stop-resume).
 
@@ -421,7 +417,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode`, `ShowNavMap` | Debug, tire, time, lane, radar, and route information, map |
+| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | Debug, tire, time, lane, and radar information, diagnostic plots |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
 | Brightness/on-road view | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, turning the C4 screen off, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
@@ -446,8 +442,6 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 | Orange | Relative lead speed `leadOne.vRel` (m/s) | Rate of change of lead acceleration `leadOne.jLead` (m/s³) |
 
 Negative relative speed means the gap is closing; positive relative speed means it is opening. Lead values display as zero when no lead is detected, and this setting changes only the diagnostic display, with no effect on vehicle control.
-
-An APN label remaining in the `ShowRouteInfo` description refers to route-input state. It is not an indication that CarrotMan or CarrotLink is supported.
 
 `ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
 
@@ -501,7 +495,7 @@ The 12 system settings cover recording, power, network, maps, sound, and softwar
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
-| Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style |
+| Network and map | `ShowNavMap` | Driving-view map and Mapbox key registration |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language and volume |
 | Software | `SoftwareMenu` | Carrot Web software-menu availability |
 

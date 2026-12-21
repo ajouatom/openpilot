@@ -21,6 +21,17 @@ impl Adapter {
             contract::CONTRACT_JSON.as_bytes(),
         )?)
     }
+    pub fn for_session(session: &crate::session_contract::SessionContract) -> Result<Self, Error> {
+        let mut adapter = Self::for_spec(&session.spec)?;
+        if session.host_parallax.is_some() {
+            // Jetson Parallax v2 returns the compact 2214-float reply (`PREFIX` + action + scene),
+            // omitting `hidden_state` and `pad` while preserving all driving slices inside `0..2066`.
+            adapter.slices.remove("hidden_state");
+            adapter.slices.remove("pad");
+            adapter.output_count = crate::parallax_wire::REPLY;
+        }
+        Ok(adapter)
+    }
     pub fn for_spec(spec: &crate::model_spec::ModelSpec) -> Result<Self, Error> {
         spec.validate()?;
         let mut slices: BTreeMap<String, [usize; 2]> = spec
@@ -129,6 +140,28 @@ impl Adapter {
             }
         }
         packed.extend_from_slice(&self.extra);
+        Ok(packed)
+    }
+    pub fn prepare_host_parallax(
+        &mut self,
+        warped: &[u8],
+        desire: [f32; 8],
+        traffic: [f32; 2],
+        action: [f32; 2],
+        wire_tail: &[f32],
+        packed_count: usize,
+    ) -> Result<Vec<f32>, Error> {
+        if packed_count != crate::parallax_wire::BASE_SCALARS + wire_tail.len()
+            || !wire_tail.iter().all(|v| v.is_finite())
+        {
+            return Err(Error::Contract("host Parallax packed size/finite"));
+        }
+        let controls = self
+            .prepare(warped, desire, traffic, action, false)?
+            .ok_or(Error::Contract("prepared controls missing"))?;
+        let mut packed = Vec::with_capacity(packed_count);
+        packed.extend_from_slice(&controls);
+        packed.extend_from_slice(wire_tail);
         Ok(packed)
     }
     pub fn parse(

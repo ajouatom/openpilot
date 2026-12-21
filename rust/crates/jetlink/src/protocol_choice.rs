@@ -15,6 +15,12 @@ impl ProtocolChoice {
         };
         Ok(Self { version, automatic })
     }
+    /// Prefer v2 first when automatic negotiation is active (e.g. USB Jetson Parallax).
+    pub fn prefer_v2(&mut self) {
+        if self.automatic {
+            self.version = Version::V2;
+        }
+    }
     /// Call only after the failed HELLO's transport has been closed.
     pub fn handshake_failed(&mut self) {
         if self.automatic {

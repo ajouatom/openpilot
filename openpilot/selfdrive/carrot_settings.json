@@ -441,8 +441,7 @@
                 "TFollowDecelBoost",
                 "StopGoLongAssist",
                 "StopGoStopStrength",
-                "StopGoStartStrength",
-                "LongModelLeadTraj"
+                "StopGoStartStrength"
               ]
             },
             {
@@ -453,6 +452,7 @@
               "params": [
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
+                "CarrotCruiseMode",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -610,13 +610,10 @@
             "ShowDebugUI",
             "ShowTpms",
             "ShowDateTime",
-            "ShowPathEnd",
             "ShowDeviceState",
             "ShowLaneInfo",
             "ShowRadarInfo",
-            "ShowRouteInfo",
-            "ShowPlotMode",
-            "ShowNavMap"
+            "ShowPlotMode"
           ]
         },
         {
@@ -742,8 +739,7 @@
           "en": "Network & Map",
           "zh": "网络与地图",
           "params": [
-            "HotspotOnBoot",
-            "MapboxStyle"
+            "ShowNavMap"
           ]
         },
         {
@@ -1237,6 +1233,27 @@
       "default": 0,
       "unit": 1,
       "display_unit": "percent"
+    },
+    {
+      "group": "크루즈",
+      "name": "CarrotCruiseMode",
+      "title": "당근크루즈모드(0)",
+      "descr": "Springbock의 Parallax 보조 범위 (실험용)\n0  끔 (기본)\n1  감속과 정차 보조\n2  1에 조향 추가\n3  구간 자동 선택 (시동 시 꺼짐)\nLFA버튼작동모드 2에서 짧게 눌러 전환. NOO v8의 경로 조향은 별도입니다.",
+      "related": [
+        "LfaButtonMode",
+        "CarrotCruiseDecel",
+        "CarrotCruiseAtcDecel"
+      ],
+      "egroup": "CRUISE",
+      "etitle": "Carrot Cruise Mode(0)",
+      "edescr": "Springbock Parallax assistance (experimental)\n0  Off (default)\n1  Deceleration and stop requests\n2  Add steering\n3  Automatic sections (off at startup)\nShort press LFA with LFA Button Mode 2 to toggle. NOO v8 route steering is separate.",
+      "cgroup": "巡航设置",
+      "ctitle": "胡萝卜巡航模式(0)",
+      "cdescr": "Springbock Parallax 辅助范围（实验功能）\n0  关闭（默认）\n1  辅助减速和停车\n2  增加转向辅助\n3  自动选择路段（启动时关闭）\nLFA 按钮模式设为 2 时短按切换。NOO v8 路线转向单独运行。",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1
     },
     {
       "group": "크루즈",
@@ -2786,22 +2803,6 @@
     },
     {
       "group": "시작",
-      "name": "MapboxStyle",
-      "title": "맵박스 스타일",
-      "descr": "0: 기본 지도\n1: 어두운 지도\n2: 위성 지도",
-      "egroup": "START",
-      "etitle": "MapboxStyle",
-      "edescr": "0: Standard map\n1: Dark map\n2: Satellite map",
-      "cgroup": "启动设置",
-      "ctitle": "Mapbox 样式",
-      "cdescr": "0: 普通地图\n1: 深色地图\n2: 卫星地图",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
       "name": "DisableMinSteerSpeed",
       "title": "저속조향제한해제",
       "descr": "SMDPS 장착 차량의 저속 조향 제한을 해제함.",
@@ -3140,22 +3141,6 @@
     },
     {
       "group": "화면",
-      "name": "ShowPathEnd",
-      "title": "패스끝표시",
-      "descr": "주행 경로의 끝 지점 표시 여부를 정함.",
-      "egroup": "DISP",
-      "etitle": "Show Path End",
-      "edescr": "Show the end of the driving path.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路径终点",
-      "cdescr": "显示行驶路径终点。",
-      "min": 0,
-      "max": 1,
-      "default": 1,
-      "unit": 1
-    },
-    {
-      "group": "화면",
       "name": "ShowDeviceState",
       "title": "디바이스정보 표시",
       "descr": "주행 화면에 기기 상태를 표시함.",
@@ -3199,22 +3184,6 @@
       "cdescr": "0: 隐藏\n1: 雷达信息\n2: 相对位置\n3: 静止车辆",
       "min": 0,
       "max": 3,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "화면",
-      "name": "ShowRouteInfo",
-      "title": "경로AR표시(0)",
-      "descr": "APN 연결 시 주행 경로를 AR로 표시함.",
-      "egroup": "DISP",
-      "etitle": "Show Route Info",
-      "edescr": "Show the AR route when connected to APN.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路线信息",
-      "cdescr": "连接 APN 时显示 AR 路线。",
-      "min": 0,
-      "max": 1,
       "default": 0,
       "unit": 1
     },
@@ -4239,22 +4208,6 @@
     },
     {
       "group": "시작",
-      "name": "HotspotOnBoot",
-      "title": "부팅시 핫스팟켜기",
-      "descr": "USIM 장착 시 기기를 켜면 핫스팟을 자동으로 켬.",
-      "egroup": "START",
-      "etitle": "Enable HotSpot(0)",
-      "edescr": "Start the hotspot at boot when a SIM is installed.",
-      "cgroup": "启动设置",
-      "ctitle": "开启热点 (0)",
-      "cdescr": "插入 SIM 卡后，开机自动开启热点。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
       "name": "SoftwareMenu",
       "title": "소프트웨어메뉴활성화",
       "descr": "메모리 오류 발생 시 끔.",
@@ -4818,22 +4771,6 @@
       "min": 0,
       "max": 10,
       "default": 5,
-      "unit": 1
-    },
-    {
-      "group": "차량간격",
-      "name": "LongModelLeadTraj",
-      "title": "앞차 미래 궤적: 모델 예측 사용(1)",
-      "descr": "앞차를 따라갈 때 앞으로 10초 동안 앞차가 어떻게 가감속할지를 주행 모델 예측으로 잡습니다 (openpilot 1.0 방식). 거리·속도는 레이더 값 그대로이고, 레이더만으로 2.5 m/s² 넘게 세게 서야 하는 상황에서는 레이더 쪽 보수적인 궤적으로 돌아갑니다.\n0: 끔 (레이더 가속을 줄여 가며 외삽하던 예전 방식)\n1: 켬 (openpilot 롱컨일 때만)",
-      "egroup": "FDIST",
-      "etitle": "Lead future trajectory: use model forecast (1)",
-      "edescr": "When following a lead, its acceleration over the next 10 s comes from the driving model's forecast (openpilot 1.0). Distance and speed stay the radar values, and when the radar alone needs more than 2.5 m/s² of braking the trajectory falls back to the more cautious radar one.\n0: Off (old radar-only extrapolation)\n1: On (openpilot longitudinal only)",
-      "cgroup": "跟车距离",
-      "ctitle": "前车未来轨迹：使用模型预测 (1)",
-      "cdescr": "跟车时，前车未来 10 秒的加减速取自驾驶模型预测 (openpilot 1.0 方式)。距离和速度仍用雷达值；仅凭雷达就需要超过 2.5 m/s² 的制动时，回到更保守的雷达轨迹。\n0: 关闭 (旧的雷达外推)\n1: 开启 (仅 openpilot 纵向控制)",
-      "min": 0,
-      "max": 1,
-      "default": 1,
       "unit": 1
     },
     {

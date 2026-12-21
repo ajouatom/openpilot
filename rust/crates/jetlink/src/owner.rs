@@ -367,6 +367,7 @@ fn serve(
                 protocol: backend.session_contract().version as u16,
                 identity: identity.clone(),
                 shared_input: true,
+                host_parallax: backend.session_contract().host_parallax,
             };
             let mut reply = vec![b'J'];
             reply.extend(serde_json::to_vec(&info)?);
