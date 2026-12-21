@@ -106,7 +106,8 @@ case $mode in
     : > "$log"
     started=$(free_mb)
     if [[ -f $store/artifacts.jsonl ]]; then
-      python3 -I "$root/rust/tools/device_sweep_target.py" "$store/target" "$store/artifacts.jsonl" >> "$log" 2>&1
+      sweep="$store/target/aarch64-unknown-linux-gnu/release/openpilot-sweep-target"
+      "$sweep" "$store" >> "$log" 2>&1 || note 'target sweep failed; continuing startup'
     fi
     clean_staging
     note "update cleanup: free ${started} MB -> $(free_mb) MB; history trim continues in the background"

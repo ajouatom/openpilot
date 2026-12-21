@@ -15,6 +15,52 @@ pub(super) fn pt(state: &mut State, input: (&str, &str), now: u64) -> Result<f64
 
 pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> Result<(), Error> {
     let flags = state.config.flags;
+    let latest = update_motion(state, ret.reborrow(), now)?;
+    update_trailer(state, ret.reborrow())?;
+    update_steering_torque(state, ret.reborrow(), now)?;
+    update_blinkers(state, ret.reborrow())?;
+    update_blindspots(state, ret.reborrow(), now, latest)?;
+
+    let previous_main = super::fd_buttons::main(state, now)?;
+    super::fd_cruise::update(state, ret.reborrow(), now)?;
+    // captured() clones the signal map. Share one snapshot per CAN cycle.
+    let ccnc = state.inputs.captured("ccnc_0x162")?;
+    super::fd_corner::update(state, ret.reborrow(), ccnc.as_ref())?;
+    let hda = state.inputs.captured("hda_info_4a3")?;
+    let camera = update_road(state, ret.reborrow(), latest, ccnc.as_ref(), hda.as_ref())?;
+    update_gear(state, ret.reborrow(), now)?;
+    update_lane_lines(state, ret.reborrow())?;
+    update_cluster(state, ret.reborrow(), now)?;
+
+    let events = super::fd_buttons::events(state, previous_main, now)?;
+    // joongyu01 carstate.py paddlePause: under a held paddle (+0.3 s bridge)
+    // the camera SCC message goes out with ACCMode 0 and the car brakes on
+    // regen, so our accel is not applied; controlsd runs LoC off meanwhile.
+    // Moving only: at a standstill LoC is in stopping and must keep the
+    // stop-lead filter and StopReq it has there.
+    let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_hold > 0;
+    let standstill = ret.reborrow_as_reader().get_standstill();
+    ret.set_paddle_pause(paddle_gate && !standstill);
+    let accel_rising = events
+        .iter()
+        .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);
+    super::state_navigation::update(
+        state,
+        ret.reborrow(),
+        hda.as_ref(),
+        camera,
+        true,
+        accel_rising,
+    )?;
+    let events = state.navigation_policy.filter_buttons(events);
+    state_fields::button_list(ret, &events)
+}
+
+fn update_motion(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    now: u64,
+) -> Result<u64, Error> {
     let observation = state.steering_touch.update_parser(&mut state.inputs.pt)?;
     let mut touch = ret.reborrow().init_steering_touch();
     if let Some(observation) = observation {
@@ -81,7 +127,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             ret.set_yaw_rate(float32(yaw.to_radians())?);
         }
     }
-    let angle = if flags & f::ANGLE_CONTROL != 0 {
+    let angle = if state.config.flags & f::ANGLE_CONTROL != 0 {
         pt(state, ("MDPS", "STEERING_ANGLE_2"), now)?
     } else {
         pt(state, ("STEERING_SENSORS", "STEERING_ANGLE"), now)?
@@ -89,10 +135,12 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     ret.set_steering_angle_deg(float32(-angle)?);
     // 0x125 carries an unsigned magnitude on this shared layout; its direction
     // comes from the same sensor, angle-control cars included (carrot 51058773).
-    let mut rate_sign = std::mem::take(&mut state.steering_rate_sign);
-    let rate = rate_sign.update(&state.inputs, latest);
-    state.steering_rate_sign = rate_sign;
-    ret.set_steering_rate_deg(float32(rate?)?);
+    let rate = state.steering_rate_sign.update(&state.inputs, latest)?;
+    ret.set_steering_rate_deg(float32(rate)?);
+    Ok(latest)
+}
+
+fn update_trailer(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
     let previous_trailer = state.trailer_connected;
     let trailer = state
         .inputs
@@ -124,6 +172,14 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             state.trailer_count
         ));
     }
+    Ok(())
+}
+
+fn update_steering_torque(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    now: u64,
+) -> Result<(), Error> {
     ret.set_steering_torque(float32(pt(state, ("MDPS", "STEERING_COL_TORQUE"), now)?)?);
     ret.set_steering_torque_eps(float32(pt(state, ("MDPS", "STEERING_OUT_TORQUE"), now)?)?);
     let pressed =
@@ -133,6 +189,10 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         pt(state, ("MDPS", "LKA_FAULT"), now)? != 0.
             || pt(state, ("MDPS", "LFA2_FAULT"), now)? != 0.,
     );
+    Ok(())
+}
+
+fn update_blinkers(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
     let stalk_sample = match state.inputs.captured("blinker_stalks")? {
         Some(data) => Some([
             get(&data, "LEFT_BLINKER")? != 0.,
@@ -166,99 +226,89 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             0
         });
     }
+    Ok(())
+}
+
+fn update_blindspots(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    now: u64,
+    latest: u64,
+) -> Result<(), Error> {
     // carrot 51058773: an admitted front-corner BSD adds to either rear side.
     let front = super::canfd_signals::front_bsd(&state.inputs, latest)?;
-    if state.config.bsm {
-        if let Some(channel) = state.bsm_channel {
-            let left =
-                state
-                    .inputs
-                    .signal(channel, "BLINDSPOTS_REAR_CORNERS", "FL_INDICATOR", now)?
-                    + state.inputs.signal(
-                        channel,
-                        "BLINDSPOTS_REAR_CORNERS",
-                        "INDICATOR_LEFT_TWO",
-                        now,
-                    )?
-                    + state.inputs.signal(
-                        channel,
-                        "BLINDSPOTS_REAR_CORNERS",
-                        "INDICATOR_LEFT_FOUR",
-                        now,
-                    )?;
-            let right =
-                state
-                    .inputs
-                    .signal(channel, "BLINDSPOTS_REAR_CORNERS", "FR_INDICATOR", now)?
-                    + state.inputs.signal(
-                        channel,
-                        "BLINDSPOTS_REAR_CORNERS",
-                        "INDICATOR_RIGHT_TWO",
-                        now,
-                    )?
-                    + state.inputs.signal(
-                        channel,
-                        "BLINDSPOTS_REAR_CORNERS",
-                        "INDICATOR_RIGHT_FOUR",
-                        now,
-                    )?;
-            ret.set_left_blindspot(left > 0.);
-            ret.set_right_blindspot(right > 0.);
-            // carrot rear_gap.tbt_bsd_inputs: fresh OEM right BSD only, for the
-            // optional TBT physical-indicator trigger.
-            let available = state.inputs.message_fresh(
-                channel,
-                "BLINDSPOTS_REAR_CORNERS",
-                24,
-                latest,
-                150_000_000,
-            );
-            let front_right = front.is_some_and(|front| front[1]);
-            ret.set_tbt_rear_inputs_available(available);
-            ret.set_tbt_right_rear_blocked(!available || right != 0. || front_right);
-        } else if state.inputs.pt.seen_addresses.contains(&442) {
-            state.bsm_channel = Some(Channel::Pt);
+    if !state.config.bsm {
+        return Ok(());
+    }
+    if let Some(channel) = state.bsm_channel {
+        let mut signal = |name| {
             state
                 .inputs
-                .diagnostics
-                .prints
-                .push("######## BSM in ECAN".into());
-        } else if state.inputs.cam.seen_addresses.contains(&442) {
-            state.bsm_channel = Some(Channel::Cam);
+                .signal(channel, "BLINDSPOTS_REAR_CORNERS", name, now)
+        };
+        let left = signal("FL_INDICATOR")?
+            + signal("INDICATOR_LEFT_TWO")?
+            + signal("INDICATOR_LEFT_FOUR")?;
+        let right = signal("FR_INDICATOR")?
+            + signal("INDICATOR_RIGHT_TWO")?
+            + signal("INDICATOR_RIGHT_FOUR")?;
+        ret.set_left_blindspot(left > 0.);
+        ret.set_right_blindspot(right > 0.);
+        // carrot rear_gap.tbt_bsd_inputs: fresh OEM right BSD only, for the
+        // optional TBT physical-indicator trigger.
+        let available =
             state
                 .inputs
-                .diagnostics
-                .prints
-                .push("######## BSM in CAM".into());
-        }
+                .message_fresh(channel, "BLINDSPOTS_REAR_CORNERS", 24, latest, 150_000_000);
+        let front_right = front.is_some_and(|front| front[1]);
+        ret.set_tbt_rear_inputs_available(available);
+        ret.set_tbt_right_rear_blocked(!available || right != 0. || front_right);
+    } else if state.inputs.pt.seen_addresses.contains(&442) {
+        state.bsm_channel = Some(Channel::Pt);
+        state
+            .inputs
+            .diagnostics
+            .prints
+            .push("######## BSM in ECAN".into());
+    } else if state.inputs.cam.seen_addresses.contains(&442) {
+        state.bsm_channel = Some(Channel::Cam);
+        state
+            .inputs
+            .diagnostics
+            .prints
+            .push("######## BSM in CAM".into());
     }
-    if state.config.bsm {
-        if let Some([left, right]) = front {
-            let reader = ret.reborrow_as_reader();
-            let (rear_left, rear_right) =
-                (reader.get_left_blindspot(), reader.get_right_blindspot());
-            ret.set_left_blindspot(rear_left || left);
-            ret.set_right_blindspot(rear_right || right);
-        }
+    if let Some([left, right]) = front {
+        let reader = ret.reborrow_as_reader();
+        let (rear_left, rear_right) = (reader.get_left_blindspot(), reader.get_right_blindspot());
+        ret.set_left_blindspot(rear_left || left);
+        ret.set_right_blindspot(rear_right || right);
     }
-    let previous_main = super::fd_buttons::main(state, now)?;
-    super::fd_cruise::update(state, ret.reborrow(), now)?;
-    super::fd_corner::update(state, ret.reborrow())?;
-    super::lane_hold::update(state, ret.reborrow())?;
-    super::motorway::update(state, ret.reborrow())?;
+    Ok(())
+}
+
+fn update_road(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    latest: u64,
+    ccnc: Option<&Values>,
+    hda: Option<&Values>,
+) -> Result<bool, Error> {
+    super::lane_hold::update(state, ret.reborrow(), ccnc, hda);
+    super::motorway::update(state, ret.reborrow(), hda);
     ret.set_cluster_speed_limit(float32(super::lane_hold::cluster_speed_limit(
-        state, latest,
-    )?)?);
+        state, latest, ccnc,
+    ))?);
     let mut camera = false;
-    if let Some(data) = state.inputs.captured("hda_info_4a3")? {
-        let mut limit = get(&data, "SPEED_LIMIT")?;
+    if let Some(data) = hda {
+        let mut limit = get(data, "SPEED_LIMIT")?;
         if !state.metric {
             limit *= 1.609344;
         }
         ret.set_speed_limit(float32(if limit < 255. { limit } else { 0. })?);
-        camera = get(&data, "MapSource")?.trunc() == 2.;
+        camera = get(data, "MapSource")?.trunc() == 2.;
         if state.time_zone.is_none() {
-            if let Some(zone) = hda_zone(&state.inputs, &data)? {
+            if let Some(zone) = hda_zone(&state.inputs, data)? {
                 state.time_zone = Some(zone);
                 state.zone = Some(super::local_time::Zone::load(zone)?);
             }
@@ -266,8 +316,12 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     }
     if state.navigation.wrapped {
         let data = super::state_navigation::data(state)?;
-        camera = state.navigation.pv5_camera_warning(&data.input())?;
+        camera = state.navigation.pv5_camera_warning(&data.input(hda))?;
     }
+    Ok(camera)
+}
+
+fn update_gear(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> Result<(), Error> {
     let step = if state.capabilities.gear {
         pt(state, ("GEAR", "GEAR_STEP"), now)?
     } else {
@@ -291,27 +345,37 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             },
         );
     }
-    let lanes = state
-        .inputs
-        .captured("cam_0x2a4")?
-        .or(state.inputs.captured("cam_0x362")?);
-    // carrot lane_line_time: the exact cached OEM lane description's time.
-    ret.set_lane_line_info_mono_time(if state.inputs.captured("cam_0x2a4")?.is_some() {
-        state.inputs.captured_stamp("cam_0x2a4")
-    } else if lanes.is_some() {
-        state.inputs.captured_stamp("cam_0x362")
+    Ok(())
+}
+
+fn update_lane_lines(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
+    let primary = state.inputs.captured("cam_0x2a4")?;
+    let alternate = state.inputs.captured("cam_0x362")?;
+    let source = if primary.is_some() {
+        "cam_0x2a4"
     } else {
-        0
-    });
-    if let Some(data) = lanes {
+        "cam_0x362"
+    };
+    if let Some(data) = primary.or(alternate) {
+        ret.set_lane_line_info_mono_time(state.inputs.captured_stamp(source));
         ret.set_left_lane_line(int16(
             get(&data, "LEFT_LANE_COLOR")? * 10. + get(&data, "LEFT_LANE_TYPE")?,
         )?);
         ret.set_right_lane_line(int16(
             get(&data, "RIGHT_LANE_COLOR")? * 10. + get(&data, "RIGHT_LANE_TYPE")?,
         )?);
+    } else {
+        ret.set_lane_line_info_mono_time(0);
     }
-    if flags & f::EV != 0 {
+    Ok(())
+}
+
+fn update_cluster(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    now: u64,
+) -> Result<(), Error> {
+    if state.config.flags & f::EV != 0 {
         if let Some(data) = state.inputs.captured("manual_speed_limit_assist")? {
             ret.reborrow()
                 .get_cruise_state()?
@@ -334,21 +398,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     ret.set_acc_faulted(pt(state, ("TCS", "ACCEnable"), now)? != 0.);
     let speed = pt(state, ("CRUISE_BUTTONS_ALT", "CLU_SPEED"), now)? / 3.6;
     state_fields::cluster_speed(state, ret.reborrow(), speed)?;
-    let events = super::fd_buttons::events(state, previous_main, now)?;
-    // joongyu01 carstate.py paddlePause: under a held paddle (+0.3 s bridge)
-    // the camera SCC message goes out with ACCMode 0 and the car brakes on
-    // regen, so our accel is not applied; controlsd runs LoC off meanwhile.
-    // Moving only: at a standstill LoC is in stopping and must keep the
-    // stop-lead filter and StopReq it has there.
-    let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_hold > 0;
-    let standstill = ret.reborrow_as_reader().get_standstill();
-    ret.set_paddle_pause(paddle_gate && !standstill);
-    let accel_rising = events
-        .iter()
-        .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);
-    super::state_navigation::update(state, ret.reborrow(), camera, true, accel_rising)?;
-    let events = state.navigation_policy.filter_buttons(events);
-    state_fields::button_list(ret, &events)
+    Ok(())
 }
 
 /// Registered from startup: only a received HDA frame names the country (values start at 0).

@@ -188,9 +188,7 @@ class LocalWarpRuntime(GenericModelRuntime):
     finally:
       self.raw[:] = 0
 
-  def run(self):
-    progress = getattr(self, 'progress', lambda stage: None)
-    started, cpu_started = time.monotonic(), time.thread_time()
+  def _prepare_inputs(self, progress, started, cpu_started):
     progress('local_prepare')
     images = self.prepare_images()
     np.copyto(self.compact[:self.frames_offset], self.raw[:self.frames_offset])
@@ -199,20 +197,9 @@ class LocalWarpRuntime(GenericModelRuntime):
     progress('input_upload')
     self.copy_inputs()
     uploaded, cpu_uploaded = time.monotonic(), time.thread_time()
-    progress('model_call')
-    self.run_model(output_buffers=self.outputs, **self.queues)
-    dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
-    progress('output_read')
-    result = self.copy_outputs().numpy().reshape(-1)
-    finished, cpu_finished = time.monotonic(), time.thread_time()
-    self.last_timings = {
+    return uploaded, cpu_uploaded, {
       'local_prepare_ms': (prepared - started) * 1000,
       'local_prepare_cpu_ms': (cpu_prepared - cpu_started) * 1000,
       'input_upload_ms': (uploaded - prepared) * 1000,
       'input_upload_cpu_ms': (cpu_uploaded - cpu_prepared) * 1000,
-      'model_call_ms': (dispatched - uploaded) * 1000,
-      'model_call_cpu_ms': (cpu_dispatched - cpu_uploaded) * 1000,
-      'output_read_ms': (finished - dispatched) * 1000,
-      'output_read_cpu_ms': (cpu_finished - cpu_dispatched) * 1000,
     }
-    return result

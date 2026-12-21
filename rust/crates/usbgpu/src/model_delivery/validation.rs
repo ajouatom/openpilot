@@ -43,6 +43,16 @@ pub fn cameras(device: &str) -> Vec<[u32; 2]> {
     }
 }
 
+const FRAME_SOURCES: [&str; 7] = [
+    "precompiled_worker.py",
+    "egpu_frame.py",
+    "egpu_output_recovery.py",
+    "egpu_worker_progress.py",
+    "output_validation.py",
+    "generic_model_runtime.py",
+    "local_gpu_warp.py",
+];
+
 pub struct Provider<'a> {
     pub worker: &'a Path,
     pub runner: &'a Path,
@@ -69,9 +79,21 @@ pub fn key(
     } else {
         super::packaged::identity(model)?
     };
-    let identity = serde_json::json!({"schema":2,"catalog":catalog,"device":device,"camera_sizes":cameras(&device.device),
+    let mut identity = serde_json::json!({"schema":2,"catalog":catalog,"device":device,"camera_sizes":cameras(&device.device),
         "provider":{"kind":"native-usbgpu","worker_sha256":sha256(provider.worker)?,"runner_sha256":sha256(provider.runner)?,
             "assets_manifest_sha256":provider.manifest_sha256}});
+    // A successful native probe cannot validate a different tinygrad adapter.
+    if let Some((script, repository)) = crate::client::python_worker(provider.worker, model) {
+        let backend = &mut identity["provider"];
+        backend["kind"] = "pinned-tinygrad".into();
+        backend["frame_bridge"] =
+            sha256(&provider.worker.with_file_name("libcarrot_egpu.so"))?.into();
+        for name in FRAME_SOURCES {
+            backend[name] = sha256(&script.with_file_name(name))?.into();
+        }
+        backend["runtime_diagnostics"] =
+            sha256(&repository.join("openpilot/common/runtime_diagnostics.py"))?.into();
+    }
     Ok(Some(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&identity)?)
@@ -118,4 +140,54 @@ pub fn save(model: &Path, key: Option<&str>) -> Result<(), Error> {
         .persist(root.join("boot_validation.json"))
         .map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_the_frame_bridge_requires_a_new_probe() -> Result<(), Error> {
+        let root = tempfile::tempdir()?;
+        let repository = root.path();
+        let worker = repository.join("rust/bin/openpilot-usbgpu-worker");
+        let adapter = repository.join("openpilot/selfdrive/modeld");
+        let common = repository.join("openpilot/common");
+        let model = repository.join("model.pkl");
+        let bridge = worker.with_file_name("libcarrot_egpu.so");
+        fs::create_dir_all(worker.parent().unwrap())?;
+        fs::create_dir_all(&adapter)?;
+        fs::create_dir_all(&common)?;
+        fs::create_dir(repository.join("runtime-0000"))?;
+        fs::write(&worker, b"test")?;
+        fs::write(
+            repository.join("installed.json"),
+            br#"{"runtime_directory":"runtime-0000"}"#,
+        )?;
+        let device = Device {
+            device: "mici".into(),
+            machine_id: "fixture".into(),
+            os: "test".into(),
+            kernel: "test".into(),
+            machine: "test".into(),
+        };
+        let provider = Provider {
+            worker: &worker,
+            runner: &worker,
+            manifest_sha256: "manifest",
+        };
+        let probe = || key(&model, &device, &provider);
+        let native = probe()?.unwrap();
+        for name in FRAME_SOURCES {
+            fs::write(adapter.join(name), b"test")?;
+        }
+        fs::write(common.join("runtime_diagnostics.py"), b"test")?;
+        assert!(probe().is_err());
+        fs::write(&bridge, b"first")?;
+        let first = probe()?.unwrap();
+        assert_ne!(native, first);
+        fs::write(&bridge, b"second")?;
+        assert_ne!(probe()?.unwrap(), first);
+        Ok(())
+    }
 }

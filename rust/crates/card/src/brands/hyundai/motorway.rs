@@ -2,7 +2,7 @@
 //! `_update_motorway`. The stock HDA road class is the fallback when the
 //! navigation app cannot say (cruise `_paddle_highway`; in the Python branch
 //! also the planner's signal detection, the desire helper and carrot_serv).
-use super::{parser_inputs::Channel, state::State, state_fields::timestamp, Error};
+use super::{parser_inputs::Channel, state::State, state_fields::timestamp, wire::Values};
 use num_traits::ToPrimitive;
 use openpilot_cereal::car_capnp::car_state;
 
@@ -44,7 +44,7 @@ fn confirm(frames: &mut u32, motorway: bool) -> bool {
     *frames >= CONFIRM_FRAMES
 }
 
-pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
+pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, hda: Option<&Values>) {
     // As the source: the wrapped (PV5) message or 0x4A3. EV4 caches 0x364
     // but its time is not read here, so EV4 never confirms a motorway.
     let name = if state.navigation.wrapped {
@@ -53,8 +53,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
         "HDA_INFO_4A3"
     };
     let stamp = timestamp(state, Channel::Pt, name, None);
-    let hda = state.inputs.captured("hda_info_4a3")?;
-    let signal = |name| hda.as_ref().and_then(|data| data.get(name).copied());
+    let signal = |name| hda.and_then(|data| data.get(name).copied());
     let link = signal("LinkClass").unwrap_or(255.);
     // Keep the fresh link separate from speedLimit: camera / section events
     // can replace that value well before the car reaches the event.
@@ -71,7 +70,6 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
     }
     let motorway = fresh_motorway(link, stamp, state.inputs.pt.last_update);
     ret.set_navi_motorway(confirm(&mut state.motorway_frames, motorway));
-    Ok(())
 }
 
 #[cfg(test)]

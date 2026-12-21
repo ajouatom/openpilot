@@ -239,5 +239,6 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         ret.set_speed_limit_distance(0.);
         false
     };
-    super::state_navigation::update(state, ret, camera, false, false)
+    let hda = state.inputs.captured("hda_info_4a3")?;
+    super::state_navigation::update(state, ret, hda.as_ref(), camera, false, false)
 }

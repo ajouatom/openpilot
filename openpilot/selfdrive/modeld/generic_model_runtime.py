@@ -150,8 +150,13 @@ class GenericModelRuntime:
     else:
       self.host = Tensor(packed, device='NPY')._buffer()
       self.device_buffer = Tensor(np.zeros_like(packed), device=self.device)._buffer()
-      self.copy_inputs = lambda: self.device_buffer.copy_from(self.host)
-      self.copy_outputs = lambda: self.outputs['outputs']
+
+  # Pinned runtimes with compiled transfers replace these methods during binding.
+  def copy_inputs(self):
+    self.device_buffer.copy_from(self.host)
+
+  def copy_outputs(self):
+    return self.outputs['outputs']
 
   def bind_shared(self, packed):
     from tinygrad.dtype import dtypes
@@ -181,16 +186,16 @@ class GenericModelRuntime:
       Tensor.realize(*(backup.assign(state) for backup, state in zip(backups, states, strict=True)))
 
     self._save_recovery_state = save
-    states = tuple(self.queues[name] for name in self.recovery_state)
+    self._recurrent = tuple(self.queues[name] for name in self.recovery_state)
     # Compile/capture during initialization, never during a live frame.
     for _ in range(3):
-      save(*states)
+      save(*self._recurrent)
     Device[self.device].synchronize()
 
   def save_recovery_state(self):
     from tinygrad import Device
     started, cpu_started = time.monotonic(), time.thread_time()
-    self._save_recovery_state(*(self.queues[name] for name in self.recovery_state))
+    self._save_recovery_state(*self._recurrent)
     Device[self.device].synchronize()
     self.last_timings = getattr(self, 'last_timings', {})
     self.last_timings.update(state_checkpoint_ms=(time.monotonic() - started) * 1000,
@@ -216,15 +221,24 @@ class GenericModelRuntime:
       self.queues[name]._buffer().copy_from(backup._buffer())
     Device[self.device].synchronize()
 
-  def run(self):
-    progress = getattr(self, 'progress', lambda stage: None)
-    started, cpu_started = time.monotonic(), time.thread_time()
+  def _prepare_inputs(self, progress, started, cpu_started):
     progress('input_upload')
     self.copy_inputs()
     uploaded, cpu_uploaded = time.monotonic(), time.thread_time()
     progress('warp')
     self.queues['new_img'] = self.run_warp(input_frame=self.frames, M_inv=self.transforms)
     warped, cpu_warped = time.monotonic(), time.thread_time()
+    return warped, cpu_warped, {
+      'input_upload_ms': (uploaded - started) * 1000,
+      'input_upload_cpu_ms': (cpu_uploaded - cpu_started) * 1000,
+      'warp_call_ms': (warped - uploaded) * 1000,
+      'warp_call_cpu_ms': (cpu_warped - cpu_uploaded) * 1000,
+    }
+
+  def run(self):
+    progress = getattr(self, 'progress', lambda stage: None)
+    started, cpu_started = time.monotonic(), time.thread_time()
+    ready, cpu_ready, timings = self._prepare_inputs(progress, started, cpu_started)
     progress('model_call')
     self.run_model(output_buffers=self.outputs, **self.queues)
     dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
@@ -233,16 +247,9 @@ class GenericModelRuntime:
     finished, cpu_finished = time.monotonic(), time.thread_time()
     # Call boundaries only: GPU work may finish in a later call. Do not insert
     # synchronizations that change pipelining or label these as kernel timings.
-    # In particular, generic output download is inside adapter.run(), whereas
-    # the worker's result_sync_ms only measures validation/shared-output copy.
-    self.last_timings = {
-      'input_upload_ms': (uploaded - started) * 1000,
-      'input_upload_cpu_ms': (cpu_uploaded - cpu_started) * 1000,
-      'warp_call_ms': (warped - uploaded) * 1000,
-      'warp_call_cpu_ms': (cpu_warped - cpu_uploaded) * 1000,
-      'model_call_ms': (dispatched - warped) * 1000,
-      'model_call_cpu_ms': (cpu_dispatched - cpu_warped) * 1000,
-      'output_read_ms': (finished - dispatched) * 1000,
-      'output_read_cpu_ms': (cpu_finished - cpu_dispatched) * 1000,
-    }
+    timings.update(model_call_ms=(dispatched - ready) * 1000,
+                   model_call_cpu_ms=(cpu_dispatched - cpu_ready) * 1000,
+                   output_read_ms=(finished - dispatched) * 1000,
+                   output_read_cpu_ms=(cpu_finished - cpu_dispatched) * 1000)
+    self.last_timings = timings
     return result

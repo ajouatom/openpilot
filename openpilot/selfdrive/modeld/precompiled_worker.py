@@ -54,7 +54,7 @@ def main():
   background_recovery = sys.argv[5:] == ['--recovery']
   # This entry point is executed by filename; keep early diagnostics stdlib-only.
   from egpu_worker_progress import WorkerProgress
-  progress = WorkerProgress(Path(str(shared_path) + '.progress'))
+  progress = WorkerProgress(Path(os.environ.get('USBGPU_PROGRESS_PATH', str(shared_path) + '.progress')))
   threading.Thread(target=watch_parent, args=(parent, progress), daemon=True).start()
   manifest = json.loads((pkl.parent / 'installed.json').read_text())
   progress.mark('verify_model')
@@ -66,7 +66,6 @@ def main():
   sys.path.insert(0, str(runtime))
   os.environ.update(DEV='USB+AMD:LLVM', GMMU='0', JIT_BATCH_SIZE='0')
   import numpy as np
-  from openpilot.selfdrive.modeld.output_validation import validate_compiled_output
   generic = manifest['format'] == 'comma-generic-onnx'
   if background_recovery and not generic:
     raise ValueError('background recovery requires generic AMD model')
@@ -82,7 +81,7 @@ def main():
   from openpilot.selfdrive.modeld.egpu_usb_wrap import configure_usb_wrap
   configure_usb_wrap(manifest)
   from openpilot.selfdrive.modeld.precompiled_artifact import load_artifact
-  from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
+  from openpilot.selfdrive.modeld.egpu_frame import WorkerDiagnostics, bridge
   from openpilot.common.swaglog import cloudlog
   from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
@@ -147,57 +146,68 @@ def main():
       control.write(json.dumps(info).encode() + b'\n')
       control.flush()
       progress.mark('idle')
-      diagnostics = RuntimeDiagnostics('precompiled_worker', cloudlog.event)
-      while command := sys.stdin.buffer.read(1):
-        if command == b'q':
-          break
-        if command == b'z' and background_recovery:
-          adapter.reset_state()
-          recovery.last_good, recovery.failures = None, 0
-          control.write(b'Z\n')
-          control.flush()
-          continue
-        if command != b'r':
-          raise ValueError('invalid model worker command')
-        progress.frame += 1
-        started, cpu_started = time.monotonic(), time.thread_time()
-        if generic:
+      context = {'gpu_arch': manifest['gpu_arch'], 'format': manifest['format'], 'frame_bridge': bridge is not None,
+                 'camera_width': width, 'camera_height': height, 'input_bytes': input_bytes,
+                 'warp_backend': 'qcom' if generic and isinstance(adapter, LocalWarpRuntime) else 'amd',
+                 'usb_input_bytes': getattr(adapter, 'upload_bytes', input_bytes) if generic else input_bytes,
+                 'model_sha256': manifest['pickle']['sha256']}
+      if generic:
+        def infer():
           result = recovery.run()
-          dispatched = time.monotonic()
-          if result is None:
-            # Shared output and original publication timestamps remain untouched.
-            control.write(b'0\n')
-            control.flush()
-            progress.mark('idle')
-            continue
-        else:
+          return result, time.monotonic(), adapter.last_timings
+      else:
+        inputs = {k: queues[k] for k in model_runtime.MODELD_INPUTS}
+
+        def infer():
           progress.mark('model_call')
-          outs, = run_model(**{k: queues[k] for k in model_runtime.MODELD_INPUTS})
+          outs, = run_model(**inputs)
           dispatched = time.monotonic()
           progress.mark('output_read')
-          result = outs.numpy().reshape(-1)
-        validate_compiled_output(result, count)
-        progress.mark('publish')
-        output[:] = result
-        finished, cpu_finished = time.monotonic(), time.thread_time()
-        control.write(b'1\n')
-        control.flush()
-        progress.mark('idle')
-        # Timings include transfers/synchronization; these are not pure GPU
-        # kernel durations. Keep the pipe protocol and the compiled graph intact.
-        diagnostics.record(context={'gpu_arch': manifest['gpu_arch'], 'format': manifest['format'],
-                                    'camera_width': width, 'camera_height': height, 'input_bytes': input_bytes,
-                                    'warp_backend': 'qcom' if generic and isinstance(adapter, LocalWarpRuntime) else 'amd',
-                                    'usb_input_bytes': getattr(adapter, 'upload_bytes', input_bytes) if generic else input_bytes,
-                                    'model_sha256': manifest['pickle']['sha256']},
-                           run_model_ms=(dispatched - started) * 1000,
-                           result_sync_ms=(finished - dispatched) * 1000,
-                           work_ms=(finished - started) * 1000,
-                           thread_cpu_ms=(cpu_finished - cpu_started) * 1000,
-                           **(adapter.last_timings if generic else {}))
+          return outs.numpy().reshape(-1), dispatched, {}
+
+      diagnostics = WorkerDiagnostics('precompiled_worker', cloudlog.event)
+      serve(sys.stdin.buffer, control, progress, output, infer, recovery.reset if background_recovery else None,
+            diagnostics, context)
       if generic:
-        del adapter
+        del recovery, adapter
+      else:
+        del inputs
       del output, packed_shared, queues
+
+
+def serve(commands, control, progress, output, infer, reset, diagnostics, context):
+  from openpilot.selfdrive.modeld.output_validation import validate_compiled_output
+
+  while command := commands.read(1):
+    if command == b'q':
+      break
+    if command == b'z' and reset is not None:
+      reset()
+      control.write(b'Z\n')
+      control.flush()
+      continue
+    if command != b'r':
+      raise ValueError('invalid model worker command')
+    progress.frame += 1
+    started, cpu_started = time.monotonic(), time.thread_time()
+    result, dispatched, timings = infer()
+    if result is None:
+      # A restored checkpoint is not a new publication.
+      control.write(b'0\n')
+      control.flush()
+      progress.mark('idle')
+      continue
+    validate_compiled_output(result, output.size)
+    progress.mark('publish')
+    output[:] = result
+    finished, cpu_finished = time.monotonic(), time.thread_time()
+    control.write(b'1\n')
+    control.flush()
+    progress.mark('idle')
+    # Wall timings include transfers and synchronization.
+    diagnostics.record(context=context, run_model_ms=(dispatched - started) * 1000,
+                       result_sync_ms=(finished - dispatched) * 1000, work_ms=(finished - started) * 1000,
+                       thread_cpu_ms=(cpu_finished - cpu_started) * 1000, **timings)
 
 
 if __name__ == '__main__':

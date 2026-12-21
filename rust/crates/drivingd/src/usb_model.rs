@@ -68,6 +68,7 @@ impl UsbModel {
     }
     pub fn reset_after_probe(&mut self) -> Result<(), Error> {
         self.client.reset()?;
+        self.last_map_render = None;
         self.inputs = PolicyInputs::new(
             self.slices
                 .get("hidden_state")

@@ -1,4 +1,4 @@
-use super::{protocol::receive, Client, Frame};
+use super::{Client, Frame};
 use crate::Error;
 use std::{
     fs::File,
@@ -7,13 +7,38 @@ use std::{
     time::Duration,
 };
 
-// Both validated layouts end with contiguous img and big_img bytes. Write
-// from the camera slices and signal the worker only after all three writes.
-fn write_input(file: &File, prefix: &[u8], frame: &Frame<'_>) -> io::Result<()> {
-    let mut offset = 0;
-    for part in [prefix, frame.main, frame.extra] {
-        file.write_all_at(part, offset)?;
-        offset += part.len() as u64;
+const MAP_PIXELS: usize = 256 * 256;
+
+// Only the parent writes inputs. Keep both sides of the map up to date even
+// when the artifact orders navigation before other control inputs.
+fn write_input(
+    file: &File,
+    prefix: &[u8],
+    cached_map: Option<usize>,
+    frame: &Frame<'_>,
+) -> io::Result<()> {
+    if let Some(start) = cached_map {
+        let end = start + MAP_PIXELS * 4;
+        file.write_all_at(&prefix[..start], 0)?;
+        file.write_all_at(&prefix[end..], end as u64)?;
+    } else {
+        file.write_all_at(prefix, 0)?;
+    }
+    file.write_all_at(frame.main, prefix.len() as u64)?;
+    file.write_all_at(frame.extra, (prefix.len() + frame.main.len()) as u64)
+}
+
+fn decode_output(bytes: &[u8], values: &mut [f32]) -> Result<(), Error> {
+    if bytes.len() != values.len() * 4 {
+        return Err(Error::Contract("worker output length mismatch"));
+    }
+    let mut finite = true;
+    for (value, chunk) in values.iter_mut().zip(bytes.chunks_exact(4)) {
+        *value = f32::from_le_bytes(chunk.try_into().unwrap());
+        finite &= value.is_finite();
+    }
+    if !finite {
+        return Err(Error::Contract("non-finite model output"));
     }
     Ok(())
 }
@@ -41,10 +66,11 @@ impl Client {
             dst.copy_from_slice(&value.to_le_bytes());
         }
         if let Some(map) = map {
-            if map.len() != 256 * 256 {
+            if map.len() != MAP_PIXELS {
                 return Err(Error::Contract("worker navigation map size"));
             }
             let start = address("nav_map")?;
+            self.map_dirty = true;
             for (dst, pixel) in self.input_prefix[start..start + map.len() * 4]
                 .chunks_exact_mut(4)
                 .zip(map)
@@ -85,7 +111,14 @@ impl Client {
                 target.copy_from_slice(&value.to_le_bytes());
             }
         }
-        write_input(self.shared.as_file(), &self.input_prefix, &frame)?;
+        let cached = self
+            .info
+            .layout
+            .get("nav_map")
+            .filter(|_| !self.map_dirty)
+            .map(|view| view.offset);
+        write_input(self.shared.as_file(), &self.input_prefix, cached, &frame)?;
+        self.map_dirty = false;
         self.child
             .stdin
             .as_mut()
@@ -97,13 +130,7 @@ impl Client {
             } else {
                 b"r"
             })?;
-        let stdout = self
-            .child
-            .stdout
-            .as_mut()
-            .ok_or(Error::Contract("missing worker output"))?;
-        let response = receive(
-            stdout,
+        let response = self.responses.receive(
             Duration::from_secs(if self.first { 20 } else { 1 }),
             &self.cancelled,
         )?;
@@ -121,12 +148,7 @@ impl Client {
             u64::try_from(self.info.input_bytes)
                 .map_err(|_| Error::Contract("worker input offset overflow"))?,
         )?;
-        for (value, bytes) in self.values.iter_mut().zip(self.output.chunks_exact(4)) {
-            *value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        }
-        if !self.values.iter().all(|value| value.is_finite()) {
-            return Err(Error::Contract("non-finite model output"));
-        }
+        decode_output(&self.output, &mut self.values)?;
         Ok(true)
     }
 }
@@ -185,15 +207,54 @@ mod tests {
             transforms: [[0.; 9]; 2],
             inputs: &[0.; 12],
         };
-        write_input(&file, &[1, 2], &frame)?;
+        write_input(&file, &[1, 2], None, &frame)?;
         file.read_exact_at(&mut bytes, 0)?;
         assert_eq!(&bytes[..8], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(&bytes[8..], &[0xff; 4]);
         std::mem::swap(&mut frame.main, &mut frame.extra);
-        write_input(&file, &[9, 0], &frame)?;
+        write_input(&file, &[9, 0], None, &frame)?;
         file.read_exact_at(&mut bytes, 0)?;
         assert_eq!(&bytes[..8], &[9, 0, 6, 7, 8, 3, 4, 5]);
         assert_eq!(&bytes[8..], &[0xff; 4]);
         Ok(())
+    }
+
+    #[test]
+    fn cached_map_preserves_pixels_but_refreshes_adjacent_controls_and_cameras() -> io::Result<()> {
+        let file = tempfile::tempfile()?;
+        let mut prefix = vec![7; MAP_PIXELS * 4 + 2];
+        let frame = Frame {
+            main: &[4],
+            extra: &[5],
+            transforms: [[0.; 9]; 2],
+            inputs: &[0.; 12],
+        };
+        write_input(&file, &prefix, None, &frame)?;
+        prefix.fill(0);
+        write_input(&file, &prefix, Some(1), &frame)?;
+        let mut bytes = vec![0; prefix.len() + 2];
+        file.read_exact_at(&mut bytes, 0)?;
+        assert_eq!(bytes[0], 0);
+        assert!(bytes[1..prefix.len() - 1].iter().all(|&b| b == 7));
+        assert_eq!(&bytes[prefix.len() - 1..], &[0, 4, 5]);
+        write_input(&file, &prefix, None, &frame)?;
+        file.read_exact_at(&mut bytes, 0)?;
+        assert!(bytes[..prefix.len()].iter().all(|&b| b == 0));
+        Ok(())
+    }
+
+    #[test]
+    fn decoded_output_rejects_partial_and_nonfinite_values() {
+        let mut values = [0.; 4];
+        let mut bytes = [0; 16];
+        assert!(decode_output(&bytes[..15], &mut values).is_err());
+        for value in [f32::MAX, -0., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            bytes[12..].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(
+                decode_output(&bytes, &mut values).is_ok(),
+                value.is_finite()
+            );
+            assert_eq!(values[3].to_bits(), value.to_bits());
+        }
     }
 }

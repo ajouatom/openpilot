@@ -8,9 +8,9 @@ use super::{
 };
 use openpilot_cereal::car_capnp::car_state;
 
-fn maximum(infos: &[Values], signal: &str) -> Result<f64, Error> {
+fn maximum(infos: &[Option<&Values>], signal: &str) -> Result<f64, Error> {
     let mut result = None;
-    for data in infos {
+    for data in infos.iter().flatten() {
         let value = get(data, signal)?;
         result = Some(match result {
             Some(previous) => value.max(previous),
@@ -20,15 +20,14 @@ fn maximum(infos: &[Values], signal: &str) -> Result<f64, Error> {
     result.ok_or(Error::Numeric)
 }
 
-pub fn update(state: &State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
-    let infos = [
-        state.inputs.captured("adrv_0x1ea")?,
-        state.inputs.captured("ccnc_0x162")?,
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    if infos.is_empty() {
+pub fn update(
+    state: &State,
+    mut ret: car_state::Builder<'_>,
+    ccnc: Option<&Values>,
+) -> Result<(), Error> {
+    let adrv = state.inputs.captured("adrv_0x1ea")?;
+    let infos = [adrv.as_ref(), ccnc];
+    if adrv.is_none() && ccnc.is_none() {
         return Ok(());
     }
     let front = [
@@ -61,4 +60,21 @@ pub fn update(state: &State, mut ret: car_state::Builder<'_>) -> Result<(), Erro
         ret.set_right_blindspot(true);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::wire::values;
+    use super::*;
+
+    #[test]
+    fn optional_corner_sources_keep_the_maximum_and_require_the_signal() {
+        let adrv = values(&[("LF_DETECT_DISTANCE", 2.)]);
+        let ccnc = values(&[("LF_DETECT_DISTANCE", 4.)]);
+        let distance = |sources: [Option<&Values>; 2]| maximum(&sources, "LF_DETECT_DISTANCE");
+        assert_eq!(distance([Some(&adrv), None]).unwrap(), 2.);
+        assert_eq!(distance([None, Some(&ccnc)]).unwrap(), 4.);
+        assert_eq!(distance([Some(&adrv), Some(&ccnc)]).unwrap(), 4.);
+        assert!(distance([Some(&adrv), Some(&Values::new())]).is_err());
+    }
 }

@@ -9,7 +9,6 @@ use super::{
 use openpilot_cereal::car_capnp::car_state;
 
 pub struct NavigationData {
-    hda: Option<Values>,
     position: Option<Values>,
     segment: Option<Values>,
     curve_segment: Option<Values>,
@@ -50,9 +49,9 @@ pub struct NavigationData {
 }
 
 impl NavigationData {
-    pub fn input(&self) -> Input<'_> {
+    pub fn input<'a>(&'a self, hda: Option<&'a Values>) -> Input<'a> {
         Input {
-            hda: self.hda.as_ref(),
+            hda,
             position: self.position.as_ref(),
             segment: self.segment.as_ref(),
             curve_segment: self.curve_segment.as_ref(),
@@ -103,7 +102,6 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
     };
     let pt = &state.inputs.pt;
     Ok(NavigationData {
-        hda: state.inputs.captured("hda_info_4a3")?,
         position: state.inputs.captured("navi_position_4b4")?,
         segment: state.inputs.captured("navi_segment_4b9")?,
         // PV5 only: 0x099 feeds the curve route state, never the camera route filter (source does the same).
@@ -217,6 +215,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
 pub fn update(
     state: &mut State,
     mut ret: car_state::Builder<'_>,
+    hda: Option<&Values>,
     camera: bool,
     canfd: bool,
     accel_rising: bool,
@@ -233,7 +232,7 @@ pub fn update(
     data.blinkers = blinkers;
     data.v_ego = v_ego;
     data.yaw_rate = yaw_rate;
-    let input = data.input();
+    let input = data.input(hda);
     let changed = state.navigation.refresh(&state.settings)?;
     if canfd && state.navigation.params_counter == 0 {
         state.navigation_config = super::navigation::policy::Config::read(

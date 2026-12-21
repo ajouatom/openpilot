@@ -1,7 +1,7 @@
 //! Where lane changes are banned: carState.naviRoundabout and naviTunnel.
 //! Port of joongyu01/carrot-wip-dev carstate `_update_roundabout` and
 //! `_update_tunnel` (28bd7604e). card's kick_pulse reads both.
-use super::{state::State, Error};
+use super::{state::State, wire::Values};
 use openpilot_cereal::car_capnp::car_state;
 
 /// The stock cluster's roundabout sign (0x162 SIGNS 24) is a 5 s pulse, not
@@ -57,7 +57,12 @@ impl LaneHold {
 }
 
 /// carState.naviRoundabout / naviTunnel from the stock 0x162 and 0x4A3.
-pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), Error> {
+pub fn update(
+    state: &mut State,
+    mut ret: car_state::Builder<'_>,
+    ccnc: Option<&Values>,
+    hda: Option<&Values>,
+) {
     // The two settings are read once a second.
     if state.lane_hold_refresh == 0 {
         state.lane_hold_settings = [
@@ -72,14 +77,10 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
         ];
     }
     state.lane_hold_refresh = (state.lane_hold_refresh + 1) % 100;
-    let signs = state
-        .inputs
-        .captured("ccnc_0x162")?
+    let signs = ccnc
         .and_then(|data| data.get("SIGNS").copied())
         .unwrap_or(0.);
-    let tunnel = state
-        .inputs
-        .captured("hda_info_4a3")?
+    let tunnel = hda
         .and_then(|data| data.get("TunnelExist").copied())
         .is_some_and(|value| value > 0.);
     let v_ego = f64::from(ret.reborrow_as_reader().get_v_ego());
@@ -89,29 +90,26 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>) -> Result<(), 
             .update(signs, tunnel, v_ego, state.lane_hold_settings);
     ret.set_navi_roundabout(roundabout);
     ret.set_navi_tunnel(banned);
-    Ok(())
 }
 
 /// joongyu01/carrot-wip-dev carstate `_cluster_speed_limit`: the road-limit
 /// sign the cluster shows (0x162 SPEEDLIMIT) in km/h, 0 when blank, stale or
 /// unknown. The cached values outlive the message, so a frame from the last
 /// second is required. Read only by AutoRoadSpeedOnEngage.
-pub fn cluster_speed_limit(state: &State, now: u64) -> Result<f64, Error> {
+pub fn cluster_speed_limit(state: &State, now: u64, ccnc: Option<&Values>) -> f64 {
     let Some(&(channel, name)) = state.inputs.captures.get("ccnc_0x162") else {
-        return Ok(0.);
+        return 0.;
     };
     if !state
         .inputs
         .message_fresh(channel, name, 32, now, 1_000_000_000)
     {
-        return Ok(0.);
+        return 0.;
     }
-    let raw = state
-        .inputs
-        .captured("ccnc_0x162")?
+    let raw = ccnc
         .and_then(|data| data.get("SPEEDLIMIT").copied())
         .unwrap_or(0.);
-    Ok(sign_kph(raw, state.metric))
+    sign_kph(raw, state.metric)
 }
 
 /// 0 and 255 are no sign; an imperial cluster shows mph.

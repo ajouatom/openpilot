@@ -18,6 +18,10 @@ class OutputRecovery:
     self.failures = 0
     runtime.init_recovery_state()
 
+  def reset(self):
+    self.runtime.reset_state()
+    self.last_good, self.failures = None, 0
+
   def run(self):
     # Device errors/timeouts and shape mismatches are never swallowed.
     result = self.runtime.run()

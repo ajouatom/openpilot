@@ -26,14 +26,20 @@ class RuntimeDiagnostics:
     except (OSError, ValueError):
       return ()
 
-  def record(self, context=None, **values):
-    # No growing history or per-frame logging. One aggregate per second includes
-    # healthy periods, so an uploaded segment also contains the pre-error baseline.
-    self.frames += 1
+  def _accumulate(self, values):
     for name, value in values.items():
       if math.isfinite(value):
         total, maximum, count = self.samples.get(name, (0.0, float('-inf'), 0))
         self.samples[name] = (total + value, max(maximum, value), count + 1)
+
+  def _summary(self):
+    return self.samples
+
+  def record(self, context=None, **values):
+    # No growing history or per-frame logging. One aggregate per second includes
+    # healthy periods, so an uploaded segment also contains the pre-error baseline.
+    self.frames += 1
+    self._accumulate(values)
     now = time.monotonic()
     if self.peak_metric is not None:
       value = values.get(self.peak_metric, float('nan'))
@@ -44,7 +50,7 @@ class RuntimeDiagnostics:
     if now - self.started < self.interval:
       return
     metrics = {k: {'mean': round(s / n, 3), 'max': round(mx, 3), 'count': n}
-               for k, (s, mx, n) in self.samples.items()}
+               for k, (s, mx, n) in self._summary().items()}
     sched = self._schedstat()
     scheduler = {}
     if len(sched) == len(self.sched_prev) == 3:

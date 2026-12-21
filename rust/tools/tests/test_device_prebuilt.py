@@ -12,7 +12,7 @@ from unittest import mock  # noqa: TID251
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import device_prebuilt as device
-from test_prebuilt_bundle import HELPER, NAMES, elf
+from test_prebuilt_bundle import BRIDGE, HELPER, NAMES, cdylib, elf
 
 
 class DevicePrebuiltTests(unittest.TestCase):
@@ -42,6 +42,9 @@ class DevicePrebuiltTests(unittest.TestCase):
         binary = directory / name
         binary.write_bytes(elf(kind=kind))
         binary.chmod(0o755)
+    (source / BRIDGE).write_bytes(cdylib())
+    (source / BRIDGE).chmod(0o755)
+    (self.live / BRIDGE).write_bytes(b'previous')
     self.assets = {}
     for name in (HELPER, 'lib/libtest.so', 'signal-qcom/model', 'radarcan-dbc/data', 'usbgpu-assets/models/bridge'):
       path = self.live / name
@@ -84,6 +87,7 @@ class DevicePrebuiltTests(unittest.TestCase):
   def assert_runtime(self, kind):
     for name in NAMES:
       self.assertEqual((self.live / name).read_bytes(), elf(kind=kind))
+    self.assertEqual((self.live / BRIDGE).read_bytes(), cdylib() if kind == 3 else b'previous')
     for name, inode in self.assets.items():
       path = self.live / name
       self.assertEqual(path.read_text(), name)

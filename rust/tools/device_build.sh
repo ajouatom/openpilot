@@ -374,6 +374,11 @@ binaries=()
 for ((i = 0; i < ${#arguments[@]}; i++)); do
   [[ ${arguments[i]} == --bin ]] && binaries+=("${arguments[i + 1]}")
 done
+# Only a local build owns a Cargo cache. Build the helper beside its outputs
+# without installing it in rust/bin or adding it to the prebuilt archive.
+if ! $ci; then
+  arguments+=(--bin openpilot-sweep-target)
+fi
 
 compile() {
   local jobs=$1 done=0 line
@@ -421,6 +426,12 @@ for jobs in "${attempts[@]}"; do
 done
 [[ -n $built ]] || fail 'Compilation failed'
 
+output=$store/target/aarch64-unknown-linux-gnu/release
+rustc --crate-type=cdylib --edition=2021 -C opt-level=3 -C panic=abort -C strip=debuginfo --target aarch64-unknown-linux-gnu \
+  -C linker="$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER" rust/crates/usbgpu/src/frame_bridge.rs \
+  -o "$output/libcarrot_egpu.so" >> "$log" 2>&1 || fail 'Could not compile the eGPU frame bridge'
+binaries+=(libcarrot_egpu.so)
+
 if $ci; then
   status 'Compiled prebuilt binaries'
   exit 0
@@ -429,7 +440,6 @@ fi
 status 'Installing'
 [[ $(git rev-parse HEAD) == "$head" ]] || fail 'Checkout changed while building'
 rm -f "$stamp" || fail 'Could not invalidate build stamp'
-output=$store/target/aarch64-unknown-linux-gnu/release
 for binary in "${binaries[@]}"; do
   cp "$output/$binary" "rust/bin/.$binary.tmp" && mv "rust/bin/.$binary.tmp" "rust/bin/$binary" ||
     fail "Could not install $binary"

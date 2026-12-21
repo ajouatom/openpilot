@@ -4,7 +4,7 @@ use crate::{
 };
 mod frame;
 mod protocol;
-use protocol::receive;
+use protocol::Responses;
 use rustix::process::{kill_process, Pid, Signal};
 use std::{
     io::Write,
@@ -23,18 +23,20 @@ pub struct Frame<'a> {
 }
 pub struct Client {
     child: Child,
+    responses: Responses,
     shared: tempfile::NamedTempFile,
     progress: Option<tempfile::NamedTempFile>,
     pub info: Info,
     // Transforms, controls and optional navigation up to the first camera plane.
     input_prefix: Vec<u8>,
+    map_dirty: bool,
     output: Vec<u8>,
     values: Vec<f32>,
     first: bool,
     failed: bool,
     cancelled: Arc<AtomicBool>,
     /// carrot's own precompiled_worker.py (pinned tinygrad USB+AMD runtime)
-    /// instead of the Rust native worker: only 'r' commands, and '0' means the
+    /// instead of the Rust native worker: on inference, a zero means the
     /// worker held the previous output for this cycle.
     python: bool,
 }
@@ -44,7 +46,7 @@ pub struct Client {
 /// native runtime never ran on a real eGPU (IONIQ 9 / comma four failed in it
 /// while the same user's eGPU worked on carrot-wip), so the original path is
 /// used unless USBGPU_NATIVE_WORKER=1.
-fn python_worker(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn python_worker(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
     if std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1") {
         return None;
     }
@@ -83,6 +85,10 @@ fn worker_command(worker: &Path, model: &Path) -> (Command, bool) {
             command
                 .arg(script)
                 .env("PYTHONPATH", path)
+                .env(
+                    "USBGPU_FRAME_BRIDGE",
+                    worker.with_file_name("libcarrot_egpu.so"),
+                )
                 .current_dir(&repository);
             (command, true)
         }
@@ -154,33 +160,41 @@ impl Client {
         })
     }
     pub fn launch(launch: Launch<'_>) -> Result<Self, Error> {
-        let (command, python) = worker_command(launch.worker, launch.model);
-        Self::from_command(command, launch, python, false)
+        Self::start(launch, None, false)
     }
+
     pub fn launch_with_assets(
         launch: Launch<'_>,
         binding: &crate::worker_artifact::Binding,
     ) -> Result<Self, Error> {
-        let (mut command, python) = worker_command(launch.worker, launch.model);
-        command
-            .env("USBGPU_ASSETS_ROOT", binding.root())
-            .env("USBGPU_ASSETS_MANIFEST_SHA256", binding.manifest_sha256());
-        Self::from_command(command, launch, python, false)
+        Self::start(launch, Some(binding), false)
     }
+
     /// Background recovery must never allocate or probe the internal QCOM GPU.
     pub fn launch_recovery_with_assets(
         launch: Launch<'_>,
         binding: &crate::worker_artifact::Binding,
     ) -> Result<Self, Error> {
-        let (mut command, python) = worker_command(launch.worker, launch.model);
-        command
-            .env("USBGPU_ASSETS_ROOT", binding.root())
-            .env("USBGPU_ASSETS_MANIFEST_SHA256", binding.manifest_sha256())
-            .env("USBGPU_AMD_ONLY", "1");
-        // carrot's worker takes '--recovery' after the positional arguments:
-        // AMD-only warp and the 'z' reset used after the probe.
-        Self::from_command(command, launch, python, python)
+        Self::start(launch, Some(binding), true)
     }
+
+    fn start(
+        launch: Launch<'_>,
+        binding: Option<&crate::worker_artifact::Binding>,
+        recovery: bool,
+    ) -> Result<Self, Error> {
+        let (mut command, python) = worker_command(launch.worker, launch.model);
+        if let Some(binding) = binding {
+            command
+                .env("USBGPU_ASSETS_ROOT", binding.root())
+                .env("USBGPU_ASSETS_MANIFEST_SHA256", binding.manifest_sha256());
+        }
+        if recovery {
+            command.env("USBGPU_AMD_ONLY", "1");
+        }
+        Self::from_command(command, launch, python, recovery)
+    }
+
     pub fn reset(&mut self) -> Result<(), Error> {
         if self.failed {
             return Err(Error::Contract("model worker stopped after failure"));
@@ -191,15 +205,9 @@ impl Client {
                 .as_mut()
                 .ok_or(Error::Contract("missing worker input"))?
                 .write_all(b"z")?;
-            let stdout = self
-                .child
-                .stdout
-                .as_mut()
-                .ok_or(Error::Contract("missing worker output"))?;
-            if receive(stdout, Duration::from_secs(5), &self.cancelled)? != b"1\n" {
-                return Err(Error::Contract("invalid worker reset response"));
-            }
+            self.responses.receive_reset(self.python, &self.cancelled)?;
             self.input_prefix.fill(0);
+            self.map_dirty = true;
             self.output.fill(0);
             self.values.fill(0.0);
             Ok(())
@@ -249,29 +257,26 @@ impl Client {
             .arg(model)
             .arg(shared.path())
             .args(camera.map(|dimension| dimension.to_string()));
-        if recovery {
+        if python && recovery {
             command.arg("--recovery");
         }
-        let child = command
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let placeholder = Info {
-            size: 0,
-            input_bytes: 0,
-            output_count: 0,
-            layout: Default::default(),
-            input_shapes: Default::default(),
-            output_slices: Default::default(),
-            checkpoint: String::new(),
-            frame_size: 0,
-        };
         let mut client = Self {
+            responses: Responses::new(
+                child
+                    .stdout
+                    .take()
+                    .ok_or(Error::Contract("missing worker output"))?,
+            ),
             child,
             shared,
             progress,
-            info: placeholder,
+            info: Info::default(),
             input_prefix: Vec::new(),
+            map_dirty: true,
             output: Vec::new(),
             values: Vec::new(),
             first: true,
@@ -282,24 +287,23 @@ impl Client {
         if python {
             eprintln!("eGPU worker: carrot precompiled_worker.py (pinned tinygrad runtime)");
         }
-        let stdout = client
-            .child
-            .stdout
-            .as_mut()
-            .ok_or(Error::Contract("missing worker output"))?;
         let limit = if timeout == LOAD_INACTIVITY {
             MAX_LOAD
         } else {
             timeout
         };
-        let response = protocol::receive_bounded(stdout, timeout, limit, &client.cancelled, || {
-            client
-                .progress
-                .as_ref()
-                .and_then(|file| crate::worker_progress::upload_generation(file.path()))
-        })
-        .map_err(|error| client.capture_failure(error))?;
-        let info: Info = serde_json::from_slice(&response)?;
+        let response = client
+            .responses
+            .receive_bounded(timeout, limit, &client.cancelled, || {
+                client
+                    .progress
+                    .as_ref()
+                    .and_then(|file| crate::worker_progress::upload_generation(file.path()))
+            });
+        let info: Info = match response {
+            Ok(line) => serde_json::from_slice(line)?,
+            Err(error) => return Err(client.capture_failure(error)),
+        };
         validate(&info, camera)?;
         if client.shared.as_file().metadata()?.len() != info.size as u64 {
             return Err(Error::Contract("worker shared file length mismatch"));

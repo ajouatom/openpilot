@@ -1,4 +1,4 @@
-"""Package only the Cargo executables; the checkout supplies assets and the update helper."""
+"""Package the Cargo executables and the eGPU frame bridge; the checkout supplies assets and the update helper."""
 import hashlib
 import json
 import re
@@ -9,6 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 MAX_BYTES = 2 << 30
 _MANIFEST = 'manifest.json'
+_BRIDGE = 'libcarrot_egpu.so'
 _REQUIRED = {'openpilot-launch', 'openpilot-manager', 'openpilot-carrot-recovery', 'openpilot-agnos'}
 _ELF = struct.Struct('<16sHHIQQQIHHHHHH')
 _PHDR = struct.Struct('<IIQQQQQQ')
@@ -24,12 +25,12 @@ def binaries(root: Path) -> list[str]:
       raise ValueError('expected a separate --bin argument')
     if arg == '--bin':
       name = args[i + 1] if i + 1 < len(args) else ''
-      if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.+-]*', name) or name == _MANIFEST or name in names:
+      if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.+-]*', name) or name in (_MANIFEST, _BRIDGE) or name in names:
         raise ValueError(f'invalid or duplicate binary: {name!r}')
       names.append(name)
   if not _REQUIRED.issubset(names):
     raise ValueError('required runtime binaries missing')
-  return [name for name in names if name != 'openpilot-runtime-install']
+  return [name for name in names if name != 'openpilot-runtime-install'] + [_BRIDGE]
 
 
 def _identity(head, agnos):
@@ -39,28 +40,36 @@ def _identity(head, agnos):
 
 
 def _check_elf(file, size):
+  bridge = Path(file.name).name == _BRIDGE
   file.seek(0)
   header = file.read(_ELF.size)
   if len(header) != _ELF.size:
     raise ValueError(f'truncated ELF header: {file.name}')
   ident, kind, machine, version, entry, phoff, shoff, _, ehsize, entsize, count, shsize, sections, _ = _ELF.unpack(header)
+  valid_entry = (kind == 3 and entry == 0) if bridge else (entry != 0 and entry % 4 == 0)
   if (ident[:7] != b'\x7fELF\x02\x01\x01' or ident[7] not in (0, 3) or kind not in (2, 3) or
       machine != 183 or version != 1 or ehsize != _ELF.size or entsize != _PHDR.size or
-      not entry or entry % 4 or not count or phoff < ehsize or phoff + count * entsize > size or
+      not valid_entry or not count or phoff < ehsize or phoff + count * entsize > size or
       (sections and (shoff < ehsize or shsize != 64 or shoff + sections * shsize > size))):
-    raise ValueError(f'invalid AArch64 executable: {file.name}')
-  # ET_DYN includes shared libraries. Require a file-backed executable entry point.
+    raise ValueError(f'invalid AArch64 ELF: {file.name}')
+  # Only the named cdylib may lack an entry point.
   file.seek(phoff)
-  executable = False
+  executable = dynamic = False
   for _ in range(count):
     segment, flags, offset, address, _, length, memory, _ = _PHDR.unpack(file.read(entsize))
+    if bridge and segment == 3:  # PT_INTERP
+      raise ValueError(f'unexpected interpreter: {file.name}')
+    if bridge and segment == 2:  # PT_DYNAMIC
+      if dynamic or length < 16 or length % 16 or length > memory or offset + length > size:
+        raise ValueError(f'invalid ELF dynamic segment: {file.name}')
+      dynamic = True
     if segment == 1:  # PT_LOAD
       if length > memory or offset + length > size:
         raise ValueError(f'invalid ELF load segment: {file.name}')
-      if flags & 1 and address <= entry and entry + 4 <= address + length:
+      if flags & 1 and (length >= 4 if bridge else address <= entry and entry + 4 <= address + length):
         executable = True
-  if not executable:
-    raise ValueError(f'no executable ELF entry: {file.name}')
+  if not executable or (bridge and not dynamic):
+    raise ValueError(f'missing required ELF segments: {file.name}')
   file.seek(0)
 
 
