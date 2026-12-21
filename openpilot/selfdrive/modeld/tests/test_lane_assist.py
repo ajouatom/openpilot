@@ -116,3 +116,66 @@ def test_only_admitted_parallax_steering(mode, section, allowed):
     assist.apply(action, {} if reason == 'invalid' else data, sm, 80 + i + int(reason == 'gap'),
                  reason == 'changing', 11. if reason == 'stale' else 10.01)
     assert action.parallaxCurvature == .001 and assist.weight == 0.
+
+
+class FakeParams:
+  def __init__(self, value=None):
+    self.value = value
+    self.reads = 0
+
+  def get(self, key, return_default=False):
+    assert key == la.PARAM and return_default
+    self.reads += 1
+    return True if self.value is None else self.value
+
+
+def test_switch_reads_once_a_second():
+  params = FakeParams()
+  switch = la.Switch(params)
+  # on by default, read at the first frame
+  assert switch.update(0.) and params.reads == 1
+  params.value = False
+  # 20 frames in one second: no new read before READ_PERIOD_S
+  for k in range(1, 20):
+    assert switch.update(k * DT_MDL)
+  assert params.reads == 1
+  assert not switch.update(la.READ_PERIOD_S) and params.reads == 2
+
+
+def test_off_gives_the_head_command_unchanged():
+  # the switch goes to the assist as its active flag (modeld: latActive and the switch)
+  out, assist = run(100, offset=0.5)
+  assert out < 0.
+  seq = [assist.update(V, *lines(0.5), 0.95, 0.95, False, False, False) for _ in range(round(2 * la.FADE_OUT_T / DT_MDL))]
+  # off fades out without a step, then the correction is exactly zero: the head's command goes out unchanged
+  assert np.abs(np.diff(np.r_[out, seq])).max() * V ** 2 <= 0.1 * la.MAX_LAT_ACCEL
+  head = 1.2345e-4
+  assert all(head + assist.update(V, *lines(0.5), 0.95, 0.95, False, False, False) == head for _ in range(50))
+
+
+def test_switch_preserves_raw_and_stock_and_does_not_delay_safety_reset():
+  class State(dict):
+    valid = alive = {'carControl': True}
+    logMonoTime = {'carControl': 10_000_000_000}
+
+  cs = NS(leftBlinker=False, rightBlinker=False, canValid=True, steeringPressed=False, vEgo=30.)
+  sm = State(carState=cs, carControl=NS(latActive=True))
+  assist = la.LaneAssist()
+  lanes = np.zeros((1, 4, 33, 2))
+  lanes[0, 1, :, 0], lanes[0, 2, :, 0] = -1.25, 2.25
+  data = dict(lane_lines=lanes, lane_lines_prob=np.full((1, 8), .95))
+
+  def frame(i, enabled):
+    action = NS(parallaxMode=2, parallaxSection=0, parallaxCurvature=.001, desiredCurvature=.003)
+    assist.apply(action, data, sm, i, False, 10.01, enabled=enabled)
+    assert action.headCurvature == .001 and action.desiredCurvature == .003
+    assert action.laneAssistOn is enabled
+    return action.parallaxCurvature - action.headCurvature
+
+  assert frame(0, False) == 0.
+  active = [frame(i, True) for i in range(1, 81)]
+  fade = [frame(i, False) for i in range(81, 101)]
+  assert active[-1] > fade[0] > 0. and max(np.diff(fade)) <= 0. and fade[-1] == 0.
+  assert frame(101, True) > 0.
+  cs.steeringPressed = True
+  assert frame(102, False) == 0. and assist.weight == 0.

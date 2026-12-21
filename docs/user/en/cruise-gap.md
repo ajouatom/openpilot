@@ -376,6 +376,10 @@ NOO v8 prepares map inputs while the Jetson runs the base model. Supported comma
 
 [V4.2.2](https://github.com/commaai/openpilot/commit/4b0e0822b965060efd34b51c6ee38e1c804adc31) retains the V4.2.1 base stage. The personal stage was retrained with additional driver takeovers, including those from a long highway drive on December 20, 2026. It uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbock and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
+### Parallax highway lane centering (ParallaxLaneAssist)
+
+Enabled by default under Cruise → Carrot Cruise. The setting is read about once per second. Turning it off fades out the centering correction over up to about 0.5 seconds. Existing steering and braking conditions stay in effect. Driver steering and other hard cutoffs still cancel the correction immediately.
+
 [Highway lane centering](https://github.com/commaai/openpilot/commit/a599a5bb21ae4132b524f4ac7d62031ce8c66c70) applies only when Parallax steering is eligible. Above 72 km/h, lane geometry and confidence gradually increase the correction up to 0.3 m/s² of additional lateral acceleration. It fades with a blinker and cannot build again for three seconds after cancellation. Lane changes and driver steering clear the correction. Mode 1 and deceleration-only sections never use it.
 
 The [upstream model card](https://github.com/commaai/openpilot/blob/4b0e0822b965060efd34b51c6ee38e1c804adc31/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.

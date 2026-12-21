@@ -488,6 +488,7 @@
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
                 "CarrotCruiseMode",
+                "ParallaxLaneAssist",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -1262,6 +1263,7 @@
       "descr": "Parallax가 도와주는 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\n3: 조건부 자동 전환. 부팅 시 꺼짐\n모드 3은 LFA버튼작동모드 2로 설정 후 LFA를 짧게 눌렀다 떼면 대기. 다시 누르면 해제. 일반 크루즈는 별도로 켜야 함.\n콤마4의 Carrot 표시가 회색이면 대기, 녹색이면 작동 중. 당근파일럿이 가감속을 제어할 때 신호 정지·교차로 통과·회전 안내 등 조건에 따라 작동.\n모드 1~3은 Jetson Springbock 또는 NOO v8 필요. 처음 설정하면 인터넷 연결 후 두 기기 모두 재부팅. 마이크 소리 특징을 USB로 전송하며 소리 없이도 작동. 실험용.",
       "related": [
         "LfaButtonMode",
+        "ParallaxLaneAssist",
         "CarrotCruiseDecel",
         "CarrotCruiseAtcDecel"
       ],
@@ -1275,6 +1277,25 @@
       "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "크루즈",
+      "name": "ParallaxLaneAssist",
+      "title": "Parallax 고속 차로 중앙 보정",
+      "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
+      "related": ["CarrotCruiseMode"],
+      "egroup": "CRUISE",
+      "etitle": "Parallax highway lane centering",
+      "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
+      "cgroup": "巡航设置",
+      "ctitle": "Parallax 高速车道居中修正",
+      "cdescr": "仅在高速且允许 Parallax 转向时根据车道线微调。关闭后修正逐渐消失，保留原有转向。约每秒读取一次设置。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "크루즈",
