@@ -463,7 +463,6 @@ class ModelRenderer(Widget):
     self._carrot_v_ego = 0.0
     self._carrot_brake_hold_active = False
     self._carrot_soft_hold_active = 0
-    self._carrot_carrot_cruise = 0
     self._carrot_t_follow = 0.0
     self._carrot_tf_distance = 0.0
     self._carrot_tf_left = None
@@ -726,7 +725,6 @@ class ModelRenderer(Widget):
     self._carrot_v_ego = car_state.vEgo
     self._carrot_brake_hold_active = car_state.brakeHoldActive
     self._carrot_soft_hold_active = car_state.softHoldActive
-    self._carrot_carrot_cruise = car_state.carrotCruise
     self._carrot_long_active = selfdrive_state.enabled
     self._carrot_x_state = lp.xState
     self._carrot_traffic_state = lp.trafficState
@@ -818,8 +816,8 @@ class ModelRenderer(Widget):
     y = self._carrot_path_y - 135
     disp_y = y + 195
 
-    if self._carrot_soft_hold_active or self._carrot_brake_hold_active or self._carrot_carrot_cruise:
-      text = "AUTOHOLD" if self._carrot_brake_hold_active else ("SOFTHOLD" if self._carrot_soft_hold_active else "CARROT")
+    if self._carrot_soft_hold_active or self._carrot_brake_hold_active:
+      text = "AUTOHOLD" if self._carrot_brake_hold_active else "SOFTHOLD"
       draw_text_ui_style(text, x, disp_y, 50, rl.Color(255, 255, 255, 255), align="center", y_offset=0.0)
     else:
       draw_dist = False

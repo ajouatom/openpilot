@@ -3,6 +3,7 @@ import time
 import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
+from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color
 from openpilot.selfdrive.carrot.deceleration_source import (
   deceleration_source_presentation,
   external_navigation_connected,
@@ -876,10 +877,13 @@ class HudRenderer(Widget):
     )
 
   def _draw_carrot_lower_status(self, bx: int, by: int):
-    mode_text, mode_color = self._get_driving_mode_text_and_color()
+    cruise_color = None if self._debug_speed_panel else carrot_cruise_color(ui_state.sm)
     if self._debug_speed_panel:
-      mode_text = "safe"
-      mode_color = COLORS.ORANGE_230
+      mode_text, mode_color = "safe", COLORS.ORANGE_230
+    elif cruise_color is not None:
+      mode_text, mode_color = "Carrot", COLORS.BLACK_TRANSLUCENT
+    else:
+      mode_text, mode_color = self._get_driving_mode_text_and_color()
 
     # driving mode
     if mode_text:
@@ -896,7 +900,7 @@ class HudRenderer(Widget):
       )
 
       draw_text_ui_style(
-        mode_text, dx, dy - 2, 32, rl.WHITE,
+        mode_text, dx, dy - 2, 28 if cruise_color else 32, rl.Color(*cruise_color) if cruise_color else rl.WHITE,
         font=self._font_display,
         border_width=2.0,
         shadow_offset=4.0,

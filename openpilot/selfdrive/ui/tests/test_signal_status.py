@@ -44,6 +44,7 @@ def methods(path, names, namespace):
 
 def test_carrot_label_tracks_applied_control_and_hold_priority(display):
   from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+  from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color
 
   _, rl, ui = display
   sm = ui.sm
@@ -52,7 +53,7 @@ def test_carrot_label_tracks_applied_control_and_hold_priority(display):
   sm.valid = {'carState': True, 'carControl': True}
   sm.alive = sm.valid.copy()
   ns = methods(ROOT/'mici/onroad/hud_renderer.py', {'_get_driving_mode_text_and_color'},
-               dict(ui_state=ui, rl=rl, tr=str, OFF=OFF, READY=READY, REQUESTS=REQUESTS))
+               dict(ui_state=ui, rl=rl, tr=str, OFF=OFF, carrot_cruise_color=carrot_cruise_color))
 
   def label():
     return ns['_get_driving_mode_text_and_color'](None)
