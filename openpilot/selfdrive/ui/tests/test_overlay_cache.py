@@ -158,7 +158,8 @@ def test_camera_and_critical_states_invalidate_both_layers(layer_env):
   spec.loader.exec_module(module)
   app.mouse_events = []
   cs = SimpleNamespace(leftBlindspot=False, rightBlindspot=False, vCruiseCluster=80, gearShifter=SimpleNamespace(raw=1),
-                       brakePressed=False, gasPressed=False, brakeHoldActive=False, softHoldActive=False, carrotCruise=False)
+                       brakePressed=False, gasPressed=False, brakeHoldActive=False, softHoldActive=False, carrotCruise=False,
+                       parallaxAutoState=0)
   ss = SimpleNamespace(alertSize=SimpleNamespace(raw=0), alertHudVisual=SimpleNamespace(raw=0), enabled=True, experimentalMode=True)
   class Messages(dict):
     pass
@@ -166,7 +167,8 @@ def test_camera_and_critical_states_invalidate_both_layers(layer_env):
                 modelV2=SimpleNamespace(meta=SimpleNamespace(laneChangeState=SimpleNamespace(raw=0))),
                 carrotMan=SimpleNamespace(trafficState=1), radarState=SimpleNamespace(
                   leadOne=SimpleNamespace(status=True, radarTrackId=12), leadTwo=SimpleNamespace(status=False)))
-  services = ['modelV2', 'carState', 'radarState', 'longitudinalPlan', 'carrotMan', 'liveCalibration']
+  sm['carControl'] = SimpleNamespace(actuators=SimpleNamespace(parallaxActive=False))
+  services = ['modelV2', 'carState', 'carControl', 'radarState', 'longitudinalPlan', 'carrotMan', 'liveCalibration']
   sm.recv_frame = dict.fromkeys(services, 1)
   sm.valid = dict.fromkeys(services, True)
   sm.alive = dict.fromkeys(services, True)
@@ -177,6 +179,12 @@ def test_camera_and_critical_states_invalidate_both_layers(layer_env):
   state = module.OverlayState()
   state.update(ui, camera, 0, 0)
   assert state.enabled and not state.urgent
+  for section, active in [(2, False), (6, False), (1, False), (1, True), (1, False), (2, False)]:
+    old = state.key
+    cs.parallaxAutoState = section
+    sm['carControl'].actuators.parallaxActive = active
+    state.update(ui, camera, 0, 0)
+    assert state.key != old
   old = state.key
   sm['longitudinalPlan'].trafficState = 2
   state.update(ui, camera, 0, 0)
