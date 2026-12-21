@@ -98,6 +98,8 @@ pub struct FrameInput {
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
     /// The car's speed and route, for a NOO v8 graph.
     pub turn: Turn,
+    /// Motion/sensor/NOO tail for a Jetson-hosted Parallax v2 session.
+    pub host_parallax_tail: Option<Vec<f32>>,
 }
 /// How long modeld waits for the peer's answer to one frame: carrot's local
 /// client timeout (link.py `timeout=.15`). A frame slower than 50 ms is late,
@@ -186,6 +188,8 @@ pub struct Runtime {
     /// It is Springbock with Parallax's camera features / with NOO v8 too.
     parallax_model: bool,
     noo_v8: bool,
+    /// Negotiated Jetson-hosted Parallax/NOO v8 v2 wire mode, if any.
+    host_parallax: Option<crate::parallax_wire::Mode>,
     /// The last collected frame's outputs, for a Parallax graph.
     row: Option<Row>,
     speed: SpeedGate,
@@ -239,6 +243,7 @@ impl Runtime {
             navigation_model: false,
             parallax_model: false,
             noo_v8: false,
+            host_parallax: None,
             row: None,
             speed: SpeedGate::default(),
             last_stages: None,
@@ -306,9 +311,17 @@ impl Runtime {
                 self.status.generation = crate::rpc::encode_generation(model.client.generation);
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
-                self.navigation_model = model.client.session.spec.navigation();
-                self.parallax_model = model.client.session.spec.parallax();
-                self.noo_v8 = model.noo.is_some();
+                self.host_parallax = model.client.session.host_parallax;
+                self.navigation_model = model.client.session.spec.navigation()
+                    || self
+                        .host_parallax
+                        .is_some_and(crate::parallax_wire::Mode::is_noo_v8);
+                self.parallax_model =
+                    model.client.session.spec.parallax() || self.host_parallax.is_some();
+                self.noo_v8 = model.noo.is_some()
+                    || self
+                        .host_parallax
+                        .is_some_and(crate::parallax_wire::Mode::is_noo_v8);
                 self.speed.clear();
                 match model.client.cancel_handle() {
                     Ok(handle) => self.cancel = Some(handle),
@@ -388,6 +401,10 @@ impl Runtime {
     pub fn noo_v8(&self) -> bool {
         self.noo_v8
     }
+    /// Negotiated Jetson-hosted Parallax/NOO v8 mode, when Parallax runs on the peer.
+    pub fn host_parallax(&self) -> Option<crate::parallax_wire::Mode> {
+        self.host_parallax
+    }
     /// The outputs of the frame `finish` just answered with.
     pub fn row(&self) -> Option<&Row> {
         self.row.as_ref().filter(|row| row.frame == self.frame)
@@ -411,6 +428,7 @@ impl Runtime {
             action,
             navigation,
             turn,
+            host_parallax_tail,
         } = input;
         self.started = Instant::now();
         self.last_stages = None;
@@ -476,14 +494,26 @@ impl Runtime {
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
         let prepared = warp().and_then(|warped| {
-            let packed = model.adapter.prepare_session(
-                &warped,
-                desire,
-                traffic,
-                action,
-                &navigation,
-                model.client.session.packed_count(),
-            )?;
+            let packed = if let Some(mode) = model.client.session.host_parallax {
+                let tail = host_parallax_tail.unwrap_or_else(|| vec![0.0; mode.wire_floats()]);
+                model.adapter.prepare_host_parallax(
+                    &warped,
+                    desire,
+                    traffic,
+                    action,
+                    &tail,
+                    model.client.session.packed_count(),
+                )?
+            } else {
+                model.adapter.prepare_session(
+                    &warped,
+                    desire,
+                    traffic,
+                    action,
+                    &navigation,
+                    model.client.session.packed_count(),
+                )?
+            };
             Ok((warped, packed))
         });
         match prepared {
@@ -580,8 +610,12 @@ fn execute(work: Work) -> Result<Complete, Error> {
     match work {
         Work::Connect(path) => {
             let client = ProxyClient::connect(&path)?;
-            let adapter = Adapter::for_spec(&client.session.spec)?;
-            let noo = NooV8::for_spec(&client.session.spec)?;
+            let adapter = Adapter::for_session(&client.session)?;
+            let noo = if client.session.host_parallax.is_some() {
+                None
+            } else {
+                NooV8::for_spec(&client.session.spec)?
+            };
             Ok(Complete::Connected(Box::new(Model {
                 client,
                 adapter,
@@ -614,7 +648,9 @@ fn execute(work: Work) -> Result<Complete, Error> {
                 None => (0., 0.),
             };
             let output = Box::new(model.adapter.parse(&values, deadline)?);
-            let row = model.client.session.spec.parallax().then_some(Row {
+            let row = (model.client.session.spec.parallax()
+                || model.client.session.host_parallax.is_some())
+            .then_some(Row {
                 frame,
                 values,
                 stock_action,

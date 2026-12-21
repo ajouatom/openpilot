@@ -89,6 +89,8 @@ impl NavigationInput {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
             self.mode = if v8 { 1 } else { self.read_mode() };
+        } else if v8 {
+            self.mode = 1;
         }
         if self.mode == 2 {
             self.subscriber = None;

@@ -20,6 +20,9 @@ pub struct Hello {
     /// The daemon offers a RAM input slot (`ram_input_v1`).
     #[serde(default)]
     pub shared_input: bool,
+    /// Negotiated Jetson-hosted Parallax/NOO v8 v2 wire mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_parallax: Option<crate::parallax_wire::Mode>,
 }
 /// Cleared after a slot could not be set up, so later connections in this
 /// process copy frames over the socket instead of failing again.
@@ -142,9 +145,10 @@ impl ProxyClient {
         if !hello.ready {
             return Err(Error::Contract("owner readiness/model"));
         }
-        let session = crate::session_contract::SessionContract::parse(
+        let session = crate::session_contract::SessionContract::parse_with_parallax(
             hello.spec,
             crate::wire::Version::from_u16(hello.protocol)?,
+            hello.host_parallax,
         )?;
         let shared =
             if hello.shared_input && SHARED_INPUT.load(std::sync::atomic::Ordering::Relaxed) {
@@ -220,7 +224,7 @@ impl ProxyClient {
         };
         send_packet(stream, &request, deadline)?;
         let reply = recv_packet(stream, deadline)?;
-        if reply.len() != 21 + self.session.spec.output_count()? * 4
+        if reply.len() != 21 + self.session.output_count()? * 4
             || reply[0] != b'R'
             || reply[1..17] != self.generation
             || reply[17..21] != frame.to_le_bytes()

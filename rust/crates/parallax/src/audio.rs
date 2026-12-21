@@ -17,6 +17,16 @@ pub struct Features {
     mel: [[f32; 128]; STEPS],
     valid: [bool; STEPS],
 }
+impl Features {
+    #[must_use]
+    pub fn mel(&self) -> &[[f32; 128]; STEPS] {
+        &self.mel
+    }
+    #[must_use]
+    pub fn valid(&self) -> &[bool; STEPS] {
+        &self.valid
+    }
+}
 
 #[derive(Default)]
 struct Alerts {

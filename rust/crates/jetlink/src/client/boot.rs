@@ -9,7 +9,11 @@ impl<T: Transport> Client<T> {
         if hello["carrot_host"] != "jetson" || hello["carrot_boot_update_v1"] != true {
             return Ok(());
         }
-        let release = include_bytes!("../../data/host_release.json");
+        let release = self
+            .app
+            .as_ref()
+            .map(|app| crate::jetson_pick::release_bytes(&app.cache))
+            .unwrap_or(include_bytes!("../../data/host_release.json"));
         while self.app.as_ref().is_some_and(|app| (app.connected)()) {
             let deadline = Deadline::after(Duration::from_secs(2))?;
             self.send(0x4003, release, deadline)?;

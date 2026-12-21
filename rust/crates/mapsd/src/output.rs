@@ -93,6 +93,22 @@ pub fn route_live(path: &Path, now_ns: u64) -> Option<(u64, bool)> {
     open_map(path).map(|(_, map)| (map.route_id, usable(&map, now_ns)))
 }
 
+/// Reads the live 256x256 map pixels only when fresh and matching `route_id`.
+pub fn live_image_for_route(route_id: u64, now_ns: u64) -> Option<Vec<u8>> {
+    live_image_for_route_at(Path::new(PATH), route_id, now_ns)
+}
+
+pub fn live_image_for_route_at(path: &Path, route_id: u64, now_ns: u64) -> Option<Vec<u8>> {
+    if route_id == 0 {
+        return None;
+    }
+    let (file, map) = open_map(path)?;
+    if !usable(&map, now_ns) || map.route_id != route_id {
+        return None;
+    }
+    pixels(file)
+}
+
 fn changed_at(path: &Path, last_render: &mut Option<u64>, now_ns: u64) -> Option<Vec<u8>> {
     if let Some((file, map)) = open_map(path) {
         let stamp = map.rendered_ns;
@@ -178,6 +194,13 @@ mod tests {
         assert_eq!(header.rendered_ns, map.rendered_ns);
         assert_eq!(super::pixels(file).unwrap(), map.image);
         assert_eq!(super::read(&path).unwrap(), next);
+        assert_eq!(
+            super::live_image_for_route_at(&path, 7, next.rendered_ns + 100).unwrap(),
+            next.image
+        );
+        assert!(super::live_image_for_route_at(&path, 8, next.rendered_ns + 100).is_none());
+        assert!(super::live_image_for_route_at(&path, 7, next.rendered_ns + 500_000_000).is_none());
+        assert!(super::live_image_for_route_at(&path, 0, next.rendered_ns + 100).is_none());
         let _ = std::fs::remove_file(path);
     }
 }

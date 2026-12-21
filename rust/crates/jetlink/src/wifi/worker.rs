@@ -54,8 +54,7 @@ pub fn run() -> Result<(), Error> {
     let params = openpilot_params::Params::for_runtime()
         .map_err(|_| Error::Contract("private Params unavailable"))?;
     let owner = format!("{:x}", Sha256::digest(std::fs::read("/etc/machine-id")?));
-    let release: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../../data/host_release.json"))?;
+    let cache = crate::jetson_pick::default_cache_dir();
     let channel = std::io::stdin();
     let mut profiles = None;
     let mut refresh = 0;
@@ -70,6 +69,8 @@ pub fn run() -> Result<(), Error> {
             });
         }
         if let Some(profiles) = &profiles {
+            let release: serde_json::Value =
+                serde_json::from_slice(crate::jetson_pick::release_bytes(&cache))?;
             let onroad =
                 params
                     .get("IsOnroad")

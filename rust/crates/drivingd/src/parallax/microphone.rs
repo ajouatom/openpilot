@@ -58,4 +58,9 @@ impl Microphone {
         }
         self.audio.features(crate::clock::timestamp().ok()?)
     }
+    /// Drains pending packets and clears history while Parallax is inactive.
+    pub(super) fn discard(&mut self) {
+        let _ = self.drain();
+        self.reset();
+    }
 }

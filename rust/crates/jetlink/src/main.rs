@@ -365,6 +365,13 @@ fn run() -> Result<(), EntryError> {
             ));
         }
         protocol = openpilot_jetlink::protocol_choice::ProtocolChoice::parse("3")?;
+    } else if !legacy_native
+        && transport_mode == TransportMode::Usb
+        && openpilot_jetlink::jetson_pick::host_parallax_for_cache(&cache).is_some()
+    {
+        // Upstream daemon.py initial_protocol: the pinned Parallax server and its boot
+        // updater both speak v2; avoid a wasted v3 HELLO and USB re-enumeration.
+        protocol.prefer_v2();
     }
     let mut effective_transport = transport_mode;
     let mut reconnect_at = Instant::now();
@@ -466,6 +473,12 @@ fn run() -> Result<(), EntryError> {
                             &protocol_setting
                         },
                     )?;
+                    if !legacy_native
+                        && transport_mode == TransportMode::Usb
+                        && openpilot_jetlink::jetson_pick::host_parallax_for_cache(&cache).is_some()
+                    {
+                        protocol.prefer_v2();
+                    }
                     effective_transport = transport_mode;
                     usb_probes = 0;
                     grace = Duration::from_secs(5);

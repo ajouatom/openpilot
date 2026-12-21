@@ -194,7 +194,7 @@ test('Orin trial selection and rollback use the dedicated host preference', asyn
   };
   const selector = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
   renderLibrary({ ...data, orin_model: 'default' });
-  const ids = ['n16-kr-v8', 'n16-kr-v9', 'ls2-nav-v2-a0', 'n16', 'default'];
+  const ids = ['springbock-noo-v8', 'n16-kr-v8', 'n16-kr-v9', 'ls2-nav-v2-a0', 'n16', 'default'];
   for (const id of ids) {
     const select = selector();
     select.value = id;

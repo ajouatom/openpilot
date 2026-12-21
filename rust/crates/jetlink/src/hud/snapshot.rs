@@ -157,6 +157,7 @@ struct Builder {
     params: Option<openpilot_params::Params>,
     settings: Map<String, Value>,
     next_params: f64,
+    cache: std::path::PathBuf,
     release: Option<Value>,
     network: Option<String>,
     next_network: f64,
@@ -193,7 +194,8 @@ impl Builder {
             params: openpilot_params::Params::for_runtime().ok(),
             settings: Map::new(),
             next_params: 0.,
-            release: serde_json::from_slice(include_bytes!("../../data/host_release.json")).ok(),
+            cache: crate::jetson_pick::default_cache_dir(),
+            release: crate::jetson_pick::release_json(&crate::jetson_pick::default_cache_dir()),
             network: None,
             next_network: 0.,
             label: String::new(),
@@ -244,6 +246,7 @@ impl Builder {
             .update_with_clock(&raw, || now)
             .map_err(|e| e.to_string())?;
         if now >= self.next_params {
+            self.release = crate::jetson_pick::release_json(&self.cache);
             self.settings = PARAMS
                 .iter()
                 .filter_map(|key| {
