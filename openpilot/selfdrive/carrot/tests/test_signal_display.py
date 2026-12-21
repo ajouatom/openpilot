@@ -12,6 +12,28 @@ def record():
 CAMERA = (22, 10.1, 1344, 760, False)
 
 
+def test_c3_native_road_display_and_hud(tmp_path, monkeypatch):
+  from openpilot.selfdrive.carrot import signal_display
+  monkeypatch.setattr(signal_display, 'display_requested', lambda: True)
+  path = tmp_path / 'display'
+  tracks = [dict(id=i, state='red', age=0, evidence=dict(raw='red'), box=box)
+            for i, box in enumerate(([416, 130, 520, 260], [-5, 50, 10, 80], [820, 120, 835, 140]), 1)]
+  publish_display(dict(source_size=(1928, 1208), frame_id=20, timestamp_eof=10_000_000_000,
+                       session='c3', tracks=tracks), path=path)
+  r = json.loads(path.read_text())
+  assert r['size'] == [1928, 1208]
+  assert tracks[0]['box'] == [416, 130, 520, 260]
+  assert not visible_tracks(r, 10.2, CAMERA)
+  assert not visible_tracks(r, 10.2, (22, 10.1, 1928, 1208, True))
+  assert not visible_tracks(r, 10.5, (22, 10.1, 1928, 1208, False))
+  track, = visible_tracks(r, 10.2, (22, 10.1, 1928, 1208, False))
+  assert track['box'] == (964, 302, 1205, 604)
+  assert project_box(track['box'], (-20, -40, 960, 600), r['size']) == (460, 110, 120, 150)
+  reader = SignalStatusReader(path)
+  assert reader.read(10.2) == (1, False, True)
+  assert reader.read(12.1) == (0, False, False)
+
+
 def test_summary_color_memory_is_bounded_and_new_red_replaces_old_green(monkeypatch, tmp_path):
   from openpilot.selfdrive.carrot import signal_display as display
   monkeypatch.setattr(display, 'display_requested', lambda: True)

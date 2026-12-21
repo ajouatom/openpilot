@@ -386,6 +386,8 @@ This uses the model's predicted path end and future speed changes, together with
 
 Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`), above roughly 20 degrees of steering angle, when the model lacks stop-path confidence, during selected strong-deceleration conditions, or when a lead is ahead of the stop target.
 
+**Signal assistance and camera support** — On comma 3 and 3X devices with a 1928×1208 road camera, Signal Assistance modes 1 and 2 display signal colors only. This video analysis cannot request a red-light hold or deceleration. The existing traffic light detection setting remains separate.
+
 <a id="model-v-signal-decel"></a>
 
 ### Model Speed Deceleration Assist (Trial) `ModelVSignalDecel`

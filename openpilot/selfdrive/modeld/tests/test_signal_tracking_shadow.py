@@ -118,6 +118,71 @@ def test_nv12_padding_and_no_input_mutation():
     copy_nv12_rgb(frame)
 
 
+def c3_frame():
+  w, h, stride = 1928, 1208, 2048
+  offset = stride * 1216
+  raw = np.full(offset + stride*h//2, 255, np.uint8)
+  raw[:stride*h].reshape(h, stride)[:, :w] = 16
+  raw[offset:].reshape(h//2, stride)[:, :w] = 128
+  return SimpleNamespace(width=w, height=h, stride=stride, uv_offset=offset, data=raw)
+
+
+def test_c3_padded_nv12_maps_road_rays_to_reference_camera():
+  frame = c3_frame()
+  y = frame.data[:frame.stride*frame.height].reshape(frame.height, frame.stride)
+  uv = frame.data[frame.uv_offset:].reshape(-1, frame.stride)
+  # Red square at a known ray, with poison bytes in all padding.
+  y[380:420, 1208:1248] = 82
+  uv[190:210, 1208:1248:2] = 90
+  uv[190:210, 1209:1248:2] = 240
+  before = frame.data.copy()
+  rgb = copy_nv12_rgb(frame)
+  assert rgb.shape == (520, 832, 3)
+  ys, xs = np.where(rgb[:, :, 0] > 180)
+  assert xs.mean() == pytest.approx(416 + (1228-964)*1141.5/2648, abs=1)
+  assert ys.mean() == pytest.approx(260 + (400-604)*1141.5/2648, abs=1)
+  assert rgb[172, 530, 1:].max() < 6
+  assert not rgb[:150].any() and not rgb[:, 550:].any()
+  np.testing.assert_array_equal(frame.data, before)
+  frame.data[:] = 0
+  assert rgb[172, 530, 0] > 240
+
+
+@pytest.mark.parametrize('field,value', [('width', 1920), ('stride', 1927), ('stride', 2047), ('uv_offset', 1024)])
+def test_invalid_c3_geometry_rejected(field, value):
+  frame = c3_frame()
+  setattr(frame, field, value)
+  with pytest.raises(ValueError, match='geometry'):
+    copy_nv12_rgb(frame)
+
+
+def test_c3_lamp_colors_survive_nv12_and_tracking():
+  import cv2
+  from tools.signal_analysis.signal_tracker import SignalTracker
+  tracker = SignalTracker(daytime_cores=True, robust_tracking=True, verified_lamps=True)
+  for i, (state, x, luma, chroma) in enumerate([('red', 870, 82, (90, 240)), ('green', 930, 145, (54, 34))]):
+    frame = c3_frame()
+    y = frame.data[:frame.stride*frame.height].reshape(frame.height, frame.stride)
+    uv = frame.data[frame.uv_offset:].reshape(frame.height//2, -1, 2)
+    y[:, :frame.width] = 119
+    y[278:316, 840:966] = 30
+    y[278:668, 953:1700] = 30
+    cv2.circle(y, (x, 296), 12, luma, -1)
+    cv2.circle(uv, (x//2, 148), 6, chroma, -1)
+    rgb = copy_nv12_rgb(frame)
+    for j in range(8):
+      result = tracker.process(rgb, 1 + i*.8 + j*.1)
+    assert result['state'] == state
+    assert result['tracks'][0]['evidence']['raw'] == state
+
+
+def test_truncated_c3_frame_rejected():
+  frame = c3_frame()
+  frame.data = frame.data[:-1]
+  with pytest.raises(ValueError, match='truncated'):
+    copy_nv12_rgb(frame)
+
+
 def test_existing_worker_dispatches_only_with_opt_in(monkeypatch, tmp_path):
   from openpilot.selfdrive.modeld import signal_color_shadow, signal_tracking_shadow
   calls = []
@@ -127,12 +192,14 @@ def test_existing_worker_dispatches_only_with_opt_in(monkeypatch, tmp_path):
   assert calls == [(tmp_path, 2)]
 
 
+@pytest.mark.parametrize('camera_size', [(1344, 760), (1928, 1208)])
 @pytest.mark.parametrize('single', [False, True])
 @pytest.mark.parametrize('start_enabled', [False, True])
 @pytest.mark.parametrize('comparison,revalidated,override', [
   (True,False,None),(True,True,None),(False,False,None),(False,True,None),(False,False,True),(False,True,True),
 ])
-def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, comparison, revalidated, override, start_enabled, single):
+def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, comparison, revalidated, override, start_enabled, single,
+                                                        camera_size):
   import sys
   from openpilot.selfdrive.modeld import signal_tracking_shadow as worker
   from openpilot.selfdrive.carrot import signal_assist_runtime
@@ -149,8 +216,13 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
   (tmp_path / 'revalidated_enabled').write_text(str(int(revalidated)))
   (tmp_path / 'display_enabled').write_text('1')
   (tmp_path / 'start_guard_enabled').write_text(str(int(start_enabled)))
-  from openpilot.selfdrive.carrot import signal_start_guard
-  monkeypatch.setattr(signal_start_guard, 'publish_start_observation', lambda *a: None)
+  from openpilot.selfdrive.carrot import signal_start_guard, signal_stop_prepare_runtime
+  from openpilot.selfdrive.carrot.lead_brake_lights import BrakeRuntime
+  native = camera_size == (1344, 760)
+  starts, prepares, brakes = [], [], []
+  monkeypatch.setattr(signal_start_guard, 'publish_start_observation', lambda *a: starts.append(a))
+  monkeypatch.setattr(signal_stop_prepare_runtime, 'publish_prepare_observation', lambda *a: prepares.append(a))
+  monkeypatch.setattr(BrakeRuntime, 'update', lambda *a: brakes.append(a))
   rgb = object()
   calls, events, published = [], [], []
   displays = []
@@ -171,7 +243,7 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
     def recv(self, **kwargs):
       self.timestamp_eof = worker.time.monotonic_ns()
       (tmp_path / 'tracking_enabled').write_text('0')
-      return SimpleNamespace(frame_id=self.frame_id)
+      return SimpleNamespace(frame_id=self.frame_id, width=camera_size[0], height=camera_size[1])
   monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *a: None))
   monkeypatch.setitem(sys.modules, 'msgq.visionipc', SimpleNamespace(
     VisionIpcClient=Camera, VisionStreamType=SimpleNamespace(VISION_STREAM_ROAD=0)))
@@ -189,15 +261,19 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
     comparison, revalidated = True, True
   assert [c[0] for c in calls] == ([True] if single else [False, True] if comparison else [revalidated])
   assert [c[2] for c in calls] == ([True] if single else [False, revalidated] if comparison else [revalidated])
-  assert len(published) == (0 if comparison else 1)
+  assert len(published) == int(native and not comparison)
+  assert len(starts) == len(prepares) == len(brakes) == int(native)
   assert len(displays) == 1
+  assert displays[0]['source_size'] == camera_size
+  assert (displays[0]['reference_width'], displays[0]['reference_height']) == ((1344, 760) if native else (832, 520))
   assert displays[0]['prediction'] == ('green' if comparison or revalidated else 'red')
   records = {name: record for name, record in events}
   assert records['signalTrackingShadow']['prediction'] == ('green' if single or revalidated and not comparison else 'red')
   if comparison and not single:
     assert calls[0][1] == calls[1][1]
     assert records['signalTrackingDaytimeShadow']['prediction'] == 'green'
-  assert all(r['assist_transport'] == (not comparison) and not r['control_permission'] for r in records.values())
+  assert all(not r['control_permission'] for r in records.values())
+  assert displays[0]['assist_transport'] == (native and not comparison)
   assert all(r['revalidated'] == revalidated for r in records.values())
-  assert displays[0]['start_guard_transport'] == start_enabled
+  assert displays[0]['start_guard_transport'] == (native and start_enabled)
   assert (tmp_path / 'daytime_comparison_latest.json').exists() == (comparison and not single)

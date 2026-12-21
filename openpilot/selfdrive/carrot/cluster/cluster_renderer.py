@@ -2640,7 +2640,8 @@ class ClusterUiRenderer:
                 self._draw_text_with_stroke(label, x, max(projection.dest.y+20, y-15),
                                             max(14., self.height / DESIGN_HEIGHT * 17.), color, (0, 0, 0), 2)
         reader = self._signal_display_reader
-        tracks = reader.read(live_camera.display_frame)
+        frame = live_camera.display_frame
+        tracks = reader.read(frame)
         if not reader.enabled:
             return
         dest = projection.dest
@@ -2650,7 +2651,7 @@ class ClusterUiRenderer:
         letters = {'red': 'R', 'green': 'G', 'unknown': '?'}
         visible = 0
         for track in tracks:
-            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height))
+            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height), frame[2:4])
             if x+w < dest.x or y+h < dest.y or x > dest.x+dest.width or y > dest.y+dest.height:
                 continue
             visible += 1
