@@ -437,7 +437,7 @@ VW MEB(ID.4 포함)는 Kp와 Ki가 각각 단일 지점이므로 저장된 Kp/Ki
 <a id="carrot-cruise"></a>
 ## 7. 당근 크루즈
 
-관련 설정은 `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel`입니다. 이름이 비슷하지만 적용 위치가 다릅니다.
+관련 설정은 `CarrotCruiseMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel`입니다. 이름이 비슷하지만 적용 위치가 다릅니다.
 
 ### `CruiseEcoControl`
 
@@ -468,6 +468,23 @@ HEV 차량의 EV 모드 개입을 목적으로 만든 목표 속도 보정입니
 설정 > 주행 제어 > 크루즈·차간 > 당근 크루즈에서 조절하며, 변경은 실행 중 약 1초 주기로 반영됩니다. 코스팅 중 속도가 더 유지되기를 원할 때 여유를 늘리고, 기존 감속으로 돌아가려면 0%로 설정합니다.
 
 SCC 가속도 0 명령이 무회생·무제동을 의미하지는 않습니다. 실제 회생과 승차감은 차종에 따라 다르며 차량 주행 검증은 아직 완료되지 않았습니다.
+
+### 당근크루즈모드 (`CarrotCruiseMode`)
+
+당근 크루즈 중에 Parallax가 어디까지 도와줄지 정합니다. 실험용이며 기본값은 `0`입니다.
+
+- `0`: 기존 방식. Parallax가 계산한 값은 주행 기록(`modelV2.parallax`)에만 남습니다.
+- `1`: 가감속만. 플래너보다 더 줄이라고 할 때만 따르므로 가속이 늘지는 않습니다. 정지 요청은 둘 중 하나만 있어도 따릅니다.
+- `2`: 가감속과 조향. 조향은 주행 모델의 곡률 대신 Parallax의 곡률을 쓰고, 기존 곡률 제한은 그대로 적용합니다.
+
+다음을 모두 만족할 때만 작동합니다. 하나라도 빠지면 그 순간 기존 제어로 돌아갑니다.
+
+- 폰 모델(Jetlink) **Springbock NOO v8**이 운전 중
+- 당근 크루즈 켜짐(`LfaButtonMode` 2에서 LFA 버튼), 기어 D, 캘리브레이션 완료
+- 가속·브레이크 페달과 소프트홀드를 쓰지 않음
+- 폰이 제때 답함(카메라 한 장에 0.1초 이내)
+
+당근파일럿의 원본에 있는 `3`(조건부 자동 전환)은 아직 없습니다.
 
 ### 당근 크루즈 감속 설정의 적용 조건
 

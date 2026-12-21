@@ -124,6 +124,8 @@ pub struct Command {
     pub longitudinal: bool,
     pub left: bool,
     pub right: bool,
+    /// Parallax's request is in this command.
+    pub parallax: bool,
     /// `carControl.assistantLaneSignalId` for a native voice indicator.
     pub assistant_id: String,
     pub accel: f32,
@@ -303,9 +305,10 @@ impl Controls {
             cs.speed,
             cs.cruise * (1. / 3.6),
         )?;
+        let parallax = crate::parallax::candidate(input, loc_active, params)?;
         let [accel, target, jerk] =
             self.longitudinal
-                .update(&self.config, params, loc_active, input, limits)?;
+                .update(&self.config, params, loc_active, input, parallax, limits)?;
         let finite_target = input.model.desired_curvature.is_finite();
         let model_current = current_model(input);
         let service = input.startup.services.lane;
@@ -317,6 +320,10 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral || !finite_target {
             (self.curvature, None)
+        } else if let Some(request) = parallax.filter(|request| request.mode == 2) {
+            // Parallax steers in place of the model and of every correction
+            // of the model's curvature; the limits below still apply.
+            (request.curvature, None)
         } else if lane_ready && (meb || requested) {
             let (delay, tau) = lane_timing(
                 params.float("LatSmoothSec")?,
@@ -414,7 +421,8 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        if !lateral || requested || meb || !model_current {
+        let parallax_steers = lateral && parallax.is_some_and(|request| request.mode == 2);
+        if !lateral || requested || meb || !model_current || parallax_steers {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
@@ -466,6 +474,7 @@ impl Controls {
             longitudinal,
             left,
             right,
+            parallax: parallax.is_some(),
             assistant_id: assistant_id.to_owned(),
             accel: accel as f32,
             target: target as f32,

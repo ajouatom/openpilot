@@ -66,6 +66,22 @@ impl ModelSpec {
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
     }
+    /// The graph also returns the camera features Parallax reads.
+    pub fn parallax(&self) -> bool {
+        self.has("parallax_vision", crate::noo_v8::VISION)
+    }
+    /// carrot's Springbock NOO v8: the graph returns its turn pass's plan
+    /// too, and `noo_v8` puts it into the ordinary outputs.
+    pub fn noo_v8(&self) -> bool {
+        self.navigation()
+            && self.has("noo_plan", openpilot_parallax::noo::PLAN_FLOATS)
+            && self.has("noo_action", 4)
+            && self.has("noo_steer", 1)
+    }
+    fn has(&self, name: &str, width: usize) -> bool {
+        self.range(name)
+            .is_ok_and(|[start, stop]| stop - start == width)
+    }
     /// The floats of the extra inputs, which end every packed frame: the same
     /// every frame, so the values are known before the first one or the model
     /// is refused. Never zeros for want of a value: the outputs change with

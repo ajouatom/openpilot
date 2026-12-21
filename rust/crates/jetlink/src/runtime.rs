@@ -3,6 +3,7 @@
 use crate::{
     adapter::Adapter,
     contract,
+    noo_v8::{NooV8, Row, Turn},
     rpc::ProxyClient,
     transition::{ControlState, Decision, Outcome, Phase, Source, Transition},
     Deadline, Error,
@@ -20,6 +21,8 @@ use std::{
 struct Model {
     client: ProxyClient,
     adapter: Adapter,
+    /// carrot's Springbock NOO v8 only.
+    noo: Option<NooV8>,
 }
 enum Work {
     Connect(PathBuf),
@@ -29,6 +32,7 @@ enum Work {
         packed: Vec<f32>,
         frame: u32,
         source_sof: u64,
+        turn: Turn,
         deadline: Deadline,
         started: Instant,
         /// When the frame thread handed the warped frame to the worker.
@@ -67,6 +71,8 @@ enum Complete {
     Inferred {
         model: Box<Model>,
         output: Box<DrivingPrediction>,
+        /// All of a Parallax graph's outputs, for the frame thread.
+        row: Option<Row>,
         frame: u32,
         stages: Stages,
     },
@@ -90,6 +96,8 @@ pub struct FrameInput {
     pub action: [f32; 2],
     /// N16 `navigation` (zeros without a route); ignored by other graphs.
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
+    /// The car's speed and route, for a NOO v8 graph.
+    pub turn: Turn,
 }
 /// How long modeld waits for the peer's answer to one frame: carrot's local
 /// client timeout (link.py `timeout=.15`). A frame slower than 50 ms is late,
@@ -175,6 +183,11 @@ pub struct Runtime {
     shadow_streak: u32,
     /// The connected graph takes N16 navigation inputs.
     navigation_model: bool,
+    /// It is Springbock with Parallax's camera features / with NOO v8 too.
+    parallax_model: bool,
+    noo_v8: bool,
+    /// The last collected frame's outputs, for a Parallax graph.
+    row: Option<Row>,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
     last_stages: Option<Stages>,
@@ -224,6 +237,9 @@ impl Runtime {
             probe_passed: false,
             shadow_streak: 0,
             navigation_model: false,
+            parallax_model: false,
+            noo_v8: false,
+            row: None,
             speed: SpeedGate::default(),
             last_stages: None,
             frame: 0,
@@ -271,6 +287,7 @@ impl Runtime {
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
+        self.row = None;
         self.identity = None;
         self.abandoned = true;
         self.retry_at = Instant::now() + Duration::from_secs(5);
@@ -290,6 +307,8 @@ impl Runtime {
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
                 self.navigation_model = model.client.session.spec.navigation();
+                self.parallax_model = model.client.session.spec.parallax();
+                self.noo_v8 = model.noo.is_some();
                 self.speed.clear();
                 match model.client.cancel_handle() {
                     Ok(handle) => self.cancel = Some(handle),
@@ -305,9 +324,11 @@ impl Runtime {
             Ok(Complete::Inferred {
                 model,
                 output,
+                row,
                 frame,
                 stages,
             }) => {
+                self.row = row;
                 let elapsed = stages.total();
                 self.last_stages = Some(stages);
                 // Collected for a frame sent while the internal model was
@@ -359,6 +380,22 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
+    /// Whether the connected graph returns Parallax's camera features.
+    pub fn parallax_model(&self) -> bool {
+        self.parallax_model
+    }
+    /// Whether it is Springbock NOO v8, which needs the maneuver command.
+    pub fn noo_v8(&self) -> bool {
+        self.noo_v8
+    }
+    /// The outputs of the frame `finish` just answered with.
+    pub fn row(&self) -> Option<&Row> {
+        self.row.as_ref().filter(|row| row.frame == self.frame)
+    }
+    /// The last collected outputs, once: after `begin`, an earlier frame's.
+    pub fn take_row(&mut self) -> Option<Row> {
+        self.row.take()
+    }
     pub fn selected_sha(&self) -> &str {
         &self.selected_sha
     }
@@ -373,6 +410,7 @@ impl Runtime {
             traffic,
             action,
             navigation,
+            turn,
         } = input;
         self.started = Instant::now();
         self.last_stages = None;
@@ -427,6 +465,9 @@ impl Runtime {
         };
         if self.status.decision.reset_required {
             model.adapter.reset();
+            if let Some(noo) = &mut model.noo {
+                noo.reset();
+            }
         }
         // A camera gap (`prepare_only`) is not a reason to restart the peer
         // model. carrot's model.py runs the full recurrent graph for each
@@ -453,6 +494,7 @@ impl Runtime {
                     packed,
                     frame,
                     source_sof,
+                    turn,
                     deadline: self.deadline,
                     started: self.started,
                     prepared: Instant::now(),
@@ -539,7 +581,12 @@ fn execute(work: Work) -> Result<Complete, Error> {
         Work::Connect(path) => {
             let client = ProxyClient::connect(&path)?;
             let adapter = Adapter::for_spec(&client.session.spec)?;
-            Ok(Complete::Connected(Box::new(Model { client, adapter })))
+            let noo = NooV8::for_spec(&client.session.spec)?;
+            Ok(Complete::Connected(Box::new(Model {
+                client,
+                adapter,
+                noo,
+            })))
         }
         Work::Infer {
             mut model,
@@ -547,13 +594,14 @@ fn execute(work: Work) -> Result<Complete, Error> {
             packed,
             frame,
             source_sof,
+            turn,
             deadline,
             started,
             prepared,
         } => {
             let picked_up = Instant::now();
             model.client.set_source_sof(source_sof);
-            let values = model.client.infer(
+            let mut values = model.client.infer(
                 frame,
                 &warped,
                 &packed,
@@ -561,10 +609,21 @@ fn execute(work: Work) -> Result<Complete, Error> {
                 model.adapter.reset_next(),
             )?;
             let replied = Instant::now();
+            let (stock_action, wide) = match &mut model.noo {
+                Some(noo) => noo.apply(&mut values, &turn)?,
+                None => (0., 0.),
+            };
             let output = Box::new(model.adapter.parse(&values, deadline)?);
+            let row = model.client.session.spec.parallax().then_some(Row {
+                frame,
+                values,
+                stock_action,
+                wide,
+            });
             Ok(Complete::Inferred {
                 model,
                 output,
+                row,
                 frame,
                 stages: Stages {
                     warp: prepared.saturating_duration_since(started),

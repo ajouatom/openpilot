@@ -1078,6 +1078,7 @@ struct ModelDataV2 {
 
   # e2e lateral planner
   action @26: Action;
+  parallax @28 :ParallaxOutput;
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
@@ -1187,6 +1188,43 @@ struct ModelDataV2 {
     desiredAcceleration @1 :Float32;
     shouldStop @2 :Bool;
     desiredVelocity @3 :Float32;
+    # carrot-wip Parallax (CarrotCruiseMode): only a request the controls may use, mode 0 without one
+    parallaxMode @4 :UInt8;
+    parallaxAcceleration @5 :Float32;
+    parallaxCurvature @6 :Float32;
+    parallaxShouldStop @7 :Bool;
+    parallaxSection @8 :UInt8; # carrot's mode 3, not ported yet
+  }
+
+  # What the Parallax head and the Springbock NOO v8 read-out answered for this
+  # frame, also with CarrotCruiseMode 0. For logs: no process acts on it.
+  struct ParallaxOutput {
+    head @0 :Text;
+    sourceFrameId @1 :UInt32; # the camera frame it saw, one before this one
+    executionMs @2 :Float32;
+    acceleration @3 :Float32;
+    curvature @4 :Float32;    # 1/m, positive right as desiredCurvature
+    shouldStop @5 :Bool;
+
+    # the path at 0.25 ... 10 s
+    t @6 :List(Float32);
+    x @7 :List(Float32);
+    y @8 :List(Float32);
+    v @9 :List(Float32);
+    a @10 :List(Float32);
+    heading @11 :List(Float32); # degrees
+    # blinkers now and 2, 4 ... 10 s ahead
+    leftBlinker @12 :List(Float32);
+    rightBlinker @13 :List(Float32);
+
+    # the model's own request before the NOO read-out replaced it
+    modelCurvature @14 :Float32;
+    nooRoute @15 :Bool;       # a left or right turn within 100 m on the model's map
+    nooWide @16 :Float32;     # metres a right turn is widened by
+    nooAction @17 :Float32;   # the curvature output with the turn, m/s2
+    stockAction @18 :Float32; # the same from Springbock alone
+    nooActive @19 :Bool;      # the read-out steers (right turns)
+    nooCurvature @20 :Float32;
   }
 
   deprecated :group {

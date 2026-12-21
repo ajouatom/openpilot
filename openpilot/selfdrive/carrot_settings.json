@@ -451,6 +451,7 @@
               "params": [
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
+                "CarrotCruiseMode",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -1235,6 +1236,27 @@
       "default": 0,
       "unit": 1,
       "display_unit": "percent"
+    },
+    {
+      "group": "크루즈",
+      "name": "CarrotCruiseMode",
+      "title": "당근크루즈모드(0)",
+      "descr": "당근크루즈 중 Parallax가 도와주는 범위\n0: 기존 방식. Parallax 계산 결과는 기록만 함\n1: 가감속만\n2: 가감속과 조향\n폰 모델 Springbock NOO v8이 운전할 때만 작동. LFA버튼작동모드 2로 당근크루즈를 켜고, 가속·브레이크를 밟으면 꺼짐. 실험용.",
+      "related": [
+        "LfaButtonMode",
+        "CarrotCruiseDecel",
+        "CarrotCruiseAtcDecel"
+      ],
+      "egroup": "CRUISE",
+      "etitle": "Carrot Cruise Mode(0)",
+      "edescr": "How far Parallax helps during Carrot Cruise\n0: Standard control. Parallax is only logged\n1: Speed only\n2: Speed and steering\nWorks only while the phone model Springbock NOO v8 drives. Turn Carrot Cruise on with LFA Button Mode 2; the gas or the brake ends it. Experimental.",
+      "cgroup": "巡航设置",
+      "ctitle": "胡萝卜巡航模式(0)",
+      "cdescr": "胡萝卜巡航时 Parallax 的辅助范围\n0: 原有方式。仅记录 Parallax 结果\n1: 仅加减速\n2: 加减速和转向\n仅在手机模型 Springbock NOO v8 驾驶时有效。将 LFA 按钮模式设为 2 开启胡萝卜巡航，踩油门或刹车即结束。实验功能。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1
     },
     {
       "group": "크루즈",

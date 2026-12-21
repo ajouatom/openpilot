@@ -362,6 +362,23 @@ Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
+### Carrot Cruise Mode (`CarrotCruiseMode`)
+
+How far Parallax helps during Carrot cruise. Experimental; the default is `0`.
+
+- `0`: standard control. What Parallax answers is only kept in the drive log (`modelV2.parallax`).
+- `1`: speed only. It is followed only where it asks for less than the planner, so it never adds acceleration. A stop request from either one is followed.
+- `2`: speed and steering. Parallax's curvature replaces the driving model's; the usual curvature limits still apply.
+
+It works only while all of these hold, and standard control returns the moment one does not:
+
+- the phone model (Jetlink) **Springbock NOO v8** drives
+- Carrot cruise is on (the LFA button with `LfaButtonMode` 2), gear D, calibration finished
+- no gas, brake or soft-hold
+- the phone answers in time (within 0.1 s of a camera frame)
+
+Mode `3` of the original CarrotPilot (automatic selection) is not available yet.
+
 ### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:

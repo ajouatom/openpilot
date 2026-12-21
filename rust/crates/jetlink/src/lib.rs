@@ -11,6 +11,7 @@ pub mod hud;
 pub mod jetson_pick;
 pub mod mobile;
 pub mod model_spec;
+pub mod noo_v8;
 pub mod owner;
 pub mod park;
 pub mod peer;

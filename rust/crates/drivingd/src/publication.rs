@@ -56,12 +56,16 @@ pub struct Output<'a> {
     pub simulation: bool,
     pub dropped: u32,
     pub raw_predictions: Option<&'a [u8]>,
+    /// Replaces the model's own curvature (Springbock NOO v8 in a turn).
+    pub curvature: Option<f64>,
 }
 
 pub struct Messages {
     pub model: capnp::message::Builder<capnp::message::HeapAllocator>,
     pub driving: capnp::message::Builder<capnp::message::HeapAllocator>,
     pub pose: capnp::message::Builder<capnp::message::HeapAllocator>,
+    /// The model's own curvature, before `Output::curvature`.
+    pub model_curvature: f64,
 }
 
 impl Publication {
@@ -75,7 +79,7 @@ impl Publication {
     ) -> Result<Messages, Error> {
         let (lat_action_t, long_action_t) = state.action_times();
         let velocity = f64::from(sources.car.get_v_ego());
-        let action = action::from_plan(
+        let mut action = action::from_plan(
             PlanActionInput {
                 plan: &output.prediction.plan,
                 direct_action: output.prediction.direct_action,
@@ -92,6 +96,10 @@ impl Publication {
                 v_ego_stopping: state.settings.v_ego_stopping,
             },
         );
+        let model_curvature = action.desired_curvature;
+        if let Some(curvature) = output.curvature {
+            action.desired_curvature = curvature;
+        }
         let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {
@@ -152,6 +160,7 @@ impl Publication {
             model,
             driving,
             pose,
+            model_curvature,
         })
     }
 }

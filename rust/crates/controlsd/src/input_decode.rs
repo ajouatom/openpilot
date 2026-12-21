@@ -59,6 +59,7 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         orientation_x: floats(model.get_orientation()?.get_x()?),
         orientation_y: floats(model.get_orientation()?.get_y()?),
         acceleration_y: floats(model.get_acceleration()?.get_y()?),
+        parallax: decode_parallax(model)?,
         ..Model::default()
     };
     if centering {
@@ -87,6 +88,26 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         value.path_y = floats(position.get_y()?);
     }
     Ok(value)
+}
+
+fn decode_parallax(model: log_capnp::model_data_v2::Reader) -> Result<Option<Parallax>, Error> {
+    let action = model.get_action()?;
+    let mode = action.get_parallax_mode();
+    Ok((1..=2).contains(&mode).then(|| Parallax {
+        mode,
+        acceleration: f64::from(action.get_parallax_acceleration()),
+        curvature: f64::from(action.get_parallax_curvature()),
+        stop: action.get_parallax_should_stop(),
+        frame_time: model.get_timestamp_eof(),
+    }))
+}
+
+/// `carrot_cruise.candidate`: published less than 150 ms ago and alive.
+fn recent(topic: &Topic, now: f64) -> bool {
+    topic.valid
+        && topic.alive
+        && topic.log_mono_time != 0
+        && (0. ..0.15).contains(&(now - topic.log_mono_time as f64 * 1e-9))
 }
 
 // Both the stop-object display and coasting depend on a current plan and
@@ -301,6 +322,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             && current_motion(radar_topic, state.frame(), now)
             && state.all_checks(&["longitudinalPlan", "radarState"])?,
         frame: state.frame(),
+        parallax_inputs: recent(state.topic("modelV2")?, now)
+            && recent(plan_topic, now)
+            && recent(state.topic("carState")?, now),
+        now,
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,
         model_time: state.topic("modelV2")?.log_mono_time,

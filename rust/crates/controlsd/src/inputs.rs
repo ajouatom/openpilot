@@ -79,6 +79,19 @@ pub struct Model {
     pub outer_prob: f64,
     pub path_x: Vec<f64>,
     pub path_y: Vec<f64>,
+    /// `action.parallax*`, None in mode 0.
+    pub parallax: Option<Parallax>,
+}
+/// carrot-wip `carrot_cruise.py`: Parallax's request for one model frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parallax {
+    /// CarrotCruiseMode it was made for: 1 speed, 2 speed and steering.
+    pub mode: u8,
+    pub acceleration: f64,
+    pub curvature: f64,
+    pub stop: bool,
+    /// The camera frame it belongs to, monotonic ns.
+    pub frame_time: u64,
 }
 #[derive(Default)]
 pub struct LongPlan {
@@ -169,6 +182,10 @@ pub struct Inputs {
     pub driver_monitoring_alert: u8,
     pub center_to_front_ratio: f64,
     pub plan_age: f64,
+    /// modelV2, longitudinalPlan and carState are valid and under 150 ms old.
+    pub parallax_inputs: bool,
+    /// Monotonic seconds of this control frame.
+    pub now: f64,
     pub frame: i64,
     pub long_time: u64,
     pub model_time: u64,

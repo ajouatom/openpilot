@@ -31,8 +31,10 @@ pub struct NavigationInput {
     params: Option<Params>,
     mode: i64,
     tracker: NavigationInputTracker,
-    /// The map's route when the tracker last ran (carrot: navRoute's id).
+    /// The map's route when the tracker last ran (carrot: navRoute's id),
+    /// and whether the model's map showed it.
     route: Option<u64>,
+    map: bool,
 }
 
 impl NavigationInput {
@@ -53,6 +55,12 @@ impl NavigationInput {
             })
     }
 
+    /// What `update` just returned, with the route it belongs to.
+    pub fn route(&self, command: &[f32; NAVIGATION_LEN]) -> openpilot_parallax::noo::Route {
+        let id = self.route.unwrap_or_default();
+        openpilot_parallax::noo::Route::read(command, id, self.map)
+    }
+
     /// The `NavModelCommand` last read (0 before the first navigation frame).
     pub fn mode(&self) -> i64 {
         self.mode
@@ -62,9 +70,12 @@ impl NavigationInput {
 impl NavigationInput {
     /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists;
     /// with `NavModelCommand` 2 the NOO vector `noo` gives it instead.
+    /// Springbock NOO v8 (`v8`) turns only by carrot's own command, so it
+    /// gets that whatever the setting, which is N16's.
     pub fn update(
         &mut self,
         wanted: bool,
+        v8: bool,
         speed: f64,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
     ) -> Result<[f32; NAVIGATION_LEN], Error> {
@@ -77,7 +88,7 @@ impl NavigationInput {
         if now - self.demand_at >= 1. {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
-            self.mode = self.read_mode();
+            self.mode = if v8 { 1 } else { self.read_mode() };
         }
         if self.mode == 2 {
             self.subscriber = None;
@@ -120,6 +131,7 @@ impl NavigationInput {
         // and wide turns hold 0 m longer while the model has a fresh map.
         let map = route_live(Path::new(MAP_PATH), (now * 1e9) as u64);
         let (route, map_valid) = map.map_or((None, false), |(id, live)| (Some(id), live));
+        self.map = map_valid;
         if route != self.route {
             self.tracker.reset();
             self.route = route;

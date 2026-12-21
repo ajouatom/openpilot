@@ -105,9 +105,12 @@ impl<T: Transport> Client<T> {
     /// though nothing on the comma reads a stateful graph's hidden state.
     fn omitted_hidden(&self) -> Option<[usize; 2]> {
         let contract = self.session_contract();
-        (contract.version == wire::Version::V3 && contract.spec.stateful())
-            .then(|| contract.spec.range("hidden_state").ok())
-            .flatten()
+        // Parallax reads the camera features in it.
+        (contract.version == wire::Version::V3
+            && contract.spec.stateful()
+            && !contract.spec.parallax())
+        .then(|| contract.spec.range("hidden_state").ok())
+        .flatten()
     }
 
     /// HELLO: our identity. Never a model: the App runs the one picked in the

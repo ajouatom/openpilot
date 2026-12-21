@@ -49,6 +49,7 @@ pub fn publish(
             actuators.set_curvature(command.curvature);
             actuators.set_torque(command.torque);
             actuators.set_steering_angle_deg(command.angle);
+            actuators.set_parallax_active(command.parallax);
         }
         cc.set_current_curvature(controls.curvature as f32);
         if let Some(pose) = &controls.pose {
