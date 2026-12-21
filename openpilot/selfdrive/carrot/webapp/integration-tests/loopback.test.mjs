@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -63,7 +63,8 @@ async function exercise(cwd, port, signal) {
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
     // Standalone preflight has no device storage configured.
-    const detached = ['read_preferences', 'update_preferences', 'update_setting',
+    const detached = ['read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
+      'update_setting',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
@@ -115,6 +116,7 @@ async function exercise(cwd, port, signal) {
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/settings/snapshot', 'PATCH', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/web-settings/upload', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/system/update', 'GET', 503, 'UNAVAILABLE'],
@@ -161,6 +163,7 @@ test('empty state: loopback only, health, exclusive binding, shutdown and restar
     await exercise(cwd, port, 'SIGINT');
     assert.deepEqual(readdirSync(cwd), []);
   } finally {
-    rmdirSync(cwd);
+    // A failed assertion can leave the supervisor PID and lock in this test's private directory.
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
