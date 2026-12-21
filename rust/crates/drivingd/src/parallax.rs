@@ -9,7 +9,10 @@ use openpilot_cereal::{
     car_capnp::car_state::{self, GearShifter},
     log_capnp::{event, model_data_v2},
 };
-use openpilot_jetlink::noo_v8::Row;
+use openpilot_jetlink::{
+    noo_v8::Row,
+    parallax_wire::{self, HostAction, HostScene, MotionSample},
+};
 use openpilot_messaging::{
     runtime::SubMaster,
     state::{Options as SubscriberOptions, State, Topic},
@@ -45,10 +48,15 @@ pub struct Frame {
     pub right_hand_drive: bool,
 }
 
+enum Prediction {
+    Local(Forecast, Action, f64),
+    Host(HostAction, Option<HostScene>),
+}
+
 /// What this frame's action takes from Parallax and the NOO.
 #[derive(Default)]
 pub struct Answer {
-    forecast: Option<(Forecast, Action, f64)>,
+    prediction: Option<Prediction>,
     /// The curvature that replaces the model's: the NOO's in a right turn.
     pub noo_curvature: Option<f64>,
     /// The same with Parallax's own curvature in it.
@@ -83,6 +91,17 @@ fn motion_speed(car: car_state::Reader) -> f64 {
 fn steers(mode: u8, section: u8) -> bool {
     mode == 2 || (mode == 3 && matches!(section, 1 | 3))
 }
+fn wire_mode(car: car_state::Reader, mode: u8) -> u8 {
+    if mode == 3 {
+        if matches!(car.get_parallax_auto_state(), 4 | 5) {
+            1
+        } else {
+            2
+        }
+    } else {
+        mode
+    }
+}
 fn engaged(car: car_state::Reader, mode: u8) -> bool {
     let selected = match mode {
         1 | 2 => car.get_carrot_cruise() > 0,
@@ -94,7 +113,8 @@ fn engaged(car: car_state::Reader, mode: u8) -> bool {
 }
 
 pub struct Parallax {
-    context: Context,
+    /// Local Parallax head for phone-side v3 graphs; `None` when Jetson runs the head.
+    context: Option<Context>,
     mic: Option<Microphone>,
     sampler: Option<([usize; 2], Sampler)>,
     /// `controlsState`, read only while this model is connected.
@@ -115,8 +135,17 @@ pub struct Parallax {
 
 impl Parallax {
     pub fn new() -> Result<Self, Error> {
+        Self::with_context(Some(
+            Context::new().map_err(|_| Error::Contract("Parallax weights"))?,
+        ))
+    }
+    /// Host-side Parallax (Jetson v2): comma samples side strips/audio and runs NOO readout.
+    pub fn new_host() -> Result<Self, Error> {
+        Self::with_context(None)
+    }
+    fn with_context(context: Option<Context>) -> Result<Self, Error> {
         Ok(Self {
-            context: Context::new().map_err(|_| Error::Contract("Parallax weights"))?,
+            context,
             mic: None,
             sampler: None,
             controls: SubMaster::for_runtime(&["controlsState"], SubscriberOptions::default())?,
@@ -132,9 +161,11 @@ impl Parallax {
             spent: Duration::ZERO,
         })
     }
-    /// The phone's model starts from an empty history.
+    /// The peer's model starts from an empty history.
     pub fn reset(&mut self) {
-        self.context.reset();
+        if let Some(context) = &mut self.context {
+            context.reset();
+        }
         if let Some(mic) = &mut self.mic {
             mic.reset();
         }
@@ -157,7 +188,9 @@ impl Parallax {
             let next = mode(params);
             if (self.mode == 0) != (next == 0) {
                 self.mic = if next == 0 { None } else { Microphone::open() };
-                self.context.audio = None;
+                if let Some(context) = &mut self.context {
+                    context.audio = None;
+                }
             }
             (self.mode, self.mode_at) = (next, now);
         }
@@ -201,6 +234,67 @@ impl Parallax {
         Ok(self.sample.map(|_| speed))
     }
 
+    /// Encodes motion, side strips, audio and optional NOO v8 route/command
+    /// for a Jetson-hosted Parallax v2 frame (`parallax_wire.py` + `noo_v8.py`).
+    pub fn prepare_host_wire(
+        &mut self,
+        wire_mode_kind: parallax_wire::Mode,
+        car: car_state::Reader,
+        wide: Option<Wide>,
+        navigation: &[f32; openpilot_modeld::navigation::NAVIGATION_LEN],
+        live_route_id: u64,
+    ) -> Result<Vec<f32>, Error> {
+        let started = Instant::now();
+        let mut wire = vec![0.0f32; wire_mode_kind.wire_floats()];
+        if self.mode != 0 {
+            if let Some((frame, motion)) = self.sample {
+                let req_mode = if engaged(car, self.mode) {
+                    wire_mode(car, self.mode)
+                } else {
+                    0
+                };
+                let strips = wide.and_then(|wide| self.strips(&wide));
+                let audio = self.mic.as_mut().and_then(Microphone::read);
+                let audio_ref = audio.as_ref().map(|f| (f.mel(), f.valid()));
+                let sample = MotionSample {
+                    mode: req_mode,
+                    speed: motion.speed as f32,
+                    curvature: motion.curvature as f32,
+                    left_blinker: motion.left_blinker,
+                    right_blinker: motion.right_blinker,
+                    left_blindspot: motion.left_blindspot,
+                    right_blindspot: motion.right_blindspot,
+                    frame_id: frame.id,
+                    eof: frame.eof,
+                };
+                parallax_wire::encode_motion(&mut wire, &sample, strips.as_deref(), audio_ref)?;
+            } else if let Some(mic) = &mut self.mic {
+                mic.discard();
+            }
+        } else if let Some(mic) = &mut self.mic {
+            mic.discard();
+        }
+        if wire_mode_kind.is_noo_v8() {
+            if let Some((_, motion)) = self.sample {
+                parallax_wire::encode_noo(
+                    &mut wire,
+                    Some(motion.speed as f32),
+                    live_route_id,
+                    navigation,
+                )?;
+            } else {
+                parallax_wire::encode_noo(
+                    &mut wire,
+                    None,
+                    0,
+                    &[0.0; openpilot_modeld::navigation::NAVIGATION_LEN],
+                )?;
+            }
+        }
+        self.spent = started.elapsed();
+        Ok(wire)
+    }
+
     /// The head's frame, after the phone got its own: first the camera row
     /// of the frame before (`row`), then this frame. `wanted`: the phone's
     /// model drives, so a forecast can be used.
@@ -210,10 +304,13 @@ impl Parallax {
         wide: Option<Wide>,
         wanted: bool,
     ) -> Result<(), Error> {
+        let Some(context) = &mut self.context else {
+            return Ok(());
+        };
         let started = Instant::now();
         self.forecast = None;
-        self.context.audio = self.mic.as_mut().and_then(Microphone::read);
-        if let Some(pending) = self.context.pending() {
+        context.audio = self.mic.as_mut().and_then(Microphone::read);
+        if let Some(pending) = context.pending() {
             match row.filter(|row| u64::from(row.frame) == pending) {
                 Some(row) => {
                     self.missed = 0;
@@ -221,31 +318,32 @@ impl Parallax {
                     let (hidden, vision) = rows.ok_or(Error::Contract("Parallax row"))?;
                     // A bad row restarts the history; the model's own check
                     // of the same row decides about the frame.
-                    let _ = self.context.finish(hidden, vision);
+                    let _ = context.finish(hidden, vision);
                 }
                 None => {
                     self.missed += 1;
                     if self.missed > 2 {
-                        self.context.reset();
+                        context.reset();
                     } else {
-                        self.context.finish_missing();
+                        context.finish_missing();
                     }
                 }
             }
         }
         if self.mode == 0 {
-            self.context.reset();
+            context.reset();
         } else if let Some((frame, motion)) = self.sample {
-            if let Some(strips) = wide.and_then(|wide| self.strips(&wide)) {
-                self.context.add_strips(frame.id.into(), strips);
+            let strips = wide.and_then(|wide| self.strips(&wide));
+            let context = self.context.as_mut().expect("local Parallax context");
+            if let Some(strips) = strips {
+                context.add_strips(frame.id.into(), strips);
             }
-            self.forecast = self
-                .context
+            self.forecast = context
                 .begin(frame.id.into(), frame.eof, motion, wanted && self.mode != 0)
                 .ok()
                 .flatten();
         } else {
-            self.context.reset();
+            context.reset();
         }
         self.spent = started.elapsed();
         Ok(())
@@ -272,7 +370,7 @@ impl Parallax {
         sampler.extract(wide.luma, wide.stride, wide.width, wide.height)
     }
 
-    /// The NOO's steering read-out on the row the phone's model just drove
+    /// The NOO's steering read-out on the row the peer's model just drove
     /// with, and Parallax's forecast for the frame.
     pub fn answer(
         &mut self,
@@ -292,6 +390,32 @@ impl Parallax {
             (self.alone, self.both) = Default::default();
             return Ok(answer);
         };
+        if self.context.is_none() {
+            let (host_action, host_scene) = parallax_wire::parse_reply(&row.values)?;
+            if noo {
+                let own = host_action
+                    .filter(|action| action.actual_mode == 2)
+                    .map(|action| f64::from(action.curvature));
+                let select = |readout: &mut Readout, own| {
+                    readout.select(
+                        frame.id.into(),
+                        frame.eof,
+                        motion.speed,
+                        motion.curvature,
+                        &row.values,
+                        own,
+                        route.active(),
+                    )
+                };
+                answer.noo_curvature = select(&mut self.alone, None);
+                answer.steering = select(&mut self.both, own);
+            }
+            let expected = wire_mode(car, self.mode);
+            answer.prediction = host_action
+                .filter(|action| self.mode != 0 && action.actual_mode == expected)
+                .map(|action| Prediction::Host(action, host_scene));
+            return Ok(answer);
+        }
         let forecast = self
             .forecast
             .take()
@@ -322,7 +446,7 @@ impl Parallax {
             answer.noo_curvature = select(&mut self.alone, None);
             answer.steering = select(&mut self.both, own);
         }
-        answer.forecast = forecast;
+        answer.prediction = forecast.map(|(f, a, s)| Prediction::Local(f, a, s));
         Ok(answer)
     }
 
@@ -346,7 +470,7 @@ impl Parallax {
         } else {
             0
         };
-        let request = answer.forecast.as_ref().filter(|_| {
+        let request = answer.prediction.as_ref().filter(|_| {
             self.mode != 0
                 && self.sample.is_some_and(|(frame, _)| {
                     (0. ..0.15).contains(&(now - frame.eof as f64 * 1e-9))
@@ -377,14 +501,18 @@ impl Parallax {
                 probability: f64::from(prediction.lane_prob[3].max(prediction.lane_prob[5])),
             }),
         );
-        if let Some((_, own, _)) = request {
+        if let Some(pred) = request {
+            let (accel, own_curvature, should_stop) = match pred {
+                Prediction::Local(_, own, _) => (own.acceleration, own.curvature, own.should_stop),
+                Prediction::Host(own, _) => (own.acceleration, own.curvature, own.should_stop),
+            };
             let mut action = model.reborrow().get_action()?;
             action.set_parallax_mode(self.mode);
-            action.set_parallax_acceleration(own.acceleration);
+            action.set_parallax_acceleration(accel);
             action.set_parallax_section(section);
-            action.set_parallax_should_stop(own.should_stop && !matches!(section, 4 | 5));
+            action.set_parallax_should_stop(should_stop && !matches!(section, 4 | 5));
             if steers(self.mode, section) {
-                let curvature = answer.steering.unwrap_or_else(|| f64::from(own.curvature));
+                let curvature = answer.steering.unwrap_or_else(|| f64::from(own_curvature));
                 action.set_parallax_curvature((curvature + correction) as f32);
             }
         }
@@ -397,48 +525,81 @@ impl Parallax {
         out.set_noo_active(answer.noo_curvature.is_some());
         out.set_noo_curvature(answer.noo_curvature.unwrap_or_default() as f32);
         out.set_execution_ms((self.spent.as_secs_f64() * 1e3) as f32);
-        let Some((forecast, own, speed)) = &answer.forecast else {
-            return Ok(());
-        };
-        if let Some(scene) = forecast.output.scene.as_ref().filter(|_| request.is_some()) {
-            let mut display = out.reborrow().init_scene();
-            display.set_x(&[0., 6.75, 18.75, 36.75, 60.75][..])?;
-            display.set_lane_lines_y(&scene.lane[..20])?;
-            display.set_lane_line_stds(&scene.lane[20..40])?;
-            display.set_lane_line_probs(&scene.probability[..])?;
-            display.set_road_edges_y(&scene.lane[40..50])?;
-            display.set_road_edge_stds(&scene.lane[50..])?;
-            let mut leads = display.init_leads(3);
-            for (i, values) in scene.leads.iter().enumerate() {
-                let mut lead = leads.reborrow().get(i as u32);
-                lead.set_prob(values[0]);
-                lead.set_t(&[0., 2., 4., 6., 8., 10.][..])?;
-                let axis = |k: usize, offset: f32| -> [f32; 6] {
-                    std::array::from_fn(|j| values[1 + j * 4 + k] + offset)
-                };
-                lead.set_x(&axis(0, 0.)[..])?;
-                lead.set_y(&axis(1, 0.)[..])?;
-                lead.set_v(&axis(2, *speed as f32)[..])?;
-                lead.set_a(&axis(3, 0.)[..])?;
+        match &answer.prediction {
+            None => return Ok(()),
+            Some(Prediction::Host(own, scene)) => {
+                if let Some(scene) = scene.as_ref().filter(|_| request.is_some()) {
+                    let mut display = out.reborrow().init_scene();
+                    display.set_x(&scene.x[..])?;
+                    display.set_lane_lines_y(&scene.lane_y[..])?;
+                    display.set_lane_line_stds(&scene.lane_std[..])?;
+                    display.set_lane_line_probs(&scene.lane_prob[..])?;
+                    display.set_road_edges_y(&scene.edge_y[..])?;
+                    display.set_road_edge_stds(&scene.edge_std[..])?;
+                    let mut leads = display.init_leads(3);
+                    for (i, &prob) in scene.lead_prob.iter().enumerate() {
+                        let mut lead = leads.reborrow().get(i as u32);
+                        lead.set_prob(prob);
+                        lead.set_t(&[0., 2., 4., 6., 8., 10.][..])?;
+                        let base = i * 24;
+                        let axis = |k: usize| -> [f32; 6] {
+                            std::array::from_fn(|j| scene.lead[base + j * 4 + k])
+                        };
+                        lead.set_x(&axis(0)[..])?;
+                        lead.set_y(&axis(1)[..])?;
+                        lead.set_v(&axis(2)[..])?;
+                        lead.set_a(&axis(3)[..])?;
+                    }
+                }
+                out.set_head(parallax_wire::HEAD_NAME);
+                out.set_acceleration(own.acceleration);
+                out.set_curvature(own.curvature);
+                out.set_should_stop(own.should_stop);
+                return Ok(());
+            }
+            Some(Prediction::Local(forecast, own, speed)) => {
+                if let Some(scene) = forecast.output.scene.as_ref().filter(|_| request.is_some()) {
+                    let mut display = out.reborrow().init_scene();
+                    display.set_x(&[0., 6.75, 18.75, 36.75, 60.75][..])?;
+                    display.set_lane_lines_y(&scene.lane[..20])?;
+                    display.set_lane_line_stds(&scene.lane[20..40])?;
+                    display.set_lane_line_probs(&scene.probability[..])?;
+                    display.set_road_edges_y(&scene.lane[40..50])?;
+                    display.set_road_edge_stds(&scene.lane[50..])?;
+                    let mut leads = display.init_leads(3);
+                    for (i, values) in scene.leads.iter().enumerate() {
+                        let mut lead = leads.reborrow().get(i as u32);
+                        lead.set_prob(values[0]);
+                        lead.set_t(&[0., 2., 4., 6., 8., 10.][..])?;
+                        let axis = |k: usize, offset: f32| -> [f32; 6] {
+                            std::array::from_fn(|j| values[1 + j * 4 + k] + offset)
+                        };
+                        lead.set_x(&axis(0, 0.)[..])?;
+                        lead.set_y(&axis(1, 0.)[..])?;
+                        lead.set_v(&axis(2, *speed as f32)[..])?;
+                        lead.set_a(&axis(3, 0.)[..])?;
+                    }
+                }
+                out.set_head(NAME);
+                out.set_source_frame_id(forecast.source_frame as u32);
+                out.set_acceleration(own.acceleration);
+                out.set_curvature(own.curvature);
+                out.set_should_stop(own.should_stop);
+                let plan = forecast.output.plan(*speed as f32);
+                let column = |c: usize| -> [f32; HORIZONS] { std::array::from_fn(|i| plan[i][c]) };
+                out.set_t(&column(0)[..])?;
+                out.set_x(&column(1)[..])?;
+                out.set_y(&column(2)[..])?;
+                out.set_v(&column(3)[..])?;
+                out.set_a(&column(4)[..])?;
+                out.set_heading(&column(5)[..])?;
+                let lamp =
+                    |side: usize| -> [f32; 6] { forecast.output.blinkers.map(|both| both[side]) };
+                out.set_left_blinker(&lamp(0)[..])?;
+                out.set_right_blinker(&lamp(1)[..])?;
+                return Ok(());
             }
         }
-        out.set_head(NAME);
-        out.set_source_frame_id(forecast.source_frame as u32);
-        out.set_acceleration(own.acceleration);
-        out.set_curvature(own.curvature);
-        out.set_should_stop(own.should_stop);
-        let plan = forecast.output.plan(*speed as f32);
-        let column = |c: usize| -> [f32; HORIZONS] { std::array::from_fn(|i| plan[i][c]) };
-        out.set_t(&column(0)[..])?;
-        out.set_x(&column(1)[..])?;
-        out.set_y(&column(2)[..])?;
-        out.set_v(&column(3)[..])?;
-        out.set_a(&column(4)[..])?;
-        out.set_heading(&column(5)[..])?;
-        let lamp = |side: usize| -> [f32; 6] { forecast.output.blinkers.map(|both| both[side]) };
-        out.set_left_blinker(&lamp(0)[..])?;
-        out.set_right_blinker(&lamp(1)[..])?;
-        Ok(())
     }
 }
 

@@ -209,9 +209,9 @@ pub fn run(
     let mut external =
         openpilot_jetlink::runtime::Runtime::new(Path::new("/dev/shm/carrot-jetlink.sock"))?;
     let mut external_stored = None;
-    // Carrot's Springbock with Parallax, while the phone runs it.
+    // Carrot's Springbock with Parallax: local head for phone v3, host head for Jetson v2.
     let mut parallax: Option<Parallax> = None;
-    let mut parallax_connected = false;
+    let mut parallax_kind: Option<bool> = None;
     let mut external_display = jetlink::ModelStatusWriter::new(std::path::Path::new(
         openpilot_jetlink::status::MODEL_STATUS,
     ));
@@ -387,11 +387,23 @@ pub fn run(
         if let Some(model) = usb_navigation {
             model.set_navigation(&navigation)?;
         }
-        if parallax_connected != external.parallax_model() {
-            parallax_connected = external.parallax_model();
+        let desired_parallax = if external.host_parallax().is_some() {
+            Some(true)
+        } else if external.parallax_model() {
+            Some(false)
+        } else {
+            None
+        };
+        if parallax_kind != desired_parallax {
+            parallax_kind = desired_parallax;
             parallax = None;
-            if parallax_connected {
-                match Parallax::new() {
+            if let Some(host) = parallax_kind {
+                let created = if host {
+                    Parallax::new_host()
+                } else {
+                    Parallax::new()
+                };
+                match created {
                     Ok(ready) => parallax = Some(ready),
                     Err(error) => {
                         logger.emit(
@@ -404,6 +416,7 @@ pub fn run(
         }
         let calibrated = calibration.angles();
         let mut turn = openpilot_jetlink::noo_v8::Turn::default();
+        let mut host_parallax_tail = None;
         if let Some(parallax) = &mut parallax {
             let speed = parallax.observe(
                 &subscribers.state,
@@ -427,6 +440,33 @@ pub fn run(
                 turn.speed = speed.unwrap_or_default();
                 turn.route = navigation_input.route(&navigation);
             }
+            if let Some(mode) = external.host_parallax() {
+                let layout = extra_frame.buffer.layout;
+                let wide = calibrated.map(|rpy| parallax::Wide {
+                    luma: extra_frame.buffer.bytes(),
+                    stride: layout.stride,
+                    width: layout.width,
+                    height: layout.height,
+                    rpy,
+                });
+                let live_route_id = if mode.is_noo_v8() {
+                    openpilot_mapsd::output::route_live(
+                        Path::new(openpilot_mapsd::output::PATH),
+                        (inference_started * 1e9) as u64,
+                    )
+                    .filter(|&(_, live)| live)
+                    .map_or(0, |(id, _)| id)
+                } else {
+                    0
+                };
+                host_parallax_tail = Some(parallax.prepare_host_wire(
+                    mode,
+                    sources.car,
+                    wide,
+                    &navigation,
+                    live_route_id,
+                )?);
+            }
         }
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
@@ -440,6 +480,7 @@ pub fn run(
                 action: [lateral as f32, longitudinal as f32],
                 navigation,
                 turn,
+                host_parallax_tail,
             },
             || {
                 runtime
@@ -457,20 +498,22 @@ pub fn run(
         // meanwhile and is cleared before its next run.
         let external_frame = external.awaiting_frame() && !runtime.uses_usb();
         if let Some(parallax) = &mut parallax {
-            // Runs while the phone has this frame, on the features of the
-            // frame before.
             if external.status.decision.reset_required {
                 parallax.reset();
             }
-            let layout = extra_frame.buffer.layout;
-            let wide = calibrated.map(|rpy| parallax::Wide {
-                luma: extra_frame.buffer.bytes(),
-                stride: layout.stride,
-                width: layout.width,
-                height: layout.height,
-                rpy,
-            });
-            parallax.step(external.take_row(), wide, external_frame)?;
+            if external.host_parallax().is_none() {
+                // Local head (phone v3): runs while the phone has this frame, on
+                // the features of the frame before.
+                let layout = extra_frame.buffer.layout;
+                let wide = calibrated.map(|rpy| parallax::Wide {
+                    luma: extra_frame.buffer.bytes(),
+                    stride: layout.stride,
+                    width: layout.width,
+                    height: layout.height,
+                    rpy,
+                });
+                parallax.step(external.take_row(), wide, external_frame)?;
+            }
         }
         let prediction = if external_frame {
             internal_stale = true;
