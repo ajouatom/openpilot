@@ -8,9 +8,9 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-STANDARD_CAPABILITY = 'carrot_parallax_v422_bsd'
-NOO_CAPABILITY = 'carrot_springbock_noo_v8_px422_bsd'
-WEIGHTS_SHA = 'a2d28a0e936c8de01b6d3f56378ec3ac31a79638b6229abf8743269e46c067e4'
+STANDARD_CAPABILITY = 'carrot_parallax_v425_bsd'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px425_bsd'
+WEIGHTS_SHA = 'c5948989a75a00e18eb7c221c87f2191f23b9766f0aa95ba4cfca67be96abc75'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 
@@ -133,7 +133,7 @@ class HostPolicy:
     from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
     from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
     if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
-      raise ValueError('Parallax V4.2.2 weights do not match the USB policy')
+      raise ValueError('Parallax V4.2.5 weights do not match the USB policy')
     self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
@@ -170,7 +170,7 @@ class HostPolicy:
       strips, audio = sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
-      # V4.2.2 forecasts from the preceding real frame. Finish this frame only
+      # V4.2.5 forecasts from the preceding real frame. Finish this frame only
       # after Springbock has returned its validated, unmodified camera row.
       self.runner.set_blindspot(int(signals) & 4, int(signals) & 8)
       pred = self.runner.begin(frame, eof, speed, curvature, bool(int(signals) & 1), bool(int(signals) & 2),
