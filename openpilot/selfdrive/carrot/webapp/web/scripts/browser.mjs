@@ -21,6 +21,7 @@ import { systemTrial, checkSystem, checkUnsupportedSystem } from './system-brows
 import { updateTrial, checkUpdate, checkUnsupportedUpdate } from './update-browser.mjs';
 import { checkNotifications } from './notification-browser.mjs';
 import { checkPreferences } from './preferences-browser.mjs';
+import { checkVision } from './vision-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -426,6 +427,7 @@ try {
     await page.goto(base + '/settings');
     await checkProfiles(page, profiles, labels, checkAccessibility);
     await checkStock(page, base, stock, checkAccessibility);
+    await checkVision(page, base, checkAccessibility);
     await checkVehicle(page, base, vehicle, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();

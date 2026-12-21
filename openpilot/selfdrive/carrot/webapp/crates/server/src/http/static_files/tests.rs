@@ -77,6 +77,14 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("img-src 'self' blob:;"));
     assert!(csp.contains("script-src 'self';") && !csp.contains("unsafe-inline"));
+    for method in ["GET", "HEAD"] {
+        let (headers, _) = send(&app, request(method, "/xiaoge?lang=ko&v=1"), 302).await;
+        assert_eq!(headers[header::LOCATION], "/xiaoge/?lang=ko&v=1");
+        let (headers, page) = send(&app, request(method, "/xiaoge/?lang=ko"), 200).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(page, if method == "HEAD" { "" } else { "web" });
+    }
+    send(&app, request("GET", "/xiaoge/api/unknown"), 404).await;
     assert_eq!(
         send(&app, request("GET", "/intro/review"), 200).await.1,
         "intro"

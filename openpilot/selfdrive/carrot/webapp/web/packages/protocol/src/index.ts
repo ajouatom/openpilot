@@ -6,6 +6,10 @@ export { readJobs } from './jobs.ts';
 export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';
 export { connectStream, expireStream, reduceStream, type StreamState, type StreamTopic } from './stream.ts';
+export {
+  clearVisionConfig, saveVisionConfig, saveVisionSettings, visionConfig, visionFailure, visionSnapshot, visionStatus,
+  type VisionConfig, type VisionPoint, type VisionSettings, type VisionStatus,
+} from './vision.ts';
 export type { operations, paths } from './schema.ts';
 export type StreamFrame = components['schemas']['StreamFrame'];
 export type StateTopic = components['schemas']['StateTopic'];

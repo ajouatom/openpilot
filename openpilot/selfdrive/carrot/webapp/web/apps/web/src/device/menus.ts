@@ -9,6 +9,7 @@ export { gitToolsPath };
 
 const ko = {
   ...koShell,
+  vision: 'ONNX 진단',
   setupFirst: '초기 설정', searchMenus: '메뉴와 설정 검색', update: '업데이트', git: '고급 Git',
   models: '모델·eGPU', backup: '백업·복원', diagnostics: '진단·연결', danger: '전원·초기화',
   bluetooth: '블루투스 리모컨', assistant: '원격 지원', obd: 'OBD 진단',
@@ -19,6 +20,7 @@ const ko = {
 type Labels = Record<keyof typeof ko, string>;
 const en: Labels = {
   ...enShell,
+  vision: 'ONNX diagnostics',
   setupFirst: 'Initial setup', searchMenus: 'Search menus and settings', update: 'Updates', git: 'Advanced Git',
   models: 'Models and eGPU', backup: 'Backup and restore', diagnostics: 'Diagnostics and connections',
   danger: 'Power and reset', bluetooth: 'Bluetooth remote', assistant: 'Remote support',
@@ -29,6 +31,7 @@ const en: Labels = {
 };
 const zh: Labels = {
   ...zhShell,
+  vision: 'ONNX 诊断',
   setupFirst: '初始设置', searchMenus: '搜索菜单和设置', update: '更新', git: '高级 Git',
   models: '模型和 eGPU', backup: '备份和还原', diagnostics: '诊断与连接', danger: '电源和重置',
   bluetooth: '蓝牙遥控器', assistant: '远程支持', obd: 'OBD 诊断',
@@ -48,6 +51,7 @@ export const auditHref = '/settings?panel=fingerprint';
 export const profilesHref = '/settings?profiles=1';
 export const favoritesHref = '/settings?group=__favorites';
 export const infoHref = '/system?panel=info';
+export const visionPath = '/xiaoge/';
 const systemNavi = '/navigation?from=system';
 
 const children = (parent: string, links: Record<string, keyof Labels>): Menu[] =>
@@ -71,6 +75,7 @@ const menus: readonly Menu[] = [
   { href: systemNavi, labelKey: 'driveNaviTitle', parent: '/system/diagnostics' },
   ...children('/logs', { '?filter=dashcam': 'logsFilterDashcam', '?filter=screen': 'logsFilterScreen' }),
   ...systemGroups.flatMap(group => group.items),
+  { href: visionPath, labelKey: 'vision', parent: '/system/models' },
   { href: gitToolsPath, labelKey: 'git', parent: '/system/update' },
   ...children('/system/diagnostics', { '/bluetooth': 'bluetooth', '/obd': 'obd', '/assistant': 'assistant' }),
 ];
@@ -120,7 +125,8 @@ const normalize = (value: string) => value.toLowerCase().replace(/[\s·]/g, '');
 const index = [...shortcuts, ...menus.filter(item => item.href !== systemNavi)].map(item => ({
   item,
   names: Object.values(labels).map(copy => normalize(copy[item.labelKey]
-    + (item.labelKey === 'setupDevice' ? ' ' + copy.setupDeviceDetails : ''))),
+    + (item.labelKey === 'setupDevice' ? ' ' + copy.setupDeviceDetails : '')
+    + (item.href === visionPath ? ' xiaoge' : ''))),
 }));
 
 export function searchMenus(search: string) {

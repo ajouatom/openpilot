@@ -6,6 +6,7 @@ mod static_files;
 mod stream;
 mod system;
 mod update;
+mod vision;
 use crate::jobs::JobStore;
 #[cfg(unix)]
 pub use crate::settings::network::NetworkSource;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use stream::*;
 use system::*;
 use update::*;
+pub use vision::VisionRelay;
 
 use axum::{
     Extension, Json, Router,
@@ -256,6 +258,7 @@ pub fn router_with_services(
         PreferencesRoot::new(data_root, false),
         source,
         telemetry,
+        None,
     )
 }
 
@@ -271,6 +274,8 @@ pub struct HostSources {
     pub popular: Option<PopularConfig>,
     pub network: Option<NetworkSource>,
     pub guide: Option<carrot_platform::TrainingGuide>,
+    /// Only a host with an explicit diagnostic source can reach the local service.
+    pub vision: Option<VisionRelay>,
     pub system: Option<crate::system::SystemSource>,
     /// Without the shared lock path, the checkout is read-only.
     pub repository: Option<std::path::PathBuf>,
@@ -332,6 +337,7 @@ pub fn router_with_maintenance(
             PreferencesRoot::new(data_root, sources.write_preferences),
             source,
             telemetry,
+            sources.vision,
         ),
         automatic,
     )
@@ -343,9 +349,11 @@ fn assemble(
     preferences: PreferencesRoot,
     source: SettingsSource,
     telemetry: crate::telemetry::Telemetry,
+    vision: Option<VisionRelay>,
 ) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
+        .merge(vision::routes(&access, vision))
         .merge(static_files::routes(&access))
         .layer(Extension(preferences))
         .layer(Extension(source))

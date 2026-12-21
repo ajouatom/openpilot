@@ -7,6 +7,7 @@ import { copy } from '../apps/web/src/device/settings/labels.ts';
 import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
 import { labels as updateLabels } from '../apps/web/src/device/update/labels.ts';
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
+import { visionConfigFixture, visionStatusFixture } from '../packages/protocol/test/vision-fixture.mjs';
 import { exercisePreferences } from './preferences-browser.mjs';
 
 const [baseURL, phase = 'check'] = process.argv.slice(2);
@@ -32,6 +33,7 @@ try {
 
   if (phase === 'check') {
     await guide(first);
+    await vision(first);
     await settings(first, await context.newPage(), api);
     await checkUpdate(first, api);
   } else {
@@ -60,6 +62,60 @@ async function guide(page) {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), url), false);
+}
+
+async function vision(page) {
+  const response = async (path, method = 'GET') => {
+    const url = baseURL + '/xiaoge/api/' + path;
+    const result = await page.waitForResponse(r => r.url() === url && r.request().method() === method);
+    assert.equal(result.status(), 200, method + ' ' + path);
+    return result;
+  };
+  const [frame, navigation] = await Promise.all([
+    response('snapshot?stream=wide'), page.goto('/xiaoge?lang=ko'),
+  ]);
+  assert.equal(navigation.url(), baseURL + '/xiaoge/?lang=ko');
+  const jpeg = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
+  assert.equal(frame.headers()['content-type'], 'image/jpeg');
+  assert.equal(frame.headers()['content-length'], String(jpeg.length));
+  assert.deepEqual(await frame.body(), jpeg);
+  const panel = page.locator('main .device-vision[data-state=ready]');
+  const src = await panel.locator('.device-vision__frame img').evaluate(async img => { await img.decode(); return img.src; });
+  assert.ok(src.startsWith('blob:'));
+
+  await panel.locator('.device-vision__tune').click();
+  const tuning = page.locator('dialog.vision-tuning[open]');
+  await tuning.locator('.cw-number-field__btn').nth(1).click();
+  const [settings] = await Promise.all([
+    response('settings', 'POST'), tuning.locator('.cw-dialog__foot .cw-btn--primary').click(),
+  ]);
+  const threshold = (Math.round(visionStatusFixture().threshold * 100) + 1) / 100;
+  assert.deepEqual(settings.request().postDataJSON(), { threshold });
+  assert.equal((await settings.json()).threshold, threshold);
+  await tuning.waitFor({ state: 'hidden' });
+
+  const original = visionConfigFixture();
+  const [config] = await Promise.all([response('config'), panel.locator('.device-vision__edit').click()]);
+  assert.deepEqual(await config.json(), original);
+  const points = page.locator('.vision-editor__scene g[data-active=true] rect');
+  await points.first().waitFor();
+  assert.equal(await points.count(), original.poly_left.length);
+  await page.locator('.vision-editor__add').click();
+  const [saved] = await Promise.all([response('config', 'POST'), page.locator('.vision-editor__save').click()]);
+  const edited = await saved.json();
+  assert.equal(edited.poly_left.length, original.poly_left.length + 1);
+  assert.deepEqual(edited.poly_right, original.poly_right);
+  await page.locator('.vision-editor__reset').click();
+  const [deleted, restored] = await Promise.all([
+    response('config', 'DELETE'), response('config'), page.locator('.vision-editor__confirm').click(),
+  ]);
+  assert.deepEqual(await deleted.json(), { success: true });
+  assert.deepEqual(await restored.json(), original);
+  await page.locator('.vision-editor__reset:enabled').waitFor();
+  assert.equal(await points.count(), original.poly_left.length);
+  await page.keyboard.press('Escape');
+  await page.locator('.vision-editor').waitFor({ state: 'hidden' });
+  console.log('Host browser passed: ONNX relay, JPEG, threshold and region save/restore');
 }
 
 async function settings(first, second, api) {

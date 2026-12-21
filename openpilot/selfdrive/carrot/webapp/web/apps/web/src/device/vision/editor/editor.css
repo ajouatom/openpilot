@@ -1,0 +1,108 @@
+@layer cw.patterns {
+  .vision-editor-dialog .cw-dialog__body {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+  }
+
+  .vision-editor {
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+
+  .vision-editor__workspace:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+  }
+
+  .vision-editor__frame {
+    position: relative;
+    background: var(--cw-bg-inset);
+    overflow: hidden;
+    border-radius: var(--cw-radius-lg);
+    user-select: none;
+  }
+
+  .vision-editor__frame img {
+    display: block;
+    width: 100%;
+  }
+
+  .vision-editor__scene {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: pinch-zoom;
+    cursor: crosshair;
+    color: var(--cw-fg-default);
+  }
+
+  .vision-editor__scene [data-active] {
+    color: var(--cw-accent-bg-default);
+  }
+
+  .vision-editor__tools, .vision-editor__row, .vision-editor__status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cw-space-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vision-editor__tools {
+    justify-content: space-between;
+  }
+
+  .vision-editor__row {
+    min-width: 0;
+  }
+
+  .vision-editor__up {
+    transform: rotate(180deg);
+  }
+
+  .vision-editor__reset {
+    justify-self: start;
+  }
+
+  .vision-editor__status {
+    flex: 1 1 12rem;
+    overflow-wrap: anywhere;
+  }
+
+  .vision-editor__status:empty {
+    display: none;
+  }
+
+  .vision-editor__status[data-failed] {
+    color: var(--cw-status-danger-fg);
+  }
+
+  @media (max-height: 34rem) {
+    @container (min-width: 35rem) {
+      .vision-editor__workspace:not([hidden]) {
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      }
+
+      .vision-editor__frame {
+        grid-column: 1;
+        grid-row: 1 / span 4;
+        align-self: start;
+        position: sticky;
+        top: 0;
+      }
+    }
+  }
+
+  @container (max-width: 25rem) {
+    .vision-editor__row {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .vision-editor__row .cw-btn {
+      flex-grow: 1;
+    }
+  }
+}

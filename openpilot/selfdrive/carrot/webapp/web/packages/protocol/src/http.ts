@@ -49,7 +49,7 @@ export function send(url: URL, method: Method, body?: unknown, signal = AbortSig
 }
 
 // Check the prefix even when split across chunks and never retain more than the limit.
-async function readBytes(response: Response, signal: AbortSignal, limit: number, signature: number[] = []) {
+export async function readBytes(response: Response, signal: AbortSignal, limit: number, signature: number[] = []) {
   signal.throwIfAborted();
   if (!response.body) throw new HttpError('invalid', response.status);
   const bytes = new Uint8Array(limit);
@@ -74,8 +74,7 @@ async function readBytes(response: Response, signal: AbortSignal, limit: number,
   }
 }
 
-async function checkResponse(response: Response, expectedStatus: number, signal: AbortSignal) {
-  const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+async function checkResponse(response: Response, mime: string | undefined, expectedStatus: number, signal: AbortSignal) {
   const { status } = response;
   if (!response.ok) {
     // A proxy can replace or drop the body. The HTTP status still carries the conflict.
@@ -94,7 +93,6 @@ async function checkResponse(response: Response, expectedStatus: number, signal:
     throw new HttpError('http', status);
   }
   if (status !== expectedStatus) throw new HttpError('invalid', status);
-  return mime;
 }
 
 type RequestOptions = {
@@ -102,11 +100,22 @@ type RequestOptions = {
   path?: Record<string, string | number>; query?: Record<string, string | number | boolean>;
 };
 
-/** One request, including body consumption. A missing reply never authorizes replaying a change. */
+type Decoder<T> = (response: Response, mime: string | undefined, signal: AbortSignal) => Promise<T>;
+
 async function request<T>(method: Method, route: keyof paths, options: RequestOptions,
-  decode: (response: Response, mime: string | undefined, signal: AbortSignal) => Promise<T>) {
+  decode: Decoder<T>) {
   const url = endpoint(route, options.path);
   for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, String(value));
+  return exchange(method, url, options, async (response, mime, signal) => {
+    await checkResponse(response, mime, options.expectedStatus ?? 200, signal);
+    signal.throwIfAborted();
+    return decode(response, mime, signal);
+  });
+}
+
+/** One request, including body consumption. A missing reply never authorizes replaying a change. */
+export async function exchange<T>(method: Method, url: URL,
+  options: Pick<RequestOptions, 'signal' | 'timeoutMs' | 'body'>, decode: Decoder<T>) {
   const controller = new AbortController();
   const { signal } = controller;
   const cancel = () => {
@@ -120,7 +129,7 @@ async function request<T>(method: Method, route: keyof paths, options: RequestOp
   let response: Response | undefined;
   try {
     response = await send(url, method, options.body, signal);
-    const mime = await checkResponse(response, options.expectedStatus ?? 200, signal);
+    const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
     signal.throwIfAborted();
     const data = await decode(response, mime, signal);
     signal.throwIfAborted();
@@ -159,16 +168,20 @@ const downloads = {
 };
 
 export function apiBlob<P extends BinaryRoute>(route: P, options: Options<paths[P]['get']>): Promise<Blob> {
-  const format = downloads[route];
-  return request('get', route, options, async (response, mime, signal) => {
-    const declared = response.headers.get('content-length');
-    const length = Number(declared);
-    if (mime !== format.mime || !declared || !/^\d+$/.test(declared)
-      || length < format.signature.length || length > format.maxBytes) throw new HttpError('invalid', response.status);
-    const bytes = await readBytes(response, signal, length, format.signature);
-    if (bytes.length !== length) throw new HttpError('invalid', response.status);
-    return new Blob([bytes], { type: mime });
-  });
+  return request('get', route, options, (response, mime, signal) => readBlob(response, mime, signal, downloads[route]));
+}
+
+export async function readBlob(response: Response, mime: string | undefined, signal: AbortSignal,
+  format: { mime: string; maxBytes: number; signature: number[]; trailer?: number[] }): Promise<Blob> {
+  const declared = response.headers.get('content-length');
+  const length = Number(declared);
+  const { signature, trailer = [] } = format;
+  if (mime !== format.mime || !declared || !/^\d+$/.test(declared)
+    || length < signature.length + trailer.length || length > format.maxBytes) throw new HttpError('invalid', response.status);
+  const bytes = await readBytes(response, signal, length, signature);
+  if (bytes.length !== length || trailer.some((byte, i) => byte !== bytes[length - trailer.length + i]))
+    throw new HttpError('invalid', response.status);
+  return new Blob([bytes], { type: mime });
 }
 
 export async function guidePageBlob(page: number, signal: AbortSignal): Promise<Blob> {

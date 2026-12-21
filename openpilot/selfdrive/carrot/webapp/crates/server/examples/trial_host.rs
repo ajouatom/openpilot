@@ -4,7 +4,7 @@
 async fn main() -> std::io::Result<()> {
     use carrot_protocol::jobs::JobKind;
     use carrot_web::{
-        http::{Access, HostSources, SettingsRoot, router_with_maintenance},
+        http::{Access, HostSources, SettingsRoot, VisionRelay, router_with_maintenance},
         jobs::{JobStore, Submission},
     };
     use std::{env, io};
@@ -44,6 +44,12 @@ async fn main() -> std::io::Result<()> {
         _ => return Err(io::Error::other("expected seed, read, brightness or full")),
     };
     let full = mode == "full";
+    let vision = match (full, env::args().nth(2)) {
+        (true, Some(port)) => Some(VisionRelay::loopback(
+            port.parse().map_err(io::Error::other)?,
+        )),
+        _ => None,
+    };
     let jobs = if full {
         JobStore::open(&ledger)
     } else {
@@ -51,6 +57,7 @@ async fn main() -> std::io::Result<()> {
     }
     .unwrap();
     let sources = HostSources {
+        vision,
         guide: Some(carrot_platform::TrainingGuide::open(&root.join("training")).unwrap()),
         repository: Some(root.join("checkout")),
         repository_lock: full.then(|| root.join("git.lock")),

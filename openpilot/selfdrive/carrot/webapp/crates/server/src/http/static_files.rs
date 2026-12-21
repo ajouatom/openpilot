@@ -90,6 +90,14 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
     let mut app = Router::new();
     for (name, paths) in [("index.html", WEB), ("intro.html", INTRO)] {
         let bytes = snapshot(root, name, &mut remaining)?;
+        if name == "index.html" {
+            app = app
+                .route("/xiaoge", access.guard(Policy::Read, get(vision_redirect)))
+                .route(
+                    "/xiaoge/",
+                    resource(access, bytes.clone(), HTML, "no-store"),
+                );
+        }
         let page = resource(access, bytes, HTML, REVALIDATE);
         for &path in paths {
             app = app.route(path, page.clone());
@@ -130,6 +138,14 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
         );
     }
     Some(app)
+}
+
+async fn vision_redirect(request: Request) -> impl IntoResponse {
+    let location = match request.uri().query() {
+        Some(query) => format!("/xiaoge/?{query}"),
+        None => "/xiaoge/".to_owned(),
+    };
+    (StatusCode::FOUND, [(header::LOCATION, location)])
 }
 
 fn plain_directory(path: &Path) -> bool {

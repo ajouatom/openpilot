@@ -1,4 +1,4 @@
-import { isMenuTarget } from './menus.ts';
+import { isMenuTarget, visionPath } from './menus.ts';
 
 export type DevicePage = 'drive' | 'navigation' | 'logs' | 'settings' | 'system' | 'terminal';
 export type DeviceTarget = { page: DevicePage; path: string; href: string };
@@ -55,7 +55,11 @@ export function resolveRoute(href: string, start: string): DeviceTarget | undefi
   const replay = /^\/(?:drive|logs)\/replay\/([a-zA-Z0-9_-]{1,128})$/.exec(path);
   if (replay) path = '/logs';
   let page: DevicePage;
-  if (path === '/logs' || /^\/logs\/trips\/[a-zA-Z0-9_-]{1,128}$/.test(path)) {
+  if (path + '/' === visionPath || (path === '/system/models' && read('panel') === 'onnx')) {
+    page = 'system';
+    path = visionPath;
+    keep('lang', /^(ko|en|zh)$/);
+  } else if (path === '/logs' || /^\/logs\/trips\/[a-zA-Z0-9_-]{1,128}$/.test(path)) {
     page = 'logs';
     keepMenu('filter');
     keep('sort', /^(oldest|newest)$/);
@@ -79,7 +83,7 @@ export function resolveRoute(href: string, start: string): DeviceTarget | undefi
     if (path === '/navigation') keepMenu('from');
     if (path === '/system/device') keepMenu('group');
     if (path === '/system/vehicle') keep('from', /^intro$/);
-    if (path === '/system/models') keep('panel', /^(library|onnx|gpu)$/);
+    if (path === '/system/models') keep('panel', /^(library|gpu)$/);
     if (path === '/system/diagnostics') keep('focus', /^(upload|ssh-keys|mapbox-token|system-console|tmux-capture|tmux-send|time-sync)$/);
   } else return;
   const search = selectors.toString();

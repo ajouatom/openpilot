@@ -14,7 +14,7 @@ import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
 import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute } from './navigation';
-import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
+import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
@@ -25,6 +25,7 @@ import { labels as updateLabels } from './update/labels';
 import { createUpdateSource } from './update/source';
 import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
+import { VisionView } from './vision';
 
 function DeviceApp() {
   const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
@@ -91,10 +92,16 @@ function DeviceApp() {
   const advanced = () => route().path === gitToolsPath;
   const update = () => route().path === '/system/update' || advanced();
   const vehicle = () => route().path === '/system/vehicle';
+  const vision = () => route().path === visionPath;
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
   const preferences = createPreferences(settings.capabilities);
-  const locale = () => selectedLocale() ?? defaultLocale(preferences.data()?.web_language);
+  const locale = createMemo(() => {
+    const lang = vision() && new URLSearchParams(route().href.split('?')[1]).get('lang');
+    if (lang === 'ko' || lang === 'en') return lang;
+    if (lang === 'zh') return 'zh-Hans';
+    return selectedLocale() ?? defaultLocale(preferences.data()?.web_language);
+  });
   const preferenceArea = createMemo(() => {
     const { path, href } = route();
     if (path === '/drive') return 'drive';
@@ -139,6 +146,7 @@ function DeviceApp() {
     return inSettings() && status ? t(status) : undefined;
   };
   const changeLocale = (value?: Locale) => {
+    if (vision() && route().href !== visionPath) nav.navigate(visionPath, true);
     setLocale(value);
     rememberLocale(value);
   };
@@ -213,13 +221,16 @@ function DeviceApp() {
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
             origin={origin()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || playback()
+            hideConnected={!!currentSettings() || loading() || vehicle() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
+          </Show>
+          <Show when={vision()}>
+            <VisionView locale={locale()} />
           </Show>
           <Show when={route().path === '/system/device' && settings.capabilities()}>
             <StockView href={route().href} locale={locale()} features={settings.capabilities()} navigate={nav.navigate} />

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { stageStatic } from '../deploy/static.mjs';
+import { startVision } from './vision.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -68,12 +69,16 @@ function snapshot(directory = root) {
   return entries;
 }
 
-function browser(url, phase) {
-  execFileSync(process.execPath, ['web/scripts/host-browser.mjs', url, phase], { stdio: 'inherit', timeout: 90000 });
+async function browser(url, phase) {
+  // Keep the loopback diagnostic service responsive while Chrome exercises the relay.
+  const child = spawn(process.execPath, ['web/scripts/host-browser.mjs', url, phase], { stdio: 'inherit', timeout: 90000 });
+  const [code, signal] = await once(child, 'close');
+  assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
 }
 
 async function withHost(mode, run) {
-  const host = spawn(binary, [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const vision = mode === 'full' ? await startVision() : undefined;
+  const host = spawn(binary, vision ? [mode, String(vision.port)] : [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(host, 'close');
   const output = createInterface({ input: host.stdout });
   try {
@@ -90,7 +95,9 @@ async function withHost(mode, run) {
       return result;
     }
     await run(api, url);
+    vision?.verify();
   } finally {
+    vision?.close();
     output.close();
     host.kill();
     await closed;
@@ -104,7 +111,10 @@ function install(report) {
 
 async function limited(mode) {
   const before = snapshot();
-  await withHost(mode, async api => {
+  await withHost(mode, async (api, url) => {
+    const unavailable = await fetch(url + '/xiaoge/api/status', { signal: AbortSignal.timeout(5000) });
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).code, 'vision_unavailable');
     const features = new Set((await api('capabilities')).supported_features);
     const initial = await api('settings/snapshot');
     const profiles = await api('settings/profiles');
@@ -181,7 +191,7 @@ try {
   await withHost('full', async (api, url) => {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
-    browser(url, 'check');
+    await browser(url, 'check');
     assert.deepEqual(snapshot(checkout), before);
     const checked = await api('system/update');
     assert.equal(checked.pending_count, 1);
@@ -190,13 +200,13 @@ try {
     const installed = await api('system/update?after_change=true');
     assert.equal(installed.head, checked.target);
     assert.equal((await api('jobs/' + job_id)).status, 'succeeded');
-    browser(url, 'switch');
+    await browser(url, 'switch');
     assert.equal(git('-C', '../checkout', 'rev-parse', 'HEAD'), git('rev-parse', 'preview'));
   });
   boot();
   const saved = snapshot();
   await withHost('read', async (api, url) => {
-    browser(url, 'restart');
+    await browser(url, 'restart');
     assert.equal((await api('system/update')).head, git('rev-parse', 'preview'));
     const jobs = (await api('jobs')).jobs;
     assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded', 'succeeded']);

@@ -1,0 +1,83 @@
+@layer cw.patterns {
+  .device-vision,
+  .device-vision__grid,
+  .device-vision__camera,
+  .device-vision__results,
+  .device-vision__side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--cw-system-stack-gap);
+  }
+
+  .device-vision {
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+
+  .device-vision__tools,
+  .device-vision__actions,
+  .device-vision__side > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+  }
+
+  .device-vision__actions > * { flex: 1; }
+  .device-vision__offline { flex-wrap: wrap; }
+  .device-vision__frame {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 10;
+    border-radius: var(--cw-system-list-radius);
+    overflow: hidden;
+    background: var(--cw-bg-inset);
+    text-align: center;
+  }
+  .device-vision__frame > span { padding: var(--cw-space-3); }
+  .device-vision__frame:has(img) { aspect-ratio: auto; }
+  .device-vision__frame button {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    cursor: zoom-in;
+    border: 0;
+    background: transparent;
+  }
+  .device-vision__frame button:focus-visible {
+    outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+  .device-vision__frame img, .device-vision__zoom {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+  }
+  .device-vision__zoom { max-height: 75dvh; }
+
+  .device-vision__side { gap: var(--cw-space-1); }
+  .device-vision__side > div:last-child, .device-vision__metrics {
+    font-variant-numeric: tabular-nums;
+  }
+  .device-vision__side .cw-progress { flex: 1; }
+  .device-vision__metrics {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--cw-space-2);
+    margin-block: var(--cw-space-2);
+  }
+  .device-vision__metrics dt { color: var(--cw-fg-muted); }
+  .device-vision__metrics dd { margin: 0; text-align: end; }
+  .device-vision__json { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  @container (min-width: 36rem) {
+    .device-vision__grid {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      gap: var(--cw-space-5);
+    }
+  }
+}
