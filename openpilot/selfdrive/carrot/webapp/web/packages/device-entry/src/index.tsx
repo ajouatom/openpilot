@@ -8,6 +8,7 @@ import favicon from '@carrot/brand/assets/icons/favicon.svg?url';
 import { Button, Spinner } from '@carrot/ui';
 import { render } from '@solidjs/web';
 import { createSignal, onSettled, Show } from 'solid-js';
+import type { Capabilities } from '@carrot/protocol';
 import { discover } from './discovery';
 
 const messages = {
@@ -40,7 +41,7 @@ const messages = {
   },
 };
 
-type State = 'checking' | Awaited<ReturnType<typeof discover>>;
+type State = 'checking' | 'connected' | 'offline' | 'incompatible';
 
 export type DeviceLocale = keyof typeof messages;
 const localeKey = 'cw-device-locale';
@@ -59,23 +60,33 @@ export function rememberLocale(locale: DeviceLocale) {
   try { localStorage.setItem(localeKey, locale); } catch { /* Session only. */ }
 }
 
-export function ConnectionStatus(props: { locale: DeviceLocale }) {
+export function ConnectionStatus(props: {
+  locale: DeviceLocale;
+  onCapabilities?: (value: Capabilities | undefined) => void;
+  hideConnected?: boolean;
+  connectedLabel?: string;
+}) {
   const [state, setState] = createSignal<State>('checking');
   const check = async () => {
     setState('checking');
-    setState(await discover());
+    props.onCapabilities?.(undefined);
+    const result = await discover();
+    setState(typeof result === 'string' ? result : 'connected');
+    if (typeof result !== 'string') props.onCapabilities?.(result);
   };
   onSettled(() => { void check(); });
   return (
-    <div class="device-connection" data-state={state()}>
-      <p role="status" aria-atomic="true">
-        <Show when={state() === 'checking'}><Spinner size="sm" /></Show>
-        {messages[props.locale][state()]}
-      </p>
-      <Button size="sm" variant="secondary" disabled={state() === 'checking'} onClick={() => void check()}>
-        {messages[props.locale].retry}
-      </Button>
-    </div>
+    <Show when={!props.hideConnected || state() !== 'connected'}>
+      <div class="device-connection" data-state={state()}>
+        <p role="status" aria-atomic="true">
+          <Show when={state() === 'checking'}><Spinner size="sm" /></Show>
+          {state() === 'connected' && props.connectedLabel ? props.connectedLabel : messages[props.locale][state()]}
+        </p>
+        <Button size="sm" variant="secondary" disabled={state() === 'checking'} onClick={() => void check()}>
+          {messages[props.locale].retry}
+        </Button>
+      </div>
+    </Show>
   );
 }
 

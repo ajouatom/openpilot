@@ -1,9 +1,45 @@
-use crate::{Directory, ReadError};
+use crate::{Directory, ReadError, car_capnp::car_params};
+use capnp::{message::ReaderOptions, serialize::read_message_from_flat_slice};
 use rustix::fs::readlinkat;
 use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+
+const MAX_CAR_PARAMS: usize = 512 * 1024;
+// HyundaiFlags in opendbc/car/hyundai/values.py (not HyundaiSafetyFlags).
+const CC_ONLY_CAR: u32 = 1 << 31;
+const PEDAL_INTERCEPTOR: u32 = 1 << 29;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VehicleContext {
+    pub brand: String,
+    pub ray_pedal_control: bool,
+    pub max_gap_levels: u8,
+}
+
+fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool)> {
+    let options = ReaderOptions {
+        traversal_limit_in_words: Some(2 * MAX_CAR_PARAMS / 8),
+        nesting_limit: 16,
+    };
+    let message = read_message_from_flat_slice(&mut bytes, options).ok()?;
+    if !bytes.is_empty() {
+        return None;
+    }
+    let cp = message.get_root::<car_params::Reader>().ok()?;
+    cp.total_size().ok()?;
+    let brand = cp.get_brand().ok()?.to_str().ok()?;
+    if brand.trim().is_empty() {
+        return None;
+    }
+    let required = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
+    let ray = brand == "hyundai"
+        && cp.get_openpilot_longitudinal_control()
+        && cp.get_car_fingerprint().ok()?.to_str().ok()? == "KIA_RAY_EV"
+        && cp.get_flags() & required == required;
+    Some((brand.trim().to_lowercase(), ray))
+}
 
 /// A single Params namespace. Reopen if the prefix is switched to a new directory.
 pub struct Params(Directory);
@@ -28,15 +64,66 @@ impl Params {
         Ok(Self(namespace))
     }
 
-    fn value(&self, key: &'static str) -> Result<Vec<u8>, ReadError> {
-        self.0.read(key, 32).map_err(|error| match error {
+    fn value(&self, key: &str, limit: u64) -> Result<Vec<u8>, ReadError> {
+        if key.is_empty()
+            || key.len() > 255
+            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(ReadError::InvalidPath);
+        }
+        self.0.read(key, limit).map_err(|error| match error {
             ReadError::MissingFile => ReadError::MissingKey,
             other => other,
         })
     }
 
+    /// Callers select keys from the settings catalog. Never substitute a catalog default.
+    pub fn setting_int(&self, name: &str) -> Result<i64, ReadError> {
+        let bytes = self.value(name, 32)?;
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .ok_or(ReadError::Malformed)
+    }
+
+    pub fn setting_text(&self, name: &str) -> Result<String, ReadError> {
+        if name != "SoundLanguageSetting" {
+            return Err(ReadError::InvalidPath);
+        }
+        let text = String::from_utf8(self.value(name, 64)?).map_err(|_| ReadError::Malformed)?;
+        if text.trim().is_empty() || text.contains(char::is_control) {
+            return Err(ReadError::Malformed);
+        }
+        Ok(text)
+    }
+
+    pub fn vehicle_context(&self) -> VehicleContext {
+        let (brand, ray_pedal_control) = self
+            .value("CarParamsPersistent", MAX_CAR_PARAMS as u64)
+            .ok()
+            .and_then(|bytes| vehicle_from_cp(&bytes))
+            .unwrap_or_else(|| {
+                // CarName alone can identify the family, never the pedal capability.
+                let name = self.value("CarName", 256).unwrap_or_default();
+                let name = String::from_utf8_lossy(&name).trim().to_ascii_uppercase();
+                let hyundai = ["HYUNDAI", "KIA", "GENESIS"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix));
+                (if hyundai { "hyundai" } else { "" }.to_owned(), false)
+            });
+        VehicleContext {
+            brand,
+            ray_pedal_control,
+            max_gap_levels: if self.setting_int("LongitudinalPersonalityMax") == Ok(4) {
+                4
+            } else {
+                3
+            },
+        }
+    }
+
     pub fn is_metric(&self) -> Result<bool, ReadError> {
-        match self.value("IsMetric")?.as_slice() {
+        match self.value("IsMetric", 32)?.as_slice() {
             b"0" => Ok(false),
             b"1" => Ok(true),
             _ => Err(ReadError::Malformed),
@@ -44,11 +131,51 @@ impl Params {
     }
 
     pub fn show_custom_brightness(&self) -> Result<u8, ReadError> {
-        let bytes = self.value("ShowCustomBrightness")?;
+        let bytes = self.value("ShowCustomBrightness", 32)?;
         std::str::from_utf8(&bytes)
             .ok()
             .and_then(|text| text.parse::<u8>().ok())
             .filter(|value| *value <= 100)
             .ok_or(ReadError::Malformed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capnp::{message::Builder, serialize::write_message_to_words};
+
+    fn car(brand: &str, model: &str, longitudinal: bool, flags: u32) -> Vec<u8> {
+        let mut message = Builder::new_default();
+        let mut cp = message.init_root::<car_params::Builder>();
+        cp.set_brand(brand);
+        cp.set_car_fingerprint(model);
+        cp.set_openpilot_longitudinal_control(longitudinal);
+        cp.set_flags(flags);
+        write_message_to_words(&message)
+    }
+
+    #[test]
+    fn ray_requires_the_fingerprinted_brand_model_control_and_both_flags() {
+        let ray = "KIA_RAY_EV";
+        let flags = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
+        let mut bytes = car("hyundai", ray, true, flags | 1);
+        assert_eq!(vehicle_from_cp(&bytes), Some(("hyundai".into(), true)));
+        bytes.push(0);
+        assert_eq!(vehicle_from_cp(&bytes), None);
+        assert_eq!(vehicle_from_cp(&bytes[..bytes.len() - 2]), None);
+        assert_eq!(vehicle_from_cp(&car("", ray, true, flags)), None);
+        for (brand, model, long, bits) in [
+            (" Toyota ", ray, true, flags),
+            ("hyundai", "KIA_EV6", true, flags),
+            ("hyundai", ray, false, flags),
+            ("hyundai", ray, true, CC_ONLY_CAR),
+            ("hyundai", ray, true, PEDAL_INTERCEPTOR),
+        ] {
+            assert_eq!(
+                vehicle_from_cp(&car(brand, model, long, bits)),
+                Some((brand.trim().to_lowercase(), false))
+            );
+        }
     }
 }

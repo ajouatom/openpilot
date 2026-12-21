@@ -47,6 +47,15 @@ async function exercise(cwd, port, signal) {
     const detached = ['read_preferences', 'update_preferences'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
+    const snapshot = await request('/api/v1/settings/snapshot');
+    assert.equal(snapshot.status, 200);
+    assert.equal(snapshot.headers.get('cache-control'), 'no-store');
+    const settings = await snapshot.json();
+    assert.equal(settings.vehicle_brand, null);
+    assert.equal(settings.is_metric, null);
+    assert.deepEqual(settings.values, {});
+    assert.ok(settings.items.NNFF.search_only);
+    assert.ok(settings.categories.some(category => category.id === 'ATC'));
     const ids = new Set();
     const checkId = res => {
       const id = res.headers.get('x-request-id');
@@ -70,6 +79,7 @@ async function exercise(cwd, port, signal) {
       ['/api/v1/session', 'DELETE', 404, 'NOT_FOUND'],
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/settings/snapshot', 'PATCH', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],
       ['/api/params_bulk?names=private', 'GET', 404, 'NOT_FOUND'],
     ]) {

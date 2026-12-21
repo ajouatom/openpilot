@@ -1,0 +1,264 @@
+//! Use the same catalog as the native UI. Cache only the vehicle-neutral source.
+use carrot_protocol::settings::*;
+use serde::Deserialize;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(Deserialize)]
+struct Catalog {
+    menu: Vec<Node>,
+    params: Vec<Definition>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    id: String,
+    #[serde(flatten)]
+    labels: SettingText,
+    #[serde(default)]
+    groups: Vec<Node>,
+    #[serde(default)]
+    params: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Definition {
+    name: String,
+    #[serde(default)]
+    hidden_brands: Vec<String>,
+    title: String,
+    etitle: String,
+    ctitle: String,
+    descr: String,
+    edescr: String,
+    cdescr: String,
+    #[serde(flatten)]
+    spec: SettingSpec,
+}
+
+static CATALOG: LazyLock<Result<Catalog, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../../../carrot_settings.json")));
+
+type Items = BTreeMap<String, SettingItem>;
+
+impl Definition {
+    fn visible(&self, brand: &str, ray: bool) -> bool {
+        brand.is_empty()
+            || !self
+                .hidden_brands
+                .iter()
+                .any(|b| b.trim().eq_ignore_ascii_case(brand))
+            || (brand == "hyundai"
+                && ray
+                && matches!(
+                    self.name.as_str(),
+                    "LongTuningKpV" | "LongTuningKiV" | "LongTuningKf"
+                ))
+    }
+
+    fn item(&self, levels: u8) -> SettingItem {
+        let mut spec = self.spec.clone();
+        if self.name == "CruiseGapLevels" {
+            spec.max = Some(levels.into());
+            spec.default = SettingValue::Number(levels.into());
+            if let Some(options) = &mut spec.options {
+                for list in [&mut options.ko, &mut options.en, &mut options.zh] {
+                    list.truncate(usize::from(levels - 1));
+                }
+            }
+        }
+        SettingItem {
+            title: SettingText {
+                ko: self.title.clone(),
+                en: self.etitle.clone(),
+                zh: self.ctitle.clone(),
+            },
+            description: SettingText {
+                ko: self.descr.clone(),
+                en: self.edescr.clone(),
+                zh: self.cdescr.clone(),
+            },
+            spec,
+        }
+    }
+}
+
+impl Node {
+    fn append_sections<'a>(
+        &'a self,
+        items: &Items,
+        path: &mut Vec<&'a Self>,
+        out: &mut Vec<SettingSection>,
+    ) {
+        if !self.groups.is_empty() {
+            for child in &self.groups {
+                path.push(child);
+                child.append_sections(items, path, out);
+                path.pop();
+            }
+            return;
+        }
+        let names: Vec<_> = self
+            .params
+            .iter()
+            .filter(|k| items.contains_key(*k))
+            .cloned()
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let join = |field: fn(&SettingText) -> &str| {
+            path.iter()
+                .map(|n| field(&n.labels))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        out.push(SettingSection {
+            id: if path.is_empty() {
+                self.id.clone()
+            } else {
+                path.iter()
+                    .map(|n| n.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join("__")
+            },
+            labels: (!path.is_empty()).then(|| SettingText {
+                ko: join(|s| &s.ko),
+                en: join(|s| &s.en),
+                zh: join(|s| &s.zh),
+            }),
+            items: names,
+        });
+    }
+
+    fn group(&self, items: &Items) -> SettingGroup {
+        let mut sections = vec![];
+        self.append_sections(items, &mut vec![], &mut sections);
+        let count = sections
+            .iter()
+            .flat_map(|s| &s.items)
+            .filter(|name| {
+                let spec = &items[*name].spec;
+                spec.detail_parent.is_none() && !spec.search_only
+            })
+            .count();
+        SettingGroup {
+            id: self.id.clone(),
+            labels: self.labels.clone(),
+            count,
+            sections,
+        }
+    }
+}
+
+pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsSnapshot> {
+    let catalog = CATALOG.as_ref().ok()?;
+    let items: Items = catalog
+        .params
+        .iter()
+        .filter(|p| p.visible(&brand, ray))
+        .map(|p| (p.name.clone(), p.item(levels)))
+        .collect();
+    let categories = catalog
+        .menu
+        .iter()
+        .map(|cat| SettingCategory {
+            id: cat.id.clone(),
+            labels: cat.labels.clone(),
+            groups: cat.groups.iter().map(|g| g.group(&items)).collect(),
+        })
+        .collect();
+    Some(SettingsSnapshot {
+        vehicle_brand: (!brand.is_empty()).then_some(brand),
+        ray_pedal_control: ray,
+        max_gap_levels: levels,
+        is_metric: None,
+        categories,
+        items,
+        values: BTreeMap::new(),
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn read(params: &carrot_platform::Params) -> Option<SettingsSnapshot> {
+    let vehicle = params.vehicle_context();
+    let mut result = snapshot(
+        vehicle.brand,
+        vehicle.ray_pedal_control,
+        vehicle.max_gap_levels,
+    )?;
+    result.is_metric = params.is_metric().ok();
+    for (name, item) in &result.items {
+        let spec = &item.spec;
+        let value = match spec.default {
+            SettingValue::Text(_) => params.setting_text(name).ok().map(SettingValue::Text),
+            SettingValue::Number(default) => params.setting_int(name).ok().and_then(|raw| {
+                let max = i64::from(result.max_gap_levels);
+                if name == "CruiseGapLevels" {
+                    return Some(SettingValue::Number(if raw <= 0 {
+                        max
+                    } else {
+                        raw.clamp(2, max)
+                    }));
+                }
+                // Some settings define 0 as an automatic value below the editable range.
+                let valid = raw == default
+                    || spec.unit_sentinels.contains(&raw)
+                    || (spec.min.is_none_or(|v| raw >= v)
+                        && spec.max.is_none_or(|v| raw <= v)
+                        && (raw == 0 || spec.nonzero_min.is_none_or(|v| raw >= v)));
+                valid.then_some(SettingValue::Number(raw))
+            }),
+        };
+        if let Some(value) = value {
+            result.values.insert(name.clone(), value);
+        }
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn menu_and_search_share_one_vehicle_filtered_catalog() {
+        for (brand, ray, hidden) in [
+            ("hyundai", false, true),
+            ("toyota", false, true),
+            ("hyundai", true, false),
+            ("", false, false),
+        ] {
+            let data = snapshot(brand.into(), ray, 4).unwrap();
+            let groups: Vec<_> = data.categories.iter().flat_map(|c| &c.groups).collect();
+            let names: Vec<_> = groups
+                .iter()
+                .flat_map(|g| &g.sections)
+                .flat_map(|s| &s.items)
+                .collect();
+            assert_eq!(names.len(), data.items.len());
+            assert_eq!(
+                names.into_iter().collect::<BTreeSet<_>>(),
+                data.items.keys().collect()
+            );
+            assert_eq!(
+                groups.iter().map(|g| g.count).sum::<usize>(),
+                data.items
+                    .values()
+                    .filter(|i| !i.spec.search_only && i.spec.detail_parent.is_none())
+                    .count()
+            );
+            for name in ["LongTuningKpV", "LongTuningKiV", "LongTuningKf"] {
+                assert_eq!(data.items.contains_key(name), !hidden);
+            }
+            assert!(data.items["NNFF"].spec.search_only);
+            assert_eq!(
+                data.items["AutoTurnControlRightLaneChange"]
+                    .spec
+                    .detail_parent
+                    .as_deref(),
+                Some("AutoTurnControl")
+            );
+        }
+    }
+}

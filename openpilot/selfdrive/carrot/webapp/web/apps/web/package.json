@@ -15,6 +15,7 @@
   "dependencies": {
     "@carrot/brand": "workspace:*",
     "@carrot/device-entry": "workspace:*",
+    "@carrot/protocol": "workspace:*",
     "@carrot/tokens": "workspace:*",
     "@carrot/ui": "workspace:*",
     "@solidjs/router": "catalog:",

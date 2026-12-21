@@ -1,28 +1,24 @@
-import { For, Show } from 'solid-js';
-import { Dialog, IconChevronRight, SearchField } from '@carrot/ui';
+import { createMemo, Show } from 'solid-js';
+import { Dialog, SearchField } from '@carrot/ui';
+import type { SettingsSnapshot } from '@carrot/protocol';
+import type { Locale } from '@/shared/lib/shell-copy';
+import { LinkList } from './LinkList';
+import { searchSettings } from './settings';
 import { searchMenus, type Menu } from './menus';
 
 type Translate = (key: Menu['labelKey']) => string;
 
 export function MenuList(props: { entries: readonly Menu[]; t: Translate }) {
-  return (
-    <ul class="app-sheet-list">
-      <For each={props.entries}>{item =>
-        <li>
-          <a class="app-sheet-option" href={item.href}>
-            <span class="app-sheet-option__title">{props.t(item.labelKey)}</span>
-            <IconChevronRight class="cw-icon cw-icon--sm" />
-          </a>
-        </li>
-      }</For>
-    </ul>
-  );
+  return <LinkList entries={props.entries.map(m => ({ href: m.href, title: props.t(m.labelKey) }))} />;
 }
 
 export function MenuSearch(props: {
+  locale: Locale; snapshot?: SettingsSnapshot; settingsStatus?: Menu['labelKey'];
   t: Translate; query: string | undefined; change: (value: string | undefined) => void;
 }) {
-  const results = () => searchMenus(props.query ?? '');
+  // Keep focused menu links mounted when the asynchronous catalog arrives.
+  const menus = createMemo(() => searchMenus(props.query ?? ''));
+  const results = createMemo(() => props.snapshot ? searchSettings(props.snapshot, props.query ?? '', props.locale) : []);
   function keys(event: KeyboardEvent) {
     if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
     const target = event.target;
@@ -47,8 +43,10 @@ export function MenuSearch(props: {
         <SearchField autofocus value={props.query ?? ''} onInput={props.change}
           placeholder={props.t('searchMenus')} ariaLabel={props.t('searchMenus')} clearLabel={props.t('clear')} />
         <Show when={props.query?.trim()}>
-          <Show when={results().length} fallback={<p role="status">{props.t('paletteNoResults')}</p>}>
-            <MenuList entries={results()} t={props.t} />
+          <Show when={menus().length}><MenuList entries={menus()} t={props.t} /></Show>
+          <Show when={results().length}><LinkList entries={results()} /></Show>
+          <Show when={!menus().length && !results().length}>
+            <p role="status">{props.t(props.settingsStatus ?? 'paletteNoResults')}</p>
           </Show>
         </Show>
       </div>

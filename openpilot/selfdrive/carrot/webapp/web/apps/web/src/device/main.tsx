@@ -10,6 +10,8 @@ import { setThemeMode, themeMode } from '@/shared/theme';
 import { Shell } from '@/shared/ui/shell';
 import { createDeviceNavigation } from './navigation';
 import { currentMenu, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
+import { Spinner } from '@carrot/ui';
+import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 
 function DeviceApp() {
@@ -26,7 +28,18 @@ function DeviceApp() {
   const [route, setRoute] = createSignal(nav.initial);
   const t = (key: Menu['labelKey']) => labels[locale()][key];
   const menu = () => currentMenu(route());
-  const title = () => t(menu().labelKey);
+  const inSettings = () => route().page === 'settings';
+  const settings = createSettingsSource(() => inSettings() || !!query()?.trim());
+  const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
+  const title = () => {
+    const data = currentSettings();
+    return data ? settingsTitle(data, route().href, locale()) : t(menu().labelKey);
+  };
+  const loading = () => inSettings() && settings.status() === 'settingsLoading';
+  const connectionLabel = () => {
+    const status = settings.status();
+    return inSettings() && status ? t(status) : undefined;
+  };
   const changeLocale = (value: Locale) => {
     setLocale(value);
     rememberLocale(value);
@@ -69,12 +82,18 @@ function DeviceApp() {
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <div class="cw-page">
-          <Show when={parentMenu(menu())} fallback={
-            <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
-          }>{parent =>
-            <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
-          }</Show>
-          <ConnectionStatus locale={locale()} />
+          <Show when={currentSettings()} fallback={
+            <Show when={parentMenu(menu())} fallback={
+              <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
+            }>{parent =>
+              <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
+            }</Show>
+          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} />}</Show>
+          <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
+            hideConnected={!!currentSettings() || loading()} connectedLabel={connectionLabel()} />
+          <Show when={loading()}>
+            <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
+          </Show>
           <Show when={menu().href === '/system'} fallback={
             <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
           }>
@@ -87,7 +106,8 @@ function DeviceApp() {
           </Show>
         </div>
       </Shell>
-      <MenuSearch t={t} query={query()} change={setQuery} />
+      <MenuSearch t={t} query={query()} change={setQuery} locale={locale()}
+        snapshot={settings.snapshot()} settingsStatus={settings.status()} />
     </>
   );
 }

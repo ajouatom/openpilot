@@ -1,9 +1,9 @@
-import { supportsFeature, type paths } from '@carrot/protocol';
+import { supportsFeature, type Capabilities, type paths } from '@carrot/protocol';
 
 const capabilities = '/api/v1/capabilities' satisfies keyof paths;
 const timeoutMs = 5000;
 
-export async function discover() {
+export async function discover(): Promise<Capabilities | 'offline' | 'incompatible'> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -18,7 +18,7 @@ export async function discover() {
     if (!response.ok) return 'offline';
     if (response.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return 'incompatible';
     const data: unknown = await response.json();
-    return supportsFeature(data, 'capabilities') ? 'connected' : 'incompatible';
+    return supportsFeature(data, 'capabilities') ? data as Capabilities : 'incompatible';
   } catch (error) {
     return error instanceof SyntaxError ? 'incompatible' : 'offline';
   } finally {

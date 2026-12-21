@@ -507,6 +507,49 @@
     line-height: var(--cw-text-leading-snug);
   }
 
+  .app-sheet-list--compact {
+    gap: 0;
+    background: var(--cw-bg-surface);
+    border: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-radius: var(--cw-radius-2xl);
+    box-shadow: var(--cw-shadow-raised);
+    overflow: hidden;
+  }
+
+  .app-sheet-list--compact > * + * {
+    border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  .app-sheet-list--compact .app-sheet-option {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    gap: var(--cw-space-2);
+  }
+
+  .app-sheet-list--compact .app-sheet-option:focus-visible {
+    outline-offset: calc(-1 * var(--cw-border-width-thick));
+  }
+
+  .app-sheet-list--compact .app-sheet-option__copy,
+  .app-sheet-pair {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--cw-space-3);
+  }
+
+  .app-sheet-pair {
+    padding: var(--cw-space-3) var(--cw-space-4);
+  }
+
+  .app-sheet-pair dd,
+  .app-sheet-list--compact .app-sheet-option__copy .cw-supporting-text {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
   .app-notification {
     display: flex;
     align-items: flex-start;

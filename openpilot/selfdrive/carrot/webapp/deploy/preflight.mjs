@@ -56,7 +56,11 @@ const manifest = {
   openpilot_commit: commit,
   arch,
   token_rule: tokenManifest.ruleVersion,
-  inputs_sha256: Object.fromEntries(inputs.map(path => [path, digest(path)])),
+  inputs_sha256: {
+    ...Object.fromEntries(inputs.map(path => [path, digest(path)])),
+    'carrot_settings.json': digest('../../carrot_settings.json'),
+    'car.capnp': digest('../../../../opendbc_repo/opendbc/car/car.capnp'),
+  },
   files_sha256: files,
 };
 writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');

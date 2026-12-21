@@ -1,5 +1,5 @@
-// Serve packaged device pages directly from the Rust binary. Only demo files
-// and the two intentional discovery failures are supplied by the test harness.
+// Serve packaged device pages and the catalog directly from Rust. The harness
+// supplies demo files, failure responses and one synthetic device reading.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -60,6 +60,7 @@ try {
     page.on('pageerror', error => errors.push(error.name));
     let state = 'real';
     let checks = 0;
+    let snapshots = 0;
     await page.route('**/*', async route => {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
@@ -70,7 +71,19 @@ try {
           assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
           if (state === 'offline') return route.fulfill({ status: 503 });
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
+          if (state === 'unsupported') {
+            const data = await (await route.fetch()).json();
+            return route.fulfill({ json: { ...data, supported_features: ['capabilities'] } });
+          }
           return route.continue();
+        }
+        if (pathname === '/api/v1/settings/snapshot' && !request.frame().url().includes('/dist/')) {
+          snapshots++;
+          if (state === 'missing') return route.fulfill({ status: 503 });
+          if (state !== 'imperial') return route.continue();
+          const response = await route.fetch();
+          const data = await response.json();
+          return route.fulfill({ json: { ...data, is_metric: false, values: { AutoTurnControlSpeedTurn: 80 } } });
         }
         if (pathname.startsWith('/assets/') || request.isNavigationRequest()) return route.continue();
       }
@@ -157,12 +170,38 @@ try {
     await page.locator('main a[href="/system/update"]').click();
     await page.locator('.cw-page-back[href="/system"]').click();
     await page.waitForURL(base + '/system');
+    assert.equal(snapshots, 0);
+    await page.evaluate(() => {
+      localStorage.setItem('cw-web-IsMetric', '1');
+      localStorage.setItem('cw-web-settings-v1', JSON.stringify({ AutoTurnControlSpeedTurn: 10 }));
+    });
     for (const path of ['drive', 'logs', 'terminal', 'settings', 'system']) {
       const link = page.locator('nav a[href="/' + path + '"]:visible');
       if (width === 320) await link.tap();
       else await link.click();
       await page.waitForURL(base + '/' + path);
       await checkPage('nav a[aria-current="page"][href="/' + path + '"]:visible');
+      if (path === 'settings') {
+        await checkPage('main a[href$="group=ATC_GENERAL"]');
+        if (process.env.CARROT_SCREENSHOTS) {
+          await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'settings-' + width + '.png') });
+        }
+        await page.locator('main a[href$="group=ATC_GENERAL"]').click();
+        await page.locator('main a[href$="item=AutoTurnControl"]').click();
+        await page.locator('main a[href$="item=AutoTurnControlRightLaneChange"]').click();
+        await checkPage('main .cw-page-back[href$="item=AutoTurnControl"]');
+        await page.goBack();
+        await page.goBack();
+        await page.locator('main a[href$="item=AutoTurnControlSpeedTurn"]').click();
+        await checkPage('main dd');
+        assert.doesNotMatch(await page.locator('main dd').first().innerText(), /\d/);
+        assert.equal(await page.locator('main dd').count(), 2);
+        if (process.env.CARROT_SCREENSHOTS) {
+          await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'value-' + width + '.png') });
+        }
+        assert.equal(snapshots, 1);
+        await checkAccessibility();
+      }
     }
     const openSearch = page.locator('.app-search');
     const dialog = page.locator('dialog[open]');
@@ -181,6 +220,31 @@ try {
     await page.waitForURL(base + '/system/models');
     await page.locator('main:focus').waitFor();
     await page.goBack();
+    await page.waitForURL(base + '/system');
+    await openSearch.click();
+    await dialog.locator('input').fill('NNFF');
+    await dialog.locator('a[href$="item=NNFF"]').click();
+    await checkPage('main dd');
+    assert.match(page.url(), /item=NNFF$/);
+    await page.goBack();
+    await page.waitForURL(base + '/system');
+    state = 'unsupported';
+    const before = snapshots;
+    const detail = base + '/settings/ATC?group=ATC_GENERAL&item=AutoTurnControlSpeedTurn';
+    await page.goto(detail);
+    const retrySettings = page.locator('.device-connection[data-state="connected"] button:enabled');
+    await retrySettings.waitFor();
+    assert.equal(snapshots, before);
+    state = 'missing';
+    await retrySettings.click();
+    await retrySettings.waitFor();
+    assert.equal(snapshots, before + 1);
+    state = 'imperial';
+    await retrySettings.click();
+    await checkPage('main dd');
+    assert.equal(await page.locator('main dd').first().innerText(), '49.71 mph');
+    state = 'real';
+    await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
     await page.locator('.app-theme-toggle').click();
     await dialog.locator('.cw-segmented button').nth(theme === 'dark' ? 1 : 2).click();

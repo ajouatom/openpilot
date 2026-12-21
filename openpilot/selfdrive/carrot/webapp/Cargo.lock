@@ -90,6 +90,8 @@ dependencies = [
 name = "carrot-platform"
 version = "0.1.0"
 dependencies = [
+ "capnp",
+ "capnpc",
  "getrandom",
  "rustix",
  "serde",

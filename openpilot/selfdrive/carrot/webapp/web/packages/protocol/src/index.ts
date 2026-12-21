@@ -9,6 +9,7 @@ export type Job = components['schemas']['Job'];
 export type JobSnapshot = components['schemas']['JobSnapshot'];
 export type Health = components['schemas']['Health'];
 export type Capabilities = components['schemas']['Capabilities'];
+export type SettingsSnapshot = components['schemas']['SettingsSnapshot'];
 export type ApiError = components['schemas']['ApiError'];
 export type ApplyResult = components['schemas']['ApplyResult'];
 export type ErrorCode = components['schemas']['ErrorCode'];

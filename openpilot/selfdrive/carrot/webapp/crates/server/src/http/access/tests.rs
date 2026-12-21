@@ -14,6 +14,65 @@ const OTHER: &str = "http://127.0.0.1:31338";
 
 #[cfg(unix)]
 #[tokio::test]
+async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
+    use crate::{
+        http::{SETTINGS, router_with_services},
+        jobs::JobStore,
+    };
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cw-catalog-{}", getrandom::u64().unwrap()));
+    let dir = root.join("d");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, value) in [
+        ("CarName", "KIA EXAMPLE"),
+        ("IsMetric", "0"),
+        ("LongTuningKf", "1"),
+        ("CruiseGapLevels", "0"),
+        ("AutoTurnControlSpeedTurn", "80"),
+        ("AutoTurnControl", "malformed"),
+        ("SoundLanguageSetting", "auto"),
+        ("SoundVolumeAdjust", "0"),
+        ("UnlistedKey", "42"),
+        ("CenterToFrontRatio", "30"),
+    ] {
+        fs::write(dir.join(name), value).unwrap();
+    }
+    let app = router_with_services(
+        access(),
+        JobStore::memory(),
+        None,
+        Some((root.clone(), "d".into())),
+    );
+    let read = || request(Method::GET, SETTINGS);
+    let data = send(&app, read(), StatusCode::OK).await;
+    assert_eq!(data["vehicle_brand"], "hyundai");
+    assert!(data["items"].get("LongTuningKf").is_none());
+    assert_eq!(data["is_metric"], false);
+    assert_eq!(
+        data["values"],
+        serde_json::json!({
+            "AutoTurnControlSpeedTurn":80,"CruiseGapLevels":3,"SoundLanguageSetting":"auto","SoundVolumeAdjust":0
+        })
+    );
+    let gaps = &data["items"]["CruiseGapLevels"];
+    assert_eq!(gaps["options"]["ko"].as_array().unwrap().len(), 2);
+    assert_eq!(gaps["max"], 3);
+    assert_eq!(gaps["default"], 3);
+    fs::write(dir.join("LongitudinalPersonalityMax"), "4").unwrap();
+    fs::write(dir.join("IsMetric"), "bad").unwrap();
+    fs::write(dir.join("AutoTurnControlSpeedTurn"), "999").unwrap();
+    let next = send(&app, read(), StatusCode::OK).await;
+    assert!(next["is_metric"].is_null());
+    assert!(next["values"].get("AutoTurnControlSpeedTurn").is_none());
+    assert_eq!(next["values"]["CruiseGapLevels"], 4);
+    assert_eq!(fs::read(dir.join("CruiseGapLevels")).unwrap(), b"0");
+    fs::remove_dir_all(&root).unwrap();
+    send(&app, read(), StatusCode::SERVICE_UNAVAILABLE).await;
+    assert!(!root.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn local_preferences_read_and_patch_without_login() {
     use crate::{
         http::{WEB_SETTINGS, router_with_services},
@@ -40,7 +99,7 @@ async fn local_preferences_read_and_patch_without_login() {
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
-    let app = |access| router_with_services(access, JobStore::memory(), Some(dir.clone()));
+    let app = |access| router_with_services(access, JobStore::memory(), Some(dir.clone()), None);
     send(&app(unknown.clone()), patch(valid), StatusCode::FORBIDDEN).await;
     let parked = app(unknown.with_vehicle_state(|| VehicleState::Parked));
     let fresh = send(&parked, read(), StatusCode::OK).await;
@@ -159,7 +218,7 @@ async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
     ] {
         assert!(!headers.contains_key(header));
     }
-    let bytes = to_bytes(response.into_body(), 2048).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     if expected == StatusCode::NO_CONTENT {
         assert!(bytes.is_empty());
         return Value::Null;

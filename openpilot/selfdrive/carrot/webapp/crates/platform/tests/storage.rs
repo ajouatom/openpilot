@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use carrot_platform::{Params, ReadError, UploadKey, WebSettings};
+use carrot_platform::{Params, ReadError, UploadKey, VehicleContext, WebSettings};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -74,6 +74,88 @@ fn missing_or_invalid_values_never_become_defaults() {
     }
     fs::write(root.0.join("d/IsMetric"), [b'1'; 33]).unwrap();
     assert_eq!(params.is_metric(), Err(ReadError::TooLarge));
+}
+
+#[test]
+fn reads_bounded_settings_with_no_path_traversal_or_implicit_defaults() {
+    let root = TempRoot::new();
+    let values = root.0.join("d");
+    fs::create_dir(&values).unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    let key = "StoppingAccel";
+    let language = "SoundLanguageSetting";
+    assert_eq!(params.setting_int(key), Err(ReadError::MissingKey));
+    assert_eq!(params.setting_text(language), Err(ReadError::MissingKey));
+    assert_eq!(fs::read_dir(&values).unwrap().count(), 0);
+    fs::write(values.join(key), "-150").unwrap();
+    fs::write(values.join(language), "main_ko").unwrap();
+    assert_eq!(params.setting_int(key), Ok(-150));
+    assert_eq!(params.setting_text(language).as_deref(), Ok("main_ko"));
+    assert_eq!(params.setting_text(key), Err(ReadError::InvalidPath));
+    for bad in [
+        "",
+        ".",
+        "..",
+        "../StoppingAccel",
+        "/etc/passwd",
+        "a/b",
+        "a\\b",
+        "a\0",
+        "a-b",
+    ] {
+        assert_eq!(params.setting_int(bad), Err(ReadError::InvalidPath));
+    }
+    symlink(key, values.join("Linked")).unwrap();
+    assert_eq!(params.setting_int("Linked"), Err(ReadError::InvalidPath));
+    for bad in ["", "10.1", "4x", "9223372036854775808"] {
+        fs::write(values.join(key), bad).unwrap();
+        assert_eq!(params.setting_int(key), Err(ReadError::Malformed));
+    }
+    fs::write(values.join(language), [0xff]).unwrap();
+    assert_eq!(params.setting_text(language), Err(ReadError::Malformed));
+    fs::write(values.join(key), [b'0'; 33]).unwrap();
+    fs::write(values.join(language), [b'a'; 65]).unwrap();
+    assert_eq!(params.setting_int(key), Err(ReadError::TooLarge));
+    assert_eq!(params.setting_text(language), Err(ReadError::TooLarge));
+}
+
+#[test]
+fn damaged_or_missing_vehicle_data_only_allows_family_and_supported_gap_fallbacks() {
+    let root = TempRoot::new();
+    let values = root.0.join("d");
+    fs::create_dir(&values).unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    assert_eq!(
+        params.vehicle_context(),
+        VehicleContext {
+            brand: String::new(),
+            ray_pedal_control: false,
+            max_gap_levels: 3,
+        }
+    );
+    let cp = values.join("CarParamsPersistent");
+    fs::write(&cp, b"broken").unwrap();
+    let maximum = values.join("LongitudinalPersonalityMax");
+    fs::write(&maximum, "4").unwrap();
+    for name in [" kia_ray_ev ", "HYUNDAI IONIQ", "Genesis"] {
+        fs::write(values.join("CarName"), name).unwrap();
+        assert_eq!(
+            params.vehicle_context(),
+            VehicleContext {
+                brand: "hyundai".into(),
+                ray_pedal_control: false,
+                max_gap_levels: 4,
+            }
+        );
+    }
+    fs::write(values.join("CarName"), "TOYOTA").unwrap();
+    fs::write(cp, vec![0; 512 * 1024 + 1]).unwrap();
+    for value in ["bad", "2", "3", "5"] {
+        fs::write(&maximum, value).unwrap();
+        let context = params.vehicle_context();
+        assert_eq!(context.brand, "");
+        assert_eq!(context.max_gap_levels, 3);
+    }
 }
 
 #[test]

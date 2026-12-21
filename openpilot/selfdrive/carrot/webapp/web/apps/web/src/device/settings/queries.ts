@@ -1,0 +1,143 @@
+import type { SettingsSnapshot } from '@carrot/protocol';
+import { settingUnitsFor } from '../../shared/lib/setting-units/index.ts';
+import { LOCALES, type Locale } from '../../shared/lib/shell-copy/index.ts';
+import { copy } from './labels.ts';
+
+type Item = SettingsSnapshot['items'][string];
+type Link = { title: string; href: string };
+type Row = Link & { detail: string };
+type Page = {
+  title: string;
+  back?: Link;
+  sections: { title: string; rows: Row[] }[];
+  detail?: { name: string; description: string; current: string; default: string };
+};
+
+const lang = (locale: Locale) => locale === 'zh-Hans' ? 'zh' : locale;
+const groupHref = (category: string, group: string) => '/settings/' + category + '?group=' + group;
+const itemHref = (href: string, name: string) => href + '&item=' + name;
+
+function itemTitle(item: Item, name: string, locale: Locale) {
+  const title = item.title[lang(locale)].trim() || name;
+  // Some catalog titles still end in the raw default. Never present it as the device value.
+  const suffix = '(' + item.default + ')';
+  return title.endsWith(suffix) ? title.slice(0, -suffix.length).trimEnd() || name : title;
+}
+
+export function settingValue(
+  snapshot: SettingsSnapshot, name: string, locale: Locale, value: number | string | undefined,
+): string {
+  const t = copy[locale];
+  if (value == null || value === '') return t.unavailable;
+  if (typeof value === 'string') {
+    if (name !== 'SoundLanguageSetting') return value;
+    if (value === 'auto') return t.auto;
+    const code = value === 'zh-CHS' ? 'zh-Hans' : value;
+    return LOCALES.find(lang => lang.id === code)?.name ?? value;
+  }
+  const item = snapshot.items[name];
+  const key = lang(locale);
+  if (value === 0 && item.zero_label?.[key]) return item.zero_label[key];
+  const step = item.unit && item.unit > 0 ? item.unit : 1;
+  if (item.options) return item.options[key][(value - (item.min ?? 0)) / step] || String(value);
+  if (item.control === 'toggle' || (item.min === 0 && item.max === 1)) {
+    return value === 0 ? t.off : value === 1 ? t.on : String(value);
+  }
+  const units = settingUnitsFor({
+    min: item.min, max: item.max, step, displayUnit: item.display_unit, unitSentinels: item.unit_sentinels,
+  }, snapshot.is_metric);
+  if (!units.unit || units.sentinel(value)) return String(value);
+  return units.display(value) + (units.unit === '%' ? '' : ' ') + units.unit;
+}
+
+function selection(snapshot: SettingsSnapshot, href: string, locale: Locale) {
+  const [path, query] = href.split('?');
+  const params = new URLSearchParams(query);
+  const category = snapshot.categories.find(c => '/settings/' + c.id === path);
+  const group = category?.groups.find(g => g.id === params.get('group'));
+  const requested = params.get('item');
+  const name = requested && group?.sections.some(s => s.items.includes(requested)) && snapshot.items[requested]
+    ? requested : undefined;
+  const title = name ? itemTitle(snapshot.items[name], name, locale)
+    : group?.labels[lang(locale)] || category?.labels[lang(locale)] || copy[locale].settings;
+  return { category, group, name, title };
+}
+
+export function settingsTitle(snapshot: SettingsSnapshot, href: string, locale: Locale) {
+  return selection(snapshot, href, locale).title;
+}
+
+function visible(item: Item, parent?: string) {
+  return item && !item.search_only && (item.detail_parent ?? undefined) === parent;
+}
+
+export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale): Page {
+  const { category, group, name, title } = selection(snapshot, href, locale);
+  const key = lang(locale);
+  const root = { title: copy[locale].settings, href: '/settings' };
+  if (!category || !group) {
+    const sections = (category ? [category] : snapshot.categories).map(c => ({
+      title: category ? '' : c.labels[key] || c.id,
+      rows: c.groups.filter(g => g.count > 0).map(g => ({
+        title: g.labels[key] || g.id, detail: String(g.count), href: groupHref(c.id, g.id),
+      })),
+    }));
+    return { title, back: category ? root : undefined, sections: sections.filter(s => s.rows.length) };
+  }
+
+  const base = groupHref(category.id, group.id);
+  const row = (id: string) => ({
+    title: itemTitle(snapshot.items[id], id, locale), href: itemHref(base, id),
+    detail: settingValue(snapshot, id, locale, snapshot.values[id]),
+  });
+  if (!name) {
+    const sections = group.sections.map(s => ({
+      title: s.labels?.[key] || '', rows: s.items.filter(id => visible(snapshot.items[id])).map(row),
+    }));
+    return { title, back: root, sections: sections.filter(s => s.rows.length) };
+  }
+  const item = snapshot.items[name];
+  const ids = group.sections.flatMap(s => s.items);
+  const parent = item.detail_parent;
+  const back = parent && ids.includes(parent) && snapshot.items[parent]
+    ? row(parent) : { title: group.labels[key] || group.id, href: base };
+  const children = ids.filter(id => visible(snapshot.items[id], name)).map(row);
+  return {
+    title, back, sections: children.length ? [{ title: copy[locale].children, rows: children }] : [],
+    detail: {
+      name, description: item.description[key], current: settingValue(snapshot, name, locale, snapshot.values[name]),
+      default: settingValue(snapshot, name, locale, item.default),
+    },
+  };
+}
+
+const normalize = (s: string) => s.toLowerCase().replace(/[\s·]/g, '');
+
+export function searchSettings(snapshot: SettingsSnapshot, query: string, locale: Locale): Row[] {
+  const terms = query.trim().split(/\s+/).map(normalize).filter(Boolean);
+  if (!terms.length) return [];
+  const key = lang(locale);
+  const direct: Row[] = [];
+  const related: Row[] = [];
+  for (const category of snapshot.categories) {
+    for (const group of category.groups) {
+      const base = groupHref(category.id, group.id);
+      for (const section of group.sections) {
+        for (const name of section.items) {
+          const item = snapshot.items[name];
+          if (!item) continue;
+          const title = itemTitle(item, name, locale);
+          const parent = item.detail_parent;
+          const parentTitle = parent && snapshot.items[parent] && itemTitle(snapshot.items[parent], parent, locale);
+          const detail = [category.labels[key], group.labels[key], section.labels?.[key], parentTitle].filter(Boolean).join(' · ');
+          const primary = normalize(name + ' ' + title);
+          const secondary = normalize([detail, parent, item.description[key]].join(' '));
+          if (!terms.every(term => primary.includes(term) || secondary.includes(term))) continue;
+          const hits = terms.every(term => primary.includes(term)) ? direct : related;
+          hits.push({ title, detail, href: itemHref(base, name) });
+        }
+      }
+    }
+  }
+  return direct.concat(related);
+}

@@ -1,12 +1,14 @@
 mod access;
 mod job_routes;
 mod preferences;
+mod settings;
 mod static_files;
 use crate::jobs::JobStore;
 use access::Policy;
 pub use access::{Access, VehicleState};
 use job_routes::*;
 use preferences::*;
+use settings::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::{
@@ -119,6 +121,7 @@ macro_rules! routes {
 routes!(
     get HEALTH => health: Read,
     get CAPABILITIES => capabilities: Read,
+    get SETTINGS => settings_snapshot: Read,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
     get JOBS => list_jobs: Read,
@@ -132,7 +135,7 @@ pub fn router(access: Access) -> Router {
 }
 
 pub fn router_with_jobs(access: Access, jobs: JobStore) -> Router {
-    router_with_services(access, jobs, None)
+    router_with_services(access, jobs, None, None)
 }
 
 /// Only a trusted host can supply a settings root. Standalone preflight is read-isolated.
@@ -140,11 +143,13 @@ pub fn router_with_services(
     access: Access,
     jobs: JobStore,
     data_root: Option<std::path::PathBuf>,
+    params: Option<(std::path::PathBuf, String)>,
 ) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
         .layer(Extension(PreferencesRoot(data_root)))
+        .layer(Extension(SettingsSource(params)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)

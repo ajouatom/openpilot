@@ -2,10 +2,15 @@
 //! No ambient device paths or initialization on a missing read.
 #![cfg(unix)]
 
+#[allow(dead_code, clippy::all)]
+mod car_capnp {
+    include!(concat!(env!("OUT_DIR"), "/car_capnp.rs"));
+}
+
 mod params;
 mod web_settings;
 
-pub use params::Params;
+pub use params::{Params, VehicleContext};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -70,7 +75,10 @@ impl Directory {
         Ok(Self(fd.into()))
     }
 
-    fn read(&self, name: &'static str, limit: u64) -> Result<Vec<u8>, ReadError> {
+    fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>, ReadError> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(ReadError::InvalidPath);
+        }
         let file = File::from(openat(&self.0, name, READ, Mode::empty())?);
         if !file.metadata()?.is_file() {
             return Err(ReadError::InvalidPath);

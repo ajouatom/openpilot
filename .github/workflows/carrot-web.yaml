@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/carrot-web.yaml'
       - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'openpilot/selfdrive/carrot_settings.json'
       - 'openpilot/selfdrive/assets/training/**'
       - 'openpilot/selfdrive/assets/icons_mici/carrot_wheel_*.png'
       - 'openpilot/selfdrive/assets/icons_mici/settings/network/wifi_strength_full.png'
@@ -67,6 +68,8 @@ jobs:
           pnpm run check
       - name: Build and exercise the native server
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends capnproto
           rustup show active-toolchain
           rustc -vV
           cc --version

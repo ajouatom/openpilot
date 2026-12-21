@@ -194,6 +194,35 @@
         }
       }
     },
+    "/api/v1/settings/snapshot": {
+      "get": {
+        "tags": [],
+        "summary": "Vehicle-filtered settings and known device values. Omitted values are unknown.",
+        "operationId": "settings_snapshot",
+        "responses": {
+          "200": {
+            "description": "Read-only settings snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/web-settings": {
       "get": {
         "tags": [],
@@ -497,6 +526,327 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "SettingCategory": {
+        "type": "object",
+        "required": [
+          "id",
+          "labels",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingGroup"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/SettingText"
+          }
+        }
+      },
+      "SettingGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "labels",
+          "count",
+          "sections"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/SettingText"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingSection"
+            }
+          }
+        }
+      },
+      "SettingItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SettingSpec"
+          },
+          {
+            "type": "object",
+            "required": [
+              "title",
+              "description"
+            ],
+            "properties": {
+              "description": {
+                "$ref": "#/components/schemas/SettingText"
+              },
+              "title": {
+                "$ref": "#/components/schemas/SettingText"
+              }
+            }
+          }
+        ]
+      },
+      "SettingOptions": {
+        "type": "object",
+        "required": [
+          "ko",
+          "en",
+          "zh"
+        ],
+        "properties": {
+          "en": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ko": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "zh": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SettingSection": {
+        "type": "object",
+        "required": [
+          "id",
+          "labels",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettingText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SettingSpec": {
+        "type": "object",
+        "required": [
+          "default",
+          "min",
+          "nonzero_min",
+          "max",
+          "unit",
+          "display_unit",
+          "control",
+          "options",
+          "detail_parent",
+          "detail_section",
+          "zero_label",
+          "search_only",
+          "unit_sentinels"
+        ],
+        "properties": {
+          "control": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default": {
+            "$ref": "#/components/schemas/SettingValue"
+          },
+          "detail_parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail_section": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "nonzero_min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettingOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "search_only": {
+            "type": "boolean"
+          },
+          "unit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "unit_sentinels": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "zero_label": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettingText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SettingText": {
+        "type": "object",
+        "required": [
+          "ko",
+          "en",
+          "zh"
+        ],
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "ko": {
+            "type": "string"
+          },
+          "zh": {
+            "type": "string"
+          }
+        }
+      },
+      "SettingValue": {
+        "oneOf": [
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "SettingsSnapshot": {
+        "type": "object",
+        "required": [
+          "is_metric",
+          "vehicle_brand",
+          "ray_pedal_control",
+          "max_gap_levels",
+          "categories",
+          "items",
+          "values"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingCategory"
+            }
+          },
+          "is_metric": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingItem"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "max_gap_levels": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "ray_pedal_control": {
+            "type": "boolean"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingValue"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "vehicle_brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "WebLanguage": {
         "type": "string",

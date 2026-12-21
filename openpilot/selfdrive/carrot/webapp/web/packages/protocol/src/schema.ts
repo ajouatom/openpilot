@@ -102,6 +102,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vehicle-filtered settings and known device values. Omitted values are unknown. */
+        get: operations["settings_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/web-settings": {
         parameters: {
             query?: never;
@@ -186,6 +203,70 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        SettingCategory: {
+            groups: components["schemas"]["SettingGroup"][];
+            id: string;
+            labels: components["schemas"]["SettingText"];
+        };
+        SettingGroup: {
+            count: number;
+            id: string;
+            labels: components["schemas"]["SettingText"];
+            sections: components["schemas"]["SettingSection"][];
+        };
+        SettingItem: components["schemas"]["SettingSpec"] & {
+            description: components["schemas"]["SettingText"];
+            title: components["schemas"]["SettingText"];
+        };
+        SettingOptions: {
+            en: string[];
+            ko: string[];
+            zh: string[];
+        };
+        SettingSection: {
+            id: string;
+            items: string[];
+            labels: components["schemas"]["SettingText"] | null;
+        };
+        SettingSpec: {
+            control: string | null;
+            default: components["schemas"]["SettingValue"];
+            detail_parent: string | null;
+            detail_section: string | null;
+            display_unit: string | null;
+            /** Format: int64 */
+            max: number | null;
+            /** Format: int64 */
+            min: number | null;
+            /** Format: int64 */
+            nonzero_min: number | null;
+            options: components["schemas"]["SettingOptions"] | null;
+            search_only: boolean;
+            /** Format: int64 */
+            unit: number | null;
+            unit_sentinels: number[];
+            zero_label: components["schemas"]["SettingText"] | null;
+        };
+        SettingsSnapshot: {
+            categories: components["schemas"]["SettingCategory"][];
+            is_metric: boolean | null;
+            items: {
+                [key: string]: components["schemas"]["SettingItem"];
+            };
+            /** Format: int32 */
+            max_gap_levels: number;
+            ray_pedal_control: boolean;
+            values: {
+                [key: string]: components["schemas"]["SettingValue"];
+            };
+            vehicle_brand: string | null;
+        };
+        SettingText: {
+            en: string;
+            ko: string;
+            zh: string;
+        };
+        SettingValue: number | string;
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
         WebPreferences: {
@@ -380,6 +461,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    settings_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read-only settings snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSnapshot"];
+                };
             };
             /** @description Request failed */
             default: {

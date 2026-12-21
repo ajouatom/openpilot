@@ -143,6 +143,9 @@ importers:
       '@carrot/device-entry':
         specifier: workspace:*
         version: link:../../packages/device-entry
+      '@carrot/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@carrot/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens
