@@ -35,4 +35,5 @@ uv pip install --no-deps -r .venv/bridge-requirements.txt
 uv pip check
 
 scons -j"$(nproc)" --minimal msgq_repo/libmsgq.a openpilot/cereal/libcereal.a \
-  openpilot/cereal/libsocketmaster.a openpilot/cereal/services.h openpilot/common/libcommon.a
+  openpilot/cereal/libsocketmaster.a openpilot/cereal/services.h openpilot/common/libcommon.a \
+  openpilot/tools/replay/replay

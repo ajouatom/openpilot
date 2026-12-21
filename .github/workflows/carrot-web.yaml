@@ -14,6 +14,7 @@ on:
       - 'openpilot/selfdrive/assets/images/traffic_*.png'
       - 'openpilot/selfdrive/assets/fonts/KaiGenGothicKR-Bold.ttf'
       - 'openpilot/cereal/**'
+      - 'openpilot/tools/replay/**'
       - 'openpilot/common/**'
       - 'msgq_repo/**'
       - 'opendbc_repo/opendbc/car/**/*.capnp'

@@ -38,7 +38,7 @@ if (process.argv[2] === '--write') {
   const generated = events.find(x => x.reason === 'build-script-executed' && x.package_id.includes('cereal-bridge')).out_dir;
   const probe = events.find(x => x.reason === 'compiler-artifact' && x.target.name === 'spike').executable;
   const libs = run('python3', '-c', 'import capnproto; print(capnproto.LIB_DIR)');
-  const outputs = { spike: digest(probe) };
+  const outputs = { spike: digest(probe), replay: digest(join(root, 'openpilot/tools/replay/replay')) };
   for (const file of ['car_capnp.rs', 'log_capnp.rs', 'deprecated_capnp.rs', 'custom_capnp.rs', 'libcw_shim.a']) {
     outputs[file] = digest(join(generated, file));
   }

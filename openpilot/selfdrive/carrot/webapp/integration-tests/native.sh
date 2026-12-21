@@ -7,7 +7,10 @@ root=$(realpath ../../../..)
 unset OPENPILOT_PREFIX CEREAL_FAKE MSGQ_PREALLOC
 work=$(mktemp -d)
 queue=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
-trap 'rm -f -- "$queue"/{carState,controlsState,deviceState} "$work"/{reader,replay,carState,controlsState,deviceState}; rmdir "$queue" "$work"' EXIT
+route=2026-01-01--00-00-00
+segment="$work/$route--0"
+mkdir "$segment"
+trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters} "$work"/{reader,replay,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
 capnp_include=$(python3 -c 'import capnproto; print(capnproto.INCLUDE_DIR)')
 capnp_lib=$(python3 -c 'import capnproto; print(capnproto.LIB_DIR)')
 cereal="$root/openpilot/cereal"
@@ -29,8 +32,17 @@ ln -s "$work/nonexistent" "$queue/carState"
 timeout 5s "$probe"
 [[ ! -e "$work/nonexistent" ]]
 unlink "$queue/carState"
-(cd "$work" && timeout 5s ./replay)
+(cd "$work" && timeout 5s ./replay "$segment/rlog")
 rm -f -- "$queue"/{carState,controlsState,deviceState}
 (cd "$work" && ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 timeout 15s ./reader)
 timeout 30s env -u VIRTUAL_ENV -u PYTHONPATH PATH=/nonexistent "$probe" "$work"
+# Reuse the upstream replay executable, never the default queue or a vehicle log.
+# ConsoleUI also subscribes to liveParameters; it exits on the probe's final q.
+timeout 15s env -u VIRTUAL_ENV -u PYTHONPATH PATH=/nonexistent "$probe" --receive | (
+  read -r signal
+  [[ "$signal" == ready ]]
+  timeout 15s env -u VIRTUAL_ENV -u PYTHONPATH PATH=/nonexistent TERM=xterm-256color LINES=40 COLUMNS=120 \
+    "$root/openpilot/tools/replay/replay" --no-loop --no-vipc --no-cache \
+    -a carState,controlsState,deviceState -d "$work" "$route" >/dev/null
+)
 ldd "$probe"

@@ -1,4 +1,4 @@
-// Use socketmaster's in-memory replay entry point. No sender or active vehicle.
+// Prepare local fixtures for socketmaster and the stock PC replay tool.
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -6,7 +6,8 @@
 #include "cereal/messaging/messaging.h"
 #include "../crates/cereal-bridge/native/probe.hpp"
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc != 2) return 1;
   const std::vector<const char *> names{"carState", "controlsState", "deviceState"};
   for (const char *name : names) {
     if (!cw::fresh_endpoint(name)) return 1;
@@ -37,4 +38,21 @@ int main() {
     output.write(reinterpret_cast<const char *>(frame.data()), frame.size());
     output.close();
   }
+
+  // Only these three synthetic events. In particular no CarParams, cameras or commands.
+  // Replay resets reader slots on startup. Repeat at service cadence so readers
+  // can rejoin before the final, valid sample even if early frames are skipped.
+  std::ofstream log(argv[1], std::ios::binary);
+  log.exceptions(std::ios::failbit | std::ios::badbit);
+  for (int tick = 0; tick <= 200; ++tick) {
+    for (auto *message : {&car, &controls, &device}) {
+      if (message == &device && tick % 50 != 0) continue;
+      auto event = message->getRoot<cereal::Event>();
+      event.setLogMonoTime(1'000'000'000ULL + tick * 10'000'000ULL);
+      event.setValid(tick == 200);
+      auto bytes = message->toBytes();
+      log.write(reinterpret_cast<const char *>(bytes.begin()), bytes.size());
+    }
+  }
+  log.close();
 }

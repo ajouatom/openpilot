@@ -1,6 +1,12 @@
-//! PC-only probe. Replay inputs are local files, never messages on a vehicle bus.
+//! PC-only probe. The test harness owns the temporary namespace and replay.
 use cereal_bridge::{ReadError, Service, Subscription, Value, decode};
-use std::{fs, path::Path, thread, time::Duration};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 fn resources() -> (usize, usize) {
     let fds = fs::read_dir("/proc/self/fd").unwrap().count();
@@ -12,11 +18,8 @@ fn resources() -> (usize, usize) {
     (fds, queues)
 }
 
-fn exercise(replay: &Path) {
-    let prefix = std::env::var("OPENPILOT_PREFIX").unwrap();
-    assert!(prefix.starts_with("cw-test-") && !prefix.contains('/'));
-    let namespace = std::path::PathBuf::from(format!("/dev/shm/msgq_{prefix}"));
-    let cases = [
+fn cases() -> [(Service, &'static str, Value); 3] {
+    [
         (Service::CarState, "carState", Value::SpeedMps(12.5)),
         (
             Service::ControlsState,
@@ -28,8 +31,83 @@ fn exercise(replay: &Path) {
             "deviceState",
             Value::FreeSpacePercent(37.5),
         ),
-    ];
-    for (service, name, expected) in cases {
+    ]
+}
+
+struct Stream {
+    reader: Subscription,
+    name: &'static str,
+    expected: Value,
+    stamp: u64,
+    received: u64,
+    count: usize,
+}
+
+fn receive() {
+    let mut streams = cases().map(|(service, name, expected)| Stream {
+        reader: Subscription::open(service).unwrap(),
+        name,
+        expected,
+        stamp: 0,
+        received: 0,
+        count: 0,
+    });
+    // native.sh starts the independent replay only after every fresh queue exists.
+    println!("ready");
+    std::io::stdout().flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    const FINAL: u64 = 3_000_000_000; // End of the synthetic segment in replay.cpp.
+    while streams.iter().any(|s| s.stamp != FINAL) {
+        for stream in &mut streams {
+            assert!(
+                Instant::now() < deadline,
+                "{}: last timestamp {}",
+                stream.name,
+                stream.stamp
+            );
+            let result = stream.reader.poll(Duration::from_millis(2)).unwrap();
+            let Some(sample) = result.update else {
+                assert_eq!(result.received_ns, stream.received);
+                continue;
+            };
+            assert!(result.alive && result.received_ns > stream.received);
+            assert!(sample.log_mono_time > stream.stamp && sample.log_mono_time <= FINAL);
+            assert_eq!(sample.valid, sample.log_mono_time == FINAL);
+            assert_eq!(sample.value, stream.expected);
+            stream.received = result.received_ns;
+            stream.stamp = sample.log_mono_time;
+            stream.count += 1;
+        }
+    }
+    // Quit the replay CLI over stdin, then observe all three liveness windows expire.
+    println!("q");
+    std::io::stdout().flush().unwrap();
+    for mut stream in streams {
+        let name = stream.name;
+        assert!(
+            stream.count >= 2,
+            "{name}: missed the invalid-to-valid transition"
+        );
+        loop {
+            assert!(Instant::now() < deadline, "{name}: never went stale");
+            let idle = stream.reader.poll(Duration::from_millis(50)).unwrap();
+            assert!(idle.update.is_none() && idle.received_ns == stream.received);
+            if !idle.alive {
+                break;
+            }
+        }
+        eprintln!(
+            "{name}: {} msgq updates, valid transition, final sample and expiry verified",
+            stream.count
+        );
+    }
+}
+
+fn exercise(replay: &Path) {
+    let prefix = std::env::var("OPENPILOT_PREFIX").unwrap();
+    assert!(prefix.starts_with("cw-test-") && !prefix.contains('/'));
+    let namespace = std::path::PathBuf::from(format!("/dev/shm/msgq_{prefix}"));
+    for (service, name, expected) in cases() {
         let frame = fs::read(replay.join(name)).unwrap();
         let before = resources();
         let queue = namespace.join(name);
@@ -70,6 +148,12 @@ fn main() {
         ));
         return;
     };
+    if path == "--receive" {
+        let before = resources();
+        receive();
+        assert_eq!(resources(), before);
+        return;
+    }
     // Join the receiver before re-subscribing from a different thread.
     for _ in 0..2 {
         thread::scope(|s| s.spawn(|| exercise(Path::new(&path))).join().unwrap());
