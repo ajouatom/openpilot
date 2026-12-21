@@ -33,7 +33,12 @@ impl ModelRenderer {
         let idx = index(line, distance);
         let mut y = f64::from(line[idx].0[1]);
         let mut z = f64::from(line[idx].0[2]);
-        let vision = input.model.get_leads_v3()?;
+        let display = input.model.get_parallax()?.get_scene()?.get_leads()?;
+        let vision = if display.is_empty() {
+            input.model.get_leads_v3()?
+        } else {
+            display
+        };
         c.vision_distance = if !vision.is_empty() && vision.get(0).get_prob() > 0.5 {
             let xs = vision.get(0).get_x()?;
             if xs.is_empty() {

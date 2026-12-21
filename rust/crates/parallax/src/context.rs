@@ -99,6 +99,7 @@ pub struct Forecast {
 }
 
 pub struct Context {
+    pub audio: Option<crate::audio::Features>,
     head: Head,
     occupancy: Occupancy,
     encoder: Encoder,
@@ -146,6 +147,7 @@ impl Context {
         let w = Weights::embedded()?;
         Ok(Self {
             head: Head::load(&w)?,
+            audio: None,
             occupancy: Occupancy::load(&w)?,
             encoder: Encoder::load(&w)?,
             grid_mean: w.values("ctx.grid_mean")?,
@@ -363,18 +365,21 @@ impl Context {
                 .checked_sub(4 * PAST_STRIDE * (k as u64 + 1))
                 .and_then(|frame| state.past.get(&frame))
         });
-        let output = self.head.predict(&Observation {
-            lamps: &state.lamp_inputs(motion.right_hand_drive),
-            summary: &source.grid.summary,
-            grid: &source.grid.head,
-            memory: &memory,
-            memory_valid,
-            cells: &cells,
-            slot_valid,
-            side,
-            poses,
-            past,
-        })?;
+        let output = self.head.predict_with_audio(
+            &Observation {
+                lamps: &state.lamp_inputs(motion.right_hand_drive),
+                summary: &source.grid.summary,
+                grid: &source.grid.head,
+                memory: &memory,
+                memory_valid,
+                cells: &cells,
+                slot_valid,
+                side,
+                poses,
+                past,
+            },
+            self.audio.as_ref(),
+        )?;
         Ok(Forecast {
             output,
             source_frame: source.frame,

@@ -16,8 +16,8 @@ payload = (heads / 'parallax_v4.npz').read_bytes()
 assert hashlib.sha256(payload).hexdigest() == json.loads((heads / 'parallax_v4.json').read_text())['sha256']
 tensors = {}
 for key, value in np.load(heads / 'parallax_v4.npz').items():
-    if key.startswith('audio.') or key == 'ctx.motion_mask':
-        assert key != 'ctx.motion_mask' or not value.any()  # this head reads no motion
+    if key == 'ctx.motion_mask':
+        assert not value.any()  # this head reads no motion
         continue
     tensors[key] = value[0] if value.ndim > 1 and value.shape[0] == 1 and not key.startswith('ctx.') else value
 tensors |= {k: v for k, v in np.load(heads / 'parallax_v2.npz').items() if k.startswith('occ.')}

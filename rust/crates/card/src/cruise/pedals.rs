@@ -519,6 +519,10 @@ pub(super) mod tests {
             assistant_speed: AssistantSpeed::new(0.),
             assistant_speed_valid: false,
             long_active: false,
+            parallax_mode: 0,
+            parallax_curves: false,
+            parallax_auto: Default::default(),
+            parallax_state: 0,
             writes: Vec::new(),
             prints: Vec::new(),
         }

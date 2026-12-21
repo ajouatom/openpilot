@@ -1,7 +1,5 @@
-//! heads/v4.py `V4Head` (V4.2.1), one observation per call. Not ported: the
-//! microphone, which the head reads as exactly 0 without audio, and the lane
-//! and lead outputs, which only the original's screen draws. The head takes no
-//! motion of the car (its mask is all zero), so that branch is a constant.
+//! heads/v4.py V4.2.1. The motion mask is all zero, so that branch is
+//! constant. Missing or masked audio contributes exactly zero.
 use crate::{
     cells::{PastFrame, PastTable, Pose, CELLS, COMPONENTS, SPATIAL, WIDTH},
     math::{add_scaled, dot, softmax, Error, Linear, Norm, Weights},
@@ -53,6 +51,16 @@ pub struct Output {
     plan: [[f32; 6]; HORIZONS],
     /// Left and right blinker on, now and 2, 4 ... 10 s ahead.
     pub blinkers: [[f32; 2]; 6],
+    pub scene: Option<Scene>,
+}
+
+/// V4 scene coordinates are only for rendering. Lead velocity is relative
+/// to ego until publication, just like the plan's velocity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub lane: [f32; 60],
+    pub probability: [f32; 4],
+    pub leads: [[f32; 25]; 3],
 }
 impl Output {
     #[must_use]
@@ -122,6 +130,7 @@ impl Recent {
 }
 
 pub struct Head {
+    audio: crate::audio::Reader,
     motion: Vec<f32>,
     signal: Recent,
     summary: Linear,
@@ -144,6 +153,10 @@ pub struct Head {
     mix: Linear,
     plan: Branch,
     blinkers: Branch,
+    lane: Branch,
+    lead: Branch,
+    lane_mean: [f32; 60],
+    lane_std: [f32; 60],
     plan_mean: Vec<f32>,
     plan_std: Vec<f32>,
     horizons: [f32; HORIZONS],
@@ -166,6 +179,7 @@ impl Head {
             ])
         };
         Ok(Self {
+            audio: crate::audio::Reader::load(w)?,
             motion: Recent::load(w, "motion", 3)?.apply(&[0.; 4 * 40]),
             signal: Recent::load(w, "signal", 2)?,
             summary: w.linear("summary.1")?,
@@ -192,6 +206,10 @@ impl Head {
             mix: w.linear("mix.1")?,
             plan: Branch::load(w, "plan_head")?,
             blinkers: Branch::load(w, "blink_head")?,
+            lane: Branch::load(w, "lane_head")?,
+            lead: Branch::load(w, "lead_head")?,
+            lane_mean: w.fixed("lane_mean")?,
+            lane_std: w.fixed("lane_std")?,
             plan_mean: w.values("plan_mean")?,
             plan_std: w.values("plan_std")?,
             horizons: w.fixed("plan_horizons")?,
@@ -382,7 +400,47 @@ impl Head {
         self.read_out.1.apply(&self.read_out.0.apply(&x))
     }
 
+    fn scene(&self, features: &[f32]) -> Option<Scene> {
+        let lanes = self.lane.apply(features);
+        let lead = self.lead.apply(features);
+        let lane: [f32; 60] = std::array::from_fn(|i| {
+            let v = lanes[i] * self.lane_std[i] + self.lane_mean[i];
+            if (20..40).contains(&i) || i >= 50 {
+                v.exp()
+            } else {
+                v
+            }
+        });
+        let probability = std::array::from_fn(|i| crate::math::sigmoid(lanes[60 + i]));
+        let leads: [[f32; 25]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|k| {
+                let x = lead[i * 25 + k];
+                if k == 0 {
+                    crate::math::sigmoid(x)
+                } else {
+                    x * [50., 5., 10., 3.][(k - 1) % 4]
+                }
+            })
+        });
+        lane.iter()
+            .chain(&probability)
+            .chain(leads.iter().flatten())
+            .all(|x| x.is_finite())
+            .then_some(Scene {
+                lane,
+                probability,
+                leads,
+            })
+    }
+
     pub fn predict(&self, input: &Observation) -> Result<Output, Error> {
+        self.predict_with_audio(input, None)
+    }
+    pub fn predict_with_audio(
+        &self,
+        input: &Observation,
+        audio: Option<&crate::audio::Features>,
+    ) -> Result<Output, Error> {
         if input.lamps.len() != 4 * LAMPS
             || input.summary.len() != 64
             || input.grid.len() != 32 * 512
@@ -399,6 +457,9 @@ impl Head {
         let ask = self.request.1.silu(&self.request.0.apply(&request));
         add_scaled(&mut root, 0.12, &self.glimpse(&ask, input));
         add_scaled(&mut root, 0.10, &self.remember(&ask, input));
+        if let Some(features) = audio {
+            add_scaled(&mut root, 0.10, &self.audio.read(&ask, features));
+        }
         let (cells, per, open) = self.all_cells(input);
         add_scaled(&mut root, 1., &self.strongest(&cells, per, &open));
         debug_assert_eq!((root.len(), signal.len()), (ROOT, SIGNAL));
@@ -441,6 +502,7 @@ impl Head {
             return Err(Error("nonfinite forecast"));
         }
         Ok(Output {
+            scene: self.scene(&features),
             values,
             plan: std::array::from_fn(|t| {
                 let [x, y, v, a, heading] = std::array::from_fn(|k| {

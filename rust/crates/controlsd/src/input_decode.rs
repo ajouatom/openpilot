@@ -93,7 +93,8 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
 fn decode_parallax(model: log_capnp::model_data_v2::Reader) -> Result<Option<Parallax>, Error> {
     let action = model.get_action()?;
     let mode = action.get_parallax_mode();
-    Ok((1..=2).contains(&mode).then(|| Parallax {
+    Ok((1..=3).contains(&mode).then(|| Parallax {
+        section: action.get_parallax_section(),
         mode,
         acceleration: f64::from(action.get_parallax_acceleration()),
         curvature: f64::from(action.get_parallax_curvature()),
@@ -152,7 +153,9 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         brake: car.get_brake_pressed(),
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
-        carrot_cruise: car.get_carrot_cruise() != 0,
+        carrot_cruise: car.get_carrot_cruise() > 0,
+        parallax_auto: car.get_parallax_auto_state(),
+        cancel: car.get_cruise_cancel_state() || car.get_activate_cruise() < 0,
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),
@@ -215,6 +218,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         fcw: plan.get_fcw(),
         cruise_target: f64::from(plan.get_cruise_target()),
         traffic_state: plan.get_traffic_state(),
+        signal_blocked: plan.get_signal_assist_action() == 1
+            || matches!(plan.get_signal_observation_color(), 1 | 3),
         desired_distance: f64::from(plan.get_desired_distance()),
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);

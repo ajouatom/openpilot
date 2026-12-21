@@ -33,9 +33,8 @@ pub struct Row {
 
 pub struct NooV8 {
     corrections: Corrections,
-    plan: usize,
-    action: usize,
-    steer: usize,
+    addons: bool,
+    width: usize,
 }
 impl NooV8 {
     pub fn for_spec(spec: &ModelSpec) -> Result<Option<Self>, Error> {
@@ -56,13 +55,32 @@ impl NooV8 {
                 return Err(Error::Contract("NOO v8 rows are not Springbock's"));
             }
         }
+        let addons = spec.output_slices.contains_key("noo_lateral");
+        let ranges = if addons {
+            [
+                ("noo_lateral", [22040, 22206]),
+                ("noo_steer", [22206, 22207]),
+                ("noo_curb", [22207, 22240]),
+            ]
+        } else {
+            [
+                ("noo_plan", [22040, 22535]),
+                ("noo_action", [22535, 22539]),
+                ("noo_steer", [22539, 22540]),
+            ]
+        };
+        let width = ranges[2].1[1];
+        for (name, expected) in ranges {
+            if spec.range(name)? != expected || spec.output_count()? != width {
+                return Err(Error::Contract("NOO v8 output layout"));
+            }
+        }
         let weights = Weights::embedded().map_err(|_| Error::Contract("NOO v8 constants"))?;
         Ok(Some(Self {
             corrections: Corrections::load(&weights)
                 .map_err(|_| Error::Contract("NOO v8 constants"))?,
-            plan: spec.range("noo_plan")?[0],
-            action: spec.range("noo_action")?[0],
-            steer: spec.range("noo_steer")?[0],
+            addons,
+            width,
         }))
     }
     pub fn reset(&mut self) {
@@ -71,18 +89,32 @@ impl NooV8 {
     /// Corrects the row in place; returns Springbock's own action value and
     /// the width of the wide right turn.
     pub fn apply(&mut self, values: &mut [f32], turn: &Turn) -> Result<(f32, f32), Error> {
-        let Some((row, networks)) = values.split_at_mut_checked(self.plan) else {
+        if values.len() != self.width {
+            self.reset();
             return Err(Error::Contract("NOO v8 outputs"));
-        };
+        }
+        let (row, networks) = values.split_at_mut(22040);
         let stock = row[2062];
-        let plan = &networks[..openpilot_parallax::noo::PLAN_FLOATS];
-        let (action, steer) = (
-            networks[self.action - self.plan],
-            networks[self.steer - self.plan],
-        );
-        self.corrections
-            .apply(row, plan, action, steer, turn.speed, &turn.route)
-            .map_err(|_| Error::Contract("NOO v8 outputs"))?;
+        if self.addons {
+            self.corrections.apply_addons(
+                row,
+                &networks[..166],
+                networks[166],
+                &networks[167..],
+                turn.speed,
+                &turn.route,
+            )
+        } else {
+            self.corrections.apply(
+                row,
+                &networks[..495],
+                networks[495],
+                networks[499],
+                turn.speed,
+                &turn.route,
+            )
+        }
+        .map_err(|_| Error::Contract("NOO v8 outputs"))?;
         Ok((stock, self.corrections.wide()))
     }
 }

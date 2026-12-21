@@ -1,4 +1,4 @@
-//! carrot-wip `controls/lib/carrot_cruise.py`, CarrotCruiseMode 1 and 2: a
+//! carrot-wip `controls/lib/carrot_cruise.py`, CarrotCruiseMode 1–3: a
 //! fresh Parallax request is used only inside the ordinary permissions, and
 //! only while the driver has Carrot Cruise on and touches no pedal.
 use crate::{
@@ -6,6 +6,63 @@ use crate::{
     parameters::Parameters,
     Error,
 };
+
+impl Parallax {
+    pub fn decel_only(&self) -> bool {
+        self.mode == 3 && matches!(self.section, 4 | 5)
+    }
+    pub fn steers(&self) -> bool {
+        self.mode == 2 || (self.mode == 3 && matches!(self.section, 1 | 3))
+    }
+    fn selected(&self, input: &Inputs) -> bool {
+        let cs = &input.car;
+        if self.mode != 3 {
+            return matches!(self.mode, 1 | 2) && cs.carrot_cruise;
+        }
+        if !matches!(self.section, 1 | 3..=5)
+            || cs.parallax_auto != self.section
+            || cs.steering_pressed
+            || cs.cancel
+            || cs.brake_hold
+            || cs.parking_brake
+            || !cs.drive
+            || !cs.can_valid
+        {
+            return false;
+        }
+        if self.section == 1 {
+            return true;
+        }
+        let p = &input.longitudinal;
+        if cs.standstill
+            || cs.blinker
+            || p.fcw
+            || p.stop
+            || p.traffic_state == 1
+            || p.signal_blocked
+        {
+            return false;
+        }
+        !self.decel_only()
+            || ((25. ..82.).contains(&(cs.speed * 3.6))
+                && p.acceleration.is_finite()
+                && !self.stop
+                && self.curvature == 0.
+                && self.acceleration < p.acceleration.min(0.))
+    }
+}
+
+/// Deceleration-only sections trim the final PID output. They never change
+/// its integral, target speed or the request to stop.
+pub fn brake_trim(request: Option<Parallax>, previous: f64, output: f64) -> f64 {
+    match request {
+        Some(r) if r.decel_only() && r.acceleration < 0. => (output - r.acceleration)
+            .max(0.)
+            .min(previous + 0.005)
+            .min(0.35),
+        _ => 0.,
+    }
+}
 
 /// The request this control frame may use.
 pub fn candidate(
@@ -18,7 +75,7 @@ pub fn candidate(
         return Ok(None);
     };
     let usable = longitudinal
-        && cs.carrot_cruise
+        && request.selected(input)
         && !(cs.brake || cs.gas || cs.soft_hold)
         && input.parallax_inputs
         && (0. ..0.2).contains(&(input.now - request.frame_time as f64 * 1e-9))
@@ -32,7 +89,7 @@ pub fn candidate(
 /// ask for less than the plan; the plan's stronger braking always stays.
 pub fn targets(request: Option<Parallax>, input: &Inputs) -> (f64, f64, bool) {
     let plan = &input.longitudinal;
-    let Some(request) = request else {
+    let Some(request) = request.filter(|r| !r.decel_only()) else {
         return (plan.acceleration, plan.speed, plan.stop);
     };
     let mut speed = plan.speed;
@@ -80,6 +137,7 @@ mod tests {
         input.longitudinal.speed = 10.2;
         input.model.parallax = Some(Parallax {
             mode: 2,
+            section: 0,
             acceleration: -1.,
             curvature: 0.01,
             stop: false,
@@ -123,5 +181,47 @@ mod tests {
         input.longitudinal.acceleration = -2.;
         input.longitudinal.stop = true;
         assert_eq!(targets(parallax, &input), (-2., 10.2, true));
+    }
+
+    #[test]
+    fn automatic_braking_cannot_start_steer_or_override_the_plan() {
+        let automatic = || {
+            let mut i = request();
+            i.car.carrot_cruise = false;
+            i.car.drive = true;
+            i.car.can_valid = true;
+            i.car.parallax_auto = 4;
+            let r = i.model.parallax.as_mut().unwrap();
+            r.mode = 3;
+            r.section = 4;
+            r.curvature = 0.;
+            i
+        };
+        let i = automatic();
+        let auto = |input: &Inputs| candidate(input, true, &mut Mode(3)).unwrap();
+        let r = auto(&i);
+        assert!(!r.unwrap().steers());
+        assert_eq!(targets(r, &i), targets(None, &i));
+        assert_eq!(brake_trim(r, 0., 0.), 0.005);
+        assert_eq!(brake_trim(r, 0.35, 0.), 0.35);
+        assert_eq!(brake_trim(r, 0.2, -1.1), 0.);
+        assert_eq!(brake_trim(None, 0.2, 0.), 0.);
+        let changes: [fn(&mut Inputs); 10] = [
+            |i| i.car.parallax_auto = 5,
+            |i| i.car.gas = true,
+            |i| i.car.standstill = true,
+            |i| i.car.steering_pressed = true,
+            |i| i.car.blinker = true,
+            |i| i.longitudinal.stop = true,
+            |i| i.longitudinal.signal_blocked = true,
+            |i| i.longitudinal.acceleration = -1.5,
+            |i| i.model.parallax.as_mut().unwrap().curvature = 0.01,
+            |i| i.model.parallax.as_mut().unwrap().stop = true,
+        ];
+        for change in changes {
+            let mut changed = automatic();
+            change(&mut changed);
+            assert!(auto(&changed).is_none());
+        }
     }
 }

@@ -123,7 +123,13 @@ impl Controller {
             decel: super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,
             atc_decel: super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
             atc_distance: f64::from(hud.get_atc_distance()),
-            carrot_cruise: i32::from(cs.get_carrot_cruise()),
+            // Parallax has already limited this command. Do not apply the
+            // fixed Carrot Cruise deceleration a second time.
+            carrot_cruise: if cc.get_long_active() && actuator.get_parallax_active() {
+                0
+            } else {
+                i32::from(cs.get_carrot_cruise())
+            },
             override_active: cc.get_cruise_control()?.get_override(),
             soft_hold: state.soft_hold != 0,
             stopping: command.stopping,

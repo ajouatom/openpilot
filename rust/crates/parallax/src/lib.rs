@@ -2,6 +2,7 @@
 //! head on the camera features of Springbock that gives its own acceleration,
 //! curvature and path from what it sees and remembers. And carrot's
 //! "Springbock NOO v8" steps after the networks (`noo`).
+pub mod audio;
 pub mod cells;
 pub mod context;
 pub mod head;

@@ -24,6 +24,8 @@ pub struct CarState {
     pub gas: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
+    pub parallax_auto: u8,
+    pub cancel: bool,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,
@@ -85,8 +87,9 @@ pub struct Model {
 /// carrot-wip `carrot_cruise.py`: Parallax's request for one model frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parallax {
-    /// CarrotCruiseMode it was made for: 1 speed, 2 speed and steering.
+    /// CarrotCruiseMode it was made for: 1 speed, 2 speed and steering, 3 automatic.
     pub mode: u8,
+    pub section: u8,
     pub acceleration: f64,
     pub curvature: f64,
     pub stop: bool,
@@ -109,6 +112,7 @@ pub struct LongPlan {
     pub cruise_target: f64,
     /// `trafficState` (0 off, 1 red, 2 green) and `desiredDistance` (m).
     pub traffic_state: i32,
+    pub signal_blocked: bool,
     pub desired_distance: f64,
 }
 #[derive(Default)]

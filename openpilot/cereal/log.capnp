@@ -1193,11 +1193,11 @@ struct ModelDataV2 {
     parallaxAcceleration @5 :Float32;
     parallaxCurvature @6 :Float32;
     parallaxShouldStop @7 :Bool;
-    parallaxSection @8 :UInt8; # carrot's mode 3, not ported yet
+    parallaxSection @8 :UInt8; # mode 3 section echoed for stale request rejection
   }
 
   # What the Parallax head and the Springbock NOO v8 read-out answered for this
-  # frame, also with CarrotCruiseMode 0. For logs: no process acts on it.
+  # frame. In mode 0 only the NOO runs. Its optional scene is UI only.
   struct ParallaxOutput {
     head @0 :Text;
     sourceFrameId @1 :UInt32; # the camera frame it saw, one before this one
@@ -1225,6 +1225,18 @@ struct ModelDataV2 {
     stockAction @18 :Float32; # the same from Springbock alone
     nooActive @19 :Bool;      # the read-out steers (right turns)
     nooCurvature @20 :Float32;
+    scene @21 :ParallaxScene;
+  }
+
+  # Display only. Never feed these leads to radar fusion or a planner.
+  struct ParallaxScene {
+    x @0 :List(Float32);
+    laneLinesY @1 :List(Float32);
+    laneLineStds @2 :List(Float32);
+    laneLineProbs @3 :List(Float32);
+    roadEdgesY @4 :List(Float32);
+    roadEdgeStds @5 :List(Float32);
+    leads @6 :List(LeadDataV3);
   }
 
   deprecated :group {

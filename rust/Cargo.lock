@@ -3442,6 +3442,7 @@ dependencies = [
 name = "openpilot-parallax"
 version = "0.1.0"
 dependencies = [
+ "rustfft",
  "serde_json",
  "thiserror 2.0.21",
 ]

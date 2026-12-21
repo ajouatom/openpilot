@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 thiserror = "2"
+rustfft = "=6.4.1"
 
 [dev-dependencies]
 serde_json = "1"

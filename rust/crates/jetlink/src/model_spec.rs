@@ -68,15 +68,22 @@ impl ModelSpec {
     }
     /// The graph also returns the camera features Parallax reads.
     pub fn parallax(&self) -> bool {
+        // The original Springbock exposes these same features without a
+        // named slice. Only accept that exception for the exact stock file.
         self.has("parallax_vision", crate::noo_v8::VISION)
+            || (self.sha256 == "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9"
+                && self.output_count().ok() == Some(22040)
+                && self.range("hidden_state").ok() == Some([2066, 18450]))
     }
     /// carrot's Springbock NOO v8: the graph returns its turn pass's plan
     /// too, and `noo_v8` puts it into the ordinary outputs.
     pub fn noo_v8(&self) -> bool {
         self.navigation()
-            && self.has("noo_plan", openpilot_parallax::noo::PLAN_FLOATS)
-            && self.has("noo_action", 4)
+            && self.parallax()
             && self.has("noo_steer", 1)
+            && ((self.has("noo_plan", openpilot_parallax::noo::PLAN_FLOATS)
+                && self.has("noo_action", 4))
+                || (self.has("noo_lateral", 166) && self.has("noo_curb", 33)))
     }
     fn has(&self, name: &str, width: usize) -> bool {
         self.range(name)
@@ -304,6 +311,26 @@ impl ModelSpec {
         if outputs.len() != 2 || outputs[0] != 1 || self.output_count()? > 65536 {
             return Err(Error::Contract("driving output shape"));
         }
+        if self.output_slices.contains_key("parallax_vision")
+            && (!self.parallax()
+                || self.range("parallax_vision")? != [18452, 22040]
+                || self.range("hidden_state")? != [2066, 18450])
+        {
+            return Err(Error::Contract("invalid Parallax camera features"));
+        }
+        if [
+            "noo_steer",
+            "noo_curb",
+            "noo_lateral",
+            "noo_plan",
+            "noo_action",
+        ]
+        .iter()
+        .any(|name| self.output_slices.contains_key(*name))
+            && !self.noo_v8()
+        {
+            return Err(Error::Contract("incomplete NOO v8 output set"));
+        }
         let mut ranges = self
             .output_slices
             .keys()
@@ -358,6 +385,35 @@ impl ModelSpec {
 #[cfg(test)]
 mod navigation_tests {
     use super::*;
+
+    #[test]
+    fn v8_addons_need_the_whole_layout_and_matching_camera_rows() {
+        let mut spec = ModelSpec::parse(include_bytes!("../data/n16.json")).unwrap();
+        spec.output_shapes.insert("outputs".into(), vec![1, 22240]);
+        spec.output_slices.remove("map_features");
+        spec.output_slices.remove("navigation_features");
+        for (name, start, end) in [
+            ("pad", 18450, 18452),
+            ("parallax_vision", 18452, 22040),
+            ("noo_lateral", 22040, 22206),
+            ("noo_steer", 22206, 22207),
+            ("noo_curb", 22207, 22240),
+        ] {
+            spec.output_slices
+                .insert(name.into(), vec![Some(start), Some(end)]);
+        }
+        spec.validate().unwrap();
+        let mut noo = crate::noo_v8::NooV8::for_spec(&spec).unwrap().unwrap();
+        assert!(noo.apply(&mut [0.; 64], &Default::default()).is_err());
+        for name in ["noo_lateral", "noo_steer", "noo_curb", "parallax_vision"] {
+            let mut partial = spec.clone();
+            partial.output_slices.remove(name);
+            assert!(partial.validate().is_err());
+        }
+        spec.output_slices
+            .insert("hidden_state".into(), vec![Some(2066), Some(18449)]);
+        assert!(spec.validate().is_err());
+    }
 
     #[test]
     fn carrot_n16_is_a_valid_navigation_graph_with_59_packed_floats() {

@@ -1,4 +1,5 @@
-//! carrot's "Springbock NOO v8" after its networks. carrot ships the turn and
+//! Springbock NOO v8. For the author-supplied ONNX add-ons use apply_addons.
+//! Compatibility with the earlier reconstructed graph: the original turn and
 //! curb networks as Jetson-only TensorRT plans; the phone runs the large part
 //! rebuilt from public weights (Springbock, N16's map encoder and the plan's
 //! own 128x1024 correction), and this file is the small rest, read out of the
@@ -194,6 +195,44 @@ impl Corrections {
         out
     }
 
+    /// The supplied turn graph already applied the maneuver gate. Copy only
+    /// the five lateral columns and lateral action, exactly as noo_math.merge.
+    /// In particular, the car's longitudinal plan and action stay untouched.
+    pub fn apply_addons(
+        &mut self,
+        row: &mut [f32],
+        lateral: &[f32],
+        candidate: f32,
+        delta: &[f32],
+        speed: f64,
+        route: &Route,
+    ) -> Result<(), Error> {
+        if row.len() < ACTION + 4
+            || lateral.len() != 166
+            || delta.len() != STEPS
+            || !lateral.iter().all(|v| v.is_finite())
+            || !candidate.is_finite()
+            || !delta.iter().all(|v| (-0.24001..=1e-6).contains(v))
+            || !speed.is_finite()
+        {
+            self.reset();
+            return Err(Error("invalid NOO v8 add-on outputs"));
+        }
+        for (column, values) in LATERAL.into_iter().zip(lateral.chunks_exact(STEPS)) {
+            for (step, value) in values.iter().enumerate() {
+                row[PLAN + step * 15 + column] = *value;
+            }
+        }
+        row[ACTION] = lateral[165];
+        let shift = if route.right && route.active().is_some() {
+            std::array::from_fn(|i| f64::from(delta[i]))
+        } else {
+            [0.; STEPS]
+        };
+        self.correct(row, candidate, speed, route, shift);
+        Ok(())
+    }
+
     /// Writes the turn corrections into Springbock's own row. `turn` holds
     /// the turn pass's plan means, `action` its first action (the curvature
     /// output), `candidate` the steering read-out. An error leaves the row.
@@ -225,20 +264,33 @@ impl Corrections {
             }
         }
         row[ACTION] = action;
+        let shift = route
+            .active()
+            .map_or([0.; STEPS], |_| self.curb.shift(row, route));
+        self.correct(row, candidate, speed, route, shift);
+        Ok(())
+    }
+
+    fn correct(
+        &mut self,
+        row: &mut [f32],
+        candidate: f32,
+        speed: f64,
+        route: &Route,
+        shift: [f64; STEPS],
+    ) {
         let active = route.active();
         if self.last != active {
             self.steer = 0.;
             self.amplitude = 0.;
         }
         self.last = active;
-        self.widen(row, active.map(|_| route));
+        self.widen(row, shift);
         self.steer = self.hold(row, speed, f64::from(candidate));
-        Ok(())
     }
 
     /// `curb_adjust`: at most 2.5 cm more or less each frame.
-    fn widen(&mut self, row: &mut [f32], route: Option<&Route>) {
-        let shift = route.map_or([0.; STEPS], |route| self.curb.shift(row, route));
+    fn widen(&mut self, row: &mut [f32], shift: [f64; STEPS]) {
         let wanted = -shift.iter().copied().fold(0., f64::min);
         if wanted <= 0. {
             self.amplitude = 0.;
@@ -559,5 +611,37 @@ impl Readout {
             timed += self.tail * (0.90 * delta + 0.17 * preview * lift / square);
         }
         standard + self.mix * (timed - standard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn author_addons_preserve_longitudinal_outputs_and_reject_bad_rows() {
+        let mut c = Corrections::load(&Weights::embedded().unwrap()).unwrap();
+        let original = vec![0.5; 22040];
+        let mut row = original.clone();
+        let mut lateral = [0.01; 166];
+        lateral[165] = 0.1;
+        let run = |c: &mut Corrections, row: &mut [f32], delta: f32| {
+            c.apply_addons(row, &lateral, 0., &[delta; 33], 10., &Route::default())
+        };
+        run(&mut c, &mut row, -0.2).unwrap();
+        assert_eq!(c.wide(), 0.);
+        assert_eq!(row[ACTION], 0.1);
+        for (i, &x) in row.iter().enumerate() {
+            if i == ACTION {
+                continue;
+            }
+            let change =
+                (PLAN..PLAN + PLAN_FLOATS).contains(&i) && LATERAL.contains(&((i - PLAN) % 15));
+            assert_eq!(x, if change { 0.01 } else { original[i] });
+        }
+        for invalid in [f32::NAN, 0.01, -0.3] {
+            let mut row = original.clone();
+            assert!(run(&mut c, &mut row, invalid).is_err());
+            assert_eq!(row, original);
+        }
     }
 }

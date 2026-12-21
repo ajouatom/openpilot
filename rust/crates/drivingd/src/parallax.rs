@@ -2,7 +2,9 @@
 //! steering read-out of Springbock NOO v8. The original runs the head on the
 //! Jetson; here the phone returns the camera features and the head runs on
 //! the comma, while the frame thread waits for the phone's next answer.
+mod microphone;
 use crate::{parameters, Error};
+use microphone::Microphone;
 use openpilot_cereal::{
     car_capnp::car_state::{self, GearShifter},
     log_capnp::{event, model_data_v2},
@@ -24,10 +26,9 @@ use openpilot_parallax::{
 use openpilot_params::Params;
 use std::time::{Duration, Instant};
 
-/// How old the frame may be when Parallax's request is published. The
-/// original allows 50 ms on a Jetson; a phone alone answers in 40-50 ms. The
-/// driving model's own answer is used up to 150 ms.
-const FRAME_BUDGET_S: f64 = 0.1;
+/// Same inference budget as carrot-wip policy.py. A late answer cannot
+/// supply a request, even when the stock driving model is still timely.
+const FRAME_BUDGET_S: f64 = 0.05;
 /// `parallax_vision` of Springbock's row.
 const VISION: std::ops::Range<usize> = 18452..22040;
 
@@ -58,12 +59,12 @@ pub struct Answer {
     stock_action: f32,
 }
 
-/// The original's `CarrotCruiseMode`: 1 speed, 2 speed and steering. Its
-/// automatic mode 3 is not ported and reads as 0.
+/// Carrot Cruise: disabled, longitudinal, longitudinal and steering, or automatic.
 fn mode(params: &Params) -> u8 {
     match parameters::integer(params, "CarrotCruiseMode") {
         Ok(1) => 1,
         Ok(2) => 2,
+        Ok(3) => 3,
         _ => 0,
     }
 }
@@ -79,13 +80,22 @@ fn motion_speed(car: car_state::Reader) -> f64 {
     speed
 }
 /// `policy.engaged`: Carrot Cruise is on and the driver uses no pedal.
-fn engaged(car: car_state::Reader) -> bool {
-    car.get_carrot_cruise() > 0
+fn steers(mode: u8, section: u8) -> bool {
+    mode == 2 || (mode == 3 && matches!(section, 1 | 3))
+}
+fn engaged(car: car_state::Reader, mode: u8) -> bool {
+    let selected = match mode {
+        1 | 2 => car.get_carrot_cruise() > 0,
+        3 => matches!(car.get_parallax_auto_state(), 1 | 3..=5),
+        _ => false,
+    };
+    selected
         && !(car.get_gas_pressed() || car.get_brake_pressed() || car.get_soft_hold_active() > 0)
 }
 
 pub struct Parallax {
     context: Context,
+    mic: Option<Microphone>,
     sampler: Option<([usize; 2], Sampler)>,
     /// `controlsState`, read only while this model is connected.
     controls: SubMaster,
@@ -99,6 +109,7 @@ pub struct Parallax {
     /// Camera rows that did not come in a row.
     missed: u32,
     forecast: Option<Forecast>,
+    received: f64,
     spent: Duration,
 }
 
@@ -106,6 +117,7 @@ impl Parallax {
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
             context: Context::new().map_err(|_| Error::Contract("Parallax weights"))?,
+            mic: None,
             sampler: None,
             controls: SubMaster::for_runtime(&["controlsState"], SubscriberOptions::default())?,
             alone: Readout::default(),
@@ -116,12 +128,16 @@ impl Parallax {
             sample: None,
             missed: 0,
             forecast: None,
+            received: 0.,
             spent: Duration::ZERO,
         })
     }
     /// The phone's model starts from an empty history.
     pub fn reset(&mut self) {
         self.context.reset();
+        if let Some(mic) = &mut self.mic {
+            mic.reset();
+        }
         self.alone = Readout::default();
         self.both = Readout::default();
         self.missed = 0;
@@ -138,9 +154,17 @@ impl Parallax {
         now: f64,
     ) -> Result<Option<f64>, Error> {
         if now - self.mode_at >= 1. {
-            (self.mode, self.mode_at) = (mode(params), now);
+            let next = mode(params);
+            if (self.mode == 0) != (next == 0) {
+                self.mic = if next == 0 { None } else { Microphone::open() };
+                self.context.audio = None;
+            }
+            (self.mode, self.mode_at) = (next, now);
         }
         self.controls.update(Duration::ZERO)?;
+        // SubMaster stamps packets during update. The inference start can
+        // precede both receive times, so take the age only after draining.
+        let now = crate::clock::monotonic();
         let topic = self.controls.state.topic("controlsState")?;
         let curvature = match topic.event()?.which()? {
             event::ControlsState(controls) => f64::from(controls?.get_curvature()),
@@ -148,6 +172,9 @@ impl Parallax {
         };
         let speed = motion_speed(car);
         let calibration = state.topic("liveCalibration")?;
+        self.received = topic
+            .receive_time
+            .min(state.topic("carState")?.receive_time);
         let usable = frame.calibrated
             && car.get_gear_shifter() == Ok(GearShifter::Drive)
             && calibration.valid
@@ -185,6 +212,7 @@ impl Parallax {
     ) -> Result<(), Error> {
         let started = Instant::now();
         self.forecast = None;
+        self.context.audio = self.mic.as_mut().and_then(Microphone::read);
         if let Some(pending) = self.context.pending() {
             match row.filter(|row| u64::from(row.frame) == pending) {
                 Some(row) => {
@@ -205,13 +233,15 @@ impl Parallax {
                 }
             }
         }
-        if let Some((frame, motion)) = self.sample {
+        if self.mode == 0 {
+            self.context.reset();
+        } else if let Some((frame, motion)) = self.sample {
             if let Some(strips) = wide.and_then(|wide| self.strips(&wide)) {
                 self.context.add_strips(frame.id.into(), strips);
             }
             self.forecast = self
                 .context
-                .begin(frame.id.into(), frame.eof, motion, wanted)
+                .begin(frame.id.into(), frame.eof, motion, wanted && self.mode != 0)
                 .ok()
                 .flatten();
         } else {
@@ -272,7 +302,8 @@ impl Parallax {
             .filter(|(_, action, _)| action.curvature.is_finite());
         if noo {
             // Parallax's curvature enters the read-out only where it steers.
-            let steers = self.mode == 2 && engaged(car);
+            let steers =
+                steers(self.mode, car.get_parallax_auto_state()) && engaged(car, self.mode);
             let own = forecast
                 .as_ref()
                 .filter(|_| steers)
@@ -310,13 +341,24 @@ impl Parallax {
         started: f64,
         now: f64,
     ) -> Result<(), Error> {
+        let section = if self.mode == 3 {
+            car.get_parallax_auto_state()
+        } else {
+            0
+        };
         let request = answer.forecast.as_ref().filter(|_| {
             self.mode != 0
-                && engaged(car)
-                && self.sample.is_some()
+                && self.sample.is_some_and(|(frame, _)| {
+                    (0. ..0.15).contains(&(now - frame.eof as f64 * 1e-9))
+                })
+                && (0. ..0.15).contains(&(now - self.received))
+                && engaged(car, self.mode)
                 && (0. ..FRAME_BUDGET_S).contains(&(now - started))
         });
-        let steers = steering && self.mode == 2 && request.is_some() && !car.get_steering_pressed();
+        let assist = steering
+            && steers(self.mode, section)
+            && request.is_some()
+            && !car.get_steering_pressed();
         let lines = geometry::DISTANCE;
         let line = |at: usize| -> Vec<f64> {
             (0..lines.len())
@@ -328,7 +370,7 @@ impl Parallax {
             model.reborrow().into_reader().get_frame_id(),
             f64::from(car.get_v_ego()),
             car.get_left_blinker() || car.get_right_blinker(),
-            steers.then(|| Lanes {
+            assist.then(|| Lanes {
                 x: &lines,
                 left: &left,
                 right: &right,
@@ -339,8 +381,9 @@ impl Parallax {
             let mut action = model.reborrow().get_action()?;
             action.set_parallax_mode(self.mode);
             action.set_parallax_acceleration(own.acceleration);
-            action.set_parallax_should_stop(own.should_stop);
-            if self.mode == 2 {
+            action.set_parallax_section(section);
+            action.set_parallax_should_stop(own.should_stop && !matches!(section, 4 | 5));
+            if steers(self.mode, section) {
                 let curvature = answer.steering.unwrap_or_else(|| f64::from(own.curvature));
                 action.set_parallax_curvature((curvature + correction) as f32);
             }
@@ -357,6 +400,28 @@ impl Parallax {
         let Some((forecast, own, speed)) = &answer.forecast else {
             return Ok(());
         };
+        if let Some(scene) = forecast.output.scene.as_ref().filter(|_| request.is_some()) {
+            let mut display = out.reborrow().init_scene();
+            display.set_x(&[0., 6.75, 18.75, 36.75, 60.75][..])?;
+            display.set_lane_lines_y(&scene.lane[..20])?;
+            display.set_lane_line_stds(&scene.lane[20..40])?;
+            display.set_lane_line_probs(&scene.probability[..])?;
+            display.set_road_edges_y(&scene.lane[40..50])?;
+            display.set_road_edge_stds(&scene.lane[50..])?;
+            let mut leads = display.init_leads(3);
+            for (i, values) in scene.leads.iter().enumerate() {
+                let mut lead = leads.reborrow().get(i as u32);
+                lead.set_prob(values[0]);
+                lead.set_t(&[0., 2., 4., 6., 8., 10.][..])?;
+                let axis = |k: usize, offset: f32| -> [f32; 6] {
+                    std::array::from_fn(|j| values[1 + j * 4 + k] + offset)
+                };
+                lead.set_x(&axis(0, 0.)[..])?;
+                lead.set_y(&axis(1, 0.)[..])?;
+                lead.set_v(&axis(2, *speed as f32)[..])?;
+                lead.set_a(&axis(3, 0.)[..])?;
+            }
+        }
         out.set_head(NAME);
         out.set_source_frame_id(forecast.source_frame as u32);
         out.set_acceleration(own.acceleration);

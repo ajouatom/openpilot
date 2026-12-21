@@ -320,7 +320,7 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral || !finite_target {
             (self.curvature, None)
-        } else if let Some(request) = parallax.filter(|request| request.mode == 2) {
+        } else if let Some(request) = parallax.filter(|request| request.steers()) {
             // Parallax steers in place of the model and of every correction
             // of the model's curvature; the limits below still apply.
             (request.curvature, None)
@@ -421,7 +421,7 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        let parallax_steers = lateral && parallax.is_some_and(|request| request.mode == 2);
+        let parallax_steers = lateral && parallax.is_some_and(|request| request.steers());
         if !lateral || requested || meb || !model_current || parallax_steers {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
@@ -474,7 +474,8 @@ impl Controls {
             longitudinal,
             left,
             right,
-            parallax: parallax.is_some(),
+            parallax: parallax
+                .is_some_and(|r| !r.decel_only() || self.longitudinal.parallax_trim > 0.),
             assistant_id: assistant_id.to_owned(),
             accel: accel as f32,
             target: target as f32,
