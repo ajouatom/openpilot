@@ -6,6 +6,8 @@ mod static_files;
 mod stream;
 use crate::jobs::JobStore;
 #[cfg(unix)]
+pub use crate::settings::network::NetworkSource;
+#[cfg(unix)]
 pub use crate::settings::popular::PopularConfig;
 use access::Policy;
 pub use access::{Access, VehicleState};
@@ -156,6 +158,10 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get STOCK => get_stock_settings: Read,
+    patch STOCK => update_stock_setting: Maintenance,
+    get STOCK_NETWORK => get_stock_network: Read,
+    get GUIDE_PAGE => get_guide_page: Read,
     get POPULAR => setting_popular_values: Read,
     post POPULAR_REFRESH => refresh_setting_popular_values: Maintenance,
     get PROFILES => setting_profiles: Read,
@@ -194,19 +200,31 @@ pub fn router_with_services(
     assemble(access, jobs, data_root, source, telemetry)
 }
 
-/// Fleet requests require a host-provided endpoint and a Params source.
+/// The host selects independent data sources. None are opened by standalone preflight.
 #[cfg(unix)]
-pub fn router_with_popular(
+#[derive(Default)]
+pub struct HostSources {
+    pub popular: Option<PopularConfig>,
+    pub network: Option<NetworkSource>,
+    pub guide: Option<carrot_platform::TrainingGuide>,
+}
+
+#[cfg(unix)]
+pub fn router_with_sources(
     access: Access,
     jobs: JobStore,
     data_root: Option<std::path::PathBuf>,
     params: SettingsRoot,
     telemetry: crate::telemetry::Telemetry,
-    config: PopularConfig,
+    sources: HostSources,
 ) -> Router {
     let mut source = SettingsSource::new(Some(params), access.clone(), data_root.clone());
-    let service = crate::settings::popular::Service::new(config);
-    source.popular = Some(std::sync::Arc::new(tokio::sync::Mutex::new(service)));
+    source.popular = sources.popular.map(|config| {
+        let service = crate::settings::popular::Service::new(config);
+        std::sync::Arc::new(tokio::sync::Mutex::new(service))
+    });
+    source.network = sources.network;
+    source.guide = sources.guide.map(std::sync::Arc::new);
     assemble(access, jobs, data_root, source, telemetry)
 }
 

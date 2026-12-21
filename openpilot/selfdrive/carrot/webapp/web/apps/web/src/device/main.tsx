@@ -13,6 +13,7 @@ import { currentMenu, labels, parentMenu, submenu, systemGroups, topMenu, type M
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
+import { StockView } from './stock/StockView';
 
 function DeviceApp() {
   const [locale, setLocale] = createSignal<Locale>(deviceLocale());
@@ -20,8 +21,9 @@ function DeviceApp() {
   const nav = createDeviceNavigation(createLayerHistory(), next => {
     setQuery(undefined);
     const panel = next.href === auditHref || (route().href === auditHref && next.href === '/settings');
+    const stockGroup = next.path === '/system/device' && route().path === next.path;
     setRoute(next);
-    if (panel) return;
+    if (panel || stockGroup) return;
     requestAnimationFrame(() => {
       if (route().href !== next.href) return;
       document.getElementById('main-content')?.focus({ preventScroll: true });
@@ -94,7 +96,10 @@ function DeviceApp() {
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading()} connectedLabel={connectionLabel()} />
+            hideConnected={!!currentSettings() || loading() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+          <Show when={route().path === '/system/device'}>
+            <StockView href={route().href} locale={locale()} features={settings.capabilities()} navigate={nav.navigate} />
+          </Show>
           <Show when={loading()}>
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>

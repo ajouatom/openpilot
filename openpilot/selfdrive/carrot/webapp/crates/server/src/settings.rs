@@ -4,6 +4,8 @@ pub(crate) mod audit;
 #[cfg(unix)]
 mod history;
 #[cfg(unix)]
+pub(crate) mod network;
+#[cfg(unix)]
 pub(crate) mod popular;
 #[cfg(unix)]
 pub(crate) mod profiles;

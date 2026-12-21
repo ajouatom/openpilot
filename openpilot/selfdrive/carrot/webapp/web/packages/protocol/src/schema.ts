@@ -18,6 +18,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/device/guide/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_guide_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/device/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_stock_network"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/device/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_stock_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_stock_setting"];
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -328,6 +376,13 @@ export interface components {
             failed: string[];
             incomplete: boolean;
         };
+        Calibration: {
+            /** Format: float */
+            pitch?: number | null;
+            status: string;
+            /** Format: float */
+            yaw?: number | null;
+        };
         Capabilities: {
             /** Format: int32 */
             protocol_version: number;
@@ -605,6 +660,35 @@ export interface components {
         };
         /** @enum {string} */
         StateTopic: "carState" | "controlsState" | "deviceState" | "obdData";
+        StockControl: {
+            confirm: boolean;
+            key: string;
+            value?: string | null;
+            version?: string | null;
+            writable: boolean;
+        };
+        StockNetwork: {
+            ipv4?: string | null;
+            networks: components["schemas"]["WifiNetwork"][];
+        };
+        StockPatch: {
+            confirmed: boolean;
+            key: string;
+            value: string;
+            version: string;
+        };
+        StockSnapshot: {
+            calibration?: components["schemas"]["Calibration"] | null;
+            controls: components["schemas"]["StockControl"][];
+            /** Format: int32 */
+            guide_pages: number;
+            identity: {
+                [key: string]: string;
+            };
+            software: {
+                [key: string]: string;
+            };
+        };
         StreamFrame: {
             /** @enum {string} */
             kind: "hello";
@@ -671,6 +755,13 @@ export interface components {
             web_sound_enabled?: boolean;
             web_sound_volume?: string;
         };
+        WifiNetwork: {
+            connected: boolean;
+            security: string;
+            /** Format: int32 */
+            signal?: number | null;
+            ssid: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -696,6 +787,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Capabilities"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_guide_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description One-based guide page */
+                page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Original training page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": number[];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_stock_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read-only station cache */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockNetwork"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_stock_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stock device settings, separate from Carrot profiles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_stock_setting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockPatch"];
+            };
+        };
+        responses: {
+            /** @description Verified value of one stock control */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockControl"];
                 };
             };
             /** @description Request failed */

@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
+import { stockTrial, checkStock } from './stock-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -69,6 +70,7 @@ try {
     let stale = width === 320;
     const profiles = profileTrial(brightness);
     const popular = popularTrial(brightness);
+    const stock = stockTrial();
     let favorites = [];
     const audit = {
       count: 1, fingerprint: '17b03108', revision: 'initial', comparison: 'missing',
@@ -79,6 +81,7 @@ try {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
       if (state === 'trial' && origin === base) {
+        if (pathname.startsWith('/api/v1/device/')) return stock.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/profiles')) return profiles.respond(route, pathname);
         if (pathname === '/api/v1/settings/audit' && request.method() === 'GET') return route.fulfill({ json: audit });
@@ -120,7 +123,7 @@ try {
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
             data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
-              ...profiles.features, ...popular.features);
+              ...profiles.features, ...popular.features, ...stock.features);
             return route.fulfill({ json: data });
           }
           if (state === 'unsupported') {
@@ -403,6 +406,7 @@ try {
     await page.getByText(labels.emptyFavorites).waitFor();
     await page.goto(base + '/settings');
     await checkProfiles(page, profiles, labels, checkAccessibility);
+    await checkStock(page, base, stock, checkAccessibility);
     state = 'real';
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
@@ -424,7 +428,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

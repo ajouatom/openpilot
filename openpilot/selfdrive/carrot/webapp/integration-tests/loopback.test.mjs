@@ -47,7 +47,8 @@ async function exercise(cwd, port, signal) {
     const detached = ['read_preferences', 'update_preferences', 'update_setting',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
-      'setting_popular_values', 'refresh_setting_popular_values'];
+      'setting_popular_values', 'refresh_setting_popular_values',
+      'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
     const snapshot = await request('/api/v1/settings/snapshot');

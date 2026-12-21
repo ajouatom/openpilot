@@ -1,14 +1,8 @@
 import { createSignal } from 'solid-js';
-import languages from './languages.json';
+import { deviceLanguages } from '@/shared/lib/stock-copy';
+export { deviceGroups, driveFlags, developerFlags } from '@/shared/lib/stock-copy';
+export { deviceLanguages };
 
-export const deviceGroups = [
-  { id: 'device', title: 'dvDevice' },
-  { id: 'network', title: 'dvNetwork' },
-  { id: 'toggles', title: 'dvToggles' },
-  { id: 'software', title: 'dvSoftware' },
-  { id: 'developer', title: 'dvDeveloper' },
-] as const;
-export const deviceLanguages = Object.entries(languages).map(([label, value]) => ({ label, value }));
 export const networks = [
   { ssid: 'Carrot Lab', connected: true, secure: true, signal: 91 },
   { ssid: 'Garage 5G', connected: false, secure: true, signal: 73 },
@@ -19,23 +13,6 @@ const steps = import.meta.glob<string>('@artwork/training/step*.png', { eager: t
 export const trainingPages = Object.keys(steps)
   .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
   .map(path => steps[path]);
-export const driveFlags = [
-  'OpenpilotEnabledToggle',
-  'ExperimentalMode',
-  'DisengageOnAccelerator',
-  'IsLdwEnabled',
-  'AlwaysOnDM',
-  'RecordFront',
-  'RecordAudio',
-  'IsMetric',
-] as const;
-export const developerFlags = [
-  'AdbEnabled',
-  'SshEnabled',
-  'JoystickDebugMode',
-  'LongitudinalManeuverMode',
-  'AlphaLongitudinalEnabled',
-] as const;
 const storage = 'cw-web-device-v1';
 const defaults = {
   OpenpilotEnabledToggle: true,

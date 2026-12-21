@@ -17,6 +17,8 @@ export interface DialogProps {
   /** Inline actions between the accessible title and close button. */
   headerActions?: JSX.Element;
   footer?: JSX.Element;
+  /** Allow keyboard scrolling of content without its own interactive elements. */
+  focusableBody?: boolean;
   wide?: boolean;
   class?: string;
 }
@@ -101,7 +103,10 @@ export function Dialog(props: DialogProps) {
           <IconClose class="cw-icon cw-icon--sm" />
         </IconButton>
       </div>
-      <div class="cw-dialog__body">{props.children}</div>
+      <div class="cw-dialog__body" tabindex={props.focusableBody ? 0 : undefined}
+        role={props.focusableBody ? 'region' : undefined} aria-labelledby={props.focusableBody ? titleId : undefined}>
+        {props.children}
+      </div>
       <Show when={props.footer}>
         <div class="cw-dialog__foot">{props.footer}</div>
       </Show>

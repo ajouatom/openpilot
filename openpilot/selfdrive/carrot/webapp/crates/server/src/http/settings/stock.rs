@@ -1,0 +1,152 @@
+use super::*;
+use axum::extract::Path;
+#[cfg(feature = "openapi")]
+use carrot_protocol::stock::StockNetwork;
+use carrot_protocol::stock::StockPatch;
+#[cfg(any(unix, feature = "openapi"))]
+use carrot_protocol::stock::{StockControl, StockSnapshot};
+
+pub(in crate::http) const STOCK: &str = "/api/v1/device/settings";
+pub(in crate::http) const STOCK_NETWORK: &str = "/api/v1/device/network";
+pub(in crate::http) const GUIDE_PAGE: &str = "/api/v1/device/guide/{page}";
+
+#[cfg(unix)]
+fn control(item: carrot_platform::StockControl, editable: bool) -> StockControl {
+    let writable = editable && item.writable;
+    StockControl {
+        key: item.key.to_owned(),
+        value: item.value,
+        version: if writable { item.version } else { None },
+        writable,
+        confirm: item.confirm,
+    }
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = STOCK, responses(
+    (status = 200, description = "Stock device settings, separate from Carrot profiles", body = StockSnapshot),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(in crate::http) async fn get_stock_settings(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    return execute(id, move || {
+        let params = source.params()?;
+        let editable =
+            matches!(source.root, Some(SettingsRoot::StockTrial(..))) && source.access.parked();
+        let calibration = params
+            .calibration_message()
+            .ok()
+            .and_then(|data| cereal_bridge::parse_calibration(&data))
+            .map(|c| carrot_protocol::stock::Calibration {
+                status: c.status.into(),
+                pitch: c.pitch,
+                yaw: c.yaw,
+            });
+        Ok(StockSnapshot {
+            identity: params.stock_identity(),
+            software: params.stock_software(),
+            controls: params
+                .stock_controls()
+                .into_iter()
+                .map(|item| control(item, editable))
+                .collect(),
+            calibration,
+            guide_pages: source.guide.as_ref().map_or(0, |guide| guide.pages),
+        })
+    })
+    .await;
+    #[cfg(not(unix))]
+    unsupported(id, source)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(patch, path = STOCK, request_body = StockPatch, responses(
+    (status = 200, description = "Verified value of one stock control", body = StockControl),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(in crate::http) async fn update_stock_setting(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    changes: Result<Json<StockPatch>, JsonRejection>,
+) -> Response {
+    let patch = match changes {
+        Ok(Json(data)) => data,
+        Err(error) => return super::super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    return execute(id, move || {
+        let Some(SettingsRoot::StockTrial(dir, prefix)) = &source.root else {
+            return Err(ErrorCode::Unavailable);
+        };
+        if patch.version.is_empty() {
+            return Err(ErrorCode::InvalidRequest);
+        }
+        let saved = Params::update_stock(
+            dir,
+            prefix,
+            &patch.key,
+            &patch.version,
+            &patch.value,
+            patch.confirmed,
+            || source.access.parked(),
+        )
+        .map_err(write_error)?;
+        Ok(control(saved, source.access.parked()))
+    })
+    .await;
+    #[cfg(not(unix))]
+    unsupported(id, (source, patch))
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = STOCK_NETWORK, responses(
+    (status = 200, description = "Read-only station cache", body = StockNetwork),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(in crate::http) async fn get_stock_network(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    return execute(id, move || {
+        source
+            .network
+            .and_then(|service| service.read())
+            .ok_or(ErrorCode::Unavailable)
+    })
+    .await;
+    #[cfg(not(unix))]
+    unsupported(id, source)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = GUIDE_PAGE,
+    params(("page" = u8, Path, description = "One-based guide page")), responses(
+    (status = 200, description = "Original training page", body = Vec<u8>, content_type = "image/png"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(in crate::http) async fn get_guide_page(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    Path(page): Path<String>,
+) -> Response {
+    #[cfg(unix)]
+    {
+        let Some(guide) = source.guide else {
+            return request_error(id, ErrorCode::Unavailable);
+        };
+        let Ok(number) = page.parse::<u8>() else {
+            return request_error(id, ErrorCode::NotFound);
+        };
+        if !(1..=guide.pages).contains(&number) {
+            return request_error(id, ErrorCode::NotFound);
+        }
+        match tokio::task::spawn_blocking(move || guide.page(number)).await {
+            Ok(Ok(bytes)) => {
+                ([(axum::http::header::CONTENT_TYPE, "image/png")], bytes).into_response()
+            }
+            _ => request_error(id, ErrorCode::Unavailable),
+        }
+    }
+    #[cfg(not(unix))]
+    unsupported(id, (source, page))
+}

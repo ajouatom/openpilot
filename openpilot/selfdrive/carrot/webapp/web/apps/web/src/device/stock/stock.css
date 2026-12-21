@@ -1,0 +1,12 @@
+@layer cw.patterns {
+  .stock-panel {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+  }
+
+  .stock-panel .system-row__side {
+    flex-basis: 45%;
+  }
+}

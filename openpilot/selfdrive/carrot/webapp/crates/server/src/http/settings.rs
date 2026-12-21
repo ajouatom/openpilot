@@ -2,6 +2,8 @@ mod popular;
 pub(super) use popular::*;
 mod profiles;
 pub(super) use profiles::*;
+mod stock;
+pub(super) use stock::*;
 
 use super::{Access, RequestId, failure};
 use crate::settings;
@@ -36,12 +38,17 @@ pub enum SettingsRoot {
     ReadOnly(PathBuf, String),
     BrightnessTrial(PathBuf, String),
     ProfileTrial(PathBuf, String),
+    StockTrial(PathBuf, String),
 }
 
 #[derive(Clone)]
 pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
+    #[cfg(unix)]
+    pub(super) network: Option<settings::network::NetworkSource>,
+    #[cfg(unix)]
+    pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<SettingsRoot>,
     state_root: Option<PathBuf>,
     access: Access,
@@ -58,6 +65,10 @@ impl SettingsSource {
         Self {
             #[cfg(unix)]
             popular: None,
+            #[cfg(unix)]
+            network: None,
+            #[cfg(unix)]
+            guide: None,
             root,
             access,
             state_root,
@@ -68,6 +79,16 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            STOCK if operation == stringify!(update_stock_setting) => {
+                cfg!(unix) && matches!(self.root, Some(SettingsRoot::StockTrial(..)))
+            }
+            STOCK => cfg!(unix) && self.root.is_some(),
+            #[cfg(unix)]
+            STOCK_NETWORK => self.network.is_some(),
+            #[cfg(unix)]
+            GUIDE_PAGE => self.guide.is_some(),
+            #[cfg(not(unix))]
+            STOCK_NETWORK | GUIDE_PAGE => false,
             #[cfg(unix)]
             POPULAR | POPULAR_REFRESH => self.popular.is_some(),
             #[cfg(not(unix))]
@@ -103,6 +124,7 @@ impl SettingsSource {
     fn params(&self) -> Result<Params, ErrorCode> {
         let Some(
             SettingsRoot::ReadOnly(dir, prefix)
+            | SettingsRoot::StockTrial(dir, prefix)
             | SettingsRoot::BrightnessTrial(dir, prefix)
             | SettingsRoot::ProfileTrial(dir, prefix),
         ) = &self.root
@@ -199,7 +221,7 @@ impl SettingsSource {
 
     #[cfg(unix)]
     fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
-        use carrot_platform::{BRIGHTNESS_KEY, WriteError};
+        use carrot_platform::BRIGHTNESS_KEY;
         let Some(
             SettingsRoot::BrightnessTrial(dir, prefix) | SettingsRoot::ProfileTrial(dir, prefix),
         ) = &self.root
@@ -221,11 +243,7 @@ impl SettingsSource {
         let saved = Params::update_brightness(dir, prefix, &patch.expected_version, value, || {
             self.access.parked()
         })
-        .map_err(|error| match error {
-            WriteError::Forbidden => ErrorCode::Forbidden,
-            WriteError::Conflict => ErrorCode::Conflict,
-            WriteError::Unavailable => ErrorCode::Unavailable,
-        })?;
+        .map_err(write_error)?;
         if let (Some(files), Some((mut data, scope))) = (files, before) {
             data.values.insert(
                 patch.name.clone(),
@@ -352,6 +370,16 @@ async fn execute<T: serde::Serialize + Send + 'static>(
         Err(_) => ErrorCode::Unavailable,
     };
     request_error(id, code)
+}
+
+#[cfg(unix)]
+fn write_error(error: carrot_platform::WriteError) -> ErrorCode {
+    use carrot_platform::WriteError;
+    match error {
+        WriteError::Forbidden => ErrorCode::Forbidden,
+        WriteError::Conflict => ErrorCode::Conflict,
+        WriteError::Unavailable => ErrorCode::Unavailable,
+    }
 }
 
 #[cfg(unix)]

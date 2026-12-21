@@ -18,6 +18,7 @@ import {
 } from '@/entities/vehicle';
 import { locale, setLocale, t, type MessageKey } from '@/shared/i18n';
 import { createToast } from '@/shared/lib/toast';
+import { TrainingGuide } from '@/shared/ui/training-guide';
 import './device.css';
 
 const actions = ['dvReboot', 'dvRecalibrate', 'dvPower', 'dvGuide', 'dvCalibration', 'dvRegulatory'] as const;
@@ -90,7 +91,6 @@ export function DeviceSettings() {
   const current = () => deviceGroups.find(({ id }) => id === query.group) ?? deviceGroups[0];
   const group = () => current().title;
   const [prompt, ask] = createSignal<Prompt | null>(null);
-  const [page, turn] = createSignal(0);
   const toast = createToast();
   onSettled(() => {
     void loadSystem();
@@ -156,10 +156,7 @@ export function DeviceSettings() {
                   type="button"
                   class="system-row system-row--button"
                   aria-haspopup="dialog"
-                  onClick={() => {
-                    turn(0);
-                    ask(action);
-                  }}
+                  onClick={() => ask(action)}
                 >
                   <span class="system-row__copy">
                     <strong class="system-row__title">{t(action)}</strong>
@@ -216,65 +213,41 @@ export function DeviceSettings() {
           </Row>
         </Show>
       </ul>
+      <Show when={prompt() === 'dvGuide'}>
+        <TrainingGuide
+          pages={trainingPages.length}
+          src={page => trainingPages[page - 1]}
+          t={{
+            dvGuide: t('dvGuide'), dvPrevious: t('dvPrevious'), dvNext: t('dvNext'),
+            dvImage: t('dvImage'), dvImageError: t('dvImageError'),
+            close: t('close'), retry: t('retry'),
+          }}
+          close={() => ask(null)}
+        />
+      </Show>
       <Dialog
-        wide={prompt() === 'dvGuide'}
         title={title()}
-        open={!!prompt()}
+        open={!!prompt() && prompt() !== 'dvGuide'}
         closeLabel={t('close')}
         onClose={() => ask(null)}
         footer={
           <Show when={!detail()}>
-            <Show
-              when={prompt() === 'dvGuide'}
-              fallback={
-                <>
-                  <Button variant="secondary" onClick={() => ask(null)}>
-                    {t('cancel')}
-                  </Button>
-                  <Button variant="primary" onClick={confirm}>
-                    {t('settingsProfilesApply')}
-                  </Button>
-                </>
-              }
-            >
-              <Button variant="secondary" disabled={page() === 0} onClick={() => turn(page() - 1)}>
-                {t('dvPrevious')}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => (page() + 1 === trainingPages.length ? ask(null) : turn(page() + 1))}
-              >
-                {page() + 1 === trainingPages.length ? t('close') : t('dvNext')}
-              </Button>
-            </Show>
+            <Button variant="secondary" onClick={() => ask(null)}>{t('cancel')}</Button>
+            <Button variant="primary" onClick={confirm}>{t('settingsProfilesApply')}</Button>
           </Show>
         }
       >
-        <Show
-          when={prompt() === 'dvGuide'}
-          fallback={
-            <p>
-              {prompt() === 'dvRegulatory'
-                ? t('dvRegulatoryMock')
-                : prompt() === 'dvCalibration'
-                  ? devicePreferences().calibrated
-                    ? systemCatalog()
-                        ?.deviceInfo.flatMap((g) => g.rows)
-                        .find((row) => row.id === 'mount')?.value[locale()]
-                    : t('dvCalibrationReset')
-                  : t('dvConfirm', { action: title() })}
-            </p>
-          }
-        >
-          <img
-            class="device-guide"
-            src={trainingPages[page()]}
-            alt={t('dvImage', { page: page() + 1 })}
-          />
-          <p aria-live="polite">
-            {page() + 1} / {trainingPages.length}
-          </p>
-        </Show>
+        <p>
+          {prompt() === 'dvRegulatory'
+            ? t('dvRegulatoryMock')
+            : prompt() === 'dvCalibration'
+              ? devicePreferences().calibrated
+                ? systemCatalog()
+                    ?.deviceInfo.flatMap((g) => g.rows)
+                    .find((row) => row.id === 'mount')?.value[locale()]
+                : t('dvCalibrationReset')
+              : t('dvConfirm', { action: title() })}
+        </p>
       </Dialog>
       <Toast message={toast.message()} />
     </section>

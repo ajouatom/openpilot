@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    http::{PopularConfig, SettingsRoot, router_with_popular},
+    http::{HostSources, PopularConfig, SettingsRoot, router_with_sources},
     jobs::JobStore,
 };
 use axum::{
@@ -98,16 +98,19 @@ impl Fixture {
             listener.local_addr().unwrap()
         );
         tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-        let app = router_with_popular(
+        let app = router_with_sources(
             access().with_vehicle_state(move || vehicle),
             JobStore::memory(),
             Some(root.clone()),
             SettingsRoot::ReadOnly(root.clone(), "d".into()),
             Default::default(),
-            PopularConfig {
-                popular_url: format!("{base}/popular"),
-                snapshot_url: upload.then(|| format!("{base}/snapshot")),
-                access_headers: None,
+            HostSources {
+                popular: Some(PopularConfig {
+                    popular_url: format!("{base}/popular"),
+                    snapshot_url: upload.then(|| format!("{base}/snapshot")),
+                    access_headers: None,
+                }),
+                ..Default::default()
             },
         );
         Self {

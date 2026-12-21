@@ -1,5 +1,7 @@
 @layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
 
+@import '../shared/ui/preference-row/system-row.css';
+
 @layer cw.base {
   *,
   *::before,

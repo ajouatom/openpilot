@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, path::PathBuf};
 
 fn main() {
     let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
@@ -27,8 +27,14 @@ fn main() {
         .run()
         .expect("compile openpilot schemas with capnp");
 
+    #[cfg(feature = "native")]
+    build_native(root, cereal);
+}
+
+#[cfg(feature = "native")]
+fn build_native(root: &std::path::Path, cereal: PathBuf) {
     // Resolve headers and libraries from the same locked SCons environment.
-    let python = Command::new("python3")
+    let python = std::process::Command::new("python3")
         .args([
             "-c",
             "import capnproto; print(capnproto.INCLUDE_DIR); print(capnproto.LIB_DIR)",

@@ -1,0 +1,80 @@
+use super::{Params, valid_setting_text};
+use crate::{Directory, ReadError};
+use std::{collections::BTreeMap, io::Read, path::Path};
+
+impl Params {
+    fn stock_fields(&self, keys: &[&str]) -> BTreeMap<String, String> {
+        keys.iter()
+            .filter_map(|&key| {
+                let raw = String::from_utf8(self.value(key, 512).ok()?).ok()?;
+                let text = raw.trim();
+                valid_setting_text(text).then(|| (key.to_owned(), text.to_owned()))
+            })
+            .collect()
+    }
+
+    pub fn stock_identity(&self) -> BTreeMap<String, String> {
+        self.stock_fields(&["DeviceType", "DongleId", "HardwareSerial"])
+    }
+
+    pub fn stock_software(&self) -> BTreeMap<String, String> {
+        self.stock_fields(&[
+            "Version",
+            "GitBranch",
+            "GitCommit",
+            "UpdaterCurrentDescription",
+            "UpdaterState",
+            "UpdaterTargetBranch",
+            "LastUpdateTime",
+        ])
+    }
+
+    pub fn calibration_message(&self) -> Result<Vec<u8>, ReadError> {
+        self.value("CalibrationParams", 512 * 1024)
+    }
+}
+
+/// Keep the checkout's original training artwork outside the in-memory UI bundle.
+/// Page numbers on the wire are one-based. Native filenames start at zero.
+pub struct TrainingGuide {
+    directory: Directory,
+    pub pages: u8,
+}
+
+const MAX_IMAGE: u64 = 4 * 1024 * 1024;
+const PNG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+impl TrainingGuide {
+    pub fn open(root: &Path) -> Result<Self, ReadError> {
+        let directory = Directory::open(root)?;
+        let mut pages = 0;
+        loop {
+            match directory.open_regular(&format!("step{pages}.png")) {
+                Ok((mut file, meta)) => {
+                    let mut header = [0; 8];
+                    file.read_exact(&mut header)?;
+                    if &header != PNG || meta.len() > MAX_IMAGE {
+                        return Err(ReadError::Malformed);
+                    }
+                    pages = u8::checked_add(pages, 1).ok_or(ReadError::TooLarge)?;
+                }
+                Err(ReadError::MissingFile) if pages > 0 => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self { directory, pages })
+    }
+
+    pub fn page(&self, page: u8) -> Result<Vec<u8>, ReadError> {
+        if !(1..=self.pages).contains(&page) {
+            return Err(ReadError::MissingFile);
+        }
+        let bytes = self
+            .directory
+            .read(&format!("step{}.png", page - 1), MAX_IMAGE)?;
+        if !bytes.starts_with(PNG) {
+            return Err(ReadError::Malformed);
+        }
+        Ok(bytes)
+    }
+}

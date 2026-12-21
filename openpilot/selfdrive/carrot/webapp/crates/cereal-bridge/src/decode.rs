@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use capnp::introspect::{Introspect, TypeVariant};
-use capnp::message::ReaderOptions;
+use capnp::message::{Reader, ReaderOptions, ReaderSegments};
 use capnp::raw::get_struct_data_section;
 use capnp::schema_capnp::field::Slot;
 use capnp::serialize::read_message_from_flat_slice;
@@ -98,7 +98,7 @@ fn measurement<'a, T: IntoInternalStructReader<'a> + Copy>(
     Ok(value)
 }
 
-pub fn decode(service: Service, mut bytes: &[u8]) -> Result<Sample, DecodeError> {
+pub(super) fn read_frame(mut bytes: &[u8]) -> Result<Reader<impl ReaderSegments>, DecodeError> {
     if bytes.len() > MAX_FRAME_BYTES {
         return Err(DecodeError::TooLarge);
     }
@@ -111,6 +111,11 @@ pub fn decode(service: Service, mut bytes: &[u8]) -> Result<Sample, DecodeError>
     if !bytes.is_empty() {
         return Err(DecodeError::Malformed);
     }
+    Ok(message)
+}
+
+pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
+    let message = read_frame(bytes)?;
     let root = message.get_root::<event::Reader>()?;
     let log_mono_time = root.get_log_mono_time();
     if log_mono_time == 0 {

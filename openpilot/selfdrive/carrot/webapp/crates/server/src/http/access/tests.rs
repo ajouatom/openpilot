@@ -14,6 +14,8 @@ mod audit;
 mod popular;
 #[cfg(unix)]
 mod profiles;
+#[cfg(unix)]
+mod stock;
 
 const HOST: &str = "127.0.0.1:31337";
 const ORIGIN: &str = "http://127.0.0.1:31337";

@@ -7,10 +7,4 @@
   .device-panel .system-row__side {
     flex-basis: 45%;
   }
-  .device-guide {
-    display: block;
-    width: 100%;
-    max-height: 55dvh;
-    object-fit: contain;
-  }
 }

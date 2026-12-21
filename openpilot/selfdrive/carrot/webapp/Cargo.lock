@@ -160,6 +160,7 @@ dependencies = [
  "axum",
  "carrot-platform",
  "carrot-protocol",
+ "cereal-bridge",
  "futures-util",
  "getrandom 0.4.4",
  "httpdate",

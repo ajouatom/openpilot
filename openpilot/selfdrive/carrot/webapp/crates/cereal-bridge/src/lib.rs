@@ -14,9 +14,13 @@ schema!(log_capnp);
 
 pub const MAX_FRAME_BYTES: usize = 512 * 1024;
 
+mod calibration;
 mod decode;
+#[cfg(feature = "native")]
 #[allow(unsafe_code)]
 mod native;
 
+pub use calibration::{Calibration, parse_calibration};
 pub use decode::{DecodeError, Sample, Service, Value, decode};
+#[cfg(feature = "native")]
 pub use native::{Poll, ReadError, Subscription};

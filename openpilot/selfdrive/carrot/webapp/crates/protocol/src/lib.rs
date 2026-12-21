@@ -4,6 +4,7 @@ pub mod popular;
 pub mod preferences;
 pub mod profiles;
 pub mod settings;
+pub mod stock;
 pub mod stream;
 use serde::{Deserialize, Serialize};
 

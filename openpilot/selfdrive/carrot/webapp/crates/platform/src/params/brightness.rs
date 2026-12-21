@@ -1,7 +1,7 @@
 use super::Params;
 use crate::{Directory, READ, ReadError};
 use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, openat, renameat, unlinkat};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
@@ -28,6 +28,21 @@ impl From<ReadError> for WriteError {
     }
 }
 
+// Native puts replace the inode even for identical bytes. Version only the
+// file we actually read. This tag conveys no write authority.
+pub(super) fn version(meta: &Metadata, bytes: &[u8]) -> String {
+    let mut hash = DefaultHasher::new();
+    (
+        meta.dev(),
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        bytes,
+    )
+        .hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
 impl Params {
     pub fn show_custom_brightness(&self) -> Result<u8, ReadError> {
         Ok(self.brightness()?.value)
@@ -40,18 +55,7 @@ impl Params {
             .and_then(|text| text.parse::<u8>().ok())
             .filter(|value| *value <= 100)
             .ok_or(ReadError::Malformed)?;
-        // Native puts replace the inode even for identical bytes. Version only
-        // the file we actually read. This tag conveys no write authority.
-        let mut hash = DefaultHasher::new();
-        (
-            meta.dev(),
-            meta.ino(),
-            meta.ctime(),
-            meta.ctime_nsec(),
-            bytes,
-        )
-            .hash(&mut hash);
-        let version = format!("{:016x}", hash.finish());
+        let version = version(&meta, &bytes);
         Ok(Brightness { value, version })
     }
 

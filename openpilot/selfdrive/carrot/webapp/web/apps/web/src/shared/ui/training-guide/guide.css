@@ -1,0 +1,9 @@
+@layer cw.patterns {
+  .device-guide {
+    display: block;
+    width: 100%;
+    aspect-ratio: 2 / 1;
+    max-height: 55dvh;
+    object-fit: contain;
+  }
+}

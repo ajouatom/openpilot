@@ -8,9 +8,13 @@ use std::path::Path;
 
 mod brightness;
 mod popular;
+mod stock_info;
+pub use stock_info::TrainingGuide;
 mod profile;
+mod stock;
 pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
 pub use profile::ProfileWriter;
+pub use stock::StockControl;
 
 const MAX_CAR_PARAMS: usize = 512 * 1024;
 const MAX_SETTING_INT: u64 = 32;
@@ -37,7 +41,10 @@ pub struct VehicleContext {
     pub max_gap_levels: u8,
 }
 
-fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool, String)> {
+fn with_car_params<T>(
+    mut bytes: &[u8],
+    read: impl FnOnce(car_params::Reader<'_>) -> Option<T>,
+) -> Option<T> {
     let options = ReaderOptions {
         traversal_limit_in_words: Some(2 * MAX_CAR_PARAMS / 8),
         nesting_limit: 16,
@@ -48,17 +55,23 @@ fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool, String)> {
     }
     let cp = message.get_root::<car_params::Reader>().ok()?;
     cp.total_size().ok()?;
-    let brand = cp.get_brand().ok()?.to_str().ok()?;
-    if brand.trim().is_empty() {
-        return None;
-    }
-    let required = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
-    let model = cp.get_car_fingerprint().ok()?.to_str().ok()?;
-    let ray = brand == "hyundai"
-        && cp.get_openpilot_longitudinal_control()
-        && model == "KIA_RAY_EV"
-        && cp.get_flags() & required == required;
-    Some((brand.trim().to_lowercase(), ray, model.trim().to_owned()))
+    read(cp)
+}
+
+fn vehicle_from_cp(bytes: &[u8]) -> Option<(String, bool, String)> {
+    with_car_params(bytes, |cp| {
+        let brand = cp.get_brand().ok()?.to_str().ok()?;
+        if brand.trim().is_empty() {
+            return None;
+        }
+        let required = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
+        let model = cp.get_car_fingerprint().ok()?.to_str().ok()?;
+        let ray = brand == "hyundai"
+            && cp.get_openpilot_longitudinal_control()
+            && model == "KIA_RAY_EV"
+            && cp.get_flags() & required == required;
+        Some((brand.trim().to_lowercase(), ray, model.trim().to_owned()))
+    })
 }
 
 /// A single Params namespace. Reopen if the prefix is switched to a new directory.

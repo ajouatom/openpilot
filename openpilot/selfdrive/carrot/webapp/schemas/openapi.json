@@ -35,6 +35,144 @@
         }
       }
     },
+    "/api/v1/device/guide/{page}": {
+      "get": {
+        "tags": [],
+        "operationId": "get_guide_page",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "One-based guide page",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original training page",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/device/network": {
+      "get": {
+        "tags": [],
+        "operationId": "get_stock_network",
+        "responses": {
+          "200": {
+            "description": "Read-only station cache",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockNetwork"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/device/settings": {
+      "get": {
+        "tags": [],
+        "operationId": "get_stock_settings",
+        "responses": {
+          "200": {
+            "description": "Stock device settings, separate from Carrot profiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "update_stock_setting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified value of one stock control",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockControl"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [],
@@ -787,6 +925,31 @@
           },
           "incomplete": {
             "type": "boolean"
+          }
+        }
+      },
+      "Calibration": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "pitch": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "status": {
+            "type": "string"
+          },
+          "yaw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
           }
         }
       },
@@ -1906,6 +2069,131 @@
           "obdData"
         ]
       },
+      "StockControl": {
+        "type": "object",
+        "required": [
+          "key",
+          "writable",
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "writable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StockNetwork": {
+        "type": "object",
+        "required": [
+          "networks"
+        ],
+        "properties": {
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WifiNetwork"
+            }
+          }
+        }
+      },
+      "StockPatch": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "version",
+          "confirmed"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockSnapshot": {
+        "type": "object",
+        "required": [
+          "identity",
+          "software",
+          "controls",
+          "guide_pages"
+        ],
+        "properties": {
+          "calibration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Calibration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockControl"
+            }
+          },
+          "guide_pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "identity": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "software": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "StreamFrame": {
         "oneOf": [
           {
@@ -2170,6 +2458,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "WifiNetwork": {
+        "type": "object",
+        "required": [
+          "ssid",
+          "connected",
+          "security"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "security": {
+            "type": "string"
+          },
+          "signal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "ssid": {
+            "type": "string"
+          }
+        }
       }
     }
   }
