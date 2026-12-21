@@ -265,34 +265,14 @@ function start_carrot_web {
   [ "$CARROT_WEB_EXTERNAL" = "1" ] || return
 
   local watchdog_script="$DIR/scripts/carrot_web_watchdog.sh"
-  local pid_file="${CARROT_WEB_PID_FILE:-/tmp/carrot_web_watchdog.pid}"
-  local py_bin
-
   [ -f "$watchdog_script" ] || return
 
-  # The watchdog survives tmux/openpilot restarts. The pid file can be lost or
-  # replaced while that old process is still alive, so also check the process
-  # table before starting another watchdog.
-  if command -v pgrep >/dev/null 2>&1 && pgrep -f '[c]arrot_web_watchdog[.]sh' >/dev/null 2>&1; then
-    return
-  fi
-
-  if [ -f "$pid_file" ]; then
-    local old_pid
-    old_pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" >/dev/null 2>&1; then
-      return
-    fi
-  fi
-
-  py_bin="$(command -v python3 || command -v python || true)"
-  [ -n "$py_bin" ] || return
-
+  # Only the watchdog's exclusive lock decides ownership, including concurrent launches.
   echo "Starting external carrot web server on 7000."
   if command -v setsid >/dev/null 2>&1; then
-    setsid bash "$watchdog_script" "$DIR" "$py_bin" >> /tmp/carrot_server.log 2>&1 &
+    setsid bash "$watchdog_script" "$DIR" >> /tmp/carrot_server.log 2>&1 &
   else
-    bash "$watchdog_script" "$DIR" "$py_bin" >> /tmp/carrot_server.log 2>&1 &
+    bash "$watchdog_script" "$DIR" >> /tmp/carrot_server.log 2>&1 &
   fi
 }
 

@@ -1,19 +1,36 @@
 use carrot_web::http;
-use std::{env, io, net::Ipv4Addr};
+use std::{env, io, net::Ipv4Addr, path::PathBuf};
 use tokio::{net::TcpListener, signal};
 
-// The candidate must never claim the live listener during comparison.
-fn port(mut args: impl Iterator<Item = String>) -> Result<u16, &'static str> {
-    match (args.next().as_deref(), args.next(), args.next()) {
-        (None, None, None) => Ok(0),
-        (Some("--port"), Some(value), None) => match value.parse() {
-            Ok(6999 | 7000) => Err("reserved service port"),
-            Ok(port) => Ok(port),
-            Err(_) => Err("invalid port"),
-        },
-        _ => Err("usage: carrot-web [--port PORT]"),
+// The comparison build must never take over a device listener.
+fn options(mut args: impl Iterator<Item = String>) -> Result<(u16, Option<PathBuf>), &'static str> {
+    let (mut host, mut port, mut settings) = (false, None, None);
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or("missing option value")?;
+        match flag.as_str() {
+            "--host" if !host && value == "127.0.0.1" => host = true,
+            "--port" if port.is_none() => {
+                port = Some(match value.parse() {
+                    Ok(6999 | 7000) => return Err("reserved service port"),
+                    Ok(port) => port,
+                    Err(_) => return Err("invalid port"),
+                });
+            }
+            "--settings" if settings.is_none() && !value.is_empty() => {
+                settings = Some(value.into())
+            }
+            _ => {
+                return Err("usage: carrot-web [--host 127.0.0.1] [--port PORT] [--settings PATH]");
+            }
+        }
     }
+    Ok((port.unwrap_or(0), settings))
 }
+
+#[cfg(target_os = "linux")]
+mod startup;
+#[cfg(target_os = "linux")]
+mod watchdog;
 
 #[cfg(unix)]
 fn shutdown() -> io::Result<impl Future<Output = ()>> {
@@ -38,8 +55,25 @@ fn shutdown() -> io::Result<impl Future<Output = ()>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    let port = port(env::args().skip(1)).map_err(io::Error::other)?;
+    #[cfg(target_os = "linux")]
+    startup::prepare()?;
+    let args = env::args().skip(1);
+    #[cfg(target_os = "linux")]
+    let (args, supervise) = {
+        let mut args = args.peekable();
+        let supervise = args.next_if(|arg| arg == "supervise").is_some();
+        (args, supervise)
+    };
+    let (port, settings) = options(args).map_err(io::Error::other)?;
     let stop = shutdown()?;
+    #[cfg(target_os = "linux")]
+    if supervise {
+        return watchdog::run(stop).await;
+    }
+    if let Some(path) = settings.or_else(|| env::var_os("CARROT_SETTINGS_PATH").map(PathBuf::from))
+    {
+        carrot_web::load_catalog(&path)?;
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let bound = listener.local_addr()?;
     println!("listening http://{bound}");
@@ -50,14 +84,14 @@ async fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::port;
+    use super::options;
 
     #[test]
     fn preflight_reserves_both_service_ports_even_if_the_services_are_down() {
-        assert_eq!(port(std::iter::empty()), Ok(0));
+        assert_eq!(options(std::iter::empty()), Ok((0, None)));
         for value in ["6999", "7000", "07000"] {
             let args = ["--port".to_string(), value.to_string()];
-            assert_eq!(port(args.into_iter()), Err("reserved service port"));
+            assert_eq!(options(args.into_iter()), Err("reserved service port"));
         }
     }
 }

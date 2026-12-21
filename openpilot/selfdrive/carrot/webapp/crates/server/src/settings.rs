@@ -12,7 +12,7 @@ pub(crate) mod profiles;
 
 use carrot_protocol::settings::*;
 use serde::Deserialize;
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, io, path::Path, sync::OnceLock};
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -48,8 +48,25 @@ struct Definition {
     spec: SettingSpec,
 }
 
-static CATALOG: LazyLock<Result<Catalog, serde_json::Error>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../../../carrot_settings.json")));
+static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
+
+/// An explicit launch-time catalog applies to every settings consumer for this process.
+pub fn load_catalog(path: &Path) -> io::Result<()> {
+    let file = std::fs::File::open(path)?;
+    let parsed = serde_json::from_reader(io::BufReader::new(file))
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    CATALOG
+        .set(Some(parsed))
+        .map_err(|_| io::Error::other("catalog already loaded"))
+}
+
+fn catalog() -> Option<&'static Catalog> {
+    CATALOG
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../../../../../carrot_settings.json")).ok()
+        })
+        .as_ref()
+}
 
 type Items = BTreeMap<String, SettingItem>;
 
@@ -168,7 +185,7 @@ impl Node {
 }
 
 pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsSnapshot> {
-    let catalog = CATALOG.as_ref().ok()?;
+    let catalog = catalog()?;
     let items: Items = catalog
         .params
         .iter()
@@ -277,9 +294,7 @@ fn valid_number(spec: &SettingSpec, default: i64, raw: i64) -> bool {
 
 #[cfg(unix)]
 pub(crate) fn brightness_value(params: &carrot_platform::Params, value: i64) -> Option<u8> {
-    let def = CATALOG
-        .as_ref()
-        .ok()?
+    let def = catalog()?
         .params
         .iter()
         .find(|p| p.name == carrot_platform::BRIGHTNESS_KEY)?;

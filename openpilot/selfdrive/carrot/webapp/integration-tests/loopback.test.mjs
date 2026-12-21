@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 
 const windows = process.platform === 'win32';
-const binary = resolve('target/release', windows ? 'carrot-web.exe' : 'carrot-web');
+const bundle = process.env.CARROT_WEB_TEST_PACKAGE;
+const binary = resolve(bundle || 'target/release', windows ? 'carrot-web.exe' : 'carrot-web');
 const buildId = process.env.CARROT_WEB_BUILD_ID ?? 'local';
 const timeout = 5_000;
 const spec = JSON.parse(readFileSync(new URL('../schemas/openapi.json', import.meta.url), 'utf8'));
@@ -22,13 +23,31 @@ function expectRejected(cwd, ...args) {
 }
 
 async function exercise(cwd, port, signal) {
-  const child = spawn(binary, ['--port', String(port)], { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
+  const args = ['--port', String(port)];
+  if (port) args.push('--host', '127.0.0.1', '--settings', resolve('../../carrot_settings.json'));
+  const supervised = process.platform === 'linux' && !port;
+  const env = { ...process.env };
+  if (supervised) {
+    args.unshift('supervise');
+    env.CARROT_WEB_LOCK_FILE = join(cwd, 'web.lock');
+    env.CARROT_WEB_PID_FILE = join(cwd, 'web.pid');
+    // A live unrelated process must never suppress startup.
+    writeFileSync(env.CARROT_WEB_PID_FILE, String(process.pid));
+  }
+  const child = spawn(binary, args, { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout });
   try {
     const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(timeout) });
     assert.match(line, /^listening http:\/\/127\.0\.0\.1:\d+$/);
     const base = new URL(line.slice('listening '.length));
     if (port) assert.equal(Number(base.port), port);
+    if (supervised) {
+      const contender = spawnSync(binary, args, { cwd, env, timeout, encoding: 'utf8' });
+      assert.ifError(contender.error);
+      assert.equal(contender.status, 0, contender.stderr);
+      assert.equal(contender.stdout, '');
+      assert.equal(readFileSync(env.CARROT_WEB_PID_FILE, 'utf8').trim(), String(child.pid));
+    }
     const request = (path, method = 'GET') => fetch(new URL(path, base), {
       method, redirect: 'error', headers: { 'x-request-id': 'untrusted' }, signal: AbortSignal.timeout(timeout),
     });
@@ -80,6 +99,13 @@ async function exercise(cwd, port, signal) {
     assert.equal(jobs.headers.get('set-cookie'), null);
     assert.deepEqual((await jobs.json()).jobs, []);
     checkId(jobs);
+    if (bundle) {
+      for (const [path, file] of [['/settings', 'index.html'], ['/intro', 'intro.html']]) {
+        const res = await request(path);
+        assert.equal(res.status, 200);
+        assert.equal(await res.text(), readFileSync(join(bundle, 'static', file), 'utf8'));
+      }
+    }
     assert.ok(!Object.hasOwn(spec.paths, '/api/v1/session'));
     assert.ok(!spec.components.securitySchemes);
     for (const [path, method, status, code] of [
@@ -107,6 +133,10 @@ async function exercise(cwd, port, signal) {
     const [code, reason] = await exit;
     // Windows terminates a child directly and cannot validate POSIX signal handling.
     if (!windows) assert.deepEqual([code, reason], [0, null]);
+    if (supervised) {
+      assert.deepEqual(readdirSync(cwd), ['web.lock']);
+      unlinkSync(env.CARROT_WEB_LOCK_FILE);
+    }
     return Number(base.port);
   } finally {
     lines.close();
@@ -119,6 +149,8 @@ test('empty state: loopback only, health, exclusive binding, shutdown and restar
   try {
     expectRejected(cwd, '--host', '0.0.0.0');
     expectRejected(cwd, '--port', '65536');
+    expectRejected(cwd, '--port', '0', '--port', '1');
+    expectRejected(cwd, '--settings', join(cwd, 'missing.json'));
     const port = await exercise(cwd, 0, 'SIGTERM');
     await exercise(cwd, port, 'SIGINT');
     assert.deepEqual(readdirSync(cwd), []);

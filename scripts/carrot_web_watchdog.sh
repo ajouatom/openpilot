@@ -13,47 +13,70 @@ if [ -z "$PY_BIN" ]; then
   exit 1
 fi
 
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$LOCK_FILE"
-  if ! flock -n 9; then
-    echo "[carrot_web] another watchdog already holds ${LOCK_FILE}; exiting"
-    exit 0
-  fi
-fi
-
-existing_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-if [ -n "$existing_pid" ] && [ "$existing_pid" != "$$" ] && kill -0 "$existing_pid" >/dev/null 2>&1; then
-  echo "[carrot_web] watchdog pid ${existing_pid} is already running; exiting"
+# Keep a single lock inode across restarts. The PID file is diagnostic only.
+exec 9>>"$LOCK_FILE" || exit 1
+flock -n 9 || {
+  rc=$?
+  if [ "$rc" != 1 ]; then exit "$rc"; fi
+  echo "[carrot_web] another watchdog already holds ${LOCK_FILE}; exiting"
   exit 0
-fi
+}
 
 cleanup() {
-  current_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ "$current_pid" = "$$" ]; then
+  if read -r current_pid < "$PID_FILE" && [ "$current_pid" = "$$" ]; then
     rm -f "$PID_FILE"
   fi
 }
 
 printf '%s\n' "$$" > "$PID_FILE"
 trap cleanup EXIT
-trap 'exit 0' INT TERM
+stopping=0
+trap 'stopping=1' INT TERM
 export CARROT_WEB_EXTERNAL=1
 
-while true; do
+# On old images without parent-death support, keep the lock with the legacy
+# server until it exits. Never leave an unowned server free to race a restart.
+server=("$PY_BIN" -m openpilot.selfdrive.carrot.carrot_server --host 0.0.0.0 --port "$PORT")
+parent_death=0
+if command -v setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL true 9>&- 2>/dev/null; then
+  parent_death=1
+fi
+
+wait_child() {
+  local pid=$1 status=0
+  if (( !stopping )); then wait "$pid" || status=$?; fi
+  if (( stopping )); then
+    trap '' INT TERM
+    kill -TERM "$pid" 2>/dev/null || :
+    wait "$pid" 2>/dev/null || :
+    exit 0
+  fi
+  return "$status"
+}
+
+while (( !stopping )); do
   # The updater can replace /data/openpilot while this watchdog survives. In
   # that case its cwd points at the deleted checkout, and a logical `cd` can
   # keep using that stale inode when $PWD still has the same path. Re-enter the
   # physical checkout before every launch so Python always starts in the
   # current tree.
-  if ! cd -P -- "$DIR"; then
+  if cd -P -- "$DIR"; then
+    echo "[carrot_web] starting external carrot_server on port ${PORT}"
+    if (( parent_death )); then
+      # The parent can disappear between fork and the kernel registering the signal.
+      setpriv --pdeathsig KILL "$BASH" -c '
+        [[ $PPID == "$1" ]] || exit 1
+        shift
+        exec "$@"
+      ' web-child "$$" "${server[@]}" 9>&- &
+    else
+      "${server[@]}" &
+    fi
+    wait_child "$!"
+    echo "[carrot_web] carrot_server exited rc=$?; restarting in ${RESTART_DELAY}s"
+  else
     echo "[carrot_web] checkout unavailable at ${DIR}; retrying in ${RESTART_DELAY}s"
-    sleep "$RESTART_DELAY"
-    continue
   fi
-
-  echo "[carrot_web] starting external carrot_server on port ${PORT}"
-  "$PY_BIN" -m openpilot.selfdrive.carrot.carrot_server --host 0.0.0.0 --port "$PORT"
-  rc=$?
-  echo "[carrot_web] carrot_server exited rc=${rc}; restarting in ${RESTART_DELAY}s"
-  sleep "$RESTART_DELAY"
+  sleep "$RESTART_DELAY" 9>&- &
+  wait_child "$!"
 done

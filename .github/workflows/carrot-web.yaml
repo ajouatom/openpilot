@@ -5,6 +5,10 @@ on:
     branches: [jominki354/web_token]
     paths:
       - '.github/workflows/carrot-web.yaml'
+      - 'launch_chffrplus.sh'
+      - 'scripts/carrot_web_watchdog.sh'
+      - 'openpilot/system/tests/test_carrot_web_watchdog.py'
+      - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
       - 'openpilot/selfdrive/carrot_settings.json'
       - 'openpilot/selfdrive/assets/training/**'
@@ -70,7 +74,7 @@ jobs:
       - name: Build and exercise the native server
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends capnproto
+          sudo apt-get install -y --no-install-recommends capnproto python3-pytest
           rustup show active-toolchain
           rustc -vV
           cc --version
@@ -82,13 +86,22 @@ jobs:
           diff -u schemas/openapi.json "$RUNNER_TEMP/openapi.json"
           cargo build -p carrot-web --locked --release
           readelf --dynamic --version-info target/release/carrot-web
-          node --test integration-tests/loopback.test.mjs
+          bash -n ../../../../launch_chffrplus.sh
+          bash -n ../../../../scripts/carrot_web_watchdog.sh
+          bash -n deploy/trial/carrot_web_watchdog.sh
+      - name: Test web startup and restart
+        working-directory: openpilot/system/tests
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_launch_order.py
       - name: Exercise demo and device entry points in Chrome
         if: matrix.arch == 'x86_64'
         run: node web/scripts/browser.mjs
       - name: Package preflight files
         run: |
           node deploy/preflight.mjs
+          export CARROT_WEB_TEST_PACKAGE="$RUNNER_TEMP/carrot-web-${{ matrix.arch }}"
+          node --test integration-tests/preflight.test.mjs integration-tests/loopback.test.mjs
           tar -C "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}" -czf "$RUNNER_TEMP/carrot-web.tar.gz" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

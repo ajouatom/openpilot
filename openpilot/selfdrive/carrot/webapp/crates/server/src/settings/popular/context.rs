@@ -1,6 +1,6 @@
 //! CPV v1 uses the complete catalog for its digest, and the local vehicle
 //! determines which settings can be observed and shown.
-use super::super::{CATALOG, observed_value, valid_setting};
+use super::super::{catalog, observed_value, valid_setting};
 use carrot_platform::Params;
 use carrot_protocol::settings::SettingSpec;
 use serde_json::{Map, Value, json};
@@ -25,7 +25,7 @@ struct Metadata {
 // settings.py:get_settings_cached applies the gap limit before brand filtering.
 // popular_values.py:_settings_hash sorts object keys, never the params array.
 fn metadata(levels: u8) -> Option<Metadata> {
-    let source = CATALOG.as_ref().ok()?;
+    let source = catalog()?;
     let mut rows = Vec::with_capacity(source.params.len());
     for def in &source.params {
         let spec = def.spec(levels);
@@ -84,9 +84,7 @@ pub(super) fn read(params: &Params, collect: bool) -> Option<Context> {
     let vehicle = params.vehicle_context();
     let levels = vehicle.max_gap_levels;
     let meta = if levels == 4 { &FOUR } else { &THREE }.as_ref()?;
-    let specs = CATALOG
-        .as_ref()
-        .ok()?
+    let specs = catalog()?
         .params
         .iter()
         .filter(|def| def.visible(&vehicle.brand, vehicle.ray_pedal_control))
