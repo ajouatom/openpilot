@@ -1,0 +1,25 @@
+{
+  "$description": "@carrot/ui search-field component tokens (search input with leading icon, clear button, shortcut kbd)",
+  "search-field": {
+    "height": { "$type": "dimension", "$value": "{control.height.sm}" },
+    "padding-x": { "$type": "dimension", "$value": "{space.3}" },
+    "gap": { "$type": "dimension", "$value": "{space.2}" },
+    "bg": {
+      "default": { "$type": "color", "$value": "{bg.inset}" },
+      "hover": { "$type": "color", "$value": "{bg.surface}" }
+    },
+    "fg": {
+      "default": { "$type": "color", "$value": "{fg.default}" },
+      "placeholder": { "$type": "color", "$value": "{fg.muted}" },
+      "icon": { "$type": "color", "$value": "{fg.muted}" }
+    },
+    "border": {
+      "default": { "$type": "color", "$value": "{border.default}" },
+      "hover": { "$type": "color", "$value": "{border.strong}" },
+      "focus": { "$type": "color", "$value": "{focus.ring}" },
+      "width": { "$type": "dimension", "$value": "{border.width.thin}" }
+    },
+    "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+    "clear-bg-hover": { "$type": "color", "$value": "{bg.hover}" }
+  }
+}

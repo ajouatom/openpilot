@@ -1,0 +1,26 @@
+{
+  "$description": "@carrot/ui drawer component tokens (L2 side/bottom slide-over sheet for layouts, pickers, details)",
+  "drawer": {
+    "scrim": { "$type": "color", "$value": "{bg.scrim}" },
+    "bg": { "$type": "color", "$value": "{bg.surface}" },
+    "border": { "$type": "color", "$value": "{border.subtle}" },
+    "radius": { "$type": "dimension", "$value": "{radius.3xl}" },
+    "shadow": { "$type": "shadow", "$value": "{shadow.overlay}" },
+    "width": { "$type": "dimension", "$value": "{layout.aside}" },
+    "padding": { "$type": "dimension", "$value": "{space.5}" },
+    "z-index": { "$type": "number", "$value": "{z.modal}" },
+    "handle": {
+      "bg": { "$type": "color", "$value": "{border.strong}" },
+      "radius": { "$type": "dimension", "$value": "{radius.full}" }
+    },
+    "header": {
+      "border-bottom": { "$type": "color", "$value": "{border.subtle}" },
+      "padding-y": { "$type": "dimension", "$value": "{space.4}" }
+    },
+    "footer": {
+      "bg": { "$type": "color", "$value": "{bg.inset}" },
+      "border-top": { "$type": "color", "$value": "{border.subtle}" },
+      "padding-y": { "$type": "dimension", "$value": "{space.3}" }
+    }
+  }
+}

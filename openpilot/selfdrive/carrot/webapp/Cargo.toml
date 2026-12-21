@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/server", "crates/cereal-bridge"]
+default-members = ["crates/server"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+capnp = { version = "0.28", features = ["unaligned"] }
+capnpc = "0.28"
+cc = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "~1.54.2", features = ["macros", "net", "rt", "signal"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = "debuginfo"

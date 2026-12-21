@@ -1,0 +1,13 @@
+[package]
+name = "carrot-web"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

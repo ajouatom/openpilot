@@ -1,0 +1,118 @@
+name: Carrot Web preflight
+
+on:
+  push:
+    branches: [jominki354/web_token]
+    paths:
+      - '.github/workflows/carrot-web.yaml'
+      - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'openpilot/cereal/**'
+      - 'openpilot/common/**'
+      - 'msgq_repo/**'
+      - 'opendbc_repo/opendbc/car/**/*.capnp'
+      - 'SConstruct'
+      - 'site_scons/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carrot-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: openpilot/selfdrive/carrot/webapp
+    env:
+      CARROT_WEB_BUILD_ID: ${{ github.sha }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
+          package-manager-cache: false
+      - name: Build and check web assets
+        run: |
+          cd web
+          corepack enable pnpm
+          test "$(node -p 'process.versions.node')" = "$(cat .node-version)"
+          expected_pm=$(node -p "require('./package.json').packageManager")
+          test "pnpm@$(pnpm --version)" = "$expected_pm"
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run check
+      - name: Build and exercise the native server
+        run: |
+          rustup show active-toolchain
+          rustc -vV
+          cc --version
+          ldd --version
+          cargo fmt --all --check
+          cargo clippy -p carrot-web --locked --all-targets -- -D warnings
+          cargo test -p carrot-web --locked
+          cargo build -p carrot-web --locked --release
+          readelf --dynamic --version-info target/release/carrot-web
+          node --test integration-tests/loopback.test.mjs
+      - name: Package preflight files
+        run: |
+          node deploy/preflight.mjs
+          tar -C "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}" -czf "$RUNNER_TEMP/carrot-web.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: carrot-web-preflight-${{ env.CARROT_WEB_BUILD_ID }}
+          path: ${{ runner.temp }}/carrot-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  cereal-bridge:
+    name: Validate cereal bridge on Linux x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
+          package-manager-cache: false
+      - name: Build native PC test dependencies
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/build-tools" uv==0.11.28
+          export PATH="$RUNNER_TEMP/build-tools/bin:$PATH"
+          bash openpilot/selfdrive/carrot/webapp/deploy/build-native.sh
+      - name: Test read-only cereal bridge
+        working-directory: openpilot/selfdrive/carrot/webapp
+        run: |
+          source "$GITHUB_WORKSPACE/.venv/bin/activate"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          cargo clippy -p cereal-bridge --locked --all-targets -- -D warnings
+          cargo test -p cereal-bridge --locked
+          bash integration-tests/native.sh
+          node schemas/check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cereal-pc-manifest-${{ github.sha }}
+          path: openpilot/selfdrive/carrot/webapp/out/native-manifest.json
+          if-no-files-found: error
+          retention-days: 7
