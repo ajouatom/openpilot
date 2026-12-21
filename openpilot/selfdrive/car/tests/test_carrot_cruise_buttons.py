@@ -1098,7 +1098,7 @@ def test_only_navigation_or_kisa_make_carrot_road_limit_live(monkeypatch, active
 @pytest.mark.parametrize("road, sign, live, expected", [
   (30, 50, False, 55),  # 505 seg 2: bump event kept boot 30, the sign shows 50 -> 50 * 1.1 (was 33)
   (60, 30, False, 33),  # 505 seg 25: an old 60 on a 30 road -> 33 (was 66)
-  (60, 0, False, 66),   # nothing else known: carrot_serv's value as before
+  (60, 0, False, 20),   # nothing else known: a stale carrot_serv value no longer raises (carrot-wip 8ab916ca7)
   (40, 60, True, 44),   # a live navi/car limit stays first
 ])
 def test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign(road, sign, live, expected):
@@ -1137,7 +1137,7 @@ def test_parallax_plus_does_not_engage_or_skip_standstill(mode, enabled, active,
   assert helper.carrot_cruise_active == (active and enabled)
 
 
-def make_auto_speed_helper(limit):
+def make_live_limit_helper(limit):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
   helper._add_log = lambda log: None
   helper._pause_auto_speed_up = False
@@ -1173,7 +1173,7 @@ def test_only_navigation_or_kisa_make_carrot_road_limit_live(monkeypatch, active
   (60, False, 0, -1.1, 66),  # model-lowers mode keeps carrot_serv's value as before
 ])
 def test_model_speed_up_raises_only_to_a_live_limit(road, live, car_limit, model_speed, expected):
-  helper = make_auto_speed_helper(road)
+  helper = make_live_limit_helper(road)
   helper.applyModelSpeed, helper.model_v_kph = model_speed, 100.
   helper._road_limit_live = live
   helper._speed_up_limit = helper._live_road_limit(car.CarState(speedLimit=car_limit))
