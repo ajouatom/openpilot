@@ -535,7 +535,11 @@ impl CruiseCarrot {
                                 "Lateral disabled"
                             });
                         }
-                        2 => self.s.carrot_cruise_active = true,
+                        2 => match self.parallax_mode {
+                            3 => self.parallax_auto.toggle(),
+                            1 | 2 => self.s.carrot_cruise_active = !self.s.carrot_cruise_active,
+                            _ => self.s.carrot_cruise_active = true,
+                        },
                         _ => self.s._paddle_decel_active = true,
                     };
                     self.prints.push("lfaButton".to_owned());

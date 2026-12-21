@@ -25,6 +25,8 @@ pub struct DrivingCalibration {
     main: [f32; 9],
     extra: [f32; 9],
     seen: bool,
+    rpy: [f32; 3],
+    calibrated: bool,
 }
 
 impl DrivingCalibration {
@@ -36,6 +38,11 @@ impl DrivingCalibration {
     }
     pub fn seen(&self) -> bool {
         self.seen
+    }
+    /// The angles the warps use (with the yaw trim), once the calibration
+    /// is finished.
+    pub fn angles(&self) -> Option<[f64; 3]> {
+        (self.seen && self.calibrated).then(|| self.rpy.map(f64::from))
     }
 
     pub fn update(&mut self, input: CalibrationUpdate<'_>) -> Result<bool, UnknownCamera> {
@@ -63,6 +70,8 @@ impl DrivingCalibration {
             true,
         );
         self.seen = true;
+        self.rpy = rpy;
+        self.calibrated = input.calibrated;
         Ok(true)
     }
 }

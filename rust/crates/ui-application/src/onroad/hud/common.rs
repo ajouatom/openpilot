@@ -72,6 +72,18 @@ pub fn driving_mode(context: &Context) -> Result<(String, u32), crate::Error> {
         ("brake hold", color(255, 0, 0, 230))
     } else if car.get_soft_hold_active() != 0 {
         ("soft hold", color(255, 165, 0, 230))
+    } else if matches!(car.get_parallax_auto_state(), 1 | 3..=6) {
+        let active = messages::car_control(&messages.state)?
+            .get_actuators()?
+            .get_parallax_active();
+        (
+            "carrot",
+            if active {
+                GREEN
+            } else {
+                color(180, 180, 180, 230)
+            },
+        )
     } else if car.get_carrot_cruise() != 0 {
         ("carrot", GREEN)
     } else {

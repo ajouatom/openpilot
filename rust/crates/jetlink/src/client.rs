@@ -105,9 +105,12 @@ impl<T: Transport> Client<T> {
     /// though nothing on the comma reads a stateful graph's hidden state.
     fn omitted_hidden(&self) -> Option<[usize; 2]> {
         let contract = self.session_contract();
-        (contract.version == wire::Version::V3 && contract.spec.stateful())
-            .then(|| contract.spec.range("hidden_state").ok())
-            .flatten()
+        // Parallax reads the camera features in it.
+        (contract.version == wire::Version::V3
+            && contract.spec.stateful()
+            && !contract.spec.parallax())
+        .then(|| contract.spec.range("hidden_state").ok())
+        .flatten()
     }
 
     /// HELLO: our identity. Never a model: the App runs the one picked in the
@@ -2072,13 +2075,15 @@ mod tests {
             .transport
             .sent
             .iter()
-            .filter(|bytes| {
-                Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V2)
-                    .unwrap()
-                    .kind
-                    == 5
+            .filter_map(|bytes| {
+                let header =
+                    Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V2)
+                        .unwrap();
+                // The USB transport pads transfers after the declared payload.
+                (header.kind == 5).then(|| &bytes[40..32 + header.length as usize])
             })
-            .flat_map(|bytes| bytes[40..].to_vec())
+            .flatten()
+            .copied()
             .collect();
         assert_eq!(uploaded, data);
         // The Jetson keeps its own copy now.
@@ -2095,7 +2100,9 @@ mod tests {
         let identity = client.connect().unwrap();
         assert_eq!(identity["artifact_sha256"], spec["sha256"]);
         let hello = &client.transport.sent[0];
-        let hello: Value = serde_json::from_slice(&hello[32..]).unwrap();
+        let header =
+            Header::decode_version(hello[..32].try_into().unwrap(), wire::Version::V3).unwrap();
+        let hello: Value = serde_json::from_slice(&hello[32..32 + header.length as usize]).unwrap();
         assert_eq!(hello["client"]["name"], "jetlinkd-rs");
         assert!(hello["client"].get("pick").is_none());
     }

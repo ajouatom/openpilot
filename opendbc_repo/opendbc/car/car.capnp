@@ -331,6 +331,8 @@ struct CarState {
   paddlePause @148 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
   clusterSpeedLimit @149 :Float32; # joongyu01: road-limit sign the cluster shows (CAN-FD CCNC 0x162 SPEEDLIMIT), kph; 0 blank, stale or unknown. Read only by AutoRoadSpeedOnEngage, never folded into speedLimit
 
+  parallaxAutoState @150 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready
+
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
     side @1 :UInt8; # stubs: 0 unknown, 1 left, 2 right; tapers: 0
@@ -556,6 +558,7 @@ struct CarControl {
     jerk @9: Float32;  # m/s^3
     aTarget @10: Float32;  # m/s^2
     stopObjectActive @11 :Bool; # synthetic signal-stop object included in the generated SCC packet
+    parallaxActive @12 :Bool; # Parallax's request (modelV2.action.parallaxMode) is in this command
 
     enum LongControlState @0xe40f3a917d908282{
       off @0;

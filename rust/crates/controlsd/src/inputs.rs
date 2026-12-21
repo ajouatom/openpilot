@@ -24,6 +24,8 @@ pub struct CarState {
     pub gas: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
+    pub parallax_auto: u8,
+    pub cancel: bool,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,
@@ -79,6 +81,20 @@ pub struct Model {
     pub outer_prob: f64,
     pub path_x: Vec<f64>,
     pub path_y: Vec<f64>,
+    /// `action.parallax*`, None in mode 0.
+    pub parallax: Option<Parallax>,
+}
+/// carrot-wip `carrot_cruise.py`: Parallax's request for one model frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parallax {
+    /// CarrotCruiseMode it was made for: 1 speed, 2 speed and steering, 3 automatic.
+    pub mode: u8,
+    pub section: u8,
+    pub acceleration: f64,
+    pub curvature: f64,
+    pub stop: bool,
+    /// The camera frame it belongs to, monotonic ns.
+    pub frame_time: u64,
 }
 #[derive(Default)]
 pub struct LongPlan {
@@ -96,6 +112,7 @@ pub struct LongPlan {
     pub cruise_target: f64,
     /// `trafficState` (0 off, 1 red, 2 green) and `desiredDistance` (m).
     pub traffic_state: i32,
+    pub signal_blocked: bool,
     pub desired_distance: f64,
 }
 #[derive(Default)]
@@ -169,6 +186,10 @@ pub struct Inputs {
     pub driver_monitoring_alert: u8,
     pub center_to_front_ratio: f64,
     pub plan_age: f64,
+    /// modelV2, longitudinalPlan and carState are valid and under 150 ms old.
+    pub parallax_inputs: bool,
+    /// Monotonic seconds of this control frame.
+    pub now: f64,
     pub frame: i64,
     pub long_time: u64,
     pub model_time: u64,

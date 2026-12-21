@@ -1,4 +1,9 @@
-use crate::{config::Config, inputs::Inputs, parameters::Parameters, Error};
+use crate::{
+    config::Config,
+    inputs::{Inputs, Parallax},
+    parameters::Parameters,
+    Error,
+};
 use openpilot_control_policy::{
     math::{clip, minimum},
     pid::{Gains, Pid, Step},
@@ -16,6 +21,7 @@ pub struct Longitudinal {
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
+    pub parallax_trim: f64,
     pub stopping_accel: f64,
     pub reads: u8,
 }
@@ -70,6 +76,7 @@ impl Longitudinal {
             pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
+            parallax_trim: 0.,
             stopping_accel: 0.,
             reads: 0,
         };
@@ -89,9 +96,8 @@ impl Longitudinal {
         self.pid.reset();
         self.correction = 0.;
     }
-    fn transition(&mut self, config: &Config, active: bool, input: &Inputs) {
+    fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
-        let stop = input.longitudinal.stop;
         let starting = !stop && !cs.cruise_standstill && !cs.brake;
         self.state = if !active {
             State::Off
@@ -129,6 +135,7 @@ impl Longitudinal {
         params: &mut impl Parameters,
         active: bool,
         input: &Inputs,
+        parallax: Option<Parallax>,
         limits: [f64; 2],
     ) -> Result<[f64; 3], Error> {
         self.reads += 1;
@@ -140,8 +147,9 @@ impl Longitudinal {
         }
         self.pid.low = limits[0];
         self.pid.high = limits[1];
-        self.transition(config, active, input);
         let plan = &input.longitudinal;
+        let (acceleration, speed, stop) = crate::parallax::targets(parallax, input);
+        self.transition(config, active, input, stop);
         let output = match self.state {
             State::Off => {
                 self.reset();
@@ -164,16 +172,20 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = eligible_relief(config.openpilot_long, input, limits[1]);
+                let relief = if parallax.is_none_or(|r| r.decel_only()) {
+                    eligible_relief(config.openpilot_long, input, limits[1])
+                } else {
+                    0.
+                };
                 if relief == 0. {
                     self.correction = 0.;
                 }
                 let error = if config.brand == "toyota" {
-                    plan.acceleration - input.car.accel
+                    acceleration - input.car.accel
                 } else {
-                    plan.speed - input.car.speed
+                    speed - input.car.speed
                 };
-                let mut step = Step::new(error, input.car.speed, plan.acceleration);
+                let mut step = Step::new(error, input.car.speed, acceleration);
                 let previous = self.pid.i;
                 let mut output = self.pid.update(step)?;
                 if relief > 0. && output < 0. {
@@ -189,8 +201,15 @@ impl Longitudinal {
                 output
             }
         };
-        let accel = limit_accel(output, limits, &mut self.last);
-        Ok([accel, plan.acceleration, plan.jerk])
+        self.parallax_trim =
+            if active && self.state == State::Pid && !stop && (0. ..=0.2).contains(&input.plan_age)
+            {
+                crate::parallax::brake_trim(parallax, self.parallax_trim, output)
+            } else {
+                0.
+            };
+        let accel = limit_accel(output - self.parallax_trim, limits, &mut self.last);
+        Ok([accel, acceleration, plan.jerk])
     }
 }
 /// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
@@ -314,7 +333,7 @@ mod tests {
             if !on {
                 loc.reset();
             }
-            loc.update(&config, &mut params, on, input, [-3.5, 2.])
+            loc.update(&config, &mut params, on, input, None, [-3.5, 2.])
                 .unwrap()[0]
         };
         assert!(frame(&mut loc, &input) > 0.);

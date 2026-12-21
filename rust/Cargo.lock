@@ -2827,6 +2827,7 @@ dependencies = [
  "openpilot-model-runtime",
  "openpilot-modeld",
  "openpilot-msgq",
+ "openpilot-parallax",
  "openpilot-params",
  "openpilot-usbgpu",
  "rustix",
@@ -2964,6 +2965,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-modeld",
  "openpilot-msgq",
+ "openpilot-parallax",
  "openpilot-params",
  "openpilot-runtime-core",
  "regex",
@@ -3434,6 +3436,15 @@ dependencies = [
  "signal-hook",
  "thiserror 2.0.21",
  "unicode-general-category 0.6.0",
+]
+
+[[package]]
+name = "openpilot-parallax"
+version = "0.1.0"
+dependencies = [
+ "rustfft",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

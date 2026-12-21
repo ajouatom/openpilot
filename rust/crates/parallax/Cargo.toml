@@ -1,0 +1,17 @@
+[package]
+name = "openpilot-parallax"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = "2"
+rustfft = "=6.4.1"
+
+[dev-dependencies]
+serde_json = "1"
