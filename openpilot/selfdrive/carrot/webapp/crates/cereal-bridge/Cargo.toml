@@ -12,8 +12,16 @@ native = ["dep:cc"]
 name = "spike"
 required-features = ["native"]
 
+[[example]]
+name = "collector"
+required-features = ["native"]
+
 [dependencies]
 capnp.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [build-dependencies]
 capnpc.workspace = true

@@ -29,7 +29,13 @@ fn cases() -> [(Service, &'static str, Value); 3] {
         (
             Service::DeviceState,
             "deviceState",
-            Value::FreeSpacePercent(37.5),
+            Value::Device {
+                memory_usage_percent: Some(0),
+                free_space_percent: Some(37.5),
+                cpu_temp_c: vec![],
+                device_type: "unknown".into(),
+                started: false,
+            },
         ),
     ]
 }

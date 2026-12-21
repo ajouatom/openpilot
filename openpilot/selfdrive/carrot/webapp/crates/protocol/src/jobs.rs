@@ -62,3 +62,11 @@ pub struct JobSnapshot {
     /// Full reconnect snapshot in reverse update order.
     pub jobs: Vec<Job>,
 }
+
+#[test]
+fn browser_job_examples_round_trip() {
+    let examples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../schemas/fixtures/jobs.json")).unwrap();
+    let snapshot: JobSnapshot = serde_json::from_value(examples.clone()).unwrap();
+    assert_eq!(serde_json::to_value(snapshot).unwrap(), examples);
+}

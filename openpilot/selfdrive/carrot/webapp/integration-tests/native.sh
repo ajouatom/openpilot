@@ -10,14 +10,17 @@ queue=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
 route=2026-01-01--00-00-00
 segment="$work/$route--0"
 mkdir "$segment"
-trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters} "$work"/{reader,replay,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
+trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters} "$work"/{reader,replay,publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
 capnp_include=$(python3 -c 'import capnproto; print(capnproto.INCLUDE_DIR)')
 capnp_lib=$(python3 -c 'import capnproto; print(capnproto.LIB_DIR)')
 cereal="$root/openpilot/cereal"
 flags=(-std=c++17 -I"$root" -I"$root/openpilot" -I"$cereal/gen/cpp" -I"$capnp_include")
-"${CXX:-c++}" "${flags[@]}" \
-  integration-tests/replay.cpp "$cereal/libsocketmaster.a" "$root/msgq_repo/libmsgq.a" \
-  "$cereal/libcereal.a" "$capnp_lib/libcapnp.a" "$capnp_lib/libkj.a" -pthread -o "$work/replay"
+build_writer() {
+  "${CXX:-c++}" "${flags[@]}" "integration-tests/$1.cpp" \
+    "$cereal/libsocketmaster.a" "$root/msgq_repo/libmsgq.a" "$cereal/libcereal.a" \
+    "$capnp_lib/libcapnp.a" "$capnp_lib/libkj.a" -pthread -o "$work/$1"
+}
+build_writer replay
 "${CXX:-c++}" "${flags[@]}" -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie \
   integration-tests/reader.cpp crates/cereal-bridge/native/cw_shim.cpp \
   "$cereal/libcereal.a" "$capnp_lib/libcapnp.a" "$capnp_lib/libkj.a" -o "$work/reader"
@@ -46,3 +49,13 @@ timeout 15s env -u VIRTUAL_ENV -u PYTHONPATH PATH=/nonexistent "$probe" --receiv
     -a carState,controlsState,deviceState -d "$work" "$route" >/dev/null
 )
 ldd "$probe"
+
+if [[ ${1:-} == --with-browser ]]; then
+  rm -f -- "$queue"/{carState,controlsState,deviceState}
+  build_writer publisher
+  cargo build --locked -p cereal-bridge --example collector
+  # Build the server separately. Its dependency only includes the Rust decoder.
+  cargo build --locked -p carrot-web --example stream_host
+  examples="${CARGO_TARGET_DIR:-target}/debug/examples"
+  timeout 60s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/collector" "$examples/stream_host"
+fi

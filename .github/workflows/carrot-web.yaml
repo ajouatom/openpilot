@@ -134,14 +134,20 @@ jobs:
           python3 -m pip install --target "$RUNNER_TEMP/build-tools" uv==0.11.28
           export PATH="$RUNNER_TEMP/build-tools/bin:$PATH"
           bash openpilot/selfdrive/carrot/webapp/deploy/build-native.sh
+      - name: Build device pages for the isolated stream test
+        working-directory: openpilot/selfdrive/carrot/webapp/web
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm --filter @carrot/web --filter @carrot/intro run build:device
       - name: Test read-only cereal bridge
         working-directory: openpilot/selfdrive/carrot/webapp
         run: |
           source "$GITHUB_WORKSPACE/.venv/bin/activate"
           export PYTHONPATH="$GITHUB_WORKSPACE"
           cargo clippy -p cereal-bridge --locked --all-targets -- -D warnings
-          cargo test -p cereal-bridge --locked
-          bash integration-tests/native.sh
+          cargo test -p cereal-bridge --locked --all-targets
+          bash integration-tests/native.sh --with-browser
           node schemas/check.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

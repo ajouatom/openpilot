@@ -6,6 +6,7 @@ use capnp::raw::get_struct_data_section;
 use capnp::schema_capnp::field::Slot;
 use capnp::serialize::read_message_from_flat_slice;
 use capnp::traits::IntoInternalStructReader;
+use serde::{Deserialize, Serialize};
 
 use crate::MAX_FRAME_BYTES;
 use crate::car_capnp::car_state;
@@ -18,18 +19,26 @@ pub enum Service {
     DeviceState,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Sample {
     pub log_mono_time: u64,
     pub valid: bool,
     pub value: Value,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Value {
     SpeedMps(f32),
     Curvature(f32),
-    FreeSpacePercent(f32),
+    Device {
+        memory_usage_percent: Option<i8>,
+        free_space_percent: Option<f32>,
+        cpu_temp_c: Vec<Option<f32>>,
+        device_type: String,
+        started: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,22 +56,22 @@ impl From<capnp::Error> for DecodeError {
     }
 }
 
-// Cap'n Proto defaults absent scalars to zero. Derive the required data
-// length from the generated schema, allowing older frames to omit later fields.
-fn float_end<T: Introspect>(name: &str) -> Option<usize> {
+// Cap'n Proto defaults absent scalars to zero. For byte-aligned numeric
+// fields, derive the required data length from the generated schema.
+fn scalar_end<T: Introspect, S: Introspect>(name: &str) -> Option<usize> {
     let TypeVariant::Struct(schema) = T::introspect().which() else {
         return None;
     };
     let field = capnp::schema::StructSchema::new(schema)
         .get_field_by_name(name)
         .ok()?;
-    if !matches!(field.get_type().which(), TypeVariant::Float32) {
+    if field.get_type() != S::introspect() {
         return None;
     }
     let Slot(slot) = field.get_proto().which().ok()? else {
         return None;
     };
-    Some((slot.get_offset() as usize + 1) * size_of::<f32>())
+    Some((slot.get_offset() as usize + 1) * size_of::<S>())
 }
 
 impl Service {
@@ -71,13 +80,12 @@ impl Service {
         static CURVATURE: OnceLock<Option<usize>> = OnceLock::new();
         static FREE_SPACE: OnceLock<Option<usize>> = OnceLock::new();
         match self {
-            Self::CarState => SPEED.get_or_init(|| float_end::<car_state::Owned>("vEgo")),
+            Self::CarState => SPEED.get_or_init(|| scalar_end::<car_state::Owned, f32>("vEgo")),
             Self::ControlsState => {
-                CURVATURE.get_or_init(|| float_end::<controls_state::Owned>("curvature"))
+                CURVATURE.get_or_init(|| scalar_end::<controls_state::Owned, f32>("curvature"))
             }
-            Self::DeviceState => {
-                FREE_SPACE.get_or_init(|| float_end::<device_state::Owned>("freeSpacePercent"))
-            }
+            Self::DeviceState => FREE_SPACE
+                .get_or_init(|| scalar_end::<device_state::Owned, f32>("freeSpacePercent")),
         }
         .ok_or(DecodeError::SchemaMismatch)
     }
@@ -96,6 +104,47 @@ fn measurement<'a, T: IntoInternalStructReader<'a> + Copy>(
         return Err(DecodeError::NonFinite);
     }
     Ok(value)
+}
+
+fn device_value(device: device_state::Reader<'_>) -> Result<Value, DecodeError> {
+    static MEMORY: OnceLock<Option<usize>> = OnceLock::new();
+    let free = measurement(device, Service::DeviceState, |d| d.get_free_space_percent())?;
+    let memory_end = MEMORY
+        .get_or_init(|| scalar_end::<device_state::Owned, i8>("memoryUsagePercent"))
+        .ok_or(DecodeError::SchemaMismatch)?;
+    let memory_usage_percent = (get_struct_data_section(device).len() >= memory_end)
+        .then(|| device.get_memory_usage_percent())
+        .filter(|v| (0..=100).contains(v));
+
+    // Preserve the wire spelling (including camelCase) of the pinned enum.
+    let kind = device
+        .get_device_type()
+        .map_err(|_| DecodeError::SchemaMismatch)?;
+    let capnp::dynamic_value::Reader::Enum(kind) = kind.into() else {
+        return Err(DecodeError::SchemaMismatch);
+    };
+    let name = kind
+        .get_enumerant()?
+        .ok_or(DecodeError::SchemaMismatch)?
+        .get_proto()
+        .get_name()?;
+    let temperatures = device.get_cpu_temp_c()?;
+    if temperatures.len() > 32 || name.len() > 32 {
+        return Err(DecodeError::TooLarge);
+    }
+    Ok(Value::Device {
+        memory_usage_percent,
+        free_space_percent: (0.0..=100.0).contains(&free).then_some(free),
+        cpu_temp_c: temperatures
+            .iter()
+            .map(|v| v.is_finite().then_some(v))
+            .collect(),
+        device_type: name
+            .to_str()
+            .map_err(|_| DecodeError::SchemaMismatch)?
+            .to_owned(),
+        started: device.get_started(),
+    })
 }
 
 pub(super) fn read_frame(mut bytes: &[u8]) -> Result<Reader<impl ReaderSegments>, DecodeError> {
@@ -130,11 +179,7 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
         (Service::ControlsState, event::ControlsState(controls)) => {
             Value::Curvature(measurement(controls?, service, |c| c.get_curvature())?)
         }
-        (Service::DeviceState, event::DeviceState(device)) => {
-            Value::FreeSpacePercent(measurement(device?, service, |d| {
-                d.get_free_space_percent()
-            })?)
-        }
+        (Service::DeviceState, event::DeviceState(device)) => device_value(device?)?,
         _ => return Err(DecodeError::WrongService),
     };
     Ok(Sample {
@@ -147,6 +192,7 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log_capnp::init_data::DeviceType;
     use capnp::traits::HasStructSize;
     use capnp::{message::Builder, serialize::write_message_to_words};
 
@@ -167,12 +213,35 @@ mod tests {
         write_message_to_words(&message)
     }
 
+    fn device_frame(memory: i8, free: f32, temperatures: &[f32]) -> Vec<u8> {
+        let mut message = Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_log_mono_time(TIME);
+        let mut device = root.init_device_state();
+        device.set_free_space_percent(free);
+        device.set_memory_usage_percent(memory);
+        device.set_device_type(DeviceType::ChffrAndroid);
+        device.set_started(true);
+        device.set_cpu_temp_c(temperatures).unwrap();
+        write_message_to_words(&message)
+    }
+
+    fn basic_device(free: f32, memory: Option<i8>) -> Value {
+        Value::Device {
+            memory_usage_percent: memory,
+            free_space_percent: Some(free),
+            cpu_temp_c: vec![],
+            device_type: "unknown".into(),
+            started: false,
+        }
+    }
+
     #[test]
     fn reads_each_service_and_preserves_validity() {
         for (service, value, expected) in [
             (Service::CarState, 0.0, Value::SpeedMps(0.0)),
             (Service::ControlsState, -0.125, Value::Curvature(-0.125)),
-            (Service::DeviceState, 34.5, Value::FreeSpacePercent(34.5)),
+            (Service::DeviceState, 34.5, basic_device(34.5, Some(0))),
         ] {
             for valid in [false, true] {
                 let mut bytes = vec![0];
@@ -222,7 +291,7 @@ mod tests {
         for (service, expected) in [
             (Service::CarState, Value::SpeedMps(2.0)),
             (Service::ControlsState, Value::Curvature(2.0)),
-            (Service::DeviceState, Value::FreeSpacePercent(2.0)),
+            (Service::DeviceState, basic_device(2.0, None)),
         ] {
             let mut bytes = frame(service, 2.0, true);
             let words = u16::try_from(service.required_bytes().unwrap().div_ceil(8)).unwrap();
@@ -231,6 +300,83 @@ mod tests {
             assert_eq!(decode(service, &bytes).unwrap().value, expected);
             bytes[PAYLOAD + 4..PAYLOAD + 6].copy_from_slice(&(words - 1).to_le_bytes());
             assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
+        }
+    }
+
+    #[test]
+    fn preserves_zero_and_sensor_positions_without_publishing_bad_readings() {
+        let service = Service::DeviceState;
+        let temps = [0., f32::NAN, 42.5, f32::INFINITY, f32::NEG_INFINITY];
+        for (memory, free, expected_memory, expected_free) in [
+            (64, 0., Some(64), Some(0.)),
+            (100, 100., Some(100), Some(100.)),
+            (-1, 101., None, None),
+            (101, -0.25, None, None),
+        ] {
+            let bytes = device_frame(memory, free, &temps);
+            assert_eq!(
+                decode(service, &bytes).unwrap().value,
+                Value::Device {
+                    memory_usage_percent: expected_memory,
+                    free_space_percent: expected_free,
+                    cpu_temp_c: vec![Some(0.), None, Some(42.5), None, None],
+                    device_type: "chffrAndroid".into(),
+                    started: true,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_truncated_oversized_and_unknown_device_data() {
+        let service = Service::DeviceState;
+        let mut bytes = device_frame(25, 75., &[34.5; 32]);
+        assert!(decode(service, &bytes).is_ok());
+        for len in 0..bytes.len() {
+            assert_eq!(decode(service, &bytes[..len]), Err(DecodeError::Malformed));
+        }
+        assert_eq!(
+            decode(service, &device_frame(25, 75., &[34.5; 33])),
+            Err(DecodeError::TooLarge)
+        );
+        let data = PAYLOAD + event::Builder::STRUCT_SIZE.pointers as usize * 8;
+        let end = data + scalar_end::<device_state::Owned, DeviceType>("deviceType").unwrap();
+        bytes[end - 2..end].fill(0xff);
+        assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
+    }
+
+    #[test]
+    fn single_bit_mutations_never_panic_or_escape_measurement_bounds() {
+        for (service, mut bytes) in [
+            (Service::CarState, frame(Service::CarState, 12.5, true)),
+            (
+                Service::ControlsState,
+                frame(Service::ControlsState, -0.125, true),
+            ),
+            (Service::DeviceState, device_frame(64, 41., &[0., 50., 42.])),
+        ] {
+            for bit in 0..bytes.len() * 8 {
+                bytes[bit / 8] ^= 1 << (bit % 8);
+                let result = decode(service, &bytes);
+                bytes[bit / 8] ^= 1 << (bit % 8);
+                let Ok(sample) = result else { continue };
+                assert_ne!(sample.log_mono_time, 0);
+                match sample.value {
+                    Value::SpeedMps(v) | Value::Curvature(v) => assert!(v.is_finite()),
+                    Value::Device {
+                        memory_usage_percent,
+                        free_space_percent,
+                        cpu_temp_c,
+                        device_type,
+                        ..
+                    } => {
+                        assert!(memory_usage_percent.is_none_or(|v| (0..=100).contains(&v)));
+                        assert!(free_space_percent.is_none_or(|v| (0.0..=100.0).contains(&v)));
+                        assert!(cpu_temp_c.len() <= 32 && device_type.len() <= 32);
+                        assert!(cpu_temp_c.into_iter().flatten().all(f32::is_finite));
+                    }
+                }
+            }
         }
     }
 

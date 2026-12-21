@@ -8,8 +8,16 @@ use std::{
 };
 use tokio::time::Instant;
 
+#[cfg(target_os = "linux")]
+mod receiver;
+
 #[derive(Clone, Default)]
-pub struct Telemetry(Arc<Mutex<BTreeMap<StateTopic, Option<Entry>>>>);
+pub struct Telemetry {
+    slots: Arc<Mutex<BTreeMap<StateTopic, Option<Entry>>>>,
+    // Local cereal timestamps share CLOCK_BOOTTIME, including suspended time.
+    // Independent hosts can instead supply relative timestamps via publish().
+    boot_ns: Option<fn() -> u64>,
+}
 
 struct Entry {
     source_ns: u64,
@@ -25,13 +33,14 @@ pub(crate) struct View(Vec<(StateTopic, u64, bool)>);
 
 impl Telemetry {
     pub fn new(topics: &[StateTopic]) -> Self {
-        Self(Arc::new(Mutex::new(
-            topics.iter().map(|t| (*t, None)).collect(),
-        )))
+        Self {
+            slots: Arc::new(Mutex::new(topics.iter().map(|t| (*t, None)).collect())),
+            boot_ns: None,
+        }
     }
 
     pub(crate) fn topics(&self) -> Vec<StateTopic> {
-        self.0.lock().unwrap().keys().copied().collect()
+        self.slots.lock().unwrap().keys().copied().collect()
     }
 
     /// Both stamps are from the same boot clock. Reject duplicates even if the
@@ -43,7 +52,7 @@ impl Telemetry {
         valid: bool,
         mut reading: Reading,
     ) -> bool {
-        if source_ns > received_ns {
+        if source_ns > received_ns || self.boot_ns.is_some_and(|now| received_ns > now()) {
             return false;
         }
         match &mut reading {
@@ -71,7 +80,7 @@ impl Telemetry {
             Reading::Obd { tires, .. } if tires.len() > 4 => return false,
             _ => {}
         }
-        let mut slots = self.0.lock().unwrap();
+        let mut slots = self.slots.lock().unwrap();
         let Some(slot) = slots.get_mut(&reading.topic()) else {
             return false;
         };
@@ -97,13 +106,19 @@ impl Telemetry {
         view: &mut View,
         force: bool,
     ) -> Option<Vec<StateSample>> {
-        let slots = self.0.lock().unwrap();
+        let slots = self.slots.lock().unwrap();
         let now = Instant::now();
+        let boot_ns = self.boot_ns.map(|clock| clock());
         let entries = || {
             topics.iter().filter_map(|&topic| {
                 let entry = slots.get(&topic)?.as_ref()?;
-                let age = Duration::from_nanos(entry.received_ns - entry.source_ns)
-                    + now.duration_since(entry.arrived);
+                let age = match boot_ns {
+                    Some(ns) => Duration::from_nanos(ns.saturating_sub(entry.source_ns)),
+                    None => {
+                        Duration::from_nanos(entry.received_ns - entry.source_ns)
+                            + now.duration_since(entry.arrived)
+                    }
+                };
                 let age_ms = age.as_millis() as u64;
                 // Ten source periods for the three cereal services. OBD has its own 5s window.
                 let ttl_ms = match topic {

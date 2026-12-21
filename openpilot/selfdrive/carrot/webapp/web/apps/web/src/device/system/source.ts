@@ -1,9 +1,37 @@
 import { createEffect, createSignal } from 'solid-js';
-import { apiJson, supportsFeature, type Capabilities, type paths, type SystemSnapshot } from '@carrot/protocol';
+import {
+  apiJson, connectStream, supportsFeature, type Capabilities, type paths, type StateSample, type SystemSnapshot,
+} from '@carrot/protocol';
 
 const path = '/api/v1/system/status' satisfies keyof paths;
 const refreshMs = 15_000;
 type Result = 'loading' | 'error' | 'unsupported' | SystemSnapshot;
+
+function percent(value: number | null | undefined) {
+  return typeof value === 'number' && value >= 0 && value <= 100 ? value : null;
+}
+
+// Mirror server/system.rs. Uptime comes from the host, independently of deviceState.
+function withDiagnostics(snapshot: SystemSnapshot, sample?: StateSample): SystemSnapshot {
+  const { uptime_seconds } = snapshot.runtime;
+  const data = sample?.payload;
+  if (!sample || sample.stale || !sample.valid || !data || !('cpuTempC' in data)) {
+    const state = !sample ? 'unavailable' : sample.stale ? 'stale' : 'invalid';
+    return { ...snapshot, runtime: { state, uptime_seconds } };
+  }
+  const temperatures = data.cpuTempC.filter((temp): temp is number => Number.isFinite(temp));
+  const identity = snapshot.identity.device_type == null && data.deviceType.trim() && !/\p{Cc}/u.test(data.deviceType)
+    ? { ...snapshot.identity, device_type: data.deviceType } : snapshot.identity;
+  return {
+    ...snapshot, identity,
+    runtime: {
+      state: 'live', uptime_seconds,
+      memory_usage_percent: percent(data.memoryUsagePercent),
+      free_space_percent: percent(data.freeSpacePercent),
+      cpu_temp_c: temperatures.length ? Math.max(...temperatures) : null,
+    },
+  };
+}
 
 function textFields(group: object) {
   return group && typeof group === 'object' && !Array.isArray(group)
@@ -18,8 +46,7 @@ async function read(signal: AbortSignal) {
     || !Array.isArray(data.failed_fields) || !data.failed_fields.every(id => typeof id === 'string')
     || !['live', 'invalid', 'stale', 'unavailable'].includes(runtime?.state)
     || (uptime != null && (!Number.isSafeInteger(uptime) || uptime < 0))
-    || [runtime.memory_usage_percent, runtime.free_space_percent].some(value =>
-      value != null && (!Number.isFinite(value) || value < 0 || value > 100))
+    || [runtime.memory_usage_percent, runtime.free_space_percent].some(value => value != null && percent(value) == null)
     || (runtime.cpu_temp_c != null && !Number.isFinite(runtime.cpu_temp_c))) {
     throw new Error('Invalid system snapshot');
   }
@@ -31,13 +58,21 @@ export function createSystemSource(features: () => Capabilities | undefined) {
   const [attempt, setAttempt] = createSignal(0);
 
   createEffect(() => ({ caps: features(), attempt: attempt() }), ({ caps }) => {
-    if (!supportsFeature(caps, 'system_status')) {
+    if (!caps || !supportsFeature(caps, 'system_status')) {
       setResult('unsupported');
       return;
     }
     setResult('loading');
     let timer: number | undefined;
     let controller: AbortController | undefined;
+    let snapshot: SystemSnapshot | undefined;
+    let device: StateSample | undefined;
+    let disconnect: (() => void) | undefined;
+    let mode: 'http' | 'pending' | 'stream' =
+      supportsFeature(caps, 'stream') && typeof WebSocket !== 'undefined' ? 'pending' : 'http';
+    const publish = () => {
+      if (snapshot) setResult(mode === 'http' ? snapshot : withDiagnostics(snapshot, device));
+    };
     const pause = () => {
       window.clearTimeout(timer);
       controller?.abort();
@@ -47,25 +82,47 @@ export function createSystemSource(features: () => Capabilities | undefined) {
       pause();
       if (document.hidden) {
         // A suspended tab can outlive the boot that supplied the last diagnostics.
-        setResult(previous => typeof previous === 'object'
-          ? { ...previous, runtime: { state: 'stale', uptime_seconds: null } }
-          : previous);
+        if (snapshot) setResult({ ...snapshot, runtime: { state: 'stale', uptime_seconds: null } });
+        snapshot = undefined;
+        device = undefined;
         return;
       }
       const request = new AbortController();
       controller = request;
       try {
-        const snapshot = await read(request.signal);
+        const data = await read(request.signal);
         request.signal.throwIfAborted();
-        setResult(snapshot);
+        snapshot = data;
+        publish();
         timer = window.setTimeout(refresh, refreshMs);
       } catch {
-        if (request === controller) setResult('error');
+        if (request === controller) {
+          snapshot = undefined;
+          setResult('error');
+        }
       }
     }
     document.addEventListener('visibilitychange', refresh);
+    if (mode === 'pending') {
+      disconnect = connectStream(state => {
+        device = state?.states.deviceState;
+        // A standalone server can advertise the stream operation for jobs alone.
+        if (state && !state.hello.supported_features.includes('deviceState')) {
+          disconnect?.();
+          // If the source disappeared on reconnect, drop the pre-disconnect HTTP data.
+          if (mode === 'stream') {
+            publish();
+            snapshot = undefined;
+            void refresh();
+          }
+          mode = 'http';
+        } else if (state) mode = 'stream';
+        publish();
+      }, ['deviceState'], caps.server_build_id);
+    }
     void refresh();
     return () => {
+      disconnect?.();
       document.removeEventListener('visibilitychange', refresh);
       pause();
     };

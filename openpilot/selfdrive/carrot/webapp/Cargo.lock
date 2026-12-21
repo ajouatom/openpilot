@@ -194,6 +194,8 @@ dependencies = [
  "capnp",
  "capnpc",
  "cc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

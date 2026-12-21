@@ -31,7 +31,7 @@ sha2 = "0.10"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["process", "thread"] }
+rustix = { workspace = true, features = ["process", "thread", "time"] }
 tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]

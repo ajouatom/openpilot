@@ -1,0 +1,71 @@
+// PC-only, synthetic writer for the isolated receiver/browser test.
+#include <array>
+#include <iostream>
+#include <string>
+
+#include "cereal/messaging/messaging.h"
+#include "cereal/services.h"
+#include "msgq/msgq.h"
+#include "../crates/cereal-bridge/native/probe.hpp"
+
+int main() {
+  constexpr std::array names{"carState", "controlsState", "deviceState"};
+  std::array<msgq_queue_t, names.size()> queues{};
+  for (auto name : names) {
+    if (!cw::fresh_endpoint(name)) return 1;
+  }
+  for (size_t i = 0; i < queues.size(); ++i) {
+    auto name = names[i];
+    if (msgq_new_queue(&queues[i], name, services.at(name).queue_size) != 0) return 1;
+    msgq_init_publisher(&queues[i]);
+  }
+  std::cout << "ready" << std::endl;
+  uint64_t stamp = 0;
+  for (std::string command; std::getline(std::cin, command);) {
+    if (command == "slots") {
+      for (auto &q : queues) std::cout << q.num_readers->load() << ' ';
+      std::cout << std::endl;
+      continue;
+    }
+    if (command.rfind("reap ", 0) == 0) {
+      // Only the fixture owner may reset its private queues after the supervisor
+      // has reaped a killed collector. Refuse if any other reader is present.
+      const auto pid = std::stoul(command.substr(5));
+      for (const auto &q : queues) {
+        if (*q.write_uid != q.write_uid_local || *q.num_readers != 1 ||
+            static_cast<uint32_t>(q.read_uids[0]->load()) != pid) return 3;
+      }
+      for (auto &q : queues) msgq_init_publisher(&q);
+      std::cout << "reclaimed" << std::endl;
+      continue;
+    }
+    if (command != "duplicate") stamp = nanos_since_boot();
+    if (command == "old") stamp -= 6'000'000'000ULL;
+    if (command == "future") stamp += 60'000'000'000ULL;
+    for (size_t i = 0; i < queues.size(); ++i) {
+      MessageBuilder message;
+      auto event = message.initEvent();
+      event.setLogMonoTime(stamp);
+      event.setValid(command != "invalid");
+      if (i == 0) {
+        event.initCarState().setVEgo(12.5f);
+      } else if (i == 1) {
+        event.initControlsState().setCurvature(-0.125f);
+      } else {
+        auto device = event.initDeviceState();
+        device.setDeviceType(cereal::InitData::DeviceType::PC);
+        device.setStarted(true);
+        device.setFreeSpacePercent(37.5f);
+        device.setMemoryUsagePercent(command == "live" ? 68 : 0);
+        auto temperatures = device.initCpuTempC(2);
+        temperatures.set(0, 46.0f);
+        temperatures.set(1, 51.5f);
+      }
+      auto bytes = message.toBytes();
+      msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+      if (msgq_msg_send(&frame, &queues[i]) != static_cast<int>(frame.size)) return 2;
+    }
+    std::cout << stamp << std::endl;
+  }
+  for (auto &q : queues) msgq_close_queue(&q);
+}

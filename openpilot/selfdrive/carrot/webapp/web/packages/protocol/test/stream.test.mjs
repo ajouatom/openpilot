@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { connectStream, expireStream, protocolVersion, reduceStream } from '@carrot/protocol';
+import { jobKinds, jobStatuses } from '../src/schema.ts';
 
 const hello = {
   kind: 'hello', protocol_version: protocolVersion, stream_epoch: 'A', server_build_id: 'test',
@@ -22,9 +24,11 @@ const event = {
 const pending = reduceStream(null, hello, 0);
 const live = reduceStream(pending, snapshot, 5);
 
-test('a queued update is visible before the worker starts', () => {
-  const job = { ...event.payload.jobs[0], kind: 'git_update', status: 'queued', total: 1, cancelable: false };
-  const payload = { jobs: [job] };
+test('Rust job examples cover every wire kind and status in snapshots and events', () => {
+  const payload = JSON.parse(readFileSync(new URL('../../../../schemas/fixtures/jobs.json', import.meta.url)));
+  assert.deepEqual(new Set(payload.jobs.map(job => job.kind)), new Set(jobKinds));
+  assert.deepEqual(new Set(payload.jobs.map(job => job.status)), new Set(jobStatuses));
+  assert.deepEqual(reduceStream(pending, { ...snapshot, jobs: payload }, 5).jobs, payload);
   assert.deepEqual(reduceStream(live, { ...event, payload }, 6).jobs, payload);
 });
 
@@ -41,6 +45,19 @@ test('age advances only by local elapsed time, independently of ordered job even
   assert.equal(late.states.carState.payload, null);
 });
 
+test('queued repeats cannot revive a sample or rewind a 64-bit source clock', () => {
+  const repeat = { ...state, states: [car] };
+  const repeated = reduceStream(live, repeat, 30);
+  assert.equal(repeated.states.carState.age_ms, 95);
+  assert.equal(repeated.states.carState.source_monotonic_time, car.source_monotonic_time);
+  const expired = expireStream(repeated, 35);
+  assert.equal(expired.states.carState.payload, null);
+  assert.equal(reduceStream(expired, { ...repeat, seq: 2 }, 36).states.carState.payload, null);
+  for (const source_monotonic_time of ['18446744073709551614', '18446744073709551616']) {
+    assert.equal(reduceStream(live, { ...state, states: [{ ...car, source_monotonic_time }] }, 6), null);
+  }
+});
+
 test('nullable telemetry survives validation, invalid values remain unavailable', () => {
   const device = { memoryUsagePercent: 30, freeSpacePercent: null, cpuTempC: [null, 42], deviceType: 'c3', started: true };
   const obd = { connected: true, tires: [{ pressurePsi: 31, temperatureC: null }], battTempMax: null,
@@ -49,7 +66,7 @@ test('nullable telemetry survives validation, invalid values remain unavailable'
     { ...car, valid: false, payload: null }, { ...car, topic: 'controlsState', payload: { curvature: null } },
     { ...car, topic: 'deviceState', payload: device }, { ...car, topic: 'obdData', payload: obd },
   ];
-  assert.deepEqual(Object.values(reduceStream(live, { ...state, states }, 8).states), states);
+  assert.deepEqual(Object.values(reduceStream(pending, { ...snapshot, states }, 8).states), states);
   for (const bad of [
     { valid: false }, { stale: true }, { topic: 'unknown' }, { topic: 'controlsState' }, { age_ms: -1 },
     { source_monotonic_time: 42 }, { payload: { vEgo: Infinity } }, { topic: 'obdData', payload: { ...obd, tires: [{}] } },
@@ -64,7 +81,8 @@ test('nullable telemetry survives validation, invalid values remain unavailable'
 test('discontinuities require a new snapshot before accepting updates', () => {
   assert.equal(reduceStream(null, snapshot, 0), null);
   for (const bad of [
-    { ...hello, protocol_version: protocolVersion + 1 }, { ...hello, supported_features: [0] },
+    { ...hello, protocol_version: protocolVersion + 1 }, { ...hello, server_build_id: 'other' },
+    { ...hello, supported_features: [0] }, { ...state, kind: 'future' },
     { ...state, seq: 0 }, { ...state, seq: 2 }, { ...state, stream_epoch: 'B' },
     { ...event, cursor: 5, event_id: 'A:5' }, { ...event, event_id: 'B:4' }, { ...event, payload: { jobs: [{}] } },
   ]) assert.equal(reduceStream(live, bad, 15), null);
@@ -78,7 +96,7 @@ test('discontinuities require a new snapshot before accepting updates', () => {
   assert.equal(reduceStream(restarted, { ...snapshot, stream_epoch: 'B', cursor: 0 }, 17).seq, 0);
 });
 
-test('one visible socket, coalesced states, immediate jobs, timed expiry and fresh reconnect', t => {
+function mockBrowser(t) {
   const sockets = [], updates = [];
   class Socket {
     constructor(url) { this.url = url.href; sockets.push(this); }
@@ -99,6 +117,11 @@ test('one visible socket, coalesced states, immediate jobs, timed expiry and fre
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   const tick = ms => { now += ms; t.mock.timers.tick(ms); };
+  return { sockets, updates, doc, tick };
+}
+
+test('one visible socket, coalesced states, immediate jobs, timed expiry and fresh reconnect', t => {
+  const { sockets, updates, doc, tick } = mockBrowser(t);
   const stop = connectStream(value => updates.push(value), ['carState', 'jobs']);
   const [first] = sockets;
   assert.equal(first.url, 'ws://localhost:7000/api/v1/stream?topics=carState,jobs');
@@ -140,4 +163,68 @@ test('one visible socket, coalesced states, immediate jobs, timed expiry and fre
   stop();
   tick(50_000);
   assert.equal(sockets.length, 5);
+});
+
+test('unknown events preserve ordering and expiry, unreadable history recovers without reconnect', t => {
+  const { sockets, updates, tick } = mockBrowser(t);
+  const stop = connectStream(value => updates.push(value));
+  const [socket] = sockets;
+  const future = fields => ({ jobs: [{ ...event.payload.jobs[0], ...fields }] });
+  socket.sendFrame(hello);
+  socket.sendFrame({ ...snapshot, jobs: future({ kind: 'future' }) });
+  assert.equal(updates.at(-1).jobs, null);
+  socket.sendFrame(event);
+  tick(20);
+  socket.sendFrame({ kind: 'notice', stream_epoch: 'A' });
+  socket.sendFrame({ ...event, topic: 'future', payload: {}, cursor: 5, event_id: 'A:5' });
+  assert.deepEqual(updates.at(-1).jobs, event.payload);
+  assert.equal(updates.at(-1).cursor, 5);
+  socket.sendFrame({ ...event, payload: future({ status: 'future' }), cursor: 6, event_id: 'A:6' });
+  assert.equal(updates.at(-1).jobs, null);
+  tick(10);
+  assert.equal(updates.at(-1).states.carState.payload, null);
+  socket.sendFrame({ ...event, cursor: 7, event_id: 'A:7' });
+  assert.deepEqual(updates.at(-1).jobs, event.payload);
+  assert.equal(updates.at(-1).seq, 0);
+  assert.ok(!socket.closed);
+  socket.sendFrame({ ...event, topic: 'future', cursor: 9, event_id: 'A:9' });
+  assert.ok(socket.closed);
+  assert.equal(updates.at(-1), null);
+  stop();
+});
+
+test('incompatible protocol or changed build stops retries even after tab return', t => {
+  const { sockets, updates, doc, tick } = mockBrowser(t);
+  for (const bad of [{ ...hello, protocol_version: protocolVersion + 1 }, { ...hello, server_build_id: 'new' }]) {
+    const stop = connectStream(value => updates.push(value), ['jobs'], hello.server_build_id);
+    const count = sockets.length;
+    sockets.at(-1).sendFrame(bad);
+    assert.ok(sockets.at(-1).closed);
+    assert.equal(updates.at(-1), null);
+    doc.dispatchEvent(new Event('visibilitychange'));
+    tick(60_000);
+    assert.equal(sockets.length, count);
+    stop();
+  }
+  const stop = connectStream(value => updates.push(value));
+  sockets.at(-1).sendFrame(hello);
+  sockets.at(-1).sendFrame(snapshot);
+  sockets.at(-1).onclose();
+  tick(500);
+  const count = sockets.length;
+  sockets.at(-1).sendFrame({ ...hello, server_build_id: 'other' });
+  assert.ok(sockets.at(-1).closed);
+  tick(60_000);
+  assert.equal(sockets.length, count);
+  stop();
+});
+
+test('browser policy denying socket creation leaves no retry or visibility listener', t => {
+  const { updates, doc, tick } = mockBrowser(t);
+  globalThis.WebSocket = class { constructor() { throw new Error('blocked'); } };
+  const stop = connectStream(value => updates.push(value));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  tick(60_000);
+  assert.deepEqual(updates, [null]);
+  stop();
 });

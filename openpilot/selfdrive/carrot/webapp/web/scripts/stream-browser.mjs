@@ -1,0 +1,146 @@
+// Real publisher -> isolated reader -> HTTP process -> Chromium. No request mocks.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { chromium } from 'playwright-core';
+import { stageStatic } from '../../deploy/static.mjs';
+import { labels } from '../apps/web/src/device/system/labels.ts';
+
+const [publisher, collector, host] = process.argv.slice(2).map(path => resolve(path));
+const prefix = process.env.OPENPILOT_PREFIX;
+assert.match(prefix, /^cw-test-[A-Za-z0-9]+$/);
+delete process.env.OPENPILOT_PREFIX;
+const queueEnv = { ...process.env, OPENPILOT_PREFIX: prefix };
+const cwd = mkdtempSync(join(tmpdir(), 'carrot-stream-'));
+const children = new Set();
+function launch(file, args = [], env = process.env) {
+  const child = spawn(file, args, { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] });
+  children.add(child);
+  child.once('exit', () => children.delete(child));
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const read = async command => {
+    if (command) child.stdin.write(command + '\n');
+    const line = await lines.next();
+    assert.ok(!line.done, file + ' closed before responding');
+    return line.value.trim();
+  };
+  return { child, read };
+}
+
+async function attach() {
+  // The receiver alone ignores late notifications during queue detach.
+  const reader = launch('bash', ['-c', 'trap "" USR2; exec "$1"', 'collector', collector], queueEnv);
+  assert.equal(await reader.read(), 'ready');
+  return async (crash = false) => {
+    const done = once(reader.child, 'exit', { signal: AbortSignal.timeout(5000) });
+    if (crash) reader.child.kill('SIGKILL');
+    else reader.child.stdin.end();
+    assert.deepEqual(await done, crash ? [null, 'SIGKILL'] : [0, null]);
+    return reader.child.pid;
+  };
+}
+
+let browser;
+try {
+  mkdirSync(join(cwd, 'params/d'), { recursive: true });
+  stageStatic(cwd);
+  const server = join(cwd, 'stream_host');
+  copyFileSync(host, server);
+  const http = launch(server);
+  const base = await http.read();
+  assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  // Linux may install its own thread signals lazily. Check exactly msgq's SIGUSR2.
+  function notificationPolicy(pid) {
+    const status = readFileSync('/proc/' + pid + '/status', 'utf8');
+    const bit = 1n << BigInt(constants.signals.SIGUSR2 - 1);
+    const masks = [...status.matchAll(/^Sig(?:Ign|Cgt):\s+([0-9a-f]+)$/gm)];
+    assert.equal(masks.length, 2);
+    return masks.map(([, mask]) => Boolean(BigInt('0x' + mask) & bit));
+  }
+  const original = notificationPolicy(http.child.pid);
+  const { read: send } = launch(publisher, [], queueEnv);
+  assert.equal(await send(), 'ready');
+  let detach = await attach();
+  assert.equal(await send('slots'), '1 1 1');
+
+  browser = await chromium.launch({ channel: 'chrome', executablePath: process.env.CARROT_TEST_CHROME });
+  const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 409, height: 805 } });
+  page.setDefaultTimeout(8500);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const device = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=deviceState'));
+  await page.goto(base + '/system?panel=info');
+  const socket = await device;
+  const t = labels[await page.locator('html').getAttribute('lang')];
+  const field = (name, text) => page.locator('[data-field="' + name + '"]').getByText(text, { exact: true }).waitFor();
+  await field('state', t.unavailable);
+  // Observe all topics from a second client without changing the app's own subscription.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const stream = new WebSocket('/api/v1/stream?topics=carState,controlsState,deviceState');
+    window.samples = [];
+    stream.onerror = () => reject(Error('stream connection failed'));
+    stream.onmessage = ({ data }) => {
+      const frame = JSON.parse(data);
+      if (frame.kind === 'snapshot') resolve();
+      if (frame.states) window.samples.push(...frame.states);
+    };
+  }));
+  await send('truncated');
+  await send('future');
+  await send('old');
+  await field('state', t.stale);
+  await send('invalid');
+  await field('state', t.invalid);
+  await field('memory_usage_percent', t.missing);
+  const stamp = await send('live');
+  await field('state', t.live);
+  await field('memory_usage_percent', '68%');
+  await field('cpu_temp_c', '51.5 °C');
+  await field('free_space_percent', '37.5%');
+  await send('duplicate');
+  await page.waitForFunction(stamp => window.samples.some(s => s.source_monotonic_time === stamp && s.stale), stamp);
+  const frames = await page.evaluate(() => window.samples);
+  const live = frames.filter(s => s.source_monotonic_time === stamp && s.payload);
+  assert.equal(live.find(s => s.topic === 'carState')?.payload.vEgo, 12.5);
+  assert.equal(live.find(s => s.topic === 'controlsState')?.payload.curvature, -0.125);
+  assert.equal(live.find(s => s.topic === 'deviceState')?.payload.memoryUsagePercent, 68);
+  assert.ok(frames.every(s => BigInt(s.source_monotonic_time) <= BigInt(stamp)));
+  assert.ok(frames.every(s => s.valid && !s.stale || s.payload === null));
+  const runtime = async () => (await (await page.request.get(base + '/api/v1/system/status')).json()).runtime;
+  assert.equal((await runtime()).memory_usage_percent, 68);
+  const killed = await detach(true);
+  assert.equal(await send('reap ' + killed), 'reclaimed');
+  assert.equal(await send('slots'), '0 0 0');
+  await field('state', t.stale);
+  await field('cpu_temp_c', t.missing);
+  assert.equal((await runtime()).state, 'stale');
+
+  detach = await attach();
+  assert.equal(await send('slots'), '1 1 1');
+  await send('zero');
+  await field('memory_usage_percent', '0%');
+  assert.equal((await runtime()).memory_usage_percent, 0);
+  const closed = socket.waitForEvent('close', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.locator('nav a[href="/drive"]:visible').click();
+  await closed;
+  await page.goto(base + '/system?panel=info');
+  await field('memory_usage_percent', '0%');
+  await detach();
+  assert.equal(await send('slots'), '0 0 0');
+  assert.deepEqual(notificationPolicy(http.child.pid), original);
+  assert.deepEqual(errors, []);
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 3 topics, clocks, TTL, restart, slots, signals and tab release');
+} finally {
+  await browser?.close();
+  await Promise.all([...children].map(child => {
+    const done = once(child, 'exit');
+    child.kill();
+    return done;
+  }));
+  rmSync(cwd, { recursive: true, force: true });
+}

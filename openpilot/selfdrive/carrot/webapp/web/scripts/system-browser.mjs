@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/system/labels.ts';
 
@@ -35,6 +36,78 @@ export async function checkUnsupportedSystem(page) {
   const t = labels[await page.locator('html').getAttribute('lang')];
   await page.locator('main').getByText(t.unsupported).waitFor();
   assert.equal(await page.locator('.system-status-bar').count(), 0);
+}
+
+async function checkLiveSystem(context, base, snapshot) {
+  // Keep the WebSocket route and the delayed HTTP response local to this page.
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const delayed = Promise.withResolvers();
+  try {
+    const caps = await (await page.request.get(base + '/api/v1/capabilities')).json();
+    await page.route('**/api/v1/capabilities', route => route.fulfill({
+      json: { ...caps, supported_features: ['capabilities', 'system_status', 'stream'] },
+    }));
+    let reads = 0;
+    await page.route('**/api/v1/system/status', async route => {
+      if (++reads === 1) return route.fulfill({ json: snapshot });
+      await delayed.promise;
+      await route.fulfill({ json: { ...snapshot, software: { ...snapshot.software, branch: 'refreshed' } } });
+    });
+    const events = new EventEmitter();
+    const nextSocket = () => once(events, 'connected', { signal: AbortSignal.timeout(8000) });
+    let connections = 0;
+    await page.routeWebSocket(url => url.pathname === '/api/v1/stream', socket => {
+      assert.equal(new URL(socket.url()).search, '?topics=deviceState');
+      const stream_epoch = 'test-' + ++connections;
+      const send = frame => socket.send(JSON.stringify({ stream_epoch, ...frame }));
+      send({ kind: 'hello', protocol_version: caps.protocol_version, server_build_id: caps.server_build_id,
+        supported_features: ['deviceState'] });
+      events.emit('connected', socket, send);
+    });
+    const sample = memoryUsagePercent => ({
+      topic: 'deviceState', source_monotonic_time: String(memoryUsagePercent * 1e6), received_monotonic_ms: memoryUsagePercent,
+      age_ms: 0, ttl_ms: 5000, valid: true, stale: false,
+      payload: { memoryUsagePercent, freeSpacePercent: 101, cpuTempC: [null, 52.5, 47], deviceType: 'other', started: true },
+    });
+    const first = nextSocket();
+    await page.goto(base + '/system?panel=info');
+    const [socket, send] = await first;
+    const t = labels[await page.locator('html').getAttribute('lang')];
+    const field = id => page.locator('[data-field="' + id + '"]');
+    const expect = (id, text) => field(id).getByText(text, { exact: true }).waitFor();
+    send({ kind: 'snapshot', seq: 0, cursor: 0, jobs: null, states: [sample(62)] });
+    await expect('memory_usage_percent', '62%');
+    await expect('cpu_temp_c', '52.5 °C');
+    await expect('device_type', snapshot.identity.device_type);
+    assert.ok(await field('free_space_percent').isDisabled());
+
+    // A visible-tab refresh must neither duplicate the socket nor roll back newer data.
+    const refreshing = page.waitForRequest('**/api/v1/system/status');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await refreshing;
+    send({ kind: 'state', seq: 1, states: [sample(73)] });
+    await expect('memory_usage_percent', '73%');
+    delayed.resolve();
+    await expect('branch', 'refreshed');
+    await expect('memory_usage_percent', '73%');
+    assert.equal(connections, 1);
+
+    const second = nextSocket();
+    await socket.close();
+    const [, resume] = await second;
+    await expect('state', t.unavailable);
+    assert.ok(await field('memory_usage_percent').isDisabled());
+    resume({ kind: 'snapshot', seq: 0, cursor: 0, jobs: null, states: [sample(84)] });
+    await expect('memory_usage_percent', '84%');
+    resume({ kind: 'state', seq: 1, states: [] });
+    await expect('state', t.unavailable);
+    assert.ok(await field('cpu_temp_c').isDisabled());
+    assert.equal(connections, 2);
+  } finally {
+    delayed.resolve();
+    await page.close();
+  }
 }
 
 export async function checkSystem(page, base, trial, checkAccessibility) {
@@ -79,7 +152,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   await dialog.locator(':focus').waitFor();
   assert.equal(await value('branch'), software.branch);
   assert.equal(await value('carrier'), connectivity.carrier);
-  assert.equal(await value('state'), t.live);
+  await row('state').getByText(t.live, { exact: true }).waitFor();
   assert.equal(await value('connectivity.state'), connectivity.state);
   assert.match(await value('memory_usage_percent'), /43/);
   assert.equal(await value('position'), t.missing);
@@ -123,12 +196,13 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   assert.equal(page.url(), url);
   checkPrivacy(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage])));
   if (width === 320) {
+    await checkLiveSystem(page.context(), base, trial.snapshot);
     trial.snapshot.runtime = {
       uptime_seconds: null, memory_usage_percent: null, free_space_percent: null, cpu_temp_c: null, state: 'stale',
     };
     await page.reload();
     await bar.click();
-    assert.equal(await value('state'), t.stale);
+    await row('state').getByText(t.stale, { exact: true }).waitFor();
     assert.ok(await row('memory_usage_percent').isDisabled());
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });

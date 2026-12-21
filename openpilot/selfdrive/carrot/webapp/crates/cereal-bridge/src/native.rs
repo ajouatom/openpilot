@@ -7,6 +7,7 @@ use capnp::traits::HasTypeId;
 
 unsafe extern "C" {
     fn cw_open(name: *const c_char, event_type: u64) -> *mut c_void;
+    fn cw_attach(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_read(
         handle: *mut c_void,
         timeout_ms: u32,
@@ -57,6 +58,19 @@ impl Subscription {
     pub fn open(service: Service) -> Result<Self, ReadError> {
         // SAFETY: only static, NUL-terminated service names reach the native library.
         let raw = unsafe { cw_open(service.name().as_ptr(), EVENT_ID) };
+        Self::from_raw(service, raw)
+    }
+
+    /// Join an existing publisher in a private cw-test- namespace on Linux x86_64.
+    /// The isolated collector must handle or ignore SIGUSR2 for its whole lifetime.
+    /// Only frames published after attachment are delivered, in queue order.
+    pub fn attach(service: Service) -> Result<Self, ReadError> {
+        // SAFETY: the service supplies a static C string and the shim checks the schema.
+        let raw = unsafe { cw_attach(service.name().as_ptr(), EVENT_ID) };
+        Self::from_raw(service, raw)
+    }
+
+    fn from_raw(service: Service, raw: *mut c_void) -> Result<Self, ReadError> {
         Ok(Self {
             raw: NonNull::new(raw).ok_or(ReadError::Unavailable)?,
             service,
@@ -101,7 +115,7 @@ impl Subscription {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        // SAFETY: open transfers unique ownership to this non-cloneable guard.
+        // SAFETY: open and attach transfer ownership to this non-cloneable guard.
         unsafe { cw_close(self.raw.as_ptr()) };
     }
 }
@@ -116,6 +130,8 @@ mod tests {
         unsafe {
             assert!(cw_open(c"unknown".as_ptr(), EVENT_ID).is_null());
             assert!(cw_open(c"carState".as_ptr(), !EVENT_ID).is_null());
+            assert!(cw_attach(c"unknown".as_ptr(), EVENT_ID).is_null());
+            assert!(cw_attach(c"carState".as_ptr(), !EVENT_ID).is_null());
         }
     }
 }

@@ -1,4 +1,4 @@
-import { protocolVersion } from './schema.ts';
+import { jobKinds, jobStatuses, protocolVersion } from './schema.ts';
 import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.ts';
 
 export type StreamTopic = StateTopic | 'jobs';
@@ -14,6 +14,7 @@ export interface StreamState {
   states: Partial<Record<StateTopic, StateSample>>;
   receivedAtMs: number;
   cursor: number;
+  /** Also null if a newer job kind or status makes the full history unreadable. */
   jobs: JobSnapshot | null;
 }
 
@@ -34,13 +35,18 @@ function hello(frame: Record<string, unknown>): frame is Hello {
     && text(frame.server_build_id) && Array.isArray(frame.supported_features) && frame.supported_features.every(text);
 }
 
-function jobs(value: unknown): value is JobSnapshot {
-  return object(value) && Array.isArray(value.jobs) && value.jobs.every(job =>
-    object(job) && text(job.job_id) && text(job.request_id) && typeof job.cancelable === 'boolean'
-    && (job.kind === 'diagnostics' || job.kind === 'log_upload' || job.kind === 'git_update')
-    && text(job.status) && ['queued', 'running', 'cancel_requested', 'cancel_refused', 'succeeded', 'partial_failure',
-      'failed', 'canceled', 'interrupted'].includes(job.status)
-    && count(job.total) && count(job.failed) && count(job.succeeded) && count(job.created_at_ms) && count(job.updated_at_ms));
+// A malformed snapshot breaks the contract. A new enum member only invalidates
+// history until the next readable full snapshot, including on a fresh connection.
+function readJobs(value: unknown): JobSnapshot | null | undefined {
+  if (!object(value) || !Array.isArray(value.jobs)) return undefined;
+  let supported = true;
+  for (const job of value.jobs) {
+    if (!object(job) || !text(job.job_id) || !text(job.request_id) || typeof job.cancelable !== 'boolean'
+      || !text(job.kind) || !text(job.status) || !count(job.total) || !count(job.failed) || !count(job.succeeded)
+      || !count(job.created_at_ms) || !count(job.updated_at_ms)) return undefined;
+    if (!jobKinds.some(k => k === job.kind) || !jobStatuses.some(s => s === job.status)) supported = false;
+  }
+  return supported ? value as JobSnapshot : null;
 }
 
 const sensor = (value: unknown) => value === null || Number.isFinite(value);
@@ -92,7 +98,10 @@ function pending(hello: Hello, cursor = 0): StreamState {
 export function reduceStream(previous: StreamState | null, frame: unknown, nowMs: number,
   topics: readonly StreamTopic[] = allTopics): StreamState | null {
   if (!object(frame)) return null;
-  if (hello(frame)) return pending(frame);
+  if (frame.kind === 'hello') {
+    if (!hello(frame) || (previous && frame.server_build_id !== previous.hello.server_build_id)) return null;
+    return pending(frame);
+  }
   if (!previous || frame.stream_epoch !== previous.hello.stream_epoch) return null;
   const subscribed = (topic: StreamTopic) => topics.includes(topic) && previous.hello.supported_features.includes(topic);
 
@@ -100,32 +109,54 @@ export function reduceStream(previous: StreamState | null, frame: unknown, nowMs
     return previous.seq !== null && frame.cursor === previous.cursor ? pending(previous.hello, previous.cursor) : null;
   }
   if (frame.kind === 'event') {
-    if (previous.seq === null || frame.topic !== 'jobs' || !subscribed('jobs') || !count(frame.cursor)
-      || frame.cursor !== previous.cursor + 1 || frame.event_id !== `${frame.stream_epoch}:${frame.cursor}`
-      || !jobs(frame.payload)) return null;
-    return { ...expireStream(previous, nowMs), cursor: frame.cursor, jobs: frame.payload };
+    if (previous.seq === null || !text(frame.topic) || !count(frame.cursor)
+      || frame.cursor !== previous.cursor + 1 || frame.event_id !== `${frame.stream_epoch}:${frame.cursor}`) return null;
+    // Future event topics share the ordered cursor but cannot replace known history.
+    if (frame.topic === 'jobs' && !subscribed('jobs')) return null;
+    const jobs = frame.topic === 'jobs' ? readJobs(frame.payload) : previous.jobs;
+    return jobs === undefined ? null : { ...expireStream(previous, nowMs), cursor: frame.cursor, jobs };
   }
 
   let { cursor, jobs: history } = previous;
   if (frame.kind === 'snapshot') {
     if (previous.seq !== null || frame.seq !== 0 || !count(frame.cursor) || frame.cursor < cursor) return null;
-    if (frame.jobs !== null && !jobs(frame.jobs)) return null;
     if ((frame.jobs !== null) !== subscribed('jobs')) return null;
+    const jobs = frame.jobs === null ? null : readJobs(frame.jobs);
+    if (jobs === undefined) return null;
     cursor = frame.cursor;
-    history = frame.jobs;
-  } else if (frame.kind !== 'state' || previous.seq === null || frame.seq !== previous.seq + 1) return null;
+    history = jobs;
+  } else if (frame.kind === 'state') {
+    if (previous.seq === null || frame.seq !== previous.seq + 1) return null;
+  } else {
+    // Ignore unordered extensions only after handshake. Never skip a sequence number.
+    return previous.seq !== null && text(frame.kind) && !('seq' in frame) && !('cursor' in frame)
+      ? expireStream(previous, nowMs) : null;
+  }
 
   const states: StreamState['states'] = {};
   if (!count(frame.seq) || !Array.isArray(frame.states) || frame.states.length > allTopics.length - 1) return null;
   for (const item of frame.states) {
     if (!sample(item) || !subscribed(item.topic) || states[item.topic]) return null;
+    const last = previous.states[item.topic];
+    const source = BigInt(item.source_monotonic_time);
+    if (source > 0xffff_ffff_ffff_ffffn) return null;
     states[item.topic] = item;
+    if (!last) continue;
+    const priorSource = BigInt(last.source_monotonic_time);
+    if (source < priorSource || item.received_monotonic_ms < last.received_monotonic_ms) return null;
+    if (source !== priorSource) continue;
+    // A full state can repeat a slow topic. Queued frames must never revive it.
+    if (item.received_monotonic_ms !== last.received_monotonic_ms || item.ttl_ms !== last.ttl_ms) return null;
+    const elapsed = Math.floor(nowMs) - Math.floor(previous.receivedAtMs);
+    const age_ms = Math.max(item.age_ms, last.age_ms + elapsed);
+    states[item.topic] = last.stale ? { ...item, age_ms, stale: true, payload: null } : { ...item, age_ms };
   }
   return expireStream({ hello: previous.hello, seq: frame.seq, states, receivedAtMs: nowMs, cursor, jobs: history }, nowMs);
 }
 
 /** One same-origin subscription. A document pauses while hidden. A worker owner can dispose and restart it. */
-export function connectStream(onUpdate: (state: StreamState | null) => void, topics: readonly StreamTopic[] = allTopics) {
+export function connectStream(onUpdate: (state: StreamState | null) => void,
+  topics: readonly StreamTopic[] = allTopics, expectedBuildId?: string) {
   const requested = [...new Set(topics)];
   if (!requested.length || requested.some(t => !allTopics.includes(t))) throw new RangeError('Invalid stream topics');
   const url = new URL('/api/v1/stream', location.origin);
@@ -133,6 +164,7 @@ export function connectStream(onUpdate: (state: StreamState | null) => void, top
   url.search = '?topics=' + requested.join(',');
 
   let current: WebSocket | null = null;
+  let buildId = expectedBuildId;
   let state: StreamState | null = null;
   let retryMs = 500;
   let timer: ReturnType<typeof setTimeout>, expiry: ReturnType<typeof setTimeout>;
@@ -169,7 +201,12 @@ export function connectStream(onUpdate: (state: StreamState | null) => void, top
 
   function connect() {
     if (current || globalThis.document?.hidden) return;
-    const socket = current = new WebSocket(url);
+    let socket: WebSocket;
+    try { socket = current = new WebSocket(url); } catch {
+      // A browser policy may reject construction before any socket events exist.
+      stop();
+      return onUpdate(null);
+    }
     function reconnect() {
       if (socket !== current) return;
       reset();
@@ -185,8 +222,15 @@ export function connectStream(onUpdate: (state: StreamState | null) => void, top
         || (data.length * 3 > maxBytes && new TextEncoder().encode(data).length > maxBytes)) return reconnect();
       let frame;
       try { frame = JSON.parse(data); } catch { return reconnect(); }
+      // A stale page cannot fix an incompatible server by reopening its socket.
+      if (frame?.kind === 'hello' && (frame.protocol_version !== protocolVersion
+        || !text(frame.server_build_id) || (buildId !== undefined && frame.server_build_id !== buildId))) {
+        stop();
+        return onUpdate(null);
+      }
       state = reduceStream(state, frame, performance.now(), requested);
       if (!state) return reconnect();
+      buildId ??= state.hello.server_build_id;
       clearTimeout(timer);
       timer = setTimeout(reconnect, silenceMs);
       if (state.seq !== null) retryMs = 500;
@@ -202,10 +246,11 @@ export function connectStream(onUpdate: (state: StreamState | null) => void, top
     reset();
     onUpdate(null);
   }
-  globalThis.document?.addEventListener('visibilitychange', visibility);
-  connect();
-  return () => {
+  function stop() {
     globalThis.document?.removeEventListener('visibilitychange', visibility);
     reset();
-  };
+  }
+  globalThis.document?.addEventListener('visibilitychange', visibility);
+  connect();
+  return stop;
 }
