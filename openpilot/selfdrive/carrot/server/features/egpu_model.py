@@ -190,9 +190,14 @@ async def api_library(request: web.Request) -> web.Response:
       await asyncio.to_thread(catalog.select, key)
     else:
       raise ValueError('unknown model action')
-    return web.json_response({'ok': True, 'library': await asyncio.to_thread(library.status)})
   except (ValueError, OSError) as exc:
     return web.json_response({'ok': False, 'error': str(exc)}, status=409)
+  try:
+    status = await asyncio.to_thread(library.status)
+  except (ValueError, OSError):
+    # Selection is durable. Do not make the client roll it back on a read error.
+    return web.json_response({'ok': True, 'status_pending': True, 'library': None})
+  return web.json_response({'ok': True, 'library': status})
 
 
 def maintain_library_once():

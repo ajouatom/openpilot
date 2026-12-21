@@ -8,7 +8,7 @@ from .assistant_settings import AssistantSettings
 # These are the existing Tools dispatcher actions, with no model-supplied payload.
 JOBS = {
   'git_pull': ('GitPull', '현재 브랜치를 업데이트합니다. 재시작은 별도 요청입니다.', {'action': 'git_pull'}),
-  'git_sync': ('Git Sync', '현재 브랜치를 동기화합니다. 로컬 변경을 잃을 수 있습니다.', {'action': 'git_sync'}),
+  'git_sync': ('Git Sync', '원격 정보 갱신에 성공하면 현재 브랜치를 제외한 로컬 브랜치를 강제로 삭제합니다.', {'action': 'git_sync'}),
   'git_reset_hard': ('Git Reset Hard', 'HEAD 기준으로 로컬 파일 변경을 버립니다.', {'action': 'git_reset', 'mode': 'hard', 'target': 'HEAD'}),
   'git_reset_mixed': ('Git Reset Mixed', 'HEAD 기준으로 스테이징을 해제하고 파일 변경은 남깁니다.', {'action': 'git_reset', 'mode': 'mixed', 'target': 'HEAD'}),
   'git_reset_soft': ('Git Reset Soft', 'HEAD 기준 soft reset을 실행합니다.', {'action': 'git_reset', 'mode': 'soft', 'target': 'HEAD'}),

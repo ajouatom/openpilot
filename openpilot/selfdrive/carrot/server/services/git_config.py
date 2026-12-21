@@ -162,6 +162,15 @@ def _remote_heads(repo_dir: str, remote: str, *patterns: str) -> dict[str, str]:
   return heads
 
 
+def official_reset_branches(repo_dir: str, url: str) -> dict:
+  """Preview the official server without repairing or writing the local checkout."""
+  try:
+    branches = sorted(_remote_heads(repo_dir, url))
+  except (GitConfigError, ValueError) as exc:
+    return {"ok": False, "error": str(exc)}
+  return {"ok": True, "branches": branches, "summary_key": "git_result_reset_repo_fetch_done", "summary_vars": {"count": len(branches)}}
+
+
 def fetch_all_commands(repo_dir: str, command: list[str]) -> Iterator[list[str]]:
   """Yield the git command(s) replacing `command`, a fetch of every branch of `--all` or the named remotes.
 
@@ -195,6 +204,21 @@ def fetch_all_commands(repo_dir: str, command: list[str]) -> Iterator[list[str]]
       yield ["git", "fetch", *flags, remote, *(f"+refs/heads/{name}:refs/remotes/{remote}/{name}" for name in names)]
     if "--prune" in flags:
       yield ["git", "remote", "prune", remote]
+
+
+def sync_commands(repo_dir: str) -> Iterator[list[str]]:
+  """Both dispatchers stop on failure. Never start cleanup until every remote step succeeds."""
+  if not _git(repo_dir, "remote"):
+    raise GitConfigError("No remote configured. Local branches kept.")
+  yield from fetch_all_commands(repo_dir, ["git", "fetch", "--all", "--prune"])
+  current = _git(repo_dir, "symbolic-ref", "--quiet", "HEAD")
+  refs = _git(repo_dir, "for-each-ref", "--format=%(refname)", "refs/heads").splitlines()
+  if current not in refs:
+    raise GitConfigError("Current branch not found. Local branches kept.")
+  # Use exact ref names, not the decorated, potentially quoted output of git branch.
+  others = [ref.removeprefix("refs/heads/") for ref in refs if ref != current]
+  if others:
+    yield ["git", "branch", "-D", "--", *others]
 
 
 def shallow_remote_refs(repo_dir: str) -> tuple[int, str] | None:
