@@ -8,9 +8,7 @@
 use crate::{
     live,
     models::ClusterUiState,
-    renderer::{
-        CaptureOptions, ClusterUiRenderer, Options, RenderedFrame, StatsProvider, SystemStats,
-    },
+    renderer::{CaptureOptions, ClusterUiRenderer, Options, RenderedFrame, StatsProvider, SystemStats},
     runtime_preferences::{Reader, Snapshot},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -147,10 +145,7 @@ impl RemoteHud {
         // snapshot and the weather cache sits beside the mirrored params.
         openpilot_ui_core::indicator_display::set_remote(None);
         crate::renderer::gear_weather_cache(
-            params_dir
-                .parent()
-                .unwrap_or(params_dir)
-                .join("ev6_weather_cache.json"),
+            params_dir.parent().unwrap_or(params_dir).join("ev6_weather_cache.json"),
         );
         let stats = std::sync::Arc::default();
         renderer.set_stats_provider(Box::new(CommaStats(std::sync::Arc::clone(&stats))));
@@ -178,8 +173,7 @@ impl RemoteHud {
     /// Shows the comma's navigation media (0x4001, `carrot_navi_v1`), with
     /// `decoder` for its H.264 map video.
     pub fn attach_navi(&mut self, decoder: crate::media::decoder::Factory) {
-        self.input
-            .attach_media(crate::media::MediaInput::remote(decoder));
+        self.input.attach_media(crate::media::MediaInput::remote(decoder));
     }
 
     /// One 0x4001 piece from the comma; whole events reach the media input.
@@ -280,10 +274,7 @@ impl RemoteHud {
 
     fn apply(&mut self, pending: Pending) -> Result<()> {
         let Pending { received, record } = pending;
-        let sent = record
-            .get("sent")
-            .and_then(Value::as_f64)
-            .unwrap_or(received);
+        let sent = record.get("sent").and_then(Value::as_f64).unwrap_or(received);
         let shift = received - sent;
         if let Some(Value::Object(params)) = record.get("params") {
             self.write_params(params)?;
@@ -299,12 +290,7 @@ impl RemoteHud {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let empty = Map::new();
-        let section = |name: &str| {
-            record
-                .get(name)
-                .and_then(Value::as_object)
-                .unwrap_or(&empty)
-        };
+        let section = |name: &str| record.get(name).and_then(Value::as_object).unwrap_or(&empty);
         let (events, valid, alive, times, mono) = (
             section("events"),
             section("valid"),
@@ -320,8 +306,7 @@ impl RemoteHud {
                 continue;
             }
             let generation = mono.get(name).and_then(Value::as_u64).unwrap_or(0);
-            let fresh =
-                events.contains_key(name) && self.generations.get(name) != Some(&generation);
+            let fresh = events.contains_key(name) && self.generations.get(name) != Some(&generation);
             let bytes = if fresh {
                 let text = events[name]
                     .as_str()
@@ -416,9 +401,7 @@ impl RemoteHud {
         let mut record = value["record"].clone();
         let key = (
             record["session"].as_str().map(str::to_owned),
-            record["timestamp"]
-                .as_f64()
-                .filter(|stamp| stamp.is_finite()),
+            record["timestamp"].as_f64().filter(|stamp| stamp.is_finite()),
             record["frame_id"].as_u64(),
         );
         let (Some(session), Some(timestamp), Some(frame)) = key else {
@@ -446,9 +429,7 @@ impl RemoteHud {
                 continue;
             }
             let Some(text) = value.as_str() else { continue };
-            let Ok(bytes) = STANDARD.decode(text) else {
-                continue;
-            };
+            let Ok(bytes) = STANDARD.decode(text) else { continue };
             if openpilot_params::metadata(key).is_none() {
                 continue;
             }
@@ -476,7 +457,8 @@ impl RemoteHud {
     }
 
     fn refresh_preferences(&mut self) -> Result<()> {
-        let preferences = Reader::new(Some(Params::for_runtime_at(&self.params_dir)?)).snapshot();
+        let preferences =
+            Reader::new(Some(Params::for_runtime_at(&self.params_dir)?)).snapshot();
         self.renderer.set_theme_mode(preferences.theme);
         self.renderer.set_screen_mode(preferences.screen_mode);
         self.renderer.set_panel_layout(preferences.panel_layout);

@@ -61,11 +61,7 @@ fn patched(raw: &[u8], name: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>
         event::CarState(car) => {
             let mut car = car?;
             let reverse = gear.as_deref() == Some("R");
-            car.set_gear_shifter(if reverse {
-                GearShifter::Reverse
-            } else {
-                GearShifter::Park
-            });
+            car.set_gear_shifter(if reverse { GearShifter::Reverse } else { GearShifter::Park });
             if reverse {
                 car.set_v_ego(1.2);
                 car.set_steering_angle_deg(120.0);
@@ -96,22 +92,17 @@ fn base_params() -> Map<String, Value> {
     }
     if std::env::var_os("HUD_CAMERA_JPEG").is_some() {
         // Road camera behind the cluster, as a comma with it switched on.
-        params.insert(
-            "ClusterHudCameraViewMode".into(),
-            json!(STANDARD.encode("2")),
-        );
+        params.insert("ClusterHudCameraViewMode".into(), json!(STANDARD.encode("2")));
     }
     if std::env::var_os("HUD_WEATHER").is_some() {
-        openpilot_cluster::renderer::gear_weather_preview(
-            openpilot_cluster::renderer::GearWeather {
-                kind: "partly".into(),
-                label: "오늘 비 40%".into(),
-                temp: 18.0,
-                max: Some(21.0),
-                min: Some(12.0),
-                dust: Some(1),
-            },
-        );
+        openpilot_cluster::renderer::gear_weather_preview(openpilot_cluster::renderer::GearWeather {
+            kind: "partly".into(),
+            label: "오늘 비 40%".into(),
+            temp: 18.0,
+            max: Some(21.0),
+            min: Some(12.0),
+            dust: Some(1),
+        });
     }
     params
 }
@@ -133,17 +124,12 @@ fn service(reader: event::Reader<'_>) -> Option<String> {
 fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now: u64) -> Vec<u8> {
     let sent = now as f64 / 1e9;
     // HUD_CAMERA_JPEG: a 384x240 JPEG sent as the road camera preview.
-    let cameras = std::env::var("HUD_CAMERA_JPEG")
-        .ok()
-        .and_then(|path| std::fs::read(path).ok())
-        .map_or_else(
-            || json!({}),
-            |jpeg| {
-                json!({"road": {"width": 384, "height": 240, "frame": now / 50_000_000,
+    let cameras = std::env::var("HUD_CAMERA_JPEG").ok().and_then(|path| std::fs::read(path).ok()).map_or_else(
+        || json!({}),
+        |jpeg| json!({"road": {"width": 384, "height": 240, "frame": now / 50_000_000,
             "time": sent - 0.02, "source_width": 1344, "source_height": 760,
-            "capture_time": sent - 0.05, "jpeg": STANDARD.encode(jpeg)}})
-            },
-        );
+            "capture_time": sent - 0.05, "jpeg": STANDARD.encode(jpeg)}}),
+    );
     let (mut events, mut received, mut mono, mut valid, mut alive) =
         (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
     for name in SERVICES {
@@ -159,10 +145,7 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
         mono.insert(name.into(), json!(item.mono));
         valid.insert(name.into(), json!(item.valid));
         // Snapshot alive: seen within the last two seconds of log time.
-        alive.insert(
-            name.into(),
-            json!(now.saturating_sub(item.mono) < 2_000_000_000),
-        );
+        alive.insert(name.into(), json!(now.saturating_sub(item.mono) < 2_000_000_000));
     }
     serde_json::to_vec(&json!({
         "version": 1,
@@ -199,9 +182,7 @@ fn snapshot(latest: &BTreeMap<String, Latest>, params: &Map<String, Value>, now:
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let [_, rlog, root, out, rest @ ..] = args.as_slice() else {
-        return Err(
-            "usage: <rlog> <asset root> <out dir> [start s] [frames] [width] [height]".into(),
-        );
+        return Err("usage: <rlog> <asset root> <out dir> [start s] [frames] [width] [height]".into());
     };
     let start: f64 = rest.first().map_or(Ok(30.0), |v| v.parse())?;
     let frames: usize = rest.get(1).map_or(Ok(5), |v| v.parse())?;
@@ -227,9 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let raw = &data[data.len() - before..data.len() - slice.len()];
         let reader: event::Reader<'_> = message.get_root()?;
         let mono = reader.get_log_mono_time();
-        let Some(name) = service(reader) else {
-            continue;
-        };
+        let Some(name) = service(reader) else { continue };
         if name == "initData" {
             // Stamped at logger start, before the segment's first events.
             continue;
@@ -268,12 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
     }
-    println!(
-        "{} snapshots, last {} bytes, services {:?}",
-        snapshots.len(),
-        snapshots.last().map_or(0, Vec::len),
-        latest.keys().collect::<Vec<_>>()
-    );
+    println!("{} snapshots, last {} bytes, services {:?}", snapshots.len(), snapshots.last().map_or(0, Vec::len), latest.keys().collect::<Vec<_>>());
 
     let mut hud = RemoteHud::new(
         std::path::Path::new(root),
