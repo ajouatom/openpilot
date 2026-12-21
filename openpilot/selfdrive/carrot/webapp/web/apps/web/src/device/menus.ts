@@ -94,8 +94,11 @@ export function currentMenu(route: DeviceRoute): Menu {
   const direct = byHref.get(route.href);
   if (direct) return direct;
   if (route.path.startsWith('/logs/trips/')) return { ...route, labelKey: 'trip', parent: '/logs' };
-  if (route.page === 'logs' && new URLSearchParams(route.href.split('?')[1]).has('video')) {
-    return { ...route, labelKey: 'replay', parent: '/logs' };
+  if (route.path === '/logs') {
+    const params = new URLSearchParams(route.href.split('?')[1]);
+    if (params.has('video')) return { ...route, labelKey: 'replay', parent: '/logs' };
+    const filter = params.get('filter');
+    if (filter) return byHref.get('/logs?filter=' + filter)!;
   }
   return byHref.get(route.path) ?? byHref.get('/' + route.page)!;
 }

@@ -481,6 +481,24 @@ export interface paths {
         patch: operations["update_preferences"];
         trace?: never;
     };
+    "/api/v1/web-settings/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check for an upload override without revealing the address. */
+        get: operations["read_upload_preference"];
+        put?: never;
+        post?: never;
+        /** Clear both the current and legacy upload overrides. */
+        delete: operations["reset_upload_preference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -561,6 +579,18 @@ export interface components {
         GitPolicy: {
             auto_update_git_pull: boolean;
             auto_update_reboot: components["schemas"]["RebootMode"];
+        };
+        /** @description Compare and replace exactly one field from the last observed policy. */
+        GitPolicyPatch: {
+            auto_update_git_pull: {
+                expected: boolean;
+                value: boolean;
+            };
+        } | {
+            auto_update_reboot: {
+                expected: components["schemas"]["RebootMode"];
+                value: components["schemas"]["RebootMode"];
+            };
         };
         /**
          * @description A write to the configured store. A failed write may have reached disk
@@ -1009,6 +1039,10 @@ export interface components {
         };
         /** @enum {string} */
         UpdateState: "current" | "available" | "ahead" | "diverged" | "detached" | "no_upstream" | "offline" | "incomplete";
+        UploadPreference: {
+            /** @description A nonblank or malformed override exists under either stored key. */
+            stored: boolean;
+        };
         VehicleOption: {
             name: string;
             /** @description A native document name may be visible without a manual selection mapping. */
@@ -2049,7 +2083,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GitPolicy"];
+                "application/json": components["schemas"]["GitPolicyPatch"];
             };
         };
         responses: {
@@ -2060,6 +2094,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitPolicy"];
+                };
+            };
+            /** @description The selected preference has changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */
@@ -2123,6 +2166,62 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WebPreferences"];
                 };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_upload_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored override status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPreference"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reset_upload_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Upload overrides cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request failed */
             default: {

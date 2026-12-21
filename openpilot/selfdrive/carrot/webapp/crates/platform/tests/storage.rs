@@ -554,13 +554,18 @@ fn damaged_files_and_links_are_never_replaced_or_imported() {
 #[test]
 fn concurrent_updates_merge_disjoint_fields() {
     let root = TempRoot::new();
-    let start = std::sync::Barrier::new(3);
+    let start = std::sync::Barrier::new(4);
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let policy = json!({"auto_update_git_pull":true,"auto_update_reboot":"park"});
-            start.wait();
-            WebSettings::patch_update_policy(&root.0, policy.as_object().unwrap()).unwrap();
-        });
+        for (key, expected, value) in [
+            ("auto_update_git_pull", json!(false), json!(true)),
+            ("auto_update_reboot", json!("off"), json!("park")),
+        ] {
+            let (start, root) = (&start, &root.0);
+            scope.spawn(move || {
+                start.wait();
+                WebSettings::patch_update_policy(root, key, expected, value).unwrap();
+            });
+        }
         for patch in [
             json!({"web_language":"ko"}),
             json!({"replay_hud_visible":true}),
@@ -578,4 +583,34 @@ fn concurrent_updates_merge_disjoint_fields() {
     let policy = WebSettings::read_update_policy(&root.0).unwrap();
     assert_eq!(policy["auto_update_git_pull"], true);
     assert_eq!(policy["auto_update_reboot"], "park");
+}
+
+#[test]
+fn policy_compares_normalized_values_and_preserves_untouched_raw_fields() {
+    let root = TempRoot::new();
+    let file = root.0.join("state/web_settings.json");
+    let reboot = |expected: &str, value: &str| {
+        WebSettings::patch_update_policy(
+            &root.0,
+            "auto_update_reboot",
+            json!(expected),
+            json!(value),
+        )
+    };
+    assert_eq!(reboot("park", "off").err(), Some(WriteError::Conflict));
+    assert!(!file.exists());
+    fs::create_dir(root.0.join("state")).unwrap();
+    let legacy = r#"{"auto_update_git_pull":" YES ","auto_update_reboot":" PARK ","private":[ 1.300e+02, "a\u0062" ]}"#;
+    fs::write(&file, legacy).unwrap();
+    let saved = reboot("park", "disengaged")
+        .unwrap()
+        .update_policy()
+        .unwrap();
+    assert_eq!(saved["auto_update_git_pull"], true);
+    assert_eq!(saved["auto_update_reboot"], "disengaged");
+    let raw = fs::read_to_string(&file).unwrap();
+    assert!(raw.contains(r#""auto_update_git_pull":" YES ""#));
+    assert!(raw.contains(r#"[ 1.300e+02, "a\u0062" ]"#));
+    assert_eq!(reboot("park", "off").err(), Some(WriteError::Conflict));
+    assert_eq!(fs::read_to_string(file).unwrap(), raw);
 }

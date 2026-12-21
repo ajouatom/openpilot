@@ -33,6 +33,7 @@ export interface ShellProps<L extends string> {
   children?: JSX.Element;
   status?: JSX.Element;
   notifications?: JSX.Element;
+  languageControls?: () => JSX.Element;
   activeKey: ShellNavKey;
   pageTitle: string;
   emblemSquareUrl: string;
@@ -192,31 +193,33 @@ export function Shell<L extends string>(props: ShellProps<L>) {
               onChange={(value) => props.onChangeTheme(value as ShellTheme)}
             />
           </div>
-          <div class="app-prefs-group">
-            <span class="app-prefs-group__label">{props.t('localeLabel')}</span>
-            <ul class="app-sheet-list">
-              <For each={props.locales}>
-                {(item) => (
-                  <li>
-                    <button
-                      type="button"
-                      class="app-sheet-option"
-                      lang={item.id}
-                      aria-pressed={item.id === props.locale ? 'true' : 'false'}
-                      onClick={() => props.onChangeLocale(item.id)}
-                    >
-                      <span class="app-sheet-option__copy">
-                        <span class="app-sheet-option__title">{item.name}</span>
-                      </span>
-                      <Show when={item.id === props.locale}>
-                        <IconCheck class="cw-icon cw-icon--sm" />
-                      </Show>
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </div>
+          <Show keyed when={props.languageControls} fallback={
+            <div class="app-prefs-group">
+              <span class="app-prefs-group__label">{props.t('localeLabel')}</span>
+              <ul class="app-sheet-list">
+                <For each={props.locales}>
+                  {(item) => (
+                    <li>
+                      <button
+                        type="button"
+                        class="app-sheet-option"
+                        lang={item.id}
+                        aria-pressed={item.id === props.locale ? 'true' : 'false'}
+                        onClick={() => props.onChangeLocale(item.id)}
+                      >
+                        <span class="app-sheet-option__copy">
+                          <span class="app-sheet-option__title">{item.name}</span>
+                        </span>
+                        <Show when={item.id === props.locale}>
+                          <IconCheck class="cw-icon cw-icon--sm" />
+                        </Show>
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </div>
+          }>{controls => controls()}</Show>
           <Show when={props.setupHref}>
             <a href={props.setupHref} class="cw-btn cw-btn--ghost" rel="external">
               {props.t('setupFirst')}

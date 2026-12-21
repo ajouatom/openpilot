@@ -1,6 +1,8 @@
+mod upload;
+
 use super::WebSettings;
 use crate::state::{Fields, decode_object};
-use crate::{Directory, ReadError, StateFiles};
+use crate::{Directory, ReadError, StateFiles, WriteError};
 use serde_json::value::to_raw_value;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -40,31 +42,42 @@ impl WebSettings {
 
     pub fn update(data_root: &Path, patch: &Map<String, Value>) -> Result<Self, ReadError> {
         Self::validate_patch(patch)?;
-        Self::write_fields(data_root, patch, Self::preferences)
+        Self::write_fields(data_root, patch, |current| current.preferences().map(drop))
     }
 
     pub fn patch_update_policy(
         data_root: &Path,
-        patch: &Map<String, Value>,
-    ) -> Result<Self, ReadError> {
-        Self::validate_update_policy(patch)?;
-        Self::write_fields(data_root, patch, Self::update_policy)
+        key: &str,
+        expected: Value,
+        value: Value,
+    ) -> Result<Self, WriteError> {
+        if !Self::valid_policy_value(key, &expected) || !Self::valid_policy_value(key, &value) {
+            return Err(WriteError::Forbidden);
+        }
+        let patch = Map::from_iter([(key.into(), value)]);
+        Self::write_fields(data_root, &patch, |current| {
+            if current.update_policy()?.get(key) != Some(&expected) {
+                return Err(WriteError::Conflict);
+            }
+            Ok(())
+        })
     }
 
     /// Serialize the entire read/modify/replace cycle across both APIs.
-    fn write_fields(
+    fn write_fields<E: From<ReadError>>(
         data_root: &Path,
         patch: &Map<String, Value>,
-        view: fn(&Self) -> Result<Map<String, Value>, ReadError>,
-    ) -> Result<Self, ReadError> {
+        check: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let state = StateFiles::open(data_root)?;
         let (mut fields, replace) = match state.read_named(NAME, LIMIT)? {
             Some(bytes) => {
                 let (current, fields) = decode(&bytes)?;
-                view(&current)?;
+                check(&current)?;
                 (fields, true)
             }
             None => {
+                check(&Self(Map::new()))?;
                 // Existing files without these keys still imply split. Python
                 // needs explicit modes to recognize a new installation.
                 let mut fields = Fields::new();
@@ -85,11 +98,11 @@ impl WebSettings {
         }
         let bytes = serde_json::to_vec(&fields).map_err(|_| ReadError::Io)?;
         if bytes.len() as u64 > LIMIT {
-            return Err(ReadError::TooLarge);
+            return Err(ReadError::TooLarge.into());
         }
         let (updated, _) = decode(&bytes)?;
         if !state.publish(NAME, &bytes, replace)? {
-            return Err(ReadError::Io);
+            return Err(ReadError::Io.into());
         }
         Ok(updated)
     }

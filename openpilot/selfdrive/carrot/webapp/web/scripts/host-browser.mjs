@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { copy } from '../apps/web/src/device/settings/labels.ts';
 import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
+import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
+import { exercisePreferences } from './preferences-browser.mjs';
 
 const baseURL = process.argv[2];
 assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -116,17 +118,46 @@ try {
   assert.equal(pending.fingerprint, vehicle.fingerprint);
   assert.equal(pending.restart_required, true);
 
-  // These share a settings file. Neither write should change the Git checkout.
+  // Each page starts from the same policy. Changing one field must preserve
+  // another tab's work, and a stale edit to that same field must conflict.
   const { head } = await api('system/update');
   assert.ok(head);
+  await exercisePreferences(first, baseURL);
+  const panel = page => page.locator('.device-update__policy');
+  await Promise.all([first, second].map(async page => {
+    await page.goto('/system/update');
+    await panel(page).locator('[data-value="off"]:enabled').waitFor();
+  }));
+  const target = 'system/update/policy';
+  const toggle = async page => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(target) && r.request().method() === 'PATCH'),
+      panel(page).getByRole('switch').click(),
+    ]);
+    assert.equal(response.status(), 200);
+  };
+  const select = async (page, mode, status) => {
+    await panel(page).getByRole('combobox').click();
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(target) && r.request().method() === 'PATCH'),
+      panel(page).getByRole('option', { name: policyLabels.ko[mode], exact: true }).click(),
+    ]);
+    assert.equal(response.status(), status);
+  };
+  await toggle(first);
+  await select(second, 'park', 200);
+  await panel(second).locator('[role=switch][aria-checked=true]:enabled').waitFor();
+  await select(first, 'disengaged', 409);
+  await panel(first).getByText(policyLabels.ko.conflict).waitFor();
+  await panel(first).locator('[data-value="park"]:enabled').waitFor();
+  await toggle(first);
   const policy = { auto_update_git_pull: false, auto_update_reboot: 'park' };
-  await api('web-settings', 'PATCH', { web_language: 'ko' });
-  await api('system/update/policy', 'PATCH', policy);
   assert.equal((await api('web-settings')).web_language, 'ko');
+  assert.deepEqual(await api('web-settings/upload'), { stored: false });
   assert.deepEqual(await api('system/update/policy'), policy);
   assert.equal((await api('system/update')).head, head);
   assert.deepEqual(errors, []);
-  console.log('Host browser passed: two tabs, shared reads, conflict recovery, profiles, favorites, audit, stock, vehicle, preferences and update policy');
+  console.log('Host browser passed: two tabs, shared reads, settings recovery, profiles, favorites, audit, stock, vehicle, six preferences, upload reset and policy merge/conflict');
 } finally {
   await browser.close();
 }

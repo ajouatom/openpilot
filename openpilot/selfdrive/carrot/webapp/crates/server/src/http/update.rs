@@ -6,12 +6,12 @@ use axum::{
 };
 #[cfg(unix)]
 use axum::{http::StatusCode, response::IntoResponse};
-use carrot_protocol::update::{GitChange, GitPolicy, HistoryRequest};
+use carrot_protocol::update::{GitChange, GitPolicyPatch, HistoryRequest};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
     jobs::Job,
-    update::{GitResult, HistoryPage, UpdateReport},
+    update::{GitPolicy, GitResult, HistoryPage, UpdateReport},
 };
 
 pub(super) const UPDATE_STATUS: &str = "/api/v1/system/update";
@@ -173,14 +173,15 @@ pub(super) async fn update_policy(
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(patch, path = UPDATE_POLICY,
-    request_body = GitPolicy, responses(
+    request_body = GitPolicyPatch, responses(
     (status = 200, description = "Saved preferences; does not install or reboot", body = GitPolicy),
+    (status = 409, description = "The selected preference has changed", body = ApiError, content_type = "application/problem+json"),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn save_update_policy(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
-    payload: Result<Json<GitPolicy>, JsonRejection>,
+    payload: Result<Json<GitPolicyPatch>, JsonRejection>,
 ) -> Response {
     match payload {
         Ok(Json(patch)) => policy(id, source, Some(patch)).await,
@@ -188,7 +189,7 @@ pub(super) async fn save_update_policy(
     }
 }
 
-async fn policy(id: RequestId, source: SettingsSource, patch: Option<GitPolicy>) -> Response {
+async fn policy(id: RequestId, source: SettingsSource, patch: Option<GitPolicyPatch>) -> Response {
     #[cfg(unix)]
     if let Some(root) = source.policy_root(patch.is_some()).cloned() {
         return super::settings::execute(id, move || crate::update::policy(&root, patch)).await;

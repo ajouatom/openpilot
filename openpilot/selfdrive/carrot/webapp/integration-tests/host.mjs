@@ -26,7 +26,7 @@ function prepare() {
     [brightness]: '37', IsMetric: '1', CarName: 'HYUNDAI_SONATA', CarSelected3: 'MOCK', SupportedCars: ev6 + '\n',
   })) writeFileSync(join(root, 'params/d', name), value);
   writeFileSync(join(root, 'params/.lock'), '');
-  writeFileSync(settings, JSON.stringify({ web_language: '', keep: 'preserved' }));
+  writeFileSync(settings, JSON.stringify({ web_language: '', keep: 'preserved', web_upload_url: 'https://current.invalid', toss_upload_url: 'https://old.invalid' }));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
     cwd: join(root, 'remote'),
     env: { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
@@ -98,17 +98,18 @@ async function limited(mode) {
     assert.equal((await api('system/update/history', 'POST', {
       head: update.head, offset: 0, date: '', query: '',
     })).commits.length, 1);
-    for (const path of ['device/settings', 'device/vehicle', 'system/status', 'web-settings', 'system/update/policy']) {
+    for (const path of ['device/settings', 'device/vehicle', 'system/status', 'web-settings', 'web-settings/upload', 'system/update/policy']) {
       await api(path);
     }
     for (const name of ['settings_snapshot', 'setting_profiles', 'settings_audit', 'read_preferences',
-      'get_stock_settings', 'vehicle_selection', 'list_jobs', 'update_status', 'commit_history', 'update_policy']) {
+      'get_stock_settings', 'vehicle_selection', 'list_jobs', 'read_upload_preference', 'update_status', 'commit_history', 'update_policy']) {
       assert.ok(features.has(name), name);
     }
     assert.equal(initial.can_customize, undefined);
     assert.equal(profiles.can_manage, false);
     const pending = install(update);
     for (const [name, method, path, body] of [
+      ['reset_upload_preference', 'DELETE', 'web-settings/upload'],
       ['update_preferences', 'PATCH', 'web-settings', { web_language: 'en' }],
       ['save_settings_baseline', 'POST', 'settings/baseline', { expected_revision: audit.revision }],
       ['set_setting_favorite', 'PATCH', 'settings/favorites', { name: brightness, favorite: true }],
@@ -116,7 +117,7 @@ async function limited(mode) {
       ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],
       ['update_stock_setting', 'PATCH', 'device/settings', { key: 'IsMetric', version: 'old', value: '0', confirmed: false }],
       ['select_vehicle', 'PATCH', 'device/vehicle', { name: ev6, version: 'old' }],
-      ['save_update_policy', 'PATCH', 'system/update/policy', policy],
+      ['save_update_policy', 'PATCH', 'system/update/policy', { auto_update_reboot: { expected: 'off', value: 'park' } }],
       ['check_update', 'POST', 'system/update/check'],
       ['apply_update', 'POST', 'system/update/apply', pending],
       ['submit_update', 'POST', 'system/update/jobs', pending],
@@ -182,7 +183,14 @@ try {
     assert.equal((await api('settings/profiles')).profiles.length, 2);
     assert.equal((await api('web-settings')).web_language, 'ko');
     assert.deepEqual(await api('system/update/policy'), policy);
-    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).keep, 'preserved');
+    const file = JSON.parse(readFileSync(settings, 'utf8'));
+    assert.equal(file.keep, 'preserved');
+    assert.ok(!('web_upload_url' in file || 'toss_upload_url' in file));
+    assert.deepEqual(await api('web-settings/upload'), { stored: false });
+    assert.deepEqual(await api('web-settings'), {
+      web_language: 'ko', web_sound_enabled: true, web_sound_volume: '0.65',
+      vision_display_mode: 'crop', replay_hud_visible: true, replay_insights_tab: 'graphs',
+    });
   });
   assert.deepEqual(snapshot(), saved);
   console.log('Integrated host passed, Git job and settings persisted after restart');

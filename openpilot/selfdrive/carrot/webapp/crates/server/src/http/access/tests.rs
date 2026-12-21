@@ -21,6 +21,8 @@ mod system;
 #[cfg(unix)]
 mod update;
 #[cfg(unix)]
+mod upload;
+#[cfg(unix)]
 mod vehicle;
 
 const HOST: &str = "127.0.0.1:31337";

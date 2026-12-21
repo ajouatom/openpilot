@@ -173,3 +173,18 @@ pub struct GitPolicy {
     pub auto_update_git_pull: bool,
     pub auto_update_reboot: RebootMode,
 }
+
+/// Compare and replace exactly one field from the last observed policy.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum GitPolicyPatch {
+    AutoUpdateGitPull {
+        expected: bool,
+        value: bool,
+    },
+    AutoUpdateReboot {
+        expected: RebootMode,
+        value: RebootMode,
+    },
+}

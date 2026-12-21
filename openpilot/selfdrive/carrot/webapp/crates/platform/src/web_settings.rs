@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 /// An immutable view. Unknown or private fields are never returned to a caller.
 pub struct WebSettings(Map<String, Value>);
 
+const REBOOT_MODES: &[&str] = &["off", "park", "disengaged"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadKey {
     WebUploadUrl,
@@ -64,20 +66,19 @@ impl WebSettings {
             ),
             (
                 "auto_update_reboot".into(),
-                self.choice("auto_update_reboot", &["off", "park", "disengaged"])?
-                    .into(),
+                self.choice("auto_update_reboot", REBOOT_MODES)?.into(),
             ),
         ]))
     }
 
-    fn validate_update_policy(patch: &Map<String, Value>) -> Result<(), ReadError> {
-        let normalized = Self(patch.clone())
-            .update_policy()
-            .map_err(|_| ReadError::InvalidPatch)?;
-        if patch != &normalized {
-            return Err(ReadError::InvalidPatch);
+    fn valid_policy_value(key: &str, value: &Value) -> bool {
+        match key {
+            "auto_update_git_pull" => value.is_boolean(),
+            "auto_update_reboot" => value
+                .as_str()
+                .is_some_and(|mode| REBOOT_MODES.contains(&mode)),
+            _ => false,
         }
-        Ok(())
     }
 
     // Older files may contain noncanonical spellings. New writes must already

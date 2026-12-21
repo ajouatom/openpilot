@@ -1,7 +1,8 @@
 import '../app/bootstrap';
 import { render } from '@solidjs/web';
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
-import { ConnectionStatus, deviceLocale, rememberLocale } from '@carrot/device-entry';
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { ConnectionStatus, createPreferences, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
+import { Languages, PlaybackPreferences, UploadPreference } from './preferences';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
 import { createLayerHistory } from '@/shared/lib/layer-history';
@@ -25,7 +26,7 @@ import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 
 function DeviceApp() {
-  const [locale, setLocale] = createSignal<Locale>(deviceLocale());
+  const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
   const [query, setQuery] = createSignal<string>();
   const [notice, setNotice] = createSignal<string>();
   const closeNotices = () => setNotice(undefined);
@@ -91,6 +92,18 @@ function DeviceApp() {
   const vehicle = () => route().path === '/system/vehicle';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
+  const preferences = createPreferences(settings.capabilities);
+  const locale = () => selectedLocale() ?? defaultLocale(preferences.data()?.web_language);
+  const preferenceArea = createMemo(() => {
+    const { path, href } = route();
+    if (path === '/drive') return 'drive';
+    if (href === '/system/diagnostics?focus=upload') return 'upload';
+    if (path !== '/logs') return;
+    const params = new URLSearchParams(href.split('?')[1]);
+    if (params.get('filter') === 'screen') return;
+    return params.has('video') || params.get('filter') === 'dashcam' ? 'replay' : 'upload';
+  });
+  const playback = () => preferences.supported() && (preferenceArea() === 'drive' || preferenceArea() === 'replay');
   const updates = createUpdateSource(settings.capabilities);
   const stream = createDeviceStream(settings.capabilities, system);
   const inbox = createJobInbox(settings.capabilities, stream, () => notice() !== undefined);
@@ -121,7 +134,7 @@ function DeviceApp() {
     const status = settings.status();
     return inSettings() && status ? t(status) : undefined;
   };
-  const changeLocale = (value: Locale) => {
+  const changeLocale = (value?: Locale) => {
     setLocale(value);
     rememberLocale(value);
   };
@@ -173,6 +186,9 @@ function DeviceApp() {
       <Shell activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
         emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
+        languageControls={preferences.supported() ? () => (
+          <Languages locale={locale()} source={preferences} selected={selectedLocale()} choose={changeLocale} />
+        ) : undefined}
         systemCount={updates.count()} systemCountLabel={pendingLabel()}
         notifications={
           <Show when={inbox.supported()}>
@@ -193,7 +209,8 @@ function DeviceApp() {
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
             origin={origin()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+            hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || playback()
+              || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
@@ -206,9 +223,15 @@ function DeviceApp() {
           <Show when={loading()}>
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>
-          <Show when={system()} fallback={
+          <Show when={system()} fallback={<>
             <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
-          }>
+            <Show when={playback()}>
+              <PlaybackPreferences source={preferences} locale={locale()} drive={preferenceArea() === 'drive'} />
+            </Show>
+            <Show when={preferenceArea() === 'upload' && settings.capabilities()}>{features =>
+              <UploadPreference locale={locale()} features={features()} />
+            }</Show>
+          </>}>
             <Show when={settings.capabilities()}>
               <SystemStatus stream={stream} locale={locale()} features={settings.capabilities()} infoOpen={route().href === infoHref}
                 showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />

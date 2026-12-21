@@ -27,25 +27,20 @@ fn policy_and_preferences_expose_disjoint_fields() {
 }
 
 #[test]
-fn policy_write_requires_both_canonical_fields() {
+fn policy_writes_accept_only_canonical_values_for_the_selected_field() {
     for mode in ["off", "park", "disengaged"] {
-        let patch = json!({"auto_update_git_pull": true, "auto_update_reboot": mode});
-        assert_eq!(
-            WebSettings::validate_update_policy(patch.as_object().unwrap()),
-            Ok(())
-        );
+        assert!(WebSettings::valid_policy_value(
+            "auto_update_reboot",
+            &json!(mode)
+        ));
     }
-    for patch in [
-        json!({"auto_update_git_pull": false}),
-        json!({"auto_update_reboot": "park"}),
-        json!({"auto_update_git_pull": 1, "auto_update_reboot": "park"}),
-        json!({"auto_update_git_pull": true, "auto_update_reboot": " PARK "}),
-        json!({"auto_update_git_pull": true, "auto_update_reboot": "unsafe"}),
-        json!({"auto_update_git_pull": false, "auto_update_reboot": "off", "web_language": "en"}),
+    for (key, value) in [
+        ("auto_update_git_pull", json!(1)),
+        ("auto_update_reboot", json!(" PARK ")),
+        ("auto_update_reboot", json!("unsafe")),
+        ("web_language", json!("en")),
+        ("private", json!(true)),
     ] {
-        assert_eq!(
-            WebSettings::validate_update_policy(patch.as_object().unwrap()),
-            Err(ReadError::InvalidPatch)
-        );
+        assert!(!WebSettings::valid_policy_value(key, &value));
     }
 }

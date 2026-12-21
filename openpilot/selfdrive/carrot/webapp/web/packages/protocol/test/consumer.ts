@@ -52,4 +52,8 @@ function checkRequests(body: GitChange) {
   apiJson('patch', '/api/v1/settings/value', {});
   // @ts-expect-error The reconciliation flag is a boolean.
   apiJson('get', '/api/v1/system/update', { query: { after_change: 'true' } });
+  apiJson('patch', '/api/v1/system/update/policy', { body: { auto_update_reboot: { expected: 'off', value: 'park' } } });
+  // @ts-expect-error A stale whole-policy replacement is no longer accepted.
+  apiJson('patch', '/api/v1/system/update/policy', { body: { auto_update_git_pull: false, auto_update_reboot: 'off' } });
+  apiJson('delete', '/api/v1/web-settings/upload', { expectedStatus: 204 });
 }

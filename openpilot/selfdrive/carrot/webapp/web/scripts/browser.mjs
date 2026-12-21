@@ -20,6 +20,7 @@ import { vehicleTrial, checkVehicle } from './vehicle-browser.mjs';
 import { systemTrial, checkSystem, checkUnsupportedSystem } from './system-browser.mjs';
 import { updateTrial, checkUpdate, checkUnsupportedUpdate } from './update-browser.mjs';
 import { checkNotifications } from './notification-browser.mjs';
+import { checkPreferences } from './preferences-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -430,6 +431,7 @@ try {
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
     await checkUpdate(page, base, update, checkAccessibility);
+    await checkPreferences(page, base, checkAccessibility);
     await checkNotifications(page, base, checkAccessibility);
     await checkNavigation(page, base);
     await page.locator('.app-theme-toggle').click();
@@ -451,7 +453,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, update, notifications, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, update, preferences, notifications, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

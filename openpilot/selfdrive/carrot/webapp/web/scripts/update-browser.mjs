@@ -34,8 +34,8 @@ export function updateTrial() {
   let generation = 0;
   const cursor = offset => generation.toString(16).padStart(32, '0') + offset.toString(16).padStart(32, '0');
   let afterChange = false;
-  let policy = { auto_update_git_pull: false, auto_update_reboot: 'off' };
   return {
+    policy: { auto_update_git_pull: false, auto_update_reboot: 'off' }, policyReads: 0,
     features: ['update_status', 'check_update'], checks: 0, outcome: 'available',
     actions: [], searches: [], policyWrites: [], reads: 0, legacyPages: false, conflict: false,
     async respond(route, pathname) {
@@ -43,14 +43,20 @@ export function updateTrial() {
       assert.equal(new URL(request.url()).search, afterChange && pathname === path ? '?after_change=true' : '');
       if (pathname === path + '/policy') {
         assert.ok(this.features.includes('update_policy'));
-        if (request.method() === 'GET') return route.fulfill({ json: policy });
+        if (request.method() === 'GET') {
+          this.policyReads++;
+          return route.fulfill({ json: this.policy });
+        }
         assert.equal(request.method(), 'PATCH');
         assert.ok(this.features.includes('save_update_policy'));
         const body = request.postDataJSON();
         this.policyWrites.push(body);
         if (this.failSave) return route.fulfill({ status: 503 });
-        policy = body;
-        return route.fulfill({ json: policy });
+        const [[field, { expected, value }]] = Object.entries(body);
+        assert.deepEqual(body, { [field]: { expected, value } });
+        if (this.policy[field] !== expected) return route.fulfill({ status: 409 });
+        this.policy[field] = value;
+        return route.fulfill({ json: this.policy });
       }
       assert.equal(request.method(), pathname === path ? 'GET' : 'POST');
       if (pathname === path + '/history') {
@@ -247,26 +253,55 @@ async function checkPolicy(page, trial, activate, layout) {
   const policy = page.locator('.device-update__policy');
   const pull = policy.getByRole('switch', { name: t.pull });
   const reboot = policy.getByRole('combobox', { name: t.reboot });
+  const retry = policy.locator('.device-update__policy-retry');
+  const focused = control => control.and(page.locator(':focus')).waitFor();
+  await policy.locator('[data-value="off"]:enabled').waitFor();
+  const reads = trial.policyReads;
+  // Another tab changes the other field before each save.
+  trial.policy.auto_update_reboot = 'park';
   await activate(pull);
   await policy.getByText(t.saved).waitFor();
+  await focused(pull);
   assert.equal(await pull.getAttribute('aria-checked'), 'true');
+  await policy.locator('[data-value="park"]:enabled').waitFor();
+  trial.policy.auto_update_git_pull = false;
   await reboot.press('Enter');
   await reboot.press('ArrowDown');
   await reboot.press('Enter');
-  await policy.locator('[data-value="park"]:enabled').waitFor();
+  await policy.locator('[data-value="disengaged"]:enabled').waitFor();
+  await focused(reboot);
+  assert.equal(await pull.getAttribute('aria-checked'), 'false');
+  assert.equal(trial.policyReads, reads);
   await layout('update-policy');
+
+  trial.policy.auto_update_reboot = 'park';
+  await activate(reboot);
+  await activate(policy.getByRole('option', { name: t.off }));
+  await policy.getByRole('status').filter({ hasText: t.conflict }).waitFor();
+  await policy.locator('[data-value="park"]:enabled').waitFor();
+  await focused(reboot);
+  assert.equal(trial.policyReads, reads + 1);
+  await layout('update-policy-conflict');
+
   trial.failSave = true;
   await activate(reboot);
   await activate(policy.getByRole('option', { name: t.disengaged }));
   await policy.getByRole('alert').filter({ hasText: t.saveError }).waitFor();
+  await focused(retry);
   assert.equal(await policy.locator('button:enabled:not(.device-update__policy-retry)').count(), 0);
   await layout('update-policy-error');
   trial.failSave = false;
-  await activate(policy.locator('.device-update__policy-retry'));
+  await activate(retry);
   await policy.locator('[data-value="park"]:enabled').waitFor();
-  assert.equal(await pull.getAttribute('aria-checked'), 'true');
-  assert.deepEqual(trial.policyWrites, ['off', 'park', 'disengaged'].map(mode =>
-    ({ auto_update_git_pull: true, auto_update_reboot: mode })));
+  await focused(reboot);
+  assert.equal(await pull.getAttribute('aria-checked'), 'false');
+  assert.equal(trial.policyReads, reads + 2);
+  assert.deepEqual(trial.policyWrites, [
+    { auto_update_git_pull: { expected: false, value: true } },
+    { auto_update_reboot: { expected: 'park', value: 'disengaged' } },
+    { auto_update_reboot: { expected: 'disengaged', value: 'off' } },
+    { auto_update_reboot: { expected: 'park', value: 'disengaged' } },
+  ]);
 }
 
 async function checkActions(page, trial, t, activate, layout) {

@@ -33,6 +33,7 @@ export type GitChange = components['schemas']['GitChange'];
 export type GitAction = components['schemas']['GitAction'];
 export type GitOutcome = components['schemas']['GitOutcome'];
 export type GitResult = components['schemas']['GitResult'];
+export type GitPolicyPatch = components['schemas']['GitPolicyPatch'];
 export type GitPolicy = components['schemas']['GitPolicy'];
 export type RebootMode = components['schemas']['RebootMode'];
 export type VehicleSnapshot = components['schemas']['VehicleSnapshot'];

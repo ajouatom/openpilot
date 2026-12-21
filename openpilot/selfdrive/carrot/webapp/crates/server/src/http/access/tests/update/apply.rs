@@ -191,7 +191,7 @@ async fn switch_tracks_the_selected_remote_then_restore_and_resume_preserve_the_
 async fn read_only_repository_can_read_policy_without_enabling_writes() {
     let f = Fixture::new();
     let report = f.local().await;
-    let policy = json!({"auto_update_git_pull":true, "auto_update_reboot":"park"});
+    let policy = json!({"auto_update_git_pull":{"expected":false,"value":true}});
     let current = send(&f.app, request(Method::GET, UPDATE_POLICY), StatusCode::OK).await;
     assert_eq!(current["auto_update_git_pull"], false);
     for req in [
@@ -215,7 +215,7 @@ async fn policy_storage_is_independent_of_checkout_and_web_preferences() {
     use crate::http::{WEB_SETTINGS, router_with_maintenance};
     let root = std::env::temp_dir().join(format!("cw-policy-{}", getrandom::u64().unwrap()));
     fs::create_dir(&root).unwrap();
-    let patch = json!({"auto_update_git_pull":true, "auto_update_reboot":"park"});
+    let patch = json!({"auto_update_reboot":{"expected":"off","value":"park"}});
     for writable in [true, false] {
         let (app, scheduler) = router_with_maintenance(
             access(),
@@ -255,7 +255,7 @@ async fn policy_storage_is_independent_of_checkout_and_web_preferences() {
         .await;
         assert_eq!(
             send(&app, request(Method::GET, UPDATE_POLICY), StatusCode::OK).await,
-            patch
+            json!({"auto_update_git_pull":false, "auto_update_reboot":"park"})
         );
         send(
             &app,
@@ -268,7 +268,7 @@ async fn policy_storage_is_independent_of_checkout_and_web_preferences() {
 }
 
 #[tokio::test]
-async fn policy_round_trip_keeps_private_settings_out_of_responses_and_intact_on_disk() {
+async fn policy_tabs_merge_disjoint_edits_and_reject_stale_edits_without_exposing_private_fields() {
     let f = Fixture::writable();
     let file = f.root.join("state/web_settings.json");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -277,11 +277,34 @@ async fn policy_round_trip_keeps_private_settings_out_of_responses_and_intact_on
     let patch = |body: &Value| json_request(Method::PATCH, UPDATE_POLICY, body);
     let defaults = json!({"auto_update_git_pull":false, "auto_update_reboot":"off"});
     assert_eq!(send(&f.app, read(), StatusCode::OK).await, defaults);
-    let mut invalid = defaults.clone();
-    invalid["web_upload_url"] = json!("overwrite");
-    send(&f.app, patch(&invalid), StatusCode::BAD_REQUEST).await;
+    let pull = json!({"auto_update_git_pull":{"expected":false,"value":true}});
+    let reboot = json!({"auto_update_reboot":{"expected":"off","value":"disengaged"}});
+    for invalid in [
+        defaults,
+        json!({}),
+        json!({"auto_update_git_pull":null}),
+        json!({"auto_update_git_pull":{"expected":null,"value":true}}),
+        json!({"auto_update_git_pull":{"expected":false,"value":null}}),
+        json!({"auto_update_reboot":{"expected":"off","value":"unknown"}}),
+        json!({"auto_update_reboot":{"value":"park"}}),
+        json!({"auto_update_git_pull":{"expected":false,"value":true,"extra":1}}),
+        json!({"web_upload_url":{"expected":"private","value":"overwrite"}}),
+        json!({"auto_update_git_pull":pull["auto_update_git_pull"], "auto_update_reboot":reboot["auto_update_reboot"]}),
+    ] {
+        let error = send(&f.app, patch(&invalid), StatusCode::BAD_REQUEST).await;
+        assert_eq!(error["code"], "INVALID_REQUEST");
+    }
+    assert_eq!(
+        send(&f.app, patch(&pull), StatusCode::OK).await,
+        json!({"auto_update_git_pull":true,"auto_update_reboot":"off"})
+    );
     let policy = json!({"auto_update_git_pull":true, "auto_update_reboot":"disengaged"});
-    assert_eq!(send(&f.app, patch(&policy), StatusCode::OK).await, policy);
+    assert_eq!(send(&f.app, patch(&reboot), StatusCode::OK).await, policy);
+    let stale = json!({"auto_update_reboot":{"expected":"off","value":"park"}});
+    for invalid in [stale, pull] {
+        let error = send(&f.app, patch(&invalid), StatusCode::CONFLICT).await;
+        assert_eq!(error["code"], "CONFLICT");
+    }
     assert_eq!(send(&f.app, read(), StatusCode::OK).await, policy);
     let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert_eq!(saved["web_upload_url"], "private");

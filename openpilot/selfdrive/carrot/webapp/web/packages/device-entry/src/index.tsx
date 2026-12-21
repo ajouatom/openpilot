@@ -7,11 +7,13 @@ import emblem from '@carrot/brand/assets/mark/carrot-emblem-square.svg?url';
 import favicon from '@carrot/brand/assets/icons/favicon.svg?url';
 import { Button, Spinner } from '@carrot/ui';
 import { render } from '@solidjs/web';
-import { createSignal, onSettled, Show } from 'solid-js';
-import type { Capabilities } from '@carrot/protocol';
+import { createEffect, createSignal, onSettled, Show } from 'solid-js';
+import type { Capabilities, WebPreferences } from '@carrot/protocol';
+import { createPreferences } from './preferences';
 import { discover } from './discovery';
 import { createVehicleSource } from './vehicle';
-export { createVehicleSource };
+export { createPreferences, createVehicleSource };
+export type { PreferencesSource } from './preferences';
 
 const messages = {
   ko: {
@@ -55,17 +57,24 @@ export type DeviceLocale = keyof typeof messages;
 const localeKey = 'cw-device-locale';
 
 // Browser display preferences are separate from the device settings file.
-export function deviceLocale(): DeviceLocale {
+export function savedLocale(): DeviceLocale | undefined {
   try {
     const saved = localStorage.getItem(localeKey);
     if (saved === 'ko' || saved === 'zh-Hans' || saved === 'en') return saved;
   } catch { /* Storage may be disabled. */ }
+}
+
+export function defaultLocale(web?: WebPreferences['web_language']): DeviceLocale {
+  if (web) return web === 'zh' ? 'zh-Hans' : web;
   const language = navigator.language.split('-')[0];
   return language === 'zh' ? 'zh-Hans' : language === 'ko' ? 'ko' : 'en';
 }
 
-export function rememberLocale(locale: DeviceLocale) {
-  try { localStorage.setItem(localeKey, locale); } catch { /* Session only. */ }
+export function rememberLocale(locale?: DeviceLocale) {
+  try {
+    if (locale) localStorage.setItem(localeKey, locale);
+    else localStorage.removeItem(localeKey);
+  } catch { /* Session only. */ }
 }
 
 export function ConnectionStatus(props: {
@@ -98,24 +107,34 @@ export function ConnectionStatus(props: {
   );
 }
 
-function IntroVehicle(props: { locale: DeviceLocale }) {
+function IntroPage() {
   const [caps, setCaps] = createSignal<Capabilities>();
   const source = createVehicleSource(caps);
-  const text = messages[props.locale];
+  const selected = savedLocale();
+  const defaults = createPreferences(() => selected ? undefined : caps());
+  const locale = () => selected ?? defaultLocale(defaults.data()?.web_language);
+  const text = () => messages[locale()];
+  createEffect(locale, value => {
+    document.documentElement.lang = value;
+    document.title = messages[value].intro;
+  });
   return (
-    <>
-      <ConnectionStatus locale={props.locale} onCapabilities={setCaps} hideConnected={!!source.snapshot()} />
+    <main class="cw-page">
+      <img src={emblem} alt="" />
+      <h1 class="cw-page-head__title">{text().intro}</h1>
+      <ConnectionStatus locale={locale()} onCapabilities={setCaps} hideConnected={!!source.snapshot()} />
       <Show when={source.status() === 'error'}>
-        <p role="alert">{text.vehicleError}</p>
+        <p role="alert">{text().vehicleError}</p>
       </Show>
       <Show when={source.snapshot()}>{data =>
         <>
           <p role="status">{data().selected || data().fingerprint}</p>
-          <Show when={data().restart_required}><p class="cw-supporting-text">{text.pending}</p></Show>
-          <a class="cw-btn cw-btn--secondary" href="/system/vehicle?from=intro">{text.vehicle}</a>
+          <Show when={data().restart_required}><p class="cw-supporting-text">{text().pending}</p></Show>
+          <a class="cw-btn cw-btn--secondary" href="/system/vehicle?from=intro">{text().vehicle}</a>
         </>
       }</Show>
-    </>
+      <a class="cw-btn cw-btn--ghost" href="/">{text().web}</a>
+    </main>
   );
 }
 
@@ -123,10 +142,6 @@ export function startIntro() {
   const root = document.getElementById('root');
   if (!root) throw new Error('Missing root');
   root.classList.add('device-intro');
-  const locale = deviceLocale();
-  const text = messages[locale];
-  document.documentElement.lang = locale;
-  document.title = text.intro;
   const scheme = matchMedia('(prefers-color-scheme: light)');
   const applyTheme = () => {
     let mode: string | null = null;
@@ -141,12 +156,5 @@ export function startIntro() {
   icon.href = favicon;
   document.head.append(icon);
 
-  render(() => (
-    <main class="cw-page">
-      <img src={emblem} alt="" />
-      <h1 class="cw-page-head__title">{text.intro}</h1>
-      <IntroVehicle locale={locale} />
-      <a class="cw-btn cw-btn--ghost" href="/">{text.web}</a>
-    </main>
-  ), root);
+  render(() => <IntroPage />, root);
 }

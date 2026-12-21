@@ -123,10 +123,19 @@ export const examples = {
     },
   },
   SelectField: {
-    api: 'options, value, label, disabled, onChange',
+    api: 'options, value, label, triggerLabel, disabled, onChange',
     render() {
-      const [road, setRoad] = createSignal(options[0].value);
-      return <SelectField options={options} value={road()} onChange={setRoad} label="도로 선택" />;
+      const languages = ['한국어', 'English', '简体中文'].map(label => ({ value: label, label }));
+      const [defaultLanguage, setDefaultLanguage] = createSignal(languages[0].value);
+      const [follow, setFollow] = createSignal('');
+      return <div class="live-stack">
+        <span>웹 기본 언어</span>
+        <SelectField options={languages} value={defaultLanguage()} onChange={setDefaultLanguage} label="웹 기본 언어" />
+        <span>이 브라우저의 언어</span>
+        <SelectField options={[{ value: '', label: '웹 기본값 따르기' }, ...languages]}
+          value={follow()} onChange={setFollow} label="이 브라우저의 언어" />
+        <output>표시 언어 · {follow() || defaultLanguage()}</output>
+      </div>;
     },
   },
   ActionMenu: {

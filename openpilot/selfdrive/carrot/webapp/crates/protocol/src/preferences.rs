@@ -59,6 +59,14 @@ pub struct WebPreferences {
     pub replay_insights_tab: InsightsTab,
 }
 
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UploadPreference {
+    /// A nonblank or malformed override exists under either stored key.
+    pub stored: bool,
+}
+
 // An omitted field is allowed. A supplied null is never a reset instruction.
 fn supplied<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<Option<T>, D::Error> {
     T::deserialize(de).map(Some)

@@ -6,10 +6,10 @@ mod submission;
 pub use automatic::{AutoCheck, AutomaticUpdates, RebootSignals};
 
 use crate::jobs::JobStore;
-use carrot_platform::WebSettings;
+use carrot_platform::{WebSettings, WriteError};
 use carrot_protocol::{
     ErrorCode,
-    update::{GitPolicy, HistoryPage, HistoryRequest, UpdateReport},
+    update::{GitPolicy, GitPolicyPatch, HistoryPage, HistoryRequest, UpdateReport},
 };
 use std::{
     path::PathBuf,
@@ -41,15 +41,26 @@ fn now() -> Result<u64, ErrorCode> {
 
 pub(crate) fn policy(
     root: &std::path::Path,
-    patch: Option<GitPolicy>,
+    patch: Option<GitPolicyPatch>,
 ) -> Result<GitPolicy, ErrorCode> {
-    use serde_json::{Value, from_value, to_value};
+    use serde_json::{Value, from_value, json};
     let fields = match patch {
         Some(changes) => {
-            let Ok(Value::Object(fields)) = to_value(changes) else {
-                return Err(ErrorCode::InvalidRequest);
+            let (key, expected, value) = match changes {
+                GitPolicyPatch::AutoUpdateGitPull { expected, value } => {
+                    ("auto_update_git_pull", json!(expected), json!(value))
+                }
+                GitPolicyPatch::AutoUpdateReboot { expected, value } => {
+                    ("auto_update_reboot", json!(expected), json!(value))
+                }
             };
-            WebSettings::patch_update_policy(root, &fields).and_then(|v| v.update_policy())
+            WebSettings::patch_update_policy(root, key, expected, value)
+                .map_err(|error| match error {
+                    WriteError::Conflict => ErrorCode::Conflict,
+                    WriteError::Forbidden => ErrorCode::Forbidden,
+                    WriteError::Unavailable => ErrorCode::Unavailable,
+                })?
+                .update_policy()
         }
         None => WebSettings::read_update_policy(root),
     }

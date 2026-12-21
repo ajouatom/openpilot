@@ -1068,7 +1068,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GitPolicy"
+                "$ref": "#/components/schemas/GitPolicyPatch"
               }
             }
           },
@@ -1081,6 +1081,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GitPolicy"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The selected preference has changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -1150,6 +1160,55 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/web-settings/upload": {
+      "get": {
+        "tags": [],
+        "summary": "Check for an upload override without revealing the address.",
+        "operationId": "read_upload_preference",
+        "responses": {
+          "200": {
+            "description": "Stored override status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPreference"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Clear both the current and legacy upload overrides.",
+        "operationId": "reset_upload_preference",
+        "responses": {
+          "204": {
+            "description": "Upload overrides cleared"
           },
           "default": {
             "description": "Request failed",
@@ -1482,6 +1541,57 @@
           }
         },
         "additionalProperties": false
+      },
+      "GitPolicyPatch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "auto_update_git_pull"
+            ],
+            "properties": {
+              "auto_update_git_pull": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "value"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "boolean"
+                  },
+                  "value": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "auto_update_reboot"
+            ],
+            "properties": {
+              "auto_update_reboot": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "value"
+                ],
+                "properties": {
+                  "expected": {
+                    "$ref": "#/components/schemas/RebootMode"
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/RebootMode"
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "description": "Compare and replace exactly one field from the last observed policy."
       },
       "GitRecord": {
         "type": "string",
@@ -3276,6 +3386,19 @@
           "offline",
           "incomplete"
         ]
+      },
+      "UploadPreference": {
+        "type": "object",
+        "required": [
+          "stored"
+        ],
+        "properties": {
+          "stored": {
+            "type": "boolean",
+            "description": "A nonblank or malformed override exists under either stored key."
+          }
+        },
+        "additionalProperties": false
       },
       "VehicleOption": {
         "type": "object",

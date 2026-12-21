@@ -6,13 +6,21 @@ use carrot_protocol::update::{GitOutcome, GitRecord, UpdateState};
 use std::time::{Duration, Instant};
 
 async fn set_policy(app: &Router, mode: &str) {
-    let policy = json!({"auto_update_git_pull":true,"auto_update_reboot":mode});
-    send(
-        app,
-        json_request(Method::PATCH, UPDATE_POLICY, &policy),
-        StatusCode::OK,
-    )
-    .await;
+    let current = send(app, request(Method::GET, UPDATE_POLICY), StatusCode::OK).await;
+    for (key, value) in [
+        ("auto_update_git_pull", json!(true)),
+        ("auto_update_reboot", json!(mode)),
+    ] {
+        if current[key] != value {
+            let patch = json!({(key): {"expected":current[key],"value":value}});
+            send(
+                app,
+                json_request(Method::PATCH, UPDATE_POLICY, &patch),
+                StatusCode::OK,
+            )
+            .await;
+        }
+    }
 }
 
 fn scheduler(f: &Fixture, jobs: JobStore) -> (Router, AutomaticUpdates) {
@@ -186,7 +194,7 @@ async fn automatic_install_respects_policy_revoked_during_preparation() {
     f.pause_upload_after(1);
     let (check, ()) = tokio::join!(auto.check(), async {
         f.wait_for_upload().await;
-        let policy = json!({"auto_update_git_pull":false,"auto_update_reboot":"park"});
+        let policy = json!({"auto_update_git_pull":{"expected":true,"value":false}});
         send(
             &app,
             json_request(Method::PATCH, UPDATE_POLICY, &policy),

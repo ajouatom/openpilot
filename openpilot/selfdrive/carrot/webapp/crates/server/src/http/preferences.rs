@@ -5,11 +5,12 @@ use axum::{
 #[cfg(feature = "openapi")]
 use carrot_protocol::ApiError;
 #[cfg(any(unix, feature = "openapi"))]
-use carrot_protocol::preferences::WebPreferences;
+use carrot_protocol::preferences::{UploadPreference, WebPreferences};
 use carrot_protocol::{ErrorCode, preferences::WebPreferencesPatch};
 use std::path::PathBuf;
 
 pub(super) const WEB_SETTINGS: &str = "/api/v1/web-settings";
+pub(super) const UPLOAD_PREFERENCE: &str = "/api/v1/web-settings/upload";
 
 #[derive(Clone)]
 pub(super) struct PreferencesRoot {
@@ -98,4 +99,55 @@ pub(super) async fn update_preferences(
         Ok(Json(patch)) => respond(id, root, Some(patch)).await,
         Err(error) => super::invalid_json(id, error),
     }
+}
+
+#[cfg(unix)]
+async fn respond_upload(id: RequestId, root: PreferencesRoot, reset: bool) -> Response {
+    use axum::response::IntoResponse;
+    use carrot_platform::WebSettings;
+    let Some(dir) = root.directory(reset).cloned() else {
+        return unavailable(id);
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        if reset {
+            WebSettings::reset_upload_preference(&dir).map(|()| None)
+        } else {
+            WebSettings::read_upload_preference(&dir).map(Some)
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(stored))) => Json(UploadPreference { stored }).into_response(),
+        Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
+        _ => unavailable(id),
+    }
+}
+
+#[cfg(not(unix))]
+async fn respond_upload(id: RequestId, _: PreferencesRoot, _: bool) -> Response {
+    unavailable(id)
+}
+
+/// Check for an upload override without revealing the address.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = UPLOAD_PREFERENCE, responses(
+    (status = 200, description = "Stored override status", body = UploadPreference),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn read_upload_preference(
+    Extension(id): Extension<RequestId>,
+    Extension(root): Extension<PreferencesRoot>,
+) -> Response {
+    respond_upload(id, root, false).await
+}
+
+/// Clear both the current and legacy upload overrides.
+#[cfg_attr(feature = "openapi", utoipa::path(delete, path = UPLOAD_PREFERENCE, responses(
+    (status = 204, description = "Upload overrides cleared"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn reset_upload_preference(
+    Extension(id): Extension<RequestId>,
+    Extension(root): Extension<PreferencesRoot>,
+) -> Response {
+    respond_upload(id, root, true).await
 }

@@ -66,8 +66,11 @@ async fn capabilities(
         supported_features: OPERATIONS
             .iter()
             .filter(|(path, name)| match *path {
-                WEB_SETTINGS => root
-                    .directory(*name == stringify!(update_preferences))
+                WEB_SETTINGS | UPLOAD_PREFERENCE => root
+                    .directory(matches!(
+                        *name,
+                        stringify!(update_preferences) | stringify!(reset_upload_preference)
+                    ))
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 _ => true,
@@ -222,6 +225,8 @@ routes!(
     patch SETTING_VALUE => update_setting: Maintenance,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
+    get UPLOAD_PREFERENCE => read_upload_preference: Read,
+    delete UPLOAD_PREFERENCE => reset_upload_preference: Maintenance,
     get JOBS => list_jobs: Read,
     get JOB => get_job: Read,
     post CANCEL_JOB => cancel_job: Maintenance,
