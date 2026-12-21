@@ -14,6 +14,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'openpilot/selfdrive/carrot/carrot_navi_cereal.py', 'openpilot/selfdrive/carrot/deceleration_source.py',
          'openpilot/selfdrive/carrot/signal_display.py', 'openpilot/selfdrive/carrot/signal_mode.py',
          'openpilot/selfdrive/carrot/lead_brake_lights.py',
+         'openpilot/selfdrive/carrot/cruise_display.py', 'openpilot/selfdrive/car/parallax_auto.py',
          'openpilot/selfdrive/navigation/preview.py',
          'openpilot/selfdrive/controls/lib', 'openpilot/selfdrive/modeld/constants.py',
          'openpilot/selfdrive/modeld/parallax', 'openpilot/selfdrive/modeld/parse_model_outputs.py',

@@ -188,6 +188,63 @@ def test_hud_renderer_has_no_subsection_profiling():
   )
 
 
+def test_big_ui_carrot_text_color_and_fallback(hud_module, monkeypatch):
+  from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+
+  module, ui = hud_module
+  renderer = object.__new__(module.HudRenderer)
+  renderer._debug_speed_panel = False
+  renderer._font_display = None
+  renderer._draw_round_box = lambda *args, **kwargs: None
+  renderer._gps_has_fix = lambda: False
+  renderer._get_cruise_gap = renderer._get_active_carrot = renderer._get_nav_path_vertex_count = lambda: 0
+  renderer._get_gear_text = lambda: "D"
+  texts = []
+  monkeypatch.setattr(module, "draw_text_ui_style", lambda text, x, y, size, color, **kw: texts.append((text, color)))
+
+  class SM(dict):
+    pass
+
+  cs = SimpleNamespace(parallaxAutoState=READY, carrotCruise=0, softHoldActive=False, brakeHoldActive=False)
+  actuators = SimpleNamespace(parallaxActive=True)
+  sm = ui.sm = SM(carState=cs, carControl=SimpleNamespace(actuators=actuators), longitudinalPlan=SimpleNamespace(myDrivingMode=1))
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = sm.valid.copy()
+
+  def label():
+    texts.clear()
+    renderer._draw_carrot_lower_status(100, 100)
+    return texts[0]
+
+  gray = ("Carrot", module.rl.Color(180, 180, 180, 230))
+  green = ("Carrot", module.rl.Color(0, 255, 0, 230))
+  assert label() == gray
+  for section in REQUESTS:
+    cs.parallaxAutoState = section
+    actuators.parallaxActive = False
+    assert label() == gray
+    actuators.parallaxActive = True
+    assert label() == green
+    for flags in (sm.alive, sm.valid):
+      flags["carControl"] = False
+      assert label() == gray
+      flags["carControl"] = True
+      flags["carState"] = False
+      assert label()[0] == "eco"
+      flags["carState"] = True
+  cs.carrotCruise = 1
+  cs.parallaxAutoState = OFF
+  assert label()[0] == "eco"
+  cs.parallaxAutoState = 0
+  assert label() == green
+  for hold in ("softHoldActive", "brakeHoldActive"):
+    setattr(cs, hold, True)
+    assert label()[0] == "eco"
+    setattr(cs, hold, False)
+  cs.carrotCruise = 0
+  assert label() == ("eco", module.rl.WHITE)
+
+
 def test_initial_cruise_gap_preserves_legacy_fallback(hud_module):
   module, _ = hud_module
 

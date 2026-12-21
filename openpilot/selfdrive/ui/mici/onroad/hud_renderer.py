@@ -18,7 +18,8 @@ from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
-from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+from openpilot.selfdrive.car.parallax_auto import OFF
+from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
@@ -1119,14 +1120,9 @@ class HudRenderer(Widget):
     section = getattr(carState, 'parallaxAutoState', 0)
     if section == OFF or not (sm.valid['carState'] and sm.alive['carState']):
       return "", rl.BLANK
-    if section == READY or section in REQUESTS:
-      # A requested section alone does not mean the controller used the prediction.
-      if (section in REQUESTS and sm.valid['carControl'] and sm.alive['carControl']
-          and sm['carControl'].actuators.parallaxActive):
-        return "Carrot", rl.Color(0, 255, 0, 230)
-      return "Carrot", rl.Color(180, 180, 180, 230)
-    if carState.carrotCruise:
-      return "Carrot", rl.Color(0, 255, 0, 230)
+    color = carrot_cruise_color(sm)
+    if color is not None:
+      return "Carrot", rl.Color(*color)
 
     try:
       mode_val = int(ui_state.sm["longitudinalPlan"].myDrivingMode)

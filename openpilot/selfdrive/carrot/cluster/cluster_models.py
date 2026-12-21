@@ -485,6 +485,7 @@ class ClusterUiState:
     display_speed_kph: float | None = None
     traffic_state: int = 0
     driving_mode: int | None = None
+    carrot_cruise_color: tuple[int, int, int, int] | None = None
     git_status: GitBranchStatus | None = None
     actual_fps: float | None = None
     cluster_core_usage_text: str | None = None
