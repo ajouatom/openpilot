@@ -2,6 +2,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Serial,
   [Parameter(Mandatory=$true)][string]$Apk,
   [Parameter(Mandatory=$true)][string]$DebugKeystore,
+  [switch]$BackOnly,
   [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
   [string]$Jdk = 'C:/Program Files/Java/jdk-23'
 )
@@ -19,15 +20,19 @@ $manifest=@'
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
 <application android:label="CarrotAssist recovery test" />
 <instrumentation android:name="me.shind0.carrotweb.RecoveryInstrumentation" android:targetPackage="me.shind0.carrotweb" />
+<instrumentation android:name="me.shind0.carrotweb.BackInstrumentation" android:targetPackage="me.shind0.carrotweb" />
 </manifest>
 '@
 [IO.File]::WriteAllText("$build/AndroidManifest.xml",$manifest)
 $sources=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.java' -Recurse | ForEach-Object FullName)
-& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -d "$build/classes" @sources "$PSScriptRoot/tests/RecoveryInstrumentation.java"
+# Only package the instrumentation. App classes must come from the installed APK.
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -d "$build/app" @sources
+Check 'Compile app classpath'
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -classpath "$build/app" -d "$build/classes" "$PSScriptRoot/tests/RecoveryInstrumentation.java" "$PSScriptRoot/tests/BackInstrumentation.java"
 Check 'Compile instrumentation'
 & "$Jdk/bin/jar.exe" cf "$build/classes.jar" -C "$build/classes" .
 Check 'Package test classes'
-& "$bin/d8.bat" --lib $platform --min-api 26 --output "$build/dex" "$build/classes.jar"
+& "$bin/d8.bat" --lib $platform --classpath "$build/app" --min-api 26 --output "$build/dex" "$build/classes.jar"
 Check 'Dex tests'
 & "$bin/aapt2.exe" link -I $platform --manifest "$build/AndroidManifest.xml" -o "$build/unsigned.apk"
 Check 'Test APK'
@@ -41,6 +46,13 @@ Check 'Sign tests'
 Check 'Install target'
 & $adb -s $Serial install -r "$build/test.apk"
 Check 'Install instrumentation'
+$back=& $adb -s $Serial shell am instrument -w me.shind0.carrotweb.recoverytest/me.shind0.carrotweb.BackInstrumentation
+$back
+if ($LASTEXITCODE -ne 0 -or "$back" -notmatch 'System Back checks passed') { throw 'System Back test failed' }
+$picker=& $adb -s $Serial shell am instrument -w -e picker yes me.shind0.carrotweb.recoverytest/me.shind0.carrotweb.BackInstrumentation
+$picker
+if ($LASTEXITCODE -ne 0 -or "$picker" -notmatch 'Picker Back checks passed') { throw 'Device picker Back test failed' }
+if ($BackOnly) { return }
 $result=& $adb -s $Serial shell am instrument -w me.shind0.carrotweb.recoverytest/me.shind0.carrotweb.RecoveryInstrumentation
 $result
 if ($LASTEXITCODE -ne 0 -or "$result" -notmatch 'Recovery WebView checks passed:') { throw 'WebView recovery test failed' }

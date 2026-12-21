@@ -1,5 +1,18 @@
 # CarrotAssist Android public beta
 
+In 0.2.13, the phone's Back button and edge gesture take one step through
+Carrot Web history, including dialogs, search panels, setting details and menus
+that share one URL. Only entries for the selected device are eligible. Back at
+the first screen closes the activity. If you chose from multiple devices, it
+returns to the device picker first without automatically reopening a device.
+The search icon still starts a fresh search.
+
+On a disposable emulator, `test-recovery.ps1 -BackOnly` (with the same serial,
+APK and signing key arguments as below) exercises system Back, legacy dispatch,
+same-URL navigation, a forward history branch, the blank staging page, the
+multi-device picker and final exit. It also checks a screen-edge swipe when
+gesture navigation is enabled.
+
 Version 0.2.12 connects file backup/restore and QR image saving/selection to Android's
 document picker. Select a destination to save JSON or PNG; cancellation writes nothing.
 The QR Camera button opens the phone camera and decodes the returned full-size photo

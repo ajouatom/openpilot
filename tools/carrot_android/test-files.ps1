@@ -24,11 +24,14 @@ $manifest=@'
 '@
 [IO.File]::WriteAllText("$build/AndroidManifest.xml",$manifest)
 $sources=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.java' -Recurse | ForEach-Object FullName)
-& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -d "$build/classes" @sources "$PSScriptRoot/tests/FilesInstrumentation.java"
+# Only package the instrumentation. App classes must come from the installed APK.
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -d "$build/app" @sources
+Check 'Compile app classpath'
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$platform;$bin/core-lambda-stubs.jar" -classpath "$build/app" -d "$build/classes" "$PSScriptRoot/tests/FilesInstrumentation.java"
 Check 'Compile instrumentation'
 & "$Jdk/bin/jar.exe" cf "$build/classes.jar" -C "$build/classes" .
 Check 'Package test classes'
-& "$bin/d8.bat" --lib $platform --min-api 26 --output "$build/dex" "$build/classes.jar"
+& "$bin/d8.bat" --lib $platform --classpath "$build/app" --min-api 26 --output "$build/dex" "$build/classes.jar"
 Check 'Dex tests'
 & "$bin/aapt2.exe" link -I $platform --manifest "$build/AndroidManifest.xml" -o "$build/unsigned.apk"
 Check 'Test APK'
@@ -57,6 +60,8 @@ if ($UpgradeFrom) {
   $seed=& $adb -s $Serial shell am instrument -w -e upgrade seed me.shind0.carrotweb.filestest/me.shind0.carrotweb.FilesInstrumentation
   $seed
   if ("$seed" -notmatch 'Upgrade storage seed passed') { throw 'Upgrade storage seeding failed' }
+  $before=& $adb -s $Serial shell am instrument -w -e upgrade check me.shind0.carrotweb.filestest/me.shind0.carrotweb.FilesInstrumentation
+  if ("$before" -notmatch 'Upgrade storage check passed') { throw 'Storage not persisted before upgrade' }
   & $adb -s $Serial install -r $Apk
   Check 'Upgrade APK without clearing app data'
   $verify=& $adb -s $Serial shell am instrument -w -e upgrade check me.shind0.carrotweb.filestest/me.shind0.carrotweb.FilesInstrumentation
