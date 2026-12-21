@@ -1,7 +1,9 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
+export { sessionFetch, type SessionCredentials } from './session.ts';
 export type { operations, paths } from './schema.ts';
+export type SessionInfo = components['schemas']['SessionInfo'];
 export type Health = components['schemas']['Health'];
 export type Capabilities = components['schemas']['Capabilities'];
 export type ApiError = components['schemas']['ApiError'];

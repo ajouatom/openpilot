@@ -54,6 +54,12 @@ async function exercise(cwd, port, signal) {
     };
     checkId(response);
     checkId(meta);
+    const session = await request('/api/v1/session');
+    assert.equal(session.status, 401);
+    assert.equal(session.headers.get('www-authenticate'), 'Bearer');
+    assert.equal(session.headers.get('set-cookie'), null);
+    assert.equal((await session.json()).code, 'UNAUTHORIZED');
+    checkId(session);
     for (const [path, method, status, code] of [
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],

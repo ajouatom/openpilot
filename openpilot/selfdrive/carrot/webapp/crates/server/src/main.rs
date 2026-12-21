@@ -41,8 +41,9 @@ async fn main() -> io::Result<()> {
     let port = port(env::args().skip(1)).map_err(io::Error::other)?;
     let stop = shutdown()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    println!("listening http://{}", listener.local_addr()?);
-    axum::serve(listener, http::router())
+    let bound = listener.local_addr()?;
+    println!("listening http://{bound}");
+    axum::serve(listener, http::router(http::Access::new(bound)))
         .with_graceful_shutdown(stop)
         .await
 }

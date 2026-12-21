@@ -63,6 +63,66 @@
           }
         }
       }
+    },
+    "/api/v1/session": {
+      "get": {
+        "tags": [],
+        "summary": "Inspect the current session without returning its credentials.",
+        "operationId": "session",
+        "responses": {
+          "200": {
+            "description": "Current session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Revoke only the calling session. Requires the exact browser origin.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Session revoked"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [],
+            "csrf": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -168,6 +228,7 @@
         "type": "string",
         "enum": [
           "INVALID_REQUEST",
+          "UNAUTHORIZED",
           "FORBIDDEN",
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
@@ -186,6 +247,42 @@
             "type": "string"
           }
         }
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "reader",
+          "admin"
+        ]
+      },
+      "SessionInfo": {
+        "type": "object",
+        "description": "Authentication status only. No credentials, private identity or device data.",
+        "required": [
+          "role",
+          "expires_in_seconds"
+        ],
+        "properties": {
+          "expires_in_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "csrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Carrot-CSRF"
       }
     }
   }

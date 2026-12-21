@@ -27,12 +27,29 @@ pub struct Capabilities {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     InvalidRequest,
+    Unauthorized,
     Forbidden,
     NotFound,
     MethodNotAllowed,
     UnknownToolAction,
     Unavailable,
     PartialFailure,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Reader,
+    Admin,
+}
+
+/// Authentication status only. No credentials, private identity or device data.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionInfo {
+    pub role: Role,
+    pub expires_in_seconds: u64,
 }
 
 #[derive(Serialize, Deserialize)]

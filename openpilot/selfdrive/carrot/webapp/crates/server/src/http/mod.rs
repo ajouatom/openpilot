@@ -1,3 +1,5 @@
+mod access;
+pub use access::{Access, Credentials, Policy, VehicleState};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::{
@@ -6,9 +8,9 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get},
 };
-use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION};
+use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION, SessionInfo};
 
 const BUILD_ID: &str = match option_env!("CARROT_WEB_BUILD_ID") {
     Some(id) => id,
@@ -16,6 +18,7 @@ const BUILD_ID: &str = match option_env!("CARROT_WEB_BUILD_ID") {
 };
 const HEALTH: &str = "/api/v1/health";
 const CAPABILITIES: &str = "/api/v1/capabilities";
+const SESSION: &str = "/api/v1/session";
 
 /// Process liveness only. This does not indicate device readiness.
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = HEALTH, responses(
@@ -39,6 +42,25 @@ async fn capabilities() -> Json<Capabilities> {
         server_build_id: BUILD_ID.into(),
         supported_features: OPERATIONS.iter().map(|name| (*name).to_owned()).collect(),
     })
+}
+
+/// Inspect the current session without returning its credentials.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = SESSION, security(("bearer" = [])), responses(
+    (status = 200, description = "Current session", body = SessionInfo),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+async fn session(Extension(info): Extension<SessionInfo>) -> Json<SessionInfo> {
+    Json(info)
+}
+
+/// Revoke only the calling session. Requires the exact browser origin.
+#[cfg_attr(feature = "openapi", utoipa::path(delete, path = SESSION,
+    security(("bearer" = [], "csrf" = [])), responses(
+    (status = 204, description = "Session revoked"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+async fn sign_out() -> StatusCode {
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Clone, Copy)]
@@ -88,7 +110,7 @@ async fn method_not_allowed(Extension(id): Extension<RequestId>) -> Response {
 
 // Keep discovery, routing and the build-only OpenAPI exporter in lockstep.
 macro_rules! routes {
-    ($($method:ident $path:ident => $handler:ident),+ $(,)?) => {
+    ($($method:ident $path:ident => $handler:ident : $policy:ident),+ $(,)?) => {
         const OPERATIONS: &[&str] = &[$(stringify!($handler)),+];
 
         #[cfg(feature = "openapi")]
@@ -96,16 +118,21 @@ macro_rules! routes {
         #[openapi(info(title = "Carrot Web"), paths($($handler),+))]
         pub struct ApiDoc;
 
-        fn api() -> Router {
-            Router::new()$(.route($path, $method($handler)))+
+        fn api(access: Access) -> Router {
+            Router::new()$(.route($path, access.guard(Policy::$policy, $method($handler))))+
         }
     };
 }
 
-routes!(get HEALTH => health, get CAPABILITIES => capabilities);
+routes!(
+    get HEALTH => health: Public,
+    get CAPABILITIES => capabilities: Public,
+    get SESSION => session: Read,
+    delete SESSION => sign_out: Revoke,
+);
 
-pub fn router() -> Router {
-    api()
+pub fn router(access: Access) -> Router {
+    api(access)
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
         .layer(middleware::from_fn(response_headers))
