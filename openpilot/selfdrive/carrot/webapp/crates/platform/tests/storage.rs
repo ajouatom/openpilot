@@ -1,11 +1,13 @@
 #![cfg(unix)]
 
+use carrot_platform::transfer::{Transfer, TransferError};
 use carrot_platform::{
     BRIGHTNESS_KEY, Params, ReadError, UploadKey, VehicleContext, WebSettings, WriteError,
 };
 use rustix::fs::{FlockOperation, flock};
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,6 +31,95 @@ impl Drop for TempRoot {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn file_transfer_checks_limits_identity_and_paths_before_publishing() {
+    let root = TempRoot::new();
+    let source = root.0.join("source");
+    let bytes = vec![7; 150_000];
+    fs::write(&source, &bytes).unwrap();
+    symlink("source", root.0.join("link")).unwrap();
+    let len = bytes.len() as u64;
+    let open = || Transfer::open(&root.0, "source", len).unwrap();
+    for name in ["link", "../source", "."] {
+        assert!(matches!(
+            Transfer::open(&root.0, name, len),
+            Err(TransferError::Source(ReadError::InvalidPath))
+        ));
+    }
+    assert!(matches!(
+        Transfer::open(&root.0, "source", len - 1),
+        Err(TransferError::TooLarge)
+    ));
+    assert_eq!(
+        open().save_new(&root.0, "../copy", |_| true),
+        Err(TransferError::Io(ErrorKind::InvalidInput))
+    );
+
+    let mut replaced = false;
+    let result = open().save_new(&root.0, "copy", |p| {
+        if !replaced && p.copied > 0 && p.copied < p.total {
+            fs::rename(&source, root.0.join("old")).unwrap();
+            fs::write(&source, &bytes).unwrap();
+            replaced = true;
+        }
+        true
+    });
+    assert!(replaced);
+    assert_eq!(result, Err(TransferError::Changed));
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 3);
+    assert!(!root.0.join("copy").exists());
+
+    // An in-place write can keep the original inode and byte length.
+    let snapshot = open();
+    let file = fs::File::options().write(true).open(&source).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(
+        snapshot.save_new(&root.0, "copy", |_| true),
+        Err(TransferError::Changed)
+    );
+
+    let mut progress = Vec::new();
+    open()
+        .save_new(&root.0, "copy", |p| {
+            assert_eq!(p.total, len);
+            progress.push(p.copied);
+            true
+        })
+        .unwrap();
+    assert!(progress.is_sorted());
+    assert_eq!(progress.last(), Some(&len));
+    assert_eq!(fs::read(root.0.join("copy")).unwrap(), bytes);
+    assert_eq!(fs::read(root.0.join("old")).unwrap(), bytes);
+}
+
+#[test]
+fn incomplete_or_cancelled_bodies_leave_no_temporary_files_or_overwrites() {
+    let root = TempRoot::new();
+    let destination = root.0.join("backup");
+    fs::write(&destination, b"original").unwrap();
+    let body = |len| Transfer::incoming(&b"test"[..], len, 5);
+    assert!(matches!(body(6), Err(TransferError::TooLarge)));
+    for len in [0, 3, 5] {
+        assert_eq!(
+            body(len).unwrap().save_new(&root.0, "backup", |_| true),
+            Err(TransferError::LengthMismatch)
+        );
+    }
+    assert_eq!(
+        body(4).unwrap().save_new(&root.0, "backup", |_| true),
+        Err(TransferError::Io(ErrorKind::AlreadyExists))
+    );
+    assert_eq!(
+        body(4)
+            .unwrap()
+            .save_new(&root.0, "new", |p| p.copied < p.total),
+        Err(TransferError::Cancelled)
+    );
+    assert_eq!(fs::read(destination).unwrap(), b"original");
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
 }
 
 #[test]

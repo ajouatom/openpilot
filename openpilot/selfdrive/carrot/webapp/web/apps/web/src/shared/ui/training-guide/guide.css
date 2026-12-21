@@ -6,4 +6,8 @@
     max-height: 55dvh;
     object-fit: contain;
   }
+  .device-guide--loading {
+    display: grid;
+    place-items: center;
+  }
 }

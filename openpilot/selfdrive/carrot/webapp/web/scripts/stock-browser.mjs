@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { labels } from '../apps/web/src/device/stock/labels.ts';
 
 const device = '/api/v1/device/';
@@ -28,7 +28,8 @@ export function stockTrial() {
   return {
     features: ['get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page'],
     calls,
-    respond(route, path) {
+    nextGuide: {},
+    async respond(route, path) {
       const request = route.request();
       const method = request.method();
       calls.push(method + ' ' + path.slice(device.length));
@@ -44,8 +45,13 @@ export function stockTrial() {
         ipv4: '192.0.2.15', networks: [{ ssid: 'Test station', security: 'WPA2', signal: 75, connected: true }],
       } });
       assert.match(path, /^\/api\/v1\/device\/guide\/[12]$/);
+      assert.equal(request.resourceType(), 'fetch');
+      const { hold, contentType = 'image/png' } = this.nextGuide;
+      this.nextGuide = {};
+      if (hold) await hold;
       const image = new URL('../../../../assets/training/step' + (Number(path.at(-1)) - 1) + '.png', import.meta.url);
-      return route.fulfill({ path: fileURLToPath(image), contentType: 'image/png' });
+      const body = await readFile(image);
+      return route.fulfill({ body, contentType, headers: { 'content-length': String(body.length) } });
     },
   };
 }
@@ -72,7 +78,28 @@ export async function checkStock(page, base, trial, checkAccessibility) {
   const guidePage = async number => {
     const image = dialog.getByRole('img', { name: t.dvImage.replace('{page}', number) });
     await image.evaluate(img => img.decode());
-    assert.equal(await image.evaluate(img => new URL(img.currentSrc).pathname), device + 'guide/' + number);
+    assert.equal(trial.calls.at(-1), 'GET guide/' + number);
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+  };
+  const cancelNextPage = async leave => {
+    const gate = Promise.withResolvers();
+    trial.nextGuide = { hold: gate.promise };
+    try {
+      const [request] = await Promise.all([
+        page.waitForRequest(base + device + 'guide/2'),
+        action(t.dvNext).click(),
+      ]);
+      await dialog.getByText(t.loading, { exact: true }).waitFor();
+      assert.equal(await dialog.getByRole('img').count(), 0);
+      const [failed] = await Promise.all([
+        // A later transport timeout must not count as a navigation cancellation.
+        page.waitForEvent('requestfailed', { predicate: candidate => candidate === request, timeout: 2500 }),
+        leave(),
+      ]);
+      assert.match(failed.failure().errorText, /ABORTED/);
+    } finally {
+      gate.resolve();
+    }
   };
   assert.equal(await category.innerText(), t.dvDevice);
   await checkLayout();
@@ -80,15 +107,23 @@ export async function checkStock(page, base, trial, checkAccessibility) {
   await panel.getByRole('button', { name: t.dvGuide }).click();
   await guidePage(1);
   assert.ok(await action(t.dvPrevious).isDisabled());
+  await cancelNextPage(() => action(t.dvPrevious).click());
+  await guidePage(1);
+  trial.nextGuide = { contentType: 'text/plain' };
   await action(t.dvNext).click();
+  await dialog.getByRole('alert').filter({ hasText: t.dvImageError }).waitFor();
+  await action(t.retry).click();
   await guidePage(2);
   const content = dialog.getByRole('region', { name: t.dvGuide });
   await content.focus();
   assert.ok(await content.evaluate(el => document.activeElement === el));
   await checkLayout();
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+    path: resolve(process.env.CARROT_SCREENSHOTS, 'guide-' + page.viewportSize().width + '.png'),
+  });
   await action(t.dvPrevious).click();
   await guidePage(1);
-  await page.keyboard.press('Escape');
+  await cancelNextPage(() => page.keyboard.press('Escape'));
   await dialog.waitFor({ state: 'hidden' });
   await panel.getByRole('button', { name: t.dvCalibration }).click();
   await dialog.getByText(t.calibrated).waitFor();

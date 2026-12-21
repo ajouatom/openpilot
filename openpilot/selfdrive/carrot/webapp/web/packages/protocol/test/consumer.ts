@@ -1,5 +1,6 @@
 import type { ApiError, Capabilities, GitChange, Health, Job, paths } from '@carrot/protocol';
-import { apiJson, protocolVersion } from '@carrot/protocol';
+import { apiJson, guidePageBlob, protocolVersion } from '@carrot/protocol';
+import { apiBlob } from '../src/http.ts';
 
 type Responses = paths['/api/v1/capabilities']['get']['responses'];
 export const health = { server_build_id: 'test' } satisfies Health;
@@ -44,6 +45,11 @@ function checkRequests(body: GitChange) {
   apiJson('post', '/api/v1/system/update/apply', { body, expectedStatus: 202 });
   // @ts-expect-error Binary endpoints cannot be read as JSON.
   apiJson('get', '/api/v1/device/guide/{page}', { path: { page: 1 } });
+  const page: Promise<Image> = guidePageBlob(1, new AbortController().signal);
+  // @ts-expect-error JSON endpoints cannot be read as files.
+  apiBlob('/api/v1/capabilities', {});
+  // @ts-expect-error A guide request needs a numeric page.
+  apiBlob('/api/v1/device/guide/{page}', { path: { page: '1' } });
   // @ts-expect-error Profile lookup needs an ID.
   apiJson('get', '/api/v1/settings/profiles/{id}', {});
   // @ts-expect-error The settings value endpoint does not accept POST.

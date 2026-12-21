@@ -75,7 +75,8 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     assert_eq!(headers[header::CACHE_CONTROL], REVALIDATE);
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
-    assert!(csp.contains("script-src 'self'") && !csp.contains("unsafe-inline"));
+    assert!(csp.contains("img-src 'self' blob:;"));
+    assert!(csp.contains("script-src 'self';") && !csp.contains("unsafe-inline"));
     assert_eq!(
         send(&app, request("GET", "/intro/review"), 200).await.1,
         "intro"

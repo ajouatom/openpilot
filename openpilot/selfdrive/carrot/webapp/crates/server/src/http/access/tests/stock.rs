@@ -173,9 +173,16 @@ async fn stock_reads_limit_params_and_serve_host_network_and_one_based_guide_pag
         assert_eq!(response.status(), StatusCode::OK);
         assert!(!response.headers()["x-request-id"].is_empty());
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            bytes.len().to_string()
+        );
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], bytes);
     }
+    // Startup validation must not authorize unrelated data swapped in later.
+    fs::write(training.join("step0.png"), b"not a PNG").unwrap();
+    send(&app, page("1"), StatusCode::SERVICE_UNAVAILABLE).await;
     for n in ["0", "3"] {
         send(&app, page(n), StatusCode::NOT_FOUND).await;
     }

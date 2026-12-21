@@ -318,6 +318,71 @@ mod disk {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn transfer_failures_and_unacknowledged_bytes_never_become_durable_successes() {
+        use carrot_platform::transfer::{Transfer, TransferError};
+        use std::io::ErrorKind;
+
+        let root = TempDir::new();
+        let store = JobStore::open(&root.0).unwrap();
+        let source = root.0.join("log");
+        fs::write(&source, b"original").unwrap();
+        let work = |key| Submission {
+            cancelable: true,
+            ..single(key)
+        };
+        let submitted = store.submit_bound(work(1), [1; 32]).unwrap();
+        let id = &submitted.job.job_id;
+        store.start_bound(id).unwrap();
+        let duplicate = store.submit_bound(work(1), [1; 32]).unwrap();
+        assert!(!duplicate.created);
+        assert_eq!(&duplicate.job.job_id, id);
+        assert_eq!(
+            store.submit_bound(work(1), [2; 32]),
+            Err(JobError::Conflict)
+        );
+
+        // A real ENOSPC without filling the host filesystem.
+        let mut full = fs::File::options().write(true).open("/dev/full").unwrap();
+        let transfer = || Transfer::open(&root.0, "log", 8).unwrap();
+        assert_eq!(
+            transfer().copy_to(&mut full, |_| true),
+            Err(TransferError::Io(ErrorKind::StorageFull))
+        );
+        store.finish(id, 0, 1).unwrap();
+        let cancel = store.submit_bound(work(2), [2; 32]).unwrap().job.job_id;
+        store.start_bound(&cancel).unwrap();
+        let result = transfer().save_new(&root.0, "copy", |progress| {
+            if progress.copied > 0 {
+                store.request_cancel(&cancel).unwrap();
+            }
+            store.get(&cancel).unwrap().status == JobStatus::Running
+        });
+        assert_eq!(result, Err(TransferError::Cancelled));
+        store.confirm_cancel(&cancel).unwrap();
+        assert!(!root.0.join("copy").exists());
+
+        let pending = store.submit_bound(work(3), [3; 32]).unwrap().job.job_id;
+        store.start_bound(&pending).unwrap();
+        transfer().save_new(&root.0, "copy", |_| true).unwrap();
+        // Process stops after the bytes were written but before a receipt.
+        drop(store);
+        let store = JobStore::open(&root.0).unwrap();
+        for (key, status) in [
+            (1, JobStatus::Failed),
+            (2, JobStatus::Canceled),
+            (3, JobStatus::Interrupted),
+        ] {
+            let replay = store.submit_bound(work(key), [key as u8; 32]).unwrap();
+            assert!(!replay.created);
+            assert_eq!(replay.job.status, status);
+            assert_eq!(replay.job.succeeded, 0);
+        }
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        assert_eq!(fs::read(root.0.join("copy")).unwrap(), b"original");
+    }
+
     #[test]
     fn read_only_captures_active_and_finished_jobs_without_recovery_or_publication() {
         let root = TempDir::new();

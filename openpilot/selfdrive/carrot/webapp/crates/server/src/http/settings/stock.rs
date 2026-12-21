@@ -147,7 +147,14 @@ pub(in crate::http) async fn get_guide_page(
         if !(1..=guide.pages).contains(&number) {
             return request_error(id, ErrorCode::NotFound);
         }
-        match tokio::task::spawn_blocking(move || guide.page(number)).await {
+        // Dropping the HTTP future closes the receiver. A blocking read only
+        // observes cancellation between chunks, not by aborting its JoinHandle.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            let result = guide.page(number, || !tx.is_closed());
+            let _ = tx.send(result);
+        });
+        match rx.await {
             Ok(Ok(bytes)) => GuidePng(bytes).into_response(),
             _ => request_error(id, ErrorCode::Unavailable),
         }

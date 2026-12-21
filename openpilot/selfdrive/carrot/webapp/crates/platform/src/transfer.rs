@@ -1,0 +1,241 @@
+//! Bounded transfers of one file or one framed input stream. Byte progress is
+//! not an acknowledgement from the recipient or a durable job result.
+use crate::{Directory, ReadError};
+use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, renameat, unlinkat};
+use std::fs::{File, Metadata};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferError {
+    Source(ReadError),
+    TooLarge,
+    LengthMismatch,
+    Changed,
+    Cancelled,
+    Io(ErrorKind),
+}
+
+impl From<io::Error> for TransferError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub copied: u64,
+    pub total: u64,
+}
+
+struct Origin {
+    directory: Directory,
+    name: String,
+    initial: Metadata,
+}
+
+impl Origin {
+    fn verify(&self) -> Result<(), TransferError> {
+        let (_, now) = self
+            .directory
+            .open_regular(&self.name)
+            .map_err(|_| TransferError::Changed)?;
+        let before = &self.initial;
+        if before.dev() != now.dev()
+            || before.ino() != now.ino()
+            || before.len() != now.len()
+            || before.mtime() != now.mtime()
+            || before.mtime_nsec() != now.mtime_nsec()
+            || before.ctime() != now.ctime()
+            || before.ctime_nsec() != now.ctime_nsec()
+        {
+            return Err(TransferError::Changed);
+        }
+        Ok(())
+    }
+}
+
+pub struct Transfer<R> {
+    input: R,
+    total: u64,
+    origin: Option<Origin>,
+}
+
+impl Transfer<File> {
+    /// Open a single filename under a trusted root. Keep both descriptors
+    /// pinned until the final check, including when the path is replaced.
+    pub fn open(root: &Path, name: &str, limit: u64) -> Result<Self, TransferError> {
+        Self::open_at(
+            Directory::open(root).map_err(TransferError::Source)?,
+            name,
+            limit,
+        )
+    }
+
+    pub(crate) fn open_at(
+        directory: Directory,
+        name: &str,
+        limit: u64,
+    ) -> Result<Self, TransferError> {
+        let (file, initial) = directory
+            .open_regular(name)
+            .map_err(TransferError::Source)?;
+        let mut transfer = Self::incoming(file, initial.len(), limit)?;
+        transfer.origin = Some(Origin {
+            directory,
+            name: name.into(),
+            initial,
+        });
+        Ok(transfer)
+    }
+}
+
+impl<R: Read> Transfer<R> {
+    /// The caller supplies one delimited body with its own EOF, not a raw socket.
+    pub fn incoming(input: R, total: u64, limit: u64) -> Result<Self, TransferError> {
+        if total > limit {
+            return Err(TransferError::TooLarge);
+        }
+        Ok(Self {
+            input,
+            total,
+            origin: None,
+        })
+    }
+
+    /// The callback can see the same count again while checking for cancellation.
+    /// Return false to stop. A sink may have received a
+    /// prefix on error, so callers must abandon any incomplete response.
+    pub fn copy_to(
+        mut self,
+        output: &mut impl Write,
+        mut proceed: impl FnMut(Progress) -> bool,
+    ) -> Result<(), TransferError> {
+        self.copy(output, &mut proceed)?;
+        output.flush()?;
+        self.verify(proceed)
+    }
+
+    /// Only create new files. If publication succeeded but directory sync
+    /// failed, recheck the destination before retrying or recording success.
+    pub fn save_new(
+        mut self,
+        root: &Path,
+        name: &str,
+        mut proceed: impl FnMut(Progress) -> bool,
+    ) -> Result<(), TransferError> {
+        let directory = Directory::open(root).map_err(TransferError::Source)?;
+        let mut staged = Staged::new(&directory, name)?;
+        self.copy(&mut staged.file, &mut proceed)?;
+        staged.file.sync_all()?;
+        self.verify(proceed)?;
+        if !staged.publish(false)? {
+            return Err(TransferError::Io(ErrorKind::AlreadyExists));
+        }
+        Ok(())
+    }
+
+    fn copy(
+        &mut self,
+        output: &mut impl Write,
+        proceed: &mut impl FnMut(Progress) -> bool,
+    ) -> Result<(), TransferError> {
+        let mut buffer = vec![0; self.total.clamp(1, 64 * 1024) as usize];
+        let mut progress = Progress {
+            copied: 0,
+            total: self.total,
+        };
+        loop {
+            if !proceed(progress) {
+                return Err(TransferError::Cancelled);
+            }
+            // Probe one extra byte at the end without forwarding it.
+            let remaining = self.total - progress.copied;
+            let size = remaining.clamp(1, buffer.len() as u64) as usize;
+            let count = match self.input.read(&mut buffer[..size]) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 && remaining == 0 {
+                return Ok(());
+            }
+            if count == 0 || remaining == 0 {
+                return Err(TransferError::LengthMismatch);
+            }
+            output.write_all(&buffer[..count])?;
+            progress.copied += count as u64;
+        }
+    }
+
+    fn verify(&self, mut proceed: impl FnMut(Progress) -> bool) -> Result<(), TransferError> {
+        if !proceed(Progress {
+            copied: self.total,
+            total: self.total,
+        }) {
+            return Err(TransferError::Cancelled);
+        }
+        if let Some(origin) = &self.origin {
+            origin.verify()?;
+        }
+        Ok(())
+    }
+}
+
+/// Only the exclusively created temporary name belongs to this write.
+pub(crate) struct Staged<'a> {
+    directory: &'a Directory,
+    name: &'a str,
+    temp: Option<String>,
+    pub(crate) file: File,
+}
+
+impl<'a> Staged<'a> {
+    pub(crate) fn new(directory: &'a Directory, name: &'a str) -> io::Result<Self> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let nonce = getrandom::u64().map_err(|_| ErrorKind::Other)?;
+        let temp = format!(".{name}.{nonce:016x}.tmp");
+        let flags =
+            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
+        let file = openat(&directory.0, &temp, flags, Mode::RUSR | Mode::WUSR)?;
+        Ok(Self {
+            directory,
+            name,
+            temp: Some(temp),
+            file: file.into(),
+        })
+    }
+
+    /// Call after syncing and validating the staged contents.
+    pub(crate) fn publish(mut self, replace: bool) -> io::Result<bool> {
+        let dir = &self.directory.0;
+        let temp = self.temp.as_deref().expect("staged file is unpublished");
+        let created = if replace {
+            renameat(dir, temp, dir, self.name)?;
+            true
+        } else {
+            let linked = match linkat(dir, temp, dir, self.name, AtFlags::empty()) {
+                Ok(()) => true,
+                Err(rustix::io::Errno::EXIST) => false,
+                Err(error) => return Err(error.into()),
+            };
+            unlinkat(dir, temp, AtFlags::empty())?;
+            linked
+        };
+        self.temp = None;
+        dir.sync_all()?;
+        Ok(created)
+    }
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        if let Some(temp) = &self.temp
+            && unlinkat(&self.directory.0, temp, AtFlags::empty()).is_ok()
+        {
+            let _ = self.directory.0.sync_all();
+        }
+    }
+}

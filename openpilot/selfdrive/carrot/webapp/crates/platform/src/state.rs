@@ -1,7 +1,6 @@
+use crate::transfer::Staged;
 use crate::{Directory, ReadError};
-use rustix::fs::{
-    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, mkdirat, openat, renameat, unlinkat,
-};
+use rustix::fs::{FlockOperation, Mode, flock, mkdirat};
 use rustix::io::Errno;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde_json::value::{RawValue, to_raw_value};
@@ -204,34 +203,10 @@ impl StateFiles {
         bytes: &[u8],
         replace: bool,
     ) -> Result<bool, ReadError> {
-        let dir = self.directory(true)?;
-        // A leftover file from a power loss must not block a future process
-        // that happens to receive the same PID.
-        let nonce = getrandom::u64().map_err(|_| ReadError::Io)?;
-        let temp = format!(".{name}.{nonce:016x}.tmp");
-        let flags =
-            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
-        let mut file = File::from(openat(&dir.0, &temp, flags, Mode::RUSR | Mode::WUSR)?);
-        let result = (|| -> Result<bool, ReadError> {
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            if replace {
-                renameat(&dir.0, &temp, &dir.0, name)?;
-                return Ok(true);
-            }
-            // Hard-link creation is atomic and cannot replace a concurrently
-            // created destination, even if the other process ignores our lock.
-            match linkat(&dir.0, &temp, &dir.0, name, AtFlags::empty()) {
-                Ok(()) => Ok(true),
-                Err(Errno::EXIST) => Ok(false),
-                Err(error) => Err(error.into()),
-            }
-        })();
-        if !replace || result.is_err() {
-            unlinkat(&dir.0, &temp, AtFlags::empty())?;
-        }
-        dir.0.sync_all()?;
-        result
+        let mut staged = Staged::new(self.directory(true)?, name)?;
+        staged.file.write_all(bytes)?;
+        staged.file.sync_all()?;
+        Ok(staged.publish(replace)?)
     }
 }
 

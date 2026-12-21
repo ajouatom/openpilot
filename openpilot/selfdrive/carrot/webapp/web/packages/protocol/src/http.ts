@@ -16,6 +16,7 @@ type Options<O> = { signal?: AbortSignal; timeoutMs?: number }
 type Problem = components['schemas']['ApiError'];
 type Failure = 'http' | 'invalid' | 'network' | 'cancelled' | 'timeout';
 const defaultTimeoutMs = 5000;
+const maxProblemBytes = 1024 * 1024;
 
 export class HttpError extends Error {
   readonly kind: Failure;
@@ -39,11 +40,6 @@ function endpoint(route: keyof paths, params?: Record<string, string | number>) 
   return new URL(path, location.origin);
 }
 
-// Keep image decoding and loading in the browser, separate from JSON requests.
-export function guidePageUrl(page: number) {
-  return endpoint('/api/v1/device/guide/{page}', { page }).href;
-}
-
 export function send(url: URL, method: Method, body?: unknown, signal = AbortSignal.timeout(defaultTimeoutMs)) {
   return fetch(url, {
     method: method.toUpperCase(), signal, mode: 'same-origin', credentials: 'omit',
@@ -52,13 +48,43 @@ export function send(url: URL, method: Method, body?: unknown, signal = AbortSig
   });
 }
 
-async function decode(response: Response, expectedStatus: number) {
+// Check the prefix even when split across chunks and never retain more than the limit.
+async function readBytes(response: Response, signal: AbortSignal, limit: number, signature: number[] = []) {
+  signal.throwIfAborted();
+  if (!response.body) throw new HttpError('invalid', response.status);
+  const bytes = new Uint8Array(limit);
+  const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    let offset = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return bytes.subarray(0, offset);
+      if (value.length > limit - offset) throw new HttpError('invalid', response.status);
+      for (let i = 0; i < value.length && offset + i < signature.length; i++)
+        if (value[i] !== signature[offset + i]) throw new HttpError('invalid', response.status);
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
+
+async function checkResponse(response: Response, expectedStatus: number, signal: AbortSignal) {
   const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
   const { status } = response;
   if (!response.ok) {
     // A proxy can replace or drop the body. The HTTP status still carries the conflict.
     if (mime === 'application/problem+json') {
-      const error = await response.json().catch(() => undefined);
+      const size = Number(response.headers.get('content-length'));
+      const limit = Number.isSafeInteger(size) && size > 0 && !response.headers.has('content-encoding')
+        ? Math.min(size, maxProblemBytes) : maxProblemBytes;
+      const error = await readBytes(response, signal, limit)
+        .then(bytes => JSON.parse(new TextDecoder().decode(bytes))).catch(() => undefined);
       const requestId = response.headers.get('x-request-id');
       if (error?.status === status && typeof error.code === 'string' && typeof error.type === 'string'
         && typeof error.title === 'string' && typeof error.request_id === 'string' && error.request_id
@@ -68,19 +94,17 @@ async function decode(response: Response, expectedStatus: number) {
     throw new HttpError('http', status);
   }
   if (status !== expectedStatus) throw new HttpError('invalid', status);
-  if (status === 204) return;
-  if (mime !== 'application/json') throw new HttpError('invalid', status);
-  return response.json();
+  return mime;
 }
 
-/** One request, including body consumption. A missing reply never authorizes replaying a change. */
-export function apiJson<M extends Method, P extends ApiRoute<M>>(
-  method: M, route: P, options: Options<paths[P][M]>,
-): Promise<Result<paths[P][M]>>;
-export async function apiJson(method: Method, route: keyof paths, options: {
+type RequestOptions = {
   signal?: AbortSignal; timeoutMs?: number; body?: unknown; expectedStatus?: 200 | 202 | 204;
   path?: Record<string, string | number>; query?: Record<string, string | number | boolean>;
-}) {
+};
+
+/** One request, including body consumption. A missing reply never authorizes replaying a change. */
+async function request<T>(method: Method, route: keyof paths, options: RequestOptions,
+  decode: (response: Response, mime: string | undefined, signal: AbortSignal) => Promise<T>) {
   const url = endpoint(route, options.path);
   for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, String(value));
   const controller = new AbortController();
@@ -93,12 +117,16 @@ export async function apiJson(method: Method, route: keyof paths, options: {
   signal.throwIfAborted();
   options.signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(new HttpError('timeout')), options.timeoutMs ?? defaultTimeoutMs);
+  let response: Response | undefined;
   try {
-    const response = await send(url, method, options.body, signal);
-    const data = await decode(response, options.expectedStatus ?? 200);
+    response = await send(url, method, options.body, signal);
+    const mime = await checkResponse(response, options.expectedStatus ?? 200, signal);
+    signal.throwIfAborted();
+    const data = await decode(response, mime, signal);
     signal.throwIfAborted();
     return data;
   } catch (error) {
+    void response?.body?.cancel().catch(() => {});
     signal.throwIfAborted();
     if (error instanceof HttpError) throw error;
     throw new HttpError(error instanceof SyntaxError ? 'invalid' : 'network');
@@ -106,4 +134,44 @@ export async function apiJson(method: Method, route: keyof paths, options: {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', cancel);
   }
+}
+
+export function apiJson<M extends Method, P extends ApiRoute<M>>(
+  method: M, route: P, options: Options<paths[P][M]>,
+): Promise<Result<paths[P][M]>>;
+export function apiJson(method: Method, route: keyof paths, options: RequestOptions) {
+  return request(method, route, options, async (response, mime) => {
+    if (response.status === 204) return;
+    if (mime !== 'application/json') throw new HttpError('invalid', response.status);
+    return response.json();
+  });
+}
+
+type BinaryRoute = {
+  [P in keyof paths]: paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
+}[keyof paths];
+const downloads = {
+  '/api/v1/device/guide/{page}': {
+    mime: 'image/png', maxBytes: 4 * 1024 * 1024, signature: [137, 80, 78, 71, 13, 10, 26, 10],
+  },
+} satisfies {
+  [P in BinaryRoute]: { mime: keyof paths[P]['get']['responses'][200]['content']; maxBytes: number; signature: number[] }
+};
+
+export function apiBlob<P extends BinaryRoute>(route: P, options: Options<paths[P]['get']>): Promise<Blob> {
+  const format = downloads[route];
+  return request('get', route, options, async (response, mime, signal) => {
+    const declared = response.headers.get('content-length');
+    const length = Number(declared);
+    if (mime !== format.mime || !declared || !/^\d+$/.test(declared)
+      || length < format.signature.length || length > format.maxBytes) throw new HttpError('invalid', response.status);
+    const bytes = await readBytes(response, signal, length, format.signature);
+    if (bytes.length !== length) throw new HttpError('invalid', response.status);
+    return new Blob([bytes], { type: mime });
+  });
+}
+
+export async function guidePageBlob(page: number, signal: AbortSignal): Promise<Blob> {
+  if (!Number.isInteger(page) || page < 1 || page > 255) throw new HttpError('invalid');
+  return apiBlob('/api/v1/device/guide/{page}', { path: { page }, signal });
 }

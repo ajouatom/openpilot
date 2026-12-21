@@ -1,10 +1,9 @@
-import { createSignal, Show } from 'solid-js';
-import { Button, Dialog } from '@carrot/ui';
+import { createSignal, onCleanup, Show } from 'solid-js';
+import { Button, Dialog, Spinner } from '@carrot/ui';
 import './guide.css';
 
-interface GuideProps {
+type GuideProps = {
   pages: number;
-  src: (page: number) => string;
   t: {
     dvGuide: string;
     dvPrevious: string;
@@ -15,6 +14,36 @@ interface GuideProps {
     retry: string;
   };
   close: () => void;
+} & (
+  | { src: (page: number) => string }
+  | { load: (page: number, signal: AbortSignal) => Promise<Blob>; loading: string }
+);
+
+function GuidePage(props: { guide: GuideProps; index: number; fail: () => void }) {
+  const controller = new AbortController();
+  let url: string | undefined;
+  onCleanup(() => {
+    controller.abort();
+    if (url) URL.revokeObjectURL(url);
+  });
+  const fail = () => { if (!controller.signal.aborted) props.fail(); };
+  const image = (src: string) => (
+    <img class="device-guide" src={src} alt={props.guide.t.dvImage.replace('{page}', String(props.index))} onError={fail} />
+  );
+  const guide = props.guide;
+  if ('src' in guide) return image(guide.src(props.index));
+
+  const [source, setSource] = createSignal<string>();
+  void guide.load(props.index, controller.signal).then(blob => {
+    if (controller.signal.aborted) return;
+    url = URL.createObjectURL(blob);
+    setSource(url);
+  }).catch(fail);
+  return (
+    <Show keyed when={source()} fallback={
+      <div class="device-guide device-guide--loading" role="status"><span><Spinner size="sm" /> {guide.loading}</span></div>
+    }>{image}</Show>
+  );
 }
 
 export function TrainingGuide(props: GuideProps) {
@@ -22,8 +51,8 @@ export function TrainingGuide(props: GuideProps) {
   const [failed, fail] = createSignal(false);
   const last = () => page() >= props.pages;
   const move = (next: number) => {
-    fail(false);
     turn(next);
+    fail(false);
   };
   return (
     <Dialog open wide focusableBody title={props.t.dvGuide} closeLabel={props.t.close} onClose={props.close}
@@ -43,8 +72,7 @@ export function TrainingGuide(props: GuideProps) {
         </div>
       }>
         <Show keyed when={page()}>{index =>
-          <img class="device-guide" src={props.src(index)} alt={props.t.dvImage.replace('{page}', String(index))}
-            onError={() => { if (index === page()) fail(true); }} />
+          <GuidePage guide={props} index={index} fail={() => fail(true)} />
         }</Show>
       </Show>
     </Dialog>

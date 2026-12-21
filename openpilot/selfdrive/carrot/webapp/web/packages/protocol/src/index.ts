@@ -1,7 +1,7 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { apiJson, guidePageUrl, HttpError } from './http.ts';
+export { apiJson, guidePageBlob, HttpError } from './http.ts';
 export { readJobs } from './jobs.ts';
 export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';

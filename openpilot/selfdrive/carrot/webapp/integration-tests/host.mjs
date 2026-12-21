@@ -36,9 +36,10 @@ function boot() {
 function prepare() {
   copyFileSync(process.argv[2], binary);
   stageStatic(dir);
-  for (const path of ['jobs', 'params/d', 'data/state', 'remote/openpilot/common']) {
+  for (const path of ['jobs', 'params/d', 'data/state', 'remote/openpilot/common', 'training']) {
     mkdirSync(join(root, path), { recursive: true });
   }
+  copyFileSync(new URL('../../../assets/training/step0.png', import.meta.url), join(root, 'training/step0.png'));
   for (const [name, value] of Object.entries({
     [brightness]: '37', IsMetric: '1', CarName: 'HYUNDAI_SONATA', CarSelected3: 'MOCK', SupportedCars: ev6 + '\n',
   })) writeFileSync(join(root, 'params/d', name), value);

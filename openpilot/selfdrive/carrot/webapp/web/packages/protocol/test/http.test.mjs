@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiJson, guidePageUrl, HttpError, updateSetting } from '@carrot/protocol';
+import { apiJson, guidePageBlob, HttpError, updateSetting } from '@carrot/protocol';
+import { apiBlob } from '../src/http.ts';
 import { partial } from './consumer.ts';
 
 const status = '/api/v1/system/update';
@@ -25,7 +26,6 @@ test('typed routes encode one segment and separate bodyless operations from JSON
   await apiJson('get', status, { query: { after_change: true } });
   await apiJson('post', status + '/check', {});
   assert.deepEqual(await updateSetting(patch), saved);
-  assert.equal(guidePageUrl(3), location.origin + '/api/v1/device/guide/3');
   const calls = fetch.mock.calls.map(c => c.arguments);
   assert.deepEqual(calls.map(([url, init]) => [init.method, url.pathname + url.search]), [
     ['GET', '/api/v1/settings/profiles/a%2Fb%3F%20%23%25'],
@@ -43,6 +43,92 @@ test('typed routes encode one segment and separate bodyless operations from JSON
       assert.deepEqual(JSON.parse(init.body), patch);
     }
   }
+});
+
+const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 1);
+const imageHeaders = { 'Content-Type': 'image/png', 'Content-Length': String(png.length) };
+
+test('guide pages use the device transport and validate a split PNG prefix up to 4 MiB', async t => {
+  const bytes = new Uint8Array(4 * 1024 * 1024);
+  bytes.set(png);
+  const fetch = intercept(t, () => new Response(new ReadableStream({
+    start(stream) {
+      stream.enqueue(bytes.subarray(0, 3));
+      stream.enqueue(bytes.subarray(3));
+      stream.close();
+    },
+  }), { headers: { ...imageHeaders, 'Content-Length': String(bytes.length) } }));
+  const { signal } = new AbortController();
+  for (const page of [0, 1.5, 256]) await assert.rejects(guidePageBlob(page, signal), { kind: 'invalid' });
+  await assert.rejects(guidePageBlob(1, AbortSignal.abort()), { kind: 'cancelled' });
+  const blob = await guidePageBlob(3, signal);
+  assert.equal(blob.type, 'image/png');
+  assert.equal(blob.size, bytes.length);
+  assert.deepEqual(await blob.slice(0, png.length).bytes(), png);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url.href, location.origin + '/api/v1/device/guide/3');
+  assert.deepEqual([init.method, init.mode, init.redirect, init.credentials], ['GET', 'same-origin', 'error', 'omit']);
+});
+
+test('invalid guide responses stop reading immediately and truncated pages never resolve', async t => {
+  const signal = new AbortController().signal;
+  let cancelled = 0;
+  const pending = (headers, chunk, status = 200) => new Response(new ReadableStream({
+    start(stream) { if (chunk) stream.enqueue(chunk); },
+    cancel() { cancelled++; },
+  }), { headers, status });
+  const replies = [
+    pending(imageHeaders, undefined, 206),
+    pending({ ...imageHeaders, 'Content-Type': 'text/html' }),
+    pending({ 'Content-Type': 'image/png' }),
+    ...['0', '8.5', '9e0', '4194305'].map(length => pending({ ...imageHeaders, 'Content-Length': length })),
+    pending(imageHeaders, Uint8Array.of(0)),
+    pending(imageHeaders, new Uint8Array([...png, 1])),
+    new Response(png.slice(0, -1), { headers: imageHeaders }),
+    new Response(null, { headers: imageHeaders }),
+  ];
+  const expectedCancellations = replies.length - 2;
+  intercept(t, () => replies.shift());
+  while (replies.length) await assert.rejects(guidePageBlob(1, signal), { kind: 'invalid' });
+  assert.equal(cancelled, expectedCancellations);
+});
+
+test('guide errors preserve HTTP status and only matching request IDs', async t => {
+  const ids = [partial.request_id, 'wrong'];
+  intercept(t, () => Response.json(partial, {
+    status: 500, headers: { 'Content-Type': 'application/problem+json', 'X-Request-ID': ids.shift() },
+  }));
+  for (const problem of [partial, undefined]) {
+    await assert.rejects(guidePageBlob(1, new AbortController().signal), { kind: 'http', status: 500, problem });
+  }
+});
+
+test('oversized problem bodies are cancelled without losing the HTTP status', async t => {
+  let cancelled = false;
+  intercept(t, () => new Response(new ReadableStream({
+    start(stream) { stream.enqueue(new Uint8Array(1024 * 1024 + 1)); },
+    cancel() { cancelled = true; },
+  }), { status: 503, headers: { 'Content-Type': 'application/problem+json' } }));
+  await assert.rejects(guidePageBlob(1, new AbortController().signal), { kind: 'http', status: 503, problem: undefined });
+  assert.ok(cancelled);
+});
+
+test('caller cancellation and deadlines both release a pending guide reader', async t => {
+  let cancelled = 0;
+  const started = Promise.withResolvers();
+  intercept(t, () => new Response(new ReadableStream({
+    pull() { started.resolve(); },
+    cancel() { cancelled++; },
+  }, { highWaterMark: 0 }), { headers: imageHeaders }));
+  const controller = new AbortController();
+  const reading = guidePageBlob(1, controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(reading, { kind: 'cancelled' });
+  const request = apiBlob('/api/v1/device/guide/{page}', { path: { page: 2 }, timeoutMs: 5 });
+  await assert.rejects(request, { kind: 'timeout' });
+  assert.equal(cancelled, 2);
 });
 
 test('HTTP status survives an absent or malformed error body and lost writes never retry', async t => {

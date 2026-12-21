@@ -1,6 +1,8 @@
 // Run only against the disposable loopback host. No API interception.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { labels as stockLabels } from '../apps/web/src/device/stock/labels.ts';
 import { copy } from '../apps/web/src/device/settings/labels.ts';
 import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
 import { labels as updateLabels } from '../apps/web/src/device/update/labels.ts';
@@ -29,6 +31,7 @@ try {
   }
 
   if (phase === 'check') {
+    await guide(first);
     await settings(first, await context.newPage(), api);
     await checkUpdate(first, api);
   } else {
@@ -39,6 +42,24 @@ try {
   console.log('Host browser passed: update ' + phase);
 } finally {
   await browser.close();
+}
+
+async function guide(page) {
+  await page.goto('/system/device');
+  const [response] = await Promise.all([
+    page.waitForResponse('/api/v1/device/guide/1'),
+    button(page, stockLabels.ko.dvGuide).click(),
+  ]);
+  const original = await readFile(new URL('../../../../assets/training/step0.png', import.meta.url));
+  assert.equal(response.status(), 200);
+  assert.equal(response.headers()['content-length'], String(original.length));
+  assert.deepEqual(await response.body(), original);
+  const dialog = page.getByRole('dialog');
+  const url = await dialog.getByRole('img').evaluate(async img => { await img.decode(); return img.src; });
+  assert.ok(url.startsWith('blob:'));
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), url), false);
 }
 
 async function settings(first, second, api) {

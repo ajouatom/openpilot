@@ -1,4 +1,5 @@
 use super::{Params, valid_setting_text};
+use crate::transfer::{Transfer, TransferError};
 use crate::{Directory, ReadError};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
@@ -89,15 +90,16 @@ impl TrainingGuide {
         Ok(Self { directory, pages })
     }
 
-    pub fn page(&self, page: u8) -> Result<Vec<u8>, ReadError> {
+    pub fn page(&self, page: u8, proceed: impl Fn() -> bool) -> Result<Vec<u8>, TransferError> {
         if !(1..=self.pages).contains(&page) {
-            return Err(ReadError::MissingFile);
+            return Err(TransferError::Source(ReadError::MissingFile));
         }
-        let bytes = self
-            .directory
-            .read(&format!("step{}.png", page - 1), MAX_IMAGE)?;
+        let directory = Directory(self.directory.0.try_clone()?);
+        let image = Transfer::open_at(directory, &format!("step{}.png", page - 1), MAX_IMAGE)?;
+        let mut bytes = Vec::new();
+        image.copy_to(&mut bytes, |_| proceed())?;
         if !bytes.starts_with(PNG) {
-            return Err(ReadError::Malformed);
+            return Err(TransferError::Source(ReadError::Malformed));
         }
         Ok(bytes)
     }

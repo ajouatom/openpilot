@@ -51,6 +51,7 @@ async fn main() -> std::io::Result<()> {
     }
     .unwrap();
     let sources = HostSources {
+        guide: Some(carrot_platform::TrainingGuide::open(&root.join("training")).unwrap()),
         repository: Some(root.join("checkout")),
         repository_lock: full.then(|| root.join("git.lock")),
         check_remote: full,
