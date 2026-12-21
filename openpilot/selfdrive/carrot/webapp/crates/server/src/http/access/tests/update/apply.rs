@@ -13,7 +13,7 @@ pub(super) fn install(report: &Value) -> Value {
     change(report, "install", &report["upstream"], &report["target"])
 }
 
-fn post(body: &Value) -> Request {
+pub(super) fn post(body: &Value) -> Request {
     json_request(Method::POST, APPLY_UPDATE, body)
 }
 
@@ -37,7 +37,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn install_honors_the_shared_lock_and_rejects_replay_after_success() {
+async fn install_honors_the_shared_lock_and_replays_the_original_result() {
     let f = Fixture::writable();
     commit(&f.remote, "1.1", "ready");
     let report = f.check().await;
@@ -54,7 +54,7 @@ async fn install_honors_the_shared_lock_and_rejects_replay_after_success() {
     let result = f.apply(&body, "applied").await;
     assert_eq!(result["branch"], "device");
     assert!(result["job_id"].is_string());
-    send(&f.app, post(&body), StatusCode::CONFLICT).await;
+    assert_eq!(f.apply(&body, "applied").await, result);
     assert_eq!(fs::read(personal).unwrap(), b"keep");
     let current = f.local().await;
     assert_eq!(current["version"], "1.1");

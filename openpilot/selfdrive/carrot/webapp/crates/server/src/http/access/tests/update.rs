@@ -16,6 +16,7 @@ use std::{
 mod apply;
 mod automatic;
 mod reads;
+mod submit;
 
 fn json_request(method: Method, path: &str, body: &Value) -> Request {
     let mut req = request(method, path);
@@ -102,24 +103,28 @@ impl Fixture {
             );
         }
         git(&repo, &["branch", "-m", "device"]);
-        let app = router_with_sources(
-            access(),
-            JobStore::memory(),
-            Some(root.clone()),
-            SettingsRoot::ReadOnly(root.clone(), "d".into()),
-            Default::default(),
-            HostSources {
-                repository: Some(repo.clone()),
-                repository_lock: writable.then(|| root.join("git.lock")),
-                ..Default::default()
-            },
-        );
+        let app = Self::router(&root, &repo, writable, JobStore::memory());
         Self {
             root,
             remote,
             repo,
             app,
         }
+    }
+
+    fn router(root: &Path, repo: &Path, writable: bool, jobs: JobStore) -> Router {
+        router_with_sources(
+            access(),
+            jobs,
+            Some(root.into()),
+            SettingsRoot::ReadOnly(root.into(), "d".into()),
+            Default::default(),
+            HostSources {
+                repository: Some(repo.into()),
+                repository_lock: writable.then(|| root.join("git.lock")),
+                ..Default::default()
+            },
+        )
     }
 
     async fn local(&self) -> Value {

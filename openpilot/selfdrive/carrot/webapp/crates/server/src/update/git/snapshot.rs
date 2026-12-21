@@ -42,6 +42,28 @@ fn reader(root: &Path) -> Result<Git<'_>, ()> {
     })
 }
 
+// A retry must still identify the original checkout after the installation
+// has moved HEAD, updated tracking refs or deepened a shallow repository.
+pub(in crate::update) fn repository_id(root: &Path) -> Result<[u8; 32], ()> {
+    let git = reader(root)?;
+    let dir = root.join(".git").metadata().map_err(|_| ())?;
+    let mut digest = Sha256::new();
+    digest.update(dir.dev().to_le_bytes());
+    digest.update(dir.ino().to_le_bytes());
+    digest.update(git.local(&["remote", "-v"])?);
+    Ok(digest.finalize().into())
+}
+
+pub(in crate::update) fn position(root: &Path) -> Result<(String, Option<String>), ()> {
+    let raw = reader(root)?.local(&["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"])?;
+    let (head, reference) = raw.trim_end().split_once('\n').ok_or(())?;
+    let branch = match reference {
+        "HEAD" => None,
+        name => Some(name.strip_prefix("refs/heads/").ok_or(())?.to_owned()),
+    };
+    Ok((head.to_owned(), branch))
+}
+
 impl Base {
     pub(super) fn capture(root: &Path) -> Result<Self, ()> {
         Self::read(&reader(root)?)

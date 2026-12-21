@@ -2,11 +2,13 @@ import type { components, paths } from './schema.ts';
 
 type Method = 'get' | 'post' | 'patch';
 type Json<T> = { content: { 'application/json': T } };
+type Success<T> = { responses: { 200: Json<T> } | { 202: Json<T> } };
 type JsonRoute<M extends Method> = {
-  [P in keyof paths]: paths[P][M] extends { responses: { 200: Json<unknown> } } ? P : never
+  [P in keyof paths]: paths[P][M] extends Success<unknown> ? P : never
 }[keyof paths];
-type Result<O> = O extends { responses: { 200: Json<infer Data> } } ? Data : never;
+type Result<O> = O extends Success<infer Data> ? Data : never;
 type Options<O> = { signal?: AbortSignal; timeoutMs?: number }
+  & (O extends { responses: { 202: Json<unknown> } } ? { expectedStatus: 202 } : { expectedStatus?: 200 })
   & (O extends { parameters: infer Params } ? Omit<Params, 'header' | 'cookie'> : never)
   & (O extends { requestBody: Json<infer Body> } ? { body: Body } : { body?: never });
 type Problem = components['schemas']['ApiError'];
@@ -48,7 +50,7 @@ export function send(url: URL, method: Method, body?: unknown, signal = AbortSig
   });
 }
 
-async function decode(response: Response) {
+async function decode(response: Response, expectedStatus: number) {
   const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
   const { status } = response;
   if (!response.ok) {
@@ -63,7 +65,7 @@ async function decode(response: Response) {
     }
     throw new HttpError('http', status);
   }
-  if (status !== 200 || mime !== 'application/json') throw new HttpError('invalid', status);
+  if (status !== expectedStatus || mime !== 'application/json') throw new HttpError('invalid', status);
   return response.json();
 }
 
@@ -72,7 +74,7 @@ export function apiJson<M extends Method, P extends JsonRoute<M>>(
   method: M, route: P, options: Options<paths[P][M]>,
 ): Promise<Result<paths[P][M]>>;
 export async function apiJson(method: Method, route: keyof paths, options: {
-  signal?: AbortSignal; timeoutMs?: number; body?: unknown;
+  signal?: AbortSignal; timeoutMs?: number; body?: unknown; expectedStatus?: 200 | 202;
   path?: Record<string, string | number>; query?: Record<string, string | number | boolean>;
 }) {
   const url = endpoint(route, options.path);
@@ -89,7 +91,7 @@ export async function apiJson(method: Method, route: keyof paths, options: {
   const timer = setTimeout(() => controller.abort(new HttpError('timeout')), options.timeoutMs ?? defaultTimeoutMs);
   try {
     const response = await send(url, method, options.body, signal);
-    const data = await decode(response);
+    const data = await decode(response, options.expectedStatus ?? 200);
     signal.throwIfAborted();
     return data;
   } catch (error) {

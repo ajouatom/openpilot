@@ -17,7 +17,12 @@ struct Checkout<'a> {
     lock: File,
 }
 
-pub(in crate::update) fn apply(root: &Path, lock_path: &Path, request: &GitChange) -> GitResult {
+pub(in crate::update) fn apply(
+    root: &Path,
+    lock_path: &Path,
+    request: &GitChange,
+    repository: [u8; 32],
+) -> GitResult {
     let mut result = GitResult {
         outcome: GitOutcome::Unknown,
         head: None,
@@ -52,7 +57,13 @@ pub(in crate::update) fn apply(root: &Path, lock_path: &Path, request: &GitChang
     if repo.local(&["rev-parse", "--show-prefix"]).as_deref() != Ok("\n") {
         return result;
     }
-    let expected = repo.change(request);
+    // The job may have waited behind a remote check. A new checkout or new
+    // remote at this path must not inherit a previous acceptance.
+    let expected = match super::repository_id(root) {
+        Ok(current) if current == repository => repo.change(request),
+        Ok(_) => Err(GitOutcome::Conflict),
+        Err(()) => Err(GitOutcome::Unknown),
+    };
     // Even a timed-out command can have updated the worktree or HEAD. Give
     // reconciliation an independent budget before releasing the shared lock.
     repo.git.deadline = Instant::now() + Duration::from_secs(6);

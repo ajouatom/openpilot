@@ -22,6 +22,12 @@ const event = {
 const pending = reduceStream(null, hello, 0);
 const live = reduceStream(pending, snapshot, 5);
 
+test('a queued update is visible before the worker starts', () => {
+  const job = { ...event.payload.jobs[0], kind: 'git_update', status: 'queued', total: 1, cancelable: false };
+  const payload = { jobs: [job] };
+  assert.deepEqual(reduceStream(live, { ...event, payload }, 6).jobs, payload);
+});
+
 test('age advances only by local elapsed time, independently of ordered job events', () => {
   const changed = reduceStream(live, event, 34);
   assert.equal(changed.jobs, event.payload);

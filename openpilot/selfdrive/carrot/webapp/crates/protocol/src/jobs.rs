@@ -14,6 +14,8 @@ pub enum JobKind {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
+    /// Accepted by the host, awaiting the worker's turn.
+    Queued,
     Running,
     CancelRequested,
     /// The worker declined cancellation and is still running.
@@ -30,7 +32,7 @@ impl JobStatus {
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            Self::Running | Self::CancelRequested | Self::CancelRefused
+            Self::Queued | Self::Running | Self::CancelRequested | Self::CancelRefused
         )
     }
 }

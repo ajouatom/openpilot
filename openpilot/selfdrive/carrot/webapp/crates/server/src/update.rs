@@ -2,17 +2,14 @@
 //! their own bounded concurrency and never wait for the network.
 mod automatic;
 mod git;
+mod submission;
 pub use automatic::{AutoCheck, AutomaticUpdates, RebootSignals};
 
-use crate::jobs::{JobError, JobStore, Submission};
-use carrot_platform::{StateFiles, WebSettings};
+use crate::jobs::JobStore;
+use carrot_platform::WebSettings;
 use carrot_protocol::{
     ErrorCode,
-    jobs::JobKind,
-    update::{
-        GitAction, GitChange, GitOutcome, GitPolicy, GitResult, HistoryPage, HistoryRequest,
-        UpdateReport,
-    },
+    update::{GitPolicy, HistoryPage, HistoryRequest, UpdateReport},
 };
 use std::{
     path::PathBuf,
@@ -24,6 +21,7 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub(crate) struct Updates {
     root: PathBuf,
+    admission: Arc<Mutex<()>>,
     operation: Arc<Mutex<()>>,
     status: Arc<Mutex<()>>,
     pages: Arc<Mutex<()>>,
@@ -49,6 +47,7 @@ impl Updates {
     ) -> Self {
         Self {
             root,
+            admission: Arc::default(),
             operation: Arc::default(),
             status: Arc::default(),
             pages: Arc::default(),
@@ -98,64 +97,6 @@ impl Updates {
         .await
         .map_err(|_| ErrorCode::Unavailable)?
     }
-
-    pub(crate) async fn change(&self, id: u64, request: GitChange) -> Result<GitResult, ErrorCode> {
-        self.run(&self.operation, move |service| service.apply(id, &request))
-            .await
-    }
-
-    // Manual and scheduled installs share the job ledger, checkout lock and verification.
-    fn apply(&self, id: u64, request: &GitChange) -> Result<GitResult, ErrorCode> {
-        let lock = self.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
-        if request.key.len() != 16 || !request.key.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(ErrorCode::InvalidRequest);
-        }
-        let key = u64::from_str_radix(&request.key, 16).map_err(|_| ErrorCode::InvalidRequest)?;
-        let submitted = self
-            .jobs
-            .submit(Submission {
-                request_id: id,
-                key,
-                kind: JobKind::GitUpdate,
-                total: 1,
-                cancelable: false,
-            })
-            .map_err(|e| match e {
-                JobError::Conflict => ErrorCode::Conflict,
-                _ => ErrorCode::Unavailable,
-            })?;
-        if !submitted.created {
-            // A replay cannot prove that the same result is still installed. Re-read status.
-            return Err(ErrorCode::Conflict);
-        }
-        *self.checked.lock().map_err(|_| ErrorCode::Unavailable)? = None;
-        let mut result = git::apply(&self.root, lock, request);
-        if result.outcome == GitOutcome::Applied
-            && request.action == GitAction::Install
-            && let Some(data) = &self.data
-            && now()
-                .and_then(|ts| {
-                    StateFiles::open(data)
-                        .and_then(|f| f.record_git_install(ts))
-                        .map_err(|_| ErrorCode::Unavailable)
-                })
-                .is_err()
-        {
-            // Keep the observed position, but never promise a saved timestamp or arm a reboot.
-            result.outcome = GitOutcome::Unknown;
-        }
-        let success = matches!(result.outcome, GitOutcome::Applied | GitOutcome::Unchanged);
-        let job_id = submitted.job.job_id;
-        if self
-            .jobs
-            .finish(&job_id, u32::from(success), u32::from(!success))
-            .is_err()
-        {
-            result.outcome = GitOutcome::Unknown;
-        }
-        result.job_id = Some(job_id);
-        Ok(result)
-    }
 }
 
 struct Snapshot {
@@ -188,6 +129,9 @@ impl Updates {
 
     pub(crate) async fn status(&self, after_change: bool) -> Result<UpdateReport, ErrorCode> {
         let queue = if after_change {
+            // A dropped reply can leave an admission in progress. Wait until it
+            // has a place in the operation queue before reading the checkout.
+            drop(self.admission.lock().await);
             &self.operation
         } else {
             &self.status

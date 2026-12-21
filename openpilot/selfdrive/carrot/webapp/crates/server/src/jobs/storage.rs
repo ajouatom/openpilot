@@ -70,6 +70,13 @@ impl Directory {
     }
 }
 
+fn lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 // Treat a corrupt snapshot as unavailable. Dropping an unknown row could
 // wrongly allow an adapter to start a duplicate operation.
 fn valid(history: &History) -> bool {
@@ -88,18 +95,21 @@ fn valid(history: &History) -> bool {
             let Some(count) = job.succeeded.checked_add(job.failed) else {
                 return false;
             };
-            let valid_id = job.job_id.strip_prefix("job-").is_some_and(|id| {
-                id.len() == 32
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            });
+            let valid_id = job
+                .job_id
+                .strip_prefix("job-")
+                .is_some_and(|id| lower_hex(id, 32));
             let valid_request = job
                 .request_id
                 .parse::<u64>()
                 .is_ok_and(|id| id.to_string() == job.request_id);
             valid_id
                 && valid_request
+                && entry
+                    .identity
+                    .as_deref()
+                    .is_none_or(|digest| lower_hex(digest, 64))
+                && entry.valid_receipt()
                 && ids.insert(&job.job_id)
                 && keys.insert(entry.key)
                 && job.total > 0
@@ -108,6 +118,7 @@ fn valid(history: &History) -> bool {
                 && job.cancelable
                     == (entry.initially_cancelable && job.status == JobStatus::Running)
                 && match job.status {
+                    JobStatus::Queued => entry.identity.is_some() && count == 0,
                     JobStatus::Running | JobStatus::Interrupted => true,
                     JobStatus::CancelRequested | JobStatus::CancelRefused | JobStatus::Canceled => {
                         entry.initially_cancelable

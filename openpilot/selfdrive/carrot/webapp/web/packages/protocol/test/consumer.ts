@@ -1,4 +1,4 @@
-import type { ApiError, Capabilities, Health, paths } from '@carrot/protocol';
+import type { ApiError, Capabilities, GitChange, Health, Job, paths } from '@carrot/protocol';
 import { apiJson, protocolVersion } from '@carrot/protocol';
 
 type Responses = paths['/api/v1/capabilities']['get']['responses'];
@@ -26,7 +26,12 @@ const badCode: ApiError = { ...partial, code: 'arbitrary exception' };
 type Image = paths['/api/v1/device/guide/{page}']['get']['responses'][200]['content']['image/png'];
 export function guide(image: Image): Blob { return image; }
 
-function checkRequests() {
+function checkRequests(body: GitChange) {
+  const accepted: Promise<Job> = apiJson('post', '/api/v1/system/update/jobs', { body, expectedStatus: 202 });
+  // @ts-expect-error The caller must opt in to a receipt, not a completion result.
+  apiJson('post', '/api/v1/system/update/jobs', { body });
+  // @ts-expect-error Synchronous changes require the observed result.
+  apiJson('post', '/api/v1/system/update/apply', { body, expectedStatus: 202 });
   // @ts-expect-error Binary endpoints cannot be read as JSON.
   apiJson('get', '/api/v1/device/guide/{page}', { path: { page: 1 } });
   // @ts-expect-error Profile lookup needs an ID.

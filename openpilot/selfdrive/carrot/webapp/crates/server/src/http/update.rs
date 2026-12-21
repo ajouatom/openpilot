@@ -4,10 +4,13 @@ use axum::{
     extract::{RawQuery, rejection::JsonRejection},
     response::Response,
 };
+#[cfg(unix)]
+use axum::{http::StatusCode, response::IntoResponse};
 use carrot_protocol::update::{GitChange, GitPolicy, HistoryRequest};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
+    jobs::Job,
     update::{GitResult, HistoryPage, UpdateReport},
 };
 
@@ -15,6 +18,7 @@ pub(super) const UPDATE_STATUS: &str = "/api/v1/system/update";
 pub(super) const CHECK_UPDATE: &str = "/api/v1/system/update/check";
 pub(super) const COMMIT_HISTORY: &str = "/api/v1/system/update/history";
 pub(super) const APPLY_UPDATE: &str = "/api/v1/system/update/apply";
+pub(super) const SUBMIT_UPDATE: &str = "/api/v1/system/update/jobs";
 pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_STATUS,
@@ -105,16 +109,55 @@ pub(super) async fn apply_update(
     Extension(source): Extension<SettingsSource>,
     payload: Result<Json<GitChange>, JsonRejection>,
 ) -> Response {
+    change(id, source, payload, ChangeResponse::Result).await
+}
+
+/// Acceptance does not imply installation. Identical requests share a job while its key is retained.
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = SUBMIT_UPDATE,
+    request_body = GitChange, responses(
+    (status = 202, description = "Durably accepted job or the existing job for this request", body = Job),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn submit_update(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<GitChange>, JsonRejection>,
+) -> Response {
+    change(id, source, payload, ChangeResponse::Job).await
+}
+
+enum ChangeResponse {
+    Result,
+    Job,
+}
+
+async fn change(
+    id: RequestId,
+    source: SettingsSource,
+    payload: Result<Json<GitChange>, JsonRejection>,
+    response: ChangeResponse,
+) -> Response {
     let Json(request) = match payload {
         Ok(request) => request,
         Err(error) => return super::invalid_json(id, error),
     };
     #[cfg(unix)]
-    if let Some(service) = source.updates.filter(|u| u.writable()) {
-        return super::settings::respond(id, service.change(id.0, request).await);
+    if let Some(service) = source.updates {
+        match response {
+            ChangeResponse::Result if service.writable() => {
+                return super::settings::respond(id, service.change(id.0, request).await);
+            }
+            ChangeResponse::Job if service.accepts_jobs() => {
+                return match service.submit(id.0, request).await {
+                    Ok(job) => (StatusCode::ACCEPTED, Json(job)).into_response(),
+                    Err(code) => super::settings::request_error(id, code),
+                };
+            }
+            _ => {}
+        }
     }
     #[cfg(not(unix))]
-    let _ = (source, request);
+    let _ = (source, request, response);
     unavailable(id)
 }
 

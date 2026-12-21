@@ -11,6 +11,65 @@ fn submission(key: u64) -> Submission {
     }
 }
 
+fn single(key: u64) -> Submission {
+    Submission {
+        total: 1,
+        cancelable: false,
+        ..submission(key)
+    }
+}
+
+#[test]
+fn private_receipt_and_terminal_counts_commit_together() {
+    let store = JobStore::memory();
+    assert!(!store.durable());
+    let plain = store.submit(single(1)).unwrap().job;
+    let batch = store.submit_bound(submission(2), [0; 32]).unwrap().job;
+    for job in [plain, batch] {
+        assert_eq!(
+            store.finish_bound(&job.job_id, JobStatus::Succeeded, None),
+            Err(JobError::InvalidTransition)
+        );
+    }
+    for (key, status, counts) in [
+        (3, JobStatus::Succeeded, (1, 0)),
+        (4, JobStatus::Failed, (0, 1)),
+        (5, JobStatus::Interrupted, (0, 0)),
+    ] {
+        let id = store
+            .submit_bound(single(key), [0xab; 32])
+            .unwrap()
+            .job
+            .job_id;
+        assert_eq!(store.get(&id).unwrap().status, JobStatus::Queued);
+        assert_eq!(store.start_bound(&id).unwrap().status, JobStatus::Running);
+        assert_eq!(store.start_bound(&id), Err(JobError::InvalidTransition));
+        let (_, mut live) = store.subscribe().unwrap();
+        for value in ["\n".to_owned(), "x".repeat(65)] {
+            assert_eq!(
+                store.finish_bound(&id, status, Some(value)),
+                Err(JobError::InvalidTransition)
+            );
+        }
+        assert_eq!(store.receipt(&id), Ok(None));
+        let result = store
+            .finish_bound(&id, status, Some("private".into()))
+            .unwrap();
+        assert_eq!((result.succeeded, result.failed), counts);
+        assert_eq!(result.status, status);
+        assert_eq!(store.receipt(&id), Ok(Some("private".into())));
+        let event = live.try_recv().unwrap();
+        assert_eq!(event.payload.jobs[0], result);
+        let payload = serde_json::to_string(&*event.payload).unwrap();
+        assert!(!payload.contains("private") && !payload.contains(&"ab".repeat(32)));
+        assert_eq!(
+            store.finish_bound(&id, status, None),
+            Err(JobError::InvalidTransition)
+        );
+        assert!(matches!(live.try_recv(), Err(TryRecvError::Empty)));
+    }
+}
+
 #[test]
 fn subscription_sees_each_commit_once_across_a_concurrent_join() {
     let store = JobStore::memory();
@@ -257,6 +316,80 @@ mod disk {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn bindings_survive_reopen_and_cannot_alias_legacy_keys() {
+        let root = TempDir::new();
+        let store = JobStore::open(&root.0).unwrap();
+        assert!(store.durable());
+        let legacy = store.submit(single(1)).unwrap().job;
+        store.finish(&legacy.job_id, 1, 0).unwrap();
+        drop(store);
+
+        let store = JobStore::open(&root.0).unwrap();
+        let digest = [0xfe; 32];
+        assert_eq!(
+            store.submit_bound(single(1), digest),
+            Err(JobError::Conflict)
+        );
+        let id = store.submit_bound(single(2), digest).unwrap().job.job_id;
+        store.start_bound(&id).unwrap();
+        let done = store
+            .finish_bound(&id, JobStatus::Succeeded, Some("applied".into()))
+            .unwrap();
+        drop(store);
+
+        let store = JobStore::open(&root.0).unwrap();
+        assert_eq!(store.submit(single(2)), Err(JobError::Conflict));
+        let mut changed = digest;
+        changed[31] ^= 1;
+        assert_eq!(
+            store.submit_bound(single(2), changed),
+            Err(JobError::Conflict)
+        );
+        let retry = Submission {
+            request_id: 99,
+            ..single(2)
+        };
+        assert_eq!(
+            store.submit_bound(retry, digest),
+            Ok(Submitted {
+                job: done,
+                created: false
+            })
+        );
+        assert_eq!(store.receipt(&id), Ok(Some("applied".into())));
+        assert_eq!(store.clear_finished(), Ok(2));
+        assert_eq!(store.receipt(&id), Err(JobError::NotFound));
+        assert_eq!(store.submit_bound(retry, digest), Err(JobError::Conflict));
+    }
+
+    #[test]
+    fn failed_completion_closes_stale_snapshots_and_recovers_as_interrupted() {
+        let root = TempDir::new();
+        let store = JobStore::open(&root.0).unwrap();
+        let digest = [1; 32];
+        let id = store.submit_bound(single(1), digest).unwrap().job.job_id;
+        store.start_bound(&id).unwrap();
+        let (_, mut live) = store.subscribe().unwrap();
+        let obstacle = root.0.join(".jobs-v1.tmp");
+        fs::create_dir(&obstacle).unwrap();
+        assert_eq!(
+            store.finish_bound(&id, JobStatus::Succeeded, Some("applied".into())),
+            Err(JobError::Unavailable)
+        );
+        assert_eq!(store.snapshot(), Err(JobError::Unavailable));
+        assert!(matches!(live.try_recv(), Err(TryRecvError::Closed)));
+        drop(store);
+        fs::remove_dir(obstacle).unwrap();
+
+        let store = JobStore::open(&root.0).unwrap();
+        let retry = store.submit_bound(single(1), digest).unwrap();
+        assert!(!retry.created);
+        assert_eq!(retry.job.job_id, id);
+        assert_eq!(retry.job.status, JobStatus::Interrupted);
+        assert_eq!(store.receipt(&id), Ok(None));
     }
 
     #[test]

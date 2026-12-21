@@ -4,7 +4,7 @@ use tokio::time::{Duration, sleep, timeout};
 impl Fixture {
     // Gate the real file transport in this checkout only. Dropping the fixture
     // also removes the hold file if an assertion fails before release.
-    fn pause_upload(&self) {
+    pub(super) fn pause_upload(&self) {
         fs::write(self.repo.join(".git/hold"), "").unwrap();
         fs::write(
             self.repo.join(".git/upload"),
@@ -20,26 +20,32 @@ exec git-upload-pack "$@"
         );
     }
 
-    async fn read_during_upload(&self, head: &Value, queued: impl Future<Output = Value>) -> Value {
-        let limit = Duration::from_secs(4);
-        timeout(limit, async {
+    pub(super) async fn wait_for_upload(&self) {
+        timeout(Duration::from_secs(4), async {
             while !self.repo.join(".git/calls").exists() {
                 sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("Git did not start the remote read");
+    }
 
+    pub(super) fn release_upload(&self) {
+        fs::remove_file(self.repo.join(".git/hold")).unwrap();
+    }
+
+    async fn read_during_upload(&self, head: &Value, queued: impl Future<Output = Value>) -> Value {
+        self.wait_for_upload().await;
         tokio::pin!(queued);
         tokio::select! {
             biased;
             result = &mut queued => panic!("request completed before release: {result}"),
-            reads = timeout(limit, async {
+            reads = timeout(Duration::from_secs(4), async {
                 assert_eq!(&self.local().await["head"], head);
                 assert_eq!(&self.history(head).await["commits"][0]["hash"], head);
             }) => reads.expect("local reads waited for the remote"),
         }
-        fs::remove_file(self.repo.join(".git/hold")).unwrap();
+        self.release_upload();
         queued.await
     }
 }

@@ -1,4 +1,4 @@
-//! Trusted domain adapters submit jobs. HTTP clients can only inspect or manage them.
+//! Domain routes submit jobs. These generic routes only inspect or manage them.
 use super::{ApiPath, RequestId, failure};
 use crate::jobs::{JobError, JobStore};
 use axum::{

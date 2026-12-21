@@ -77,6 +77,18 @@ test('only a matching problem envelope exposes the partial result and request ID
   }
 });
 
+test('an acceptance receipt cannot be used as an installation result or vice versa', async t => {
+  const body = { key: '0123456789abcdef', action: 'install', branch: 'main', name: 'origin/main',
+    head: '1'.repeat(40), target: '2'.repeat(40) };
+  const job = { job_id: 'job-1', status: 'queued' };
+  const replies = [202, 202, 200];
+  intercept(t, () => Response.json(job, { status: replies.shift() }));
+  const submit = () => apiJson('post', status + '/jobs', { body, expectedStatus: 202 });
+  assert.deepEqual(await submit(), job);
+  await assert.rejects(apiJson('post', status + '/apply', { body }), { kind: 'invalid', status: 202 });
+  await assert.rejects(submit(), { kind: 'invalid', status: 200 });
+});
+
 test('malformed JSON and wrong media types are not network outages', async t => {
   const messages = [
     new Response('{}'), new Response('{', { headers: { 'content-type': 'application/json' } }),

@@ -995,6 +995,45 @@
         }
       }
     },
+    "/api/v1/system/update/jobs": {
+      "post": {
+        "tags": [],
+        "summary": "Acceptance does not imply installation. Identical requests share a job while its key is retained.",
+        "operationId": "submit_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Durably accepted job or the existing job for this request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/update/policy": {
       "get": {
         "tags": [],
@@ -1647,6 +1686,7 @@
       "JobStatus": {
         "type": "string",
         "enum": [
+          "queued",
           "running",
           "cancel_requested",
           "cancel_refused",

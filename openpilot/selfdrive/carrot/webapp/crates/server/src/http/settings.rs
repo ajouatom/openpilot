@@ -99,12 +99,15 @@ impl SettingsSource {
             #[cfg(unix)]
             super::APPLY_UPDATE => self.updates.as_ref().is_some_and(|u| u.writable()),
             #[cfg(unix)]
+            super::SUBMIT_UPDATE => self.updates.as_ref().is_some_and(|u| u.accepts_jobs()),
+            #[cfg(unix)]
             super::UPDATE_POLICY => self.updates.as_ref().is_some_and(|u| u.has_policy()),
             #[cfg(not(unix))]
             super::UPDATE_STATUS
             | super::CHECK_UPDATE
             | super::COMMIT_HISTORY
             | super::APPLY_UPDATE
+            | super::SUBMIT_UPDATE
             | super::UPDATE_POLICY => false,
             #[cfg(unix)]
             STOCK_NETWORK => self.network.is_some(),
@@ -411,7 +414,7 @@ fn write_error(error: carrot_platform::WriteError) -> ErrorCode {
 }
 
 #[cfg(unix)]
-fn request_error(id: RequestId, code: ErrorCode) -> Response {
+pub(super) fn request_error(id: RequestId, code: ErrorCode) -> Response {
     let status = match code {
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,

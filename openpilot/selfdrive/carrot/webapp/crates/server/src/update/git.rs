@@ -7,7 +7,7 @@ mod scratch;
 mod snapshot;
 pub(super) use apply::apply;
 pub(super) use history::history;
-pub(super) use snapshot::{Fingerprint, fingerprint};
+pub(super) use snapshot::{Fingerprint, fingerprint, position, repository_id};
 
 use carrot_protocol::update::{GitBranch, GitCommit, UpdateReport, UpdateState};
 use command::Git;

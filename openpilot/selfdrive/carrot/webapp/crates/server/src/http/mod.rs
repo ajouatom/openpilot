@@ -194,6 +194,7 @@ routes!(
     post CHECK_UPDATE => check_update: Maintenance,
     post COMMIT_HISTORY => commit_history: Maintenance,
     post APPLY_UPDATE => apply_update: Maintenance,
+    post SUBMIT_UPDATE => submit_update: Maintenance,
     get UPDATE_POLICY => update_policy: Read,
     patch UPDATE_POLICY => save_update_policy: Maintenance,
     get STOCK => get_stock_settings: Read,
