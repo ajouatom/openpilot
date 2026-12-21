@@ -31,13 +31,16 @@ export function updateTrial() {
   let head = history[0].hash;
   let branch = 'system-trial';
   const commits = () => archive.slice(archive.findIndex(item => item.hash === head));
+  let generation = 0;
+  const cursor = offset => generation.toString(16).padStart(32, '0') + offset.toString(16).padStart(32, '0');
+  let lostReply = false;
   let policy = { auto_update_git_pull: false, auto_update_reboot: 'off' };
   return {
     features: ['update_status', 'check_update'], checks: 0, outcome: 'available',
-    actions: [], searches: [], policyWrites: [],
+    actions: [], searches: [], policyWrites: [], reads: 0, legacyPages: false, conflict: false,
     async respond(route, pathname) {
       const request = route.request();
-      assert.equal(new URL(request.url()).search, '');
+      assert.equal(new URL(request.url()).search, lostReply && pathname === path ? '?after_change=true' : '');
       if (pathname === path + '/policy') {
         assert.ok(this.features.includes('update_policy'));
         if (request.method() === 'GET') return route.fulfill({ json: policy });
@@ -54,12 +57,22 @@ export function updateTrial() {
         assert.ok(this.features.includes('commit_history'));
         const body = request.postDataJSON();
         const { query, date, offset } = body;
-        assert.deepEqual(body, { head, query, date, offset });
-        this.searches.push(body);
-        const matches = commits().filter(item => item.committed_at.startsWith(date)
-          && (item.message.toLowerCase().includes(query.toLowerCase()) || item.hash.includes(query)));
+        if (!offset) generation++;
+        assert.deepEqual(body, { head, query, date, offset,
+          ...(offset && !this.legacyPages && { cursor: cursor(offset) }) });
+        this.searches.push({ ...body, reads: this.reads });
+        if (offset && this.conflict) {
+          this.conflict = false;
+          return route.fulfill({ status: 409, json: { code: 'CONFLICT' } });
+        }
+        // Offsets count log entries, including those skipped by the filter.
+        const log = commits();
+        const matches = log.flatMap((item, i) => i >= offset && item.committed_at.startsWith(date)
+          && (item.message.toLowerCase().includes(query.toLowerCase()) || item.hash.includes(query)) ? [i] : []);
+        const next = matches[50] ?? null;
         return route.fulfill({ json: {
-          commits: matches.slice(offset, offset + 50), next_offset: matches.length > offset + 50 ? offset + 50 : null,
+          commits: matches.slice(0, 50).map(i => log[i]), next_offset: next,
+          ...(!this.legacyPages && next != null && { next_cursor: cursor(next) }),
           shallow: false,
         } });
       }
@@ -78,11 +91,19 @@ export function updateTrial() {
           branch = { install: branch, switch: feature, restore: null, resume: name }[action];
           if (branch) local.set(branch, head);
           this.outcome = branch ? 'current' : 'detached';
+          if (this.expected.loseReply) {
+            lostReply = true;
+            return route.abort('connectionreset');
+          }
         }
         return route.fulfill({ json: { outcome, head, branch, job_id: null } });
       }
       const check = pathname === path + '/check';
-      if (!check) assert.equal(pathname, path);
+      if (!check) {
+        assert.equal(pathname, path);
+        this.reads++;
+        lostReply = false;
+      }
       assert.equal(request.postData(), null);
       if (check) this.checks++;
       if (this.outcome === 'error') return route.fulfill({ status: 503 });
@@ -95,7 +116,7 @@ export function updateTrial() {
       return route.fulfill({ json: {
         state: this.outcome, branch, upstream: branch ? 'origin/' + branch : null, head, target: unknown ? null : target,
         version, target_version: unknown ? null : available ? '0.10.3' : version, checked_at: check ? 1797724800 : null,
-        pending_count: unknown ? null : preview.length, changes: preview, history: full ? commits().slice(0, 200) : history, shallow: false,
+        pending_count: unknown ? null : preview.length, changes: preview, history: full ? [] : history, shallow: false,
         branches: [{ name: upstream, hash: available ? target : local.get('system-trial') }, { name: other, hash: history[1].hash }],
         local_branches: full ? Array.from(local, ([name, hash]) => ({ name, hash })) : undefined,
       } });
@@ -262,14 +283,14 @@ async function checkActions(page, trial, t, activate, layout) {
   };
   const outcome = value => page.locator('.device-update[data-outcome="' + value + '"]').getByText(t.result[value]).waitFor();
   const installed = hash => panel.locator('.device-update__versions dd:first-of-type[title="' + hash + '"]').waitFor();
-  const apply = async (opener, action, name, target) => {
+  const apply = async (opener, action, name, target, loseReply = false) => {
     await activate(opener);
     await review(action, target);
-    trial.expected = { action, name, target, outcome: 'applied' };
+    trial.expected = { action, name, target, outcome: 'applied', loseReply };
     await activate(submit);
     await confirm.waitFor({ state: 'hidden' });
     await installed(target);
-    await outcome('applied');
+    await outcome(loseReply ? 'unknown' : 'applied');
   };
   const check = panel.locator('.device-update__check');
   const install = panel.locator('.device-update__install');
@@ -298,9 +319,18 @@ async function checkActions(page, trial, t, activate, layout) {
     assert.ok(await check.isDisabled());
     await installed(history[0].hash);
     await layout('update-applying');
+    await activate(panel.locator('.device-update__history'));
+    const during = page.getByRole('dialog');
+    await during.getByText(history[0].message, { exact: true }).waitFor();
+    assert.ok(await during.locator('.device-update__restore').first().isDisabled());
+    assert.equal(trial.searches.at(-1).head, history[0].hash);
   } finally {
     gate.resolve();
   }
+  await page.getByRole('dialog').getByText(changes[0].message, { exact: true }).waitFor();
+  assert.equal(trial.searches.at(-1).head, changes[0].hash);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await outcome('applied');
   await installed(changes[0].hash);
   await layout('update-applied');
@@ -312,28 +342,56 @@ async function checkActions(page, trial, t, activate, layout) {
   await rows.filter({ hasText: other }).waitFor();
   await layout('update-switch');
   await apply(rows.filter({ hasText: other }).locator('.device-update__switch'), 'switch', other, history[1].hash);
+  trial.legacyPages = page.viewportSize().width === 844;
+  const beforeSwitch = trial.searches.length;
   await activate(panel.locator('.device-update__history'));
   const dialog = page.getByRole('dialog');
   const entries = dialog.locator('.maintenance-commit');
   const query = dialog.locator('.maintenance-history__fields input[type=search]');
   const date = dialog.locator('.maintenance-history__fields input[type=date]');
-  await activate(dialog.locator('.maintenance-history__more'));
+  const more = dialog.locator('.maintenance-history__more');
+  await more.waitFor();
+  const first = trial.searches.at(-1);
+  assert.equal(first.offset, 0);
+  assert.equal(await entries.count(), 50);
+  trial.conflict = true;
+  await activate(more);
+  const retry = dialog.locator('.maintenance-history__retry');
+  await retry.waitFor();
+  assert.equal(await entries.count(), 0);
+  assert.equal(trial.reads, first.reads);
+  await activate(retry);
+  await more.waitFor();
+  assert.deepEqual(trial.searches.at(-1), { ...first, reads: first.reads + 1 });
+  assert.equal(await entries.count(), 50);
+  await activate(more);
   await entries.nth(50).waitFor();
-  assert.ok(trial.searches.some(search => search.offset === 50));
+  assert.equal(await entries.count(), 100);
+  assert.deepEqual(trial.searches.slice(beforeSwitch).map(search => search.offset), [0, 50, 0, 50]);
+  if (!trial.legacyPages) {
+    assert.notEqual(trial.searches.at(-3).cursor, trial.searches.at(-1).cursor);
+    await query.fill('Maintenance');
+    await dialog.getByRole('status').filter({ hasText: t.shown(50) }).waitFor();
+    await entries.getByText('Maintenance 49', { exact: true }).waitFor();
+    await activate(more);
+    await entries.getByText('Maintenance 99', { exact: true }).waitFor();
+    assert.equal(trial.searches.at(-1).offset, 52);
+  }
   await query.fill('dashboard');
   await entries.getByText(archive.at(-1).message).waitFor();
   assert.equal(await entries.count(), 2);
   await date.fill('2025-09-04');
   await entries.getByText(archive.at(-1).message).waitFor({ state: 'hidden' });
   await entries.getByText(old.message).waitFor();
-  assert.deepEqual(trial.searches.at(-1), { head: history[1].hash, query: 'dashboard', date: '2025-09-04', offset: 0 });
+  assert.deepEqual(trial.searches.at(-1), { head: history[1].hash, query: 'dashboard', date: '2025-09-04', offset: 0, reads: trial.reads });
   await layout('update-archive');
   await apply(entries.locator('.device-update__restore'), 'restore', null, old.hash);
   await page.locator('.device-update[data-state="detached"]').waitFor();
   await activate(branches);
   await rows.locator('.device-update__resume').first().waitFor();
   await layout('update-resume');
-  await apply(rows.filter({ hasText: feature }).locator('.device-update__resume'), 'resume', feature, history[1].hash);
+  await apply(rows.filter({ hasText: feature }).locator('.device-update__resume'), 'resume', feature, history[1].hash,
+    page.viewportSize().width === 320);
   await page.locator('.device-update[data-state="current"]').waitFor();
   assert.deepEqual(trial.actions, ['install', 'install', 'switch', 'restore', 'resume']);
 }

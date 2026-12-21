@@ -94,6 +94,7 @@ fn paged_search_continues_at_the_next_raw_match_and_reaches_the_oldest_day() {
     let mut request = HistoryRequest {
         head: repo.revision("HEAD"),
         offset: 0,
+        cursor: None,
         query: "PATCH   수정".into(),
         date: String::new(),
     };
@@ -111,6 +112,8 @@ fn paged_search_continues_at_the_next_raw_match_and_reaches_the_oldest_day() {
                 .starts_with(&format!("{last} "))
         );
         assert_eq!(page.next_offset, next);
+        assert_eq!(page.next_cursor.is_some(), next.is_some());
+        request.cursor = page.next_cursor;
         request.offset = next.unwrap_or_default();
     }
     let oldest = repo.revision("HEAD~361");
@@ -140,10 +143,111 @@ fn paged_search_continues_at_the_next_raw_match_and_reaches_the_oldest_day() {
 }
 
 #[test]
+fn continuation_is_bound_to_the_filter_checkout_and_actual_shallow_boundary() {
+    let repo = Repo::new();
+    let mut request = HistoryRequest {
+        head: repo.revision("HEAD"),
+        offset: 0,
+        query: "수정".into(),
+        date: String::new(),
+        cursor: None,
+    };
+    let boundary = repo.0.join(".git/shallow");
+    let deeper = repo.revision("HEAD~300");
+    fs::write(&boundary, format!("{}\n", repo.revision("HEAD~240"))).unwrap();
+    let first = history(&repo.0, &request).unwrap();
+    assert!(first.shallow);
+    request.offset = first.next_offset.unwrap();
+    request.cursor = first.next_cursor;
+    let stale = |request: &HistoryRequest| {
+        assert!(matches!(
+            history(&repo.0, request),
+            Err(ErrorCode::Conflict)
+        ))
+    };
+    request.offset += 1;
+    stale(&request);
+    request.offset -= 1;
+    request.date = "2024-02-29".into();
+    stale(&request);
+    request.date.clear();
+    request.query = "Patch".into();
+    stale(&request);
+    request.query = "수정".into();
+    let git = |args: &[&str]| assert!(repo.git().args(args).status().unwrap().success());
+    git(&["remote", "add", "source", "../different"]);
+    stale(&request);
+    git(&["remote", "remove", "source"]);
+    git(&["switch", "-qc", "also-here"]);
+    stale(&request);
+    git(&["switch", "-q", "main"]);
+    assert!(history(&repo.0, &request).is_ok());
+    fs::write(&boundary, format!("{deeper}\n")).unwrap();
+    stale(&request);
+    // A pre-cursor client can still page by raw offset and HEAD alone.
+    request.cursor = None;
+    assert!(history(&repo.0, &request).unwrap().shallow);
+}
+
+#[test]
+fn paged_walk_visits_both_sides_of_a_merge_once_with_identical_timestamps() {
+    let repo = Repo::new();
+    let commit = |parents: &[&str], title: &str| {
+        let out = repo
+            .git()
+            .env("GIT_COMMITTER_DATE", "1709215260 -0800")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit-tree",
+                "HEAD^{tree}",
+                "-m",
+                title,
+            ])
+            .args(parents)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let side = commit(&["-p", "HEAD~80"], "side");
+    let head = commit(&["-p", "HEAD", "-p", &side], "merge");
+    assert!(
+        repo.git()
+            .args(["update-ref", "HEAD", &head])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut request = HistoryRequest {
+        head,
+        offset: 0,
+        cursor: None,
+        query: String::new(),
+        date: String::new(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let page = history(&repo.0, &request).unwrap();
+        for commit in page.commits {
+            assert!(seen.insert(commit.hash));
+        }
+        let Some(next) = page.next_offset else { break };
+        request.offset = next;
+        request.cursor = page.next_cursor;
+    }
+    assert!(seen.contains(&side));
+    assert_eq!(seen.len(), 364);
+}
+
+#[test]
 fn rejects_invalid_filters_before_starting_git() {
     let mut request = HistoryRequest {
         head: "a".repeat(40),
         offset: 0,
+        cursor: None,
         query: String::new(),
         date: String::new(),
     };

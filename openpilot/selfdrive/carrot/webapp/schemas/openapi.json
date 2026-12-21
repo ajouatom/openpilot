@@ -860,9 +860,20 @@
       "get": {
         "tags": [],
         "operationId": "update_status",
+        "parameters": [
+          {
+            "name": "after_change",
+            "in": "query",
+            "description": "Wait for any pending Git operation before reconciling a lost write response",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Local history and last known upstream comparison",
+            "description": "Local state and last known upstream comparison",
             "content": {
               "application/json": {
                 "schema": {
@@ -1491,6 +1502,13 @@
               "$ref": "#/components/schemas/GitCommit"
             }
           },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque continuation for this checkout, history depth, filters and offset."
+          },
           "next_offset": {
             "type": [
               "integer",
@@ -1513,6 +1531,13 @@
           "date"
         ],
         "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Echo next_cursor with next_offset. Omit on the first page and for legacy servers."
+          },
           "date": {
             "type": "string"
           },
@@ -3132,7 +3157,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/GitCommit"
-            }
+            },
+            "description": "Legacy preview. Servers with commit_history return an empty array."
           },
           "local_branches": {
             "type": "array",

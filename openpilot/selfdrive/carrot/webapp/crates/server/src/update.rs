@@ -1,4 +1,5 @@
-//! Serialize checks for one checkout. Page visits never contact the remote.
+//! Checks and writes share one queue. Local reads and paged walks each have
+//! their own bounded concurrency and never wait for the network.
 mod automatic;
 mod git;
 pub use automatic::{AutoCheck, AutomaticUpdates, RebootSignals};
@@ -15,14 +16,18 @@ use carrot_protocol::{
 };
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex as SyncMutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub(crate) struct Updates {
-    pub(crate) inner: Arc<Mutex<Service>>,
+    root: PathBuf,
+    operation: Arc<Mutex<()>>,
+    status: Arc<Mutex<()>>,
+    pages: Arc<Mutex<()>>,
+    checked: Arc<SyncMutex<Option<Snapshot>>>,
     lock: Option<PathBuf>,
     data: Option<PathBuf>,
     jobs: JobStore,
@@ -43,7 +48,11 @@ impl Updates {
         jobs: JobStore,
     ) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Service { root, cache: None })),
+            root,
+            operation: Arc::default(),
+            status: Arc::default(),
+            pages: Arc::default(),
+            checked: Arc::default(),
             lock,
             data,
             jobs,
@@ -74,13 +83,29 @@ impl Updates {
         from_value(Value::Object(fields)).map_err(|_| ErrorCode::Unavailable)
     }
 
-    // Manual and scheduled installs share the job ledger, checkout lock and verification.
-    pub(crate) fn apply(
+    async fn run<T: Send + 'static>(
         &self,
-        repo: &mut Service,
-        id: u64,
-        request: &GitChange,
-    ) -> Result<GitResult, ErrorCode> {
+        queue: &Arc<Mutex<()>>,
+        task: impl FnOnce(&Self) -> Result<T, ErrorCode> + Send + 'static,
+    ) -> Result<T, ErrorCode> {
+        let guard = queue.clone().lock_owned().await;
+        let service = self.clone();
+        tokio::task::spawn_blocking(move || {
+            // A disconnected HTTP client must not release an active Git operation.
+            let _guard = guard;
+            task(&service)
+        })
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?
+    }
+
+    pub(crate) async fn change(&self, id: u64, request: GitChange) -> Result<GitResult, ErrorCode> {
+        self.run(&self.operation, move |service| service.apply(id, &request))
+            .await
+    }
+
+    // Manual and scheduled installs share the job ledger, checkout lock and verification.
+    fn apply(&self, id: u64, request: &GitChange) -> Result<GitResult, ErrorCode> {
         let lock = self.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
         if request.key.len() != 16 || !request.key.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(ErrorCode::InvalidRequest);
@@ -103,8 +128,8 @@ impl Updates {
             // A replay cannot prove that the same result is still installed. Re-read status.
             return Err(ErrorCode::Conflict);
         }
-        repo.cache = None;
-        let mut result = git::apply(&repo.root, lock, request);
+        *self.checked.lock().map_err(|_| ErrorCode::Unavailable)? = None;
+        let mut result = git::apply(&self.root, lock, request);
         if result.outcome == GitOutcome::Applied
             && request.action == GitAction::Install
             && let Some(data) = &self.data
@@ -133,21 +158,16 @@ impl Updates {
     }
 }
 
-pub(crate) struct Service {
-    root: PathBuf,
-    cache: Option<Snapshot>,
-}
-
 struct Snapshot {
-    fingerprint: String,
+    fingerprint: git::Fingerprint,
     finished: Instant,
     report: UpdateReport,
 }
 
 impl Snapshot {
-    fn reusable(&self, refresh: bool, requested: Instant) -> bool {
-        if refresh {
-            self.report.checked_at.is_some() && self.finished >= requested
+    fn reusable(&self, requested: Option<Instant>) -> bool {
+        if let Some(requested) = requested {
+            self.finished >= requested
         } else {
             self.finished.elapsed() < STATUS_TTL
         }
@@ -158,38 +178,56 @@ impl Snapshot {
 // bypasses this window, except when it was queued behind the same check.
 const STATUS_TTL: Duration = Duration::from_secs(600);
 
-impl Service {
-    pub(crate) fn history(&self, request: &HistoryRequest) -> Result<HistoryPage, ErrorCode> {
-        git::history(&self.root, request)
+impl Updates {
+    pub(crate) async fn history(&self, request: HistoryRequest) -> Result<HistoryPage, ErrorCode> {
+        self.run(&self.pages, move |service| {
+            git::history(&service.root, &request)
+        })
+        .await
     }
 
-    pub(crate) fn read(
-        &mut self,
-        refresh: bool,
-        requested: Instant,
-    ) -> Result<UpdateReport, ErrorCode> {
+    pub(crate) async fn status(&self, after_change: bool) -> Result<UpdateReport, ErrorCode> {
+        let queue = if after_change {
+            &self.operation
+        } else {
+            &self.status
+        };
+        self.run(queue, |service| service.read(None)).await
+    }
+
+    pub(crate) async fn check(&self) -> Result<UpdateReport, ErrorCode> {
+        let requested = Instant::now();
+        self.run(&self.operation, move |service| {
+            service.read(Some(requested))
+        })
+        .await
+    }
+
+    fn read(&self, requested: Option<Instant>) -> Result<UpdateReport, ErrorCode> {
         let fingerprint = git::fingerprint(&self.root).map_err(|_| ErrorCode::Unavailable)?;
-        if let Some(last) = &self.cache
+        if let Some(last) = &*self.checked.lock().map_err(|_| ErrorCode::Unavailable)?
             && last.fingerprint == fingerprint
-            && last.reusable(refresh, requested)
+            && last.reusable(requested)
         {
             return Ok(last.report.clone());
         }
 
-        let mut report =
-            git::read(&self.root, refresh, &fingerprint).map_err(|_| ErrorCode::Unavailable)?;
+        let mut report = git::read(&self.root, requested.is_some(), &fingerprint)
+            .map_err(|_| ErrorCode::Unavailable)?;
         // The checkout can change independently during a network round trip.
         if git::fingerprint(&self.root).map_err(|_| ErrorCode::Unavailable)? != fingerprint {
             return Err(ErrorCode::Conflict);
         }
-        if refresh {
+        // Only the serialized check may publish. A local read finishing late
+        // must not overwrite a newer comparison or undo an install's invalidation.
+        if requested.is_some() {
             report.checked_at = Some(now()?);
+            *self.checked.lock().map_err(|_| ErrorCode::Unavailable)? = Some(Snapshot {
+                fingerprint,
+                finished: Instant::now(),
+                report: report.clone(),
+            });
         }
-        self.cache = Some(Snapshot {
-            fingerprint,
-            finished: Instant::now(),
-            report: report.clone(),
-        });
         Ok(report)
     }
 }

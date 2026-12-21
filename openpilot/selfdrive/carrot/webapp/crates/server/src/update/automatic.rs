@@ -44,34 +44,34 @@ impl AutomaticUpdates {
 
     /// One scheduled attempt. Never derive an install target from the cached badge.
     pub async fn check(&mut self) -> Result<AutoCheck, ErrorCode> {
-        let updates = self.updates.clone();
-        let mut repo = updates.inner.clone().lock_owned().await;
-        let (check, mode) = tokio::task::spawn_blocking(move || {
-            if !updates.policy(None)?.auto_update_git_pull {
-                return Ok((AutoCheck::Disabled, RebootMode::Off));
-            }
-            let report = repo.read(true, Instant::now())?;
-            if report.state != UpdateState::Available {
-                return Ok((AutoCheck::Compared(report.state), RebootMode::Off));
-            }
-            let policy = updates.policy(None)?;
-            if !policy.auto_update_git_pull {
-                return Ok((AutoCheck::Disabled, RebootMode::Off));
-            }
-            let key = getrandom::u64().map_err(|_| ErrorCode::Unavailable)?;
-            let request = GitChange {
-                action: GitAction::Install,
-                head: report.head,
-                branch: report.branch,
-                target: report.target.ok_or(ErrorCode::Unavailable)?,
-                name: report.upstream,
-                key: format!("{key:016x}"),
-            };
-            let result = updates.apply(&mut repo, 0, &request)?;
-            Ok((AutoCheck::Finished(result), policy.auto_update_reboot))
-        })
-        .await
-        .map_err(|_| ErrorCode::Unavailable)??;
+        let requested = Instant::now();
+        let (check, mode) = self
+            .updates
+            .run(&self.updates.operation, move |updates| {
+                if !updates.policy(None)?.auto_update_git_pull {
+                    return Ok((AutoCheck::Disabled, RebootMode::Off));
+                }
+                let report = updates.read(Some(requested))?;
+                if report.state != UpdateState::Available {
+                    return Ok((AutoCheck::Compared(report.state), RebootMode::Off));
+                }
+                let policy = updates.policy(None)?;
+                if !policy.auto_update_git_pull {
+                    return Ok((AutoCheck::Disabled, RebootMode::Off));
+                }
+                let key = getrandom::u64().map_err(|_| ErrorCode::Unavailable)?;
+                let request = GitChange {
+                    action: GitAction::Install,
+                    head: report.head,
+                    branch: report.branch,
+                    target: report.target.ok_or(ErrorCode::Unavailable)?,
+                    name: report.upstream,
+                    key: format!("{key:016x}"),
+                };
+                let result = updates.apply(0, &request)?;
+                Ok((AutoCheck::Finished(result), policy.auto_update_reboot))
+            })
+            .await?;
 
         match &check {
             AutoCheck::Finished(result) if result.outcome == GitOutcome::Applied => {
@@ -104,7 +104,7 @@ impl AutomaticUpdates {
             return Ok(None);
         };
         // Do not carry a vehicle sample across a queued network operation.
-        let Ok(mut repo) = self.updates.inner.clone().try_lock_owned() else {
+        let Ok(operation) = self.updates.operation.clone().try_lock_owned() else {
             pending.since = None;
             return Ok(None);
         };
@@ -123,9 +123,8 @@ impl AutomaticUpdates {
         };
         let updates = self.updates.clone();
         let observed = tokio::task::spawn_blocking(move || {
-            let report = ready
-                .then(|| repo.read(false, Instant::now()))
-                .transpose()?;
+            let _operation = operation;
+            let report = ready.then(|| updates.read(None)).transpose()?;
             Ok((report, updates.policy(None)?))
         })
         .await

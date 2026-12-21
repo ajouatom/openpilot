@@ -9,7 +9,7 @@ fn change(report: &Value, action: &str, name: &Value, target: &Value) -> Value {
     })
 }
 
-fn install(report: &Value) -> Value {
+pub(super) fn install(report: &Value) -> Value {
     change(report, "install", &report["upstream"], &report["target"])
 }
 
@@ -18,7 +18,7 @@ fn post(body: &Value) -> Request {
 }
 
 impl Fixture {
-    async fn apply(&self, body: &Value, outcome: &str) -> Value {
+    pub(super) async fn apply(&self, body: &Value, outcome: &str) -> Value {
         let result = send(&self.app, post(body), StatusCode::OK).await;
         assert_eq!(result["outcome"], outcome, "{result}");
         assert!(!result.to_string().contains("private remote"));

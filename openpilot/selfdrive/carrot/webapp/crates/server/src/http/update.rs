@@ -1,5 +1,9 @@
 use super::{RequestId, SettingsSource};
-use axum::{Extension, Json, extract::rejection::JsonRejection, response::Response};
+use axum::{
+    Extension, Json,
+    extract::{RawQuery, rejection::JsonRejection},
+    response::Response,
+};
 use carrot_protocol::update::{GitChange, GitPolicy, HistoryRequest};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
@@ -13,15 +17,34 @@ pub(super) const COMMIT_HISTORY: &str = "/api/v1/system/update/history";
 pub(super) const APPLY_UPDATE: &str = "/api/v1/system/update/apply";
 pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
 
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_STATUS, responses(
-    (status = 200, description = "Local history and last known upstream comparison", body = UpdateReport),
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_STATUS,
+    params(("after_change" = Option<bool>, Query, description = "Wait for any pending Git operation before reconciling a lost write response")), responses(
+    (status = 200, description = "Local state and last known upstream comparison", body = UpdateReport),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn update_status(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
+    RawQuery(query): RawQuery,
 ) -> Response {
-    report(id, source, false).await
+    let after_change = match query.as_deref() {
+        None | Some("" | "after_change=false") => false,
+        Some("after_change=true") => true,
+        _ => {
+            return super::failure(
+                id,
+                axum::http::StatusCode::BAD_REQUEST,
+                carrot_protocol::ErrorCode::InvalidRequest,
+            );
+        }
+    };
+    #[cfg(unix)]
+    if let Some(service) = source.updates {
+        return super::settings::respond(id, service.status(after_change).await);
+    }
+    #[cfg(not(unix))]
+    let _ = (source, after_change);
+    unavailable(id)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(post, path = CHECK_UPDATE, responses(
@@ -32,18 +55,12 @@ pub(super) async fn check_update(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
 ) -> Response {
-    report(id, source, true).await
-}
-
-async fn report(id: RequestId, source: SettingsSource, refresh: bool) -> Response {
     #[cfg(unix)]
     if let Some(service) = source.updates {
-        let requested = std::time::Instant::now();
-        let mut reader = service.inner.lock_owned().await;
-        return super::settings::execute(id, move || reader.read(refresh, requested)).await;
+        return super::settings::respond(id, service.check().await);
     }
     #[cfg(not(unix))]
-    let _ = (source, refresh);
+    let _ = source;
     unavailable(id)
 }
 
@@ -71,8 +88,7 @@ pub(super) async fn commit_history(
     };
     #[cfg(unix)]
     if let Some(service) = source.updates {
-        let reader = service.inner.lock_owned().await;
-        return super::settings::execute(id, move || reader.history(&request)).await;
+        return super::settings::respond(id, service.history(request).await);
     }
     #[cfg(not(unix))]
     let _ = (source, request);
@@ -95,9 +111,7 @@ pub(super) async fn apply_update(
     };
     #[cfg(unix)]
     if let Some(service) = source.updates.filter(|u| u.writable()) {
-        let mut repo = service.inner.clone().lock_owned().await;
-        return super::settings::execute(id, move || service.apply(&mut repo, id.0, &request))
-            .await;
+        return super::settings::respond(id, service.change(id.0, request).await);
     }
     #[cfg(not(unix))]
     let _ = (source, request);

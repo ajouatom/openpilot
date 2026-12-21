@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     http::{
-        CAPABILITIES, CHECK_UPDATE, HostSources, SettingsRoot, UPDATE_STATUS, router_with_sources,
+        CAPABILITIES, CHECK_UPDATE, COMMIT_HISTORY, HostSources, SettingsRoot, UPDATE_STATUS,
+        router_with_sources,
     },
     jobs::JobStore,
 };
@@ -14,6 +15,7 @@ use std::{
 
 mod apply;
 mod automatic;
+mod reads;
 
 fn json_request(method: Method, path: &str, body: &Value) -> Request {
     let mut req = request(method, path);
@@ -137,6 +139,16 @@ impl Fixture {
         )
         .await
     }
+
+    async fn history(&self, head: &Value) -> Value {
+        let body = json!({"head": head, "query": "", "date": "", "offset": 0});
+        send(
+            &self.app,
+            json_request(Method::POST, COMMIT_HISTORY, &body),
+            StatusCode::OK,
+        )
+        .await
+    }
 }
 
 impl Drop for Fixture {
@@ -166,15 +178,17 @@ async fn recheck_compares_the_configured_upstream_without_installing_or_updating
     assert!(local["checked_at"].is_null());
     assert_eq!(local["branch"], "device");
     assert_eq!(local["upstream"], "mirror/release/main");
-    assert_eq!(local["history"][0]["message"], "시작");
+    assert_eq!(local["history"], json!([]));
+    let page = f.history(&local["head"]).await;
+    assert_eq!(page["commits"][0]["message"], "시작");
     assert_eq!(
-        local["history"][0]["committed_at"],
+        page["commits"][0]["committed_at"],
         "2026-01-02T00:01:00+09:00"
     );
     assert_eq!(local["pending_count"], 0);
 
-    let (first, second) = tokio::join!(f.check(), f.check());
-    assert_eq!(first, second);
+    let first = f.check().await;
+    assert_eq!(first["history"], json!([]));
     assert_eq!(first["state"], "available");
     assert_eq!(first["pending_count"], 1);
     assert_eq!(first["changes"][0]["message"], "첫 변경");
@@ -233,7 +247,9 @@ async fn changed_checkout_and_unreachable_remote_do_not_reuse_the_last_compariso
     let offline = f.check().await;
     assert_eq!(offline["state"], "offline");
     assert!(offline["pending_count"].is_null());
-    assert_eq!(offline["history"][0]["message"], "local");
+    assert_eq!(offline["history"], json!([]));
+    let page = f.history(&offline["head"]).await;
+    assert_eq!(page["commits"][0]["message"], "local");
     assert!(!offline.to_string().contains("private remote"));
     git(&f.repo, &["branch", "--unset-upstream"]);
     assert_eq!(f.local().await["state"], "no_upstream");

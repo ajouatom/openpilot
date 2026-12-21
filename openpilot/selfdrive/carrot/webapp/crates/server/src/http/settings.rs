@@ -383,12 +383,21 @@ pub(super) async fn execute<T: serde::Serialize + Send + 'static>(
     id: RequestId,
     task: impl FnOnce() -> Result<T, ErrorCode> + Send + 'static,
 ) -> Response {
-    let code = match tokio::task::spawn_blocking(task).await {
-        Ok(Ok(data)) => return Json(data).into_response(),
-        Ok(Err(code)) => code,
-        Err(_) => ErrorCode::Unavailable,
-    };
-    request_error(id, code)
+    let result = tokio::task::spawn_blocking(task)
+        .await
+        .unwrap_or(Err(ErrorCode::Unavailable));
+    respond(id, result)
+}
+
+#[cfg(unix)]
+pub(super) fn respond<T: serde::Serialize>(
+    id: RequestId,
+    result: Result<T, ErrorCode>,
+) -> Response {
+    match result {
+        Ok(data) => Json(data).into_response(),
+        Err(code) => request_error(id, code),
+    }
 }
 
 #[cfg(unix)]

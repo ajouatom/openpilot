@@ -49,6 +49,7 @@ pub struct UpdateReport {
     pub changes: Vec<GitCommit>,
     pub branches: Vec<GitBranch>,
     pub local_branches: Vec<GitBranch>,
+    /// Legacy preview. Servers with commit_history return an empty array.
     pub history: Vec<GitCommit>,
     pub shallow: bool,
 }
@@ -59,6 +60,8 @@ pub struct UpdateReport {
 pub struct HistoryRequest {
     pub head: String,
     pub offset: u32,
+    /// Echo next_cursor with next_offset. Omit on the first page and for legacy servers.
+    pub cursor: Option<String>,
     pub query: String,
     pub date: String,
 }
@@ -68,6 +71,8 @@ pub struct HistoryRequest {
 pub struct HistoryPage {
     pub commits: Vec<GitCommit>,
     pub next_offset: Option<u32>,
+    /// Opaque continuation for this checkout, history depth, filters and offset.
+    pub next_cursor: Option<String>,
     pub shallow: bool,
 }
 

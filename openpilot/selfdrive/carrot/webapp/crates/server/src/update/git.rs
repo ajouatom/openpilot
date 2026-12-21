@@ -4,8 +4,10 @@ mod apply;
 mod command;
 mod history;
 mod scratch;
+mod snapshot;
 pub(super) use apply::apply;
 pub(super) use history::history;
+pub(super) use snapshot::{Fingerprint, fingerprint};
 
 use carrot_protocol::update::{GitBranch, GitCommit, UpdateReport, UpdateState};
 use command::Git;
@@ -16,25 +18,8 @@ use std::{
 
 const REFS: &str = "--format=%(refname)%09%(objectname)%09%(symref)%09%(HEAD)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)";
 
-pub(super) fn fingerprint(root: &Path) -> Result<String, ()> {
-    // A misconfigured installation path must not discover a parent repository.
-    if !root.join(".git").exists() {
-        return Err(());
-    }
-    let git = Git {
-        root,
-        scratch: None,
-        deadline: Instant::now() + Duration::from_secs(3),
-    };
-    let mut snapshot = git.local(&["rev-parse", "--is-shallow-repository", "HEAD"])?;
-    snapshot.push_str(&git.local(&["for-each-ref", REFS, "refs/heads", "refs/remotes"])?);
-    Ok(snapshot)
-}
-
-pub(super) fn read(root: &Path, refresh: bool, snapshot: &str) -> Result<UpdateReport, ()> {
-    let mut lines = snapshot.lines();
-    let shallow = lines.next().ok_or(())?.parse().map_err(|_| ())?;
-    let head = lines.next().ok_or(())?.to_owned();
+pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result<UpdateReport, ()> {
+    let head = snapshot.base.head.clone();
     let git = Git {
         root,
         scratch: None,
@@ -51,13 +36,13 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &str) -> Result<UpdateR
         changes: Vec::new(),
         branches: Vec::new(),
         local_branches: Vec::new(),
-        history: log(&git, "-200", &head)?,
+        history: Vec::new(),
         head,
-        shallow,
+        shallow: snapshot.base.shallow,
         checked_at: None,
     };
     let mut tracking = None;
-    for line in lines {
+    for line in snapshot.refs.lines() {
         let fields: Vec<_> = line.split('\t').collect();
         let [name, hash, symref, current, remote, merge, upstream] = fields.as_slice() else {
             return Err(());

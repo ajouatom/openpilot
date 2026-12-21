@@ -1,9 +1,10 @@
 //! Page through the locally available ancestry of a pinned installation.
-use super::{Git, fingerprint};
+use super::{Git, snapshot::Base};
 use carrot_protocol::{
     ErrorCode,
     update::{GitCommit, HistoryPage, HistoryRequest},
 };
+use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -13,6 +14,16 @@ const PAGE_SIZE: usize = 50;
 const MAX_RECORD: usize = 512 * 1024;
 const MAX_SCAN: usize = 64 * 1024 * 1024;
 
+fn cursor(base: &Base, request: &HistoryRequest, offset: u32) -> String {
+    let mut digest = Sha256::new();
+    digest.update(base.identity);
+    digest.update(offset.to_le_bytes());
+    digest.update(request.date.as_bytes());
+    digest.update([0]);
+    digest.update(request.query.as_bytes());
+    format!("{:x}", digest.finalize())
+}
+
 pub(in crate::update) fn history(
     root: &Path,
     request: &HistoryRequest,
@@ -20,20 +31,23 @@ pub(in crate::update) fn history(
     if !matches!(request.head.len(), 40 | 64)
         || !request.head.bytes().all(|c| c.is_ascii_hexdigit())
         || request.offset > i32::MAX as u32
+        || request.cursor.as_ref().is_some_and(|c| {
+            request.offset == 0 || c.len() != 64 || !c.bytes().all(|b| b.is_ascii_hexdigit())
+        })
         || request.query.chars().count() > 128
         || (!request.date.is_empty() && !valid_date(&request.date))
     {
         return Err(ErrorCode::InvalidRequest);
     }
 
-    let snapshot = fingerprint(root).map_err(|_| ErrorCode::Unavailable)?;
-    let mut lines = snapshot.lines();
-    let shallow = lines
-        .next()
-        .and_then(|value| value.parse().ok())
-        .ok_or(ErrorCode::Unavailable)?;
-    let head = lines.next().ok_or(ErrorCode::Unavailable)?;
-    if !head.eq_ignore_ascii_case(&request.head) {
+    let base = Base::capture(root).map_err(|_| ErrorCode::Unavailable)?;
+    // Clients predating cursors can still send the original offset-only request.
+    if !base.head.eq_ignore_ascii_case(&request.head)
+        || request
+            .cursor
+            .as_ref()
+            .is_some_and(|c| *c != cursor(&base, request, request.offset))
+    {
         return Err(ErrorCode::Conflict);
     }
 
@@ -45,7 +59,8 @@ pub(in crate::update) fn history(
     let mut page = HistoryPage {
         commits: Vec::with_capacity(PAGE_SIZE),
         next_offset: None,
-        shallow,
+        next_cursor: None,
+        shallow: base.shallow,
     };
     let terms: Vec<_> = request
         .query
@@ -73,7 +88,7 @@ pub(in crate::update) fn history(
             "-z",
             "--format=tformat:%H%x09%cI%x09%s",
             &format!("--skip={index}"),
-            head,
+            &base.head,
             "--",
         ],
         |chunk| {
@@ -92,6 +107,7 @@ pub(in crate::update) fn history(
                 if let Some(commit) = commit {
                     if page.commits.len() == PAGE_SIZE {
                         page.next_offset = Some(index);
+                        page.next_cursor = Some(cursor(&base, request, index));
                         return Ok(false);
                     }
                     page.commits.push(commit);
@@ -105,7 +121,7 @@ pub(in crate::update) fn history(
     if !pending.is_empty() {
         return Err(ErrorCode::Unavailable);
     }
-    if fingerprint(root).map_err(|_| ErrorCode::Unavailable)? != snapshot {
+    if Base::capture(root).map_err(|_| ErrorCode::Unavailable)? != base {
         return Err(ErrorCode::Conflict);
     }
     Ok(page)

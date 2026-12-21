@@ -555,11 +555,15 @@ export interface components {
         };
         HistoryPage: {
             commits: components["schemas"]["GitCommit"][];
+            /** @description Opaque continuation for this checkout, history depth, filters and offset. */
+            next_cursor?: string | null;
             /** Format: int32 */
             next_offset?: number | null;
             shallow: boolean;
         };
         HistoryRequest: {
+            /** @description Echo next_cursor with next_offset. Omit on the first page and for legacy servers. */
+            cursor?: string | null;
             date: string;
             head: string;
             /** Format: int32 */
@@ -958,6 +962,7 @@ export interface components {
              */
             checked_at?: number | null;
             head: string;
+            /** @description Legacy preview. Servers with commit_history return an empty array. */
             history: components["schemas"]["GitCommit"][];
             local_branches: components["schemas"]["GitBranch"][];
             /**
@@ -1818,14 +1823,17 @@ export interface operations {
     };
     update_status: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Wait for any pending Git operation before reconciling a lost write response */
+                after_change?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Local history and last known upstream comparison */
+            /** @description Local state and last known upstream comparison */
             200: {
                 headers: {
                     [name: string]: unknown;

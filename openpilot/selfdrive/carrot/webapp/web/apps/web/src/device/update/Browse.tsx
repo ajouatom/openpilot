@@ -24,7 +24,7 @@ function History(props: BrowseProps) {
       branch={props.data.branch ?? props.data.head.slice(0, 9)} labels={t()} pages={pages}
       action={props.source.canApply() && props.data.branch ? hash =>
         <Button variant="ghost" size="sm" class="device-update__restore" aria-haspopup="dialog"
-          disabled={props.source.state() === 'error'} aria-label={t().restore + ' · ' + hash.slice(0, 9)}
+          disabled={props.source.busy() || props.source.state() === 'error'} aria-label={t().restore + ' · ' + hash.slice(0, 9)}
           onClick={() => props.choose('restore', hash)}>{t().restore}</Button> : undefined} />
   );
 }
@@ -76,7 +76,7 @@ export function Browse(props: BrowseProps) {
         <For each={['branches', 'history'] as const}>{key =>
           <li>
             <button type="button" class={'system-row system-row--button device-update__' + key}
-              aria-haspopup="dialog" disabled={props.source.busy()} onClick={() => props.open(key)}>
+              aria-haspopup="dialog" disabled={key === 'branches' && props.source.busy()} onClick={() => props.open(key)}>
               <span class="system-row__copy"><span class="system-row__title">{t()[key]}</span></span>
               <IconChevronRight class="cw-icon cw-icon--sm system-row__chevron" aria-hidden="true" />
             </button>
