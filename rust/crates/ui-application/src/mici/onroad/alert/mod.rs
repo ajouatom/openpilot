@@ -16,15 +16,30 @@ use openpilot_ui_framework::{
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
-/// Only routine lane notices may share the top of the road pane.
-/// A critical status, steering request or other visual warning keeps the full canvas.
+/// Use the road strip for lane notices and the IONIQ 5 PE steering advisory.
+/// Critical alerts and car HUD warnings keep the full canvas.
 pub(crate) fn lane_notice(alert: &Alert) -> bool {
-    alert.status < 2
-        && alert.visual_alert == 0
-        && matches!(
-            alert.alert_type.split('/').next(),
-            Some("preLaneChangeLeft" | "preLaneChangeRight" | "laneChange" | "laneChangeBlocked")
-        )
+    alert.steering_notice()
+        || (alert.status < 2
+            && alert.visual_alert == 0
+            && matches!(
+                alert.alert_type.split('/').next(),
+                Some(
+                    "preLaneChangeLeft" | "preLaneChangeRight" | "laneChange" | "laneChangeBlocked"
+                )
+            ))
+}
+
+// Steering guidance must disappear as soon as withdrawn, including from will_render.
+fn remember(selection: Selection, previous: &mut Option<Alert>) -> Option<Alert> {
+    match selection {
+        Selection::Current(alert) => {
+            *previous = (!alert.steering_notice()).then(|| alert.clone());
+            Some(alert)
+        }
+        Selection::Fallback(alert) => Some(alert),
+        Selection::None => None,
+    }
 }
 
 pub struct Alerts {
@@ -71,14 +86,7 @@ impl Alerts {
     }
     pub fn current(&mut self) -> Result<Option<Alert>, Error> {
         let input = Input::read(&self.context)?;
-        Ok(match self.policy.select(&input) {
-            Selection::Current(alert) => {
-                self.previous = Some(alert.clone());
-                Some(alert)
-            }
-            Selection::Fallback(alert) => Some(alert),
-            Selection::None => None,
-        })
+        Ok(remember(self.policy.select(&input), &mut self.previous))
     }
     pub fn will_render(&mut self) -> Result<(Option<Alert>, bool), Error> {
         let current = self.current()?;
@@ -126,7 +134,37 @@ impl Widget for Alerts {
 mod tests {
     use super::*;
     #[test]
-    fn only_routine_lane_notices_leave_the_header_visible() {
+    fn steering_notices_never_reappear_during_a_fade() {
+        let mut previous = None;
+        for kind in [
+            "steeringLimitExpected",
+            "steeringLimitReached",
+            "steeringAssistNeeded",
+        ] {
+            let lane = Alert {
+                alert_type: "laneChange/warning".into(),
+                ..Default::default()
+            };
+            remember(Selection::Current(lane.clone()), &mut previous);
+            assert_eq!(previous.as_ref(), Some(&lane));
+            let notice = Alert {
+                alert_type: format!("{kind}/warning"),
+                size: 1,
+                status: 1,
+                ..Default::default()
+            };
+            assert_eq!(
+                remember(Selection::Current(notice.clone()), &mut previous),
+                Some(notice)
+            );
+            assert!(remember(Selection::None, &mut previous)
+                .or_else(|| previous.clone())
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn routine_notices_leave_the_header_visible() {
         let mut alert = Alert {
             alert_type: "laneChangeBlocked/warning".into(),
             status: 1,
@@ -139,6 +177,18 @@ mod tests {
         alert.visual_alert = 2;
         assert!(!lane_notice(&alert));
         alert.visual_alert = 0;
+        for name in [
+            "steeringLimitExpected",
+            "steeringLimitReached",
+            "steeringAssistNeeded",
+        ] {
+            alert.alert_type = format!("{name}/warning");
+            alert.status = 1;
+            assert!(lane_notice(&alert));
+            alert.status = 2;
+            assert!(!lane_notice(&alert));
+        }
+        alert.status = 0;
         alert.alert_type = "steerSaturated/warning".into();
         assert!(!lane_notice(&alert));
     }

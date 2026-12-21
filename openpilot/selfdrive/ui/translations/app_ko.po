@@ -1149,6 +1149,18 @@ msgstr "핸들을 잡아주세요"
 msgid "Touch Steering Wheel: No Face Detected"
 msgstr "핸들을 잡아주세요 : 운전자 인식 불가"
 
+#: rust/crates/selfdrived/src/controller/steering_notice.rs
+msgid "Steering assist near limit"
+msgstr "조향 보조 한계 예상"
+
+#: rust/crates/selfdrived/src/controller/steering_notice.rs
+msgid "Steering assist at limit"
+msgstr "조향 보조 한계"
+
+#: rust/crates/selfdrived/src/controller/steering_notice.rs
+msgid "Steer manually"
+msgstr "직접 조향하세요"
+
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Turn Exceeds Steering Limit"
 msgstr "회전이 조향 한도를 초과함"

@@ -11,6 +11,22 @@ pub struct Alert {
     #[serde(default)]
     pub alert_type: String,
 }
+impl Alert {
+    pub(crate) fn steering_notice(&self) -> bool {
+        self.status < 2
+            && self.visual_alert == 0
+            && self.size <= 1
+            && matches!(
+                self.alert_type.as_str(),
+                "steeringLimitExpected/warning"
+                    | "steeringLimitReached/warning"
+                    | "steeringAssistNeeded/warning"
+            )
+    }
+}
+
+const NOTICE_MAX_AGE: f64 = 0.2;
+
 #[derive(Serialize, Deserialize)]
 pub struct Input {
     pub current: Alert,
@@ -36,7 +52,7 @@ impl Input {
                 .map_err(|_| Error::Contract("invalid alert text"))?
                 .to_owned())
         };
-        Ok(Self {
+        let mut input = Self {
             current: Alert {
                 text1: text(ss.get_alert_text1()?)?,
                 text2: text(ss.get_alert_text2()?)?,
@@ -53,7 +69,20 @@ impl Input {
             started_time: ui.started_time,
             now: (context.now_monotonic)(),
             tici: !context.pc,
-        })
+        };
+        // A buffered packet can arrive now but have been produced before this drive.
+        if input.current.steering_notice() {
+            let sent = topic.log_mono_time as f64 / 1e9;
+            if !ui.started
+                || !topic.valid
+                || !topic.alive
+                || sent < ui.started_time
+                || !(0.0..=NOTICE_MAX_AGE).contains(&(input.now - sent))
+            {
+                input.current = Alert::default();
+            }
+        }
+        Ok(input)
     }
 }
 pub struct Policy {
@@ -117,10 +146,63 @@ impl Policy {
                 }
             }
         }
+        if input.current.steering_notice()
+            && (input.receive_frame <= input.started_frame
+                || !(0.0..=NOTICE_MAX_AGE).contains(&(input.now - input.receive_time)))
+        {
+            return Selection::None;
+        }
         if input.current.size == 0 || (!self.compact && input.receive_frame < input.started_frame) {
             Selection::None
         } else {
             Selection::Current(input.current.clone())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steering_notice_expires_before_the_normal_timeout_on_both_displays() {
+        for compact in [false, true] {
+            let policy = Policy::new(compact, str::to_owned);
+            let mut input = Input {
+                current: Alert {
+                    alert_type: "steeringAssistNeeded/warning".into(),
+                    size: 1,
+                    status: 1,
+                    ..Default::default()
+                },
+                enabled: true,
+                updated: false,
+                receive_frame: 11,
+                receive_time: 1.,
+                started_frame: 10,
+                started_time: 0.9,
+                now: 1.05,
+                tici: true,
+            };
+            assert!(matches!(policy.select(&input), Selection::Current(_)));
+            for frame in [9, 10] {
+                input.receive_frame = frame;
+                assert!(matches!(policy.select(&input), Selection::None));
+            }
+            input.receive_frame = 11;
+            for now in [0.99, 1.201, 4.9] {
+                input.now = now;
+                assert!(matches!(policy.select(&input), Selection::None));
+            }
+            input.current.alert_type = "steerSaturated/warning".into();
+            assert!(matches!(policy.select(&input), Selection::Current(_)));
+            input.current.alert_type = "steeringAssistNeeded/warning".into();
+            input.now = 6.1;
+            assert!(matches!(policy.select(&input), Selection::Fallback(a) if a.status == 2));
+            input.receive_frame = 9;
+            assert!(
+                matches!(policy.select(&input), Selection::Fallback(a) if a.text2 == "Waiting to start")
+            );
         }
     }
 }

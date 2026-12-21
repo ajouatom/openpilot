@@ -28,7 +28,9 @@ impl Alerts {
             .round()
             .to_u8()
             .unwrap_or(255);
-        let bg = if alert.status == 1 {
+        let bg = if alert.alert_type == "steeringAssistNeeded/warning" {
+            color(169, 43, 26, alpha)
+        } else if alert.status == 1 {
             color(161, 68, 9, alpha)
         } else {
             color(9, 18, 25, alpha)

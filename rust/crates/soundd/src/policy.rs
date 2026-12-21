@@ -3,6 +3,17 @@ use num_traits::ToPrimitive;
 use openpilot_runtime_core::filters::FirstOrderFilter;
 use serde::{Deserialize, Serialize};
 
+const PROMPT: u16 = 6;
+
+fn steering_notice(kind: &str) -> bool {
+    matches!(
+        kind,
+        "steeringLimitExpected/warning"
+            | "steeringLimitReached/warning"
+            | "steeringAssistNeeded/warning"
+    )
+}
+
 pub struct Sound {
     pub alert: u16,
     pub samples: Vec<f32>,
@@ -37,6 +48,18 @@ impl Playback {
                 .iter()
                 .find(|sound| sound.alert == self.alert)
                 .is_none_or(|sound| self.frame >= sound.samples.len());
+        // A short silent gap keeps the first pass alive. An ordinary prompt
+        // must start at its own first sample even if it shares the advisory clip.
+        if self.alert == PROMPT && new_alert == PROMPT {
+            let was_notice = steering_notice(&self.alert_type);
+            let is_notice = steering_notice(alert_type);
+            if is_notice && !was_notice && !played {
+                return None;
+            }
+            if was_notice != is_notice {
+                self.frame = 0;
+            }
+        }
         if self.alert != new_alert && (new_alert != 0 || played) {
             self.alert = new_alert;
             self.frame = 0;
@@ -192,7 +215,7 @@ impl Policy {
             && !input.enabled
         {
             self.triggered = true;
-            return self.playback.update_alert(6);
+            return self.playback.update_alert(PROMPT);
         }
         if input.updated_selfdrive || input.updated_carrot {
             let mut alert = input.alert;
@@ -266,6 +289,58 @@ mod tests {
         player.volume = 1.;
         assert_eq!(player.update_alert(1), None);
         player
+    }
+
+    fn prompt_player() -> Playback {
+        let mut player = Playback::new(vec![Sound {
+            alert: PROMPT,
+            samples: vec![1., 2., 3., 4.],
+            loops: Some(1),
+        }]);
+        player.volume = 1.;
+        player
+    }
+
+    #[test]
+    fn steering_stages_share_one_pass_but_the_next_warning_restarts() {
+        for gap in [false, true] {
+            let mut player = prompt_player();
+            let mut sample = [0.];
+            for (stage, expected) in [
+                ("steeringLimitExpected/warning", 1.),
+                ("steeringLimitReached/warning", 2.),
+                ("steeringAssistNeeded/warning", 3.),
+            ] {
+                player.update_alert_with_type(PROMPT, stage);
+                player.render(&mut sample).unwrap();
+                assert_eq!(sample, [expected]);
+            }
+            if gap {
+                player.update_alert(0);
+            }
+            for expected in [1., 2.] {
+                player.update_alert_with_type(PROMPT, "radarStationaryLead/warning");
+                player.render(&mut sample).unwrap();
+                assert_eq!(sample, [expected]);
+            }
+        }
+    }
+
+    #[test]
+    fn steering_waits_for_an_ordinary_prompt_to_finish() {
+        let mut player = prompt_player();
+        let steering = "steeringLimitExpected/warning";
+        player.update_alert_with_type(PROMPT, "radarStationaryLead/warning");
+        player.render(&mut [0.]).unwrap();
+        player.update_alert(0);
+        player.update_alert_with_type(PROMPT, steering);
+        assert_eq!(player.alert_type, "radarStationaryLead/warning");
+        player.update_alert_with_type(PROMPT, "impactDetected/permanent");
+        let mut tail = [0.; 3];
+        player.render(&mut tail).unwrap();
+        assert_eq!(tail, [2., 3., 4.]);
+        player.update_alert_with_type(PROMPT, steering);
+        assert_eq!(player.frame, 0);
     }
 
     #[test]

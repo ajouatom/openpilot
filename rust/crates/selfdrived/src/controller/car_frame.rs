@@ -9,6 +9,7 @@ use std::io::Cursor;
 pub struct CarFrame {
     pub bytes: Vec<u8>,
     pub timestamp: Option<u64>,
+    pub(super) event_valid: bool,
     message: Reader<OwnedSegments>,
 }
 impl CarFrame {
@@ -30,19 +31,21 @@ impl CarFrame {
             bytes,
             message,
             timestamp: None,
+            event_valid: false,
         })
     }
     pub fn from_event(bytes: &[u8]) -> Result<Self, Error> {
         let event = serialize::read_message(Cursor::new(bytes), ReaderOptions::new())?;
-        let event::Which::CarState(cs) = event.get_root::<event::Reader<'_>>()?.which()? else {
+        let root = event.get_root::<event::Reader<'_>>()?;
+        let event::Which::CarState(cs) = root.which()? else {
             return Err(Error::Contract("carState event union"));
         };
-        let timestamp = event.get_root::<event::Reader<'_>>()?.get_log_mono_time();
         let cs = cs?;
         let mut message = Builder::new_default();
         message.set_root(cs)?;
         let mut frame = Self::read(serialize::write_message_to_words(&message))?;
-        frame.timestamp = Some(timestamp);
+        frame.timestamp = Some(root.get_log_mono_time());
+        frame.event_valid = root.get_valid();
         Ok(frame)
     }
     pub fn state(&self) -> Result<car_state::Reader<'_>, Error> {

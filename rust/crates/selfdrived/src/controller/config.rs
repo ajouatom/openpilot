@@ -15,6 +15,8 @@ pub struct SafetyConfig {
 #[derive(Clone, Serialize)]
 pub struct Config {
     pub car: CarParams,
+    #[serde(skip)]
+    pub(crate) ioniq5_pe_angle: bool,
     pub flags: u32,
     pub front_radar_delay: f64,
     pub alpha_longitudinal_available: bool,
@@ -29,6 +31,10 @@ impl Config {
     pub fn read(cp: car_params::Reader<'_>) -> Result<Self, Error> {
         Ok(Self {
             car: CarParams::read(cp)?,
+            ioniq5_pe_angle: cp.get_steer_control_type() == Ok(car_params::SteerControlType::Angle)
+                && cp
+                    .get_car_fingerprint()
+                    .is_ok_and(|id| id.as_bytes() == b"HYUNDAI_IONIQ_5_PE"),
             flags: cp.get_flags(),
             front_radar_delay: if cp.get_brand()?.to_str()? == "volkswagen"
                 && cp.get_flags() & 16 != 0

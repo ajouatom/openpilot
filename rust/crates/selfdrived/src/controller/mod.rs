@@ -17,6 +17,7 @@ mod radar_warning;
 mod sampling;
 pub mod snapshot;
 mod startup_events;
+mod steering_notice;
 mod subscriptions;
 mod user_events;
 pub mod views;
@@ -79,6 +80,8 @@ pub struct Controller {
     pub(crate) impact: Option<openpilot_impact_dashcam::ImpactDashcam>,
     pub(crate) impact_detector: crate::impact_detector::ImpactDetector,
     pub(crate) radar_warning: crate::radar_only_warning::Warning,
+    #[serde(skip)]
+    steering_notice: steering_notice::Notice,
     pub(crate) initialized: bool,
     pub(crate) enabled: bool,
     pub(crate) active: bool,
@@ -215,6 +218,7 @@ impl Controller {
         self.update_alerts(cs, state, effects)?;
         self.update_system_ready_alert(cs, state, effects)?;
         self.update_nnff_alert(cs, state, effects)?;
+        self.update_steering_notice(car, cs, state, effects);
         self.publish(state, effects, publications)
     }
 }
