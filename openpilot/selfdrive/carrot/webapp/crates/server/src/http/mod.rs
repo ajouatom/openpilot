@@ -3,7 +3,8 @@ mod job_routes;
 mod preferences;
 mod static_files;
 use crate::jobs::JobStore;
-pub use access::{Access, Credentials, Policy, VehicleState};
+use access::Policy;
+pub use access::{Access, VehicleState};
 use job_routes::*;
 use preferences::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
 };
-use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION, SessionInfo};
+use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION};
 
 const BUILD_ID: &str = match option_env!("CARROT_WEB_BUILD_ID") {
     Some(id) => id,
@@ -24,7 +25,6 @@ const BUILD_ID: &str = match option_env!("CARROT_WEB_BUILD_ID") {
 };
 const HEALTH: &str = "/api/v1/health";
 const CAPABILITIES: &str = "/api/v1/capabilities";
-const SESSION: &str = "/api/v1/session";
 
 /// Process liveness only. This does not indicate device readiness.
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = HEALTH, responses(
@@ -52,25 +52,6 @@ async fn capabilities(Extension(root): Extension<PreferencesRoot>) -> Json<Capab
             .map(|(_, name)| (*name).to_owned())
             .collect(),
     })
-}
-
-/// Inspect the current session without returning its credentials.
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = SESSION, security(("bearer" = [])), responses(
-    (status = 200, description = "Current session", body = SessionInfo),
-    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
-)))]
-async fn session(Extension(info): Extension<SessionInfo>) -> Json<SessionInfo> {
-    Json(info)
-}
-
-/// Revoke only the calling session. Requires the exact browser origin.
-#[cfg_attr(feature = "openapi", utoipa::path(delete, path = SESSION,
-    security(("bearer" = [], "csrf" = [])), responses(
-    (status = 204, description = "Session revoked"),
-    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
-)))]
-async fn sign_out() -> StatusCode {
-    StatusCode::NO_CONTENT
 }
 
 #[derive(Clone, Copy)]
@@ -136,10 +117,8 @@ macro_rules! routes {
 }
 
 routes!(
-    get HEALTH => health: Public,
-    get CAPABILITIES => capabilities: Public,
-    get SESSION => session: Read,
-    delete SESSION => sign_out: Revoke,
+    get HEALTH => health: Read,
+    get CAPABILITIES => capabilities: Read,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
     get JOBS => list_jobs: Read,

@@ -17,7 +17,7 @@ const messages = {
     checking: '서버 연결을 확인하고 있습니다.',
     offline: '서버에 연결할 수 없습니다. 기기와 같은 네트워크에 있는지 확인하세요.',
     incompatible: '서버가 이 버전의 웹을 지원하지 않습니다.',
-    unpaired: '서버에 연결했습니다. 이 시험판에서는 기기 인증을 사용할 수 없습니다.',
+    connected: '서버에 연결했습니다.',
     retry: '다시 확인',
   },
   en: {
@@ -26,7 +26,7 @@ const messages = {
     checking: 'Checking the server connection…',
     offline: 'Cannot reach the server. Check that you are on the same network as the device.',
     incompatible: 'This server does not support this version of the web app.',
-    unpaired: 'Connected to the server. Device pairing is unavailable in this test build.',
+    connected: 'Connected to the server.',
     retry: 'Check again',
   },
   'zh-Hans': {
@@ -35,7 +35,7 @@ const messages = {
     checking: '正在检查服务器连接。',
     offline: '无法连接服务器。请检查是否与设备连接到同一网络。',
     incompatible: '服务器不支持此版本的网页应用。',
-    unpaired: '已连接服务器。此测试版本暂不支持设备配对。',
+    connected: '已连接服务器。',
     retry: '重新检查',
   },
 };
@@ -45,8 +45,7 @@ type State = 'checking' | Awaited<ReturnType<typeof discover>>;
 export type DeviceLocale = keyof typeof messages;
 const localeKey = 'cw-device-locale';
 
-// Presentation preferences work before pairing. No credentials or device
-// settings are read from browser storage.
+// Browser display preferences are separate from the device settings file.
 export function deviceLocale(): DeviceLocale {
   try {
     const saved = localStorage.getItem(localeKey);
@@ -68,7 +67,7 @@ export function ConnectionStatus(props: { locale: DeviceLocale }) {
   };
   onSettled(() => { void check(); });
   return (
-    <div class="device-connection">
+    <div class="device-connection" data-state={state()}>
       <p role="status" aria-atomic="true">
         <Show when={state() === 'checking'}><Spinner size="sm" /></Show>
         {messages[props.locale][state()]}

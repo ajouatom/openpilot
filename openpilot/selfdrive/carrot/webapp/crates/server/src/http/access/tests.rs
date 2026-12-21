@@ -1,9 +1,9 @@
 use super::*;
-use crate::http::{SESSION, response_headers, router};
+use crate::http::router;
 use axum::{
     Router,
     body::{Body, to_bytes},
-    routing::post,
+    http::header,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -14,7 +14,7 @@ const OTHER: &str = "http://127.0.0.1:31338";
 
 #[cfg(unix)]
 #[tokio::test]
-async fn preferences_require_trusted_storage_and_only_allow_parked_admin_patches() {
+async fn local_preferences_read_and_patch_without_login() {
     use crate::{
         http::{WEB_SETTINGS, router_with_services},
         jobs::JobStore,
@@ -23,11 +23,9 @@ async fn preferences_require_trusted_storage_and_only_allow_parked_admin_patches
     let dir = std::env::temp_dir().join(format!("cw-http-{}", getrandom::u64().unwrap()));
     fs::create_dir(&dir).unwrap();
     let unknown = access();
-    let reader = unknown.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let admin = unknown.grant(Role::Admin, MAX_LIFETIME).unwrap();
-    let read = || request(Method::GET, WEB_SETTINGS, Some(&reader));
-    let patch = |user: &Credentials, body: &str| {
-        let mut req = request(Method::PATCH, WEB_SETTINGS, Some(user));
+    let read = || request(Method::GET, WEB_SETTINGS);
+    let patch = |body: &str| {
+        let mut req = request(Method::PATCH, WEB_SETTINGS);
         req.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
@@ -43,25 +41,10 @@ async fn preferences_require_trusted_storage_and_only_allow_parked_admin_patches
     )
     .await;
     let app = |access| router_with_services(access, JobStore::memory(), Some(dir.clone()));
-    send(
-        &app(unknown.clone()),
-        patch(&admin, valid),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
+    send(&app(unknown.clone()), patch(valid), StatusCode::FORBIDDEN).await;
     let parked = app(unknown.with_vehicle_state(|| VehicleState::Parked));
-    send(
-        &parked,
-        request(Method::GET, WEB_SETTINGS, None),
-        StatusCode::UNAUTHORIZED,
-    )
-    .await;
     let fresh = send(&parked, read(), StatusCode::OK).await;
     assert_eq!(fresh["web_language"], "");
-    send(&parked, patch(&reader, valid), StatusCode::FORBIDDEN).await;
-    let mut missing = patch(&admin, valid);
-    missing.headers_mut().remove(CSRF);
-    send(&parked, missing, StatusCode::FORBIDDEN).await;
     for invalid in [
         r#"{}"#,
         r#"{"web_language":null}"#,
@@ -69,11 +52,11 @@ async fn preferences_require_trusted_storage_and_only_allow_parked_admin_patches
         r#"{"web_language":"en","web_language":"zh"}"#,
         r#"{"web_language":"ko","web_upload_url":"hidden"}"#,
     ] {
-        send(&parked, patch(&admin, invalid), StatusCode::BAD_REQUEST).await;
+        send(&parked, patch(invalid), StatusCode::BAD_REQUEST).await;
     }
     send(
         &parked,
-        patch(&admin, &" ".repeat(4097)),
+        patch(&" ".repeat(4097)),
         StatusCode::PAYLOAD_TOO_LARGE,
     )
     .await;
@@ -84,7 +67,7 @@ async fn preferences_require_trusted_storage_and_only_allow_parked_admin_patches
         r#"{"web_upload_url":"hidden","replay_hud_visible":true}"#,
     )
     .unwrap();
-    let saved = send(&parked, patch(&admin, valid), StatusCode::OK).await;
+    let saved = send(&parked, patch(valid), StatusCode::OK).await;
     assert_eq!(saved.as_object().unwrap().len(), 6);
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["web_sound_volume"], "0.35");
@@ -102,8 +85,6 @@ async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
     };
     use carrot_protocol::jobs::JobKind;
     let state = access().with_vehicle_state(|| VehicleState::Parked);
-    let read = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let admin = state.grant(Role::Admin, MAX_LIFETIME).unwrap();
     let store = JobStore::memory();
     let app = router_with_jobs(state, store.clone());
     let job = store
@@ -119,25 +100,11 @@ async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
     let key = &job.job_id;
     let path = format!("/api/v1/jobs/{key}");
     let cancel = format!("{path}/cancel");
-    let snapshot = || request(Method::GET, "/api/v1/jobs", Some(&read));
-    let clear = || request(Method::DELETE, "/api/v1/jobs/finished", Some(&admin));
-    let lookup = || request(Method::GET, &path, Some(&read));
-    let stop = || request(Method::POST, &cancel, Some(&admin));
-    send(
-        &app,
-        request(Method::GET, &path, None),
-        StatusCode::UNAUTHORIZED,
-    )
-    .await;
-    send(
-        &app,
-        request(Method::POST, &cancel, Some(&read)),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    let mut missing = stop();
-    missing.headers_mut().remove(CSRF);
-    send(&app, missing, StatusCode::FORBIDDEN).await;
+    let snapshot = || request(Method::GET, "/api/v1/jobs");
+    let clear = || request(Method::DELETE, "/api/v1/jobs/finished");
+    let lookup = || request(Method::GET, &path);
+    let stop = || request(Method::POST, &cancel);
+    send(&app, lookup(), StatusCode::OK).await;
     store.progress(key, 1, 0).unwrap();
     send(&app, clear(), StatusCode::NO_CONTENT).await;
     let pending = send(&app, stop(), StatusCode::ACCEPTED).await;
@@ -168,19 +135,15 @@ fn access() -> Access {
     Access::new(HOST.parse().unwrap())
 }
 
-fn request(method: Method, path: &str, credentials: Option<&Credentials>) -> Request {
-    let mut req = Request::builder()
+fn request(method: Method, path: &str) -> Request {
+    Request::builder()
         .method(method)
         .uri(path)
         .header("Host", HOST)
         .header("Origin", ORIGIN)
-        .header("Sec-Fetch-Site", "same-origin");
-    if let Some(credentials) = credentials {
-        req = req
-            .header("Authorization", &credentials.authorization)
-            .header(CSRF, &credentials.csrf);
-    }
-    req.body(Body::empty()).unwrap()
+        .header("Sec-Fetch-Site", "same-origin")
+        .body(Body::empty())
+        .unwrap()
 }
 
 async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
@@ -192,7 +155,7 @@ async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
         "access-control-allow-origin",
         "set-cookie",
         "authorization",
-        CSRF,
+        "www-authenticate",
     ] {
         assert!(!headers.contains_key(header));
     }
@@ -210,67 +173,23 @@ async fn send(app: &Router, req: Request, expected: StatusCode) -> Value {
 }
 
 #[tokio::test]
-async fn sessions_are_private_expiring_and_individually_revocable() {
-    let state = access();
-    let app = router(state.clone());
-    let reader = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let admin = state.grant(Role::Admin, MAX_LIFETIME).unwrap();
-    let read = || request(Method::GET, SESSION, Some(&reader));
-    let revoke = || request(Method::DELETE, SESSION, Some(&reader));
-    let body = send(&app, read(), StatusCode::OK).await;
-    assert_eq!(body["role"], "reader");
-    assert!(body["expires_in_seconds"].as_u64().unwrap() > 0);
-    assert_eq!(body.as_object().unwrap().len(), 2);
-    assert!(reader.authorization.is_sensitive() && reader.csrf.is_sensitive());
-    let mut ambient = request(Method::GET, SESSION, None);
-    ambient
-        .headers_mut()
-        .insert(header::COOKIE, reader.authorization.clone());
-    send(&app, ambient, StatusCode::UNAUTHORIZED).await;
-    send(&router(access()), read(), StatusCode::UNAUTHORIZED).await;
-    let mut wrong = revoke();
-    wrong.headers_mut().insert(CSRF, admin.csrf.clone());
-    send(&app, wrong, StatusCode::FORBIDDEN).await;
-    send(&app, revoke(), StatusCode::NO_CONTENT).await;
-    send(&app, read(), StatusCode::UNAUTHORIZED).await;
-    let read_admin = || request(Method::GET, SESSION, Some(&admin));
-    send(&app, read_admin(), StatusCode::OK).await;
-    state.entries.lock().unwrap()[0].expires = Instant::now();
-    send(&app, read_admin(), StatusCode::UNAUTHORIZED).await;
-}
-
-#[tokio::test]
-async fn default_http_port_and_direct_navigation_allow_only_public_reads() {
-    let state = Access::new("127.0.0.1:80".parse().unwrap());
-    let grant = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let app = router(state);
-    let direct = |path| {
-        Request::builder()
+async fn direct_navigation_accepts_the_default_http_port() {
+    let app = router(Access::new("127.0.0.1:80".parse().unwrap()));
+    for path in [crate::http::HEALTH, crate::http::JOBS] {
+        let req = Request::builder()
             .uri(path)
             .header("Host", "127.0.0.1")
             .header("Sec-Fetch-Site", "none")
-            .header("Authorization", &grant.authorization)
             .body(Body::empty())
-            .unwrap()
-    };
-    send(&app, direct(crate::http::HEALTH), StatusCode::OK).await;
-    send(&app, direct(SESSION), StatusCode::FORBIDDEN).await;
-    let mut logout = request(Method::DELETE, SESSION, Some(&grant));
-    logout
-        .headers_mut()
-        .insert(header::HOST, HeaderValue::from_static("127.0.0.1"));
-    logout
-        .headers_mut()
-        .insert(header::ORIGIN, HeaderValue::from_static("http://127.0.0.1"));
-    send(&app, logout, StatusCode::NO_CONTENT).await;
+            .unwrap();
+        send(&app, req, StatusCode::OK).await;
+    }
 }
 
 #[tokio::test]
-async fn origins_hosts_and_ambiguous_headers_fail_without_revocation() {
-    let state = access();
-    let app = router(state.clone());
-    let grant = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let revoke = || request(Method::DELETE, SESSION, Some(&grant));
+async fn local_writes_check_origin_host_and_duplicate_headers() {
+    let app = router(access().with_vehicle_state(|| VehicleState::Parked));
+    let clear = || request(Method::DELETE, crate::http::FINISHED_JOBS);
     for (name, bad) in [
         ("host", "other.invalid"),
         ("origin", OTHER),
@@ -278,84 +197,40 @@ async fn origins_hosts_and_ambiguous_headers_fail_without_revocation() {
         ("sec-fetch-site", "cross-site"),
         ("sec-fetch-site", "same-site"),
     ] {
-        let mut req = revoke();
+        let mut req = clear();
         req.headers_mut()
             .insert(name, HeaderValue::from_static(bad));
         send(&app, req, StatusCode::FORBIDDEN).await;
     }
-    for name in ["host", "origin", CSRF] {
-        let mut req = revoke();
+    for name in ["host", "origin"] {
+        let mut req = clear();
         req.headers_mut().remove(name);
         send(&app, req, StatusCode::FORBIDDEN).await;
     }
-    for name in ["host", "origin", "sec-fetch-site", "authorization", CSRF] {
-        let mut req = revoke();
+    for name in ["host", "origin", "sec-fetch-site"] {
+        let mut req = clear();
         req.headers_mut()
             .append(name, HeaderValue::from_static("duplicate"));
         send(&app, req, StatusCode::FORBIDDEN).await;
     }
-    send(&app, revoke(), StatusCode::NO_CONTENT).await;
+    send(&app, clear(), StatusCode::NO_CONTENT).await;
 }
 
 #[tokio::test]
-async fn maintenance_requires_a_parked_vehicle_and_admin_on_every_request() {
+async fn maintenance_checks_vehicle_state_on_every_request() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let parked = Arc::new(AtomicBool::new(false));
     let flag = parked.clone();
-    let state = access().with_vehicle_state(move || {
+    let app = router(access().with_vehicle_state(move || {
         if flag.load(Ordering::Relaxed) {
             VehicleState::Parked
         } else {
             VehicleState::Moving
         }
-    });
-    let reader = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
-    let admin = state.grant(Role::Admin, MAX_LIFETIME).unwrap();
-    let route = |access: &Access| {
-        Router::new()
-            .route(
-                "/test",
-                access.guard(
-                    Policy::Maintenance,
-                    post(|headers: HeaderMap| async move {
-                        for name in ["cookie", "authorization", CSRF, "proxy-authorization"] {
-                            assert!(!headers.contains_key(name));
-                        }
-                        StatusCode::NO_CONTENT
-                    }),
-                ),
-            )
-            .layer(middleware::from_fn(response_headers))
-    };
-    let app = route(&state);
-    let run = || request(Method::POST, "/test", Some(&admin));
-    send(
-        &app,
-        request(Method::POST, "/test", None),
-        StatusCode::UNAUTHORIZED,
-    )
-    .await;
-    send(&app, run(), StatusCode::FORBIDDEN).await;
+    }));
+    let clear = || request(Method::DELETE, crate::http::FINISHED_JOBS);
+    send(&app, clear(), StatusCode::FORBIDDEN).await;
     parked.store(true, Ordering::Relaxed);
-    send(
-        &app,
-        request(Method::POST, "/test", Some(&reader)),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    let mut authorized = run();
-    authorized
-        .headers_mut()
-        .insert(header::COOKIE, HeaderValue::from_static("ignored"));
-    send(&app, authorized, StatusCode::NO_CONTENT).await;
-    parked.store(false, Ordering::Relaxed);
-    send(&app, run(), StatusCode::FORBIDDEN).await;
-    let unknown = access();
-    let session = unknown.grant(Role::Admin, MAX_LIFETIME).unwrap();
-    send(
-        &route(&unknown),
-        request(Method::POST, "/test", Some(&session)),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
+    send(&app, clear(), StatusCode::NO_CONTENT).await;
+    send(&router(access()), clear(), StatusCode::FORBIDDEN).await;
 }

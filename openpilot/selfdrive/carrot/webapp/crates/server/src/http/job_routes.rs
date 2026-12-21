@@ -41,7 +41,7 @@ async fn respond<T: IntoResponse + Send + 'static>(
 }
 
 /// A full snapshot for both notifications and history, including after reconnect.
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOBS, security(("bearer" = [])), responses(
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOBS, responses(
     (status = 200, description = "Active jobs and recent results", body = JobSnapshot),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
@@ -52,7 +52,7 @@ pub(super) async fn list_jobs(
     respond(id, move || store.snapshot().map(Json)).await
 }
 
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOB, security(("bearer" = [])),
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOB,
     params(("job_id" = String, Path, description = "Job ID returned by the domain operation")), responses(
     (status = 200, description = "Current progress and confirmed results", body = Job),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
@@ -69,7 +69,7 @@ pub(super) async fn get_job(
 }
 
 /// A request is pending until the worker confirms, refuses or finishes.
-#[cfg_attr(feature = "openapi", utoipa::path(post, path = CANCEL_JOB, security(("bearer" = [], "csrf" = [])),
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = CANCEL_JOB,
     params(("job_id" = String, Path, description = "Job to request cancellation for")), responses(
     (status = 202, description = "Cancellation requested", body = Job),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
@@ -89,7 +89,7 @@ pub(super) async fn cancel_job(
 }
 
 /// Delete only completed or interrupted history. Never signal a worker.
-#[cfg_attr(feature = "openapi", utoipa::path(delete, path = FINISHED_JOBS, security(("bearer" = [], "csrf" = [])), responses(
+#[cfg_attr(feature = "openapi", utoipa::path(delete, path = FINISHED_JOBS, responses(
     (status = 204, description = "Finished records cleared"),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]

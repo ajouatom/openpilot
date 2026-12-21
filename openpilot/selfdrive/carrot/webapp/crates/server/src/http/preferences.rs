@@ -63,7 +63,7 @@ async fn respond(id: RequestId, _: PreferencesRoot, _: Option<WebPreferencesPatc
 }
 
 /// Read only public web preferences. Never imports an older file.
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = WEB_SETTINGS, security(("bearer" = [])), responses(
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = WEB_SETTINGS, responses(
     (status = 200, description = "Effective preferences", body = WebPreferences),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
@@ -74,8 +74,8 @@ pub(super) async fn read_preferences(
     respond(id, root, None).await
 }
 
-/// Apply a nonempty partial change as a parked administrator.
-#[cfg_attr(feature = "openapi", utoipa::path(patch, path = WEB_SETTINGS, security(("bearer" = [], "csrf" = [])),
+/// Apply a nonempty partial change while parked.
+#[cfg_attr(feature = "openapi", utoipa::path(patch, path = WEB_SETTINGS,
     request_body = WebPreferencesPatch, responses(
     (status = 200, description = "Stored preferences", body = WebPreferences),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")

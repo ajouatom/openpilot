@@ -102,24 +102,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/session": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Inspect the current session without returning its credentials. */
-        get: operations["session"];
-        put?: never;
-        post?: never;
-        /** Revoke only the calling session. Requires the exact browser origin. */
-        delete: operations["sign_out"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/web-settings": {
         parameters: {
             query?: never;
@@ -134,7 +116,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Apply a nonempty partial change as a parked administrator. */
+        /** Apply a nonempty partial change while parked. */
         patch: operations["update_preferences"];
         trace?: never;
     };
@@ -163,13 +145,13 @@ export interface components {
             /** Format: int32 */
             protocol_version: number;
             server_build_id: string;
-            /** @description Available operations, independent of the caller's permissions. */
+            /** @description Operations available on this server. */
             supported_features: string[];
         };
         /** @enum {string} */
         DisplayMode: "normal" | "fit" | "crop";
         /** @enum {string} */
-        ErrorCode: "INVALID_REQUEST" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
+        ErrorCode: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
         Health: {
             server_build_id: string;
         };
@@ -204,14 +186,6 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
-        /** @enum {string} */
-        Role: "reader" | "admin";
-        /** @description Authentication status only. No credentials, private identity or device data. */
-        SessionInfo: {
-            /** Format: int64 */
-            expires_in_seconds: number;
-            role: components["schemas"]["Role"];
-        };
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
         WebPreferences: {
@@ -401,62 +375,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Finished records cleared */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current session */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionInfo"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    sign_out: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Session revoked */
             204: {
                 headers: {
                     [name: string]: unknown;

@@ -258,7 +258,7 @@ fn resource(
             response
         },
     );
-    access.guard(Policy::Public, route)
+    access.guard(Policy::Read, route)
 }
 
 fn matches_etag(headers: &HeaderMap, etag: &HeaderValue) -> bool {

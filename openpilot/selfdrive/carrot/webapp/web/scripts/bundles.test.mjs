@@ -5,7 +5,7 @@ import { inspectText } from './outputs.mjs';
 
 test('only the device entry can import the protocol, only demos can import fixtures', () => {
   assert.throws(() => bundleGuard('production'));
-  for (const path of ['packages/device-entry/src/discovery.ts', 'packages/protocol/src/session.ts', 'apps/web/src/device/main.tsx']) {
+  for (const path of ['packages/device-entry/src/discovery.ts', 'packages/protocol/src/preferences.ts', 'apps/web/src/device/main.tsx']) {
     assert.throws(() => checkModule('demo', path));
     checkModule('device', path);
   }

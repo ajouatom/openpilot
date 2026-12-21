@@ -18,7 +18,7 @@ export async function discover() {
     if (!response.ok) return 'offline';
     if (response.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return 'incompatible';
     const data: unknown = await response.json();
-    return supportsFeature(data, 'session') ? 'unpaired' : 'incompatible';
+    return supportsFeature(data, 'capabilities') ? 'connected' : 'incompatible';
   } catch (error) {
     return error instanceof SyntaxError ? 'incompatible' : 'offline';
   } finally {

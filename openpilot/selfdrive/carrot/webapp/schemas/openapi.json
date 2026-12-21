@@ -90,12 +90,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/jobs/finished": {
@@ -117,13 +112,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": [],
-            "csrf": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/jobs/{job_id}": {
@@ -162,12 +151,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/jobs/{job_id}/cancel": {
@@ -207,73 +191,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": [],
-            "csrf": []
-          }
-        ]
-      }
-    },
-    "/api/v1/session": {
-      "get": {
-        "tags": [],
-        "summary": "Inspect the current session without returning its credentials.",
-        "operationId": "session",
-        "responses": {
-          "200": {
-            "description": "Current session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionInfo"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [],
-        "summary": "Revoke only the calling session. Requires the exact browser origin.",
-        "operationId": "sign_out",
-        "responses": {
-          "204": {
-            "description": "Session revoked"
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": [],
-            "csrf": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/web-settings": {
@@ -302,16 +220,11 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
+        }
       },
       "patch": {
         "tags": [],
-        "summary": "Apply a nonempty partial change as a parked administrator.",
+        "summary": "Apply a nonempty partial change while parked.",
         "operationId": "update_preferences",
         "requestBody": {
           "content": {
@@ -344,13 +257,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "bearer": [],
-            "csrf": []
-          }
-        ]
+        }
       }
     }
   },
@@ -449,7 +356,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Available operations, independent of the caller's permissions."
+            "description": "Operations available on this server."
           }
         }
       },
@@ -465,7 +372,6 @@
         "type": "string",
         "enum": [
           "INVALID_REQUEST",
-          "UNAUTHORIZED",
           "FORBIDDEN",
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
@@ -592,31 +498,6 @@
           "interrupted"
         ]
       },
-      "Role": {
-        "type": "string",
-        "enum": [
-          "reader",
-          "admin"
-        ]
-      },
-      "SessionInfo": {
-        "type": "object",
-        "description": "Authentication status only. No credentials, private identity or device data.",
-        "required": [
-          "role",
-          "expires_in_seconds"
-        ],
-        "properties": {
-          "expires_in_seconds": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          }
-        }
-      },
       "WebLanguage": {
         "type": "string",
         "enum": [
@@ -682,17 +563,6 @@
           }
         },
         "additionalProperties": false
-      }
-    },
-    "securitySchemes": {
-      "bearer": {
-        "type": "http",
-        "scheme": "bearer"
-      },
-      "csrf": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Carrot-CSRF"
       }
     }
   }

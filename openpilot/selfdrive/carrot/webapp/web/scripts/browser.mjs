@@ -135,6 +135,7 @@ try {
         messages.add(await status.textContent());
       }
       assert.equal(messages.size, 3);
+      assert.equal(await page.locator('.device-connection').getAttribute('data-state'), 'connected');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.locator('html').getAttribute('lang'), locale === 'zh-CN' ? 'zh-Hans' : locale.split('-')[0]);
       await checkAccessibility();

@@ -57,13 +57,17 @@ async function exercise(cwd, port, signal) {
     };
     checkId(response);
     checkId(meta);
-    const session = await request('/api/v1/session');
-    assert.equal(session.status, 401);
-    assert.equal(session.headers.get('www-authenticate'), 'Bearer');
-    assert.equal(session.headers.get('set-cookie'), null);
-    assert.equal((await session.json()).code, 'UNAUTHORIZED');
-    checkId(session);
+    const jobs = await request('/api/v1/jobs');
+    assert.equal(jobs.status, 200);
+    assert.equal(jobs.headers.get('www-authenticate'), null);
+    assert.equal(jobs.headers.get('set-cookie'), null);
+    assert.deepEqual((await jobs.json()).jobs, []);
+    checkId(jobs);
+    assert.ok(!Object.hasOwn(spec.paths, '/api/v1/session'));
+    assert.ok(!spec.components.securitySchemes);
     for (const [path, method, status, code] of [
+      ['/api/v1/session', 'GET', 404, 'NOT_FOUND'],
+      ['/api/v1/session', 'DELETE', 404, 'NOT_FOUND'],
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],

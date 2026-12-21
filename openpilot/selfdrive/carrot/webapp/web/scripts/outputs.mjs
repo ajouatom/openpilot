@@ -22,7 +22,7 @@ export function inspectText(mode, name, text) {
     assert.ok(localIdentifiers.has(url), 'Unexpected network target in ' + name);
   }
   if (mode === 'demo') {
-    assert.ok(!/\/api\/|X-Carrot-CSRF/i.test(text), 'Device API in ' + name);
+    assert.ok(!/\/api\//i.test(text), 'Device API in ' + name);
   } else {
     assert.ok(!/demo\.invalid|\/fixtures\/|\/training\/|cw-mock-|모의 주행|예시 경로/.test(text), 'Demo content in ' + name);
   }
