@@ -208,7 +208,7 @@ class ModelRenderer(Widget):
 
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
-    if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2'):
+    if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0'):
       from openpilot.selfdrive.ui.parallax_scene import apply_scene
       apply_scene(self, model.parallaxScene)
     self._acceleration_x = np.array(model.acceleration.x, dtype=np.float32)
