@@ -12,8 +12,18 @@
     container-type: inline-size;
   }
 
-  .device-update__summary > :not(.system-row__copy, .cw-btn) {
+  .device-update__summary > :not(.system-row__copy, .device-update__actions) {
     grid-column: 1 / -1;
+  }
+
+  .device-update__actions {
+    display: flex;
+    gap: var(--cw-space-2);
+    flex-wrap: wrap;
+  }
+
+  .device-update__actions:empty {
+    display: none;
   }
 
   .device-update__versions {
@@ -36,15 +46,27 @@
 
   .device-update__branch {
     display: grid;
-    gap: var(--cw-space-1);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--cw-space-2);
     padding-block: var(--cw-space-2);
   }
 
-  @container (max-width: 24rem) {
-    .device-update__summary > :is(.system-row__copy, .cw-btn) {
+  .device-update__group + .device-update__group {
+    margin-block-start: var(--cw-space-4);
+  }
+
+  .device-update__confirm .cw-dialog__body {
+    overflow-wrap: anywhere;
+  }
+
+  @container (max-width: 32rem) {
+    .device-update__summary > :is(.system-row__copy, .device-update__actions) {
       grid-column: 1 / -1;
     }
+  }
 
+  @container (max-width: 24rem) {
     .device-update__versions {
       grid-template-columns: minmax(0, 1fr);
     }

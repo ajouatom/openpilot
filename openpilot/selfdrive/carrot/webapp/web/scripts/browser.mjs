@@ -89,7 +89,7 @@ try {
       if (state === 'trial' && origin === base) {
         if (pathname === '/api/v1/system/status') return system.respond(route);
         if (pathname.startsWith('/api/v1/system/update') ||
-          (request.method() !== 'GET' && new URL(request.frame().url()).pathname === '/system/update')) {
+          (request.method() !== 'GET' && /^\/system\/update(?:\/|$)/.test(new URL(request.frame().url()).pathname))) {
           return update.respond(route, pathname);
         }
         if (pathname === '/api/v1/device/vehicle') return vehicle.respond(route, pathname);

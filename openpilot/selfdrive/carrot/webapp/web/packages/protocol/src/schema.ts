@@ -380,6 +380,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/update/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/update/check": {
         parameters: {
             query?: never;
@@ -394,6 +410,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/update/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["commit_history"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/update/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["update_policy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["save_update_policy"];
         trace?: never;
     };
     "/api/v1/web-settings": {
@@ -466,9 +514,22 @@ export interface components {
             favorite: boolean;
             name: string;
         };
+        /** @enum {string} */
+        GitAction: "install" | "switch" | "restore" | "resume";
         GitBranch: {
             hash: string;
             name: string;
+        };
+        GitChange: {
+            action: components["schemas"]["GitAction"];
+            branch?: string | null;
+            /** @description Expected checkout identity at the time of confirmation. */
+            head: string;
+            /** @description One 64-bit identifier, encoded in hex to avoid JS integer rounding. */
+            key: string;
+            /** @description Upstream for install/switch, local branch for resume, absent for restore. */
+            name?: string | null;
+            target: string;
         };
         GitCommit: {
             /** @description ISO 8601 with the committer's offset. Preserve the Git calendar date. */
@@ -476,8 +537,34 @@ export interface components {
             hash: string;
             message: string;
         };
+        /** @enum {string} */
+        GitOutcome: "applied" | "unchanged" | "busy" | "dirty" | "conflict" | "diverged" | "offline" | "incomplete" | "failed" | "unknown";
+        GitPolicy: {
+            auto_update_git_pull: boolean;
+            auto_update_reboot: components["schemas"]["RebootMode"];
+        };
+        GitResult: {
+            branch?: string | null;
+            /** @description Observed after the operation, including on failure. */
+            head?: string | null;
+            job_id?: string | null;
+            outcome: components["schemas"]["GitOutcome"];
+        };
         Health: {
             server_build_id: string;
+        };
+        HistoryPage: {
+            commits: components["schemas"]["GitCommit"][];
+            /** Format: int32 */
+            next_offset?: number | null;
+            shallow: boolean;
+        };
+        HistoryRequest: {
+            date: string;
+            head: string;
+            /** Format: int32 */
+            offset: number;
+            query: string;
         };
         /** @enum {string} */
         InsightsTab: "events" | "graphs" | "sensors" | "advanced";
@@ -503,7 +590,7 @@ export interface components {
             updated_at_ms: number;
         };
         /** @enum {string} */
-        JobKind: "diagnostics" | "log_upload";
+        JobKind: "diagnostics" | "log_upload" | "git_update";
         JobSnapshot: {
             /** @description Full reconnect snapshot in reverse update order. */
             jobs: components["schemas"]["Job"][];
@@ -605,6 +692,8 @@ export interface components {
             packVoltage?: number | null;
             tires: components["schemas"]["Tire"][];
         };
+        /** @enum {string} */
+        RebootMode: "off" | "park" | "disengaged";
         SaveBaseline: {
             expected_revision: string;
         };
@@ -870,6 +959,7 @@ export interface components {
             checked_at?: number | null;
             head: string;
             history: components["schemas"]["GitCommit"][];
+            local_branches: components["schemas"]["GitBranch"][];
             /**
              * Format: int32
              * @description Exact incoming count when known, independent of the preview length.
@@ -1755,6 +1845,39 @@ export interface operations {
             };
         };
     };
+    apply_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitChange"];
+            };
+        };
+        responses: {
+            /** @description Observed result of the requested Git operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitResult"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     check_update: {
         parameters: {
             query?: never;
@@ -1771,6 +1894,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdateReport"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    commit_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Filtered page from the specified checkout history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Automatic install and restart preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitPolicy"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_update_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitPolicy"];
+            };
+        };
+        responses: {
+            /** @description Saved preferences; does not install or reboot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitPolicy"];
                 };
             };
             /** @description Request failed */

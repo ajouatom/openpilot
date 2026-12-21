@@ -1,5 +1,5 @@
-//! Read-only update comparison. Branches are display names, never remote URLs.
-use serde::Serialize;
+//! Repository operations use named refs and pinned commits, never commands or URLs.
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -48,6 +48,93 @@ pub struct UpdateReport {
     pub pending_count: Option<u32>,
     pub changes: Vec<GitCommit>,
     pub branches: Vec<GitBranch>,
+    pub local_branches: Vec<GitBranch>,
     pub history: Vec<GitCommit>,
     pub shallow: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRequest {
+    pub head: String,
+    pub offset: u32,
+    pub query: String,
+    pub date: String,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HistoryPage {
+    pub commits: Vec<GitCommit>,
+    pub next_offset: Option<u32>,
+    pub shallow: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitAction {
+    Install,
+    Switch,
+    Restore,
+    Resume,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GitChange {
+    pub action: GitAction,
+    /// Expected checkout identity at the time of confirmation.
+    pub head: String,
+    pub branch: Option<String>,
+    pub target: String,
+    /// Upstream for install/switch, local branch for resume, absent for restore.
+    pub name: Option<String>,
+    /// One 64-bit identifier, encoded in hex to avoid JS integer rounding.
+    pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitOutcome {
+    Applied,
+    Unchanged,
+    Busy,
+    Dirty,
+    Conflict,
+    Diverged,
+    Offline,
+    Incomplete,
+    Failed,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitResult {
+    pub outcome: GitOutcome,
+    /// Observed after the operation, including on failure.
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub job_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RebootMode {
+    Off,
+    Park,
+    Disengaged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GitPolicy {
+    pub auto_update_git_pull: bool,
+    pub auto_update_reboot: RebootMode,
 }

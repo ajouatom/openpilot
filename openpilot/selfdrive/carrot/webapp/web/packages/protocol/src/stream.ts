@@ -37,7 +37,7 @@ function hello(frame: Record<string, unknown>): frame is Hello {
 function jobs(value: unknown): value is JobSnapshot {
   return object(value) && Array.isArray(value.jobs) && value.jobs.every(job =>
     object(job) && text(job.job_id) && text(job.request_id) && typeof job.cancelable === 'boolean'
-    && (job.kind === 'diagnostics' || job.kind === 'log_upload')
+    && (job.kind === 'diagnostics' || job.kind === 'log_upload' || job.kind === 'git_update')
     && text(job.status) && ['running', 'cancel_requested', 'cancel_refused', 'succeeded', 'partial_failure',
       'failed', 'canceled', 'interrupted'].includes(job.status)
     && count(job.total) && count(job.failed) && count(job.succeeded) && count(job.created_at_ms) && count(job.updated_at_ms));

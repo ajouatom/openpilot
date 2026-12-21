@@ -85,7 +85,7 @@
     gap: var(--cw-space-2);
   }
 
-  .maintenance-history__fields .cw-select-wrap {
+  .maintenance-history__fields :is(.cw-select-wrap, input[type="date"]) {
     width: 100%;
     min-width: 0;
   }

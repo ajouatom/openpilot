@@ -12,6 +12,19 @@ use std::{
     process::Command,
 };
 
+mod apply;
+mod automatic;
+
+fn json_request(method: Method, path: &str, body: &Value) -> Request {
+    let mut req = request(method, path);
+    req.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    *req.body_mut() = Body::from(body.to_string());
+    req
+}
+
 struct Fixture {
     root: PathBuf,
     remote: PathBuf,
@@ -22,6 +35,9 @@ struct Fixture {
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_DATE", "2026-01-02T00:01:00+09:00")
@@ -56,25 +72,43 @@ fn commit(repo: &Path, version: &str, message: &str) {
 
 impl Fixture {
     fn new() -> Self {
+        Self::checkout(false, false)
+    }
+
+    fn writable() -> Self {
+        Self::checkout(true, false)
+    }
+
+    fn checkout(writable: bool, shallow: bool) -> Self {
         let root = std::env::temp_dir().join(format!("cw-update-{}", getrandom::u64().unwrap()));
         let remote = root.join("private remote");
         let repo = root.join("checkout");
         fs::create_dir_all(remote.join("openpilot/common")).unwrap();
         git(&remote, &["init", "-q", "-b", "release/main"]);
         commit(&remote, "1.0", "시작");
-        git(
-            &root,
-            &["clone", "-qo", "mirror", "private remote", "checkout"],
-        );
+        if shallow {
+            commit(&remote, "1.1", "before shallow boundary");
+            let url = format!("file://{}", remote.display());
+            git(
+                &root,
+                &["clone", "-qo", "mirror", "--depth=1", &url, "checkout"],
+            );
+        } else {
+            git(
+                &root,
+                &["clone", "-qo", "mirror", "private remote", "checkout"],
+            );
+        }
         git(&repo, &["branch", "-m", "device"]);
         let app = router_with_sources(
             access(),
             JobStore::memory(),
-            None,
+            Some(root.clone()),
             SettingsRoot::ReadOnly(root.clone(), "d".into()),
             Default::default(),
             HostSources {
                 repository: Some(repo.clone()),
+                repository_lock: writable.then(|| root.join("git.lock")),
                 ..Default::default()
             },
         );

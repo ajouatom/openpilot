@@ -165,6 +165,10 @@ routes!(
     get SYSTEM_STATUS => system_status: Read,
     get UPDATE_STATUS => update_status: Read,
     post CHECK_UPDATE => check_update: Maintenance,
+    post COMMIT_HISTORY => commit_history: Maintenance,
+    post APPLY_UPDATE => apply_update: Maintenance,
+    get UPDATE_POLICY => update_policy: Read,
+    patch UPDATE_POLICY => save_update_policy: Maintenance,
     get STOCK => get_stock_settings: Read,
     get VEHICLE => vehicle_selection: Read,
     patch VEHICLE => select_vehicle: Maintenance,
@@ -217,8 +221,9 @@ pub struct HostSources {
     pub network: Option<NetworkSource>,
     pub guide: Option<carrot_platform::TrainingGuide>,
     pub system: Option<crate::system::SystemSource>,
-    /// Host-selected checkout for version and history reads only.
+    /// Without the shared lock path, the checkout is read-only.
     pub repository: Option<std::path::PathBuf>,
+    pub repository_lock: Option<std::path::PathBuf>,
 }
 
 #[cfg(unix)]
@@ -230,6 +235,22 @@ pub fn router_with_sources(
     telemetry: crate::telemetry::Telemetry,
     sources: HostSources,
 ) -> Router {
+    router_with_maintenance(access, jobs, data_root, params, telemetry, sources).0
+}
+
+/// The host owns scheduling. Constructing a router never starts a git operation.
+#[cfg(unix)]
+pub use crate::update::{AutoCheck, AutomaticUpdates, RebootSignals};
+
+#[cfg(unix)]
+pub fn router_with_maintenance(
+    access: Access,
+    jobs: JobStore,
+    data_root: Option<std::path::PathBuf>,
+    params: SettingsRoot,
+    telemetry: crate::telemetry::Telemetry,
+    sources: HostSources,
+) -> (Router, Option<AutomaticUpdates>) {
     let mut source = SettingsSource::new(Some(params), data_root.clone());
     source.popular = sources.popular.map(|config| {
         let service = crate::settings::popular::Service::new(config);
@@ -237,9 +258,20 @@ pub fn router_with_sources(
     });
     source.network = sources.network;
     source.system = sources.system;
-    source.updates = sources.repository.map(crate::update::reader);
+    source.updates = sources.repository.map(|root| {
+        crate::update::Updates::new(
+            root,
+            sources.repository_lock,
+            data_root.clone(),
+            jobs.clone(),
+        )
+    });
+    let automatic = source.updates.as_ref().and_then(AutomaticUpdates::new);
     source.guide = sources.guide.map(std::sync::Arc::new);
-    assemble(access, jobs, data_root, source, telemetry)
+    (
+        assemble(access, jobs, data_root, source, telemetry),
+        automatic,
+    )
 }
 
 fn assemble(

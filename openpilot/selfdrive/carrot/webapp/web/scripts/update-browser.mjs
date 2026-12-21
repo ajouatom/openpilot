@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/update/labels.ts';
+import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 
 const history = [
   { hash: 'a21bd405'.repeat(5), message: 'Improve camera preview', committed_at: '2026-12-18T00:15:00+09:00' },
@@ -11,28 +12,92 @@ const changes = ['Update icons', 'Improve search', 'Fix display scale', 'Remembe
   .map((message, i) => ({ hash: ('ae8b61c' + i).repeat(5), message, committed_at: '2026-12-19T12:00:00+09:00' }));
 const upstream = 'origin/system-trial';
 const other = 'origin/feature/long-branch-name-for-small-screen-layout';
+const feature = other.slice('origin/'.length);
+const archive = [
+  ...changes,
+  ...history,
+  ...Array.from({ length: 200 }, (_, i) => ({
+    hash: (i + 1).toString(16).padStart(8, '0').repeat(5), message: 'Maintenance ' + i, committed_at: '2026-11-20T01:00:00+09:00',
+  })),
+  { hash: '3acb2814'.repeat(5), message: 'Original dashboard layout', committed_at: '2025-09-04T00:05:00+09:00' },
+  { hash: 'ad123456'.repeat(5), message: 'Original dashboard icons', committed_at: '2025-09-03T22:10:00+09:00' },
+];
+const old = archive.at(-2);
+const path = '/api/v1/system/update';
 
 export function updateTrial() {
+  const local = new Map([['system-trial', history[0].hash]]);
+  const keys = new Set();
+  let head = history[0].hash;
+  let branch = 'system-trial';
+  const commits = () => archive.slice(archive.findIndex(item => item.hash === head));
+  let policy = { auto_update_git_pull: false, auto_update_reboot: 'off' };
   return {
     features: ['update_status', 'check_update'], checks: 0, outcome: 'available',
-    respond(route, pathname) {
+    actions: [], searches: [], policyWrites: [],
+    async respond(route, pathname) {
       const request = route.request();
-      const check = pathname === '/api/v1/system/update/check';
-      if (!check) assert.equal(pathname, '/api/v1/system/update');
-      assert.equal(request.method(), check ? 'POST' : 'GET');
       assert.equal(new URL(request.url()).search, '');
+      if (pathname === path + '/policy') {
+        assert.ok(this.features.includes('update_policy'));
+        if (request.method() === 'GET') return route.fulfill({ json: policy });
+        assert.equal(request.method(), 'PATCH');
+        assert.ok(this.features.includes('save_update_policy'));
+        const body = request.postDataJSON();
+        this.policyWrites.push(body);
+        if (this.failSave) return route.fulfill({ status: 503 });
+        policy = body;
+        return route.fulfill({ json: policy });
+      }
+      assert.equal(request.method(), pathname === path ? 'GET' : 'POST');
+      if (pathname === path + '/history') {
+        assert.ok(this.features.includes('commit_history'));
+        const body = request.postDataJSON();
+        const { query, date, offset } = body;
+        assert.deepEqual(body, { head, query, date, offset });
+        this.searches.push(body);
+        const matches = commits().filter(item => item.committed_at.startsWith(date)
+          && (item.message.toLowerCase().includes(query.toLowerCase()) || item.hash.includes(query)));
+        return route.fulfill({ json: {
+          commits: matches.slice(offset, offset + 50), next_offset: matches.length > offset + 50 ? offset + 50 : null,
+          shallow: false,
+        } });
+      }
+      if (pathname === path + '/apply') {
+        assert.ok(this.features.includes('apply_update'));
+        const { key, ...body } = request.postDataJSON();
+        assert.match(key, /^[a-f0-9]{16}$/);
+        assert.ok(!keys.has(key), 'each confirmed action needs a fresh key');
+        keys.add(key);
+        const { action, target, name, outcome, hold } = this.expected;
+        assert.deepEqual({ name: null, branch: null, ...body }, { action, head, branch, target, name });
+        this.actions.push(action);
+        await hold;
+        if (outcome === 'applied') {
+          head = target;
+          branch = { install: branch, switch: feature, restore: null, resume: name }[action];
+          if (branch) local.set(branch, head);
+          this.outcome = branch ? 'current' : 'detached';
+        }
+        return route.fulfill({ json: { outcome, head, branch, job_id: null } });
+      }
+      const check = pathname === path + '/check';
+      if (!check) assert.equal(pathname, path);
       assert.equal(request.postData(), null);
       if (check) this.checks++;
       if (this.outcome === 'error') return route.fulfill({ status: 503 });
       const available = this.outcome === 'available';
       const preview = available ? changes.slice(check ? 0 : 1) : [];
-      const target = preview[0]?.hash ?? history[0].hash;
-      const offline = this.outcome === 'offline';
+      const target = preview[0]?.hash ?? head;
+      const unknown = this.outcome === 'offline' || !branch;
+      const full = this.features.includes('apply_update');
+      const version = head === changes[0].hash ? '0.10.3' : '0.10.2';
       return route.fulfill({ json: {
-        state: this.outcome, branch: 'system-trial', upstream, head: history[0].hash, target: offline ? null : target,
-        version: '0.10.2', target_version: offline ? null : available ? '0.10.3' : '0.10.2', checked_at: check ? 1797724800 : null,
-        pending_count: offline ? null : preview.length, changes: preview, history, shallow: false,
-        branches: [{ name: upstream, hash: target }, { name: other, hash: history[1].hash }],
+        state: this.outcome, branch, upstream: branch ? 'origin/' + branch : null, head, target: unknown ? null : target,
+        version, target_version: unknown ? null : available ? '0.10.3' : version, checked_at: check ? 1797724800 : null,
+        pending_count: unknown ? null : preview.length, changes: preview, history: full ? commits().slice(0, 200) : history, shallow: false,
+        branches: [{ name: upstream, hash: available ? target : local.get('system-trial') }, { name: other, hash: history[1].hash }],
+        local_branches: full ? Array.from(local, ([name, hash]) => ({ name, hash })) : undefined,
       } });
     },
   };
@@ -75,6 +140,7 @@ export async function checkUpdate(page, base, trial, checkAccessibility) {
     await state('available');
   }
   assert.equal(trial.checks, 0);
+  assert.equal(await panel.locator('.device-update__install, .device-update__policy').count(), 0);
   assert.equal(await check.innerText(), t.check);
   await check.click();
   await badge.filter({ hasText: '5' }).waitFor();
@@ -136,6 +202,138 @@ export async function checkUpdate(page, base, trial, checkAccessibility) {
   }
   assert.equal(trial.checks, 4);
   assert.equal(await badge.getAttribute('data-visible'), 'false');
+  trial.features.push('apply_update', 'commit_history', 'update_policy', 'save_update_policy');
+  trial.outcome = 'available';
+  await page.reload();
+  await state('available');
+  const activate = button => width === 320 ? button.tap() : button.and(page.locator(':enabled, a[href]')).press('Enter');
+  await checkPolicy(page, trial, activate, layout);
+  await checkActions(page, trial, t, activate, layout);
+  await page.locator('.cw-page-back[href="/system/update"]').click();
+  await page.waitForURL(base + '/system/update');
+  assert.equal(await badge.getAttribute('data-visible'), 'false');
+  if (width === 320) {
+    trial.features = trial.features.filter(feature => feature !== 'save_update_policy');
+    await page.reload();
+    const policy = page.locator('.device-update__policy');
+    await policy.locator('[data-value="park"]:disabled').waitFor();
+    assert.ok(await policy.getByRole('switch').isDisabled());
+  }
   await page.locator('.cw-page-back[href="/system"]').click();
   await page.waitForURL(base + '/system');
+}
+
+async function checkPolicy(page, trial, activate, layout) {
+  const t = policyLabels[await page.locator('html').getAttribute('lang')];
+  const policy = page.locator('.device-update__policy');
+  const pull = policy.getByRole('switch', { name: t.pull });
+  const reboot = policy.getByRole('combobox', { name: t.reboot });
+  await activate(pull);
+  await policy.getByText(t.saved).waitFor();
+  assert.equal(await pull.getAttribute('aria-checked'), 'true');
+  await reboot.press('Enter');
+  await reboot.press('ArrowDown');
+  await reboot.press('Enter');
+  await policy.locator('[data-value="park"]:enabled').waitFor();
+  await layout('update-policy');
+  trial.failSave = true;
+  await activate(reboot);
+  await activate(policy.getByRole('option', { name: t.disengaged }));
+  await policy.getByRole('alert').filter({ hasText: t.saveError }).waitFor();
+  assert.equal(await policy.locator('button:enabled:not(.device-update__policy-retry)').count(), 0);
+  await layout('update-policy-error');
+  trial.failSave = false;
+  await activate(policy.locator('.device-update__policy-retry'));
+  await policy.locator('[data-value="park"]:enabled').waitFor();
+  assert.equal(await pull.getAttribute('aria-checked'), 'true');
+  assert.deepEqual(trial.policyWrites, ['off', 'park', 'disengaged'].map(mode =>
+    ({ auto_update_git_pull: true, auto_update_reboot: mode })));
+}
+
+async function checkActions(page, trial, t, activate, layout) {
+  const panel = page.locator('.device-update');
+  const confirm = page.locator('dialog.device-update__confirm');
+  const cancel = confirm.locator('.device-update__cancel');
+  const submit = confirm.locator('.device-update__submit');
+  const review = async (action, target) => {
+    await cancel.and(page.locator(':focus')).waitFor();
+    await confirm.getByText(t.confirm[action]).waitFor();
+    await confirm.locator('[title="' + target + '"]').waitFor();
+  };
+  const outcome = value => page.locator('.device-update[data-outcome="' + value + '"]').getByText(t.result[value]).waitFor();
+  const installed = hash => panel.locator('.device-update__versions dd:first-of-type[title="' + hash + '"]').waitFor();
+  const apply = async (opener, action, name, target) => {
+    await activate(opener);
+    await review(action, target);
+    trial.expected = { action, name, target, outcome: 'applied' };
+    await activate(submit);
+    await confirm.waitFor({ state: 'hidden' });
+    await installed(target);
+    await outcome('applied');
+  };
+  const check = panel.locator('.device-update__check');
+  const install = panel.locator('.device-update__install');
+  await activate(check);
+  await activate(install);
+  await review('install', changes[0].hash);
+  await layout('update-confirm');
+  await page.keyboard.press('Enter');
+  await confirm.waitFor({ state: 'hidden' });
+  assert.deepEqual(trial.actions, []);
+  trial.expected = { action: 'install', name: upstream, target: changes[0].hash, outcome: 'dirty' };
+  await activate(install);
+  await activate(submit);
+  await outcome('dirty');
+  await installed(history[0].hash);
+  await layout('update-dirty');
+
+  // Hold the request until the browser actually shows pending state.
+  const gate = Promise.withResolvers();
+  trial.expected = { ...trial.expected, outcome: 'applied', hold: gate.promise };
+  await activate(check);
+  await activate(install);
+  await activate(submit);
+  try {
+    await outcome('applying');
+    assert.ok(await check.isDisabled());
+    await installed(history[0].hash);
+    await layout('update-applying');
+  } finally {
+    gate.resolve();
+  }
+  await outcome('applied');
+  await installed(changes[0].hash);
+  await layout('update-applied');
+
+  await activate(page.locator('main a[href="/system/update/git"]'));
+  const branches = panel.locator('.device-update__branches');
+  const rows = page.getByRole('dialog').locator('.device-update__branch');
+  await activate(branches);
+  await rows.filter({ hasText: other }).waitFor();
+  await layout('update-switch');
+  await apply(rows.filter({ hasText: other }).locator('.device-update__switch'), 'switch', other, history[1].hash);
+  await activate(panel.locator('.device-update__history'));
+  const dialog = page.getByRole('dialog');
+  const entries = dialog.locator('.maintenance-commit');
+  const query = dialog.locator('.maintenance-history__fields input[type=search]');
+  const date = dialog.locator('.maintenance-history__fields input[type=date]');
+  await activate(dialog.locator('.maintenance-history__more'));
+  await entries.nth(50).waitFor();
+  assert.ok(trial.searches.some(search => search.offset === 50));
+  await query.fill('dashboard');
+  await entries.getByText(archive.at(-1).message).waitFor();
+  assert.equal(await entries.count(), 2);
+  await date.fill('2025-09-04');
+  await entries.getByText(archive.at(-1).message).waitFor({ state: 'hidden' });
+  await entries.getByText(old.message).waitFor();
+  assert.deepEqual(trial.searches.at(-1), { head: history[1].hash, query: 'dashboard', date: '2025-09-04', offset: 0 });
+  await layout('update-archive');
+  await apply(entries.locator('.device-update__restore'), 'restore', null, old.hash);
+  await page.locator('.device-update[data-state="detached"]').waitFor();
+  await activate(branches);
+  await rows.locator('.device-update__resume').first().waitFor();
+  await layout('update-resume');
+  await apply(rows.filter({ hasText: feature }).locator('.device-update__resume'), 'resume', feature, history[1].hash);
+  await page.locator('.device-update[data-state="current"]').waitFor();
+  assert.deepEqual(trial.actions, ['install', 'install', 'switch', 'restore', 'resume']);
 }

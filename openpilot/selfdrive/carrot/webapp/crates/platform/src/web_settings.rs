@@ -1,4 +1,6 @@
 mod storage;
+#[cfg(test)]
+mod tests;
 
 use crate::ReadError;
 use serde_json::{Map, Value};
@@ -19,7 +21,7 @@ pub struct UploadUrl<'a> {
 }
 
 impl WebSettings {
-    /// Only the six client-editable fields can cross the HTTP boundary. Missing
+    /// Only the six preference fields can cross this API boundary. Missing
     /// values use web_settings.py defaults. Refuse to hide a damaged value.
     pub fn preferences(&self) -> Result<Map<String, Value>, ReadError> {
         let language = match self.language() {
@@ -51,6 +53,31 @@ impl WebSettings {
                 .into(),
             ),
         ]))
+    }
+
+    /// This policy has its own capability and cannot be changed via preferences.
+    pub fn update_policy(&self) -> Result<Map<String, Value>, ReadError> {
+        Ok(Map::from_iter([
+            (
+                "auto_update_git_pull".into(),
+                self.boolean("auto_update_git_pull")?.into(),
+            ),
+            (
+                "auto_update_reboot".into(),
+                self.choice("auto_update_reboot", &["off", "park", "disengaged"])?
+                    .into(),
+            ),
+        ]))
+    }
+
+    fn validate_update_policy(patch: &Map<String, Value>) -> Result<(), ReadError> {
+        let normalized = Self(patch.clone())
+            .update_policy()
+            .map_err(|_| ReadError::InvalidPatch)?;
+        if patch != &normalized {
+            return Err(ReadError::InvalidPatch);
+        }
+        Ok(())
     }
 
     // Older files may contain noncanonical spellings. New writes must already

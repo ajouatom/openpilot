@@ -554,8 +554,13 @@ fn damaged_files_and_links_are_never_replaced_or_imported() {
 #[test]
 fn concurrent_updates_merge_disjoint_fields() {
     let root = TempRoot::new();
-    let start = std::sync::Barrier::new(2);
+    let start = std::sync::Barrier::new(3);
     std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let policy = json!({"auto_update_git_pull":true,"auto_update_reboot":"park"});
+            start.wait();
+            WebSettings::patch_update_policy(&root.0, policy.as_object().unwrap()).unwrap();
+        });
         for patch in [
             json!({"web_language":"ko"}),
             json!({"replay_hud_visible":true}),
@@ -570,4 +575,7 @@ fn concurrent_updates_merge_disjoint_fields() {
     let saved = WebSettings::read_preferences(&root.0).unwrap();
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["replay_hud_visible"], true);
+    let policy = WebSettings::read_update_policy(&root.0).unwrap();
+    assert_eq!(policy["auto_update_git_pull"], true);
+    assert_eq!(policy["auto_update_reboot"], "park");
 }

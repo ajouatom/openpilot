@@ -1,7 +1,11 @@
-//! Read the installed commit and its configured upstream. Only an explicit
-//! recheck may contact a remote, and it never fetches into the installation.
+//! Read the installed commit and its configured upstream. Only the apply path
+//! may change the checkout. Remote comparisons have a private object store.
+mod apply;
 mod command;
+mod history;
 mod scratch;
+pub(super) use apply::apply;
+pub(super) use history::history;
 
 use carrot_protocol::update::{GitBranch, GitCommit, UpdateReport, UpdateState};
 use command::Git;
@@ -46,6 +50,7 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &str) -> Result<UpdateR
         pending_count: None,
         changes: Vec::new(),
         branches: Vec::new(),
+        local_branches: Vec::new(),
         history: log(&git, "-200", &head)?,
         head,
         shallow,
@@ -61,6 +66,14 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &str) -> Result<UpdateR
             && symref.is_empty()
         {
             report.branches.push(GitBranch {
+                name: name.to_owned(),
+                hash: (*hash).to_owned(),
+            });
+        }
+        if let Some(name) = name.strip_prefix("refs/heads/")
+            && symref.is_empty()
+        {
+            report.local_branches.push(GitBranch {
                 name: name.to_owned(),
                 hash: (*hash).to_owned(),
             });
@@ -84,6 +97,19 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &str) -> Result<UpdateR
         }
     }
     let Some((remote, upstream)) = tracking else {
+        // Resume is only possible when the branch contains the detached commit.
+        if report.branch.is_none() {
+            let refs = git.local(&[
+                "for-each-ref",
+                &format!("--contains={}", report.head),
+                "--format=%(refname:strip=2)",
+                "refs/heads",
+            ])?;
+            let containing: std::collections::HashSet<_> = refs.lines().collect();
+            report
+                .local_branches
+                .retain(|b| containing.contains(b.name.as_str()));
+        }
         return Ok(report);
     };
     let name = if refresh {

@@ -1,10 +1,17 @@
 use super::{RequestId, SettingsSource};
-use axum::{Extension, response::Response};
+use axum::{Extension, Json, extract::rejection::JsonRejection, response::Response};
+use carrot_protocol::update::{GitChange, GitPolicy, HistoryRequest};
 #[cfg(feature = "openapi")]
-use carrot_protocol::{ApiError, update::UpdateReport};
+use carrot_protocol::{
+    ApiError,
+    update::{GitResult, HistoryPage, UpdateReport},
+};
 
 pub(super) const UPDATE_STATUS: &str = "/api/v1/system/update";
 pub(super) const CHECK_UPDATE: &str = "/api/v1/system/update/check";
+pub(super) const COMMIT_HISTORY: &str = "/api/v1/system/update/history";
+pub(super) const APPLY_UPDATE: &str = "/api/v1/system/update/apply";
+pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_STATUS, responses(
     (status = 200, description = "Local history and last known upstream comparison", body = UpdateReport),
@@ -32,14 +39,104 @@ async fn report(id: RequestId, source: SettingsSource, refresh: bool) -> Respons
     #[cfg(unix)]
     if let Some(service) = source.updates {
         let requested = std::time::Instant::now();
-        let mut reader = service.lock_owned().await;
+        let mut reader = service.inner.lock_owned().await;
         return super::settings::execute(id, move || reader.read(refresh, requested)).await;
     }
     #[cfg(not(unix))]
     let _ = (source, refresh);
+    unavailable(id)
+}
+
+fn unavailable(id: RequestId) -> Response {
     super::failure(
         id,
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         carrot_protocol::ErrorCode::Unavailable,
     )
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = COMMIT_HISTORY,
+    request_body = HistoryRequest, responses(
+    (status = 200, description = "Filtered page from the specified checkout history", body = HistoryPage),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn commit_history(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<HistoryRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(request) => request,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    if let Some(service) = source.updates {
+        let reader = service.inner.lock_owned().await;
+        return super::settings::execute(id, move || reader.history(&request)).await;
+    }
+    #[cfg(not(unix))]
+    let _ = (source, request);
+    unavailable(id)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = APPLY_UPDATE,
+    request_body = GitChange, responses(
+    (status = 200, description = "Observed result of the requested Git operation", body = GitResult),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn apply_update(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<GitChange>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(request) => request,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    if let Some(service) = source.updates.filter(|u| u.writable()) {
+        let mut repo = service.inner.clone().lock_owned().await;
+        return super::settings::execute(id, move || service.apply(&mut repo, id.0, &request))
+            .await;
+    }
+    #[cfg(not(unix))]
+    let _ = (source, request);
+    unavailable(id)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_POLICY, responses(
+    (status = 200, description = "Automatic install and restart preferences", body = GitPolicy),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn update_policy(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    policy(id, source, None).await
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(patch, path = UPDATE_POLICY,
+    request_body = GitPolicy, responses(
+    (status = 200, description = "Saved preferences; does not install or reboot", body = GitPolicy),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn save_update_policy(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<GitPolicy>, JsonRejection>,
+) -> Response {
+    match payload {
+        Ok(Json(patch)) => policy(id, source, Some(patch)).await,
+        Err(error) => super::invalid_json(id, error),
+    }
+}
+
+async fn policy(id: RequestId, source: SettingsSource, patch: Option<GitPolicy>) -> Response {
+    #[cfg(unix)]
+    if let Some(service) = source.updates.filter(|u| u.has_policy()) {
+        return super::settings::execute(id, move || service.policy(patch)).await;
+    }
+    #[cfg(not(unix))]
+    let _ = (source, patch);
+    unavailable(id)
 }

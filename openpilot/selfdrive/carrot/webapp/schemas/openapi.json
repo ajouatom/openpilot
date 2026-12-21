@@ -884,6 +884,44 @@
         }
       }
     },
+    "/api/v1/system/update/apply": {
+      "post": {
+        "tags": [],
+        "operationId": "apply_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Observed result of the requested Git operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/update/check": {
       "post": {
         "tags": [],
@@ -895,6 +933,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UpdateReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/update/history": {
+      "post": {
+        "tags": [],
+        "operationId": "commit_history",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Filtered page from the specified checkout history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/update/policy": {
+      "get": {
+        "tags": [],
+        "operationId": "update_policy",
+        "responses": {
+          "200": {
+            "description": "Automatic install and restart preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "save_update_policy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved preferences; does not install or reboot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitPolicy"
                 }
               }
             }
@@ -1183,6 +1323,15 @@
         },
         "additionalProperties": false
       },
+      "GitAction": {
+        "type": "string",
+        "enum": [
+          "install",
+          "switch",
+          "restore",
+          "resume"
+        ]
+      },
       "GitBranch": {
         "type": "object",
         "required": [
@@ -1197,6 +1346,45 @@
             "type": "string"
           }
         }
+      },
+      "GitChange": {
+        "type": "object",
+        "required": [
+          "action",
+          "head",
+          "target",
+          "key"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/GitAction"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "type": "string",
+            "description": "Expected checkout identity at the time of confirmation."
+          },
+          "key": {
+            "type": "string",
+            "description": "One 64-bit identifier, encoded in hex to avoid JS integer rounding."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Upstream for install/switch, local branch for resume, absent for restore."
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "GitCommit": {
         "type": "object",
@@ -1218,6 +1406,67 @@
           }
         }
       },
+      "GitOutcome": {
+        "type": "string",
+        "enum": [
+          "applied",
+          "unchanged",
+          "busy",
+          "dirty",
+          "conflict",
+          "diverged",
+          "offline",
+          "incomplete",
+          "failed",
+          "unknown"
+        ]
+      },
+      "GitPolicy": {
+        "type": "object",
+        "required": [
+          "auto_update_git_pull",
+          "auto_update_reboot"
+        ],
+        "properties": {
+          "auto_update_git_pull": {
+            "type": "boolean"
+          },
+          "auto_update_reboot": {
+            "$ref": "#/components/schemas/RebootMode"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitResult": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Observed after the operation, including on failure."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/GitOutcome"
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -1228,6 +1477,58 @@
             "type": "string"
           }
         }
+      },
+      "HistoryPage": {
+        "type": "object",
+        "required": [
+          "commits",
+          "shallow"
+        ],
+        "properties": {
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitCommit"
+            }
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "shallow": {
+            "type": "boolean"
+          }
+        }
+      },
+      "HistoryRequest": {
+        "type": "object",
+        "required": [
+          "head",
+          "offset",
+          "query",
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "InsightsTab": {
         "type": "string",
@@ -1302,7 +1603,8 @@
         "type": "string",
         "enum": [
           "diagnostics",
-          "log_upload"
+          "log_upload",
+          "git_update"
         ]
       },
       "JobSnapshot": {
@@ -1693,6 +1995,14 @@
           }
         ],
         "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
+      },
+      "RebootMode": {
+        "type": "string",
+        "enum": [
+          "off",
+          "park",
+          "disengaged"
+        ]
       },
       "SaveBaseline": {
         "type": "object",
@@ -2783,6 +3093,7 @@
           "head",
           "changes",
           "branches",
+          "local_branches",
           "history",
           "shallow"
         ],
@@ -2821,6 +3132,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/GitCommit"
+            }
+          },
+          "local_branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitBranch"
             }
           },
           "pending_count": {

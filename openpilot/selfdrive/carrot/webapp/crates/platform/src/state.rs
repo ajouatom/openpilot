@@ -22,6 +22,7 @@ pub enum StateFile {
     Baseline,
     History,
     Profiles,
+    Git,
 }
 
 impl StateFile {
@@ -31,6 +32,7 @@ impl StateFile {
             Self::Baseline => ("fingerprint_baseline.json", 256 * 1024),
             Self::History => ("param_changes.jsonl", 2 * 1024 * 1024),
             Self::Profiles => ("setting_profiles.json", 2 * 1024 * 1024),
+            Self::Git => ("git.json", 512 * 1024),
         }
     }
 }
@@ -42,19 +44,25 @@ pub struct StateFiles {
     state: OnceCell<Directory>,
 }
 
+/// Allow brief contention, including descriptors held between fork and exec.
+/// Closing the last descriptor releases the lock, even if the owner exits.
+pub fn lock_exclusive(file: &File, timeout: Duration) -> Result<(), Errno> {
+    let start = Instant::now();
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Err(Errno::AGAIN) if start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+}
+
 impl StateFiles {
     pub fn open(root: &Path) -> Result<Self, ReadError> {
         let root = Directory::open(root)?;
-        let start = Instant::now();
-        loop {
-            match flock(&root.0, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => break,
-                Err(Errno::AGAIN) if start.elapsed() < Duration::from_millis(500) => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
+        // The first writer may have to sync the new state directory, file and rename.
+        lock_exclusive(&root.0, Duration::from_secs(2))?;
         Ok(Self {
             root,
             state: OnceCell::new(),
@@ -104,6 +112,26 @@ impl StateFiles {
             return Err(ReadError::Io);
         }
         Ok(())
+    }
+
+    /// Preserve legacy auto-update events and unrecognized fields verbatim.
+    pub fn record_git_install(&self, timestamp: u64) -> Result<(), ReadError> {
+        let mut fields = match self.read(StateFile::Git)? {
+            Some(bytes) => decode_object(&bytes)?.1,
+            None => Fields::new(),
+        };
+        fields.insert(
+            "git_pull_time".into(),
+            to_raw_value(&timestamp).map_err(|_| ReadError::Io)?,
+        );
+        fields.insert(
+            "git_pull_ok".into(),
+            to_raw_value(&true).map_err(|_| ReadError::Io)?,
+        );
+        self.write(
+            StateFile::Git,
+            &serde_json::to_vec(&fields).map_err(|_| ReadError::Io)?,
+        )
     }
 
     pub fn favorites(&self) -> Result<Vec<String>, ReadError> {

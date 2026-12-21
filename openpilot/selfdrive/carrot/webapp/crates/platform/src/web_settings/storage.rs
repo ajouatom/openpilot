@@ -9,7 +9,7 @@ const NAME: &str = "web_settings.json";
 const LIMIT: u64 = 64 * 1024;
 
 impl WebSettings {
-    /// Supply CARROT_DATA_DIR. Neither read method runs a startup migration.
+    /// Supply CARROT_DATA_DIR. Reads never run a startup migration.
     pub fn read(data_root: &Path) -> Result<Self, ReadError> {
         let root = Directory::open(data_root)?;
         let state = root.child(Path::new("state"))?;
@@ -18,26 +18,50 @@ impl WebSettings {
 
     /// A missing settings file uses fresh-install preferences. A missing root
     /// means storage is unavailable and must be reported to the caller.
-    pub fn read_preferences(data_root: &Path) -> Result<Map<String, Value>, ReadError> {
+    fn read_or_default(data_root: &Path) -> Result<Self, ReadError> {
         let root = Directory::open(data_root)?;
         match root
             .child(Path::new("state"))
             .and_then(|dir| dir.read(NAME, LIMIT))
         {
-            Ok(bytes) => decode(&bytes)?.0.preferences(),
-            Err(ReadError::MissingFile) => Self(Map::new()).preferences(),
+            Ok(bytes) => Ok(decode(&bytes)?.0),
+            Err(ReadError::MissingFile) => Ok(Self(Map::new())),
             Err(error) => Err(error),
         }
     }
 
-    /// Serialize the complete read/modify/replace cycle across cooperating writers.
+    pub fn read_preferences(data_root: &Path) -> Result<Map<String, Value>, ReadError> {
+        Self::read_or_default(data_root)?.preferences()
+    }
+
+    pub fn read_update_policy(data_root: &Path) -> Result<Map<String, Value>, ReadError> {
+        Self::read_or_default(data_root)?.update_policy()
+    }
+
     pub fn update(data_root: &Path, patch: &Map<String, Value>) -> Result<Self, ReadError> {
         Self::validate_patch(patch)?;
+        Self::write_fields(data_root, patch, Self::preferences)
+    }
+
+    pub fn patch_update_policy(
+        data_root: &Path,
+        patch: &Map<String, Value>,
+    ) -> Result<Self, ReadError> {
+        Self::validate_update_policy(patch)?;
+        Self::write_fields(data_root, patch, Self::update_policy)
+    }
+
+    /// Serialize the entire read/modify/replace cycle across both APIs.
+    fn write_fields(
+        data_root: &Path,
+        patch: &Map<String, Value>,
+        view: fn(&Self) -> Result<Map<String, Value>, ReadError>,
+    ) -> Result<Self, ReadError> {
         let state = StateFiles::open(data_root)?;
         let (mut fields, replace) = match state.read_named(NAME, LIMIT)? {
             Some(bytes) => {
                 let (current, fields) = decode(&bytes)?;
-                current.preferences()?;
+                view(&current)?;
                 (fields, true)
             }
             None => {

@@ -1,5 +1,6 @@
 use rustix::fs::{OFlags, fcntl_setfl};
 use std::{
+    fs::File,
     io::{ErrorKind, Read},
     os::unix::process::CommandExt,
     path::Path,
@@ -16,14 +17,68 @@ pub(super) struct Git<'a> {
 
 impl Git<'_> {
     pub fn local(&self, args: &[&str]) -> Result<String, ()> {
-        self.run(args, false)
+        self.capture(args, false, None)
     }
 
     pub fn remote(&self, args: &[&str]) -> Result<String, ()> {
-        self.run(args, true)
+        self.capture(args, true, None)
     }
 
-    fn run(&self, args: &[&str], network: bool) -> Result<String, ()> {
+    pub fn locked(&self, args: &[&str], network: bool, lock: &File) -> Result<String, ()> {
+        self.capture(args, network, Some(lock))
+    }
+
+    // A log walk that excludes newer commits can yield a false negative when
+    // commit timestamps go backwards. Ask Git about reachability directly.
+    pub fn is_ancestor(&self, old: &str, new: &str, lock: &File) -> Result<bool, ()> {
+        let args = ["merge-base", "--is-ancestor", old, new];
+        match self.run(&args, false, Some(lock), 30, |_| Ok(true))? {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => Err(()),
+        }
+    }
+
+    fn capture(&self, args: &[&str], network: bool, lock: Option<&File>) -> Result<String, ()> {
+        let mut output = Vec::new();
+        let seconds = match (network, lock.is_some()) {
+            (true, true) => 90,
+            (false, true) => 30,
+            (true, false) => 12,
+            (false, false) => 3,
+        };
+        let code = self.run(args, network, lock, seconds, |chunk| {
+            if output.len() + chunk.len() > 512 * 1024 {
+                return Err(());
+            }
+            output.extend_from_slice(chunk);
+            Ok(true)
+        })?;
+        if code != 0 {
+            return Err(());
+        }
+        String::from_utf8(output).map_err(|_| ())
+    }
+
+    pub fn local_stream(
+        &self,
+        args: &[&str],
+        on_chunk: impl FnMut(&[u8]) -> Result<bool, ()>,
+    ) -> Result<(), ()> {
+        match self.run(args, false, None, 15, on_chunk)? {
+            0 => Ok(()),
+            _ => Err(()),
+        }
+    }
+
+    fn run(
+        &self,
+        args: &[&str],
+        network: bool,
+        lock: Option<&File>,
+        seconds: u64,
+        mut on_chunk: impl FnMut(&[u8]) -> Result<bool, ()>,
+    ) -> Result<i32, ()> {
         let mut git = Command::new("/usr/bin/git");
         git.current_dir(self.root)
             .env_clear()
@@ -38,7 +93,12 @@ impl Git<'_> {
             )
             .args(["-c", "core.hooksPath=/dev/null", "-c", "credential.helper="])
             .args(args)
-            .stdin(Stdio::null())
+            // A duplicate of the cooperative flock keeps a mutating Git child
+            // protected even if the web server exits. No command reads input.
+            .stdin(match lock {
+                Some(file) => Stdio::from(file.try_clone().map_err(|_| ())?),
+                None => Stdio::null(),
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .process_group(0);
@@ -54,7 +114,7 @@ impl Git<'_> {
                 .env("GIT_CONFIG_VALUE_0", url);
         }
 
-        let timeout = Duration::from_secs(if network { 12 } else { 3 });
+        let timeout = Duration::from_secs(seconds);
         let deadline = self.deadline.min(Instant::now() + timeout);
         if Instant::now() >= deadline {
             return Err(());
@@ -71,30 +131,31 @@ impl Git<'_> {
                 limit.current = Some(limit.current.unwrap_or(u64::MAX).min(16 * 1024 * 1024));
                 prlimit(Some(pid), Resource::Fsize, limit).map_err(|_| ())?;
             }
-            let stdout = child.stdout.take().ok_or(())?;
+            let mut stdout = child.stdout.take().ok_or(())?;
             fcntl_setfl(&stdout, OFlags::NONBLOCK).map_err(|_| ())?;
-            const LIMIT: usize = 512 * 1024;
-            let mut reader = stdout.take(LIMIT as u64 + 1);
-            let mut output = Vec::new();
+            let mut buffer = [0; 16 * 1024];
             while Instant::now() < deadline {
-                let read = reader.read_to_end(&mut output);
-                if output.len() > LIMIT {
-                    break;
-                }
-                match read {
-                    Ok(_) => {
+                match stdout.read(&mut buffer) {
+                    Ok(0) => {
                         if let Some(status) = child.try_wait().map_err(|_| ())? {
-                            return Ok((status, output));
+                            return Ok(Some(status));
                         }
                     }
+                    Ok(n) => {
+                        if !on_chunk(&buffer[..n])? {
+                            return Ok(None);
+                        }
+                        continue;
+                    }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
-                thread::sleep(Duration::from_millis(5));
+                thread::sleep(Duration::from_millis(1));
             }
             Err(())
         })();
-        if result.is_err() {
+        if !matches!(result, Ok(Some(_))) {
             // The child is still unreaped. Stop its transport and pack helpers as well.
             #[cfg(target_os = "linux")]
             if let Some(group) = rustix::process::Pid::from_raw(child.id() as i32) {
@@ -103,10 +164,9 @@ impl Git<'_> {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let (status, output) = result?;
-        if !status.success() {
-            return Err(());
+        match result? {
+            Some(status) => status.code().ok_or(()),
+            None => Ok(0), // The stream consumer already has its complete page.
         }
-        String::from_utf8(output).map_err(|_| ())
     }
 }

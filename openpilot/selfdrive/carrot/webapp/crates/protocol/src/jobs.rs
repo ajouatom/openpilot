@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum JobKind {
     Diagnostics,
     LogUpload,
+    GitUpdate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

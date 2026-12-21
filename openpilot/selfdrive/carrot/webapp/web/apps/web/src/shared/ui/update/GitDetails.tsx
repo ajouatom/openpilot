@@ -5,6 +5,15 @@ import './update.css';
 
 interface Commit { message: string; hash: string; committedAt?: string | null }
 
+interface HistoryPages {
+  filter: (query: string, date: string) => void;
+  status: () => string;
+  loading: () => boolean;
+  retry: () => string | undefined;
+  more: () => boolean;
+  load: () => void;
+}
+
 export function ReleaseChanges(props: {
   result: { before: string; after: string; commits: readonly Commit[] };
   title: string; expand: string; collapse: string;
@@ -65,17 +74,15 @@ export function CommitHistory(props: {
   commits: readonly Commit[]; branch?: string; current: string; locale: string;
   labels: { allDates: string; search: string; clear: string; date: string; empty: string;
     undated: string; installed: string; more: string };
-  pageSize?: number; action?: (hash: string) => JSX.Element;
+  pageSize?: number; action?: (hash: string) => JSX.Element; pages?: HistoryPages;
 }) {
   const [query, setQuery] = createSignal('');
   const [date, setDate] = createSignal('');
   const commitPageSize = props.pageSize ?? 20;
   const [limit, setLimit] = createSignal(commitPageSize);
   // Preserve the calendar date and wall time from Git's ISO timestamp.
-  const entries = createMemo(() => props.commits.map(commit => ({
-    ...commit, day: commit.committedAt?.slice(0, 10) ?? '',
-  })));
-  const days = createMemo(() => [...new Set(entries().map(row => row.day).filter(Boolean))].sort().reverse());
+  const day = (commit?: Commit) => commit?.committedAt?.slice(0, 10) ?? '';
+  const days = createMemo(() => [...new Set(props.commits.map(day).filter(Boolean))].sort().reverse());
   const dateOptions = createMemo(() => [
     { value: '', label: props.labels.allDates },
     ...days().map(value => ({ value, label: value })),
@@ -84,17 +91,18 @@ export function CommitHistory(props: {
   const shortDate = createMemo(() => new Intl.DateTimeFormat(props.locale, { month: 'short', day: 'numeric', timeZone: 'UTC' }));
   const matches = createMemo(() => {
     const terms = query().toLowerCase().split(/\s+/).filter(Boolean);
-    return entries().filter(row => (!date() || row.day === date()) &&
+    return props.commits.filter(row => (!date() || day(row) === date()) &&
       terms.every(term => row.hash.includes(term) || row.message.toLowerCase().includes(term) ||
-        row.day.includes(term.replace(/[./]/g, '-'))));
+        day(row).includes(term.replace(/[./]/g, '-'))));
   });
-  const visible = createMemo(() => matches().slice(0, limit()));
-  const more = () => limit() < matches().length;
+  const visible = createMemo(() => props.pages ? props.commits : matches().slice(0, limit()));
+  const more = () => !props.pages && limit() < matches().length;
   const loadMore = () => setLimit(n => n + commitPageSize);
   let end: HTMLDivElement | undefined;
   const body = () => end?.closest<HTMLElement>('.cw-dialog__body');
-  createEffect(() => [query(), date()], () => {
+  createEffect(() => [query(), date()] as const, ([text, selected]) => {
     setLimit(commitPageSize);
+    props.pages?.filter(text, selected);
     body()?.scrollTo({ top: 0, behavior: 'instant' });
   });
   createEffect(more, pending => {
@@ -110,26 +118,35 @@ export function CommitHistory(props: {
     <>
       <div class="maintenance-history__search">
         <div class="maintenance-history__fields">
-          <SearchField autofocus={!props.action} value={query()} onInput={setQuery} placeholder={props.labels.search}
+          <SearchField autofocus={!!props.pages || !props.action} value={query()} onInput={setQuery} placeholder={props.labels.search}
+            inputRef={input => { if (props.pages) input.maxLength = 128; }}
             ariaLabel={props.labels.search} clearLabel={props.labels.clear} />
-          <Show when={days().length}>
-            <SelectField label={props.labels.date} value={date()} options={dateOptions()} onChange={setDate} />
+          <Show when={props.pages} fallback={
+            <Show when={days().length}>
+              <SelectField label={props.labels.date} value={date()} options={dateOptions()} onChange={setDate} />
+            </Show>
+          }>
+            <input class="cw-select" type="date" aria-label={props.labels.date} value={date()}
+              onInput={event => setDate(event.currentTarget.value)} />
           </Show>
         </div>
-        <p class="cw-supporting-text" role="status" tabindex="-1">{props.branch ? props.branch + ' · ' : ''}{matches().length} / {entries().length}</p>
+        <p class="cw-supporting-text" role="status" tabindex="-1">{props.branch ? props.branch + ' · ' : ''}
+          {props.pages ? props.pages.status() : matches().length + ' / ' + props.commits.length}</p>
       </div>
-      <ul class={props.action ? 'system-card__list' : 'app-sheet-list'}>
-        <For each={visible()} fallback={<li class="cw-supporting-text">{props.labels.empty}</li>}>
+      <ul class={props.action && !props.pages ? 'system-card__list' : 'app-sheet-list'}>
+        <For each={visible()} fallback={<Show when={!props.pages?.loading() && !props.pages?.retry()}>
+          <li class="cw-supporting-text">{props.labels.empty}</li>
+        </Show>}>
           {(commit, index) => (
             <li class="maintenance-commit">
-              <Show when={visible()[index() - 1]?.day !== commit.day}>
-                <h3 class="cw-section-label">{commit.day ? (props.action ? formatter().format(new Date(commit.day)) : commit.day) : props.labels.undated}</h3>
+              <Show when={!index() || day(visible()[index() - 1]) !== day(commit)}>
+                <h3 class="cw-section-label">{day(commit) ? (props.action ? formatter().format(new Date(day(commit))) : day(commit)) : props.labels.undated}</h3>
               </Show>
               <div class="maintenance-commit__row">
                 <p>{commit.message}</p>
                 <div class="cw-supporting-text">
                   <Show when={commit.committedAt}>{stamp =>
-                    <time datetime={stamp()}>{date() || !props.action ? '' : shortDate().format(new Date(commit.day)) + ' '}{stamp().slice(11, 16)} · </time>}
+                    <time datetime={stamp()}>{date() || !props.action ? '' : shortDate().format(new Date(day(commit))) + ' '}{stamp().slice(11, 16)} · </time>}
                   </Show>
                   <span title={commit.hash}>{commit.hash.slice(0, 9)}</span>
                 </div>
@@ -143,6 +160,12 @@ export function CommitHistory(props: {
         </For>
       </ul>
       <div ref={end}>
+        <Show when={props.pages?.retry() || props.pages?.more()}>
+          <Button size="sm" class={props.pages?.retry() ? 'maintenance-history__retry' : 'maintenance-history__more'}
+            disabled={props.pages?.loading()} onClick={() => props.pages?.load()}>
+            {props.pages?.retry() ?? props.labels.more}
+          </Button>
+        </Show>
         <Show when={more() && !('IntersectionObserver' in window)}>
           <Button size="sm" onClick={loadMore}>{props.labels.more}</Button>
         </Show>

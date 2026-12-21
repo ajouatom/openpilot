@@ -53,7 +53,7 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) system: Option<crate::system::SystemSource>,
     #[cfg(unix)]
-    pub(super) updates: Option<crate::update::Reader>,
+    pub(super) updates: Option<crate::update::Updates>,
     #[cfg(unix)]
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<SettingsRoot>,
@@ -93,9 +93,19 @@ impl SettingsSource {
             }
             STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
-            super::UPDATE_STATUS | super::CHECK_UPDATE => self.updates.is_some(),
+            super::UPDATE_STATUS | super::CHECK_UPDATE | super::COMMIT_HISTORY => {
+                self.updates.is_some()
+            }
+            #[cfg(unix)]
+            super::APPLY_UPDATE => self.updates.as_ref().is_some_and(|u| u.writable()),
+            #[cfg(unix)]
+            super::UPDATE_POLICY => self.updates.as_ref().is_some_and(|u| u.has_policy()),
             #[cfg(not(unix))]
-            super::UPDATE_STATUS | super::CHECK_UPDATE => false,
+            super::UPDATE_STATUS
+            | super::CHECK_UPDATE
+            | super::COMMIT_HISTORY
+            | super::APPLY_UPDATE
+            | super::UPDATE_POLICY => false,
             #[cfg(unix)]
             STOCK_NETWORK => self.network.is_some(),
             #[cfg(unix)]

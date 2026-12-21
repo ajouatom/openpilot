@@ -40,7 +40,8 @@ function DeviceApp() {
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
   const system = () => menu().href === '/system';
-  const update = () => route().path === '/system/update';
+  const advanced = () => route().path === '/system/update/git';
+  const update = () => route().path === '/system/update' || advanced();
   const vehicle = () => route().path === '/system/vehicle';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
@@ -112,7 +113,7 @@ function DeviceApp() {
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
-            <UpdateView source={updates} locale={locale()} />
+            <UpdateView source={updates} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
