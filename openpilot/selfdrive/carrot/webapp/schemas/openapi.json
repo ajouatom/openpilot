@@ -223,6 +223,39 @@
         }
       }
     },
+    "/api/v1/stream": {
+      "get": {
+        "tags": [],
+        "summary": "Subscribe once per connection. The hello lists available sources. A snapshot\nfollows hello or gap. The browser reopens the socket to change topics.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "name": "topics",
+            "in": "query",
+            "description": "Comma-separated carState, controlsState, deviceState, obdData, jobs. Omit for all.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgraded. Server sends JSON StreamFrame messages."
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/web-settings": {
       "get": {
         "tags": [],
@@ -526,6 +559,128 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "Reading": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "vEgo": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "curvature": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "cpuTempC",
+              "deviceType",
+              "started"
+            ],
+            "properties": {
+              "cpuTempC": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "float"
+                }
+              },
+              "deviceType": {
+                "type": "string"
+              },
+              "freeSpacePercent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "memoryUsagePercent": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "started": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "connected",
+              "tires"
+            ],
+            "properties": {
+              "availChargePower": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "availDischargePower": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "battTempMax": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "packPower": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "packVoltage": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float"
+              },
+              "tires": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Tire"
+                }
+              }
+            }
+          }
+        ],
+        "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
       },
       "SettingCategory": {
         "type": "object",
@@ -845,6 +1000,267 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "StateSample": {
+        "type": "object",
+        "required": [
+          "topic",
+          "source_monotonic_time",
+          "received_monotonic_ms",
+          "age_ms",
+          "ttl_ms",
+          "valid",
+          "stale",
+          "payload"
+        ],
+        "properties": {
+          "age_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "payload": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Reading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_monotonic_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "source_monotonic_time": {
+            "type": "string",
+            "description": "Source boot time, decimal nanoseconds without JS rounding."
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "topic": {
+            "$ref": "#/components/schemas/StateTopic"
+          },
+          "ttl_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StateTopic": {
+        "type": "string",
+        "enum": [
+          "carState",
+          "controlsState",
+          "deviceState",
+          "obdData"
+        ]
+      },
+      "StreamFrame": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "protocol_version",
+              "server_build_id",
+              "stream_epoch",
+              "supported_features",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hello"
+                ]
+              },
+              "protocol_version": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "server_build_id": {
+                "type": "string"
+              },
+              "stream_epoch": {
+                "type": "string"
+              },
+              "supported_features": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Replaces all previous state. Topics with no sample are absent.",
+            "required": [
+              "stream_epoch",
+              "seq",
+              "states",
+              "cursor",
+              "jobs",
+              "kind"
+            ],
+            "properties": {
+              "cursor": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "jobs": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/JobSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "snapshot"
+                ]
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "states": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StateSample"
+                }
+              },
+              "stream_epoch": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "stream_epoch",
+              "seq",
+              "states",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "state"
+                ]
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "states": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StateSample"
+                }
+              },
+              "stream_epoch": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "stream_epoch",
+              "topic",
+              "event_id",
+              "cursor",
+              "payload",
+              "kind"
+            ],
+            "properties": {
+              "cursor": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "event_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "event"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/JobSnapshot"
+              },
+              "stream_epoch": {
+                "type": "string"
+              },
+              "topic": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The cursor is the last event sent. Discard local data until the next snapshot.",
+            "required": [
+              "stream_epoch",
+              "cursor",
+              "kind"
+            ],
+            "properties": {
+              "cursor": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "gap"
+                ]
+              },
+              "stream_epoch": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "Tire": {
+        "type": "object",
+        "properties": {
+          "pressurePsi": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "temperatureC": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
           }
         }
       },

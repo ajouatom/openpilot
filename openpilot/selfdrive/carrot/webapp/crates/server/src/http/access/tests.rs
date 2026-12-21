@@ -42,6 +42,7 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
         JobStore::memory(),
         None,
         Some((root.clone(), "d".into())),
+        Default::default(),
     );
     let read = || request(Method::GET, SETTINGS);
     let data = send(&app, read(), StatusCode::OK).await;
@@ -99,7 +100,15 @@ async fn local_preferences_read_and_patch_without_login() {
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
-    let app = |access| router_with_services(access, JobStore::memory(), Some(dir.clone()), None);
+    let app = |access| {
+        router_with_services(
+            access,
+            JobStore::memory(),
+            Some(dir.clone()),
+            None,
+            Default::default(),
+        )
+    };
     send(&app(unknown.clone()), patch(valid), StatusCode::FORBIDDEN).await;
     let parked = app(unknown.with_vehicle_state(|| VehicleState::Parked));
     let fresh = send(&parked, read(), StatusCode::OK).await;

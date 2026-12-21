@@ -2,6 +2,7 @@
 pub mod jobs;
 pub mod preferences;
 pub mod settings;
+pub mod stream;
 use serde::{Deserialize, Serialize};
 
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");

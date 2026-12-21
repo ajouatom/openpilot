@@ -26,6 +26,7 @@ pub enum VehicleState {
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
     Read,
+    Stream,
     Maintenance,
 }
 
@@ -92,6 +93,7 @@ impl Access {
         }
         match policy {
             Policy::Read if read => Ok(()),
+            Policy::Stream if request.method() == Method::GET && origin.is_some() => Ok(()),
             Policy::Maintenance
                 if matches!(
                     *request.method(),

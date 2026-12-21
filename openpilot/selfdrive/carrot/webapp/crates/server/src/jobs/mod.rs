@@ -8,6 +8,7 @@ use std::{
 
 use carrot_protocol::jobs::{Job, JobKind, JobSnapshot, JobStatus};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
 #[cfg(unix)]
 mod storage;
@@ -17,6 +18,13 @@ mod tests;
 const MAX_ACTIVE: usize = 8;
 const MAX_FINISHED: usize = 20;
 const MAX_RETIRED: usize = 64;
+const UPDATE_CAPACITY: usize = 16;
+
+#[derive(Clone, Debug)]
+pub(crate) struct JobUpdate {
+    pub cursor: u64,
+    pub payload: Arc<JobSnapshot>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobError {
@@ -62,6 +70,12 @@ struct History {
 }
 
 impl History {
+    fn snapshot(&self) -> JobSnapshot {
+        JobSnapshot {
+            jobs: self.entries.iter().map(|e| e.job.clone()).collect(),
+        }
+    }
+
     fn active_count(&self) -> usize {
         self.entries
             .iter()
@@ -90,12 +104,50 @@ impl History {
     }
 }
 
-#[derive(Default)]
 struct State {
     history: History,
+    cursor: u64,
+    updates: broadcast::Sender<JobUpdate>,
     needs_reopen: bool,
     #[cfg(unix)]
     disk: Option<storage::Directory>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            history: History::default(),
+            cursor: 0,
+            updates: broadcast::Sender::new(UPDATE_CAPACITY),
+            needs_reopen: false,
+            #[cfg(unix)]
+            disk: None,
+        }
+    }
+}
+
+impl State {
+    fn update(&self) -> JobUpdate {
+        JobUpdate {
+            cursor: self.cursor,
+            payload: Arc::new(self.history.snapshot()),
+        }
+    }
+
+    fn replace(&mut self, next: History) -> Result<(), JobError> {
+        #[cfg(unix)]
+        if let Some(disk) = &self.disk {
+            disk.replace(&next).map_err(|_| JobError::Unavailable)?;
+            // The rename is visible, but durability is uncertain. Never
+            // acknowledge or overwrite it using the previous snapshot.
+            if disk.sync().is_err() {
+                self.needs_reopen = true;
+                return Err(JobError::Unavailable);
+            }
+        }
+        self.history = next;
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -127,13 +179,14 @@ impl JobStore {
     /// abandoned job does not imply that its side effects failed or succeeded.
     #[cfg(unix)]
     pub fn open(dir: &Path) -> Result<Self, JobError> {
-        let (disk, history) = storage::Directory::load(dir).map_err(|_| JobError::Unavailable)?;
-        let store = Self(Arc::new(Mutex::new(State {
-            history,
-            needs_reopen: false,
+        let (disk, mut history) =
+            storage::Directory::load(dir).map_err(|_| JobError::Unavailable)?;
+        let mut state = State {
             disk: Some(disk),
-        })));
-        store.change(|history| {
+            ..State::default()
+        };
+        // Recovery is part of the initial snapshot at cursor zero.
+        if history.active_count() > 0 {
             let now = now_ms()?;
             // Recovery is a single update. Preserve previous order within it.
             history.entries.sort_by_key(|e| !e.job.status.is_active());
@@ -146,9 +199,11 @@ impl JobStore {
                 }
             }
             history.prune(MAX_FINISHED);
-            Ok(())
-        })?;
-        Ok(store)
+            state.replace(history)?;
+        } else {
+            state.history = history;
+        }
+        Ok(Self(Arc::new(Mutex::new(state))))
     }
 
     #[cfg(not(unix))]
@@ -174,31 +229,28 @@ impl JobStore {
         let mut next = state.history.clone();
         let result = apply(&mut next)?;
         if next != state.history {
-            #[cfg(unix)]
-            if let Some(disk) = &state.disk {
-                disk.replace(&next).map_err(|_| JobError::Unavailable)?;
-                // The rename is visible, but durability is uncertain. Never
-                // acknowledge or overwrite it using the previous snapshot.
-                if disk.sync().is_err() {
-                    state.needs_reopen = true;
-                    return Err(JobError::Unavailable);
-                }
+            let cursor = state.cursor.checked_add(1).ok_or(JobError::Unavailable)?;
+            state.replace(next)?;
+            state.cursor = cursor;
+            if state.updates.receiver_count() > 0 {
+                // A listener may disconnect while we build the snapshot.
+                let _ = state.updates.send(state.update());
             }
-            state.history = next;
         }
         Ok(result)
     }
 
     pub fn snapshot(&self) -> Result<JobSnapshot, JobError> {
-        Ok(JobSnapshot {
-            jobs: self
-                .lock()?
-                .history
-                .entries
-                .iter()
-                .map(|e| e.job.clone())
-                .collect(),
-        })
+        Ok(self.lock()?.history.snapshot())
+    }
+
+    /// Join under the commit lock so there is no gap after the snapshot.
+    /// On Lagged, discard the old receiver and subscribe again.
+    pub(crate) fn subscribe(
+        &self,
+    ) -> Result<(JobUpdate, broadcast::Receiver<JobUpdate>), JobError> {
+        let state = self.lock()?;
+        Ok((state.update(), state.updates.subscribe()))
     }
 
     pub fn get(&self, id: &str) -> Result<Job, JobError> {

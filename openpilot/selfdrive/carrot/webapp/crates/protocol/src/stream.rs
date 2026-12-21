@@ -1,0 +1,114 @@
+//! Server-to-browser frames for one subscription. State and job ordering are independent.
+use crate::jobs::JobSnapshot;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum StateTopic {
+    CarState,
+    ControlsState,
+    DeviceState,
+    ObdData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Tire {
+    pub pressure_psi: Option<f32>,
+    pub temperature_c: Option<f32>,
+}
+
+/// Only the fields used by the web client. Missing sensors are null, never a placeholder zero.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Reading {
+    #[serde(rename_all = "camelCase")]
+    Car {
+        v_ego: Option<f32>,
+    },
+    Controls {
+        curvature: Option<f32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Device {
+        memory_usage_percent: Option<i8>,
+        free_space_percent: Option<f32>,
+        cpu_temp_c: Vec<Option<f32>>,
+        device_type: String,
+        started: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    Obd {
+        connected: bool,
+        tires: Vec<Tire>,
+        batt_temp_max: Option<f32>,
+        pack_voltage: Option<f32>,
+        pack_power: Option<f32>,
+        avail_discharge_power: Option<f32>,
+        avail_charge_power: Option<f32>,
+    },
+}
+
+impl Reading {
+    pub fn topic(&self) -> StateTopic {
+        match self {
+            Self::Car { .. } => StateTopic::CarState,
+            Self::Controls { .. } => StateTopic::ControlsState,
+            Self::Device { .. } => StateTopic::DeviceState,
+            Self::Obd { .. } => StateTopic::ObdData,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StateSample {
+    pub topic: StateTopic,
+    /// Source boot time, decimal nanoseconds without JS rounding.
+    pub source_monotonic_time: String,
+    pub received_monotonic_ms: u64,
+    pub age_ms: u64,
+    pub ttl_ms: u64,
+    pub valid: bool,
+    pub stale: bool,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub payload: Option<Reading>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StreamFrame {
+    Hello {
+        protocol_version: u16,
+        server_build_id: String,
+        stream_epoch: String,
+        supported_features: Vec<String>,
+    },
+    /// Replaces all previous state. Topics with no sample are absent.
+    Snapshot {
+        stream_epoch: String,
+        seq: u64,
+        states: Vec<StateSample>,
+        cursor: u64,
+        #[cfg_attr(feature = "openapi", schema(required = true))]
+        jobs: Option<JobSnapshot>,
+    },
+    State {
+        stream_epoch: String,
+        seq: u64,
+        states: Vec<StateSample>,
+    },
+    Event {
+        stream_epoch: String,
+        topic: String,
+        event_id: String,
+        cursor: u64,
+        payload: JobSnapshot,
+    },
+    /// The cursor is the last event sent. Discard local data until the next snapshot.
+    Gap { stream_epoch: String, cursor: u64 },
+}

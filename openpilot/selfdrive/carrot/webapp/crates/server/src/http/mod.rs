@@ -3,6 +3,7 @@ mod job_routes;
 mod preferences;
 mod settings;
 mod static_files;
+mod stream;
 use crate::jobs::JobStore;
 use access::Policy;
 pub use access::{Access, VehicleState};
@@ -10,6 +11,7 @@ use job_routes::*;
 use preferences::*;
 use settings::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+use stream::*;
 
 use axum::{
     Extension, Json, Router,
@@ -109,7 +111,8 @@ macro_rules! routes {
 
         #[cfg(feature = "openapi")]
         #[derive(utoipa::OpenApi)]
-        #[openapi(info(title = "Carrot Web"), paths($($handler),+))]
+        #[openapi(info(title = "Carrot Web"), paths($($handler),+),
+            components(schemas(carrot_protocol::stream::StreamFrame)))]
         pub struct ApiDoc;
 
         fn api(access: Access) -> Router {
@@ -121,6 +124,7 @@ macro_rules! routes {
 routes!(
     get HEALTH => health: Read,
     get CAPABILITIES => capabilities: Read,
+    get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
@@ -135,7 +139,7 @@ pub fn router(access: Access) -> Router {
 }
 
 pub fn router_with_jobs(access: Access, jobs: JobStore) -> Router {
-    router_with_services(access, jobs, None, None)
+    router_with_services(access, jobs, None, None, Default::default())
 }
 
 /// Only a trusted host can supply a settings root. Standalone preflight is read-isolated.
@@ -144,12 +148,14 @@ pub fn router_with_services(
     jobs: JobStore,
     data_root: Option<std::path::PathBuf>,
     params: Option<(std::path::PathBuf, String)>,
+    telemetry: crate::telemetry::Telemetry,
 ) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
         .layer(Extension(PreferencesRoot(data_root)))
         .layer(Extension(SettingsSource(params)))
+        .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)

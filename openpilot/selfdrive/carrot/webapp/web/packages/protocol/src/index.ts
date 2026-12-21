@@ -2,7 +2,12 @@ import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
 export { updatePreferences } from './preferences.ts';
+export { connectStream, expireStream, reduceStream, type StreamState, type StreamTopic } from './stream.ts';
 export type { operations, paths } from './schema.ts';
+export type StreamFrame = components['schemas']['StreamFrame'];
+export type StateTopic = components['schemas']['StateTopic'];
+export type StateSample = components['schemas']['StateSample'];
+export type Reading = components['schemas']['Reading'];
 export type WebPreferences = components['schemas']['WebPreferences'];
 export type WebPreferencesPatch = components['schemas']['WebPreferencesPatch'];
 export type Job = components['schemas']['Job'];

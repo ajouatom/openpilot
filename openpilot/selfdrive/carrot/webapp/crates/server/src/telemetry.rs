@@ -1,0 +1,140 @@
+//! Bounded, read-only projection supplied by a trusted host. No vehicle connection
+//! or synthetic data is created by the standalone HTTP server.
+use carrot_protocol::stream::{Reading, StateSample, StateTopic};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+#[derive(Clone, Default)]
+pub struct Telemetry(Arc<Mutex<BTreeMap<StateTopic, Option<Entry>>>>);
+
+struct Entry {
+    source_ns: u64,
+    received_ns: u64,
+    arrived: Instant,
+    valid: bool,
+    reading: Reading,
+}
+
+// Source stamps, not packet counts. Coalescing is independent of delivery sequence.
+#[derive(Default)]
+pub(crate) struct View(Vec<(StateTopic, u64, bool)>);
+
+impl Telemetry {
+    pub fn new(topics: &[StateTopic]) -> Self {
+        Self(Arc::new(Mutex::new(
+            topics.iter().map(|t| (*t, None)).collect(),
+        )))
+    }
+
+    pub(crate) fn topics(&self) -> Vec<StateTopic> {
+        self.0.lock().unwrap().keys().copied().collect()
+    }
+
+    /// Both stamps are from the same boot clock. Reject duplicates even if the
+    /// older sample has expired, so a retry cannot refresh a dead sensor.
+    pub fn publish(
+        &self,
+        source_ns: u64,
+        received_ns: u64,
+        valid: bool,
+        mut reading: Reading,
+    ) -> bool {
+        if source_ns > received_ns {
+            return false;
+        }
+        match &mut reading {
+            Reading::Device {
+                cpu_temp_c,
+                device_type,
+                ..
+            } if cpu_temp_c.len() > 32 || device_type.len() > 32 => return false,
+            Reading::Obd {
+                connected: false,
+                tires,
+                batt_temp_max,
+                pack_voltage,
+                pack_power,
+                avail_discharge_power,
+                avail_charge_power,
+            } => {
+                *tires = Vec::new();
+                *batt_temp_max = None;
+                *pack_voltage = None;
+                *pack_power = None;
+                *avail_discharge_power = None;
+                *avail_charge_power = None;
+            }
+            Reading::Obd { tires, .. } if tires.len() > 4 => return false,
+            _ => {}
+        }
+        let mut slots = self.0.lock().unwrap();
+        let Some(slot) = slots.get_mut(&reading.topic()) else {
+            return false;
+        };
+        if slot
+            .as_ref()
+            .is_some_and(|old| source_ns <= old.source_ns || received_ns < old.received_ns)
+        {
+            return false;
+        }
+        *slot = Some(Entry {
+            source_ns,
+            received_ns,
+            arrived: Instant::now(),
+            valid,
+            reading,
+        });
+        true
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        topics: &[StateTopic],
+        view: &mut View,
+        force: bool,
+    ) -> Option<Vec<StateSample>> {
+        let slots = self.0.lock().unwrap();
+        let now = Instant::now();
+        let entries = || {
+            topics.iter().filter_map(|&topic| {
+                let entry = slots.get(&topic)?.as_ref()?;
+                let age = Duration::from_nanos(entry.received_ns - entry.source_ns)
+                    + now.duration_since(entry.arrived);
+                let age_ms = age.as_millis() as u64;
+                // Ten source periods for the three cereal services. OBD has its own 5s window.
+                let ttl_ms = match topic {
+                    StateTopic::CarState | StateTopic::ControlsState => 100,
+                    StateTopic::DeviceState | StateTopic::ObdData => 5000,
+                };
+                Some((topic, entry, age_ms, ttl_ms))
+            })
+        };
+        let stamps = || entries().map(|(t, e, age, ttl)| (t, e.source_ns, age >= ttl));
+        if !force && stamps().eq(view.0.iter().copied()) {
+            return None;
+        }
+        view.0.clear();
+        view.0.extend(stamps());
+        Some(
+            entries()
+                .map(|(topic, e, age_ms, ttl_ms)| {
+                    let stale = age_ms >= ttl_ms;
+                    StateSample {
+                        topic,
+                        source_monotonic_time: e.source_ns.to_string(),
+                        received_monotonic_ms: e.received_ns / 1_000_000,
+                        age_ms,
+                        ttl_ms,
+                        valid: e.valid,
+                        stale,
+                        payload: (e.valid && !stale).then(|| e.reading.clone()),
+                    }
+                })
+                .collect(),
+        )
+    }
+}

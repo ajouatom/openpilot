@@ -27,6 +27,9 @@ utoipa = { workspace = true, optional = true }
 carrot-platform = { path = "../platform" }
 
 [dev-dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-tungstenite = "0.29"
+tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 
 [lints]

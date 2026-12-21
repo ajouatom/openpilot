@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscribe once per connection. The hello lists available sources. A snapshot
+         *     follows hello or gap. The browser reopens the socket to change topics.
+         */
+        get: operations["stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/web-settings": {
         parameters: {
             query?: never;
@@ -203,6 +223,35 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
+        Reading: {
+            /** Format: float */
+            vEgo?: number | null;
+        } | {
+            /** Format: float */
+            curvature?: number | null;
+        } | {
+            cpuTempC: (number | null)[];
+            deviceType: string;
+            /** Format: float */
+            freeSpacePercent?: number | null;
+            /** Format: int32 */
+            memoryUsagePercent?: number | null;
+            started: boolean;
+        } | {
+            /** Format: float */
+            availChargePower?: number | null;
+            /** Format: float */
+            availDischargePower?: number | null;
+            /** Format: float */
+            battTempMax?: number | null;
+            connected: boolean;
+            /** Format: float */
+            packPower?: number | null;
+            /** Format: float */
+            packVoltage?: number | null;
+            tires: components["schemas"]["Tire"][];
+        };
         SettingCategory: {
             groups: components["schemas"]["SettingGroup"][];
             id: string;
@@ -267,6 +316,69 @@ export interface components {
             zh: string;
         };
         SettingValue: number | string;
+        StateSample: {
+            /** Format: int64 */
+            age_ms: number;
+            payload: components["schemas"]["Reading"] | null;
+            /** Format: int64 */
+            received_monotonic_ms: number;
+            /** @description Source boot time, decimal nanoseconds without JS rounding. */
+            source_monotonic_time: string;
+            stale: boolean;
+            topic: components["schemas"]["StateTopic"];
+            /** Format: int64 */
+            ttl_ms: number;
+            valid: boolean;
+        };
+        /** @enum {string} */
+        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData";
+        StreamFrame: {
+            /** @enum {string} */
+            kind: "hello";
+            /** Format: int32 */
+            protocol_version: number;
+            server_build_id: string;
+            stream_epoch: string;
+            supported_features: string[];
+        } | {
+            /** Format: int64 */
+            cursor: number;
+            jobs: components["schemas"]["JobSnapshot"] | null;
+            /** @enum {string} */
+            kind: "snapshot";
+            /** Format: int64 */
+            seq: number;
+            states: components["schemas"]["StateSample"][];
+            stream_epoch: string;
+        } | {
+            /** @enum {string} */
+            kind: "state";
+            /** Format: int64 */
+            seq: number;
+            states: components["schemas"]["StateSample"][];
+            stream_epoch: string;
+        } | {
+            /** Format: int64 */
+            cursor: number;
+            event_id: string;
+            /** @enum {string} */
+            kind: "event";
+            payload: components["schemas"]["JobSnapshot"];
+            stream_epoch: string;
+            topic: string;
+        } | {
+            /** Format: int64 */
+            cursor: number;
+            /** @enum {string} */
+            kind: "gap";
+            stream_epoch: string;
+        };
+        Tire: {
+            /** Format: float */
+            pressurePsi?: number | null;
+            /** Format: float */
+            temperatureC?: number | null;
+        };
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
         WebPreferences: {
@@ -492,6 +604,36 @@ export interface operations {
                 };
             };
             /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stream: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated carState, controlsState, deviceState, obdData, jobs. Omit for all. */
+                topics?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket upgraded. Server sends JSON StreamFrame messages. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upgrade refused */
             default: {
                 headers: {
                     [name: string]: unknown;

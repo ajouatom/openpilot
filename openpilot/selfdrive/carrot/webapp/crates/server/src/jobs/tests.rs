@@ -1,4 +1,5 @@
 use super::*;
+use tokio::sync::broadcast::error::TryRecvError;
 
 fn submission(key: u64) -> Submission {
     Submission {
@@ -8,6 +9,82 @@ fn submission(key: u64) -> Submission {
         total: 3,
         cancelable: true,
     }
+}
+
+#[test]
+fn subscription_sees_each_commit_once_across_a_concurrent_join() {
+    let store = JobStore::memory();
+    let (initial, mut existing) = store.subscribe().unwrap();
+    assert_eq!(initial.cursor, 0);
+    assert!(initial.payload.jobs.is_empty());
+    let first = store.submit(submission(1)).unwrap().job;
+    let writer = store.clone();
+    let pending = std::thread::spawn(move || writer.submit(submission(2)).unwrap().job);
+    let (joined, mut live) = store.subscribe().unwrap();
+    let second = pending.join().unwrap();
+
+    let one = existing.try_recv().unwrap();
+    let two = existing.try_recv().unwrap();
+    assert_eq!((one.cursor, two.cursor), (1, 2));
+    assert_eq!(one.payload.jobs, std::slice::from_ref(&first));
+    assert_eq!(two.payload.jobs, [second, first]);
+    if joined.cursor == 1 {
+        assert_eq!(joined.payload, one.payload);
+        let next = live.try_recv().unwrap();
+        assert_eq!(next.cursor, 2);
+        assert_eq!(next.payload, two.payload);
+    } else {
+        assert_eq!(joined.cursor, 2);
+        assert_eq!(joined.payload, two.payload);
+    }
+    assert!(matches!(live.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn retries_no_ops_and_errors_do_not_advance_the_cursor() {
+    let store = JobStore::memory();
+    let id = store.submit(submission(1)).unwrap().job.job_id;
+    let (joined, mut live) = store.subscribe().unwrap();
+    assert_eq!(joined.cursor, 1);
+    assert!(!store.submit(submission(1)).unwrap().created);
+    store.progress(&id, 0, 0).unwrap();
+    assert_eq!(store.clear_finished(), Ok(0));
+    assert_eq!(store.finish(&id, 0, 0), Err(JobError::InvalidTransition));
+    assert!(matches!(live.try_recv(), Err(TryRecvError::Empty)));
+    let result = store.finish(&id, 2, 1).unwrap();
+    let finished = live.try_recv().unwrap();
+    assert_eq!(finished.cursor, 2);
+    assert_eq!(finished.payload.jobs, [result]);
+    assert_eq!(store.clear_finished(), Ok(1));
+    let cleared = live.try_recv().unwrap();
+    assert_eq!(cleared.cursor, 3);
+    assert!(cleared.payload.jobs.is_empty());
+}
+
+#[test]
+fn lagged_listener_can_rejoin_at_the_current_snapshot() {
+    let store = JobStore::memory();
+    let total = UPDATE_CAPACITY as u32 + 1;
+    let id = store
+        .submit(Submission {
+            total,
+            ..submission(1)
+        })
+        .unwrap()
+        .job
+        .job_id;
+    let (_, mut slow) = store.subscribe().unwrap();
+    for count in 1..=total {
+        store.progress(&id, count, 0).unwrap();
+    }
+    assert!(matches!(slow.try_recv(), Err(TryRecvError::Lagged(1))));
+    let (fresh, mut live) = store.subscribe().unwrap();
+    assert_eq!(fresh.cursor, u64::from(total) + 1);
+    assert_eq!(*fresh.payload, store.snapshot().unwrap());
+    let result = store.finish(&id, total, 0).unwrap();
+    let next = live.try_recv().unwrap();
+    assert_eq!(next.cursor, fresh.cursor + 1);
+    assert_eq!(next.payload.jobs, [result]);
 }
 
 #[test]
@@ -206,6 +283,9 @@ mod disk {
         assert!(!replay.created);
         assert_eq!(replay.job.status, JobStatus::Interrupted);
         assert_eq!(replay.job.failed, 1);
+        let (initial, _) = store.subscribe().unwrap();
+        assert_eq!(initial.cursor, 0);
+        assert_eq!(*initial.payload, store.snapshot().unwrap());
         assert_eq!(store.snapshot().unwrap().jobs, [replay.job, finished]);
         assert_eq!(store.clear_finished(), Ok(2));
         drop(store);
@@ -220,6 +300,7 @@ mod disk {
         let state = root.0.join("jobs-v1.json");
         let store = JobStore::open(&root.0).unwrap();
         let first = store.submit(submission(1)).unwrap().job;
+        let (initial, mut live) = store.subscribe().unwrap();
         let before = fs::read(&state).unwrap();
         fs::create_dir(root.0.join(".jobs-v1.tmp")).unwrap();
         assert_eq!(
@@ -227,6 +308,8 @@ mod disk {
             Err(JobError::Unavailable)
         );
         assert_eq!(store.get(&first.job_id).unwrap(), first);
+        assert!(matches!(live.try_recv(), Err(TryRecvError::Empty)));
+        assert_eq!(store.subscribe().unwrap().0.cursor, initial.cursor);
         assert_eq!(fs::read(&state).unwrap(), before);
         drop(store);
         let mut bad: serde_json::Value = serde_json::from_slice(&before).unwrap();

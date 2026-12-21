@@ -12,6 +12,7 @@ import { stageStatic } from '../../deploy/static.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
+import { reduceStream } from '../packages/protocol/src/stream.ts';
 
 const win = process.platform === 'win32';
 const binary = fileURLToPath(new URL(win ? '../../target/x86_64-pc-windows-gnu/release/carrot-web.exe' : '../../target/release/carrot-web', import.meta.url));
@@ -157,6 +158,25 @@ try {
       }
     }
     assert.equal(checks, deviceApps.length * 3);
+    // Exercise a genuine browser upgrade under the packaged page's CSP.
+    const frames = await page.evaluate(() => new Promise((resolve, reject) => {
+      const socket = new WebSocket('/api/v1/stream');
+      const messages = [];
+      const timer = setTimeout(() => socket.close(), 5000);
+      socket.onclose = () => reject(new Error('Stream closed before the initial snapshot'));
+      socket.onmessage = ({ data }) => {
+        messages.push(JSON.parse(data));
+        if (messages.length === 2) {
+          clearTimeout(timer);
+          resolve(messages);
+          socket.close();
+        }
+      };
+    }));
+    const initial = frames.reduce((state, frame) => reduceStream(state, frame, performance.now()), null);
+    assert.equal(initial?.seq, 0);
+    assert.deepEqual(initial.states, {});
+    assert.deepEqual(initial.jobs, { jobs: [] });
     await page.locator('a[href="/"]').click();
     await page.waitForURL(base + '/system');
     await checkPage('main a[href="/system/update"]');
