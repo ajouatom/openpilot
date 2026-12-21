@@ -1,6 +1,10 @@
-# Parallax V4.0.4 for Carrot Cruise
+# Parallax V4.2.1 for Carrot Cruise
 
-The Jetson uses [V4.0.4](https://github.com/commaai/openpilot/tree/b43d63c7445146d9334602700d62ec3a21ff8323/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
+[Upstream V4.2.1](https://github.com/commaai/openpilot/commit/d31a4c8641d1ff5f27a4e981f6891f11dba20bfa) retrained V4.2.0 using additional takeovers from December 20 and gradient clipping in both stages. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v421_bsd` and `carrot_springbock_noo_v8_px421_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+
+## Historical V4.0.4 implementation notes
+
+The original Jetson port used [V4.0.4](https://github.com/commaai/openpilot/tree/b43d63c7445146d9334602700d62ec3a21ff8323/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
 
 While Drive is selected and the inputs are fresh, valid mode 1/2/3 sessions can keep history during disengagement, manual pedals or stationary hold. These history frames cannot emit a control candidate. Missing or stale inputs reset the stream. Filtering residue down to -0.002 m/s counts as zero only at standstill in Drive with exactly zero raw wheel speed. Speed and pedal gates remain in the controller.
 

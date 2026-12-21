@@ -611,7 +611,7 @@ def main(demo=False):
                           DH.lane_change_state != log.LaneChangeState.off, time.monotonic())
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.2.0'
+          modelv2_send.modelV2.parallaxHead = 'V4.2.1'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
