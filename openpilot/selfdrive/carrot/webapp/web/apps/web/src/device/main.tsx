@@ -92,7 +92,7 @@ function DeviceApp() {
               <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
             }</Show>
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
-            tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
+            features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading()} connectedLabel={connectionLabel()} />
           <Show when={loading()}>

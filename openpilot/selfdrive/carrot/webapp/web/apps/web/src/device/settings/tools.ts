@@ -11,6 +11,7 @@ export interface SettingsTools {
   busy(): boolean;
   error(): Failure | undefined;
   refresh(): Promise<void>;
+  readHistory(): Promise<void>;
   saveBaseline(): Promise<void>;
   setFavorite(name: string, favorite: boolean): Promise<void>;
 }
@@ -104,6 +105,9 @@ export function createSettingsTools(
 
   return {
     enabled, audit, busy: () => busy() || saving(), error, refresh,
+    async readHistory() {
+      if (enabled() && !open()) await run('/api/v1/settings/audit');
+    },
     async saveBaseline() {
       const current = audit();
       if (open() && current?.can_save && !error())

@@ -5,6 +5,8 @@ mod settings;
 mod static_files;
 mod stream;
 use crate::jobs::JobStore;
+#[cfg(unix)]
+pub use crate::settings::popular::PopularConfig;
 use access::Policy;
 pub use access::{Access, VehicleState};
 use job_routes::*;
@@ -154,6 +156,8 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get POPULAR => setting_popular_values: Read,
+    post POPULAR_REFRESH => refresh_setting_popular_values: Maintenance,
     get PROFILES => setting_profiles: Read,
     get PROFILE_DETAIL => preview_setting_profile: Read,
     post PROFILES => manage_setting_profile: Maintenance,
@@ -186,11 +190,38 @@ pub fn router_with_services(
     params: Option<SettingsRoot>,
     telemetry: crate::telemetry::Telemetry,
 ) -> Router {
+    let source = SettingsSource::new(params, access.clone(), data_root.clone());
+    assemble(access, jobs, data_root, source, telemetry)
+}
+
+/// Fleet requests require a host-provided endpoint and a Params source.
+#[cfg(unix)]
+pub fn router_with_popular(
+    access: Access,
+    jobs: JobStore,
+    data_root: Option<std::path::PathBuf>,
+    params: SettingsRoot,
+    telemetry: crate::telemetry::Telemetry,
+    config: PopularConfig,
+) -> Router {
+    let mut source = SettingsSource::new(Some(params), access.clone(), data_root.clone());
+    let service = crate::settings::popular::Service::new(config);
+    source.popular = Some(std::sync::Arc::new(tokio::sync::Mutex::new(service)));
+    assemble(access, jobs, data_root, source, telemetry)
+}
+
+fn assemble(
+    access: Access,
+    jobs: JobStore,
+    data_root: Option<std::path::PathBuf>,
+    source: SettingsSource,
+    telemetry: crate::telemetry::Telemetry,
+) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
-        .layer(Extension(PreferencesRoot(data_root.clone())))
-        .layer(Extension(SettingsSource::new(params, access, data_root)))
+        .layer(Extension(PreferencesRoot(data_root)))
+        .layer(Extension(source))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

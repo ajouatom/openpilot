@@ -1,9 +1,10 @@
-import { createSignal, Show } from 'solid-js';
+import { createEffect, createSignal, Show } from 'solid-js';
 import type { SettingsSnapshot } from '@carrot/protocol';
 import { Button, NumberField } from '@carrot/ui';
 import { settingUnitsFor } from '@/shared/lib/setting-units';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copy } from './labels';
+import { popularCopy } from './popularLabels';
 import { zeroLabel } from './queries';
 
 type Result = 'saved' | 'conflict' | 'failed' | 'unknown';
@@ -23,13 +24,14 @@ export function editableNumber(snapshot: SettingsSnapshot, locale: Locale, name?
 
 type Field = NonNullable<ReturnType<typeof editableNumber>>;
 
-export function NumberEditor(props: { field: Field; locale: Locale; save: SaveSetting }) {
+export function NumberEditor(props: { field: Field; suggestion?: { version: string; value: number }; locale: Locale; save: SaveSetting }) {
   const t = () => copy[props.locale];
   // A read after saving may replace the version. Keep feedback outside the version-bound draft.
-  const [status, setStatus] = createSignal<Result | 'saving' | 'invalid'>();
+  const [status, setStatus] = createSignal<Result | 'saving' | 'invalid' | 'selected'>();
   const pending = () => status() === 'saving';
   const feedback = () => {
     const key = status();
+    if (key === 'selected') return popularCopy[props.locale].selected;
     return key ? t()[key] : '';
   };
   return (
@@ -49,6 +51,11 @@ export function NumberEditor(props: { field: Field; locale: Locale; save: SaveSe
           setDraft(value);
           setStatus(undefined);
         };
+        createEffect(() => props.suggestion, suggestion => {
+          if (suggestion?.version !== version || pending()) return;
+          change(suggestion.value);
+          if (suggestion.value !== current && suggestion.value >= min && suggestion.value <= max) setStatus('selected');
+        });
         const submit = async () => {
           if (disabled() || props.field.version !== version) return;
           setStatus('saving');
@@ -58,7 +65,6 @@ export function NumberEditor(props: { field: Field; locale: Locale; save: SaveSe
         };
         return (
           <>
-            <h2 class="cw-section-title">{t().draft}</h2>
             <div class="app-prefs-group__actions" role="group" aria-label={t().draft}>
               <NumberField label={t().draft} value={draft()} min={min} max={max} step={step}
                 unit={props.field.zero && draft() === 0 ? undefined : unit} size="sm"
@@ -71,7 +77,7 @@ export function NumberEditor(props: { field: Field; locale: Locale; save: SaveSe
           </>
         );
       }}</Show>
-      <p class="cw-supporting-text" role="status">{feedback()}</p>
+      <p class={status() ? 'cw-supporting-text' : 'cw-visually-hidden'} role="status">{feedback()}</p>
     </section>
   );
 }

@@ -150,6 +150,38 @@ export interface paths {
         patch: operations["set_setting_favorite"];
         trace?: never;
     };
+    "/api/v1/settings/popular": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["setting_popular_values"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/popular/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_setting_popular_values"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/profiles": {
         parameters: {
             query?: never;
@@ -347,6 +379,35 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        PopularBucket: {
+            /** Format: int32 */
+            count: number;
+            value: components["schemas"]["SettingValue"];
+        };
+        PopularDistribution: {
+            /**
+             * Format: int32
+             * @description Includes samples outside the ranked subset.
+             */
+            sample: number;
+            top_values: components["schemas"]["PopularBucket"][];
+        };
+        /** @enum {string} */
+        PopularStatus: "ready" | "stale" | "no_vehicle" | "unavailable";
+        /** @enum {string} */
+        PopularUpload: "disabled" | "not_requested" | "uploaded" | "failed";
+        PopularValues: {
+            /**
+             * Format: int64
+             * @description Unix seconds of the last successful download, zero before the first.
+             */
+            fetched_at: number;
+            popular_values: {
+                [key: string]: components["schemas"]["PopularDistribution"];
+            };
+            status: components["schemas"]["PopularStatus"];
+            upload: components["schemas"]["PopularUpload"];
+        };
         /** @enum {string} */
         ProfileAction: "create" | "edit" | "rename" | "overwrite" | "delete";
         ProfileDetail: {
@@ -888,6 +949,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingFavorites"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    setting_popular_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Vehicle setting distributions, download only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PopularValues"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    refresh_setting_popular_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Manual refresh and separate collection result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PopularValues"];
                 };
             };
             /** @description Request failed */

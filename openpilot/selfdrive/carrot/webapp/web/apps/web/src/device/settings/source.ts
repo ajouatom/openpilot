@@ -112,5 +112,5 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     if (!data.versions?.[name]) return 'unknown';
     return data.versions[name] === result.version && data.values[name] === value ? 'saved' : 'conflict';
   };
-  return { setCapabilities, snapshot, status, save, tools, profiles };
+  return { capabilities, setCapabilities, snapshot, status, save, tools, profiles };
 }

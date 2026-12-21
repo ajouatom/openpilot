@@ -27,6 +27,7 @@ utoipa = { workspace = true, optional = true }
 carrot-platform = { path = "../platform" }
 httpdate = "1"
 sha2 = "0.10"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 futures-util = { version = "0.3", features = ["sink"] }

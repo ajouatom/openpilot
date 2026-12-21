@@ -4,6 +4,8 @@ pub(crate) mod audit;
 #[cfg(unix)]
 mod history;
 #[cfg(unix)]
+pub(crate) mod popular;
+#[cfg(unix)]
 pub(crate) mod profiles;
 
 use carrot_protocol::settings::*;
@@ -12,6 +14,8 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 #[derive(Deserialize)]
 struct Catalog {
+    #[cfg(unix)]
+    apilot: i64,
     menu: Vec<Node>,
     params: Vec<Definition>,
 }
@@ -62,7 +66,7 @@ impl Definition {
                 ))
     }
 
-    fn item(&self, levels: u8) -> SettingItem {
+    fn spec(&self, levels: u8) -> SettingSpec {
         let mut spec = self.spec.clone();
         if self.name == "CruiseGapLevels" {
             spec.max = Some(levels.into());
@@ -73,6 +77,10 @@ impl Definition {
                 }
             }
         }
+        spec
+    }
+
+    fn item(&self, levels: u8) -> SettingItem {
         SettingItem {
             title: SettingText {
                 ko: self.title.clone(),
@@ -84,7 +92,7 @@ impl Definition {
                 en: self.edescr.clone(),
                 zh: self.cdescr.clone(),
             },
-            spec,
+            spec: self.spec(levels),
         }
     }
 }
@@ -211,26 +219,48 @@ pub(crate) fn read(
             }
             continue;
         }
-        let value = match spec.default {
-            SettingValue::Text(_) => params.setting_text(name).ok().map(SettingValue::Text),
-            SettingValue::Number(default) => params.setting_int(name).ok().and_then(|raw| {
-                let max = i64::from(result.max_gap_levels);
-                if name == "CruiseGapLevels" {
-                    return Some(SettingValue::Number(if raw <= 0 {
-                        max
-                    } else {
-                        raw.clamp(2, max)
-                    }));
-                }
-                valid_number(spec, default, raw).then_some(SettingValue::Number(raw))
-            }),
-        };
-        if let Some(value) = value {
+        if let Some(value) = observed_value(params, name, spec, result.max_gap_levels) {
             result.values.insert(name.clone(), value);
         }
     }
     let scope = identity.map(|id| audit::scope(&result, id));
     Some((result, scope))
+}
+
+#[cfg(unix)]
+fn observed_value(
+    params: &carrot_platform::Params,
+    name: &str,
+    spec: &SettingSpec,
+    max_gap_levels: u8,
+) -> Option<SettingValue> {
+    match spec.default {
+        SettingValue::Text(_) => params.setting_text(name).ok().map(SettingValue::Text),
+        SettingValue::Number(default) => params.setting_int(name).ok().and_then(|raw| {
+            let max = i64::from(max_gap_levels);
+            if name == "CruiseGapLevels" {
+                return Some(SettingValue::Number(if raw <= 0 {
+                    max
+                } else {
+                    raw.clamp(2, max)
+                }));
+            }
+            valid_number(spec, default, raw).then_some(SettingValue::Number(raw))
+        }),
+    }
+}
+
+#[cfg(unix)]
+fn valid_setting(spec: &SettingSpec, value: &SettingValue) -> bool {
+    match (&spec.default, value) {
+        (SettingValue::Number(default), SettingValue::Number(v)) => {
+            valid_number(spec, *default, *v)
+        }
+        (SettingValue::Text(_), SettingValue::Text(v)) => {
+            matches!(v.as_str(), "auto" | "ko" | "en" | "zh-CHS" | "zh-Hans")
+        }
+        _ => false,
+    }
 }
 
 // Sentinels and the automatic default can lie outside the editable range.

@@ -1,7 +1,7 @@
 //! Profiles store saved settings separately from the active Params namespace.
 mod store;
 
-use super::{audit, read, valid_number};
+use super::{audit, read, valid_setting};
 use carrot_platform::{Params, ProfileWriter, StateFiles};
 use carrot_protocol::{
     ApplyResult,
@@ -27,18 +27,6 @@ fn eligible(name: &str, spec: &SettingSpec) -> bool {
         )
 }
 
-fn valid(spec: &SettingSpec, value: &SettingValue) -> bool {
-    match (&spec.default, value) {
-        (SettingValue::Number(default), SettingValue::Number(v)) => {
-            valid_number(spec, *default, *v)
-        }
-        (SettingValue::Text(_), SettingValue::Text(v)) => {
-            matches!(v.as_str(), "auto" | "ko" | "en" | "zh-CHS" | "zh-Hans")
-        }
-        _ => false,
-    }
-}
-
 fn legacy_value(raw: &Value, spec: &SettingSpec) -> Option<SettingValue> {
     let value = match spec.default {
         SettingValue::Number(_) => SettingValue::Number(match raw {
@@ -48,7 +36,7 @@ fn legacy_value(raw: &Value, spec: &SettingSpec) -> Option<SettingValue> {
         }),
         SettingValue::Text(_) => SettingValue::Text(raw.as_str()?.into()),
     };
-    valid(spec, &value).then_some(value)
+    valid_setting(spec, &value).then_some(value)
 }
 
 fn encoded(values: Values) -> BTreeMap<String, Value> {
@@ -84,7 +72,7 @@ impl<'a> Profiles<'a> {
             .iter()
             .filter(|(key, value)| {
                 let spec = &data.items[*key].spec;
-                eligible(key, spec) && valid(spec, value)
+                eligible(key, spec) && valid_setting(spec, value)
             })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
@@ -202,7 +190,8 @@ impl<'a> Profiles<'a> {
             (Edit, Some(id), None, Some(values)) if id != DEFAULT_ID => {
                 let detail = self.preview(id.to_owned())?;
                 if values.iter().any(|(key, value)| {
-                    !detail.values.contains_key(key) || !valid(&self.data.items[key].spec, value)
+                    !detail.values.contains_key(key)
+                        || !valid_setting(&self.data.items[key].spec, value)
                 }) {
                     return Err(InvalidRequest);
                 }

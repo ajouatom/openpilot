@@ -11,7 +11,7 @@ type Page = {
   back?: Link;
   empty?: string;
   sections: { title: string; rows: Row[] }[];
-  detail?: { name: string; description: string; current: string; default: string };
+  detail?: { name: string; description: string; current: string; default: string; range: string };
 };
 
 const lang = (locale: Locale) => locale === 'zh-Hans' ? 'zh' : locale;
@@ -145,6 +145,8 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
     detail: {
       name, description: item.description[key], current: settingValue(snapshot, name, locale, snapshot.values[name]),
       default: settingValue(snapshot, name, locale, item.default),
+      range: item.min == null || item.max == null ? '—'
+        : [item.min, item.max].map(value => settingValue(snapshot, name, locale, value)).join(' – '),
     },
   };
 }

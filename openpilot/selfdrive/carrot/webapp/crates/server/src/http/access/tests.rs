@@ -11,6 +11,8 @@ use tower::ServiceExt;
 #[cfg(unix)]
 mod audit;
 #[cfg(unix)]
+mod popular;
+#[cfg(unix)]
 mod profiles;
 
 const HOST: &str = "127.0.0.1:31337";

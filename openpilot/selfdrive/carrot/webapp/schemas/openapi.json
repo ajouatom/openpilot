@@ -308,6 +308,62 @@
         }
       }
     },
+    "/api/v1/settings/popular": {
+      "get": {
+        "tags": [],
+        "operationId": "setting_popular_values",
+        "responses": {
+          "200": {
+            "description": "Vehicle setting distributions, download only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PopularValues"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/popular/refresh": {
+      "post": {
+        "tags": [],
+        "operationId": "refresh_setting_popular_values",
+        "responses": {
+          "200": {
+            "description": "Manual refresh and separate collection result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PopularValues"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/profiles": {
       "get": {
         "tags": [],
@@ -922,6 +978,94 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "PopularBucket": {
+        "type": "object",
+        "required": [
+          "value",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "value": {
+            "$ref": "#/components/schemas/SettingValue"
+          }
+        }
+      },
+      "PopularDistribution": {
+        "type": "object",
+        "required": [
+          "sample",
+          "top_values"
+        ],
+        "properties": {
+          "sample": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Includes samples outside the ranked subset.",
+            "minimum": 0
+          },
+          "top_values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PopularBucket"
+            }
+          }
+        }
+      },
+      "PopularStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "stale",
+          "no_vehicle",
+          "unavailable"
+        ]
+      },
+      "PopularUpload": {
+        "type": "string",
+        "enum": [
+          "disabled",
+          "not_requested",
+          "uploaded",
+          "failed"
+        ]
+      },
+      "PopularValues": {
+        "type": "object",
+        "required": [
+          "status",
+          "fetched_at",
+          "upload",
+          "popular_values"
+        ],
+        "properties": {
+          "fetched_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds of the last successful download, zero before the first.",
+            "minimum": 0
+          },
+          "popular_values": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PopularDistribution"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/PopularStatus"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/PopularUpload"
+          }
+        }
       },
       "ProfileAction": {
         "type": "string",

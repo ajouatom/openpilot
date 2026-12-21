@@ -1,13 +1,15 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import type { SettingsSnapshot } from '@carrot/protocol';
+import type { Capabilities, SettingsSnapshot } from '@carrot/protocol';
 import { Button, IconChevronDown, IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
 import { auditHref } from '../navigation';
 import { LinkList } from '../LinkList';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { SettingFacts } from '@/shared/ui/setting-detail';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { AuditDialog } from './AuditDialog';
 import { copy } from './labels';
 import { editableNumber, NumberEditor, type SaveSetting } from './NumberEditor';
+import { SettingContext } from './SettingContext';
 import { ProfilesDialog } from './ProfilesDialog';
 import type { ProfileTools } from './profiles';
 import { settingsPage } from './queries';
@@ -15,13 +17,14 @@ import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting;
-  profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
+  features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
 }) {
   const page = createMemo(() => settingsPage(props.snapshot, props.href, props.locale));
   const editor = createMemo(() => editableNumber(props.snapshot, props.locale, page().detail?.name));
+  const [suggestion, setSuggestion] = createSignal<{ version: string; value: number }>();
   const t = () => copy[props.locale];
   const [favoriteRequested, setFavoriteRequested] = createSignal(false);
-  createEffect(() => props.href, () => { setFavoriteRequested(false); props.profiles.close(); });
+  createEffect(() => props.href, () => { setFavoriteRequested(false); setSuggestion(undefined); props.profiles.close(); });
   const favorite = () => props.snapshot.favorites?.includes(page().detail?.name ?? '') ?? false;
   const toggle = () => {
     const name = page().detail?.name;
@@ -65,25 +68,14 @@ export function SettingsView(props: {
       <Show when={page().detail}>{detail =>
         <>
           <Show when={favoriteRequested() && props.tools.error()}>{error => <p role="alert">{t()[error()]}</p>}</Show>
-          <dl class="app-sheet-list app-sheet-list--compact">
-            <div class="app-sheet-pair">
-              <dt class="cw-supporting-text">{t().current}</dt>
-              <dd class="cw-section-title">{detail().current}</dd>
-            </div>
-            <div class="app-sheet-pair">
-              <dt class="cw-supporting-text">{t().default}</dt>
-              <dd class="cw-section-label">{detail().default}</dd>
-            </div>
-          </dl>
+          <SettingFacts currentLabel={t().current} defaultLabel={t().default} rangeLabel={t().range}
+            current={detail().current} defaultValue={detail().default} range={detail().range} />
           <Show when={editor()}>{field =>
-            <NumberEditor field={field()} locale={props.locale} save={props.save} />
+            <NumberEditor field={field()} suggestion={suggestion()} locale={props.locale} save={props.save} />
           }</Show>
-          <div class="app-prefs-group">
-            <For each={detail().description.split('\n')}>{line =>
-              <p>{line}</p>
-            }</For>
-            <p class="cw-supporting-text">{detail().name}</p>
-          </div>
+          <SettingContext snapshot={props.snapshot} name={detail().name} description={detail().description}
+            locale={props.locale} features={props.features} tools={props.tools}
+            select={editor() && !props.tools.busy() ? value => setSuggestion({ version: editor()!.version, value }) : undefined} />
         </>
       }</Show>
       <For each={page().sections}>{section =>

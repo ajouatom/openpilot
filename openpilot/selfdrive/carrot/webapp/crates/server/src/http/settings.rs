@@ -1,3 +1,5 @@
+mod popular;
+pub(super) use popular::*;
 mod profiles;
 pub(super) use profiles::*;
 
@@ -38,6 +40,8 @@ pub enum SettingsRoot {
 
 #[derive(Clone)]
 pub(super) struct SettingsSource {
+    #[cfg(unix)]
+    pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
     root: Option<SettingsRoot>,
     state_root: Option<PathBuf>,
     access: Access,
@@ -52,6 +56,8 @@ impl SettingsSource {
         state_root: Option<PathBuf>,
     ) -> Self {
         Self {
+            #[cfg(unix)]
+            popular: None,
             root,
             access,
             state_root,
@@ -62,6 +68,10 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            #[cfg(unix)]
+            POPULAR | POPULAR_REFRESH => self.popular.is_some(),
+            #[cfg(not(unix))]
+            POPULAR | POPULAR_REFRESH => false,
             PROFILES if operation == stringify!(manage_setting_profile) => self.profiles_enabled(),
             PROFILES | PROFILE_DETAIL | SETTINGS_AUDIT => {
                 cfg!(unix) && self.root.is_some() && self.state_root.is_some()

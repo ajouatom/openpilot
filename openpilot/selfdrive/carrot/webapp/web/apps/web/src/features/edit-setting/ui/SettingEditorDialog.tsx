@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from 'solid-js';
-import { Badge, Button, Dialog, IconReset, ProgressBar, TabPanel, TabPanels, Tabs, type TabItem } from '@carrot/ui';
+import { Badge, Button, Dialog, IconReset, TabPanel, TabPanels, Tabs, type TabItem } from '@carrot/ui';
 import {
   catalogSignal,
   historySource,
@@ -24,6 +24,7 @@ import {
   type SettingValue,
 } from '@/entities/settings-catalog';
 import { locale, t } from '@/shared/i18n';
+import { PopularRows, SettingFacts } from '@/shared/ui/setting-detail';
 import { SettingControl } from './SettingControl';
 import './edit-setting.css';
 
@@ -98,10 +99,9 @@ export function SettingEditorDialog(props: SettingEditorDialogProps) {
     return current ? popularValuesFor(current) : { updatedAt: '', topValues: [] };
   });
 
-  const maxPopularCount = createMemo(() => {
-    const counts = popular().topValues.map((entry) => entry.count);
-    return Math.max(1, ...counts);
-  });
+  const popularSample = createMemo(() =>
+    popular().topValues.reduce((total, bucket) => total + bucket.count, 0),
+  );
 
   createEffect(
     () => props.item ? `${props.profile?.id ?? ''}:${props.item.name}` : null,
@@ -206,22 +206,10 @@ export function SettingEditorDialog(props: SettingEditorDialogProps) {
                 </Show>
               </div>
 
-              <dl class="setting-dialog__kv">
-                <div>
-                  <dt>{t('settingsCurrentValue')}</dt>
-                  <dd class="setting-dialog__kv-current">
-                    {formatSettingValue(current(), activeVal(), locale())}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('defaultLabel')}</dt>
-                  <dd>{formatSettingValue(current(), settingDefault(current()), locale())}</dd>
-                </div>
-                <div>
-                  <dt>{t('rangeLabel')}</dt>
-                  <dd>{itemRangeLabel(current(), locale())}</dd>
-                </div>
-              </dl>
+              <SettingFacts currentLabel={t('settingsCurrentValue')} defaultLabel={t('defaultLabel')} rangeLabel={t('rangeLabel')}
+                current={formatSettingValue(current(), activeVal(), locale())}
+                defaultValue={formatSettingValue(current(), settingDefault(current()), locale())}
+                range={itemRangeLabel(current(), locale())} />
 
               <Show when={readOnly()}><p class="cw-supporting-text">{t(restriction() === 'profile' ? 'settingDepthProfileReadonly' : 'settingDepthReadonly')}</p></Show>
               <Show when={requiresRestart(current())}><p class="cw-supporting-text">{t('settingDepthRestartHint')}</p></Show>
@@ -294,44 +282,17 @@ export function SettingEditorDialog(props: SettingEditorDialogProps) {
                       when={popular().topValues.length > 0}
                       fallback={<p class="setting-context-empty">{t('settingsPopularEmpty')}</p>}
                     >
-                      <span class="cw-supporting-text">{t('settingDepthPopular', {
-                        count: popular().topValues.reduce((total, bucket) => total + bucket.count, 0),
-                      })}</span>
-                      <div class="setting-popular-rows">
-                        <For each={popular().topValues}>
-                          {(bucket) => {
-                            const isCurrent = () => String(bucket.value) === String(activeVal());
-                            const valueLabel = () => formatSettingValue(current(), bucket.value, locale());
-                            const countLabel = () => t('settingsPopularSample', { count: bucket.count });
-                            return (
-                              <button
-                                type="button"
-                                class="setting-popular-row"
-                                disabled={readOnly()}
-                                data-active={isCurrent() ? 'true' : undefined}
-                                onClick={() => handleApplyPopular(current(), bucket.value)}
-                              >
-                                <span class="setting-popular-row__main">
-                                  <span class="setting-popular-row__top">
-                                    <span class="setting-popular-row__value">{valueLabel()}</span>
-                                    <Show when={isCurrent()}>
-                                      <span class="setting-popular-row__active">
-                                        {t('settingsPopularApplied')}
-                                      </span>
-                                    </Show>
-                                  </span>
-                                  <ProgressBar
-                                    value={bucket.count}
-                                    max={maxPopularCount()}
-                                    ariaLabel={`${valueLabel()} · ${countLabel()}`}
-                                  />
-                                </span>
-                                <span class="setting-popular-row__count">{countLabel()}</span>
-                              </button>
-                            );
-                          }}
-                        </For>
-                      </div>
+                      <span class="cw-supporting-text">{t('settingDepthPopular', { count: popularSample() })}</span>
+                      <PopularRows
+                        rows={popular().topValues}
+                        sample={popularSample()}
+                        current={activeVal()}
+                        currentLabel={t('settingsPopularApplied')}
+                        locale={locale()}
+                        formatValue={(value) => formatSettingValue(current(), value, locale())}
+                        formatCount={(count) => t('settingsPopularSample', { count })}
+                        onSelect={readOnly() ? undefined : (value) => handleApplyPopular(current(), value)}
+                      />
                       <Show when={popular().updatedAt}>
                         <p class="setting-context-block__foot">
                           {t('settingsPopularUpdated', { time: popular().updatedAt })}

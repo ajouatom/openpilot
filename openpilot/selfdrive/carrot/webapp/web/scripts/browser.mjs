@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
+import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -67,6 +68,7 @@ try {
     const brightness = { name: 'ShowCustomBrightness', value: 37, writes: 0, response: 'ok' };
     let stale = width === 320;
     const profiles = profileTrial(brightness);
+    const popular = popularTrial(brightness);
     let favorites = [];
     const audit = {
       count: 1, fingerprint: '17b03108', revision: 'initial', comparison: 'missing',
@@ -77,6 +79,7 @@ try {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
       if (state === 'trial' && origin === base) {
+        if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/profiles')) return profiles.respond(route, pathname);
         if (pathname === '/api/v1/settings/audit' && request.method() === 'GET') return route.fulfill({ json: audit });
         if (pathname === '/api/v1/settings/baseline' && request.method() === 'POST') {
@@ -116,7 +119,8 @@ try {
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
-            data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite', ...profiles.features);
+            data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
+              ...profiles.features, ...popular.features);
             return route.fulfill({ json: data });
           }
           if (state === 'unsupported') {
@@ -270,7 +274,9 @@ try {
         await page.locator('main a[href$="item=AutoTurnControlSpeedTurn"]').click();
         await checkPage('main dd');
         assert.doesNotMatch(await page.locator('main dd').first().innerText(), /\d/);
-        assert.equal(await page.locator('main dd').count(), 2);
+        const facts = page.locator('main .setting-dialog__kv dd');
+        assert.equal(await facts.count(), 3);
+        assert.match(await facts.last().innerText(), / – /);
         if (process.env.CARROT_SCREENSHOTS) {
           await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'value-' + width + '.png') });
         }
@@ -331,6 +337,7 @@ try {
       assert.ok(await save.isDisabled());
     };
     await checkPage('main .cw-number-field');
+    await checkPopular(page, popular, save, checkAccessibility);
     assert.ok(await save.isDisabled());
     await increment.click();
     assert.equal(await current.innerText(), '37%');
@@ -417,7 +424,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

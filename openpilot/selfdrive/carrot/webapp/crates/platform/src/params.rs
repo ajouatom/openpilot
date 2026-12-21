@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 mod brightness;
+mod popular;
 mod profile;
 pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
 pub use profile::ProfileWriter;
