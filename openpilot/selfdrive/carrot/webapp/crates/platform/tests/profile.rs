@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
 use carrot_platform::{BRIGHTNESS_KEY, Params, ProfileWriter, WriteError};
-use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
@@ -35,17 +34,12 @@ fn one_native_lock_covers_snapshot_partial_apply_and_readback() {
     let writer = ProfileWriter::open(&root.0, "d").unwrap();
     let before = writer.params().brightness().unwrap();
     assert_eq!(
-        Params::update_brightness(&root.0, "d", &before.version, 42, || true),
+        Params::update_brightness(&root.0, "d", &before.version, 42),
         Err(WriteError::Unavailable)
     );
-    writer.put("StoppingAccel", "-125", || true).unwrap();
-    assert_eq!(
-        writer.put("Missing", "1", || true),
-        Err(WriteError::Unavailable)
-    );
-    writer
-        .put("SoundLanguageSetting", "main_ko", || true)
-        .unwrap();
+    writer.put("StoppingAccel", "-125").unwrap();
+    assert_eq!(writer.put("Missing", "1"), Err(WriteError::Unavailable));
+    writer.put("SoundLanguageSetting", "main_ko").unwrap();
     assert_eq!(writer.params().setting_int("StoppingAccel"), Ok(-125));
     assert_eq!(
         writer
@@ -60,21 +54,7 @@ fn one_native_lock_covers_snapshot_partial_apply_and_readback() {
         Err(WriteError::Unavailable)
     ));
     drop(writer);
-    Params::update_brightness(&root.0, "d", &before.version, 42, || true).unwrap();
-}
-
-#[test]
-fn revoked_access_discards_the_staged_value() {
-    let root = TempRoot::new();
-    let writer = ProfileWriter::open(&root.0, "d").unwrap();
-    let before = writer.params().brightness().unwrap();
-    let first = Cell::new(true);
-    assert_eq!(
-        writer.put(BRIGHTNESS_KEY, "42", || first.replace(false)),
-        Err(WriteError::Forbidden)
-    );
-    assert_eq!(writer.params().brightness(), Ok(before));
-    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 3); // namespace, d and .lock
+    Params::update_brightness(&root.0, "d", &before.version, 42).unwrap();
 }
 
 #[test]
@@ -84,14 +64,14 @@ fn rejects_exclusions_unsafe_targets_and_malformed_values() {
     let writer = ProfileWriter::open(&root.0, "d").unwrap();
     for key in ["NNFF", "DriverMonitoringEnabled", "ModelVSignalDecel"] {
         fs::write(values.join(key), "0").unwrap();
-        assert_eq!(writer.put(key, "1", || true), Err(WriteError::Forbidden));
+        assert_eq!(writer.put(key, "1"), Err(WriteError::Forbidden));
         assert_eq!(fs::read_to_string(values.join(key)).unwrap(), "0");
     }
     symlink(BRIGHTNESS_KEY, values.join("Linked")).unwrap();
     fs::create_dir(values.join("Directory")).unwrap();
     fs::write(values.join("Malformed"), "1.5").unwrap();
     for key in ["Linked", "Directory", "Malformed"] {
-        assert_eq!(writer.put(key, "1", || true), Err(WriteError::Unavailable));
+        assert_eq!(writer.put(key, "1"), Err(WriteError::Unavailable));
     }
     assert!(values.join("Linked").is_symlink());
     assert_eq!(writer.params().show_custom_brightness(), Ok(37));
@@ -104,7 +84,7 @@ fn rejects_exclusions_unsafe_targets_and_malformed_values() {
         ("SoundLanguageSetting", "auto\n"),
         ("SoundLanguageSetting", &"a".repeat(65)),
     ] {
-        assert_eq!(writer.put(key, value, || true), Err(WriteError::Forbidden));
+        assert_eq!(writer.put(key, value), Err(WriteError::Forbidden));
     }
     assert_eq!(writer.params().setting_int("StoppingAccel"), Ok(-150));
     assert_eq!(

@@ -65,9 +65,8 @@ impl Params {
         prefix: &str,
         expected_version: &str,
         value: u8,
-        can_write: impl Fn() -> bool,
     ) -> Result<Brightness, WriteError> {
-        if value > 100 || !can_write() {
+        if value > 100 {
             return Err(WriteError::Forbidden);
         }
         let directory = Directory::open(root)?;
@@ -76,15 +75,7 @@ impl Params {
         if params.brightness()?.version != expected_version {
             return Err(WriteError::Conflict);
         }
-        if !replace(
-            &directory,
-            &params.0,
-            BRIGHTNESS_KEY,
-            &value.to_string(),
-            can_write,
-        )? {
-            return Err(WriteError::Forbidden);
-        }
+        replace(&directory, &params.0, BRIGHTNESS_KEY, &value.to_string())?;
         let saved = params.brightness()?;
         if saved.value != value {
             return Err(WriteError::Unavailable);
@@ -112,23 +103,19 @@ pub(super) fn replace(
     namespace: &Directory,
     key: &str,
     value: &str,
-    can_write: impl Fn() -> bool,
-) -> Result<bool, ReadError> {
+) -> Result<(), ReadError> {
     // Keep staging files out of the Params namespace, like params.cc.
     let nonce = getrandom::u64().map_err(|_| ReadError::Io)?;
     let temp = format!(".tmp_value_{nonce:016x}");
     let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
     let mut file = File::from(openat(&root.0, &temp, flags, Mode::RUSR | Mode::WUSR)?);
-    let result = (|| -> Result<bool, ReadError> {
+    let result = (|| -> Result<(), ReadError> {
         file.write_all(value.as_bytes())?;
         file.sync_all()?;
-        if !can_write() {
-            return Ok(false);
-        }
         renameat(&root.0, &temp, &namespace.0, key)?;
-        Ok(true)
+        Ok(())
     })();
-    if result == Ok(true) {
+    if result.is_ok() {
         namespace.0.sync_all()?;
     } else {
         unlinkat(&root.0, &temp, AtFlags::empty())?;

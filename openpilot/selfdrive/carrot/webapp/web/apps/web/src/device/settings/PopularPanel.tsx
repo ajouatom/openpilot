@@ -8,7 +8,7 @@ import { popularCopy } from './popularLabels';
 import { popularValues } from './popular';
 import { settingValue } from './queries';
 
-type Result = Exclude<Awaited<ReturnType<typeof popularValues>>, string>;
+type Result = Awaited<ReturnType<typeof popularValues>>;
 
 export function PopularPanel(props: {
   name: string; locale: Locale; snapshot: SettingsSnapshot; canRefresh: boolean;
@@ -18,7 +18,7 @@ export function PopularPanel(props: {
   const common = () => copy[props.locale];
   const [result, setResult] = createSignal<Result>();
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<'unavailable' | 'parked'>();
+  const [error, setError] = createSignal(false);
   const name = createMemo(() => props.name);
   const number = (count: number) => count.toLocaleString(props.locale);
   const format = (value: number | string) => settingValue(props.snapshot, props.name, props.locale, value);
@@ -29,16 +29,15 @@ export function PopularPanel(props: {
     const controller = pending = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     setBusy(true);
-    setError(undefined);
+    setError(false);
     try {
       const data = await popularValues(props.name, manual, controller.signal);
       if (pending !== controller) return;
-      if (data === 'parked') setError(data);
-      else setResult(data);
+      setResult(data);
     } catch {
       if (pending === controller) {
         setResult(undefined);
-        setError('unavailable');
+        setError(true);
       }
     } finally {
       clearTimeout(timeout);
@@ -56,8 +55,7 @@ export function PopularPanel(props: {
   });
 
   const message = () => {
-    const failure = error();
-    if (failure) return t()[failure];
+    if (error()) return t().unavailable;
     const data = result();
     if (!data) return '';
     if (data.status === 'no_vehicle') return t().noVehicle;

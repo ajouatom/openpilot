@@ -1,7 +1,7 @@
 use super::*;
 use crate::car_capnp::car_params;
 use capnp::{message::Builder, serialize::write_message_to_words};
-use std::{cell::Cell, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 struct Trial(PathBuf);
 
@@ -40,7 +40,6 @@ impl Trial {
             control.version.as_deref().unwrap(),
             value,
             confirmed,
-            || true,
         )
     }
 }
@@ -71,7 +70,7 @@ fn only_supported_controls_and_native_values_are_accepted() {
         "../IsMetric",
     ] {
         assert_eq!(
-            Params::update_stock(&trial.0, "d", key, "x", "1", true, || true),
+            Params::update_stock(&trial.0, "d", key, "x", "1", true),
             Err(WriteError::Forbidden)
         );
     }
@@ -93,7 +92,7 @@ fn only_supported_controls_and_native_values_are_accepted() {
 }
 
 #[test]
-fn native_lock_cas_and_revocation_protect_the_same_value() {
+fn native_lock_cas_and_per_key_locks_protect_writes() {
     let trial = Trial::new();
     trial.put("IsMetric", "0");
     let metric = trial.get("IsMetric");
@@ -103,24 +102,10 @@ fn native_lock_cas_and_revocation_protect_the_same_value() {
         Err(WriteError::Unavailable)
     );
     drop(guard);
-    let allowed = Cell::new(true);
-    assert_eq!(
-        Params::update_stock(
-            &trial.0,
-            "d",
-            metric.key,
-            metric.version.as_deref().unwrap(),
-            "1",
-            false,
-            || allowed.replace(false)
-        ),
-        Err(WriteError::Forbidden)
-    );
     assert_eq!(trial.get("IsMetric"), metric);
     let saved = trial.save(&metric, "1", false).unwrap();
     assert_eq!(trial.get("IsMetric"), saved);
     assert_eq!(trial.save(&metric, "0", false), Err(WriteError::Conflict));
-    trial.put("IsEngaged", "0");
     trial.put("RecordFront", "0");
     let front = trial.get("RecordFront");
     assert!(front.writable);
@@ -130,7 +115,7 @@ fn native_lock_cas_and_revocation_protect_the_same_value() {
     }
     trial.put("RecordFrontLock", "0");
     trial.put("IsEngaged", "1");
-    assert_eq!(trial.save(&front, "1", false), Err(WriteError::Forbidden));
+    trial.save(&front, "1", false).unwrap();
 }
 
 #[test]
@@ -140,16 +125,17 @@ fn enabling_requires_confirmation_and_current_vehicle_evidence() {
         "AdbEnabled",
         "ExperimentalMode",
         "AlphaLongitudinalEnabled",
-        "IsEngaged",
         "IsReleaseBranch",
         "JoystickDebugMode",
         "LongitudinalManeuverMode",
     ] {
         trial.put(key, "0");
     }
-    assert!(!trial.get("AdbEnabled").writable);
-    trial.put("IsOffroad", "1");
     let adb = trial.get("AdbEnabled");
+    assert!(adb.writable);
+    trial.put("IsOffroad", "0");
+    trial.put("IsOnroad", "1");
+    trial.put("IsEngaged", "1");
     assert_eq!(trial.save(&adb, "1", false), Err(WriteError::Forbidden));
     let enabled = trial.save(&adb, "1", true).unwrap();
     trial.save(&enabled, "0", false).unwrap();

@@ -9,8 +9,8 @@ use crate::jobs::JobStore;
 pub use crate::settings::network::NetworkSource;
 #[cfg(unix)]
 pub use crate::settings::popular::PopularConfig;
+pub use access::Access;
 use access::Policy;
-pub use access::{Access, VehicleState};
 use job_routes::*;
 use preferences::*;
 pub use settings::SettingsRoot;
@@ -196,7 +196,7 @@ pub fn router_with_services(
     params: Option<SettingsRoot>,
     telemetry: crate::telemetry::Telemetry,
 ) -> Router {
-    let source = SettingsSource::new(params, access.clone(), data_root.clone());
+    let source = SettingsSource::new(params, data_root.clone());
     assemble(access, jobs, data_root, source, telemetry)
 }
 
@@ -218,7 +218,7 @@ pub fn router_with_sources(
     telemetry: crate::telemetry::Telemetry,
     sources: HostSources,
 ) -> Router {
-    let mut source = SettingsSource::new(Some(params), access.clone(), data_root.clone());
+    let mut source = SettingsSource::new(Some(params), data_root.clone());
     source.popular = sources.popular.map(|config| {
         let service = crate::settings::popular::Service::new(config);
         std::sync::Arc::new(tokio::sync::Mutex::new(service))

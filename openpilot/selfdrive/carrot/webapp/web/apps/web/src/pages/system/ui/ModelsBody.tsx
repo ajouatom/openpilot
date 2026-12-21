@@ -114,7 +114,7 @@ export function ModelsBody() {
         <div class="system-actions">
           <Show when={cache()[model.id]} fallback={<Button disabled={busy()} onClick={() => run({model,action:'mlDownload'})}>{t('mlDownload')}</Button>}>
             <Button disabled={busy()} onClick={() => run({model,action:'mlValidate'})}>{t('mlValidate')}</Button>
-            <Button disabled={busy() || cache()[model.id] === 'mlReady' || (model === current && !['mlReady','mlActive'].includes(gpuState()))}
+            <Button disabled={busy() || cache()[model.id] === 'mlReady' || (model === current && !['mlReady','mlActive','mlEngaged'].includes(gpuState()))}
               aria-haspopup="dialog" onClick={() => setConfirm({model,action:'mlCompile'})}>{t('mlCompile')}</Button>
             <Button disabled={busy() || locked(model)} variant="danger" aria-haspopup="dialog" onClick={() => setConfirm({model,action:'mlDelete'})}>{t('mlDelete')}</Button>
           </Show>
@@ -168,8 +168,8 @@ export function ModelsBody() {
             <Button disabled={busy()} aria-haspopup="dialog" onClick={() => setConfirm({model:current,action:'mlRetry'})}>{t('mlRetry')}</Button>
           </Show>
           <div class="system-actions">
-            <Button disabled={busy() || gpuState() !== 'mlReady'} aria-haspopup="dialog" onClick={() => setConfirm({model:current,action:'mlCompile'})}>{t('mlCompile')}</Button>
-            <Button disabled={busy() || !['mlActive','mlRecovery','mlWaiting'].includes(gpuState())}
+            <Button disabled={busy() || !['mlReady','mlEngaged'].includes(gpuState())} aria-haspopup="dialog" onClick={() => setConfirm({model:current,action:'mlCompile'})}>{t('mlCompile')}</Button>
+            <Button disabled={busy() || !['mlActive','mlRecovery','mlWaiting','mlEngaged'].includes(gpuState())}
               aria-haspopup="dialog" onClick={() => setConfirm({model:current,action:'mlRestart'})}>{t('mlRestart')}</Button>
           </div>
           <Checkbox label={t('mlFailure')} checked={fail()} onChange={setFail} disabled={busy()} />
@@ -185,7 +185,7 @@ export function ModelsBody() {
         <Button variant={confirm()?.action === 'mlDelete' ? 'danger' : 'primary'} onClick={() => confirm() && run(confirm()!)}>{t('actionRun')}</Button></>}>
       <Show keyed when={confirm()}>{task => <>
         <strong>{task.model.name}</strong>
-        <p>{t(task.action === 'mlCompile' ? 'mlPark' : task.action === 'mlRetry' ? 'mlRejected' :
+        <p>{t(task.action === 'mlCompile' ? 'mlCompileHint' : task.action === 'mlRetry' ? 'mlRejected' :
           task.action === 'mlSwitch' ? experimental(task.model) ? 'mlWarning' : 'mlRestartHint' : 'mlDemo')}</p>
       </>}</Show>
     </Dialog>

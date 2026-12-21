@@ -25,7 +25,7 @@ pub(in crate::http) async fn setting_profiles(
     return execute(id, move || {
         let files = source.files()?;
         let profiles = Profiles::load(&files, &source.params()?)?;
-        Ok(profiles.index(source.profiles_enabled() && source.access.parked()))
+        Ok(profiles.index(source.profiles_enabled()))
     })
     .await;
     #[cfg(not(unix))]
@@ -73,7 +73,7 @@ pub(in crate::http) async fn manage_setting_profile(
             return Err(ErrorCode::Unavailable);
         }
         let files = source.files()?;
-        Profiles::load(&files, &source.params()?)?.change(patch, || source.access.parked())
+        Profiles::load(&files, &source.params()?)?.change(patch)
     })
     .await;
     #[cfg(not(unix))]
@@ -104,12 +104,7 @@ pub(in crate::http) async fn apply_setting_profile(
             let files = source.files()?;
             let writer = carrot_platform::ProfileWriter::open(root, prefix)
                 .map_err(|_| ErrorCode::Unavailable)?;
-            Profiles::load(&files, writer.params())?.apply(
-                &writer,
-                patch,
-                || source.access.parked(),
-                &source.observer,
-            )
+            Profiles::load(&files, writer.params())?.apply(&writer, patch, &source.observer)
         })
         .await
         .unwrap_or(Err(ErrorCode::Unavailable));

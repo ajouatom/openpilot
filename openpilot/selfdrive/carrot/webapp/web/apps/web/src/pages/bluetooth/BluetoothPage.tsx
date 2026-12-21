@@ -63,22 +63,18 @@ export function BluetoothPage() {
           <div class="bt-toggle">
             <span class="cw-section-title">{t('bluetoothRadio')}</span>
             <Switch label={t('bluetoothRadio')} checked={bluetoothStatus().enabled}
-              disabled={!bluetoothStatus().setupAllowed}
               onChange={(next) => { resetScan(); toggleRadio(next); }} />
           </div>
           <div class="bt-field">
             <span class="cw-section-label">{t('bluetoothRuntime')}</span>
             <SelectField label={t('bluetoothRuntime')} value={runtime()}
               options={Object.entries(runtimeKeys).map(([value, key]) => ({ value, label: t(key) }))}
-              onChange={(value) => {
-                resetScan();
-                setRuntime(value as keyof typeof runtimeKeys);
-              }} />
+              onChange={(value) => setRuntime(value as keyof typeof runtimeKeys)} />
           </div>
         </div>
         <Show when={!canConfigure()}>
           <p role="status" class="cw-supporting-text">
-            {t(bluetoothStatus().setupAllowed ? 'bluetoothEnableHint' : 'bluetoothBlocked')}
+            {t('bluetoothEnableHint')}
           </p>
         </Show>
         <Show when={temporary()}><p role="alert">{t('bluetoothTemporary')}</p></Show>

@@ -3,7 +3,7 @@ import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { Button, ProgressBar, SelectField, Switch } from '@carrot/ui';
 import { ConfirmActionDialog } from '@/features/confirm-action';
 import {
-  account, acceleration, canGrant, check, commands, deadline, device, endSession, finishPair,
+  account, acceleration, check, commands, deadline, device, endSession, finishPair,
   grants, lifetime, listener, pending, scenario, scenarios, session, setDeadline, setDevice,
   setListener, setPending, setScenario, simulate, speed, startPair, type Command,
 } from '@/entities/assistant';
@@ -90,7 +90,6 @@ function DeviceAccess() {
       <SelectField label={t('asScenario')} value={scenario()}
         options={Object.entries(scenarios).map(([value, key]) => ({ value, label: t(key) }))}
         onChange={(value) => setScenario(value as keyof typeof scenarios)} />
-      <Show when={!canGrant()}><p class="cw-supporting-text" role="status">{t('asParkFirst')}</p></Show>
       <For each={grants}>{(key) =>
         <div class="as-row">
           <div>
@@ -99,7 +98,7 @@ function DeviceAccess() {
               <p class="cw-supporting-text">{t('asChat')} · {t(account()[key] ? 'asAllow' : 'asDeny')}</p>
             </Show>
           </div>
-          <Switch label={t(labels[key])} checked={device()[key]} disabled={!canGrant() && !device()[key]}
+          <Switch label={t(labels[key])} checked={device()[key]}
             onChange={(value) => setDevice((state) => ({ ...state, [key]: value }))} />
         </div>}
       </For>

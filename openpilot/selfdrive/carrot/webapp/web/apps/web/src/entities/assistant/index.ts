@@ -24,7 +24,6 @@ export const [deadline, setDeadline] = createSignal(0);
 export const [listener, setListener] = createSignal(true);
 export const [acceleration, setAcceleration] = createSignal(200);
 export const [speed, setSpeed] = createSignal(80);
-export const canGrant = () => scenario() === 'parked' || scenario() === 'offline';
 
 export function startPair() {
   if (scenario() === 'offline') return;
@@ -54,8 +53,6 @@ export function check(command: Command, chat: boolean) {
     if (grant && !account()[grant]) return 'asNeedScope';
   } else if (!listener()) return 'asNeedListener';
   if (grant && !device()[grant]) return 'asNeedDevice';
-  if (grant === 'drive' && scenario() !== 'engaged') return 'asNeedDrive';
-  if ((command === 'restart' || command === 'upload') && !canGrant()) return 'asParkFirst';
   return null;
 }
 

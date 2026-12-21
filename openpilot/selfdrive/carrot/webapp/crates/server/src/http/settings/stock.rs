@@ -33,8 +33,7 @@ pub(in crate::http) async fn get_stock_settings(
     #[cfg(unix)]
     return execute(id, move || {
         let params = source.params()?;
-        let editable =
-            matches!(source.root, Some(SettingsRoot::StockTrial(..))) && source.access.parked();
+        let editable = matches!(source.root, Some(SettingsRoot::StockTrial(..)));
         let calibration = params
             .calibration_message()
             .ok()
@@ -89,10 +88,9 @@ pub(in crate::http) async fn update_stock_setting(
             &patch.version,
             &patch.value,
             patch.confirmed,
-            || source.access.parked(),
         )
         .map_err(write_error)?;
-        Ok(control(saved, source.access.parked()))
+        Ok(control(saved, true))
     })
     .await;
     #[cfg(not(unix))]

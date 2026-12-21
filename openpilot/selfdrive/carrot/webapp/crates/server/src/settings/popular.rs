@@ -126,7 +126,6 @@ impl Service {
         params: &Params,
         manual: bool,
         requested: Instant,
-        parked: impl Fn() -> bool,
     ) -> Result<PopularValues, ErrorCode> {
         let Some(car) = params.popular_car() else {
             self.cached = None;
@@ -155,9 +154,6 @@ impl Service {
             return Err(ErrorCode::Conflict);
         }
         let upload = if let Some(url) = self.config.snapshot_url.as_deref().filter(|_| manual) {
-            if !parked() {
-                return Err(ErrorCode::Forbidden);
-            }
             if self.send(url, &ctx) == Some(true) {
                 PopularUpload::Uploaded
             } else {

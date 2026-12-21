@@ -94,7 +94,6 @@ async fn local_preferences_read_and_patch_without_login() {
     use std::fs;
     let dir = std::env::temp_dir().join(format!("cw-http-{}", getrandom::u64().unwrap()));
     fs::create_dir(&dir).unwrap();
-    let unknown = access();
     let read = || request(Method::GET, WEB_SETTINGS);
     let patch = |body: &str| {
         let mut req = request(Method::PATCH, WEB_SETTINGS);
@@ -106,24 +105,15 @@ async fn local_preferences_read_and_patch_without_login() {
         req
     };
     let valid = r#"{"web_language":"ko","web_sound_volume":"0.35"}"#;
-    send(
-        &router(unknown.clone()),
-        read(),
-        StatusCode::SERVICE_UNAVAILABLE,
-    )
-    .await;
-    let app = |access| {
-        router_with_services(
-            access,
-            JobStore::memory(),
-            Some(dir.clone()),
-            None,
-            Default::default(),
-        )
-    };
-    send(&app(unknown.clone()), patch(valid), StatusCode::FORBIDDEN).await;
-    let parked = app(unknown.with_vehicle_state(|| VehicleState::Parked));
-    let fresh = send(&parked, read(), StatusCode::OK).await;
+    send(&router(access()), read(), StatusCode::SERVICE_UNAVAILABLE).await;
+    let app = router_with_services(
+        access(),
+        JobStore::memory(),
+        Some(dir.clone()),
+        None,
+        Default::default(),
+    );
+    let fresh = send(&app, read(), StatusCode::OK).await;
     assert_eq!(fresh["web_language"], "");
     for invalid in [
         r#"{}"#,
@@ -132,10 +122,10 @@ async fn local_preferences_read_and_patch_without_login() {
         r#"{"web_language":"en","web_language":"zh"}"#,
         r#"{"web_language":"ko","web_upload_url":"hidden"}"#,
     ] {
-        send(&parked, patch(invalid), StatusCode::BAD_REQUEST).await;
+        send(&app, patch(invalid), StatusCode::BAD_REQUEST).await;
     }
     send(
-        &parked,
+        &app,
         patch(&" ".repeat(4097)),
         StatusCode::PAYLOAD_TOO_LARGE,
     )
@@ -147,13 +137,13 @@ async fn local_preferences_read_and_patch_without_login() {
         r#"{"web_upload_url":"hidden","replay_hud_visible":true}"#,
     )
     .unwrap();
-    let saved = send(&parked, patch(valid), StatusCode::OK).await;
+    let saved = send(&app, patch(valid), StatusCode::OK).await;
     assert_eq!(saved.as_object().unwrap().len(), 6);
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["web_sound_volume"], "0.35");
     assert_eq!(saved["replay_hud_visible"], true);
     assert!(!saved.to_string().contains("hidden"));
-    assert_eq!(send(&parked, read(), StatusCode::OK).await, saved);
+    assert_eq!(send(&app, read(), StatusCode::OK).await, saved);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -164,9 +154,8 @@ async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
         jobs::{JobStore, Submission},
     };
     use carrot_protocol::jobs::JobKind;
-    let state = access().with_vehicle_state(|| VehicleState::Parked);
     let store = JobStore::memory();
-    let app = router_with_jobs(state, store.clone());
+    let app = router_with_jobs(access(), store.clone());
     let job = store
         .submit(Submission {
             request_id: 42,
@@ -231,14 +220,14 @@ async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fr
     let file = dir.join(KEY);
     fs::write(&file, "37").unwrap();
     fs::write(dir.join("IsMetric"), "1").unwrap();
-    let server = |state, trial| {
+    let server = |trial| {
         let source = if trial {
             SettingsRoot::BrightnessTrial(root.clone(), "d".into())
         } else {
             SettingsRoot::ReadOnly(root.clone(), "d".into())
         };
         router_with_services(
-            access().with_vehicle_state(move || state),
+            access(),
             JobStore::memory(),
             None,
             Some(source),
@@ -256,7 +245,7 @@ async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fr
         *req.body_mut() = Body::from(body.to_string());
         req
     };
-    let trial = server(VehicleState::Parked, true);
+    let trial = server(true);
     let initial = send(&trial, read(), StatusCode::OK).await;
     assert_eq!(initial["versions"].as_object().unwrap().len(), 1);
     let version = &initial["versions"][KEY];
@@ -270,7 +259,7 @@ async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fr
             .contains(&json!("update_setting"))
     };
     assert!(available(&send(&trial, features(), StatusCode::OK).await));
-    let readonly = server(VehicleState::Parked, false);
+    let readonly = server(false);
     assert!(!available(
         &send(&readonly, features(), StatusCode::OK).await
     ));
@@ -286,16 +275,6 @@ async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fr
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
-    for state in [VehicleState::Moving, VehicleState::Unknown] {
-        let blocked = server(state, true);
-        assert!(
-            send(&blocked, read(), StatusCode::OK)
-                .await
-                .get("versions")
-                .is_none()
-        );
-        send(&blocked, write(patch(json!(0))), StatusCode::FORBIDDEN).await;
-    }
     for body in [
         patch(json!(-1)),
         patch(json!(101)),
@@ -389,7 +368,7 @@ async fn direct_navigation_accepts_the_default_http_port() {
 
 #[tokio::test]
 async fn local_writes_check_origin_host_and_duplicate_headers() {
-    let app = router(access().with_vehicle_state(|| VehicleState::Parked));
+    let app = router(access());
     let clear = || request(Method::DELETE, crate::http::FINISHED_JOBS);
     for (name, bad) in [
         ("host", "other.invalid"),
@@ -418,20 +397,7 @@ async fn local_writes_check_origin_host_and_duplicate_headers() {
 }
 
 #[tokio::test]
-async fn maintenance_checks_vehicle_state_on_every_request() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let parked = Arc::new(AtomicBool::new(false));
-    let flag = parked.clone();
-    let app = router(access().with_vehicle_state(move || {
-        if flag.load(Ordering::Relaxed) {
-            VehicleState::Parked
-        } else {
-            VehicleState::Moving
-        }
-    }));
+async fn maintenance_does_not_require_vehicle_telemetry() {
     let clear = || request(Method::DELETE, crate::http::FINISHED_JOBS);
-    send(&app, clear(), StatusCode::FORBIDDEN).await;
-    parked.store(true, Ordering::Relaxed);
-    send(&app, clear(), StatusCode::NO_CONTENT).await;
-    send(&router(access()), clear(), StatusCode::FORBIDDEN).await;
+    send(&router(access()), clear(), StatusCode::NO_CONTENT).await;
 }

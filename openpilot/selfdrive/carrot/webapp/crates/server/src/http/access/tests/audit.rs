@@ -17,7 +17,7 @@ fn host(root: &Path, trial: bool) -> Router {
         SettingsRoot::ReadOnly(root.into(), "d".into())
     };
     router_with_services(
-        access().with_vehicle_state(|| VehicleState::Parked),
+        access(),
         JobStore::memory(),
         Some(root.into()),
         Some(params),

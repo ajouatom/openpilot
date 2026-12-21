@@ -68,14 +68,12 @@ export const bluetoothStatus = createMemo(() => {
     obdDevice: dongles.find(({ id }) => id === state().obd)?.name ?? null,
     obdId: state().obd,
     serialPaired: state().serialPaired,
-    setupAllowed: runtime() === 'ready',
   };
 });
 export const deviceState = (id: RemoteId) => state().devices[id];
-export const canConfigure = () => bluetoothStatus().enabled && bluetoothStatus().setupAllowed;
+export const canConfigure = () => bluetoothStatus().enabled;
 
 function commit(next: State): boolean {
-  if (!bluetoothStatus().setupAllowed) return false;
   setState(next);
   try {
     localStorage.setItem(key, JSON.stringify(next));

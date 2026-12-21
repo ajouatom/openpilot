@@ -86,26 +86,14 @@ impl Params {
 
     fn stock_writable(&self, key: &str, car: Result<Longitudinal, ReadError>) -> bool {
         // A missing optional lock is normal. An unreadable or malformed lock is not.
-        let unlocked = |flag: &str| {
-            matches!(
-                self.stock_flag(flag),
-                Ok(false) | Err(ReadError::MissingKey)
-            )
-        };
-        if !unlocked(&format!("{key}Lock")) {
+        if !matches!(
+            self.stock_flag(&format!("{key}Lock")),
+            Ok(false) | Err(ReadError::MissingKey)
+        ) {
             return false;
         }
-        let offroad = || {
-            self.stock_flag("IsOffroad") == Ok(true)
-                && unlocked("IsOnroad")
-                && unlocked("IsEngaged")
-        };
         match key {
             "JoystickDebugMode" => false,
-            "OpenpilotEnabledToggle" | "RecordFront" | "RecordAudio" => {
-                self.stock_flag("IsEngaged") == Ok(false)
-            }
-            "AdbEnabled" => offroad(),
             // Native Toggles permits Experimental Mode before the first fingerprint.
             "ExperimentalMode" => {
                 matches!(car, Err(ReadError::MissingKey)) || car.is_ok_and(|c| c.controlled)
@@ -113,13 +101,11 @@ impl Params {
             "LongitudinalManeuverMode" => {
                 car.is_ok_and(|c| c.controlled)
                     && self.stock_flag("IsReleaseBranch") == Ok(false)
-                    && offroad()
                     && self.stock_flag("JoystickDebugMode") == Ok(false)
             }
             "AlphaLongitudinalEnabled" => {
                 car.is_ok_and(|c| c.alpha_available)
                     && self.stock_flag("IsReleaseBranch") == Ok(false)
-                    && self.stock_flag("IsEngaged") == Ok(false)
             }
             _ => true,
         }
@@ -179,14 +165,13 @@ impl Params {
         expected_version: &str,
         value: &str,
         confirmed: bool,
-        can_write: impl Fn() -> bool,
     ) -> Result<StockControl, WriteError> {
         let key = CONTROLS
             .iter()
             .copied()
             .find(|&k| k == key)
             .ok_or(WriteError::Forbidden)?;
-        if !valid_value(key, value) || !can_write() {
+        if !valid_value(key, value) {
             return Err(WriteError::Forbidden);
         }
         let directory = Directory::open(root)?;
@@ -200,9 +185,7 @@ impl Params {
         if !current.writable || (current.confirm && value == "1" && !confirmed) {
             return Err(WriteError::Forbidden);
         }
-        if !replace(&directory, &params.0, key, value, can_write)? {
-            return Err(WriteError::Forbidden);
-        }
+        replace(&directory, &params.0, key, value)?;
         let saved = params.stock_control(key, car);
         if saved.value.as_deref() != Some(value) {
             return Err(WriteError::Unavailable);

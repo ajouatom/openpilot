@@ -19,7 +19,6 @@ export async function popularValues(name: string, manual: boolean, signal: Abort
     method: manual ? 'POST' : 'GET', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
     redirect: 'error', referrerPolicy: 'no-referrer', signal,
   });
-  if (res.status === 403) return 'parked';
   if (!res.ok) throw new Error('Popular values unavailable');
   const data: PopularValues = await res.json();
   if (!['ready', 'stale', 'no_vehicle', 'unavailable'].includes(data.status)

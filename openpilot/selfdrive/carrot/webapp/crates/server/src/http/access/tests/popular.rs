@@ -10,7 +10,11 @@ use axum::{
 };
 use carrot_platform::BRIGHTNESS_KEY as LIGHT;
 use serde_json::json;
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 const READ: &str = "/api/v1/settings/popular";
 const REFRESH: &str = "/api/v1/settings/popular/refresh";
@@ -76,7 +80,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new(upload: bool, vehicle: VehicleState) -> Self {
+    async fn new(upload: bool) -> Self {
         let root = std::env::temp_dir().join(format!("cw-popular-{}", getrandom::u64().unwrap()));
         let dir = root.join("d");
         fs::create_dir_all(&dir).unwrap();
@@ -99,7 +103,7 @@ impl Fixture {
         );
         tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
         let app = router_with_sources(
-            access().with_vehicle_state(move || vehicle),
+            access(),
             JobStore::memory(),
             Some(root.clone()),
             SettingsRoot::ReadOnly(root.clone(), "d".into()),
@@ -137,7 +141,7 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn automatic_reads_share_one_download_and_manual_refresh_bypasses_cache() {
-    let f = Fixture::new(false, VehicleState::Parked).await;
+    let f = Fixture::new(false).await;
     let (first, second) = tokio::join!(f.read(), f.read());
     assert_eq!(first, second);
     assert_eq!(first, f.read().await);
@@ -164,16 +168,8 @@ async fn automatic_reads_share_one_download_and_manual_refresh_bypasses_cache() 
 }
 
 #[tokio::test]
-async fn only_parked_same_origin_refresh_uploads_the_observed_snapshot() {
-    let moving = Fixture::new(true, VehicleState::Moving).await;
-    send(
-        &moving.app,
-        request(Method::POST, REFRESH),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    assert!(moving.upstream.lock().unwrap().snapshots.is_empty());
-    let f = Fixture::new(true, VehicleState::Parked).await;
+async fn only_same_origin_refresh_uploads_the_observed_snapshot() {
+    let f = Fixture::new(true).await;
     let mut foreign = request(Method::POST, REFRESH);
     foreign
         .headers_mut()
@@ -214,7 +210,7 @@ async fn only_parked_same_origin_refresh_uploads_the_observed_snapshot() {
 
 #[tokio::test]
 async fn failed_download_only_reuses_data_from_the_current_vehicle() {
-    let f = Fixture::new(false, VehicleState::Parked).await;
+    let f = Fixture::new(false).await;
     let first = f.read().await;
     assert_eq!(first["status"], "ready");
     f.upstream.lock().unwrap().offline = true;

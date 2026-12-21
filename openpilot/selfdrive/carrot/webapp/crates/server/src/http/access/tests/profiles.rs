@@ -30,9 +30,9 @@ fn fixture() -> PathBuf {
     root
 }
 
-fn host(root: &Path, params: SettingsRoot, state: Access) -> Router {
+fn host(root: &Path, params: SettingsRoot) -> Router {
     router_with_services(
-        state,
+        access(),
         JobStore::memory(),
         Some(root.into()),
         Some(params),
@@ -42,10 +42,6 @@ fn host(root: &Path, params: SettingsRoot, state: Access) -> Router {
 
 fn trial(root: &Path) -> SettingsRoot {
     SettingsRoot::ProfileTrial(root.into(), "d".into())
-}
-
-fn parked() -> Access {
-    access().with_vehicle_state(|| VehicleState::Parked)
 }
 
 async fn index(app: &Router) -> Value {
@@ -79,7 +75,7 @@ fn apply(detail: &Value, keys: &[&str]) -> Request {
 #[tokio::test]
 async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
     let root = fixture();
-    let app = host(&root, trial(&root), parked());
+    let app = host(&root, trial(&root));
     let first = index(&app).await;
     assert_eq!(first["can_manage"], true);
     assert_eq!(first["profiles"][0]["id"], "__default");
@@ -143,13 +139,13 @@ async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
 }
 
 #[tokio::test]
-async fn default_application_requires_a_parked_profile_trial_and_current_vehicle() {
+async fn default_application_requires_a_profile_trial_and_current_vehicle() {
     let root = fixture();
     for params in [
         SettingsRoot::ReadOnly(root.clone(), "d".into()),
         SettingsRoot::BrightnessTrial(root.clone(), "d".into()),
     ] {
-        let app = host(&root, params, parked());
+        let app = host(&root, params);
         let data = index(&app).await;
         assert_eq!(data["can_manage"], false);
         let create = post(PROFILES, &data, json!({"action":"create","name":"Day"}));
@@ -162,14 +158,8 @@ async fn default_application_requires_a_parked_profile_trial_and_current_vehicle
         )
         .await;
     }
-    let app = host(&root, trial(&root), parked());
+    let app = host(&root, trial(&root));
     let default = preview(&app, "__default").await;
-    let moving = host(
-        &root,
-        trial(&root),
-        access().with_vehicle_state(|| VehicleState::Moving),
-    );
-    send(&moving, apply(&default, &[LIGHT]), StatusCode::FORBIDDEN).await;
     fs::write(root.join("d/CarName"), "KIA OTHER").unwrap();
     send(&app, apply(&default, &[LIGHT]), StatusCode::CONFLICT).await;
     let fresh = preview(&app, "__default").await;
@@ -179,7 +169,7 @@ async fn default_application_requires_a_parked_profile_trial_and_current_vehicle
 }
 
 #[tokio::test]
-async fn reopen_legacy_profile_and_report_only_confirmed_writes_when_motion_starts() {
+async fn reopen_legacy_profile_and_apply_selected_values() {
     let root = fixture();
     fs::create_dir(root.join("state")).unwrap();
     let file = root.join("state/setting_profiles.json");
@@ -188,7 +178,7 @@ async fn reopen_legacy_profile_and_report_only_confirmed_writes_when_motion_star
         "values":{(LIGHT):42,(VOLUME):30,"NNFF":1,"LongTuningKf":90,"ModelVSignalDecel":1}
     }]});
     fs::write(&file, legacy.to_string()).unwrap();
-    let app = host(&root, trial(&root), parked());
+    let app = host(&root, trial(&root));
     let old = preview(&app, LEGACY).await;
     assert_eq!(old["values"], json!({(LIGHT):42,(VOLUME):30}));
     let rename = post(
@@ -205,35 +195,53 @@ async fn reopen_legacy_profile_and_report_only_confirmed_writes_when_motion_star
         legacy["profiles"][0]["values"]
     );
 
-    let volume = root.join("d").join(VOLUME);
-    let state = access().with_vehicle_state(move || {
-        if fs::read(&volume).unwrap() == b"30" {
-            VehicleState::Moving
-        } else {
-            VehicleState::Parked
-        }
-    });
-    let reopened = host(&root, trial(&root), state);
+    let reopened = host(&root, trial(&root));
     let detail = preview(&reopened, LEGACY).await;
     assert_eq!(detail["name"], "Night");
     let both = apply(&detail, &[VOLUME, LIGHT]);
-    let error = send(&reopened, both, StatusCode::INTERNAL_SERVER_ERROR).await;
-    assert_eq!(error["code"], "PARTIAL_FAILURE");
+    let result = send(&reopened, both, StatusCode::OK).await;
     assert_eq!(
-        error["result"],
-        json!({"applied":[VOLUME],"failed":[LIGHT],"incomplete":false})
+        result,
+        json!({"applied":[VOLUME,LIGHT],"failed":[],"incomplete":false})
     );
     let after = preview(&app, LEGACY).await;
     assert_eq!(after["current"][VOLUME], 30);
-    assert_eq!(after["current"][LIGHT], 37);
+    assert_eq!(after["current"][LIGHT], 42);
     assert_ne!(after["revision"], detail["revision"]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_missing_param_marks_the_batch_incomplete_and_preserves_confirmed_writes() {
+    use crate::settings::profiles::Profiles;
+    use carrot_platform::{ProfileWriter, StateFiles};
+    use carrot_protocol::profiles::ApplyProfile;
+
+    let root = fixture();
+    let files = StateFiles::open(&root).unwrap();
+    let writer = ProfileWriter::open(&root, "d").unwrap();
+    let profiles = Profiles::load(&files, writer.params()).unwrap();
+    let patch = ApplyProfile {
+        expected_revision: profiles.index(true).revision,
+        id: "__default".into(),
+        keys: vec![LIGHT.into(), VOLUME.into()],
+    };
+    // Simulate a file disappearing after the revision was read, without a timing race.
+    let light = root.join("d").join(LIGHT);
+    fs::remove_file(&light).unwrap();
+    let result = profiles.apply(&writer, patch, &Default::default()).unwrap();
+    assert_eq!(result.failed, [LIGHT]);
+    assert_eq!(result.applied, [VOLUME]);
+    assert!(result.incomplete);
+    assert!(!light.exists());
+    assert_eq!(fs::read(root.join("d").join(VOLUME)).unwrap(), b"0");
     fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn large_profile_edits_use_the_profile_request_limit() {
     let root = fixture();
-    let app = host(&root, trial(&root), parked());
+    let app = host(&root, trial(&root));
     let snapshot = send(
         &app,
         request(Method::GET, crate::http::SETTINGS),

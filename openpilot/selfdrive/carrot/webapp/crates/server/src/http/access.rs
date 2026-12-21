@@ -1,5 +1,5 @@
-//! Local HTTP origin and vehicle-state checks.
-use std::{net::SocketAddr, sync::Arc};
+//! Local HTTP origin and method checks.
+use std::net::SocketAddr;
 
 use axum::{
     Extension,
@@ -17,13 +17,6 @@ use super::{RequestId, failure};
 mod tests;
 
 #[derive(Clone, Copy)]
-pub enum VehicleState {
-    Unknown,
-    Moving,
-    Parked,
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum Policy {
     Read,
     Stream,
@@ -34,7 +27,6 @@ pub(super) enum Policy {
 pub struct Access {
     host: String,
     origin: String,
-    vehicle: Arc<dyn Fn() -> VehicleState + Send + Sync>,
 }
 
 fn single<'a>(headers: &'a HeaderMap, key: &str) -> Result<Option<&'a HeaderValue>, ErrorCode> {
@@ -53,16 +45,7 @@ impl Access {
         Self {
             origin: format!("http://{}", host.strip_suffix(":80").unwrap_or(&host)),
             host,
-            vehicle: Arc::new(|| VehicleState::Unknown),
         }
-    }
-
-    pub fn with_vehicle_state(
-        mut self,
-        read: impl Fn() -> VehicleState + Send + Sync + 'static,
-    ) -> Self {
-        self.vehicle = Arc::new(read);
-        self
     }
 
     pub(super) fn guard(&self, policy: Policy, route: MethodRouter) -> MethodRouter {
@@ -70,10 +53,6 @@ impl Access {
             (self.clone(), policy),
             enforce,
         ))
-    }
-
-    pub(super) fn parked(&self) -> bool {
-        matches!((self.vehicle)(), VehicleState::Parked)
     }
 
     fn check(&self, policy: Policy, request: &Request) -> Result<(), ErrorCode> {
@@ -102,7 +81,7 @@ impl Access {
                 if matches!(
                     *request.method(),
                     Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-                ) && self.parked() =>
+                ) =>
             {
                 Ok(())
             }

@@ -22,7 +22,6 @@ impl Fixture {
             ("DongleId", "test-dongle"),
             ("Version", "1.2.3"),
             ("IsMetric", "1"),
-            ("IsOffroad", "1"),
             ("AdbEnabled", "0"),
             ("GithubSshKeys", "private-fixture"),
         ] {
@@ -31,14 +30,14 @@ impl Fixture {
         Self(root)
     }
 
-    fn app(&self, state: VehicleState, trial: bool, sources: HostSources) -> Router {
+    fn app(&self, trial: bool, sources: HostSources) -> Router {
         let params = if trial {
             SettingsRoot::StockTrial(self.0.clone(), "d".into())
         } else {
             SettingsRoot::ReadOnly(self.0.clone(), "d".into())
         };
         router_with_sources(
-            access().with_vehicle_state(move || state),
+            access(),
             JobStore::memory(),
             Some(self.0.clone()),
             params,
@@ -81,26 +80,25 @@ fn patch(item: &Value, value: &str, confirmed: bool) -> Request {
 }
 
 #[tokio::test]
-async fn stock_writes_require_a_parked_trial_and_a_fresh_version() {
+async fn metric_writes_require_a_trial_and_fresh_version_without_vehicle_state() {
     let f = Fixture::new();
-    let trial = f.app(VehicleState::Parked, true, Default::default());
+    let trial = f.app(true, Default::default());
     let initial = read(&trial).await;
     let metric = control(&initial, "IsMetric");
     assert_eq!(metric["value"], "1");
     assert_eq!(metric["writable"], true);
     assert!(metric["version"].is_string());
-    for (state, enabled, status) in [
-        (VehicleState::Parked, false, StatusCode::SERVICE_UNAVAILABLE),
-        (VehicleState::Moving, true, StatusCode::FORBIDDEN),
-        (VehicleState::Unknown, true, StatusCode::FORBIDDEN),
-    ] {
-        let app = f.app(state, enabled, Default::default());
-        let snapshot = read(&app).await;
-        let blocked = control(&snapshot, "IsMetric");
-        assert_eq!(blocked["writable"], false);
-        assert!(blocked["version"].is_null());
-        send(&app, patch(metric, "0", false), status).await;
-    }
+    let readonly = f.app(false, Default::default());
+    let snapshot = read(&readonly).await;
+    let blocked = control(&snapshot, "IsMetric");
+    assert_eq!(blocked["writable"], false);
+    assert!(blocked["version"].is_null());
+    send(
+        &readonly,
+        patch(metric, "0", false),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
     let file = f.0.join("d/IsMetric");
     assert_eq!(fs::read(&file).unwrap(), b"1");
     let saved = send(&trial, patch(metric, "0", false), StatusCode::OK).await;
@@ -108,6 +106,7 @@ async fn stock_writes_require_a_parked_trial_and_a_fresh_version() {
     assert_ne!(saved["version"], metric["version"]);
     send(&trial, patch(metric, "1", false), StatusCode::CONFLICT).await;
     assert_eq!(fs::read(&file).unwrap(), b"0");
+    fs::write(f.0.join("d/IsOffroad"), "0").unwrap();
     let after = read(&trial).await;
     let current = control(&after, "IsMetric");
     assert_eq!(current, &saved);
@@ -116,19 +115,19 @@ async fn stock_writes_require_a_parked_trial_and_a_fresh_version() {
 }
 
 #[tokio::test]
-async fn enabling_adb_requires_confirmation_and_rechecks_offroad_state() {
+async fn enabling_adb_requires_confirmation_even_when_onroad() {
     let f = Fixture::new();
-    let app = f.app(VehicleState::Parked, true, Default::default());
+    for (key, value) in [("IsOffroad", "0"), ("IsOnroad", "1"), ("IsEngaged", "1")] {
+        fs::write(f.0.join("d").join(key), value).unwrap();
+    }
+    let app = f.app(true, Default::default());
     let snapshot = read(&app).await;
     let adb = control(&snapshot, "AdbEnabled");
+    assert_eq!(adb["writable"], true);
     assert_eq!(adb["confirm"], true);
-    let offroad = f.0.join("d/IsOffroad");
     let file = f.0.join("d/AdbEnabled");
     send(&app, patch(adb, "1", false), StatusCode::FORBIDDEN).await;
-    fs::write(&offroad, "0").unwrap();
-    send(&app, patch(adb, "1", true), StatusCode::FORBIDDEN).await;
     assert_eq!(fs::read(&file).unwrap(), b"0");
-    fs::write(offroad, "1").unwrap();
     let saved = send(&app, patch(adb, "1", true), StatusCode::OK).await;
     assert_eq!(saved["confirm"], false);
     assert_eq!(fs::read(file).unwrap(), b"1");
@@ -158,7 +157,7 @@ async fn stock_reads_limit_params_and_serve_host_network_and_one_based_guide_pag
         network: Some(NetworkSource::fixture(network)),
         ..Default::default()
     };
-    let app = f.app(VehicleState::Parked, false, sources);
+    let app = f.app(false, sources);
     let data = read(&app).await;
     assert_eq!(data["identity"]["DongleId"], "test-dongle");
     assert_eq!(data["software"]["Version"], "1.2.3");

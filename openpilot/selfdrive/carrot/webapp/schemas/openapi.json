@@ -794,7 +794,7 @@
       },
       "patch": {
         "tags": [],
-        "summary": "Apply a nonempty partial change while parked.",
+        "summary": "Apply a nonempty partial change.",
         "operationId": "update_preferences",
         "requestBody": {
           "content": {

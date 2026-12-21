@@ -37,9 +37,7 @@ async fn load(id: RequestId, source: SettingsSource, manual: bool) -> Response {
         let requested = std::time::Instant::now();
         let mut service = service.lock_owned().await;
         execute(id, move || {
-            service.load(&source.params()?, manual, requested, || {
-                source.access.parked()
-            })
+            service.load(&source.params()?, manual, requested)
         })
         .await
     }

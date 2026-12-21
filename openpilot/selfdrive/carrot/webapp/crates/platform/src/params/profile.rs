@@ -33,18 +33,12 @@ impl ProfileWriter {
 
     /// The caller selects changed, vehicle-visible values from the validated
     /// catalog. An I/O failure can follow a rename, so re-read before retrying.
-    pub fn put(
-        &self,
-        key: &str,
-        value: &str,
-        can_write: impl Fn() -> bool,
-    ) -> Result<(), WriteError> {
+    pub fn put(&self, key: &str, value: &str) -> Result<(), WriteError> {
         if !valid_key(key)
             || matches!(
                 key,
                 "NNFF" | "DriverMonitoringEnabled" | "ModelVSignalDecel"
             )
-            || !can_write()
         {
             return Err(WriteError::Forbidden);
         }
@@ -60,9 +54,7 @@ impl ProfileWriter {
             }
             self.params.setting_int(key)?;
         }
-        if !replace(&self.root, &self.params.0, key, value, can_write)? {
-            return Err(WriteError::Forbidden);
-        }
+        replace(&self.root, &self.params.0, key, value)?;
         if self.params.value(key, size)? != value.as_bytes() {
             return Err(WriteError::Unavailable);
         }

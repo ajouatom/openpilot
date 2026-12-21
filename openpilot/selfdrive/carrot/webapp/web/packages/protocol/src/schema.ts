@@ -346,7 +346,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Apply a nonempty partial change while parked. */
+        /** Apply a nonempty partial change. */
         patch: operations["update_preferences"];
         trace?: never;
     };

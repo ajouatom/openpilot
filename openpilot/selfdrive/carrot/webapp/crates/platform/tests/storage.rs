@@ -73,7 +73,7 @@ fn brightness_replaces_the_native_file_and_versions_same_value_replacements() {
     fs::rename(temp, &file).unwrap();
     let current = params.brightness().unwrap();
     assert_ne!(previous.version, current.version);
-    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65, || true);
+    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65);
     assert_eq!(update(&previous.version), Err(WriteError::Conflict));
     assert_eq!(params.brightness().unwrap(), current);
 
@@ -91,23 +91,17 @@ fn brightness_replaces_the_native_file_and_versions_same_value_replacements() {
 }
 
 #[test]
-fn brightness_rechecks_permission_at_commit_and_respects_native_lock() {
+fn brightness_respects_native_lock() {
     let root = TempRoot::new();
     let values = root.0.join("d");
     fs::create_dir(&values).unwrap();
     fs::write(values.join(BRIGHTNESS_KEY), "60").unwrap();
     let params = Params::open(&root.0, "d").unwrap();
     let before = params.brightness().unwrap();
-    let first = std::cell::Cell::new(true);
-    assert_eq!(
-        Params::update_brightness(&root.0, "d", &before.version, 80, || first.replace(false)),
-        Err(WriteError::Forbidden)
-    );
-    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 2); // d and .lock
-    let lock = fs::File::open(root.0.join(".lock")).unwrap();
+    let lock = fs::File::create(root.0.join(".lock")).unwrap();
     flock(&lock, FlockOperation::LockExclusive).unwrap();
     assert_eq!(
-        Params::update_brightness(&root.0, "d", &before.version, 80, || true),
+        Params::update_brightness(&root.0, "d", &before.version, 80),
         Err(WriteError::Unavailable)
     );
     assert_eq!(params.brightness(), Ok(before));
@@ -119,7 +113,7 @@ fn brightness_never_initializes_missing_or_replaces_invalid_or_linked_values() {
     let values = root.0.join("d");
     fs::create_dir(&values).unwrap();
     let file = values.join(BRIGHTNESS_KEY);
-    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65, || true);
+    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65);
     assert_eq!(update("missing"), Err(WriteError::Unavailable));
     assert!(!file.exists());
     fs::write(&file, "101").unwrap();
@@ -151,7 +145,7 @@ fn concurrent_brightness_updates_have_one_winner_per_version() {
     let start = std::sync::Barrier::new(2);
     let update = |value| {
         start.wait();
-        Params::update_brightness(&root.0, "d", &before.version, value, || true)
+        Params::update_brightness(&root.0, "d", &before.version, value)
     };
     let (winner, loser) = std::thread::scope(|scope| {
         let other = scope.spawn(|| update(0));
@@ -368,7 +362,7 @@ fn permission_errors_are_distinct_from_missing_data() {
     fs::write(values.join(BRIGHTNESS_KEY), "60").unwrap();
     let before = params.brightness().unwrap();
     fs::set_permissions(&values, fs::Permissions::from_mode(0o500)).unwrap();
-    let result = Params::update_brightness(&root.0, "d", &before.version, 80, || true);
+    let result = Params::update_brightness(&root.0, "d", &before.version, 80);
     fs::set_permissions(&values, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(result, Err(WriteError::Unavailable));
     assert_eq!(params.brightness(), Ok(before));

@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { Button, Dialog, SelectField, Switch } from '@carrot/ui';
 import {
-  actions, remotes, bluetoothStatus, canConfigure, defaults, deviceState, gestures, saveProfile, temporary, token,
+  actions, remotes, canConfigure, defaults, deviceState, gestures, saveProfile, temporary, token,
   type Action, type Gesture, type Profile, type Remote, type RemoteKey,
 } from '@/entities/bluetooth';
 import { t } from '@/shared/i18n';
@@ -108,7 +108,7 @@ export function RemoteEditor(props: { remote: Remote; launch: boolean; onLaunche
             <p class="cw-supporting-text">{t('bluetoothMock')}</p>
             <Show when={!canConfigure()}>
               <p role="status" class="cw-section-label">
-                {t(bluetoothStatus().setupAllowed ? 'bluetoothEnableHint' : 'bluetoothBlocked')}
+                {t('bluetoothEnableHint')}
               </p>
             </Show>
             <div class="bt-toggle">

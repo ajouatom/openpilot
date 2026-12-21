@@ -5,7 +5,7 @@ pub(super) use profiles::*;
 mod stock;
 pub(super) use stock::*;
 
-use super::{Access, RequestId, failure};
+use super::{RequestId, failure};
 use crate::settings;
 use axum::{
     Extension, Json,
@@ -51,17 +51,12 @@ pub(super) struct SettingsSource {
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<SettingsRoot>,
     state_root: Option<PathBuf>,
-    access: Access,
     #[cfg(unix)]
     observer: std::sync::Arc<settings::audit::Observer>,
 }
 
 impl SettingsSource {
-    pub(super) fn new(
-        root: Option<SettingsRoot>,
-        access: Access,
-        state_root: Option<PathBuf>,
-    ) -> Self {
+    pub(super) fn new(root: Option<SettingsRoot>, state_root: Option<PathBuf>) -> Self {
         Self {
             #[cfg(unix)]
             popular: None,
@@ -70,7 +65,6 @@ impl SettingsSource {
             #[cfg(unix)]
             guide: None,
             root,
-            access,
             state_root,
             #[cfg(unix)]
             observer: Default::default(),
@@ -159,7 +153,7 @@ impl SettingsSource {
         if self.root.is_none() {
             return settings::snapshot(String::new(), false, 4);
         }
-        let editable = self.trial_enabled() && self.access.parked();
+        let editable = self.trial_enabled();
         #[cfg(unix)]
         {
             let files = self.files().ok();
@@ -189,7 +183,7 @@ impl SettingsSource {
         let files = self.files()?;
         let (data, scope) = settings::read(&self.params()?, false).ok_or(ErrorCode::Unavailable)?;
         let recorded = self.observe(&files, scope.as_deref(), &data, "device");
-        let editable = self.trial_enabled() && self.access.parked();
+        let editable = self.trial_enabled();
         settings::audit::inspect(&files, scope, data.values, editable, save, recorded)
     }
 
@@ -204,9 +198,6 @@ impl SettingsSource {
             .ok_or(ErrorCode::Unavailable)?;
         if !data.items.contains_key(&patch.name) {
             return Err(ErrorCode::InvalidRequest);
-        }
-        if !self.access.parked() {
-            return Err(ErrorCode::Forbidden);
         }
         let mut favorites =
             files
@@ -240,10 +231,8 @@ impl SettingsSource {
             self.observe(files, scope.as_deref(), &data, "device")
                 .then_some((data, scope))
         });
-        let saved = Params::update_brightness(dir, prefix, &patch.expected_version, value, || {
-            self.access.parked()
-        })
-        .map_err(write_error)?;
+        let saved = Params::update_brightness(dir, prefix, &patch.expected_version, value)
+            .map_err(write_error)?;
         if let (Some(files), Some((mut data, scope))) = (files, before) {
             data.values.insert(
                 patch.name.clone(),

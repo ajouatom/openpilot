@@ -5,7 +5,7 @@ use super::{audit, read, valid_setting};
 use carrot_platform::{Params, ProfileWriter, StateFiles};
 use carrot_protocol::{
     ApplyResult,
-    ErrorCode::{self, Conflict, Forbidden, InvalidRequest, NotFound, Unavailable},
+    ErrorCode::{self, Conflict, InvalidRequest, NotFound, Unavailable},
     profiles::*,
     settings::{SettingSpec, SettingValue, SettingsSnapshot},
 };
@@ -165,11 +165,7 @@ impl<'a> Profiles<'a> {
         })
     }
 
-    pub(crate) fn change(
-        mut self,
-        patch: ProfileMutation,
-        parked: impl Fn() -> bool,
-    ) -> Result<ProfileIndex, ErrorCode> {
+    pub(crate) fn change(mut self, patch: ProfileMutation) -> Result<ProfileIndex, ErrorCode> {
         self.check(&patch.expected_revision)?;
         use ProfileAction::*;
         match (
@@ -199,19 +195,15 @@ impl<'a> Profiles<'a> {
             }
             _ => return Err(InvalidRequest),
         }
-        if !parked() {
-            return Err(Forbidden);
-        }
         self.store.write(self.files)?;
         self.store = Store::read(self.files)?;
-        Ok(self.index(parked()))
+        Ok(self.index(true))
     }
 
     pub(crate) fn apply(
         self,
         writer: &ProfileWriter,
         patch: ApplyProfile,
-        parked: impl Fn() -> bool,
         observer: &audit::Observer,
     ) -> Result<ApplyResult, ErrorCode> {
         self.check(&patch.expected_revision)?;
@@ -226,9 +218,6 @@ impl<'a> Profiles<'a> {
         {
             return Err(InvalidRequest);
         }
-        if !parked() {
-            return Err(Forbidden);
-        }
         let _ = observer.observe(
             self.files,
             self.scope.as_deref(),
@@ -240,20 +229,13 @@ impl<'a> Profiles<'a> {
             failed: Vec::new(),
             incomplete: false,
         };
-        let mut keys = patch.keys.into_iter();
-        while let Some(key) = keys.next() {
+        for key in patch.keys {
             let value = match &detail.values[&key] {
                 SettingValue::Number(n) => n.to_string(),
                 SettingValue::Text(s) => s.clone(),
             };
-            match writer.put(&key, &value, &parked) {
+            match writer.put(&key, &value) {
                 Ok(()) => outcome.applied.push(key),
-                Err(carrot_platform::WriteError::Forbidden) => {
-                    // A change of vehicle state ends the whole request.
-                    outcome.failed.push(key);
-                    outcome.failed.extend(keys);
-                    break;
-                }
                 Err(_) => outcome.failed.push(key),
             }
         }

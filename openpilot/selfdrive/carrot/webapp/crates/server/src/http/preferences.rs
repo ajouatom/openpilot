@@ -74,7 +74,7 @@ pub(super) async fn read_preferences(
     respond(id, root, None).await
 }
 
-/// Apply a nonempty partial change while parked.
+/// Apply a nonempty partial change.
 #[cfg_attr(feature = "openapi", utoipa::path(patch, path = WEB_SETTINGS,
     request_body = WebPreferencesPatch, responses(
     (status = 200, description = "Stored preferences", body = WebPreferences),
