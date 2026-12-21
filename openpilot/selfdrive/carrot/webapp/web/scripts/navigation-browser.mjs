@@ -46,10 +46,12 @@ export async function checkNavigation(page, base) {
   await browserBack('/system');
   await update.and(page.locator(':focus')).waitFor();
   const stock = page.locator('main a[href="/system/device"]');
-  const network = stockLabels[locale].dvNetwork;
+  const { dvGroup, dvLanguage, dvNetwork } = stockLabels[locale];
   await stock.click();
-  await page.locator('.stock-panel').getByRole('combobox').click();
-  await page.getByRole('option', { name: network, exact: true }).click();
+  const panel = page.locator('.stock-panel');
+  await panel.getByRole('combobox', { name: dvLanguage, exact: true }).waitFor();
+  await panel.getByRole('combobox', { name: dvGroup, exact: true }).click();
+  await page.getByRole('option', { name: dvNetwork, exact: true }).click();
   await page.waitForURL(base + '/system/device?group=network');
   await back.click();
   await stock.and(page.locator(':focus')).waitFor();
