@@ -1483,10 +1483,22 @@
         },
         "additionalProperties": false
       },
+      "GitRecord": {
+        "type": "string",
+        "description": "A write to the configured store. A failed write may have reached disk\nwithout a successful sync. Unknown includes receipts from older servers.",
+        "enum": [
+          "not_required",
+          "saved",
+          "failed",
+          "unknown"
+        ]
+      },
       "GitResult": {
         "type": "object",
         "required": [
-          "outcome"
+          "outcome",
+          "install_record",
+          "job_receipt"
         ],
         "properties": {
           "branch": {
@@ -1502,14 +1514,23 @@
             ],
             "description": "Observed after the operation, including on failure."
           },
+          "install_record": {
+            "$ref": "#/components/schemas/GitRecord",
+            "description": "Installation timestamp and success flag in git.json."
+          },
           "job_id": {
             "type": [
               "string",
               "null"
             ]
           },
+          "job_receipt": {
+            "$ref": "#/components/schemas/GitRecord",
+            "description": "Completion receipt in the configured job store."
+          },
           "outcome": {
-            "$ref": "#/components/schemas/GitOutcome"
+            "$ref": "#/components/schemas/GitOutcome",
+            "description": "Checkout result, independent of subsequent writes."
           }
         }
       },

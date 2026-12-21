@@ -562,11 +562,22 @@ export interface components {
             auto_update_git_pull: boolean;
             auto_update_reboot: components["schemas"]["RebootMode"];
         };
+        /**
+         * @description A write to the configured store. A failed write may have reached disk
+         *     without a successful sync. Unknown includes receipts from older servers.
+         * @enum {string}
+         */
+        GitRecord: "not_required" | "saved" | "failed" | "unknown";
         GitResult: {
             branch?: string | null;
             /** @description Observed after the operation, including on failure. */
             head?: string | null;
+            /** @description Installation timestamp and success flag in git.json. */
+            install_record: components["schemas"]["GitRecord"];
             job_id?: string | null;
+            /** @description Completion receipt in the configured job store. */
+            job_receipt: components["schemas"]["GitRecord"];
+            /** @description Checkout result, independent of subsequent writes. */
             outcome: components["schemas"]["GitOutcome"];
         };
         Health: {

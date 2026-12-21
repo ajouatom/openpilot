@@ -18,6 +18,8 @@ const ko = {
   loadingHistory: '커밋 내역을 불러오는 중입니다.', historyError: '커밋 내역을 불러오지 못했습니다.',
   shown: (n: number) => `커밋 ${n}개 표시`, local: '기기 브랜치', remotes: '원격 브랜치',
   install: '설치', switch: '전환', resume: '돌아가기', restore: '복원', cancel: '취소',
+  installRecordFailed: '설치 시각을 저장하지 못했습니다.',
+  jobReceiptFailed: '작업 결과를 저장하지 못했습니다.',
   confirm: {
     install: '현재 브랜치를 아래 버전으로 업데이트할까요?',
     switch: '아래 원격 브랜치로 전환할까요?',
@@ -54,6 +56,8 @@ const en: typeof ko = {
   loadingHistory: 'Loading commit history…', historyError: 'Could not load commit history.',
   shown: n => `Showing ${n} commit${n === 1 ? '' : 's'}`, local: 'Local branches', remotes: 'Remote branches',
   install: 'Install', switch: 'Switch', resume: 'Resume', restore: 'Restore', cancel: 'Cancel',
+  installRecordFailed: 'Could not save the installation time.',
+  jobReceiptFailed: 'Could not save the job result.',
   confirm: {
     install: 'Update the current branch to this version?',
     switch: 'Switch to this remote branch?',
@@ -91,6 +95,8 @@ const zh: typeof ko = {
   loadingHistory: '正在加载提交历史…', historyError: '无法加载提交历史。',
   shown: n => `已显示 ${n} 条提交`, local: '本地分支', remotes: '远程分支',
   install: '安装', switch: '切换', resume: '返回分支', restore: '还原', cancel: '取消',
+  installRecordFailed: '无法保存安装时间。',
+  jobReceiptFailed: '无法保存任务结果。',
   confirm: {
     install: '要将当前分支更新到此版本吗？',
     switch: '要切换到此远程分支吗？',

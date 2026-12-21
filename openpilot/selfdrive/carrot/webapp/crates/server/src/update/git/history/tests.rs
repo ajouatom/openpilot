@@ -83,7 +83,13 @@ fn oldest_search_result_restores_even_when_the_commit_clock_went_backwards() {
         key: String::new(),
     };
     let repository = super::super::repository_id(&repo.0).unwrap();
-    let result = super::super::apply(&repo.0, &repo.0.join("test.lock"), &change, repository);
+    let result = super::super::apply(
+        &repo.0,
+        &repo.0.join("test.lock"),
+        &change,
+        repository,
+        None,
+    );
     assert_eq!(result.outcome, GitOutcome::Applied);
     assert_eq!(repo.revision("HEAD"), target);
     assert_eq!(repo.revision("main"), change.head);

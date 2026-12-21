@@ -28,11 +28,24 @@ export class HistoryConflict extends Error {}
 
 export type Selection = Omit<GitChange, 'key'>;
 
+function matchesSelection(selection: Selection, response: GitResult) {
+  if (response.head !== selection.target) return false;
+  if (selection.action === 'restore') return response.branch === null;
+  if (!response.branch) return false;
+  switch (selection.action) {
+    case 'install': return response.branch === selection.branch;
+    case 'resume': return response.branch === selection.name;
+    case 'switch': return response.branch === selection.name?.match(/^[^/]+\/(.+)$/)?.[1];
+  }
+}
+
 export function createUpdateSource(features: () => Capabilities | undefined) {
   const [report, setReport] = createSignal<UpdateReport>();
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
-  const [outcome, setOutcome] = createSignal<GitOutcome | 'applying'>();
+  const [change, setChange] = createSignal<{
+    outcome: GitOutcome | 'applying'; installRecordFailed?: boolean; jobReceiptFailed?: boolean;
+  }>();
   const supported = () => supportsFeature(features(), 'update_status');
   const canCheck = () => supportsFeature(features(), 'check_update');
   const canApply = () => supportsFeature(features(), 'apply_update');
@@ -64,7 +77,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     if (active || !supported() || (remote && !canCheck())) return;
     const controller = active = new AbortController();
     setBusy(true);
-    if (!result) setOutcome(undefined);
+    if (!result) setChange(undefined);
     if (!remote && !result) setFailed(false);
     try {
       // Ordinary status reads bypass the writer. A lost write reply needs a barrier.
@@ -90,7 +103,11 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     } finally {
       if (active === controller) {
         active = undefined;
-        setOutcome(result);
+        setChange(result && {
+          outcome: result,
+          installRecordFailed: expected?.install_record === 'failed',
+          jobReceiptFailed: expected?.job_receipt === 'failed',
+        });
         setBusy(false);
       }
     }
@@ -101,14 +118,14 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     if (active || !canApply() || !data || failed() || selection.head !== data.head || selection.branch !== data.branch) return;
     const controller = active = new AbortController();
     setBusy(true);
-    setOutcome('applying');
+    setChange({ outcome: 'applying' });
     let result: GitOutcome = 'unknown';
     let response: GitResult | undefined;
     try {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
       response = await apiJson('post', applyPath, { signal: controller.signal, body: { ...selection, key }, timeoutMs: 180_000 });
       if (outcomes.includes(response.outcome)) result = response.outcome;
-      if ((result === 'applied' || result === 'unchanged') && response.head !== selection.target) result = 'unknown';
+      if ((result === 'applied' || result === 'unchanged') && !matchesSelection(selection, response)) result = 'unknown';
     } catch {
       // A lost reply cannot tell us whether the checkout finished. Never replay a write.
     } finally {
@@ -124,7 +141,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     setReport(undefined);
     setFailed(false);
     setBusy(false);
-    setOutcome(undefined);
+    setChange(undefined);
     void load(false);
     return () => {
       active?.abort();
@@ -132,7 +149,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     };
   });
 
-  return { report, busy, state, count, canCheck, canApply, outcome, apply, paged, history,
+  return { report, busy, state, count, canCheck, canApply, change, apply, paged, history,
     retry: () => load(false), check: () => void load(true) };
 }
 

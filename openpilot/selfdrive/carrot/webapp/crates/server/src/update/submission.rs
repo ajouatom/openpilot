@@ -5,12 +5,35 @@ use carrot_platform::StateFiles;
 use carrot_protocol::{
     ErrorCode,
     jobs::{Job, JobKind, JobStatus},
-    update::{GitAction, GitChange, GitOutcome, GitResult},
+    update::{GitAction, GitChange, GitOutcome, GitRecord, GitResult},
 };
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use tokio::sync::oneshot;
 
 type Completion = oneshot::Sender<Result<GitResult, ErrorCode>>;
+
+fn job_status(outcome: GitOutcome) -> JobStatus {
+    match outcome {
+        GitOutcome::Applied | GitOutcome::Unchanged => JobStatus::Succeeded,
+        GitOutcome::Unknown => JobStatus::Interrupted,
+        _ => JobStatus::Failed,
+    }
+}
+
+// Older receipts only contain the outcome. Never infer a timestamp write
+// from a past install or from git.json, which may reflect a later job.
+fn decode_receipt(value: &str, action: GitAction) -> Option<(GitOutcome, GitRecord)> {
+    if let Ok(outcome) = serde_json::from_str(value) {
+        let record = match (action, outcome) {
+            // Older servers also used Unknown when a timestamp write failed.
+            (GitAction::Install, GitOutcome::Applied | GitOutcome::Unknown) => GitRecord::Unknown,
+            _ => GitRecord::NotRequired,
+        };
+        return Some((outcome, record));
+    }
+    serde_json::from_str(value).ok()
+}
 
 impl Updates {
     pub(crate) fn accepts_jobs(&self) -> bool {
@@ -52,7 +75,7 @@ impl Updates {
             tokio::spawn(async move {
                 let work = service.run(&service.operation, move |updates| {
                     if submitted.created {
-                        updates.execute(job_id, &request, repository)
+                        updates.execute(job_id, &request, repository, None)
                     } else {
                         // The first worker may have finished while this request waited.
                         let current = updates
@@ -112,12 +135,17 @@ impl Updates {
     }
 
     // The scheduler already owns the operation queue and always creates a fresh key.
-    pub(super) fn apply(&self, id: u64, request: &GitChange) -> Result<GitResult, ErrorCode> {
-        let (submitted, repository) = self.admit(id, request)?;
+    pub(super) fn apply_automatic(
+        &self,
+        request: &GitChange,
+    ) -> Result<(GitResult, [u8; 32]), ErrorCode> {
+        let policy = self.data.as_deref().ok_or(ErrorCode::Unavailable)?;
+        let (submitted, repository) = self.admit(0, request)?;
         if !submitted.created {
             return Err(ErrorCode::Conflict);
         }
-        self.execute(submitted.job.job_id, request, repository)
+        let result = self.execute(submitted.job.job_id, request, repository, Some(policy))?;
+        Ok((result, repository))
     }
 
     fn execute(
@@ -125,36 +153,38 @@ impl Updates {
         job_id: String,
         request: &GitChange,
         repository: [u8; 32],
+        auto_policy: Option<&Path>,
     ) -> Result<GitResult, ErrorCode> {
         let lock = self.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
         *self.checked.lock().map_err(|_| ErrorCode::Unavailable)? = None;
         self.jobs
             .start_bound(&job_id)
             .map_err(|_| ErrorCode::Unavailable)?;
-        let mut result = git::apply(&self.root, lock, request, repository);
+        let mut result = git::apply(&self.root, lock, request, repository, auto_policy);
         if result.outcome == GitOutcome::Applied
             && request.action == GitAction::Install
             && let Some(data) = &self.data
-            && now()
-                .and_then(|ts| {
-                    StateFiles::open(data)
-                        .and_then(|f| f.record_git_install(ts))
-                        .map_err(|_| ErrorCode::Unavailable)
-                })
-                .is_err()
         {
-            // Keep the observed position, but never promise a saved timestamp or arm a reboot.
-            result.outcome = GitOutcome::Unknown;
+            result.install_record = match now().and_then(|ts| {
+                StateFiles::open(data)
+                    .and_then(|f| f.record_git_install(ts))
+                    .map_err(|_| ErrorCode::Unavailable)
+            }) {
+                Ok(()) => GitRecord::Saved,
+                Err(_) => GitRecord::Failed,
+            };
         }
-        let status = match result.outcome {
-            GitOutcome::Applied | GitOutcome::Unchanged => JobStatus::Succeeded,
-            GitOutcome::Unknown => JobStatus::Interrupted,
-            _ => JobStatus::Failed,
+        // The private receipt is capped at 64 printable bytes. Commit it with
+        // the counts so an interrupted worker cannot manufacture a success.
+        let status = job_status(result.outcome);
+        let receipt = serde_json::to_string(&(result.outcome, result.install_record));
+        result.job_receipt = if receipt
+            .is_ok_and(|value| self.jobs.finish_bound(&job_id, status, Some(value)).is_ok())
+        {
+            GitRecord::Saved
+        } else {
+            GitRecord::Failed
         };
-        let receipt = serde_json::to_string(&result.outcome).ok();
-        if self.jobs.finish_bound(&job_id, status, receipt).is_err() {
-            result.outcome = GitOutcome::Unknown;
-        }
         result.job_id = Some(job_id);
         Ok(result)
     }
@@ -169,7 +199,8 @@ impl Updates {
             .receipt(&job.job_id)
             .ok()
             .flatten()
-            .and_then(|value| serde_json::from_str(&value).ok());
+            .and_then(|value| decode_receipt(&value, request.action))
+            .filter(|(outcome, _)| job_status(*outcome) == job.status);
         let expected = match request.action {
             GitAction::Install => request.branch.as_deref(),
             GitAction::Switch => request
@@ -180,22 +211,25 @@ impl Updates {
             GitAction::Resume => request.name.as_deref(),
         };
         // A past success is not evidence that its target is still installed.
-        let outcome = match (job.status, stored) {
-            (
-                JobStatus::Succeeded,
-                Some(outcome @ (GitOutcome::Applied | GitOutcome::Unchanged)),
-            ) if head.as_ref() == Some(&request.target) && branch.as_deref() == expected => outcome,
-            (JobStatus::Failed, Some(GitOutcome::Applied | GitOutcome::Unchanged)) => {
-                GitOutcome::Unknown
+        let (outcome, install_record, job_receipt) = match stored {
+            Some((outcome, record)) => {
+                let stale = job.status == JobStatus::Succeeded
+                    && (head.as_ref() != Some(&request.target) || branch.as_deref() != expected);
+                (
+                    if stale { GitOutcome::Unknown } else { outcome },
+                    record,
+                    GitRecord::Saved,
+                )
             }
-            (JobStatus::Failed, Some(outcome)) => outcome,
-            _ => GitOutcome::Unknown,
+            None => (GitOutcome::Unknown, GitRecord::Unknown, GitRecord::Unknown),
         };
         GitResult {
             outcome,
             head,
             branch,
             job_id: Some(job.job_id),
+            install_record,
+            job_receipt,
         }
     }
 }

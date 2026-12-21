@@ -15,7 +15,8 @@ const version = (...parts: (string | null | undefined)[]) => parts.filter(Boolea
 export function UpdateView(props: {
   source: UpdateSource; locale: Locale; features: Capabilities | undefined; advanced: boolean;
 }) {
-  const { report, busy, state, canCheck, canApply, retry, check, outcome } = props.source;
+  const { report, busy, state, canCheck, canApply, retry, check, change } = props.source;
+  const outcome = () => change()?.outcome;
   const t = () => labels[props.locale];
   const [panel, setPanel] = createSignal<Panel>();
   const [selection, setSelection] = createSignal<Selection>();
@@ -61,6 +62,8 @@ export function UpdateView(props: {
                 <Show when={outcome() !== 'applying' && outcome()}>{value =>
                   <p>{t().result[value()]}</p>
                 }</Show>
+                <Show when={change()?.installRecordFailed}><p>{t().installRecordFailed}</p></Show>
+                <Show when={change()?.jobReceiptFailed}><p>{t().jobReceiptFailed}</p></Show>
                 <p class="cw-supporting-text">{stamp()}</p>
               </div>
               <div class="device-update__actions">

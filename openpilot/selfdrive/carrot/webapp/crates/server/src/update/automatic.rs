@@ -1,9 +1,9 @@
 //! Host-driven automatic update policy. No timer, power command or device I/O
 //! starts when a router is assembled. The scheduler owns sampling and actuation.
-use super::Updates;
+use super::{Updates, git};
 use carrot_protocol::{
     ErrorCode,
-    update::{GitAction, GitChange, GitOutcome, GitResult, RebootMode, UpdateState},
+    update::{GitAction, GitChange, GitOutcome, GitRecord, GitResult, RebootMode, UpdateState},
 };
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ pub enum AutoCheck {
 struct Pending {
     head: String,
     branch: String,
+    repository: [u8; 32],
     mode: RebootMode,
     since: Option<Instant>,
 }
@@ -45,19 +46,31 @@ impl AutomaticUpdates {
     /// One scheduled attempt. Never derive an install target from the cached badge.
     pub async fn check(&mut self) -> Result<AutoCheck, ErrorCode> {
         let requested = Instant::now();
-        let (check, mode) = self
+        // A canceled check or an uncertain result invalidates the prior decision.
+        let previous = self.pending.take();
+        let (check, pending) = self
             .updates
             .run(&self.updates.operation, move |updates| {
                 if !updates.policy()?.auto_update_git_pull {
-                    return Ok((AutoCheck::Disabled, RebootMode::Off));
+                    return Ok((AutoCheck::Disabled, None));
                 }
                 let report = updates.read(Some(requested))?;
-                if report.state != UpdateState::Available {
-                    return Ok((AutoCheck::Compared(report.state), RebootMode::Off));
-                }
                 let policy = updates.policy()?;
                 if !policy.auto_update_git_pull {
-                    return Ok((AutoCheck::Disabled, RebootMode::Off));
+                    return Ok((AutoCheck::Disabled, None));
+                }
+                if report.state != UpdateState::Available {
+                    let mut pending = previous.filter(|p| {
+                        report.state == UpdateState::Current
+                            && report.head == p.head
+                            && report.branch.as_ref() == Some(&p.branch)
+                            && policy.auto_update_reboot == p.mode
+                    });
+                    if let Some(pending) = &mut pending {
+                        // No continuous samples were available during the remote check.
+                        pending.since = None;
+                    }
+                    return Ok((AutoCheck::Compared(report.state), pending));
                 }
                 let key = getrandom::u64().map_err(|_| ErrorCode::Unavailable)?;
                 let request = GitChange {
@@ -68,28 +81,30 @@ impl AutomaticUpdates {
                     name: report.upstream,
                     key: format!("{key:016x}"),
                 };
-                let result = updates.apply(0, &request)?;
-                Ok((AutoCheck::Finished(result), policy.auto_update_reboot))
-            })
-            .await?;
-
-        match &check {
-            AutoCheck::Finished(result) if result.outcome == GitOutcome::Applied => {
-                self.pending = result
-                    .head
-                    .clone()
-                    .zip(result.branch.clone())
-                    .filter(|_| mode != RebootMode::Off)
-                    .map(|(head, branch)| Pending {
-                        head,
+                let (result, repository) = updates.apply_automatic(&request)?;
+                let mode = policy.auto_update_reboot;
+                let pending = if result.outcome == GitOutcome::Applied
+                    && result.install_record == GitRecord::Saved
+                    && result.job_receipt == GitRecord::Saved
+                    && result.head.as_ref() == Some(&request.target)
+                    && result.branch == request.branch
+                    && mode != RebootMode::Off
+                    && updates.policy() == Ok(policy)
+                {
+                    request.branch.map(|branch| Pending {
+                        head: request.target,
                         branch,
+                        repository,
                         mode,
                         since: None,
-                    });
-            }
-            AutoCheck::Disabled => self.pending = None,
-            _ => {}
-        }
+                    })
+                } else {
+                    None
+                };
+                Ok((AutoCheck::Finished(result), pending))
+            })
+            .await?;
+        self.pending = pending;
         Ok(check)
     }
 
@@ -100,12 +115,11 @@ impl AutomaticUpdates {
         signals: RebootSignals,
         at: Instant,
     ) -> Result<Option<String>, ErrorCode> {
-        let Some(pending) = self.pending.as_mut() else {
+        let Some(mut pending) = self.pending.take() else {
             return Ok(None);
         };
         // Do not carry a vehicle sample across a queued network operation.
         let Ok(operation) = self.updates.operation.clone().try_lock_owned() else {
-            pending.since = None;
             return Ok(None);
         };
         let disengaged = signals.engaged == Some(false);
@@ -122,31 +136,41 @@ impl AutomaticUpdates {
             }
         };
         let updates = self.updates.clone();
-        let observed = tokio::task::spawn_blocking(move || {
+        let (waiting, decision) = tokio::task::spawn_blocking(move || {
             let _operation = operation;
-            let report = ready.then(|| updates.read(None)).transpose()?;
-            Ok((report, updates.policy()?))
+            // Use the live checkout under the launcher's lock, never a cached
+            // comparison. Failures and canceled observations consume the intent.
+            let _lock = if ready {
+                let path = updates.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
+                match git::verified_checkout(
+                    &updates.root,
+                    path,
+                    pending.repository,
+                    &pending.head,
+                    &pending.branch,
+                ) {
+                    Ok(lock) => Some(lock),
+                    Err(GitOutcome::Busy | GitOutcome::Conflict | GitOutcome::Dirty) => {
+                        return Ok((None, None));
+                    }
+                    Err(_) => return Err(ErrorCode::Unavailable),
+                }
+            } else {
+                None
+            };
+            let policy = updates.policy()?;
+            if !policy.auto_update_git_pull || policy.auto_update_reboot != pending.mode {
+                return Ok((None, None));
+            }
+            if ready {
+                Ok((None, Some(pending.head)))
+            } else {
+                Ok((Some(pending), None))
+            }
         })
         .await
-        .unwrap_or(Err(ErrorCode::Unavailable));
-        let (report, policy) = match observed {
-            Ok(pair) => pair,
-            Err(error) => {
-                pending.since = None;
-                return Err(error);
-            }
-        };
-        if !policy.auto_update_git_pull || policy.auto_update_reboot != pending.mode {
-            self.pending = None;
-            return Ok(None);
-        }
-        let Some(report) = report else {
-            return Ok(None);
-        };
-        Ok(self
-            .pending
-            .take()
-            .filter(|p| report.head == p.head && report.branch.as_ref() == Some(&p.branch))
-            .map(|p| p.head))
+        .map_err(|_| ErrorCode::Unavailable)??;
+        self.pending = waiting;
+        Ok(decision)
     }
 }

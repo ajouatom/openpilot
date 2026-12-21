@@ -108,6 +108,8 @@ async fn lost_acceptance_is_recovered_during_install_and_after_restart() {
     let result = send(&app, apply::post(&body), StatusCode::OK).await;
     assert_eq!(result["job_id"], job["job_id"]);
     assert_eq!(result["outcome"], "applied");
+    assert_eq!(result["install_record"], "saved");
+    assert_eq!(result["job_receipt"], "saved");
     assert_eq!(result["head"], body["target"]);
     // A historical success must not claim a later checkout is the requested target.
     commit(&f.repo, "local", "changed after installation");
@@ -115,6 +117,8 @@ async fn lost_acceptance_is_recovered_during_install_and_after_restart() {
     let stale = send(&app, apply::post(&body), StatusCode::OK).await;
     assert_eq!(stale["job_id"], job["job_id"]);
     assert_eq!(stale["outcome"], "unknown");
+    assert_eq!(stale["install_record"], "saved");
+    assert_eq!(stale["job_receipt"], "saved");
     assert_eq!(stale["head"], later);
     for (field, other) in [
         ("action", json!("switch")),
@@ -204,7 +208,10 @@ async fn failed_acceptance_prevents_execution_and_failed_completion_stays_unconf
         fs::create_dir(&staging).unwrap();
         f.release_upload();
     });
-    assert_eq!(result["outcome"], "unknown");
+    assert_eq!(result["outcome"], "applied");
+    assert_eq!(result["install_record"], "saved");
+    assert_eq!(result["job_receipt"], "failed");
+    assert_eq!(result["branch"], body["branch"]);
     assert_eq!(result["head"], body["target"]);
     assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), body["target"]);
     drop(app);
@@ -215,4 +222,47 @@ async fn failed_acceptance_prevents_execution_and_failed_completion_stays_unconf
     assert_eq!(replay["status"], "interrupted");
     assert_eq!(replay["succeeded"], 0);
     assert_eq!(replay["failed"], 0);
+    let observed = send(&app, apply::post(&body), StatusCode::OK).await;
+    assert_eq!(observed["job_id"], result["job_id"]);
+    assert_eq!(observed["head"], body["target"]);
+    for field in ["outcome", "install_record", "job_receipt"] {
+        assert_eq!(observed[field], "unknown");
+    }
+}
+
+#[tokio::test]
+async fn timestamp_failure_survives_restart_without_retrying_the_write() {
+    let f = Fixture::writable();
+    commit(&f.remote, "1.1", "incoming");
+    let body = apply::install(&f.check().await);
+    let app = f.durable_router(true);
+    let state = f.root.join("state/git.json");
+    fs::create_dir_all(&state).unwrap();
+    let result = send(&app, apply::post(&body), StatusCode::OK).await;
+    assert_eq!(result["outcome"], "applied");
+    assert_eq!(result["head"], body["target"]);
+    assert_eq!(result["branch"], body["branch"]);
+    assert_eq!(result["install_record"], "failed");
+    assert_eq!(result["job_receipt"], "saved");
+    assert_eq!(jobs(&app).await[0]["status"], "succeeded");
+    drop(app);
+    fs::remove_dir(&state).unwrap();
+    let app = f.durable_router(true);
+    assert_eq!(send(&app, apply::post(&body), StatusCode::OK).await, result);
+    assert!(!state.exists());
+    drop(app);
+
+    // A legacy job recorded only the checkout result. Do not treat that as
+    // evidence the install timestamp was written or issue a new write.
+    let path = f.root.join("jobs/jobs-v1.json");
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    ledger["entries"][0]["receipt"] = json!(r#""applied""#);
+    fs::write(path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+    let app = f.durable_router(true);
+    let legacy = send(&app, apply::post(&body), StatusCode::OK).await;
+    assert_eq!(legacy["job_id"], result["job_id"]);
+    assert_eq!(legacy["outcome"], "applied");
+    assert_eq!(legacy["install_record"], "unknown");
+    assert_eq!(legacy["job_receipt"], "saved");
+    assert!(!state.exists());
 }

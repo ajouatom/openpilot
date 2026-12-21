@@ -117,14 +117,44 @@ pub enum GitOutcome {
     Unknown,
 }
 
+/// A write to the configured store. A failed write may have reached disk
+/// without a successful sync. Unknown includes receipts from older servers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GitRecord {
+    NotRequired,
+    Saved,
+    Failed,
+    Unknown,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct GitResult {
+    /// Checkout result, independent of subsequent writes.
     pub outcome: GitOutcome,
     /// Observed after the operation, including on failure.
     pub head: Option<String>,
     pub branch: Option<String>,
     pub job_id: Option<String>,
+    /// Installation timestamp and success flag in git.json.
+    pub install_record: GitRecord,
+    /// Completion receipt in the configured job store.
+    pub job_receipt: GitRecord,
+}
+
+impl GitResult {
+    pub fn new(outcome: GitOutcome) -> Self {
+        Self {
+            outcome,
+            head: None,
+            branch: None,
+            job_id: None,
+            install_record: GitRecord::NotRequired,
+            job_receipt: GitRecord::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

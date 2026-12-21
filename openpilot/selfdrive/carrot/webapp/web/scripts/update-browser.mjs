@@ -33,14 +33,14 @@ export function updateTrial() {
   const commits = () => archive.slice(archive.findIndex(item => item.hash === head));
   let generation = 0;
   const cursor = offset => generation.toString(16).padStart(32, '0') + offset.toString(16).padStart(32, '0');
-  let lostReply = false;
+  let afterChange = false;
   let policy = { auto_update_git_pull: false, auto_update_reboot: 'off' };
   return {
     features: ['update_status', 'check_update'], checks: 0, outcome: 'available',
     actions: [], searches: [], policyWrites: [], reads: 0, legacyPages: false, conflict: false,
     async respond(route, pathname) {
       const request = route.request();
-      assert.equal(new URL(request.url()).search, lostReply && pathname === path ? '?after_change=true' : '');
+      assert.equal(new URL(request.url()).search, afterChange && pathname === path ? '?after_change=true' : '');
       if (pathname === path + '/policy') {
         assert.ok(this.features.includes('update_policy'));
         if (request.method() === 'GET') return route.fulfill({ json: policy });
@@ -82,27 +82,25 @@ export function updateTrial() {
         assert.match(key, /^[a-f0-9]{16}$/);
         assert.ok(!keys.has(key), 'each confirmed action needs a fresh key');
         keys.add(key);
-        const { action, target, name, outcome, hold } = this.expected;
+        const { action, target, name, outcome, hold, loseReply, wrongBranch, install_record, job_receipt } = this.expected;
         assert.deepEqual({ name: null, branch: null, ...body }, { action, head, branch, target, name });
         this.actions.push(action);
         await hold;
         if (outcome === 'applied') {
           head = target;
-          branch = { install: branch, switch: feature, restore: null, resume: name }[action];
+          branch = wrongBranch ? 'unexpected' : { install: branch, switch: feature, restore: null, resume: name }[action];
           if (branch) local.set(branch, head);
           this.outcome = branch ? 'current' : 'detached';
-          if (this.expected.loseReply) {
-            lostReply = true;
-            return route.abort('connectionreset');
-          }
+          afterChange = !!(loseReply || wrongBranch);
+          if (loseReply) return route.abort('connectionreset');
         }
-        return route.fulfill({ json: { outcome, head, branch, job_id: null } });
+        return route.fulfill({ json: { outcome, head, branch, job_id: null, install_record, job_receipt } });
       }
       const check = pathname === path + '/check';
       if (!check) {
         assert.equal(pathname, path);
         this.reads++;
-        lostReply = false;
+        afterChange = false;
       }
       assert.equal(request.postData(), null);
       if (check) this.checks++;
@@ -281,16 +279,22 @@ async function checkActions(page, trial, t, activate, layout) {
     await confirm.getByText(t.confirm[action]).waitFor();
     await confirm.locator('[title="' + target + '"]').waitFor();
   };
-  const outcome = value => page.locator('.device-update[data-outcome="' + value + '"]').getByText(t.result[value]).waitFor();
+  const outcome = async (value, ...warnings) => {
+    const status = page.locator('.device-update[data-outcome="' + value + '"] .device-update__summary [role=status]');
+    await status.getByText(t.result[value]).waitFor();
+    for (const text of [t.installRecordFailed, t.jobReceiptFailed]) {
+      assert.equal(await status.getByText(text, { exact: true }).count(), Number(warnings.includes(text)), text);
+    }
+  };
   const installed = hash => panel.locator('.device-update__versions dd:first-of-type[title="' + hash + '"]').waitFor();
-  const apply = async (opener, action, name, target, loseReply = false) => {
+  const apply = async (opener, action, name, target, options = {}) => {
     await activate(opener);
     await review(action, target);
-    trial.expected = { action, name, target, outcome: 'applied', loseReply };
+    trial.expected = { action, name, target, outcome: 'applied', ...options };
     await activate(submit);
     await confirm.waitFor({ state: 'hidden' });
     await installed(target);
-    await outcome(loseReply ? 'unknown' : 'applied');
+    await outcome(options.loseReply || options.wrongBranch ? 'unknown' : 'applied');
   };
   const check = panel.locator('.device-update__check');
   const install = panel.locator('.device-update__install');
@@ -301,16 +305,19 @@ async function checkActions(page, trial, t, activate, layout) {
   await page.keyboard.press('Enter');
   await confirm.waitFor({ state: 'hidden' });
   assert.deepEqual(trial.actions, []);
-  trial.expected = { action: 'install', name: upstream, target: changes[0].hash, outcome: 'dirty' };
+  trial.expected = { action: 'install', name: upstream, target: changes[0].hash, outcome: 'dirty',
+    install_record: 'not_required', job_receipt: 'failed' };
   await activate(install);
   await activate(submit);
-  await outcome('dirty');
+  await outcome('dirty', t.jobReceiptFailed);
   await installed(history[0].hash);
   await layout('update-dirty');
 
   // Hold the request until the browser actually shows pending state.
   const gate = Promise.withResolvers();
-  trial.expected = { ...trial.expected, outcome: 'applied', hold: gate.promise };
+  const bothFailed = page.viewportSize().width === 320;
+  trial.expected = { ...trial.expected, outcome: 'applied', hold: gate.promise,
+    install_record: 'failed', job_receipt: bothFailed ? 'failed' : 'saved' };
   await activate(check);
   await activate(install);
   await activate(submit);
@@ -331,7 +338,7 @@ async function checkActions(page, trial, t, activate, layout) {
   assert.equal(trial.searches.at(-1).head, changes[0].hash);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await outcome('applied');
+  await outcome('applied', t.installRecordFailed, ...(bothFailed ? [t.jobReceiptFailed] : []));
   await installed(changes[0].hash);
   await layout('update-applied');
 
@@ -390,8 +397,9 @@ async function checkActions(page, trial, t, activate, layout) {
   await activate(branches);
   await rows.locator('.device-update__resume').first().waitFor();
   await layout('update-resume');
+  // Even matching write and status replies cannot confirm a different branch at the requested hash.
   await apply(rows.filter({ hasText: feature }).locator('.device-update__resume'), 'resume', feature, history[1].hash,
-    page.viewportSize().width === 320);
+    { loseReply: page.viewportSize().width === 320, wrongBranch: page.viewportSize().width === 844 });
   await page.locator('.device-update[data-state="current"]').waitFor();
   assert.deepEqual(trial.actions, ['install', 'install', 'switch', 'restore', 'resume']);
 }

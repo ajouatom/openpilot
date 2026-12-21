@@ -5,7 +5,7 @@ mod command;
 mod history;
 mod scratch;
 mod snapshot;
-pub(super) use apply::apply;
+pub(super) use apply::{apply, verified_checkout};
 pub(super) use history::history;
 pub(super) use snapshot::{Fingerprint, fingerprint, position, repository_id};
 

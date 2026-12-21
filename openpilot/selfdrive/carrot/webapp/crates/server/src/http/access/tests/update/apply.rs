@@ -2,6 +2,8 @@ use super::*;
 use crate::http::{APPLY_UPDATE, UPDATE_POLICY};
 use rustix::fs::{FlockOperation, flock};
 
+mod preparation;
+
 fn change(report: &Value, action: &str, name: &Value, target: &Value) -> Value {
     json!({
         "action": action, "head": report["head"], "branch": report["branch"],
@@ -284,4 +286,26 @@ async fn policy_round_trip_keeps_private_settings_out_of_responses_and_intact_on
     let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert_eq!(saved["web_upload_url"], "private");
     assert_eq!(saved["web_language"], "ko");
+}
+
+#[tokio::test]
+async fn blocked_new_branch_does_not_expand_single_branch_fetch_or_replace_ignored_files() {
+    let f = Fixture::checkout(true, true);
+    let specs = || git(&f.repo, &["config", "--get-all", "remote.mirror.fetch"]);
+    let original = specs();
+    git(&f.remote, &["switch", "-c", "other"]);
+    fs::write(f.remote.join("notes"), "remote").unwrap();
+    git(&f.remote, &["add", "notes"]);
+    commit(&f.remote, "2.0", "other");
+    fs::write(f.repo.join(".git/info/exclude"), "notes\n").unwrap();
+    fs::write(f.repo.join("notes"), "local").unwrap();
+    let report = f.check().await;
+    let target = json!(git(&f.remote, &["rev-parse", "HEAD"]));
+    let body = change(&report, "switch", &json!("mirror/other"), &target);
+    let result = f.apply(&body, "conflict").await;
+    assert_eq!(result["branch"], report["branch"]);
+    assert_eq!(result["head"], report["head"]);
+    assert_eq!(fs::read(f.repo.join("notes")).unwrap(), b"local");
+    assert_eq!(specs(), original);
+    assert_eq!(git(&f.repo, &["branch", "--list", "other"]), "");
 }

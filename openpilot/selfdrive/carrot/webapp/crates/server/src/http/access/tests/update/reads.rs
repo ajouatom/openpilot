@@ -5,13 +5,24 @@ impl Fixture {
     // Gate the real file transport in this checkout only. Dropping the fixture
     // also removes the hold file if an assertion fails before release.
     pub(super) fn pause_upload(&self) {
+        self.pause_upload_after(0);
+    }
+
+    // A scheduled installation first checks the configured remote, then
+    // verifies the advertised tip again after downloading it privately.
+    pub(super) fn pause_upload_after(&self, skip: usize) {
         fs::write(self.repo.join(".git/hold"), "").unwrap();
         fs::write(
             self.repo.join(".git/upload"),
-            r#"echo x >> .git/calls
-while test -f .git/hold; do sleep 0.01; done
+            format!(
+                r#"echo x >> .git/calls
+if test "$(wc -l < .git/calls)" -gt {skip}; then
+  touch .git/paused
+  while test -f .git/hold; do sleep 0.01; done
+fi
 exec git-upload-pack "$@"
 "#,
+            ),
         )
         .unwrap();
         git(
@@ -22,7 +33,7 @@ exec git-upload-pack "$@"
 
     pub(super) async fn wait_for_upload(&self) {
         timeout(Duration::from_secs(4), async {
-            while !self.repo.join(".git/calls").exists() {
+            while !self.repo.join(".git/paused").exists() {
                 sleep(Duration::from_millis(10)).await;
             }
         })

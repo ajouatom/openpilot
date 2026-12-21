@@ -1,11 +1,23 @@
-use super::{Checked, Checkout, GitAction, GitChange, GitOutcome};
+use super::{Checked, Checkout, GitAction, GitChange, GitOutcome, Prepared};
 use crate::update::git::REFS;
+use std::path::Path;
 
 #[derive(PartialEq)]
 pub(super) struct Branch {
     pub hash: String,
     upstream: String,
     tracking: String,
+}
+
+fn check_policy(auto_policy: Option<&Path>) -> Checked<()> {
+    if let Some(path) = auto_policy
+        && !crate::update::policy(path, None)
+            .map_err(|_| GitOutcome::Failed)?
+            .auto_update_git_pull
+    {
+        return Err(GitOutcome::Conflict);
+    }
+    Ok(())
 }
 
 impl Checkout<'_> {
@@ -32,16 +44,14 @@ impl Checkout<'_> {
         Ok(None)
     }
 
-    pub(super) fn update(&self, request: &GitChange, name: &str) -> Checked<String> {
+    pub(super) fn update(
+        &self,
+        request: &GitChange,
+        name: &str,
+        prepared: &Prepared,
+        auto_policy: Option<&Path>,
+    ) -> Checked<String> {
         let (remote, branch) = name.split_once('/').ok_or(GitOutcome::Conflict)?;
-        if remote.is_empty()
-            || remote.starts_with(['.', '-'])
-            || remote.contains([':', '@', '\\'])
-            || self.local(&["remote", "get-url", "--", remote]).is_err()
-        {
-            return Err(GitOutcome::Conflict);
-        }
-        self.validate_branch(branch)?;
         let current = request.branch.as_deref().ok_or(GitOutcome::Conflict)?;
         // An install respects a differently named upstream. Only an explicit
         // switch selects a new local name.
@@ -59,18 +69,22 @@ impl Checkout<'_> {
             _ => return Err(GitOutcome::Conflict),
         };
         let target = request.target.as_str();
-        self.fetch(remote, branch, &tracking, target, existing.is_none())?;
+        let prior = self.tracking_tip(&tracking)?;
+        check_policy(auto_policy)?;
+        prepared.import(self, target)?;
         if let Some(b) = &existing {
             self.ancestor(&b.hash, target)?;
         }
-        // A network transfer can take time. Recheck both sides before making
-        // any change to the active checkout.
+        // The local import can take time. Recheck before publishing any ref.
         self.clean()?;
         if self.position()? != (request.head.clone(), request.branch.clone())
             || self.branch(local)? != existing
         {
             return Err(GitOutcome::Conflict);
         }
+        check_policy(auto_policy)?;
+        self.local(&["update-ref", "--no-deref", &tracking, target, &prior])
+            .map_err(|_| GitOutcome::Conflict)?;
         if let Some(b) = existing {
             if local != current {
                 self.switch(&["--", local])?;
@@ -94,14 +108,8 @@ impl Checkout<'_> {
             {
                 // A local file can block the second step of a branch change.
                 // Return to the original branch only if neither tip has moved.
-                if local != current
-                    && self.clean().is_ok()
-                    && self.position()? == (b.hash, Some(local.to_owned()))
-                    && self
-                        .branch(current)?
-                        .is_some_and(|old| old.hash == request.head)
-                {
-                    self.switch(&["--", current])?;
+                if local != current {
+                    self.return_if_unchanged(request, local, &b.hash)?;
                 }
                 return Err(GitOutcome::Conflict);
             }
@@ -111,13 +119,25 @@ impl Checkout<'_> {
             let specs = self.local(&["config", "--get-all", &format!("remote.{remote}.fetch")])?;
             let exact = format!("refs/heads/{branch}:{tracking}");
             let all = format!("refs/heads/*:refs/remotes/{remote}/*");
-            if !specs.lines().any(|s| {
+            let add_mapping = !specs.lines().any(|s| {
                 let s = s.trim_start_matches('+');
                 s == exact || s == all
-            }) {
-                self.local(&["remote", "set-branches", "--add", "--", remote, branch])?;
+            });
+            // Let switch check for conflicting local files before persisting
+            // a fetch mapping in a single-branch clone.
+            let mapping = format!("remote.{remote}.fetch=+{exact}");
+            self.switch_with_mapping(
+                &["-c", local, "--track", &tracking],
+                add_mapping.then_some(&mapping),
+            )?;
+            if add_mapping
+                && self
+                    .local(&["remote", "set-branches", "--add", "--", remote, branch])
+                    .is_err()
+            {
+                self.return_if_unchanged(request, local, target)?;
+                return Err(GitOutcome::Failed);
             }
-            self.switch(&["-c", local, "--track", &tracking])?;
         }
         let installed = self.branch(local)?.ok_or(GitOutcome::Failed)?;
         if installed.upstream != name || installed.tracking != tracking || installed.hash != target
@@ -127,68 +147,42 @@ impl Checkout<'_> {
         Ok(local.to_owned())
     }
 
-    fn fetch(
-        &self,
-        remote: &str,
-        branch: &str,
-        tracking: &str,
-        target: &str,
-        new: bool,
-    ) -> Checked<()> {
-        let upstream = format!("refs/heads/{branch}");
-        let advertised = self
-            .git
-            .locked(
-                &["ls-remote", "--heads", "--", remote, &upstream],
-                true,
-                &self.lock,
-            )
-            .map_err(|_| GitOutcome::Offline)?;
-        if !advertised
-            .lines()
-            .any(|l| l.split_once('\t') == Some((target, upstream.as_str())))
+    fn return_if_unchanged(&self, request: &GitChange, local: &str, expected: &str) -> Checked<()> {
+        let current = request.branch.as_deref().ok_or(GitOutcome::Unknown)?;
+        if self.clean().is_err()
+            || self.position()? != (expected.to_owned(), Some(local.to_owned()))
+            || self
+                .branch(current)?
+                .is_none_or(|old| old.hash != request.head)
         {
-            return Err(GitOutcome::Conflict);
+            return Err(GitOutcome::Unknown);
         }
-        // Never allow a symbolic tracking ref to redirect the fetch into a local branch.
+        self.switch(&["--", current])?;
+        if self.position()? != (request.head.clone(), request.branch.clone())
+            || self.clean().is_err()
+        {
+            return Err(GitOutcome::Unknown);
+        }
+        Ok(())
+    }
+
+    fn tracking_tip(&self, tracking: &str) -> Checked<String> {
+        // A symbolic tracking ref must never redirect an update into a local branch.
         if self
             .local(&["symbolic-ref", "--quiet", "--no-recurse", tracking])
             .is_ok()
         {
             return Err(GitOutcome::Conflict);
         }
-        let spec = format!("{upstream}:{tracking}");
-        let mut args = vec![
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-auto-maintenance",
-            "--no-recurse-submodules",
-            "--no-prune",
-            "--refmap=",
-        ];
-        // A depth-limited fetch on an existing branch can sever the very
-        // ancestry needed for --ff-only. Limit only a previously absent tip.
-        if new
-            && self
-                .local(&["rev-parse", "--is-shallow-repository"])?
-                .trim()
-                == "true"
-            && self.local(&["cat-file", "-e", target]).is_err()
-        {
-            args.push("--depth=1");
-        }
-        args.extend_from_slice(&["--", remote, &spec]);
-        self.git
-            .locked(&args, true, &self.lock)
-            .map_err(|_| GitOutcome::Failed)?;
-        if self
-            .local(&["rev-parse", "--verify", &format!("{tracking}^{{commit}}")])?
-            .trim()
-            != target
-        {
-            return Err(GitOutcome::Conflict);
-        }
-        Ok(())
+        let refs = self.local(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)",
+            tracking,
+        ])?;
+        Ok(refs
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(name, hash)| (name == tracking).then(|| hash.to_owned()))
+            .unwrap_or_default())
     }
 }

@@ -1,6 +1,8 @@
 //! Serialize with the launcher and native updater. The lock is never removed or
 //! explicitly unlocked: a surviving Git child retains its copy until it exits.
+mod prepare;
 mod remote;
+use prepare::Prepared;
 
 use super::Git;
 use carrot_protocol::update::{GitAction, GitChange, GitOutcome, GitResult};
@@ -17,50 +19,96 @@ struct Checkout<'a> {
     lock: File,
 }
 
+fn checkout_lock(lock_path: &Path) -> Checked<File> {
+    let fd = open(
+        lock_path,
+        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(|_| GitOutcome::Unknown)?;
+    let lock = File::from(fd);
+    if !lock.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(GitOutcome::Unknown);
+    }
+    carrot_platform::lock_exclusive(&lock, Duration::from_millis(500)).map_err(|e| {
+        if e == rustix::io::Errno::WOULDBLOCK {
+            GitOutcome::Busy
+        } else {
+            GitOutcome::Unknown
+        }
+    })?;
+    Ok(lock)
+}
+
+// Keep the native lock through the scheduler's last policy read.
+pub(in crate::update) fn verified_checkout(
+    root: &Path,
+    lock_path: &Path,
+    repository: [u8; 32],
+    head: &str,
+    branch: &str,
+) -> Checked<File> {
+    let repo = Checkout {
+        git: Git {
+            root,
+            scratch: None,
+            deadline: Instant::now() + Duration::from_secs(6),
+        },
+        lock: checkout_lock(lock_path)?,
+    };
+    if super::repository_id(root) != Ok(repository) {
+        return Err(GitOutcome::Conflict);
+    }
+    let (actual_head, actual_branch) = repo.position()?;
+    if actual_head != head || actual_branch.as_deref() != Some(branch) {
+        return Err(GitOutcome::Conflict);
+    }
+    repo.clean()?;
+    Ok(repo.lock)
+}
+
+fn valid_branch(git: &Git<'_>, name: &str) -> bool {
+    name != "@"
+        && !name.contains("@{")
+        && git.local(&["check-ref-format", "--branch", name]).is_ok()
+}
+
 pub(in crate::update) fn apply(
     root: &Path,
     lock_path: &Path,
     request: &GitChange,
     repository: [u8; 32],
+    auto_policy: Option<&Path>,
 ) -> GitResult {
-    let mut result = GitResult {
-        outcome: GitOutcome::Unknown,
-        head: None,
-        branch: None,
-        job_id: None,
+    let mut result = GitResult::new(GitOutcome::Unknown);
+    let git = Git {
+        root,
+        scratch: None,
+        deadline: Instant::now() + Duration::from_secs(150),
     };
-    let Ok(fd) = open(
-        lock_path,
-        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::from_raw_mode(0o600),
-    ) else {
-        return result;
+    let prepared = prepare::prepare(&git, request, repository);
+    let lock = match checkout_lock(lock_path) {
+        Ok(file) => file,
+        Err(reason) => return GitResult::new(reason),
     };
-    let lock = File::from(fd);
-    if !lock.metadata().is_ok_and(|m| m.is_file()) || !root.join(".git").exists() {
+    if !root.join(".git").exists() {
         return result;
     }
-    if let Err(error) = carrot_platform::lock_exclusive(&lock, Duration::from_millis(500)) {
-        if error == rustix::io::Errno::WOULDBLOCK {
-            result.outcome = GitOutcome::Busy;
-        }
-        return result;
-    }
-    let mut repo = Checkout {
-        git: Git {
-            root,
-            scratch: None,
-            deadline: Instant::now() + Duration::from_secs(150),
-        },
-        lock,
-    };
+    let mut repo = Checkout { git, lock };
     if repo.local(&["rev-parse", "--show-prefix"]).as_deref() != Ok("\n") {
         return result;
     }
     // The job may have waited behind a remote check. A new checkout or new
     // remote at this path must not inherit a previous acceptance.
     let expected = match super::repository_id(root) {
-        Ok(current) if current == repository => repo.change(request),
+        Ok(current) if current == repository => {
+            prepared.as_ref().map_err(|e| *e).and_then(|stage| {
+                if let Some(stage) = stage {
+                    stage.verify(root)?;
+                }
+                repo.change(request, stage.as_ref(), auto_policy)
+            })
+        }
         Ok(_) => Err(GitOutcome::Conflict),
         Err(()) => Err(GitOutcome::Unknown),
     };
@@ -85,7 +133,7 @@ pub(in crate::update) fn apply(
 impl Checkout<'_> {
     fn local(&self, args: &[&str]) -> Checked<String> {
         self.git
-            .locked(args, false, &self.lock)
+            .locked(args, &self.lock)
             .map_err(|_| GitOutcome::Failed)
     }
 
@@ -140,16 +188,6 @@ impl Checkout<'_> {
         Ok(())
     }
 
-    fn validate_branch(&self, name: &str) -> Checked<()> {
-        if name == "@"
-            || name.contains("@{")
-            || self.local(&["check-ref-format", "--branch", name]).is_err()
-        {
-            return Err(GitOutcome::Conflict);
-        }
-        Ok(())
-    }
-
     fn ancestor(&self, old: &str, new: &str) -> Checked<()> {
         if self
             .git
@@ -169,18 +207,31 @@ impl Checkout<'_> {
     }
 
     fn switch(&self, args: &[&str]) -> Checked<()> {
-        let mut command = vec![
+        self.switch_with_mapping(args, None)
+    }
+
+    fn switch_with_mapping(&self, args: &[&str], mapping: Option<&str>) -> Checked<()> {
+        let mut command = Vec::new();
+        if let Some(mapping) = mapping {
+            command.extend(["-c", mapping]);
+        }
+        command.extend([
             "switch",
             "--no-recurse-submodules",
             "--no-overwrite-ignore",
             "--no-guess",
-        ];
+        ]);
         command.extend_from_slice(args);
         self.local(&command).map_err(|_| GitOutcome::Conflict)?;
         Ok(())
     }
 
-    fn change(&self, request: &GitChange) -> Checked<Option<String>> {
+    fn change(
+        &self,
+        request: &GitChange,
+        prepared: Option<&Prepared>,
+        auto_policy: Option<&Path>,
+    ) -> Checked<Option<String>> {
         let (head, branch) = self.position()?;
         let target = request.target.as_str();
         if head != request.head
@@ -194,7 +245,12 @@ impl Checkout<'_> {
         let name = request.name.as_deref();
         match request.action {
             GitAction::Install | GitAction::Switch => self
-                .update(request, name.ok_or(GitOutcome::Conflict)?)
+                .update(
+                    request,
+                    name.ok_or(GitOutcome::Conflict)?,
+                    prepared.ok_or(GitOutcome::Conflict)?,
+                    auto_policy,
+                )
                 .map(Some),
             GitAction::Restore if name.is_none() && branch.is_some() => {
                 if self.local(&["cat-file", "-t", target]).as_deref() != Ok("commit\n") {
@@ -206,7 +262,9 @@ impl Checkout<'_> {
             }
             GitAction::Resume if branch.is_none() => {
                 let name = name.ok_or(GitOutcome::Conflict)?;
-                self.validate_branch(name)?;
+                if !valid_branch(&self.git, name) {
+                    return Err(GitOutcome::Conflict);
+                }
                 let local = self.branch(name)?.ok_or(GitOutcome::Conflict)?;
                 if local.hash != target {
                     return Err(GitOutcome::Conflict);

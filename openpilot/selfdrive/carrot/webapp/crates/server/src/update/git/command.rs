@@ -9,6 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+enum Transport {
+    Local,
+    Remote,
+    Prepare { max_pack: u64 },
+    Import,
+}
+
 pub(super) struct Git<'a> {
     pub root: &'a Path,
     pub scratch: Option<(&'a Path, &'a str)>,
@@ -17,37 +24,51 @@ pub(super) struct Git<'a> {
 
 impl Git<'_> {
     pub fn local(&self, args: &[&str]) -> Result<String, ()> {
-        self.capture(args, false, None)
+        self.capture(args, Transport::Local, None)
     }
 
     pub fn remote(&self, args: &[&str]) -> Result<String, ()> {
-        self.capture(args, true, None)
+        self.capture(args, Transport::Remote, None)
     }
 
-    pub fn locked(&self, args: &[&str], network: bool, lock: &File) -> Result<String, ()> {
-        self.capture(args, network, Some(lock))
+    pub fn prepare(&self, args: &[&str], max_pack: u64) -> Result<String, ()> {
+        self.capture(args, Transport::Prepare { max_pack }, None)
+    }
+
+    pub fn import(&self, args: &[&str], lock: &File) -> Result<String, ()> {
+        self.capture(args, Transport::Import, Some(lock))
+    }
+
+    pub fn locked(&self, args: &[&str], lock: &File) -> Result<String, ()> {
+        self.capture(args, Transport::Local, Some(lock))
     }
 
     // A log walk that excludes newer commits can yield a false negative when
     // commit timestamps go backwards. Ask Git about reachability directly.
     pub fn is_ancestor(&self, old: &str, new: &str, lock: &File) -> Result<bool, ()> {
         let args = ["merge-base", "--is-ancestor", old, new];
-        match self.run(&args, false, Some(lock), 30, |_| Ok(true))? {
+        match self.run(&args, Transport::Local, Some(lock), 30, |_| Ok(true))? {
             0 => Ok(true),
             1 => Ok(false),
             _ => Err(()),
         }
     }
 
-    fn capture(&self, args: &[&str], network: bool, lock: Option<&File>) -> Result<String, ()> {
+    fn capture(
+        &self,
+        args: &[&str],
+        transport: Transport,
+        lock: Option<&File>,
+    ) -> Result<String, ()> {
         let mut output = Vec::new();
-        let seconds = match (network, lock.is_some()) {
-            (true, true) => 90,
-            (false, true) => 30,
-            (true, false) => 12,
-            (false, false) => 3,
+        let seconds = match transport {
+            Transport::Prepare { .. } => 90,
+            Transport::Remote => 12,
+            Transport::Import => 30,
+            Transport::Local if lock.is_some() => 30,
+            Transport::Local => 3,
         };
-        let code = self.run(args, network, lock, seconds, |chunk| {
+        let code = self.run(args, transport, lock, seconds, |chunk| {
             if output.len() + chunk.len() > 512 * 1024 {
                 return Err(());
             }
@@ -65,7 +86,7 @@ impl Git<'_> {
         args: &[&str],
         on_chunk: impl FnMut(&[u8]) -> Result<bool, ()>,
     ) -> Result<(), ()> {
-        match self.run(args, false, None, 15, on_chunk)? {
+        match self.run(args, Transport::Local, None, 15, on_chunk)? {
             0 => Ok(()),
             _ => Err(()),
         }
@@ -74,12 +95,18 @@ impl Git<'_> {
     fn run(
         &self,
         args: &[&str],
-        network: bool,
+        transport: Transport,
         lock: Option<&File>,
         seconds: u64,
         mut on_chunk: impl FnMut(&[u8]) -> Result<bool, ()>,
     ) -> Result<i32, ()> {
-        let mut git = Command::new("/usr/bin/git");
+        // Limit the child before Git can fork a transport or index-pack. Applying
+        // prlimit to an already-running Git process can miss its first helper.
+        let mut git = match transport {
+            Transport::Prepare { max_pack } => limited_git(max_pack),
+            Transport::Remote if self.scratch.is_some() => limited_git(16 * 1024 * 1024),
+            _ => Command::new("/usr/bin/git"),
+        };
         git.current_dir(self.root)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -89,7 +116,11 @@ impl Git<'_> {
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env(
                 "GIT_ALLOW_PROTOCOL",
-                if network { "https:ssh:git:file" } else { "" },
+                match transport {
+                    Transport::Remote | Transport::Prepare { .. } => "https:ssh:git:file",
+                    Transport::Import => "file",
+                    Transport::Local => "",
+                },
             )
             .args(["-c", "core.hooksPath=/dev/null", "-c", "credential.helper="])
             .args(args)
@@ -102,7 +133,7 @@ impl Git<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .process_group(0);
-        if !network {
+        if matches!(transport, Transport::Local | Transport::Import) {
             // Also deny protocols above for older Git versions without this switch.
             git.env("GIT_NO_LAZY_FETCH", "1");
         }
@@ -121,16 +152,6 @@ impl Git<'_> {
         }
         let mut child = git.spawn().map_err(|_| ())?;
         let result = (|| {
-            // Some servers ignore blob filters. Bound each scratch pack as well
-            // as the stdout pipe. Never change the server's own file limits.
-            #[cfg(target_os = "linux")]
-            if network && self.scratch.is_some() {
-                use rustix::process::{Pid, Resource, getrlimit, prlimit};
-                let pid = Pid::from_raw(child.id() as i32).ok_or(())?;
-                let mut limit = getrlimit(Resource::Fsize);
-                limit.current = Some(limit.current.unwrap_or(u64::MAX).min(16 * 1024 * 1024));
-                prlimit(Some(pid), Resource::Fsize, limit).map_err(|_| ())?;
-            }
             let mut stdout = child.stdout.take().ok_or(())?;
             fcntl_setfl(&stdout, OFlags::NONBLOCK).map_err(|_| ())?;
             let mut buffer = [0; 16 * 1024];
@@ -169,4 +190,23 @@ impl Git<'_> {
             None => Ok(0), // The stream consumer already has its complete page.
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn limited_git(cap: u64) -> Command {
+    use rustix::process::{Resource, getrlimit};
+    let cap = getrlimit(Resource::Fsize)
+        .current
+        .unwrap_or(u64::MAX)
+        .min(cap);
+    let mut command = Command::new("/usr/bin/prlimit");
+    command
+        .arg(format!("--fsize={cap}"))
+        .args(["--", "/usr/bin/git"]);
+    command
+}
+
+#[cfg(not(target_os = "linux"))]
+fn limited_git(_: u64) -> Command {
+    Command::new("/usr/bin/git")
 }
