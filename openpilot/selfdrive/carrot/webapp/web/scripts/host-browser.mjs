@@ -31,6 +31,17 @@ try {
     return result.json();
   }
 
+  // Only the read state crosses tabs. It must not mutate the device history.
+  const history = await api('jobs');
+  const unread = '.app-notifications__count[data-visible=true]';
+  await second.locator(unread).waitFor();
+  await first.locator('.app-notifications').click();
+  await first.locator('.notification-center__read-all').click();
+  await second.locator(unread).waitFor({ state: 'hidden' });
+  await first.keyboard.press('Escape');
+  await first.locator('dialog[open]').waitFor({ state: 'hidden' });
+  assert.deepEqual(await api('jobs'), history);
+
   // Save the same starting values as a profile and as an audit baseline.
   const dialog = first.locator('dialog[open]');
   await button(first, labels.profile).click();
@@ -115,7 +126,7 @@ try {
   assert.deepEqual(await api('system/update/policy'), policy);
   assert.equal((await api('system/update')).head, head);
   assert.deepEqual(errors, []);
-  console.log('Host browser passed: two tabs, conflict recovery, profiles, favorites, audit, stock, vehicle, preferences and update policy');
+  console.log('Host browser passed: two tabs, shared reads, conflict recovery, profiles, favorites, audit, stock, vehicle, preferences and update policy');
 } finally {
   await browser.close();
 }

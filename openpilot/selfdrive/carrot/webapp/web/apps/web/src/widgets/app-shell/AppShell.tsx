@@ -1,7 +1,7 @@
 import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { useLocation } from '@solidjs/router';
-import { IconBell, IconButton, IconRecord } from '@carrot/ui';
+import { IconRecord } from '@carrot/ui';
 import { NotificationCenter, createNotificationCenter } from './ui/NotificationCenter';
 import { pendingCommitCount } from '@/entities/maintenance';
 import { recording } from '@/entities/screen-recording';
@@ -10,7 +10,7 @@ import { gitToolsPath } from '@/shared/navigation';
 import { emblemSquareUrl } from '@/shared/brand';
 import { LOCALES, locale, setLocale, t, type MessageKey } from '@/shared/i18n';
 import { setThemeMode, themeMode } from '@/shared/theme';
-import { NAV_ITEMS, Shell, ShellCountBadge, type ShellNavKey } from '@/shared/ui/shell';
+import { NAV_ITEMS, Shell, NotificationButton, type ShellNavKey } from '@/shared/ui/shell';
 
 export interface AppShellProps {
   children?: JSX.Element;
@@ -56,10 +56,6 @@ export function AppShell(props: AppShellProps) {
   const workspace = () => {
     const path = pathname();
     return path === '/drive' || path === '/terminal' || path.startsWith('/logs/replay/');
-  };
-  const notificationsLabel = () => {
-    const count = unreadCount();
-    return count > 0 ? `${t('appNotifications')} ${count}` : t('appNotifications');
   };
 
   const sectionKey = (): ShellNavKey => {
@@ -126,15 +122,7 @@ export function AppShell(props: AppShellProps) {
         </button>
       </Show>
 
-      <IconButton
-        class="app-notifications"
-        aria-haspopup="dialog"
-        label={notificationsLabel()}
-        onClick={openNotifications}
-      >
-        <IconBell />
-        <ShellCountBadge class="app-notifications__count" count={unreadCount()} />
-      </IconButton>
+      <NotificationButton label={t('appNotifications')} unread={unreadCount()} onOpen={openNotifications} />
     </span>
   );
 

@@ -7,7 +7,11 @@ import { emblemSquareUrl } from '@/shared/brand';
 import { createLayerHistory } from '@/shared/lib/layer-history';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { setThemeMode, themeMode } from '@/shared/theme';
-import { Shell } from '@/shared/ui/shell';
+import { NotificationButton, Shell } from '@/shared/ui/shell';
+import { createDeviceStream } from './stream';
+import { createJobInbox } from './notifications/source';
+import { JobCenter } from './notifications/JobCenter';
+import { labels as notifications } from './notifications/labels';
 import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute } from './navigation';
 import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
@@ -23,6 +27,21 @@ import { VehicleView } from './vehicle/VehicleView';
 function DeviceApp() {
   const [locale, setLocale] = createSignal<Locale>(deviceLocale());
   const [query, setQuery] = createSignal<string>();
+  const [notice, setNotice] = createSignal<string>();
+  const closeNotices = () => setNotice(undefined);
+  function openNotices(id = '') {
+    document.querySelector<HTMLButtonElement>('.app-notifications')?.focus({ preventScroll: true });
+    inbox.dismissError();
+    setNotice(id);
+  }
+  function visit(href: string, id: string) {
+    closeNotices();
+    if (href === route().href) {
+      requestAnimationFrame(() => document.getElementById('main-content')?.focus());
+      return;
+    }
+    nav.navigate(href, false, false, id);
+  }
   let focusLayout: ResizeObserver | undefined;
   const nav = createDeviceNavigation(createLayerHistory(), (next, restore) => {
     focusLayout?.disconnect();
@@ -31,6 +50,16 @@ function DeviceApp() {
     const stockGroup = next.path === '/system/device' && route().path === next.path;
     const infoStep = next.path === '/system' && route().path === next.path;
     setRoute(next);
+    closeNotices();
+    if (restore?.notification) {
+      const id = restore.notification;
+      requestAnimationFrame(() => {
+        if (route().href !== next.href || document.querySelector('dialog[open]')) return;
+        window.scrollTo(0, restore.scroll);
+        openNotices(id);
+      });
+      return;
+    }
     if (!restore?.search && (settingsStep || stockGroup || infoStep)) return;
     requestAnimationFrame(() => {
       if (route().href !== next.href || document.querySelector('dialog[open]')) return;
@@ -63,6 +92,8 @@ function DeviceApp() {
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
   const updates = createUpdateSource(settings.capabilities);
+  const stream = createDeviceStream(settings.capabilities, system);
+  const inbox = createJobInbox(settings.capabilities, stream, () => notice() !== undefined);
   const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const titleOf = (target: DeviceRoute) => {
@@ -79,6 +110,7 @@ function DeviceApp() {
   };
   const parent = () => {
     const up = parentMenu(menu());
+    if (route().previous && nav.fromNotification()) return origin();
     if (!up && !(inSettings() && route().href !== '/settings') && route().href !== infoHref) return;
     if (fromIntro()) return { href: '/intro', title: t('setupFirst') };
     const fallback = up ?? topMenu(route());
@@ -142,6 +174,13 @@ function DeviceApp() {
         emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
         systemCount={updates.count()} systemCountLabel={pendingLabel()}
+        notifications={
+          <Show when={inbox.supported()}>
+            <span class="app-topbar__notifications">
+              <NotificationButton label={notifications[locale()].title} unread={inbox.unread()} onOpen={() => openNotices()} />
+            </span>
+          </Show>
+        }
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <div class="cw-page">
           <Show when={currentSettings()} fallback={
@@ -171,7 +210,7 @@ function DeviceApp() {
             <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
           }>
             <Show when={settings.capabilities()}>
-              <SystemStatus locale={locale()} features={settings.capabilities()} infoOpen={route().href === infoHref}
+              <SystemStatus stream={stream} locale={locale()} features={settings.capabilities()} infoOpen={route().href === infoHref}
                 showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />
             </Show>
             <For each={systemGroups}>{group =>
@@ -183,6 +222,9 @@ function DeviceApp() {
           </Show>
         </div>
       </Shell>
+      <Show when={inbox.supported() && notice() !== undefined}>
+        <JobCenter inbox={inbox} locale={locale()} restore={notice()!} close={closeNotices} visit={visit} />
+      </Show>
       <MenuSearch t={t} query={query()} change={setQuery} locale={locale()}
         snapshot={settings.snapshot()} settingsStatus={settings.status()} />
     </>

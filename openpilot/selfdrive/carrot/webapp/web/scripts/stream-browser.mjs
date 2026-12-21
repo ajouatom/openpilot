@@ -72,7 +72,9 @@ try {
   page.setDefaultTimeout(8500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const device = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=deviceState'));
+  const topics = [];
+  page.on('websocket', ws => topics.push(new URL(ws.url()).searchParams.get('topics')));
+  const device = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs,deviceState'));
   await page.goto(base + '/system?panel=info');
   const socket = await device;
   const t = labels[await page.locator('html').getAttribute('lang')];
@@ -126,15 +128,19 @@ try {
   assert.equal((await runtime()).memory_usage_percent, 0);
   const closed = socket.waitForEvent('close', { timeout: 5000 });
   await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(socket.isClosed(), false);
+  const jobs = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs'));
   await page.locator('nav a[href="/drive"]:visible').click();
-  await closed;
+  await Promise.all([closed, jobs]);
+  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState', 'jobs']);
   await page.goto(base + '/system?panel=info');
   await field('memory_usage_percent', '0%');
   await detach();
   assert.equal(await send('slots'), '0 0 0');
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
-  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 3 topics, clocks, TTL, restart, slots, signals and tab release');
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 3 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
 } finally {
   await browser?.close();
   await Promise.all([...children].map(child => {

@@ -1,11 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
-import { Badge, Button, Dialog, IconChevronDown, ProgressBar } from '@carrot/ui';
+import { Badge, Button, Dialog } from '@carrot/ui';
 import { maintenanceAvailable, updateSummary } from '@/entities/maintenance';
 import { createNotificationInbox, type AppNotification, type NotificationJob } from '@/entities/notifications';
 import { localizedLabel, systemActivity, systemCatalog, systemTaskSummary, type SystemTaskId } from '@/entities/system';
 import { locale, t } from '@/shared/i18n';
-import './notification-center.css';
+import { NotificationRow } from '@/shared/ui/notification';
 
 type NoticeTarget = SystemTaskId | 'terminal';
 
@@ -210,59 +210,45 @@ export function NotificationCenter(props: { center: Center; open: boolean; onClo
           <ul class="app-sheet-list">
             <For each={[...records().keys()]}>
               {(id) => {
-                const detailId = createUniqueId();
                 const item = () => records().get(id)!;
                 const job = () => item().job;
                 const status = () => job().status;
                 const timestamp = () => job().updated_at ?? job().created_at;
                 const active = () => expanded() === id;
-                const unread = () => !center.read(item());
+                const progress = () => status() === 'running' && Number.isFinite(job().progress)
+                  ? Math.min(100, Math.max(0, job().progress!)) / 100
+                  : undefined;
                 return (
-                  <li class="app-notification" data-notice={id} data-status={status()} data-read={unread() ? 'false' : 'true'}>
-                    <button
-                      type="button"
-                      class="notification-center__toggle"
-                      data-autofocus={center.entries()[0]?.id === id && center.failure() !== 'load' ? '' : undefined}
-                      aria-expanded={active() ? 'true' : 'false'}
-                      aria-controls={detailId}
-                      onClick={() => {
-                        center.markRead(item());
-                        setExpanded(active() ? '' : id);
-                      }}
-                    >
-                      <span class="app-notification__copy">
-                        <span class="notification-center__heading">
-                          <strong class="cw-section-label app-notification__title">{item().title}</strong>
-                          <Show when={unread()}>
-                            <span class="app-notification__unread" role="img" aria-label={t('appNotificationsUnread')} />
-                          </Show>
-                        </span>
-                        <span class="cw-supporting-text app-notification__body">{item().body}</span>
-                        <Show when={timestamp() > 0}>
-                          <span class="notification-center__heading">
-                            <Badge tone={status() === 'failed' ? 'danger' : status() === 'running' ? 'accent' : 'success'}>
-                              {t(status() === 'failed' ? 'noticesFailed' : status() === 'running' ? 'noticesRunning' : 'noticesDone')}
-                              <Show when={status() === 'running' && Number.isFinite(job().progress)}>
-                                {' '}{percentFormat().format(Math.min(100, Math.max(0, job().progress!)) / 100)}
-                              </Show>
-                            </Badge>
-                            <time class="cw-supporting-text" datetime={new Date(timestamp() * 1000).toISOString()}>
-                              {relativeTime(timestamp(), now(), timeFormat())}
-                            </time>
-                          </span>
+                  <NotificationRow
+                    id={job().id}
+                    noticeId={id}
+                    status={status()}
+                    autofocus={center.entries()[0]?.id === id && center.failure() !== 'load'}
+                    title={item().title}
+                    unread={!center.read(item())}
+                    unreadLabel={t('appNotificationsUnread')}
+                    expanded={active()}
+                    onToggle={() => {
+                      center.markRead(item());
+                      setExpanded(active() ? '' : id);
+                    }}
+                    body={item().body}
+                    meta={timestamp() > 0 && <>
+                      <Badge tone={status() === 'failed' ? 'danger' : status() === 'running' ? 'accent' : 'success'}>
+                        {t(status() === 'failed' ? 'noticesFailed' : status() === 'running' ? 'noticesRunning' : 'noticesDone')}
+                        <Show when={progress() !== undefined}>
+                          {' '}{percentFormat().format(progress()!)}
                         </Show>
-                      </span>
-                      <IconChevronDown class="cw-icon--sm" />
-                    </button>
-                    <Show when={status() === 'running' && Number.isFinite(job().progress)}>
-                      <ProgressBar value={job().progress!} ariaLabel={t('noticesProgress')} />
-                    </Show>
-                    <div id={detailId} class="notification-result" hidden={!active()}>
-                      <Show when={active()}>
-                        <ResultDetails item={item()} onOpen={() => { props.onClose(); navigate(item().href); }} />
-                      </Show>
-                    </div>
-                  </li>
+                      </Badge>
+                      <time class="cw-supporting-text" datetime={new Date(timestamp() * 1000).toISOString()}>
+                        {relativeTime(timestamp(), now(), timeFormat())}
+                      </time>
+                    </>}
+                    progress={progress()}
+                    progressLabel={t('noticesProgress')}
+                  >
+                    <ResultDetails item={item()} onOpen={() => { props.onClose(); navigate(item().href); }} />
+                  </NotificationRow>
                 );
               }}
             </For>

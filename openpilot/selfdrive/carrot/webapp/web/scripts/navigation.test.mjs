@@ -117,6 +117,78 @@ test('origin-aware Back consumes a visit, including after tab changes and reload
   assert.deepEqual(direct.entries, ['/system']);
 });
 
+test('a job detail restores its notification and scroll after tab changes and reload, then the prior search', () => {
+  const app = open('/drive');
+  app.browser.scrollY = 145;
+  app.navigate('/system', false, true);
+  app.browser.scrollY = 540;
+  const id = 'job-' + 'a1'.repeat(16);
+  app.navigate('/system/update/?payload=hidden#debug', false, false, id);
+  app.navigate('/system/update/git', true);
+  assert.deepEqual(app.entries, ['/drive', '/system', '/system/update/git']);
+  assert.deepEqual(app.saved, { [key]: '/system' });
+  assert.deepEqual(app.browser.history.state, { cwVisit: {
+    href: '/system/update/git', from: '/system', link: '/system/update', notification: id, scroll: 540, search: false,
+  } });
+  app.dispose();
+  const returns = [];
+  const again = createDeviceNavigation({ listen: () => () => {}, navigate: fn => fn() },
+    (_, restore) => returns.push(restore), app.browser);
+  assert.equal(again.initial.previous.href, '/system');
+  again.back('/system/update');
+  app.back();
+  assert.deepEqual(returns, [
+    { link: '/system/update', notification: id, scroll: 540, search: false },
+    { link: '/system', scroll: 145, search: true },
+  ]);
+  again.dispose();
+});
+
+test('notification navigation rejects external targets and drops malformed job context on write and reload', () => {
+  const app = open('/drive');
+  app.navigate('//other.invalid/system/update', false, false, 'job-1');
+  app.navigate('https://other.invalid/system/update', false, false, 'job-1');
+  assert.deepEqual(app.entries, ['/drive']);
+  for (const id of ['', 1, { message: 'hidden' }, 'job/1', 'x'.repeat(129)]) {
+    app.navigate('/system/update', false, false, id);
+    assert.equal('notification' in app.browser.history.state.cwVisit, false);
+    app.back();
+  }
+  app.navigate('/system/update', false, true, 'job-1');
+  app.back();
+  assert.deepEqual(app.returns.at(-1), { link: '/system/update', scroll: 0, search: true });
+  app.navigate('/system/update');
+  app.dispose();
+  Object.assign(app.browser.history.state.cwVisit, { notification: { message: 'hidden' }, payload: 'hidden' });
+  const again = createDeviceNavigation({ listen: () => () => {}, navigate: fn => fn() },
+    (_, restore) => { if (restore) app.returns.push(restore); }, app.browser);
+  again.navigate('/system/update/git', true);
+  assert.doesNotMatch(JSON.stringify(app.browser.history.state), /hidden|notification|payload/);
+  app.back();
+  assert.deepEqual(app.returns.at(-1), { link: '/system/update', scroll: 0, search: false });
+  again.dispose();
+});
+
+test('a layer guard cannot create a duplicate visit or prematurely restore a job notification', () => {
+  let pending;
+  const app = open('/system', {}, {
+    listen: () => () => {},
+    navigate(write) { pending = write; },
+  });
+  for (const href of ['/system', '/system/update']) {
+    app.navigate(href, false, false, 'job-1');
+    app.back(); // Pop the guard at the same URL before the queued write.
+    assert.deepEqual(app.changes, []);
+    pending();
+  }
+  assert.deepEqual(app.entries, ['/system', '/system/update']);
+  app.browser.dispatchEvent(new Event('popstate'));
+  assert.deepEqual(app.changes, ['/system/update']);
+  assert.deepEqual(app.returns, []);
+  app.back();
+  assert.deepEqual(app.returns, [{ link: '/system/update', scroll: 0, search: false, notification: 'job-1' }]);
+});
+
 test('changing stock groups preserves the original link and does not duplicate the search origin', () => {
   const app = open('/drive');
   app.navigate('/system');

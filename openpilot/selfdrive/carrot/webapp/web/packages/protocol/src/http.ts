@@ -1,14 +1,16 @@
 import type { components, paths } from './schema.ts';
 
-type Method = 'get' | 'post' | 'patch';
+type Method = 'get' | 'post' | 'patch' | 'delete';
 type Json<T> = { content: { 'application/json': T } };
 type Success<T> = { responses: { 200: Json<T> } | { 202: Json<T> } };
-type JsonRoute<M extends Method> = {
-  [P in keyof paths]: paths[P][M] extends Success<unknown> ? P : never
+type NoContent = { responses: { 204: { content?: never } } };
+type ApiRoute<M extends Method> = {
+  [P in keyof paths]: paths[P][M] extends Success<unknown> | NoContent ? P : never
 }[keyof paths];
-type Result<O> = O extends Success<infer Data> ? Data : never;
+type Result<O> = O extends NoContent ? void : O extends Success<infer Data> ? Data : never;
 type Options<O> = { signal?: AbortSignal; timeoutMs?: number }
-  & (O extends { responses: { 202: Json<unknown> } } ? { expectedStatus: 202 } : { expectedStatus?: 200 })
+  & (O extends NoContent ? { expectedStatus: 204 }
+    : O extends { responses: { 202: Json<unknown> } } ? { expectedStatus: 202 } : { expectedStatus?: 200 })
   & (O extends { parameters: infer Params } ? Omit<Params, 'header' | 'cookie'> : never)
   & (O extends { requestBody: Json<infer Body> } ? { body: Body } : { body?: never });
 type Problem = components['schemas']['ApiError'];
@@ -65,16 +67,18 @@ async function decode(response: Response, expectedStatus: number) {
     }
     throw new HttpError('http', status);
   }
-  if (status !== expectedStatus || mime !== 'application/json') throw new HttpError('invalid', status);
+  if (status !== expectedStatus) throw new HttpError('invalid', status);
+  if (status === 204) return;
+  if (mime !== 'application/json') throw new HttpError('invalid', status);
   return response.json();
 }
 
 /** One request, including body consumption. A missing reply never authorizes replaying a change. */
-export function apiJson<M extends Method, P extends JsonRoute<M>>(
+export function apiJson<M extends Method, P extends ApiRoute<M>>(
   method: M, route: P, options: Options<paths[P][M]>,
 ): Promise<Result<paths[P][M]>>;
 export async function apiJson(method: Method, route: keyof paths, options: {
-  signal?: AbortSignal; timeoutMs?: number; body?: unknown; expectedStatus?: 200 | 202;
+  signal?: AbortSignal; timeoutMs?: number; body?: unknown; expectedStatus?: 200 | 202 | 204;
   path?: Record<string, string | number>; query?: Record<string, string | number | boolean>;
 }) {
   const url = endpoint(route, options.path);

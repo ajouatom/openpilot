@@ -89,6 +89,28 @@ test('an acceptance receipt cannot be used as an installation result or vice ver
   await assert.rejects(submit(), { kind: 'invalid', status: 200 });
 });
 
+test('job cancellation receives JSON and clearing finished jobs requires a 204', async t => {
+  const path = { job_id: 'one/two' };
+  const job = { ...path, status: 'cancel_requested' };
+  const replies = [
+    Response.json(job, { status: 202 }), new Response(null, { status: 204 }),
+    Response.json({}), new Response(null, { status: 403 }),
+  ];
+  const fetch = intercept(t, () => replies.shift());
+  assert.deepEqual(await apiJson('post', '/api/v1/jobs/{job_id}/cancel', { path, expectedStatus: 202 }), job);
+  const clear = () => apiJson('delete', '/api/v1/jobs/finished', { expectedStatus: 204 });
+  assert.equal(await clear(), undefined);
+  await assert.rejects(clear(), { kind: 'invalid', status: 200 });
+  await assert.rejects(clear(), { kind: 'http', status: 403 });
+  assert.equal(fetch.mock.calls[0].arguments[0].pathname, '/api/v1/jobs/one%2Ftwo/cancel');
+  assert.equal(fetch.mock.callCount(), 4);
+  for (const { arguments: [url, init] } of fetch.mock.calls.slice(1)) {
+    assert.equal(url.pathname, '/api/v1/jobs/finished');
+    assert.equal(init.method, 'DELETE');
+    assert.equal(init.body, undefined);
+  }
+});
+
 test('malformed JSON and wrong media types are not network outages', async t => {
   const messages = [
     new Response('{}'), new Response('{', { headers: { 'content-type': 'application/json' } }),

@@ -50,9 +50,11 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--cw-space-2);
+    min-width: 0;
     min-height: var(--cw-size-touch);
     padding: var(--cw-space-3);
     text-align: start;
+    overflow-wrap: anywhere;
     border-radius: inherit;
   }
 

@@ -19,6 +19,7 @@ import { stockTrial, checkStock } from './stock-browser.mjs';
 import { vehicleTrial, checkVehicle } from './vehicle-browser.mjs';
 import { systemTrial, checkSystem, checkUnsupportedSystem } from './system-browser.mjs';
 import { updateTrial, checkUpdate, checkUnsupportedUpdate } from './update-browser.mjs';
+import { checkNotifications } from './notification-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -161,7 +162,7 @@ try {
           const data = await response.json();
           return route.fulfill({ json: { ...data, is_metric: false, values: { AutoTurnControlSpeedTurn: 80 } } });
         }
-        if (pathname.startsWith('/assets/') || request.isNavigationRequest()) return route.continue();
+        if (pathname === '/api/v1/jobs' || pathname.startsWith('/assets/') || request.isNavigationRequest()) return route.continue();
       }
       errors.push(origin === base ? 'Unexpected local request ' + pathname : 'External request');
       return route.abort();
@@ -429,6 +430,7 @@ try {
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
     await checkUpdate(page, base, update, checkAccessibility);
+    await checkNotifications(page, base, checkAccessibility);
     await checkNavigation(page, base);
     await page.locator('.app-theme-toggle').click();
     await dialog.locator('.cw-segmented button').nth(theme === 'dark' ? 1 : 2).click();
@@ -449,7 +451,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, update, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, update, notifications, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

@@ -11,10 +11,19 @@ type LayerHistory = {
 
 // Only store canonical, in-app destinations. Search text, drafts and dialog
 // contents stay out of both the browser history and last-menu storage.
-export type Restoration = { link: string; scroll: number; search: boolean };
+export type Restoration = { link: string; scroll: number; search: boolean; notification?: string };
 type Visit = Restoration & { href: string; from: string };
 type Browser = Pick<Window, 'history' | 'location' | 'localStorage' | 'scrollY' | 'addEventListener' | 'removeEventListener'>;
 const lastPageKey = 'cw-device-last-page-v1';
+
+// Keep only the job identifier, including when reading a visit after a reload.
+function restoration({ link, scroll, search, notification }: Restoration): Restoration {
+  const result: Restoration = { link, scroll, search };
+  if (!search && typeof notification === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(notification)) {
+    result.notification = notification;
+  }
+  return result;
+}
 
 export function createDeviceNavigation(
   layers: LayerHistory,
@@ -50,7 +59,8 @@ export function createDeviceNavigation(
       ? resolveRoute(entry.from, start) : undefined;
     visit = from && from.href === entry.from && from.href !== route.href
       && typeof entry.link === 'string' && resolveRoute(entry.link, start)?.href === entry.link
-      && Number.isFinite(entry.scroll) && typeof entry.search === 'boolean' ? entry : undefined;
+      && Number.isFinite(entry.scroll) && typeof entry.search === 'boolean'
+      ? { href: route.href, from: from.href, ...restoration(entry) } : undefined;
     return visit ? { ...route, previous: from } : route;
   }
 
@@ -70,8 +80,7 @@ export function createDeviceNavigation(
   function pop() {
     returning = false;
     const next = readLocation();
-    const restore = visit?.from === next.href
-      ? { link: visit.link, scroll: visit.scroll, search: visit.search } : undefined;
+    const restore = visit?.from === next.href ? restoration(visit) : undefined;
     change(next, restore);
   }
   browser.addEventListener('popstate', pop);
@@ -81,7 +90,7 @@ export function createDeviceNavigation(
     history.back();
   }
 
-  function navigate(href: string, replace = false, search = false) {
+  function navigate(href: string, replace = false, search = false, notification?: string) {
     const next = resolveRoute(href, start);
     if (!next || disposed) return;
     layers.navigate(() => {
@@ -92,7 +101,10 @@ export function createDeviceNavigation(
         // Tab changes preserve the link that originally opened the screen.
         history.replaceState(visit ? { cwVisit: { ...visit, href: next.href } } : null, '', next.href);
       } else {
-        const cwVisit: Visit = { href: next.href, link: next.href, from: current.href, scroll: browser.scrollY ?? 0, search };
+        const cwVisit: Visit = {
+          href: next.href, from: current.href,
+          ...restoration({ link: next.href, scroll: browser.scrollY ?? 0, search, notification }),
+        };
         history.pushState({ cwVisit }, '', next.href);
       }
       change(next);
@@ -124,5 +136,5 @@ export function createDeviceNavigation(
     browser.removeEventListener('popstate', pop);
     stopLayers();
   }
-  return { initial, navigate, back, closePanel, dispose };
+  return { initial, navigate, back, closePanel, dispose, fromNotification: () => !!visit?.notification };
 }

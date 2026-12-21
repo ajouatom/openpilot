@@ -1,4 +1,6 @@
-import { jobKinds, jobStatuses, protocolVersion } from './schema.ts';
+import { count, object, text } from './guards.ts';
+import { readJobs } from './jobs.ts';
+import { protocolVersion } from './schema.ts';
 import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.ts';
 
 export type StreamTopic = StateTopic | 'jobs';
@@ -18,35 +20,9 @@ export interface StreamState {
   jobs: JobSnapshot | null;
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function text(value: unknown): value is string {
-  return typeof value === 'string' && !!value.trim();
-}
-
-function count(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function hello(frame: Record<string, unknown>): frame is Hello {
   return frame.kind === 'hello' && frame.protocol_version === protocolVersion && text(frame.stream_epoch)
     && text(frame.server_build_id) && Array.isArray(frame.supported_features) && frame.supported_features.every(text);
-}
-
-// A malformed snapshot breaks the contract. A new enum member only invalidates
-// history until the next readable full snapshot, including on a fresh connection.
-function readJobs(value: unknown): JobSnapshot | null | undefined {
-  if (!object(value) || !Array.isArray(value.jobs)) return undefined;
-  let supported = true;
-  for (const job of value.jobs) {
-    if (!object(job) || !text(job.job_id) || !text(job.request_id) || typeof job.cancelable !== 'boolean'
-      || !text(job.kind) || !text(job.status) || !count(job.total) || !count(job.failed) || !count(job.succeeded)
-      || !count(job.created_at_ms) || !count(job.updated_at_ms)) return undefined;
-    if (!jobKinds.some(k => k === job.kind) || !jobStatuses.some(s => s === job.status)) supported = false;
-  }
-  return supported ? value as JobSnapshot : null;
 }
 
 const sensor = (value: unknown) => value === null || Number.isFinite(value);

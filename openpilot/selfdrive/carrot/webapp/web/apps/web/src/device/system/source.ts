@@ -1,7 +1,8 @@
-import { createEffect, createSignal } from 'solid-js';
+import { createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  apiJson, connectStream, supportsFeature, type Capabilities, type paths, type StateSample, type SystemSnapshot,
+  apiJson, supportsFeature, type Capabilities, type paths, type StateSample, type SystemSnapshot,
 } from '@carrot/protocol';
+import type { DeviceStream } from '../stream';
 
 const path = '/api/v1/system/status' satisfies keyof paths;
 const refreshMs = 15_000;
@@ -53,9 +54,18 @@ async function read(signal: AbortSignal) {
   return data;
 }
 
-export function createSystemSource(features: () => Capabilities | undefined) {
+export function createSystemSource(features: () => Capabilities | undefined, stream: DeviceStream) {
   const [result, setResult] = createSignal<Result>('loading');
   const [attempt, setAttempt] = createSignal(0);
+  // Ordered job events carry the last readings unchanged. Only react to a new
+  // sample, its expiry, or a change of sensor availability.
+  const diagnostics = createMemo(() => {
+    const state = stream();
+    if (!state) return;
+    return state.hello.supported_features.includes('deviceState') ? state.states.deviceState ?? null : 'http';
+  });
+  let receive: ((data: ReturnType<typeof diagnostics>) => void) | undefined;
+  createEffect(diagnostics, data => receive?.(data));
 
   createEffect(() => ({ caps: features(), attempt: attempt() }), ({ caps }) => {
     if (!caps || !supportsFeature(caps, 'system_status')) {
@@ -67,7 +77,6 @@ export function createSystemSource(features: () => Capabilities | undefined) {
     let controller: AbortController | undefined;
     let snapshot: SystemSnapshot | undefined;
     let device: StateSample | undefined;
-    let disconnect: (() => void) | undefined;
     let mode: 'http' | 'pending' | 'stream' =
       supportsFeature(caps, 'stream') && typeof WebSocket !== 'undefined' ? 'pending' : 'http';
     const publish = () => {
@@ -104,11 +113,10 @@ export function createSystemSource(features: () => Capabilities | undefined) {
     }
     document.addEventListener('visibilitychange', refresh);
     if (mode === 'pending') {
-      disconnect = connectStream(state => {
-        device = state?.states.deviceState;
+      receive = data => {
         // A standalone server can advertise the stream operation for jobs alone.
-        if (state && !state.hello.supported_features.includes('deviceState')) {
-          disconnect?.();
+        if (data === 'http') {
+          device = undefined;
           // If the source disappeared on reconnect, drop the pre-disconnect HTTP data.
           if (mode === 'stream') {
             publish();
@@ -116,13 +124,17 @@ export function createSystemSource(features: () => Capabilities | undefined) {
             void refresh();
           }
           mode = 'http';
-        } else if (state) mode = 'stream';
+        } else {
+          device = data ?? undefined;
+          if (data !== undefined) mode = 'stream';
+        }
         publish();
-      }, ['deviceState'], caps.server_build_id);
+      };
+      receive(diagnostics());
     }
     void refresh();
     return () => {
-      disconnect?.();
+      receive = undefined;
       document.removeEventListener('visibilitychange', refresh);
       pause();
     };

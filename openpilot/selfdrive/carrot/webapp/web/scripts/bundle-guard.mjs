@@ -5,7 +5,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const deviceModules = /^(?:packages\/(?:device-entry|protocol)\/|apps\/(?:web|intro)\/src\/device\/)/;
 const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
-const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header|device-info|disclosure-row|preference-row|setting-detail|training-guide)\/|ui\/update\/(?:index\.ts|GitDetails\.tsx|update\.css)$|lib\/stock-copy\/(?:index\.ts|languages\.json)$|(?:brand|theme|lib\/(?:shell-copy|transition|layer-history|setting-units|vehicle-search))\/index\.ts$))/;
+const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header|device-info|disclosure-row|preference-row|setting-detail|training-guide)\/|ui\/notification\/(?:index\.ts|NotificationRow\.tsx|notification-center\.css)$|ui\/update\/(?:index\.ts|GitDetails\.tsx|update\.css)$|lib\/stock-copy\/(?:index\.ts|languages\.json)$|(?:brand|theme|lib\/(?:shell-copy|notification-copy|transition|layer-history|setting-units|vehicle-search))\/index\.ts$))/;
 
 // Examine resolved modules, even if the compiler would discard their exports.
 export function checkModule(mode, path) {

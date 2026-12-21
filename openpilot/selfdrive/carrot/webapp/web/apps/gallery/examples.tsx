@@ -275,10 +275,13 @@ export const examples = {
     render() {
       const [percent, setPercent] = createSignal(25);
       return <div class="live-stack">
-        <ProgressBar value={percent()} ariaLabel="진행률" />
+        <ProgressBar value={percent()} ariaLabel="작업 진행률" />
         <div class="live-row">
           <Button onClick={() => setPercent((percent() + 25) % 125)}>{percent() === 100 ? '초기화' : '다음 단계'}</Button>
           <output>{percent()}%</output>
+          <Badge tone={percent() === 100 ? 'warning' : 'accent'}>
+            {percent() === 100 ? '일부 실패 · 성공 3건, 실패 1건' : '진행 중'}
+          </Badge>
         </div>
       </div>;
     },

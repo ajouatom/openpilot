@@ -27,6 +27,16 @@ type Image = paths['/api/v1/device/guide/{page}']['get']['responses'][200]['cont
 export function guide(image: Image): Blob { return image; }
 
 function checkRequests(body: GitChange) {
+  const path = { job_id: 'job-1' };
+  const current: Promise<Job> = apiJson('get', '/api/v1/jobs/{job_id}', { path });
+  const cancelling: Promise<Job> = apiJson('post', '/api/v1/jobs/{job_id}/cancel', { path, expectedStatus: 202 });
+  const cleared: Promise<void> = apiJson('delete', '/api/v1/jobs/finished', { expectedStatus: 204 });
+  // @ts-expect-error Clearing history has no JSON response.
+  apiJson('delete', '/api/v1/jobs/finished', {});
+  // @ts-expect-error The active collection cannot be deleted.
+  apiJson('delete', '/api/v1/jobs', { expectedStatus: 204 });
+  // @ts-expect-error A cancellation request requires an acceptance receipt.
+  apiJson('post', '/api/v1/jobs/{job_id}/cancel', { path, expectedStatus: 204 });
   const accepted: Promise<Job> = apiJson('post', '/api/v1/system/update/jobs', { body, expectedStatus: 202 });
   // @ts-expect-error The caller must opt in to a receipt, not a completion result.
   apiJson('post', '/api/v1/system/update/jobs', { body });
