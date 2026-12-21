@@ -15,6 +15,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $root && -n $target ]] || { echo 'update needs --root and --target' >&2; exit 2; }
 cd "$root"
+# AGNOS 20.8 has no git-lfs, and the post-checkout hook it left in the clone
+# then makes a git switch that worked report a failure.
+git() { command git -c core.hooksPath=/dev/null "$@"; }
 shallow=$(git rev-parse --is-shallow-repository)
 # A shallow clone takes the commit alone: without --depth a merged line brings
 # its whole history, and each tag its own tree.

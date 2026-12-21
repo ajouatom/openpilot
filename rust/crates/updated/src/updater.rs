@@ -224,8 +224,11 @@ impl<'a> Updater<'a> {
         report::info(self.context.logger, &format!("git fetch success: {output}"))?;
         report::info(self.context.logger, "git reset in progress")?;
         let commands = [
+            // AGNOS 20.8 has no git-lfs: the hook it left would fail this step.
             args(&[
                 "git",
+                "-c",
+                "core.hooksPath=/dev/null",
                 "checkout",
                 "--force",
                 "--no-recurse-submodules",
