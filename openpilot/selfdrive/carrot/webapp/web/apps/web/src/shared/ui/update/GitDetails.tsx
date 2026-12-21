@@ -6,7 +6,7 @@ import './update.css';
 interface Commit { message: string; hash: string; committedAt?: string | null }
 
 interface HistoryPages {
-  filter: (query: string, date: string) => void;
+  filter: () => void;
   status: () => string;
   loading: () => boolean;
   retry: () => string | undefined;
@@ -75,11 +75,13 @@ export function CommitHistory(props: {
   labels: { allDates: string; search: string; clear: string; date: string; empty: string;
     undated: string; installed: string; more: string };
   pageSize?: number; action?: (hash: string) => JSX.Element; pages?: HistoryPages;
+  /** Optional in-memory view shared across mounts for the same checkout. */
+  view?: { query: string; date: string; limit?: number; scrollTop: number };
 }) {
-  const [query, setQuery] = createSignal('');
-  const [date, setDate] = createSignal('');
+  const [query, setQuery] = createSignal(() => props.view?.query ?? '');
+  const [date, setDate] = createSignal(() => props.view?.date ?? '');
   const commitPageSize = props.pageSize ?? 20;
-  const [limit, setLimit] = createSignal(commitPageSize);
+  const [limit, setLimit] = createSignal(() => props.view?.limit ?? commitPageSize);
   // Preserve the calendar date and wall time from Git's ISO timestamp.
   const day = (commit?: Commit) => commit?.committedAt?.slice(0, 10) ?? '';
   const days = createMemo(() => [...new Set(props.commits.map(day).filter(Boolean))].sort().reverse());
@@ -97,13 +99,30 @@ export function CommitHistory(props: {
   });
   const visible = createMemo(() => props.pages ? props.commits : matches().slice(0, limit()));
   const more = () => !props.pages && limit() < matches().length;
-  const loadMore = () => setLimit(n => n + commitPageSize);
+  function loadMore() {
+    const next = limit() + commitPageSize;
+    if (props.view) props.view.limit = next;
+    setLimit(next);
+  }
   let end: HTMLDivElement | undefined;
   const body = () => end?.closest<HTMLElement>('.cw-dialog__body');
-  createEffect(() => [query(), date()] as const, ([text, selected]) => {
+  function filter(text: string, selected: string) {
+    setQuery(text);
+    setDate(selected);
     setLimit(commitPageSize);
-    props.pages?.filter(text, selected);
+    if (props.view) Object.assign(props.view, { query: text, date: selected, limit: commitPageSize, scrollTop: 0 });
+    props.pages?.filter();
     body()?.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  onSettled(() => {
+    const scroller = body();
+    const view = props.view;
+    if (!scroller || !view) return;
+    scroller.scrollTop = view.scrollTop;
+    // The native dialog can be detached before disposal, when scrollTop reads as zero.
+    const remember = () => { view.scrollTop = scroller.scrollTop; };
+    scroller.addEventListener('scroll', remember);
+    return () => scroller.removeEventListener('scroll', remember);
   });
   createEffect(more, pending => {
     if (!pending || !end || !('IntersectionObserver' in window)) return;
@@ -118,16 +137,17 @@ export function CommitHistory(props: {
     <>
       <div class="maintenance-history__search">
         <div class="maintenance-history__fields">
-          <SearchField autofocus={!!props.pages || !props.action} value={query()} onInput={setQuery} placeholder={props.labels.search}
+          <SearchField autofocus={!!props.pages || !props.action} value={query()} onInput={text => filter(text, date())}
+            placeholder={props.labels.search}
             inputRef={input => { if (props.pages) input.maxLength = 128; }}
             ariaLabel={props.labels.search} clearLabel={props.labels.clear} />
           <Show when={props.pages} fallback={
             <Show when={days().length}>
-              <SelectField label={props.labels.date} value={date()} options={dateOptions()} onChange={setDate} />
+              <SelectField label={props.labels.date} value={date()} options={dateOptions()} onChange={value => filter(query(), value)} />
             </Show>
           }>
             <input class="cw-select" type="date" aria-label={props.labels.date} value={date()}
-              onInput={event => setDate(event.currentTarget.value)} />
+              onInput={event => filter(query(), event.currentTarget.value)} />
           </Show>
         </div>
         <p class="cw-supporting-text" role="status" tabindex="-1">{props.branch ? props.branch + ' · ' : ''}

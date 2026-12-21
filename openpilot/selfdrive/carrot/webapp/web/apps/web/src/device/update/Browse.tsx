@@ -4,6 +4,7 @@ import type { GitBranch, UpdateReport } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { CommitHistory } from '@/shared/ui/update';
 import { createHistory } from './history';
+import type { HistorySession } from './history-session';
 import { labels } from './labels';
 import type { Selection, UpdateSource } from './source';
 
@@ -14,13 +15,13 @@ type BrowseProps = {
   choose: (action: Selection['action'], target: string, name?: string) => void;
 };
 
-function History(props: BrowseProps) {
+function History(props: BrowseProps & { session: HistorySession }) {
   const t = () => labels[props.locale];
-  const pages = props.source.paged() ? createHistory(props.source, t) : undefined;
+  const pages = props.session.paged ? createHistory(props.source, props.session, t) : undefined;
   const commits = createMemo(() => pages ? pages.commits()
     : props.data.history.map(item => ({ ...item, committedAt: item.committed_at })));
   return (
-    <CommitHistory commits={commits()} current={props.data.head} locale={props.locale}
+    <CommitHistory commits={commits()} current={props.data.head} locale={props.locale} view={props.session.view}
       branch={props.data.branch ?? props.data.head.slice(0, 9)} labels={t()} pages={pages}
       action={props.source.canApply() && props.data.branch ? hash =>
         <Button variant="ghost" size="sm" class="device-update__restore" aria-haspopup="dialog"
@@ -86,7 +87,9 @@ export function Browse(props: BrowseProps) {
       <Show when={props.panel}>{open =>
         <Dialog open wide={open() === 'history'} focusableBody class={'maintenance-git--' + open()}
           title={t()[open()]} closeLabel={t().close} onClose={() => props.open()}>
-          <Show when={open() === 'branches'} fallback={<History {...props} />}>
+          <Show when={open() === 'branches'} fallback={
+            <Show keyed when={props.source.historySession()}>{session => <History {...props} session={session} />}</Show>
+          }>
             <Show when={props.advanced && props.source.canApply() && (props.data.local_branches?.length || resume())}>
               <Branches {...props} local />
             </Show>

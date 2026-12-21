@@ -7,7 +7,8 @@ export function active(job: Job) {
   return ['queued', 'running', 'cancel_requested', 'cancel_refused'].includes(job.status);
 }
 
-export function createJobInbox(features: () => Capabilities | undefined, stream: DeviceStream, open: () => boolean) {
+export function createJobInbox(features: () => Capabilities | undefined, stream: DeviceStream, open: () => boolean,
+  onGitFinished: () => void) {
   const supported = () => supportsFeature(features(), 'list_jobs');
   const canCancel = () => supportsFeature(features(), 'cancel_job');
   const canClear = () => supportsFeature(features(), 'clear_finished_jobs');
@@ -24,6 +25,10 @@ export function createJobInbox(features: () => Capabilities | undefined, stream:
   let writing: AbortController | undefined;
 
   function publish(data: JobSnapshot) {
+    // A completed job may come from another tab. Re-read Git instead of inferring HEAD from its receipt.
+    const previous = snapshot() && entries();
+    if (previous && data.jobs.some(job => job.kind === 'git_update' && !active(job)
+      && previous.get(job.job_id)?.status !== job.status)) onGitFinished();
     setSnapshot(data);
     setFailed(false);
   }

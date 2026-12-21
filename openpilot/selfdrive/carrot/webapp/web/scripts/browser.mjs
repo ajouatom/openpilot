@@ -430,7 +430,7 @@ try {
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
-    await checkUpdate(page, base, update, checkAccessibility);
+    await checkUpdate(page, base, update, system, checkAccessibility);
     await checkPreferences(page, base, checkAccessibility);
     await checkNotifications(page, base, checkAccessibility);
     await checkNavigation(page, base);

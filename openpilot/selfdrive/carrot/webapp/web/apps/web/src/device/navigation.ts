@@ -11,15 +11,15 @@ type LayerHistory = {
 
 // Only store canonical, in-app destinations. Search text, drafts and dialog
 // contents stay out of both the browser history and last-menu storage.
-export type Restoration = { link: string; scroll: number; search: boolean; notification?: string };
+export type Restoration = { link: string; scroll: number; search: boolean; notification?: string | null };
 type Visit = Restoration & { href: string; from: string };
 type Browser = Pick<Window, 'history' | 'location' | 'localStorage' | 'scrollY' | 'addEventListener' | 'removeEventListener'>;
 const lastPageKey = 'cw-device-last-page-v1';
 
-// Keep only the job identifier, including when reading a visit after a reload.
+// Null returns to the update notice. A job link retains only its identifier.
 function restoration({ link, scroll, search, notification }: Restoration): Restoration {
   const result: Restoration = { link, scroll, search };
-  if (!search && typeof notification === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(notification)) {
+  if (!search && (notification === null || (typeof notification === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(notification)))) {
     result.notification = notification;
   }
   return result;
@@ -90,7 +90,7 @@ export function createDeviceNavigation(
     history.back();
   }
 
-  function navigate(href: string, replace = false, search = false, notification?: string) {
+  function navigate(href: string, replace = false, search = false, notification?: string | null) {
     const next = resolveRoute(href, start);
     if (!next || disposed) return;
     layers.navigate(() => {
@@ -136,5 +136,5 @@ export function createDeviceNavigation(
     browser.removeEventListener('popstate', pop);
     stopLayers();
   }
-  return { initial, navigate, back, closePanel, dispose, fromNotification: () => !!visit?.notification };
+  return { initial, navigate, back, closePanel, dispose, fromNotification: () => visit?.notification !== undefined };
 }

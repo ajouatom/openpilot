@@ -1,4 +1,5 @@
 import { createEffect, createSignal } from 'solid-js';
+import { createHistorySession } from './history-session';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type GitBranch, type GitChange, type GitCommit, type GitOutcome,
   type GitResult, type HistoryPage, type HistoryRequest, type paths, type UpdateReport, type UpdateState } from '@carrot/protocol';
 
@@ -51,8 +52,15 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   const canApply = () => supportsFeature(features(), 'apply_update');
   const paged = () => supportsFeature(features(), 'commit_history');
   const state = () => !supported() ? 'unsupported' : failed() ? 'error' : report()?.state ?? 'loading';
-  const count = () => state() === 'available' || state() === 'diverged' ? report()?.pending_count ?? 0 : 0;
+  const historySession = createHistorySession(report, () => features()?.server_build_id, paged);
+  // A diverged remote can have unseen commits but cannot fast-forward this checkout.
+  const count = () => {
+    const data = report();
+    return state() === 'available' && data?.branch && data.upstream && data.target && data.target !== data.head
+      ? data.pending_count ?? 0 : 0;
+  };
   let active: AbortController | undefined;
+  let refreshPending = false;
 
   async function history(params: HistoryRequest, controller: AbortController) {
     if (!paged() || params.head !== report()?.head) throw new HistoryConflict();
@@ -73,12 +81,13 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     return page;
   }
 
-  async function load(remote: boolean, result?: GitOutcome, expected?: GitResult) {
+  async function load(mode: 'read' | 'check' | 'refresh', result?: GitOutcome, expected?: GitResult) {
+    const remote = mode === 'check';
+    const background = mode === 'refresh';
     if (active || !supported() || (remote && !canCheck())) return;
     const controller = active = new AbortController();
     setBusy(true);
-    if (!result) setChange(undefined);
-    if (!remote && !result) setFailed(false);
+    if (!result && !background) setChange(undefined);
     try {
       // Ordinary status reads bypass the writer. A lost write reply needs a barrier.
       const { signal } = controller;
@@ -90,6 +99,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
       if (active === controller) {
         if (expected && (data.head !== expected.head || data.branch !== expected.branch)
           && (result === 'applied' || result === 'unchanged')) result = 'unknown';
+        if (background && (report()?.head !== data.head || report()?.branch !== data.branch)) setChange(undefined);
         setReport(data);
         setFailed(false);
         return data;
@@ -103,19 +113,30 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     } finally {
       if (active === controller) {
         active = undefined;
-        setChange(result && {
+        if (result) setChange({
           outcome: result,
           installRecordFailed: expected?.install_record === 'failed',
           jobReceiptFailed: expected?.job_receipt === 'failed',
         });
         setBusy(false);
+        if (refreshPending) refresh();
       }
     }
   }
 
-  async function apply(selection: Selection) {
+  function matchesReport(selection: Selection) {
     const data = report();
-    if (active || !canApply() || !data || failed() || selection.head !== data.head || selection.branch !== data.branch) return;
+    if (!canApply() || !data || failed() || selection.head !== data.head || selection.branch !== data.branch) return false;
+    if (selection.action === 'install') {
+      return count() > 0 && data.checked_at != null && data.target === selection.target && data.upstream === selection.name;
+    }
+    if (selection.action === 'restore') return true;
+    const refs = selection.action === 'resume' ? data.local_branches : data.branches;
+    return !!refs?.some(ref => ref.name === selection.name && ref.hash === selection.target);
+  }
+
+  async function apply(selection: Selection) {
+    if (active || !matchesReport(selection)) return;
     const controller = active = new AbortController();
     setBusy(true);
     setChange({ outcome: 'applying' });
@@ -131,9 +152,16 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     } finally {
       if (active === controller) {
         active = undefined;
-        await load(false, result, response);
+        await load('read', result, response);
       }
     }
+  }
+
+  function refresh() {
+    if (!supported() || document.hidden) return;
+    // apply() always re-reads the checkout before releasing its result.
+    refreshPending = !!active && change()?.outcome !== 'applying';
+    if (!active) void load('refresh');
   }
 
   // The shell and details share a local read. Only an explicit action contacts the remote.
@@ -142,15 +170,18 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     setFailed(false);
     setBusy(false);
     setChange(undefined);
-    void load(false);
+    void load('read');
+    document.addEventListener('visibilitychange', refresh);
     return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      refreshPending = false;
       active?.abort();
       active = undefined;
     };
   });
 
-  return { report, busy, state, count, canCheck, canApply, change, apply, paged, history,
-    retry: () => load(false), check: () => void load(true) };
+  return { report, busy, state, count, canCheck, canApply, change, apply, matchesReport, paged, history, historySession, refresh,
+    retry: () => load('read'), check: () => void load('check') };
 }
 
 export type UpdateSource = ReturnType<typeof createUpdateSource>;

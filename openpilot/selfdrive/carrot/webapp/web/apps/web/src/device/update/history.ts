@@ -1,62 +1,57 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js';
-import type { GitCommit, UpdateReport } from '@carrot/protocol';
+import { createSignal, onSettled } from 'solid-js';
+import type { HistorySession } from './history-session';
 import type { labels } from './labels';
 import { HistoryConflict, type UpdateSource } from './source';
 
-export function createHistory(source: UpdateSource, t: () => typeof labels.ko) {
-  const [commits, setCommits] = createSignal<(GitCommit & { committedAt: string })[]>([]);
-  const [next, setNext] = createSignal<number | null>(0);
-  const [loading, setLoading] = createSignal(true);
+export function createHistory(source: UpdateSource, session: HistorySession, t: () => typeof labels.ko) {
+  const [results, setResults] = createSignal(session.results);
+  const [loading, setLoading] = createSignal(!session.results);
   const [failed, setFailed] = createSignal(false);
-  const [shallow, setShallow] = createSignal(source.report()?.shallow);
+  const commits = () => results()?.commits ?? [];
   let active: AbortController | undefined;
   let timer: number | undefined;
-  let filters = { query: '', date: '' };
-  let cursor: string | undefined;
-  let base: UpdateReport | undefined;
-  let refresh = false;
 
   function cancel() {
     window.clearTimeout(timer);
     active?.abort();
     active = undefined;
   }
-  onCleanup(cancel);
+  onSettled(() => {
+    if (!session.results) void load();
+    return cancel;
+  });
 
-  function reset() {
-    base = undefined;
-    cursor = undefined;
-    setNext(0);
-    setCommits([]);
+  function save(value: HistorySession['results']) {
+    session.results = value;
+    setResults(value);
   }
 
   async function load() {
-    const offset = next();
-    if (active || offset == null) return;
+    const previous = session.results;
+    if (active || previous?.next === null) return;
     const controller = active = new AbortController();
     setLoading(true);
     setFailed(false);
     try {
-      if (refresh) {
+      if (session.refresh) {
         const report = await source.retry();
-        if (active !== controller) return;
+        if (active !== controller || session !== source.historySession()) return;
         if (!report) throw new Error('Status unavailable');
-        refresh = false;
+        session.refresh = false;
       }
-      base ??= source.report();
-      if (!base) throw new HistoryConflict();
-      const page = await source.history({ ...filters, head: base.head, offset, cursor }, controller);
-      if (active !== controller) return;
-      cursor = page.next_cursor ?? undefined;
+      const { query, date } = session.view;
+      const page = await source.history({ query: query.trim(), date, head: session.head,
+        offset: previous?.next ?? 0, cursor: previous?.cursor }, controller);
+      if (active !== controller || session !== source.historySession()) return;
       const rows = page.commits.map(item => ({ ...item, committedAt: item.committed_at }));
-      setCommits(previous => previous.concat(rows));
-      setShallow(page.shallow);
-      setNext(page.next_offset ?? null);
+      save({ commits: previous ? previous.commits.concat(rows) : rows,
+        next: page.next_offset ?? null, cursor: page.next_cursor ?? undefined });
     } catch (error) {
       if (active !== controller) return;
       if (error instanceof HistoryConflict) {
-        reset();
-        refresh = true;
+        save(undefined);
+        session.view.scrollTop = 0;
+        session.refresh = true;
       }
       setFailed(true);
     } finally {
@@ -67,24 +62,16 @@ export function createHistory(source: UpdateSource, t: () => typeof labels.ko) {
     }
   }
 
-  function filter(query: string, date: string) {
+  function filter() {
     cancel();
-    filters = { query: query.trim(), date };
-    reset();
+    save(undefined);
     setFailed(false);
     setLoading(true);
-    timer = window.setTimeout(load, query ? 200 : 0);
+    timer = window.setTimeout(load, session.view.query ? 200 : 0);
   }
 
-  // A check or install can finish while the history dialog remains open.
-  createEffect(source.report, report => {
-    if (base && (base.head !== report?.head || base.branch !== report.branch || base.shallow !== report.shallow)) {
-      filter(filters.query, filters.date);
-    }
-  });
-
   const status = () => failed() ? t().historyError : loading() ? t().loadingHistory
-    : t().shown(commits().length) + (shallow() ? ' · ' + t().shallow : '');
+    : t().shown(commits().length) + (session.shallow ? ' · ' + t().shallow : '');
   return { commits, filter, status, loading, retry: () => failed() ? t().retry : undefined,
-    more: () => next() != null && next() !== 0, load };
+    more: () => results()?.next != null, load };
 }

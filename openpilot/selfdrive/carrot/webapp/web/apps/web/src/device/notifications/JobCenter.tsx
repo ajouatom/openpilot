@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import { Badge, Button, Dialog, Spinner, type BadgeTone } from '@carrot/ui';
+import { Badge, Button, Dialog, IconChevronRight, Spinner, type BadgeTone } from '@carrot/ui';
 import type { Job } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { NotificationRow } from '@/shared/ui/notification';
@@ -19,11 +19,11 @@ const tones: Record<Job['status'], BadgeTone> = {
 };
 
 export function JobCenter(props: {
-  inbox: JobInbox; locale: Locale; restore: string;
-  close: () => void; visit: (href: string, id: string) => void;
+  inbox: JobInbox; locale: Locale; restore: string | null; pendingLabel?: string;
+  close: () => void; visit: (href: string, id: string | null) => void;
 }) {
   const { inbox } = props;
-  const [expanded, setExpanded] = createSignal(props.restore);
+  const [expanded, setExpanded] = createSignal(props.restore ?? '');
   const [confirm, setConfirm] = createSignal(false);
   const t = () => labels[props.locale];
   const menu = () => menuLabels[props.locale];
@@ -48,8 +48,9 @@ export function JobCenter(props: {
   // The native dialog sets initial focus before an asynchronous history may arrive.
   let restore = props.restore;
   createEffect(() => inbox.loaded(), loaded => {
-    if (!loaded || !restore) return;
-    const selector = '[data-job-id="' + CSS.escape(restore) + '"] .notification-center__toggle';
+    if (restore === '' || (!loaded && restore !== null)) return;
+    const selector = restore === null ? '.notification-center__update'
+      : '[data-job-id="' + CSS.escape(restore) + '"] .notification-center__toggle';
     restore = '';
     requestAnimationFrame(() => focus(selector));
   });
@@ -62,6 +63,16 @@ export function JobCenter(props: {
         </Button>
       ) : undefined}>
       <div ref={body} class="notification-center__body">
+        <Show when={props.pendingLabel}>{pending =>
+          <button type="button" class="app-sheet-option notification-center__update"
+            onClick={() => props.visit(targets.git_update.href, null)}>
+            <span class="app-sheet-option__copy">
+              <span class="app-sheet-option__title">{menu().update}</span>
+              <span class="cw-supporting-text">{pending()}</span>
+            </span>
+            <IconChevronRight class="cw-icon cw-icon--sm" aria-hidden="true" />
+          </button>
+        }</Show>
         <Show when={inbox.failed()}>
           <div class="notification-center__bar">
             <p role="alert">{t().loadError}</p>
@@ -76,7 +87,7 @@ export function JobCenter(props: {
           <Show when={!inbox.failed()}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
         }>
           <Show when={inbox.ids().length} fallback={
-            <Show when={!missing() && !inbox.failed()}><p role="status" class="app-sheet-empty">{t().empty}</p></Show>
+            <Show when={!props.pendingLabel && !missing() && !inbox.failed()}><p role="status" class="app-sheet-empty">{t().empty}</p></Show>
           }>
             <div class="notification-center__bar">
               <Show when={confirm() && clearable()} fallback={

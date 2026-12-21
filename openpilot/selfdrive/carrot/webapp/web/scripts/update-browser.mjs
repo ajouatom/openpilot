@@ -111,7 +111,7 @@ export function updateTrial() {
       assert.equal(request.postData(), null);
       if (check) this.checks++;
       if (this.outcome === 'error') return route.fulfill({ status: 503 });
-      const available = this.outcome === 'available';
+      const available = this.outcome === 'available' || this.outcome === 'diverged';
       const preview = available ? changes.slice(check ? 0 : 1) : [];
       const target = preview[0]?.hash ?? head;
       const unknown = this.outcome === 'offline' || !branch;
@@ -136,7 +136,7 @@ export async function checkUnsupportedUpdate(page) {
   return panel.innerText();
 }
 
-export async function checkUpdate(page, base, trial, checkAccessibility) {
+export async function checkUpdate(page, base, trial, runtime, checkAccessibility) {
   const width = page.viewportSize().width;
   const t = labels[await page.locator('html').getAttribute('lang')];
   const panel = page.locator('.device-update');
@@ -154,7 +154,19 @@ export async function checkUpdate(page, base, trial, checkAccessibility) {
     });
   };
   await badge.filter({ hasText: '4' }).waitFor();
-  await page.locator('main a[href="/system/update"]').click();
+  const menu = page.locator('main a[href="/system/update"]');
+  await menu.getByText(t.pending(4)).waitFor();
+  const notice = page.locator('.notification-center__update');
+  await page.locator('.app-notifications').click();
+  await notice.getByText(t.pending(4)).waitFor();
+  await layout('update-notice');
+  await notice.click();
+  await state('available');
+  await page.goBack();
+  await notice.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await menu.click();
   await state('available');
   if (width === 320) {
     trial.outcome = 'error';
@@ -165,11 +177,20 @@ export async function checkUpdate(page, base, trial, checkAccessibility) {
     await state('available');
   }
   assert.equal(trial.checks, 0);
+  const running = panel.locator('[data-version="running"]');
+  await running.filter({ hasText: runtime.snapshot.software.commit.slice(0, 9) }).waitFor();
+  await panel.locator('.device-update__mismatch').waitFor();
+  const caps = await (await page.request.get(base + '/api/v1/capabilities')).json();
+  assert.equal(await panel.locator('[data-version="build"]').innerText(), caps.server_build_id);
   assert.equal(await panel.locator('.device-update__install, .device-update__policy').count(), 0);
   assert.equal(await check.innerText(), t.check);
   await check.click();
   await badge.filter({ hasText: '5' }).waitFor();
+  const candidate = panel.locator('[data-version="remote"]');
+  assert.equal(await candidate.getAttribute('title'), changes[0].hash);
+  assert.ok((await candidate.innerText()).includes(changes[0].hash.slice(0, 9)));
   assert.equal(await system.getAttribute('aria-description'), t.pending(5));
+  assert.equal(await panel.locator('.device-update__pending').innerText(), t.pending(5));
   assert.equal(await check.innerText(), t.recheck);
   const expand = panel.locator('.maintenance-changes button[aria-expanded]');
   assert.equal(await expand.getAttribute('aria-expanded'), 'false');
@@ -217,20 +238,48 @@ export async function checkUpdate(page, base, trial, checkAccessibility) {
   await dialog.getByRole('option', { name: '2026-12-18' }).click();
   await results.getByText(history[0].message).waitFor();
   await back(commits);
+  await commits.click();
+  assert.equal(await query.inputValue(), history[0].hash.slice(0, 7));
+  await dates.filter({ hasText: '2026-12-18' }).waitFor();
+  await back(commits);
   assert.equal(trial.checks, 1);
 
-  for (const outcome of ['offline', 'error', 'current']) {
+  for (const outcome of ['diverged', 'offline', 'error', 'current']) {
     trial.outcome = outcome;
     await check.click();
     await state(outcome);
     if (outcome !== 'current') await panel.getByText(t[outcome]).waitFor();
+    assert.equal(await badge.getAttribute('data-visible'), 'false');
+    assert.equal(await panel.locator('.device-update__install, .device-update__pending').count(), 0);
+    if (outcome === 'diverged') {
+      await panel.getByText(t.changes(changes.length)).waitFor();
+      await page.locator('.app-notifications').click();
+      await dialog.waitFor();
+      assert.equal(await notice.count(), 0);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    if (outcome === 'error') {
+      assert.equal(await panel.locator('[data-version="checkout"][title], [data-version="remote"][title]').count(), 0);
+      await running.filter({ hasText: runtime.snapshot.software.version }).waitFor();
+    }
   }
-  assert.equal(trial.checks, 4);
+  assert.equal(trial.checks, 5);
   assert.equal(await badge.getAttribute('data-visible'), 'false');
   trial.features.push('apply_update', 'commit_history', 'update_policy', 'save_update_policy');
   trial.outcome = 'available';
+  runtime.unavailable = width === 320;
   await page.reload();
   await state('available');
+  if (runtime.unavailable) {
+    const retry = panel.locator('.device-update__system-retry');
+    await retry.waitFor();
+    assert.equal(await panel.locator('.device-update__mismatch').count(), 0);
+    runtime.unavailable = false;
+    await retry.tap();
+    await running.and(page.locator(':focus')).waitFor();
+    await panel.locator('.device-update__mismatch').waitFor();
+  }
   const activate = button => width === 320 ? button.tap() : button.and(page.locator(':enabled, a[href]')).press('Enter');
   await checkPolicy(page, trial, activate, layout);
   await checkActions(page, trial, t, activate, layout);
@@ -321,7 +370,8 @@ async function checkActions(page, trial, t, activate, layout) {
       assert.equal(await status.getByText(text, { exact: true }).count(), Number(warnings.includes(text)), text);
     }
   };
-  const installed = hash => panel.locator('.device-update__versions dd:first-of-type[title="' + hash + '"]').waitFor();
+  const installed = hash => panel.locator('[data-version="checkout"][title="' + hash + '"]')
+    .filter({ hasText: hash.slice(0, 9) }).waitFor();
   const apply = async (opener, action, name, target, options = {}) => {
     await activate(opener);
     await review(action, target);
@@ -337,9 +387,18 @@ async function checkActions(page, trial, t, activate, layout) {
   await activate(install);
   await review('install', changes[0].hash);
   await layout('update-confirm');
+  if (page.viewportSize().width === 320) {
+    // The checkout can change elsewhere while this confirmation is in the background.
+    trial.outcome = 'current';
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await confirm.getByRole('alert').filter({ hasText: t.result.conflict }).waitFor();
+    assert.ok(await submit.isDisabled());
+    trial.outcome = 'available';
+  }
   await page.keyboard.press('Enter');
   await confirm.waitFor({ state: 'hidden' });
   assert.deepEqual(trial.actions, []);
+  if (page.viewportSize().width === 320) await activate(check);
   trial.expected = { action: 'install', name: upstream, target: changes[0].hash, outcome: 'dirty',
     install_record: 'not_required', job_receipt: 'failed' };
   await activate(install);
@@ -413,11 +472,38 @@ async function checkActions(page, trial, t, activate, layout) {
   if (!trial.legacyPages) {
     assert.notEqual(trial.searches.at(-3).cursor, trial.searches.at(-1).cursor);
     await query.fill('Maintenance');
+    await date.fill('2026-11-20');
     await dialog.getByRole('status').filter({ hasText: t.shown(50) }).waitFor();
     await entries.getByText('Maintenance 49', { exact: true }).waitFor();
     await activate(more);
     await entries.getByText('Maintenance 99', { exact: true }).waitFor();
     assert.equal(trial.searches.at(-1).offset, 52);
+    const scroller = dialog.locator('.cw-dialog__body');
+    const top = await scroller.evaluate(async element => {
+      element.scrollTop = Math.floor((element.scrollHeight - element.clientHeight) / 2);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return element.scrollTop;
+    });
+    assert.ok(top > 0);
+    const requests = trial.searches.length;
+    await page.goBack();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.locator('.cw-page-back[href="/system/update"]').click();
+    await page.locator('main a[href="/system/update/git"]').waitFor();
+    await activate(panel.locator('.device-update__history'));
+    await entries.nth(99).waitFor({ state: 'attached' });
+    assert.equal(await query.inputValue(), 'Maintenance');
+    assert.equal(await date.inputValue(), '2026-11-20');
+    await page.waitForFunction(top => Math.abs(document.querySelector('dialog[open] .cw-dialog__body').scrollTop - top) <= 1, top);
+    assert.equal(trial.searches.length, requests);
+    await activate(more);
+    await entries.getByText('Maintenance 149', { exact: true }).waitFor();
+    assert.equal(trial.searches.at(-1).offset, 102);
+    await date.fill('');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await activate(page.locator('main a[href="/system/update/git"]'));
+    await activate(panel.locator('.device-update__history'));
   }
   await query.fill('dashboard');
   await entries.getByText(archive.at(-1).message).waitFor();
@@ -429,6 +515,12 @@ async function checkActions(page, trial, t, activate, layout) {
   await layout('update-archive');
   await apply(entries.locator('.device-update__restore'), 'restore', null, old.hash);
   await page.locator('.device-update[data-state="detached"]').waitFor();
+  await activate(panel.locator('.device-update__history'));
+  await entries.getByText(old.message).waitFor();
+  assert.equal(await query.inputValue(), '');
+  assert.equal(await date.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
   await activate(branches);
   await rows.locator('.device-update__resume').first().waitFor();
   await layout('update-resume');

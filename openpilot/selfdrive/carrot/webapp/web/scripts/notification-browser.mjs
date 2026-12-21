@@ -144,6 +144,14 @@ export async function checkNotifications(page, base, checkAccessibility) {
     assert.deepEqual(await rows.evaluateAll(items => items.map(el => el.dataset.jobId).sort()), ['6', '7', '8', '9']);
     await close();
 
+    // A terminal receipt from another tab refreshes local Git status without checking the remote.
+    Object.assign(trial.jobs.find(job => job.job_id === '9'), { status: 'succeeded', succeeded: 1, updated_at_ms: Date.now() });
+    const status = page.waitForResponse(base + '/api/v1/system/update');
+    await bell.click();
+    await dialog.locator('[data-job-id="9"][data-status="succeeded"]').waitFor();
+    assert.equal((await status).request().method(), 'GET');
+    await close();
+
     if (width === 320) {
       // Only a later snapshot confirms cancellation. Reads persist across reloads.
       trial.readOnly = true;

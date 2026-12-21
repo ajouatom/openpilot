@@ -1,12 +1,13 @@
-// Run only against the disposable, writable loopback host. No API interception.
+// Run only against the disposable loopback host. No API interception.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { copy } from '../apps/web/src/device/settings/labels.ts';
 import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
+import { labels as updateLabels } from '../apps/web/src/device/update/labels.ts';
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 import { exercisePreferences } from './preferences-browser.mjs';
 
-const baseURL = process.argv[2];
+const [baseURL, phase = 'check'] = process.argv.slice(2);
 assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
 const name = 'ShowCustomBrightness';
 const labels = copy.ko;
@@ -16,14 +17,8 @@ try {
   const context = await browser.newContext({ baseURL, locale: 'ko-KR', viewport: { width: 390, height: 844 } });
   context.setDefaultTimeout(8000);
   const errors = [];
-  const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
-  await Promise.all([first, second].map(async page => {
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto('/system');
-    await page.locator('nav a[href="/settings"]:visible').click();
-    await page.locator('main a[href$="group=DISP_BRIGHT"]').waitFor();
-    assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
-  }));
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const first = await context.newPage();
 
   async function api(path, method = 'GET', data) {
     const result = await context.request.fetch('/api/v1/' + path, {
@@ -32,6 +27,27 @@ try {
     assert.equal(result.status(), 200, method + ' ' + path);
     return result.json();
   }
+
+  if (phase === 'check') {
+    await settings(first, await context.newPage(), api);
+    await checkUpdate(first, api);
+  } else {
+    assert.ok(phase === 'switch' || phase === 'restart');
+    await verifyBranch(first, api);
+  }
+  assert.deepEqual(errors, []);
+  console.log('Host browser passed: update ' + phase);
+} finally {
+  await browser.close();
+}
+
+async function settings(first, second, api) {
+  await Promise.all([first, second].map(async page => {
+    await page.goto('/system');
+    await page.locator('nav a[href="/settings"]:visible').click();
+    await page.locator('main a[href$="group=DISP_BRIGHT"]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
+  }));
 
   // Only the read state crosses tabs. It must not mutate the device history.
   const history = await api('jobs');
@@ -156,8 +172,69 @@ try {
   assert.deepEqual(await api('web-settings/upload'), { stored: false });
   assert.deepEqual(await api('system/update/policy'), policy);
   assert.equal((await api('system/update')).head, head);
-  assert.deepEqual(errors, []);
   console.log('Host browser passed: two tabs, shared reads, settings recovery, profiles, favorites, audit, stock, vehicle, six preferences, upload reset and policy merge/conflict');
-} finally {
-  await browser.close();
+}
+
+async function version(page, field, hash, name, number) {
+  const row = page.locator(`dd[data-version="${field}"]`);
+  await row.filter({ hasText: hash.slice(0, 9) }).waitFor();
+  assert.equal(await row.getAttribute('title'), hash);
+  const text = await row.innerText();
+  for (const part of [name, number]) assert.ok(text.includes(part), field + ' expected ' + part + ' in ' + text);
+}
+
+async function refresh(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse('/api/v1/system/update/check'),
+    page.locator('.device-update__check').click(),
+  ]);
+  assert.equal(response.status(), 200);
+  return response.json();
+}
+
+async function checkUpdate(page, api) {
+  const report = await refresh(page);
+  assert.equal(report.pending_count, 1);
+  assert.equal(report.upstream, 'origin/release');
+  assert.equal(report.target_version, '1.1');
+  const pending = updateLabels.ko.pending(report.pending_count);
+  await version(page, 'running', report.head, 'release', '1.0');
+  await version(page, 'checkout', report.head, 'release', '1.0');
+  await version(page, 'remote', report.target, 'origin/release', '1.1');
+  const build = (await api('capabilities')).server_build_id;
+  await page.locator('dd[data-version="build"]').filter({ hasText: build }).waitFor();
+  await page.locator('.device-update__pending').filter({ hasText: pending }).waitFor();
+  const system = page.locator('nav a[href="/system"]:visible');
+  assert.equal(await system.locator('.app-nav__count').innerText(), String(report.pending_count));
+  assert.equal(await system.getAttribute('aria-description'), pending);
+  await page.locator('nav a[href="/settings"]:visible').click();
+  await page.locator('.app-notifications').click();
+  await page.locator('.notification-center__update').filter({ hasText: pending }).click();
+  await page.waitForURL('/system/update');
+  await page.locator('.device-update__install:enabled').waitFor();
+}
+
+async function verifyBranch(page, api) {
+  await page.goto('/system/update');
+  const { software } = await api('system/status');
+  if (phase === 'switch') {
+    const installed = await refresh(page);
+    assert.equal(installed.pending_count, 0);
+    await version(page, 'checkout', installed.head, 'release', '1.1');
+    const preview = installed.branches.find(row => row.name === 'origin/preview');
+    await page.locator('main a[href="/system/update/git"]').click();
+    await page.locator('.device-update__branches').click();
+    await page.locator('.device-update__branch').filter({ hasText: preview.name }).locator('.device-update__switch').click();
+    await page.locator('.device-update__confirm [title="' + preview.hash + '"]').waitFor();
+    await page.locator('.device-update__submit').click();
+    await page.locator('.device-update[data-outcome="applied"]').waitFor();
+    await version(page, 'running', software.commit, 'release', '1.0');
+  } else {
+    await version(page, 'running', software.commit, 'preview', '2.0');
+  }
+  const current = await api('system/update');
+  assert.equal(current.branch, 'preview');
+  assert.equal(current.head === software.commit, phase === 'restart');
+  await version(page, 'checkout', current.head, 'preview', '2.0');
+  assert.equal(await page.locator('.device-update__mismatch').count(), Number(phase === 'switch'));
 }

@@ -7,16 +7,15 @@ import { Browse, type Panel } from './Browse';
 import { labels } from './labels';
 import { UpdatePolicy } from './policy';
 import type { Selection, UpdateSource } from './source';
+import { short, version, Versions, type SystemSource } from './Versions';
 import './update.css';
 
-const short = (hash: string) => hash.slice(0, 9);
-const version = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
-
 export function UpdateView(props: {
-  source: UpdateSource; locale: Locale; features: Capabilities | undefined; advanced: boolean;
+  source: UpdateSource; systemSource: SystemSource; locale: Locale; features: Capabilities | undefined; advanced: boolean;
 }) {
-  const { report, busy, state, canCheck, canApply, retry, check, change } = props.source;
+  const { report, busy, state, count, canCheck, canApply, retry, check, change } = props.source;
   const outcome = () => change()?.outcome;
+  const current = () => state() === 'error' ? undefined : report();
   const t = () => labels[props.locale];
   const [panel, setPanel] = createSignal<Panel>();
   const [selection, setSelection] = createSignal<Selection>();
@@ -26,7 +25,7 @@ export function UpdateView(props: {
     return checked == null ? t().cached : t().checked + ' · ' +
       new Date(checked * 1000).toLocaleString(props.locale, { dateStyle: 'medium', timeStyle: 'short' });
   };
-  const installable = () => !props.advanced && canApply() && state() === 'available'
+  const installable = () => !props.advanced && canApply() && state() === 'available' && count() > 0
     && report()?.checked_at != null && report()?.branch && report()?.upstream && report()?.target;
   function choose(action: Selection['action'], target: string, name?: string) {
     const data = report();
@@ -42,57 +41,50 @@ export function UpdateView(props: {
   }
   return (
     <div class="device-update" data-state={state()} data-outcome={outcome()}>
-      <Show when={report()} fallback={
-        <div class="app-prefs-group__actions">
-          <p class="cw-supporting-text" role="status">
-            <Show when={busy()}><Spinner size="sm" /> </Show>{t()[state()]}
-          </p>
-          <Show when={state() === 'error'}>
-            <Button size="sm" class="device-update__retry" onClick={retry}>{t().retry}</Button>
+      <section class="system-list" aria-labelledby="update-status">
+        <div class="system-row device-update__summary">
+          <div ref={status} class="system-row__copy" role="status" tabindex="-1" aria-atomic="true">
+            <h2 class="cw-section-title" id="update-status">
+              {outcome() === 'applying' ? t().result.applying : busy() && report() ? t().checking : t()[state()]}
+            </h2>
+            <Show when={outcome() !== 'applying' && outcome()}>{value =>
+              <p>{t().result[value()]}</p>
+            }</Show>
+            <Show when={change()?.installRecordFailed}><p>{t().installRecordFailed}</p></Show>
+            <Show when={change()?.jobReceiptFailed}><p>{t().jobReceiptFailed}</p></Show>
+            <Show when={current()}>
+              <p class="cw-supporting-text">
+                <Show when={count() > 0}><span class="device-update__pending">{t().pending(count())}</span> · </Show>
+                {stamp()}
+              </p>
+            </Show>
+          </div>
+          <div class="device-update__actions">
+            <Show when={!report() && state() === 'error'}>
+              <Button size="sm" class="device-update__retry" onClick={() => { status?.focus(); void retry(); }}>{t().retry}</Button>
+            </Show>
+            <Show when={report() && (canCheck() || state() === 'error')}>
+              <Button variant={installable() ? 'ghost' : 'primary'} size="sm" class="device-update__check"
+                disabled={busy()} onClick={canCheck() ? check : retry}>
+                <Show when={busy()}><Spinner size="sm" /></Show>
+                {report()?.checked_at != null || state() === 'error' ? t().recheck : t().check}
+              </Button>
+            </Show>
+            <Show when={installable()}>{target =>
+              <Button variant="primary" size="sm" class="device-update__install" disabled={busy()}
+                aria-haspopup="dialog" onClick={() => choose('install', target(), report()?.upstream ?? undefined)}>
+                {t().install}
+              </Button>
+            }</Show>
+          </div>
+          <Show when={state() !== 'unsupported'}>
+            <Versions locale={props.locale} systemSource={props.systemSource} data={current()}
+              build={props.features?.server_build_id} failed={state() === 'error'} />
           </Show>
-        </div>
-      }>{data =>
-        <>
-          <section class="system-list" aria-labelledby="update-status">
-            <div class="system-row device-update__summary">
-              <div ref={status} class="system-row__copy" role="status" tabindex="-1" aria-atomic="true">
-                <h2 class="cw-section-title" id="update-status">
-                  {outcome() === 'applying' ? t().result.applying : busy() ? t().checking : t()[state()]}
-                </h2>
-                <Show when={outcome() !== 'applying' && outcome()}>{value =>
-                  <p>{t().result[value()]}</p>
-                }</Show>
-                <Show when={change()?.installRecordFailed}><p>{t().installRecordFailed}</p></Show>
-                <Show when={change()?.jobReceiptFailed}><p>{t().jobReceiptFailed}</p></Show>
-                <p class="cw-supporting-text">{stamp()}</p>
-              </div>
-              <div class="device-update__actions">
-                <Show when={canCheck() || state() === 'error'}>
-                  <Button variant={installable() ? 'ghost' : 'primary'} size="sm" class="device-update__check"
-                    disabled={busy()} onClick={canCheck() ? check : retry}>
-                    <Show when={busy()}><Spinner size="sm" /></Show>
-                    {data().checked_at != null || state() === 'error' ? t().recheck : t().check}
-                  </Button>
-                </Show>
-                <Show when={installable()}>{target =>
-                  <Button variant="primary" size="sm" class="device-update__install" disabled={busy()}
-                    aria-haspopup="dialog" onClick={() => choose('install', target(), data().upstream ?? undefined)}>
-                    {t().install}
-                  </Button>
-                }</Show>
-              </div>
-              <dl class="device-update__versions">
-                <dt>{t().installed}</dt>
-                <dd title={data().head}>{version(data().version, data().branch, short(data().head))}</dd>
-                <Show when={data().upstream || data().target}>
-                  <dt>{t().remote}</dt>
-                  <dd title={data().target ?? undefined}>
-                    {version(data().target_version, data().upstream, short(data().target ?? ''))}
-                  </dd>
-                </Show>
-              </dl>
+          <Show when={current()}>{data =>
+            <>
               <Show when={data().shallow}><p class="cw-supporting-text">{t().shallow}</p></Show>
-              <Show when={!props.advanced && state() !== 'error' && data().changes.length > 0 && data().target}>{target =>
+              <Show when={!props.advanced && data().changes.length > 0 && data().target}>{target =>
                 <>
                   <ReleaseChanges title={t().changes(data().pending_count ?? data().changes.length)}
                     expand={t().expand} collapse={t().collapse}
@@ -103,8 +95,12 @@ export function UpdateView(props: {
                   </Show>
                 </>
               }</Show>
-            </div>
-          </section>
+            </>
+          }</Show>
+        </div>
+      </section>
+      <Show when={report()}>{data =>
+        <>
           <Browse data={data()} locale={props.locale} source={props.source} advanced={props.advanced}
             panel={panel()} open={setPanel} choose={choose} />
           <Show keyed when={selection()}>{change =>
@@ -113,7 +109,7 @@ export function UpdateView(props: {
               footer={
                 <>
                   <Button class="device-update__cancel" onClick={() => setSelection(undefined)}>{t().cancel}</Button>
-                  <Button class="device-update__submit" variant="primary" disabled={busy()}
+                  <Button class="device-update__submit" variant="primary" disabled={busy() || !props.source.matchesReport(change)}
                     onClick={() => submit(change)}>{t()[change.action]}</Button>
                 </>
               }>
@@ -121,6 +117,7 @@ export function UpdateView(props: {
                 <p>{t().confirm[change.action]}</p>
                 <p class="system-row__title" title={change.target}>{version(change.name, short(change.target))}</p>
                 <p class="cw-supporting-text">{version(t().installed, change.branch, short(change.head))}</p>
+                <Show when={!props.source.matchesReport(change)}><p role="alert">{t().result.conflict}</p></Show>
               </div>
             </Dialog>
           }</Show>

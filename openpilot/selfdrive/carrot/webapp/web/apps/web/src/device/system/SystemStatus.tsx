@@ -1,11 +1,10 @@
 import { createMemo, Show } from 'solid-js';
-import type { Capabilities, SystemSnapshot } from '@carrot/protocol';
+import type { SystemSnapshot } from '@carrot/protocol';
 import { Button, Dialog, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DeviceInfoDialog, DeviceStatusBar, type DeviceInfoGroup, type DeviceInfoRow } from '@/shared/ui/device-info';
-import type { DeviceStream } from '../stream';
 import { labels } from './labels';
-import { createSystemSource } from './source';
+import type { createSystemSource } from './source';
 
 function describe(data: SystemSnapshot, locale: Locale) {
   const t = labels[locale];
@@ -57,11 +56,11 @@ function describe(data: SystemSnapshot, locale: Locale) {
 }
 
 export function SystemStatus(props: {
-  locale: Locale; features: Capabilities | undefined; stream: DeviceStream;
+  locale: Locale; source: ReturnType<typeof createSystemSource>;
   infoOpen: boolean; showInfo: () => void; closeInfo: () => void;
 }) {
   const t = () => labels[props.locale];
-  const { result, retry } = createSystemSource(() => props.features, props.stream);
+  const { result, retry } = props.source;
   const snapshot = createMemo(() => {
     const data = result();
     return typeof data === 'object' ? describe(data, props.locale) : undefined;

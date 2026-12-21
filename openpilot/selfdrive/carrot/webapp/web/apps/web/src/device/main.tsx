@@ -20,6 +20,7 @@ import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 import { StockView } from './stock/StockView';
 import { SystemStatus } from './system/SystemStatus';
+import { createSystemSource } from './system/source';
 import { labels as updateLabels } from './update/labels';
 import { createUpdateSource } from './update/source';
 import { UpdateView } from './update/UpdateView';
@@ -28,14 +29,14 @@ import { VehicleView } from './vehicle/VehicleView';
 function DeviceApp() {
   const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
   const [query, setQuery] = createSignal<string>();
-  const [notice, setNotice] = createSignal<string>();
+  const [notice, setNotice] = createSignal<string | null>();
   const closeNotices = () => setNotice(undefined);
-  function openNotices(id = '') {
+  function openNotices(id: string | null = '') {
     document.querySelector<HTMLButtonElement>('.app-notifications')?.focus({ preventScroll: true });
     inbox.dismissError();
     setNotice(id);
   }
-  function visit(href: string, id: string) {
+  function visit(href: string, id: string | null) {
     closeNotices();
     if (href === route().href) {
       requestAnimationFrame(() => document.getElementById('main-content')?.focus());
@@ -52,7 +53,7 @@ function DeviceApp() {
     const infoStep = next.path === '/system' && route().path === next.path;
     setRoute(next);
     closeNotices();
-    if (restore?.notification) {
+    if (restore?.notification !== undefined) {
       const id = restore.notification;
       requestAnimationFrame(() => {
         if (route().href !== next.href || document.querySelector('dialog[open]')) return;
@@ -106,7 +107,10 @@ function DeviceApp() {
   const playback = () => preferences.supported() && (preferenceArea() === 'drive' || preferenceArea() === 'replay');
   const updates = createUpdateSource(settings.capabilities);
   const stream = createDeviceStream(settings.capabilities, system);
-  const inbox = createJobInbox(settings.capabilities, stream, () => notice() !== undefined);
+  const systemSource = createSystemSource(
+    createMemo(() => system() || update() ? settings.capabilities() : undefined), stream,
+  );
+  const inbox = createJobInbox(settings.capabilities, stream, () => notice() !== undefined, updates.refresh);
   const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const titleOf = (target: DeviceRoute) => {
@@ -212,7 +216,7 @@ function DeviceApp() {
             hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
-            <UpdateView source={updates} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
+            <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
@@ -233,7 +237,7 @@ function DeviceApp() {
             }</Show>
           </>}>
             <Show when={settings.capabilities()}>
-              <SystemStatus stream={stream} locale={locale()} features={settings.capabilities()} infoOpen={route().href === infoHref}
+              <SystemStatus source={systemSource} locale={locale()} infoOpen={route().href === infoHref}
                 showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />
             </Show>
             <For each={systemGroups}>{group =>
@@ -246,7 +250,7 @@ function DeviceApp() {
         </div>
       </Shell>
       <Show when={inbox.supported() && notice() !== undefined}>
-        <JobCenter inbox={inbox} locale={locale()} restore={notice()!} close={closeNotices} visit={visit} />
+        <JobCenter inbox={inbox} pendingLabel={pendingLabel()} locale={locale()} restore={notice() ?? null} close={closeNotices} visit={visit} />
       </Show>
       <MenuSearch t={t} query={query()} change={setQuery} locale={locale()}
         snapshot={settings.snapshot()} settingsStatus={settings.status()} />

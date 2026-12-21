@@ -16,6 +16,23 @@ const ev6 = 'Kia EV6 (with HDA II) 2022-24';
 const settings = join(root, 'data/state/web_settings.json');
 const policy = { auto_update_git_pull: false, auto_update_reboot: 'park' };
 
+function git(...args) {
+  return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+    cwd: join(root, 'remote'), encoding: 'utf8',
+    env: { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  }).trim();
+}
+
+// The trial host does not run manager. Publish its startup Params only at boot.
+function boot() {
+  const GitCommit = git('-C', '../checkout', 'rev-parse', 'HEAD');
+  const GitBranch = git('-C', '../checkout', 'branch', '--show-current');
+  const [, Version] = readFileSync(join(root, 'checkout/openpilot/common/version.h'), 'utf8').match(/COMMA_VERSION "(.+)"/);
+  for (const [name, value] of Object.entries({ GitCommit, GitBranch, Version })) {
+    writeFileSync(join(root, 'params/d', name), value);
+  }
+}
+
 function prepare() {
   copyFileSync(process.argv[2], binary);
   stageStatic(dir);
@@ -27,29 +44,31 @@ function prepare() {
   })) writeFileSync(join(root, 'params/d', name), value);
   writeFileSync(join(root, 'params/.lock'), '');
   writeFileSync(settings, JSON.stringify({ web_language: '', keep: 'preserved', web_upload_url: 'https://current.invalid', toss_upload_url: 'https://old.invalid' }));
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
-    cwd: join(root, 'remote'),
-    env: { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
-  });
   git('init', '-q', '-b', 'release');
-  for (const version of ['1.0', '1.1']) {
+  for (const version of ['1.0', '1.1', '2.0']) {
+    if (version === '2.0') git('switch', '-q', '-c', 'preview');
     writeFileSync(join(root, 'remote/openpilot/common/version.h'), '#define COMMA_VERSION "' + version + '"\n');
     git('add', 'openpilot/common/version.h');
     git('commit', '-qm', version);
     if (version === '1.0') git('clone', '-q', '--no-local', '.', '../checkout');
   }
+  boot();
   execFileSync(binary, ['seed']);
 }
 
 // Include file identity and timestamps to catch a rewrite of identical bytes.
-function snapshot() {
+function snapshot(directory = root) {
   const entries = {};
-  for (const path of readdirSync(root, { recursive: true }).sort()) {
-    const file = join(root, path);
+  for (const path of readdirSync(directory, { recursive: true }).sort()) {
+    const file = join(directory, path);
     const meta = statSync(file, { bigint: true });
     if (meta.isFile()) entries[path] = [meta.ino, meta.mtimeNs, readFileSync(file)];
   }
   return entries;
+}
+
+function browser(url, phase) {
+  execFileSync(process.execPath, ['web/scripts/host-browser.mjs', url, phase], { stdio: 'inherit', timeout: 90000 });
 }
 
 async function withHost(mode, run) {
@@ -158,22 +177,29 @@ try {
   prepare();
   await limited('read');
   await limited('brightness');
-  let installed;
   await withHost('full', async (api, url) => {
-    execFileSync(process.execPath, ['web/scripts/host-browser.mjs', url], { stdio: 'inherit', timeout: 90000 });
-    const checked = await api('system/update/check', 'POST');
+    const checkout = join(root, 'checkout');
+    const before = snapshot(checkout);
+    browser(url, 'check');
+    assert.deepEqual(snapshot(checkout), before);
+    const checked = await api('system/update');
     assert.equal(checked.pending_count, 1);
+    assert.equal(checked.target, git('rev-parse', 'release'));
     const { job_id } = await api('system/update/jobs', 'POST', install(checked), 202);
-    installed = await api('system/update?after_change=true');
+    const installed = await api('system/update?after_change=true');
     assert.equal(installed.head, checked.target);
     assert.equal((await api('jobs/' + job_id)).status, 'succeeded');
+    browser(url, 'switch');
+    assert.equal(git('-C', '../checkout', 'rev-parse', 'HEAD'), git('rev-parse', 'preview'));
   });
+  boot();
   const saved = snapshot();
-  await withHost('read', async api => {
-    assert.equal((await api('system/update')).head, installed.head);
+  await withHost('read', async (api, url) => {
+    browser(url, 'restart');
+    assert.equal((await api('system/update')).head, git('rev-parse', 'preview'));
     const jobs = (await api('jobs')).jobs;
-    assert.equal(jobs.length, 3);
-    assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded']);
+    assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded', 'succeeded']);
+    assert.equal(jobs.filter(row => row.kind === 'git_update' && row.status === 'succeeded').length, 2);
     const data = await api('settings/snapshot');
     assert.equal(data.values[brightness], 42);
     assert.deepEqual(data.favorites, [brightness]);
