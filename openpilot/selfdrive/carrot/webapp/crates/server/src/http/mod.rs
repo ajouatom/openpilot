@@ -304,17 +304,21 @@ pub fn router_with_maintenance(
     });
     source.network = sources.network;
     source.system = sources.system;
+    source.write_update_policy = sources.write_update_policy;
     source.updates = sources.repository.map(|root| {
         crate::update::Updates::new(
             root,
             sources.repository_lock.filter(|_| jobs.writable()),
             data_root.clone(),
-            sources.write_update_policy,
             sources.check_remote,
             jobs.clone(),
         )
     });
-    let automatic = source.updates.as_ref().and_then(AutomaticUpdates::new);
+    let automatic = source
+        .updates
+        .as_ref()
+        .filter(|_| source.policy_root(true).is_some())
+        .and_then(AutomaticUpdates::new);
     source.guide = sources.guide.map(std::sync::Arc::new);
     (
         assemble(

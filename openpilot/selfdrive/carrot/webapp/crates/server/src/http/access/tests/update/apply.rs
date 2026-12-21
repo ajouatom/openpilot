@@ -209,6 +209,63 @@ async fn read_only_repository_can_read_policy_without_enabling_writes() {
 }
 
 #[tokio::test]
+async fn policy_storage_is_independent_of_checkout_and_web_preferences() {
+    use crate::http::{WEB_SETTINGS, router_with_maintenance};
+    let root = std::env::temp_dir().join(format!("cw-policy-{}", getrandom::u64().unwrap()));
+    fs::create_dir(&root).unwrap();
+    let patch = json!({"auto_update_git_pull":true, "auto_update_reboot":"park"});
+    for writable in [true, false] {
+        let (app, scheduler) = router_with_maintenance(
+            access(),
+            JobStore::memory(),
+            Some(root.clone()),
+            SettingsRoot::read_only(root.clone(), "d".into()),
+            Default::default(),
+            HostSources {
+                write_update_policy: writable,
+                ..Default::default()
+            },
+        );
+        assert!(scheduler.is_none());
+        let caps = send(&app, request(Method::GET, CAPABILITIES), StatusCode::OK).await;
+        let features = caps["supported_features"].as_array().unwrap();
+        assert!(features.contains(&json!("update_policy")));
+        assert_eq!(features.contains(&json!("save_update_policy")), writable);
+        for name in [
+            "update_status",
+            "check_update",
+            "apply_update",
+            "submit_update",
+            "update_preferences",
+        ] {
+            assert!(!features.contains(&json!(name)));
+        }
+        let status = if writable {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
+        send(
+            &app,
+            json_request(Method::PATCH, UPDATE_POLICY, &patch),
+            status,
+        )
+        .await;
+        assert_eq!(
+            send(&app, request(Method::GET, UPDATE_POLICY), StatusCode::OK).await,
+            patch
+        );
+        send(
+            &app,
+            json_request(Method::PATCH, WEB_SETTINGS, &json!({"web_language":"ko"})),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn policy_round_trip_keeps_private_settings_out_of_responses_and_intact_on_disk() {
     let f = Fixture::writable();
     let file = f.root.join("state/web_settings.json");

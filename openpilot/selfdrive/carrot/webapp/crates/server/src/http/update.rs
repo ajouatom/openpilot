@@ -190,8 +190,8 @@ pub(super) async fn save_update_policy(
 
 async fn policy(id: RequestId, source: SettingsSource, patch: Option<GitPolicy>) -> Response {
     #[cfg(unix)]
-    if let Some(service) = source.updates.filter(|u| u.has_policy(patch.is_some())) {
-        return super::settings::execute(id, move || service.policy(patch)).await;
+    if let Some(root) = source.policy_root(patch.is_some()).cloned() {
+        return super::settings::execute(id, move || crate::update::policy(&root, patch)).await;
     }
     #[cfg(not(unix))]
     let _ = (source, patch);

@@ -36,7 +36,7 @@ pub struct AutomaticUpdates {
 
 impl AutomaticUpdates {
     pub(crate) fn new(updates: &Updates) -> Option<Self> {
-        (updates.writable() && updates.can_check() && updates.has_policy(true)).then(|| Self {
+        (updates.writable() && updates.can_check()).then(|| Self {
             updates: updates.clone(),
             pending: None,
         })
@@ -48,14 +48,14 @@ impl AutomaticUpdates {
         let (check, mode) = self
             .updates
             .run(&self.updates.operation, move |updates| {
-                if !updates.policy(None)?.auto_update_git_pull {
+                if !updates.policy()?.auto_update_git_pull {
                     return Ok((AutoCheck::Disabled, RebootMode::Off));
                 }
                 let report = updates.read(Some(requested))?;
                 if report.state != UpdateState::Available {
                     return Ok((AutoCheck::Compared(report.state), RebootMode::Off));
                 }
-                let policy = updates.policy(None)?;
+                let policy = updates.policy()?;
                 if !policy.auto_update_git_pull {
                     return Ok((AutoCheck::Disabled, RebootMode::Off));
                 }
@@ -125,7 +125,7 @@ impl AutomaticUpdates {
         let observed = tokio::task::spawn_blocking(move || {
             let _operation = operation;
             let report = ready.then(|| updates.read(None)).transpose()?;
-            Ok((report, updates.policy(None)?))
+            Ok((report, updates.policy()?))
         })
         .await
         .unwrap_or(Err(ErrorCode::Unavailable));

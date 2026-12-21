@@ -99,6 +99,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) updates: Option<crate::update::Updates>,
     #[cfg(unix)]
+    pub(super) write_update_policy: bool,
+    #[cfg(unix)]
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<Arc<SettingsRoot>>,
     pub(super) state_root: Option<PathBuf>,
@@ -122,6 +124,8 @@ impl SettingsSource {
             system: None,
             #[cfg(unix)]
             updates: None,
+            #[cfg(unix)]
+            write_update_policy: false,
             #[cfg(unix)]
             guide: None,
             root: root.map(Arc::new),
@@ -151,9 +155,8 @@ impl SettingsSource {
             super::SUBMIT_UPDATE => self.updates.as_ref().is_some_and(|u| u.accepts_jobs()),
             #[cfg(unix)]
             super::UPDATE_POLICY => self
-                .updates
-                .as_ref()
-                .is_some_and(|u| u.has_policy(operation == stringify!(save_update_policy))),
+                .policy_root(operation == stringify!(save_update_policy))
+                .is_some(),
             #[cfg(not(unix))]
             super::UPDATE_STATUS
             | super::CHECK_UPDATE
@@ -182,6 +185,13 @@ impl SettingsSource {
             SETTING_VALUE => self.writer(Writer::Brightness).is_some(),
             _ => true,
         }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn policy_root(&self, write: bool) -> Option<&PathBuf> {
+        self.state_root
+            .as_ref()
+            .filter(|_| !write || self.write_update_policy)
     }
 
     fn writer(&self, writer: Writer) -> Option<&SettingsRoot> {

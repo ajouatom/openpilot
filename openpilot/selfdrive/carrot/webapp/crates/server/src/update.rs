@@ -28,7 +28,6 @@ pub(crate) struct Updates {
     checked: Arc<SyncMutex<Option<Snapshot>>>,
     lock: Option<PathBuf>,
     data: Option<PathBuf>,
-    write_policy: bool,
     check_remote: bool,
     jobs: JobStore,
 }
@@ -40,12 +39,29 @@ fn now() -> Result<u64, ErrorCode> {
         .map_err(|_| ErrorCode::Unavailable)
 }
 
+pub(crate) fn policy(
+    root: &std::path::Path,
+    patch: Option<GitPolicy>,
+) -> Result<GitPolicy, ErrorCode> {
+    use serde_json::{Value, from_value, to_value};
+    let fields = match patch {
+        Some(changes) => {
+            let Ok(Value::Object(fields)) = to_value(changes) else {
+                return Err(ErrorCode::InvalidRequest);
+            };
+            WebSettings::patch_update_policy(root, &fields).and_then(|v| v.update_policy())
+        }
+        None => WebSettings::read_update_policy(root),
+    }
+    .map_err(|_| ErrorCode::Unavailable)?;
+    from_value(Value::Object(fields)).map_err(|_| ErrorCode::Unavailable)
+}
+
 impl Updates {
     pub(crate) fn new(
         root: PathBuf,
         lock: Option<PathBuf>,
         data: Option<PathBuf>,
-        write_policy: bool,
         check_remote: bool,
         jobs: JobStore,
     ) -> Self {
@@ -58,7 +74,6 @@ impl Updates {
             checked: Arc::default(),
             lock,
             data,
-            write_policy,
             check_remote,
             jobs,
         }
@@ -72,26 +87,9 @@ impl Updates {
         self.check_remote
     }
 
-    pub(crate) fn has_policy(&self, write: bool) -> bool {
-        self.data.is_some() && (!write || self.write_policy)
+    fn policy(&self) -> Result<GitPolicy, ErrorCode> {
+        policy(self.data.as_deref().ok_or(ErrorCode::Unavailable)?, None)
     }
-
-    pub(crate) fn policy(&self, patch: Option<GitPolicy>) -> Result<GitPolicy, ErrorCode> {
-        use serde_json::{Value, from_value, to_value};
-        let root = self.data.as_deref().ok_or(ErrorCode::Unavailable)?;
-        let fields = match patch {
-            Some(changes) => {
-                let Ok(Value::Object(fields)) = to_value(changes) else {
-                    return Err(ErrorCode::InvalidRequest);
-                };
-                WebSettings::patch_update_policy(root, &fields).and_then(|v| v.update_policy())
-            }
-            None => WebSettings::read_update_policy(root),
-        }
-        .map_err(|_| ErrorCode::Unavailable)?;
-        from_value(Value::Object(fields)).map_err(|_| ErrorCode::Unavailable)
-    }
-
     async fn run<T: Send + 'static>(
         &self,
         queue: &Arc<Mutex<()>>,

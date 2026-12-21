@@ -24,6 +24,14 @@ const READ: OFlags = OFlags::RDONLY
 /// server. No file names are taken from jobs or from the network.
 pub(super) struct Directory(File);
 
+impl Drop for Directory {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the open file description alive until exec.
+        // Release the ledger as soon as the last writer is gone.
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
 impl Directory {
     fn pin(root: &Path) -> io::Result<File> {
         Ok(File::from(open(
@@ -36,8 +44,9 @@ impl Directory {
     pub(super) fn load(root: &Path) -> io::Result<(Self, History)> {
         let dir = Self::pin(root)?;
         flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
-        let history = Self::read(&dir)?;
-        Ok((Self(dir), history))
+        let writer = Self(dir);
+        let history = Self::read(&writer.0)?;
+        Ok((writer, history))
     }
 
     pub(super) fn snapshot(root: &Path) -> io::Result<History> {
@@ -89,6 +98,21 @@ impl Directory {
     pub(super) fn sync(&self) -> io::Result<()> {
         self.0.sync_all()
     }
+}
+
+#[test]
+fn reopening_after_drop_does_not_wait_for_a_child_to_exec() {
+    let path = std::env::temp_dir().join(format!("cw-jobs-lock-{}", getrandom::u64().unwrap()));
+    std::fs::create_dir(&path).unwrap();
+    let (writer, _) = Directory::load(&path).unwrap();
+    // A forked child shares the open file description until exec closes CLOEXEC fds.
+    let inherited = writer.0.try_clone().unwrap();
+    assert!(Directory::load(&path).is_err());
+    drop(writer);
+    let reopened = Directory::load(&path);
+    drop(inherited);
+    std::fs::remove_dir(&path).unwrap();
+    reopened.unwrap();
 }
 
 fn lower_hex(value: &str, len: usize) -> bool {
