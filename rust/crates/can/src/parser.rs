@@ -77,23 +77,33 @@ impl Parser {
 
     pub fn signal(&self, name: &str, signal: &str) -> Result<f64, Error> {
         let message = self.dbc.message(name)?;
+        Self::read_value(message, self.states.get(&message.address), name, signal)
+    }
+
+    fn read_value(
+        message: &crate::dbc::Message,
+        state: Option<&MessageState>,
+        name: &str,
+        signal: &str,
+    ) -> Result<f64, Error> {
         let index = message
             .signals
             .iter()
             .position(|s| s.name == signal)
             .ok_or_else(|| Error::Signal(signal.into()))?;
-        self.states
-            .get(&message.address)
+        state
             .and_then(|s| s.values.get(index))
             .copied()
             .ok_or_else(|| Error::Message(name.into()))
     }
 
     pub fn signal_lazy(&mut self, name: &str, signal: &str, now: u64) -> Result<f64, Error> {
-        let address = self.dbc.message(name)?.address;
-        if !self.states.contains_key(&address) {
-            self.add_address(address, None, false, now)?;
+        let message = self.dbc.message(name)?;
+        if let Some(state) = self.states.get(&message.address) {
+            return Self::read_value(message, Some(state), name, signal);
         }
+        // Keep registration before the signal check, including on a bad first request.
+        self.add_address(message.address, None, false, now)?;
         self.signal(name, signal)
     }
 
@@ -218,6 +228,36 @@ impl Parser {
 mod tests {
     use super::*;
     use crate::Frame;
+
+    #[test]
+    fn lazy_signal_registers_once_even_when_the_first_signal_is_missing() -> Result<(), Error> {
+        let text = "BO_ 5 SAMPLE: 1 ECU\n SG_ VALUE : 0|8@1+ (1,0) [0|255] \"\" ECU";
+        let mut parser = Parser::new(Arc::new(Dbc::parse("test", text)?), 0, 0);
+        assert!(
+            matches!(parser.signal_lazy("ABSENT", "VALUE", 1), Err(Error::Message(n)) if n == "ABSENT")
+        );
+        assert!(parser.states.is_empty());
+        assert!(
+            matches!(parser.signal("SAMPLE", "VALUE"), Err(Error::Message(n)) if n == "SAMPLE")
+        );
+        assert!(
+            matches!(parser.signal_lazy("SAMPLE", "MISSING", 7), Err(Error::Signal(n)) if n == "MISSING")
+        );
+        assert_eq!(parser.states[&5].first_seen, 7);
+        for value in [-0., f64::from_bits(0x7ff8_0000_0000_0042)] {
+            parser.states.get_mut(&5).unwrap().values[0] = value;
+            assert_eq!(
+                parser.signal_lazy("SAMPLE", "VALUE", 9)?.to_bits(),
+                value.to_bits()
+            );
+        }
+        assert!(
+            matches!(parser.signal_lazy("SAMPLE", "MISSING", 10), Err(Error::Signal(n)) if n == "MISSING")
+        );
+        assert_eq!(parser.order, [5]);
+        assert_eq!(parser.states[&5].first_seen, 7);
+        Ok(())
+    }
 
     #[test]
     fn only_valid_frames_reach_history_and_raw_cache() -> Result<(), Error> {

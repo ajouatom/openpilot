@@ -80,12 +80,13 @@ impl Projection {
         pair.iter().all(|p| self.contains(*p)).then_some(pair)
     }
     pub fn ribbon(&self, line: &[ModelPoint], shape: Ribbon) -> Result<Vec<Point>, Error> {
-        let mut points = line[..line.len().min(shape.end.saturating_add(1))].to_vec();
+        let points = &line[..line.len().min(shape.end.saturating_add(1))];
+        let mut extra = None;
         if let Some(distance) = shape.end_distance {
             if shape.end > 0 && shape.end < line.len().saturating_sub(1) {
                 let (a, b) = (line[shape.end].0, line[shape.end + 1].0);
                 let nodes = [f64::from(a[0]), f64::from(b[0])];
-                points.push(ModelPoint([
+                extra = Some(ModelPoint([
                     float(distance),
                     float(interp(
                         distance,
@@ -105,9 +106,19 @@ impl Projection {
             float(shape.half_width + shape.shift),
         ];
         let height = float(shape.height);
-        let mut pairs = Vec::with_capacity(points.len());
+        let count = points.len() + usize::from(extra.is_some());
+        // Normal model lines have up to 33 samples. Keep only visible pairs in the result.
+        let mut local = [[Point::default(); 2]; 33];
+        let mut longer;
+        let pairs: &mut [_] = if count <= local.len() {
+            &mut local
+        } else {
+            longer = vec![[Point::default(); 2]; count];
+            &mut longer
+        };
+        let mut kept = 0;
         let mut lowest = f32::INFINITY;
-        for point in points.into_iter().filter(|p| p.0[0] >= 0.) {
+        for point in points.iter().copied().chain(extra).filter(|p| p.0[0] >= 0.) {
             let side = offsets.map(|y| {
                 self.batch_float(ModelPoint([
                     point.0[0],
@@ -118,11 +129,12 @@ impl Projection {
             if let Some(pair) = self.pair_float(side[0], side[1]) {
                 if shape.allow_invert || pair[0].y <= lowest {
                     lowest = pair[0].y;
-                    pairs.push(pair);
+                    pairs[kept] = pair;
+                    kept += 1;
                 }
             }
         }
-        Ok(ribbon_vertices(&pairs))
+        Ok(ribbon_vertices(&pairs[..kept]))
     }
 }
 pub fn ribbon_vertices(pairs: &[[Point; 2]]) -> Vec<Point> {
@@ -131,4 +143,48 @@ pub fn ribbon_vertices(pairs: &[[Point; 2]]) -> Vec<Point> {
         .map(|p| p[0])
         .chain(pairs.iter().rev().map(|p| p[1]))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipped_ribbons_keep_only_visible_pairs_across_the_stack_limit() {
+        let p = Projection {
+            transform: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            clip: Rect {
+                x: 1.,
+                y: -2.,
+                width: 2.,
+                height: 4.,
+            },
+        };
+        for n in [33_u16, 34] {
+            let line: Vec<_> = (0..n).map(|x| ModelPoint([f32::from(x), 0., 1.])).collect();
+            let shape = Ribbon {
+                half_width: 1.,
+                height: 0.,
+                shift: 0.,
+                end: usize::MAX,
+                end_distance: None,
+                allow_invert: true,
+            };
+            let points = p.ribbon(&line, shape).unwrap();
+            assert_eq!(points.capacity(), 6);
+            assert_eq!(
+                points.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(),
+                [
+                    (1., -1.),
+                    (2., -1.),
+                    (3., -1.),
+                    (3., 1.),
+                    (2., 1.),
+                    (1., 1.)
+                ]
+            );
+            let empty = p.ribbon(&line, Ribbon { shift: 5., ..shape }).unwrap();
+            assert_eq!(empty.capacity(), 0);
+        }
+    }
 }

@@ -107,6 +107,14 @@ fn place(ego: Point, ego_world: [f64; 2], world: [f64; 2], scale: f64, bearing: 
     }
 }
 
+fn near(ego: Point, p: Point, far: f64) -> bool {
+    // Only the band between the inner and outer squares needs a distance.
+    let dx = f64::from(p.x - ego.x);
+    let dy = f64::from(p.y - ego.y);
+    (dx.abs() < far * 0.5 && dy.abs() < far * 0.5)
+        || (dx.abs() < far && dy.abs() < far && dx.hypot(dy) < far)
+}
+
 /// The panel at the right of the driving view, below the top HUD row.
 fn panel(area: Rect) -> Rect {
     let height = (f64::from(area.height) * 0.62).min(f64::from(area.width) * 0.3);
@@ -371,16 +379,16 @@ impl NavMap {
                 drawn += 1;
             }
             let far = f64::from(rect.width.max(rect.height)) * 1.5;
-            let near = |p: Point| f64::from(p.x - ego.x).hypot(f64::from(p.y - ego.y)) < far;
-            let mut previous: Option<Point> = None;
+            let mut previous = None;
             for world in &self.route {
                 let point = place(ego, ego_world, *world, scale, pose.bearing);
-                if let Some(start) = previous {
-                    if near(start) || near(point) {
+                let close = near(ego, point, far);
+                if let Some((start, was_close)) = previous {
+                    if was_close || close {
                         draw.line(start, point, 12., color(40, 140, 255, 235))?;
                     }
                 }
-                previous = Some(point);
+                previous = Some((point, close));
             }
             draw.line(
                 ego,
@@ -447,6 +455,20 @@ mod tests {
 
     fn close(point: Point, x: f32, y: f32) -> bool {
         (point.x - x).abs() < 1e-3 && (point.y - y).abs() < 1e-3
+    }
+
+    #[test]
+    fn route_clipping_matches_the_strict_radius_at_edges_and_corners() {
+        for dx in [0., 49., 50., 60., 99., 100., f32::NAN, f32::INFINITY] {
+            for dy in [-100., -80., -49., 0., 49., 80., 100.] {
+                let p = Point {
+                    x: EGO.x + dx,
+                    y: EGO.y + dy,
+                };
+                let distance = f64::from(p.x - EGO.x).hypot(f64::from(p.y - EGO.y));
+                assert_eq!(near(EGO, p, 100.), distance < 100.);
+            }
+        }
     }
 
     #[test]

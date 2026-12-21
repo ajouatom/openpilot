@@ -206,18 +206,16 @@ impl<'a> QueueMemory<'a> {
             u64::try_from(bytes.len()).map_err(|_| Error::Invalid("message length conversion"))?;
         self.data_word(write.offset).store(length, SeqCst);
         let first_word = HEADER_WORDS + offset_index(write.offset) / 8 + 1;
-        for (index, chunk) in bytes.chunks(8).enumerate() {
-            let word = &self.words[first_word + index];
-            // Payload words are published by the fence and write-pointer store below.
-            let value = if chunk.len() == 8 {
-                let mut value = [0; 8];
-                value.copy_from_slice(chunk);
-                value
-            } else {
-                let mut value = word.load(Relaxed).to_ne_bytes();
-                value[..chunk.len()].copy_from_slice(chunk);
-                value
-            };
+        // Payload words are published by the fence and write-pointer store below.
+        let (chunks, tail) = bytes.as_chunks::<8>();
+        let words = &self.words[first_word..first_word + bytes.len().div_ceil(8)];
+        for (word, chunk) in words.iter().zip(chunks) {
+            word.store(u64::from_ne_bytes(*chunk), Relaxed);
+        }
+        if !tail.is_empty() {
+            let word = &words[chunks.len()];
+            let mut value = word.load(Relaxed).to_ne_bytes();
+            value[..tail.len()].copy_from_slice(tail);
             word.store(u64::from_ne_bytes(value), Relaxed);
         }
         fence(SeqCst);
@@ -343,11 +341,16 @@ impl Reader {
             bytes.try_reserve_exact(size)?;
             fence(SeqCst);
             let first_word = HEADER_WORDS + offset_index(old_offset) / 8 + 1;
-            for index in 0..size.div_ceil(8) {
-                // Ordered by the surrounding fences, like the original memcpy.
-                let value = queue.words[first_word + index].load(Relaxed).to_ne_bytes();
-                let remaining = size - bytes.len();
-                bytes.extend_from_slice(&value[..remaining.min(8)]);
+            // Preserve the relaxed word loads between the two publication fences.
+            bytes.resize(size, 0);
+            let (chunks, tail) = bytes.as_chunks_mut::<8>();
+            let words = &queue.words[first_word..first_word + size.div_ceil(8)];
+            for (chunk, word) in chunks.iter_mut().zip(words) {
+                *chunk = word.load(Relaxed).to_ne_bytes();
+            }
+            if !tail.is_empty() {
+                let last = words[chunks.len()].load(Relaxed).to_ne_bytes();
+                tail.copy_from_slice(&last[..tail.len()]);
             }
             fence(SeqCst);
             queue.words[READ_POINTERS + self.index].store(read.pack(), SeqCst);
