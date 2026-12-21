@@ -1,0 +1,61 @@
+//! Shared notification and history records, without commands, payloads or logs.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Diagnostics,
+    LogUpload,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Running,
+    CancelRequested,
+    /// The worker declined cancellation and is still running.
+    CancelRefused,
+    Succeeded,
+    PartialFailure,
+    Failed,
+    Canceled,
+    /// The final outcome is unknown. Verify the operation before retrying.
+    Interrupted,
+}
+
+impl JobStatus {
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::CancelRequested | Self::CancelRefused
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    pub job_id: String,
+    /// Correlates the original submission within its server process.
+    pub request_id: String,
+    pub kind: JobKind,
+    pub status: JobStatus,
+    pub cancelable: bool,
+    pub total: u32,
+    /// Only confirmed outcomes are counted, including after interruption.
+    pub succeeded: u32,
+    pub failed: u32,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct JobSnapshot {
+    /// Full reconnect snapshot in reverse update order.
+    pub jobs: Vec<Job>,
+}

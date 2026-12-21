@@ -64,6 +64,158 @@
         }
       }
     },
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [],
+        "summary": "A full snapshot for both notifications and history, including after reconnect.",
+        "operationId": "list_jobs",
+        "responses": {
+          "200": {
+            "description": "Active jobs and recent results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/finished": {
+      "delete": {
+        "tags": [],
+        "summary": "Delete only completed or interrupted history. Never signal a worker.",
+        "operationId": "clear_finished_jobs",
+        "responses": {
+          "204": {
+            "description": "Finished records cleared"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "get": {
+        "tags": [],
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Job ID returned by the domain operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current progress and confirmed results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [],
+        "summary": "A request is pending until the worker confirms, refuses or finishes.",
+        "operationId": "cancel_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Job to request cancellation for",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Cancellation requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/api/v1/session": {
       "get": {
         "tags": [],
@@ -234,7 +386,9 @@
           "METHOD_NOT_ALLOWED",
           "UNKNOWN_TOOL_ACTION",
           "UNAVAILABLE",
-          "PARTIAL_FAILURE"
+          "PARTIAL_FAILURE",
+          "CONFLICT",
+          "NOT_CANCELABLE"
         ]
       },
       "Health": {
@@ -247,6 +401,102 @@
             "type": "string"
           }
         }
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "request_id",
+          "kind",
+          "status",
+          "cancelable",
+          "total",
+          "succeeded",
+          "failed",
+          "created_at_ms",
+          "updated_at_ms"
+        ],
+        "properties": {
+          "cancelable": {
+            "type": "boolean"
+          },
+          "created_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Correlates the original submission within its server process."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Only confirmed outcomes are counted, including after interruption.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "updated_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "JobKind": {
+        "type": "string",
+        "enum": [
+          "diagnostics",
+          "log_upload"
+        ]
+      },
+      "JobSnapshot": {
+        "type": "object",
+        "required": [
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "description": "Full reconnect snapshot in reverse update order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "JobStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "cancel_requested",
+          "cancel_refused",
+          "succeeded",
+          "partial_failure",
+          "failed",
+          "canceled",
+          "interrupted"
+        ]
       },
       "Role": {
         "type": "string",

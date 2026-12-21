@@ -4,6 +4,8 @@ export { protocolVersion };
 export { sessionFetch, type SessionCredentials } from './session.ts';
 export type { operations, paths } from './schema.ts';
 export type SessionInfo = components['schemas']['SessionInfo'];
+export type Job = components['schemas']['Job'];
+export type JobSnapshot = components['schemas']['JobSnapshot'];
 export type Health = components['schemas']['Health'];
 export type Capabilities = components['schemas']['Capabilities'];
 export type ApiError = components['schemas']['ApiError'];

@@ -1,0 +1,359 @@
+//! Synchronous job ledger for trusted server adapters. A worker should start only
+//! when `Submitted::created` is true. Run disk-backed operations off the async loop.
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use carrot_protocol::jobs::{Job, JobKind, JobSnapshot, JobStatus};
+use serde::{Deserialize, Serialize};
+
+#[cfg(unix)]
+mod storage;
+#[cfg(test)]
+mod tests;
+
+const MAX_ACTIVE: usize = 8;
+const MAX_FINISHED: usize = 20;
+const MAX_RETIRED: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobError {
+    NotFound,
+    NotCancelable,
+    InvalidTransition,
+    Conflict,
+    Capacity,
+    Unavailable,
+}
+
+/// The adapter supplies a unique operation key, stable across retries and
+/// restarts. A deliberate new attempt must use a new key.
+#[derive(Clone, Copy)]
+pub struct Submission {
+    pub request_id: u64,
+    pub key: u64,
+    pub kind: JobKind,
+    pub total: u32,
+    pub cancelable: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Submitted {
+    pub job: Job,
+    pub created: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    key: u64,
+    initially_cancelable: bool,
+    job: Job,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct History {
+    entries: Vec<Entry>,
+    // Keep only recent operation keys after deletion or automatic eviction.
+    retired: Vec<u64>,
+}
+
+impl History {
+    fn active_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.job.status.is_active())
+            .count()
+    }
+
+    fn prune(&mut self, keep: usize) {
+        let mut finished = 0;
+        let batch = self.retired.len();
+        self.entries.retain(|entry| {
+            if entry.job.status.is_active() {
+                return true;
+            }
+            finished += 1;
+            if finished <= keep {
+                return true;
+            }
+            self.retired.push(entry.key);
+            false
+        });
+        // Entries are newest first, but the oldest retired key expires first.
+        self.retired[batch..].reverse();
+        self.retired
+            .drain(..self.retired.len().saturating_sub(MAX_RETIRED));
+    }
+}
+
+#[derive(Default)]
+struct State {
+    history: History,
+    needs_reopen: bool,
+    #[cfg(unix)]
+    disk: Option<storage::Directory>,
+}
+
+#[derive(Clone)]
+pub struct JobStore(Arc<Mutex<State>>);
+
+fn now_ms() -> Result<u64, JobError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| JobError::Unavailable)?
+        .as_millis()
+        .try_into()
+        .map_err(|_| JobError::Unavailable)
+}
+
+fn completed_status(succeeded: u32, failed: u32) -> JobStatus {
+    match (succeeded, failed) {
+        (_, 0) => JobStatus::Succeeded,
+        (0, _) => JobStatus::Failed,
+        _ => JobStatus::PartialFailure,
+    }
+}
+
+impl JobStore {
+    pub fn memory() -> Self {
+        Self(Arc::default())
+    }
+
+    /// The caller supplies an existing, dedicated directory. Reopening an
+    /// abandoned job does not imply that its side effects failed or succeeded.
+    #[cfg(unix)]
+    pub fn open(dir: &Path) -> Result<Self, JobError> {
+        let (disk, history) = storage::Directory::load(dir).map_err(|_| JobError::Unavailable)?;
+        let store = Self(Arc::new(Mutex::new(State {
+            history,
+            needs_reopen: false,
+            disk: Some(disk),
+        })));
+        store.change(|history| {
+            let now = now_ms()?;
+            // Recovery is a single update. Preserve previous order within it.
+            history.entries.sort_by_key(|e| !e.job.status.is_active());
+            for entry in &mut history.entries {
+                let job = &mut entry.job;
+                if job.status.is_active() {
+                    job.status = JobStatus::Interrupted;
+                    job.cancelable = false;
+                    job.updated_at_ms = now.max(job.updated_at_ms);
+                }
+            }
+            history.prune(MAX_FINISHED);
+            Ok(())
+        })?;
+        Ok(store)
+    }
+
+    #[cfg(not(unix))]
+    pub fn open(_dir: &Path) -> Result<Self, JobError> {
+        Err(JobError::Unavailable)
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, State>, JobError> {
+        let state = self.0.lock().map_err(|_| JobError::Unavailable)?;
+        if state.needs_reopen {
+            return Err(JobError::Unavailable);
+        }
+        Ok(state)
+    }
+
+    // Serialize duplicate detection, transitions and persistence. Never publish
+    // a candidate that failed validation or could not replace the state file.
+    fn change<T>(
+        &self,
+        apply: impl FnOnce(&mut History) -> Result<T, JobError>,
+    ) -> Result<T, JobError> {
+        let mut state = self.lock()?;
+        let mut next = state.history.clone();
+        let result = apply(&mut next)?;
+        if next != state.history {
+            #[cfg(unix)]
+            if let Some(disk) = &state.disk {
+                disk.replace(&next).map_err(|_| JobError::Unavailable)?;
+                // The rename is visible, but durability is uncertain. Never
+                // acknowledge or overwrite it using the previous snapshot.
+                if disk.sync().is_err() {
+                    state.needs_reopen = true;
+                    return Err(JobError::Unavailable);
+                }
+            }
+            state.history = next;
+        }
+        Ok(result)
+    }
+
+    pub fn snapshot(&self) -> Result<JobSnapshot, JobError> {
+        Ok(JobSnapshot {
+            jobs: self
+                .lock()?
+                .history
+                .entries
+                .iter()
+                .map(|e| e.job.clone())
+                .collect(),
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<Job, JobError> {
+        self.lock()?
+            .history
+            .entries
+            .iter()
+            .find(|e| e.job.job_id == id)
+            .map(|e| e.job.clone())
+            .ok_or(JobError::NotFound)
+    }
+
+    pub fn submit(&self, input: Submission) -> Result<Submitted, JobError> {
+        self.change(|history| {
+            if let Some(entry) = history.entries.iter().find(|e| e.key == input.key) {
+                if entry.job.kind != input.kind
+                    || entry.job.total != input.total
+                    || entry.initially_cancelable != input.cancelable
+                {
+                    return Err(JobError::Conflict);
+                }
+                return Ok(Submitted {
+                    job: entry.job.clone(),
+                    created: false,
+                });
+            }
+            if history.retired.contains(&input.key) {
+                return Err(JobError::Conflict);
+            }
+            if input.total == 0 {
+                return Err(JobError::InvalidTransition);
+            }
+            if history.active_count() >= MAX_ACTIVE {
+                return Err(JobError::Capacity);
+            }
+            let now = now_ms()?;
+            let mut bytes = [0; 16];
+            getrandom::fill(&mut bytes).map_err(|_| JobError::Unavailable)?;
+            let job = Job {
+                job_id: format!("job-{:032x}", u128::from_be_bytes(bytes)),
+                request_id: input.request_id.to_string(),
+                kind: input.kind,
+                status: JobStatus::Running,
+                cancelable: input.cancelable,
+                total: input.total,
+                succeeded: 0,
+                failed: 0,
+                created_at_ms: now,
+                updated_at_ms: now,
+            };
+            history.entries.insert(
+                0,
+                Entry {
+                    key: input.key,
+                    initially_cancelable: input.cancelable,
+                    job: job.clone(),
+                },
+            );
+            Ok(Submitted { job, created: true })
+        })
+    }
+
+    fn update(
+        &self,
+        id: &str,
+        apply: impl FnOnce(&mut Job) -> Result<(), JobError>,
+    ) -> Result<Job, JobError> {
+        self.change(|history| {
+            let pos = history
+                .entries
+                .iter()
+                .position(|e| e.job.job_id == id)
+                .ok_or(JobError::NotFound)?;
+            let mut entry = history.entries[pos].clone();
+            apply(&mut entry.job)?;
+            if entry.job == history.entries[pos].job {
+                return Ok(entry.job);
+            }
+            entry.job.updated_at_ms = now_ms()?.max(entry.job.updated_at_ms);
+            history.entries.remove(pos);
+            history.entries.insert(0, entry);
+            history.prune(MAX_FINISHED);
+            Ok(history.entries[0].job.clone())
+        })
+    }
+
+    pub fn progress(&self, id: &str, succeeded: u32, failed: u32) -> Result<Job, JobError> {
+        self.record(id, succeeded, failed, false)
+    }
+
+    /// A real result may arrive while cancellation is still pending.
+    pub fn finish(&self, id: &str, succeeded: u32, failed: u32) -> Result<Job, JobError> {
+        self.record(id, succeeded, failed, true)
+    }
+
+    fn record(&self, id: &str, succeeded: u32, failed: u32, finish: bool) -> Result<Job, JobError> {
+        self.update(id, |job| {
+            let completed = succeeded
+                .checked_add(failed)
+                .ok_or(JobError::InvalidTransition)?;
+            if !job.status.is_active()
+                || succeeded < job.succeeded
+                || failed < job.failed
+                || completed > job.total
+                || (finish && completed != job.total)
+            {
+                return Err(JobError::InvalidTransition);
+            }
+            job.succeeded = succeeded;
+            job.failed = failed;
+            if finish {
+                job.status = completed_status(succeeded, failed);
+                job.cancelable = false;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn request_cancel(&self, id: &str) -> Result<Job, JobError> {
+        self.update(id, |job| {
+            if job.status == JobStatus::CancelRequested {
+                return Ok(());
+            }
+            if !job.cancelable {
+                return Err(JobError::NotCancelable);
+            }
+            job.status = JobStatus::CancelRequested;
+            job.cancelable = false;
+            Ok(())
+        })
+    }
+
+    pub fn confirm_cancel(&self, id: &str) -> Result<Job, JobError> {
+        self.answer_cancel(id, JobStatus::Canceled)
+    }
+
+    pub fn refuse_cancel(&self, id: &str) -> Result<Job, JobError> {
+        self.answer_cancel(id, JobStatus::CancelRefused)
+    }
+
+    fn answer_cancel(&self, id: &str, status: JobStatus) -> Result<Job, JobError> {
+        self.update(id, |job| {
+            if job.status != JobStatus::CancelRequested {
+                return Err(JobError::InvalidTransition);
+            }
+            job.status = status;
+            Ok(())
+        })
+    }
+
+    pub fn clear_finished(&self) -> Result<usize, JobError> {
+        self.change(|history| {
+            let before = history.entries.len();
+            history.prune(0);
+            Ok(before - history.entries.len())
+        })
+    }
+}

@@ -17,6 +17,7 @@ test('reject invalid targets, methods and credentials before making any request'
   for (const invalid of ['', ' ', undefined, 'test\r\nextra: header']) {
     await assert.rejects(sessionFetch(path, { ...pair, session: invalid }), /Invalid session credentials/);
     await assert.rejects(sessionFetch(path, { ...pair, csrf: invalid }, 'DELETE'), /Invalid session credentials/);
+    await assert.rejects(sessionFetch(path, { ...pair, csrf: invalid }, 'POST'), /Invalid session credentials/);
   }
   assert.equal(fetch.mock.callCount(), 0);
 });

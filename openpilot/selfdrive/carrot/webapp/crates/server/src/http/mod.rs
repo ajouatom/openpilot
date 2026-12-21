@@ -1,5 +1,8 @@
 mod access;
+mod job_routes;
+use crate::jobs::JobStore;
 pub use access::{Access, Credentials, Policy, VehicleState};
+use job_routes::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::{
@@ -8,7 +11,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, post},
 };
 use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION, SessionInfo};
 
@@ -129,10 +132,19 @@ routes!(
     get CAPABILITIES => capabilities: Public,
     get SESSION => session: Read,
     delete SESSION => sign_out: Revoke,
+    get JOBS => list_jobs: Read,
+    get JOB => get_job: Read,
+    post CANCEL_JOB => cancel_job: Maintenance,
+    delete FINISHED_JOBS => clear_finished_jobs: Maintenance,
 );
 
 pub fn router(access: Access) -> Router {
+    router_with_jobs(access, JobStore::memory())
+}
+
+pub fn router_with_jobs(access: Access, jobs: JobStore) -> Router {
     api(access)
+        .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
         .layer(middleware::from_fn(response_headers))

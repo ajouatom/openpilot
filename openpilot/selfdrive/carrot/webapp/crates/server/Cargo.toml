@@ -17,12 +17,14 @@ openapi = ["dep:utoipa", "carrot-protocol/openapi"]
 axum.workspace = true
 carrot-protocol.workspace = true
 getrandom.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json.workspace = true
 tower.workspace = true
 
 [lints]

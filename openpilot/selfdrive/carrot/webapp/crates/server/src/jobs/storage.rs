@@ -1,0 +1,121 @@
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, Read, Write},
+    path::Path,
+};
+
+use rustix::{
+    fs::{AtFlags, FlockOperation, Mode, OFlags, flock, open, openat, renameat, unlinkat},
+    io::Errno,
+};
+
+use super::{History, JobStatus, MAX_ACTIVE, MAX_FINISHED, MAX_RETIRED, completed_status};
+
+const STATE: &str = "jobs-v1.json";
+const TEMP: &str = ".jobs-v1.tmp";
+const LIMIT: u64 = 32 * 1024;
+
+/// Pin the dedicated state directory and exclude concurrent recovery by another
+/// server. No file names are taken from jobs or from the network.
+pub(super) struct Directory(File);
+
+impl Directory {
+    pub(super) fn load(root: &Path) -> io::Result<(Self, History)> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let dir = File::from(open(root, flags | OFlags::DIRECTORY, Mode::empty())?);
+        flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
+        let file = match openat(&dir, STATE, flags | OFlags::NOCTTY, Mode::empty()) {
+            Ok(fd) => File::from(fd),
+            Err(Errno::NOENT) => return Ok((Self(dir), History::default())),
+            Err(error) => return Err(error.into()),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let history = serde_json::from_slice(&bytes)?;
+        if !valid(&history) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok((Self(dir), history))
+    }
+
+    pub(super) fn replace(&self, history: &History) -> io::Result<()> {
+        let bytes = serde_json::to_vec(history)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // A crash before rename can leave a private staging file. Never follow
+        // it, and never promote it in preference to the committed snapshot.
+        match unlinkat(&self.0, TEMP, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+        let mut file = File::from(openat(&self.0, TEMP, flags, Mode::RUSR | Mode::WUSR)?);
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        renameat(&self.0, TEMP, &self.0, STATE)?;
+        Ok(())
+    }
+
+    pub(super) fn sync(&self) -> io::Result<()> {
+        self.0.sync_all()
+    }
+}
+
+// Treat a corrupt snapshot as unavailable. Dropping an unknown row could
+// wrongly allow an adapter to start a duplicate operation.
+fn valid(history: &History) -> bool {
+    let active = history.active_count();
+    if active > MAX_ACTIVE
+        || history.entries.len() - active > MAX_FINISHED
+        || history.retired.len() > MAX_RETIRED
+    {
+        return false;
+    }
+    let mut keys = HashSet::new();
+    let mut ids = HashSet::new();
+    history.retired.iter().all(|key| keys.insert(*key))
+        && history.entries.iter().all(|entry| {
+            let job = &entry.job;
+            let Some(count) = job.succeeded.checked_add(job.failed) else {
+                return false;
+            };
+            let valid_id = job.job_id.strip_prefix("job-").is_some_and(|id| {
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            });
+            let valid_request = job
+                .request_id
+                .parse::<u64>()
+                .is_ok_and(|id| id.to_string() == job.request_id);
+            valid_id
+                && valid_request
+                && ids.insert(&job.job_id)
+                && keys.insert(entry.key)
+                && job.total > 0
+                && count <= job.total
+                && job.created_at_ms <= job.updated_at_ms
+                && job.cancelable
+                    == (entry.initially_cancelable && job.status == JobStatus::Running)
+                && match job.status {
+                    JobStatus::Running | JobStatus::Interrupted => true,
+                    JobStatus::CancelRequested | JobStatus::CancelRefused | JobStatus::Canceled => {
+                        entry.initially_cancelable
+                    }
+                    JobStatus::Succeeded | JobStatus::PartialFailure | JobStatus::Failed => {
+                        count == job.total
+                            && completed_status(job.succeeded, job.failed) == job.status
+                    }
+                }
+        })
+}

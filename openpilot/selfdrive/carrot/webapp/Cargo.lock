@@ -110,6 +110,8 @@ dependencies = [
  "axum",
  "carrot-protocol",
  "getrandom",
+ "rustix",
+ "serde",
  "serde_json",
  "subtle",
  "tokio",

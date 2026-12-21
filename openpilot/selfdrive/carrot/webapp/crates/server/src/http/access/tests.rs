@@ -12,6 +12,76 @@ const HOST: &str = "127.0.0.1:31337";
 const ORIGIN: &str = "http://127.0.0.1:31337";
 const OTHER: &str = "http://127.0.0.1:31338";
 
+#[tokio::test]
+async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
+    use crate::{
+        http::router_with_jobs,
+        jobs::{JobStore, Submission},
+    };
+    use carrot_protocol::jobs::JobKind;
+    let state = access().with_vehicle_state(|| VehicleState::Parked);
+    let read = state.grant(Role::Reader, MAX_LIFETIME).unwrap();
+    let admin = state.grant(Role::Admin, MAX_LIFETIME).unwrap();
+    let store = JobStore::memory();
+    let app = router_with_jobs(state, store.clone());
+    let job = store
+        .submit(Submission {
+            request_id: 42,
+            key: 71,
+            kind: JobKind::Diagnostics,
+            total: 3,
+            cancelable: true,
+        })
+        .unwrap()
+        .job;
+    let key = &job.job_id;
+    let path = format!("/api/v1/jobs/{key}");
+    let cancel = format!("{path}/cancel");
+    let snapshot = || request(Method::GET, "/api/v1/jobs", Some(&read));
+    let clear = || request(Method::DELETE, "/api/v1/jobs/finished", Some(&admin));
+    let lookup = || request(Method::GET, &path, Some(&read));
+    let stop = || request(Method::POST, &cancel, Some(&admin));
+    send(
+        &app,
+        request(Method::GET, &path, None),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    send(
+        &app,
+        request(Method::POST, &cancel, Some(&read)),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let mut missing = stop();
+    missing.headers_mut().remove(CSRF);
+    send(&app, missing, StatusCode::FORBIDDEN).await;
+    store.progress(key, 1, 0).unwrap();
+    send(&app, clear(), StatusCode::NO_CONTENT).await;
+    let pending = send(&app, stop(), StatusCode::ACCEPTED).await;
+    assert_eq!(pending["status"], "cancel_requested");
+    assert_eq!(pending["succeeded"], 1);
+    assert_eq!(pending["request_id"], "42");
+    store.refuse_cancel(key).unwrap();
+    assert_eq!(
+        send(&app, stop(), StatusCode::CONFLICT).await["code"],
+        "NOT_CANCELABLE"
+    );
+    store.finish(key, 2, 1).unwrap();
+    let result = send(&app, lookup(), StatusCode::OK).await;
+    assert_eq!(result["status"], "partial_failure");
+    assert_eq!(
+        send(&app, snapshot(), StatusCode::OK).await["jobs"][0],
+        result
+    );
+    send(&app, clear(), StatusCode::NO_CONTENT).await;
+    send(&app, lookup(), StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        send(&app, snapshot(), StatusCode::OK).await["jobs"],
+        serde_json::json!([])
+    );
+}
+
 fn access() -> Access {
     Access::new(HOST.parse().unwrap())
 }

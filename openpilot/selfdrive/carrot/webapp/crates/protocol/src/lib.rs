@@ -1,4 +1,5 @@
 //! Browser-facing wire types. No device, HTTP framework or storage dependencies.
+pub mod jobs;
 use serde::{Deserialize, Serialize};
 
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,6 +35,8 @@ pub enum ErrorCode {
     UnknownToolAction,
     Unavailable,
     PartialFailure,
+    Conflict,
+    NotCancelable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
