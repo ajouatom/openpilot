@@ -1530,7 +1530,7 @@ window.CarrotTranslations.register("ko", {
     video_deleted: "녹화 파일을 삭제했습니다",
     delete_video_confirm: "이 녹화 파일을 삭제할까요?\n{name}",
     toggle_log_panel: "로그 패널 펼치기/접기",
-    update_ago_label: "업데이트",
+    update_ago_label: "Git Pull",
     update_ago_days: "{d}일 {h}시간 전",
     update_ago_hours: "{h}시간 {m}분 전",
     update_ago_minutes: "{m}분 {s}초 전",

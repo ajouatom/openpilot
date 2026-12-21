@@ -245,6 +245,9 @@ function renderUIText() {
   setText("itemsTitle", s.items);
 
   // Tools
+  const mapLink = document.querySelector('#toolsPrimaryActions a[href="/navigation"]');
+  if (mapLink) mapLink.textContent = LANG === "ko" ? "지도 검색" : "Nav Map / 지도 검색";
+  document.getElementById("toolsMeta")?.setAttribute("data-title", s.tools);
   setText("toolsTitle", s.tools);
   setText("gitCommandsTitle", getUIText("git_commands", "Git Commands"));
   setText("userSystemTitle", getUIText("user_system", "User / System"));
@@ -253,16 +256,16 @@ function renderUIText() {
   setText("btnToolsCarSelect", getUIText("car_select", "Car Select"));
   setText("btnToolsLanguage", getUIText("language", "Language"));
   setText("btnToolsWebSettings", getUIText("web_settings", "Web Settings"));
-  setText("toolsAssistantLabel", getUIText("assistant_title", "ChatGPT assistant"));
+  setText("toolsAssistantLabel", LANG === "ko" ? "ChatGPT 설정" : getUIText("assistant_title", "ChatGPT assistant"));
   setText("btnDeviceInfo", getUIText("info", "Info"));
-  setText("btnGitBranch", "change branch");
-  setText("btnGitResetRepo", "reset repo");
+  setText("btnGitBranch", "Change Branch");
+  setText("btnGitResetRepo", "Reset Repo");
   setText("btnDeviceLang", "Device Lang");
   setText("btnResetCalib", "Reset Calib");
-  setText("btnSendTmuxLog", "capture tmux");
-  setText("btnSendTmuxServerLog", "send tmux");
-  setText("btnDeleteVideos", "delete all videos");
-  setText("btnDeleteLogs", "delete all logs");
+  setText("btnSendTmuxLog", "Capture tmux");
+  setText("btnSendTmuxServerLog", "Send tmux");
+  setText("btnDeleteVideos", "Delete All Videos");
+  setText("btnDeleteLogs", "Delete All Logs");
   setText("btnRebuildAll", "Rebuild All");
   setText("btnReboot", "Reboot");
   setText("btnBackupSettings", getUIText("backup", "Backup"));

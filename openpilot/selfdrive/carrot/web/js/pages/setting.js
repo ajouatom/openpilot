@@ -1146,6 +1146,22 @@ function getSettingOptionLabel(name, value) {
   return formatSettingDisplayValue({ name }, value);
 }
 
+// Only a complete set of numbered descriptions can replace the numeric picker.
+const settingChoiceGuides = new WeakMap();
+
+function parseSettingGuide(text, config) {
+  const lines = text.trim().split(/\r?\n/);
+  const pattern = /^\s*(-?\d+)\s*[:：]\s*(\S.*)$/;
+  const first = lines.findIndex(line => pattern.test(line));
+  if (first < 0 || lines.length - first !== config.max - config.min + 1) return null;
+  const matches = lines.slice(first).map(line => line.match(pattern));
+  if (!matches.every((m, i) => m && m[1] === String(config.min + i))) return null;
+  return {
+    intro: lines.slice(0, first).join("\n").trim(),
+    labels: new Map(matches.map(([, code, label]) => [code, label])),
+  };
+}
+
 function syncSettingControlState(row, value) {
   if (!row) return;
   const text = String(value);
@@ -1184,7 +1200,12 @@ function syncSettingControlState(row, value) {
     select.value = text;
     if (select.tagName === "BUTTON") {
       select.dataset.value = text;
-      select.textContent = getSettingOptionLabel(row.dataset.settingName || "", value);
+      const meaning = settingChoiceGuides.get(select)?.labels.get(text);
+      select.textContent = meaning ? text + " · " + meaning : getSettingOptionLabel(row.dataset.settingName || "", value);
+      if (meaning) {
+        const title = row.querySelector(".setting-title-row .title")?.textContent || "";
+        select.setAttribute("aria-label", title + " · " + select.textContent);
+      }
     }
   }
 }
@@ -2730,8 +2751,11 @@ async function renderItems(group, options = {}) {
 
     const title = formatItemText(p, "title", "etitle", "");
     const descr = formatItemText(p, "descr", "edescr", "");
+    const controlConfig = getSettingControlConfig(p);
+    const guide = controlConfig.kind === "select" && !p.options && name !== "SoundLanguageSetting"
+      ? parseSettingGuide(descr, controlConfig) : null;
     const rangeMeta = formatSettingRangeMeta(p);
-    const rangeMetaHtml = rangeMeta
+    const rangeMetaHtml = rangeMeta && !guide
       ? `<div class="muted mt-sm">${escapeHtml(rangeMeta)}</div>`
       : "";
 
@@ -2766,7 +2790,6 @@ async function renderItems(group, options = {}) {
       ${rangeMetaHtml}
     `;
 
-    const controlConfig = getSettingControlConfig(p);
     top.classList.toggle("settingTop--choices", controlConfig.kind === "segmented" && Boolean(p.options));
     const compactNumeric = controlConfig.kind === "slider";
     // The markup comes from the shared component; this file keeps the wiring.
@@ -2792,6 +2815,10 @@ async function renderItems(group, options = {}) {
     const sliderInput = control.sliderInput;
     const toggleInput = control.toggleInput;
     const selectInput = control.selectInput;
+    if (guide && selectInput) {
+      el.classList.add("setting--guide");
+      settingChoiceGuides.set(selectInput, guide);
+    }
     const segmentGroup = control.segmentGroup;
     const segmentButtons = control.segmentButtons;
     if (unitBtn) setSettingUnitButtonLabel(unitBtn, name);
@@ -2805,10 +2832,10 @@ async function renderItems(group, options = {}) {
 
     const d = document.createElement("div");
     d.className = "descr";
-    d.textContent = descr;
+    d.textContent = guide ? guide.intro : descr;
 
     el.appendChild(top);
-    el.appendChild(d);
+    if (!guide || riskBadge) el.appendChild(d);
     appendRelatedSettings(el, p);
 
     const popularTopValues = Array.isArray(popularEntry?.top_values) ? popularEntry.top_values : [];
@@ -3108,22 +3135,31 @@ async function renderItems(group, options = {}) {
         const isCurrent = optionText === current;
         return {
           label: getSettingOptionLabel(name, optionValue),
+          labelHtml: guide
+            ? '<span class="guide-code">' + escapeHtml(optionText) + '</span><span class="guide-label">' +
+              escapeHtml(guide.labels.get(optionText)) + '</span>'
+            : undefined,
           value: optionText,
           selected: isCurrent,
           className: "setting-choice-option",
         };
       });
-      const choiceLayout = window.CarrotUI?.settingsChoiceDialog?.resolveLayout?.(p, { name }) || "list";
+      const choiceLayout = guide ? "list" : window.CarrotUI?.settingsChoiceDialog?.resolveLayout?.(p, { name }) || "list";
       const currentLabel = getSettingOptionLabel(name, current);
       const choiceMeta = choiceLayout === "list"
         ? `${getUIText("setting_choice_current", "Current")}: ${currentLabel}`
         : rangeMeta;
+      const guideMeta = guide && LANG === "ko"
+        ? "범위 " + controlConfig.min + "–" + controlConfig.max + " · 기본값 " + p.default + " · 현재 " + current
+        : rangeMeta + " · " + choiceMeta;
       const selected = await openAppDialog({
         mode: "choice",
         choiceLayout,
         title: title || name,
         html: true,
-        messageHtml: `<div class="setting-choice-dialog">${escapeHtml(choiceMeta)}</div>`,
+        messageHtml: guide
+          ? '<div class="choice-intro">' + escapeHtml(guide.intro) + '</div><div class="choice-meta">' + escapeHtml(guideMeta) + '</div>'
+          : `<div class="setting-choice-dialog">${escapeHtml(choiceMeta)}</div>`,
         choices,
         cancelLabel: getUIText("cancel", "Cancel"),
         showCancel: true,

@@ -146,6 +146,7 @@
   <link rel="stylesheet" href="/css/responsive.css" />
   <link rel="stylesheet" href="/css/generated/intro.css" />
   <link rel="stylesheet" href="/css/vendor/plyr.css?v=3.7.8" />
+  <link rel="stylesheet" href="/css/night.css" />
 </head>
 
 <body class="notranslate" translate="no">
@@ -331,7 +332,7 @@
           <button id="btnToolsWebSettings" class="btn" type="button">Web Settings</button>
           <button id="btnDeviceInfo" class="btn" type="button">Info</button>
           <button id="btnToolsBluetooth" class="btn" type="button" aria-haspopup="dialog">Bluetooth</button>
-          <button id="btnToolsAssistant" class="btn" type="button" aria-haspopup="dialog"><span aria-hidden="true">&#9881;</span> <span id="toolsAssistantLabel">ChatGPT 설정 도우미</span></button>
+          <button id="btnToolsAssistant" class="btn" type="button" aria-haspopup="dialog"><span id="toolsAssistantLabel">ChatGPT 설정 도우미</span></button>
           <button id="btnToolsObdDiag" class="btn" type="button" aria-haspopup="dialog">OBD 진단기(시험중)</button>
         </div>
 
@@ -343,14 +344,14 @@
           <div id="toolsGroupBodyGit" class="tools-group__body">
             <div class="tools-group__bodyInner ui-action-grid">
               <button id="btnGitPull" class="btn git-pull-btn" type="button">
-                <span>git pull</span>
+                <span>Git Pull</span>
                 <span id="gitPullBadge" class="git-pull-btn__badge" hidden aria-label="pending commits">0</span>
               </button>
-              <button id="btnGitSync" class="btn">git sync</button>
-              <button id="btnGitReset" class="btn">git reset</button>
-              <button id="btnGitLog" class="btn">git log</button>
-              <button id="btnGitBranch" class="btn">change branch</button>
-              <button id="btnGitResetRepo" class="btn btn--danger">reset repo</button>
+              <button id="btnGitSync" class="btn">Git Sync</button>
+              <button id="btnGitReset" class="btn">Git Reset</button>
+              <button id="btnGitLog" class="btn">Git Log</button>
+              <button id="btnGitBranch" class="btn">Change Branch</button>
+              <button id="btnGitResetRepo" class="btn btn--danger">Reset Repo</button>
             </div>
           </div>
         </div>
@@ -367,10 +368,10 @@
               <button id="btnRecordToggle" class="btn" type="button" aria-label="Record">Record</button>
               <button id="btnDeviceLang" class="btn" hidden style="display:none;">Device Lang</button>
               <button id="btnResetCalib" class="btn btn--danger">Reset Calib</button>
-              <button id="btnSendTmuxLog" class="btn">capture tmux</button>
-              <button id="btnSendTmuxServerLog" class="btn">send tmux</button>
-              <button id="btnDeleteVideos" class="btn btn--danger">delete all videos</button>
-              <button id="btnDeleteLogs" class="btn btn--danger">delete all logs</button>
+              <button id="btnSendTmuxLog" class="btn">Capture tmux</button>
+              <button id="btnSendTmuxServerLog" class="btn">Send tmux</button>
+              <button id="btnDeleteVideos" class="btn btn--danger">Delete All Videos</button>
+              <button id="btnDeleteLogs" class="btn btn--danger">Delete All Logs</button>
               <button id="btnRebuildAll" class="smallBtn btn--danger">Rebuild All</button>
               <button id="btnReboot" class="btn">reboot</button>
             </div>
