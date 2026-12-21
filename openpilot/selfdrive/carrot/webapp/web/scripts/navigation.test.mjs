@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDeviceNavigation } from '../apps/web/src/device/navigation.ts';
+import { settingsPage } from '../apps/web/src/device/settings/queries.ts';
+import { currentMenu, parentMenu, searchMenus, topMenu } from '../apps/web/src/device/menus.ts';
+import { deviceGroups, stockEn, stockKo, stockZh } from '../apps/web/src/shared/lib/stock-copy/index.ts';
 
 const key = 'cw-device-last-page-v1';
 
@@ -8,28 +11,36 @@ function open(href, saved = {}, layers = { listen: () => () => {}, navigate: wri
   const browser = new EventTarget();
   const location = browser.location = new URL(href, 'https://device.invalid');
   const entries = [href];
+  const states = [null];
   const changes = [];
+  const returns = [];
   browser.localStorage = {
     getItem: name => saved[name] ?? null,
     setItem: (name, value) => { saved[name] = value; },
   };
   browser.history = {
-    replaceState(_, __, target) {
+    get state() { return states.at(-1); },
+    replaceState(state, __, target) {
+      states[states.length - 1] = state;
       entries[entries.length - 1] = target;
       location.href = new URL(target, location).href;
     },
-    pushState(_, __, target) {
+    pushState(state, __, target) {
+      states.push(state);
       entries.push(target);
       location.href = new URL(target, location).href;
     },
     back() {
-      if (entries.length > 1) entries.pop();
+      if (entries.length > 1) { entries.pop(); states.pop(); }
       location.href = new URL(entries.at(-1), location).href;
       browser.dispatchEvent(new Event('popstate'));
     },
   };
-  const navigation = createDeviceNavigation(layers, route => changes.push(route.href), browser);
-  return { ...navigation, changes, entries, saved, back: browser.history.back };
+  const navigation = createDeviceNavigation(layers, (route, restore) => {
+    changes.push(route.href);
+    if (restore) returns.push(restore);
+  }, browser);
+  return { ...navigation, changes, entries, saved, browser, returns, up: navigation.back, back: browser.history.back };
 }
 
 test('bookmarks and old hash routes replace the initial entry, including replay and preferences', () => {
@@ -43,6 +54,11 @@ test('bookmarks and old hash routes replace the initial entry, including replay 
     ['/system/web?tab=navigation', '/system/navigation'], ['/system/display', '/system'],
     ['/system/device?group=display', '/system'], ['/system/device?group=navigation', '/system/navigation'],
     ['/system?panel=vehicle', '/system/vehicle'], ['/system/update/git/', '/system/update/git'],
+    ['/system?panel=info&debug=1', '/system?panel=info'], ['/#/settings?profiles=1', '/settings?profiles=1'],
+    ['/settings?profiles=1&panel=fingerprint', '/settings'], ['/settings?profiles=1&profiles=1', '/settings'],
+    ['/navigation?from=system&session=secret', '/navigation?from=system'],
+    ['/navigation?from=https://other.invalid', '/navigation'],
+    ['/system/device?group=invalid', '/system/device'],
     ['/#/settings/ATC?group=ATC_VNAVI&item=Speed&query=hidden', '/settings/ATC?group=ATC_VNAVI&item=Speed'],
   ]) {
     const { initial, entries, changes } = open(source);
@@ -75,6 +91,90 @@ test('only allowlisted top-level menus survive a new visit', () => {
   const privateWindow = open('/', denied);
   privateWindow.navigate('/logs/trips/t1');
   assert.deepEqual(privateWindow.entries, ['/settings', '/logs/trips/t1']);
+});
+
+test('origin-aware Back consumes a visit, including after tab changes and reload', () => {
+  const app = open('/drive');
+  app.navigate('/system');
+  app.browser.scrollY = 375;
+  app.navigate('/system/update');
+  app.navigate('/system/update/git');
+  app.up('/system/update');
+  app.back();
+  assert.deepEqual(app.entries, ['/drive', '/system']);
+  assert.deepEqual(app.returns.at(-1), { link: '/system/update', scroll: 375, search: false });
+  app.navigate('/system/device?group=network&search=private', false, true);
+  app.navigate('/system/device?group=developer', true);
+  assert.doesNotMatch(JSON.stringify(app.browser.history.state), /private/);
+  app.dispose();
+  const again = createDeviceNavigation({ listen: () => () => {}, navigate: fn => fn() }, () => {}, app.browser);
+  assert.equal(again.initial.previous.href, '/system');
+  again.back('/system');
+  assert.deepEqual(app.entries, ['/drive', '/system']);
+  const direct = open('/system/update/git');
+  direct.up('/system/update');
+  direct.up('/system');
+  assert.deepEqual(direct.entries, ['/system']);
+});
+
+test('changing stock groups preserves the original link and does not duplicate the search origin', () => {
+  const app = open('/drive');
+  app.navigate('/system');
+  app.navigate('/system/device');
+  app.navigate('/system/device?group=network', true);
+  app.navigate('/system/device?group=developer', false, true);
+  app.navigate('/system/device?group=network', true);
+  assert.deepEqual(app.entries, ['/drive', '/system', '/system/device?group=network']);
+  app.up('/system');
+  assert.equal(app.returns.at(-1).link, '/system/device');
+  app.back();
+  assert.deepEqual(app.entries, ['/drive']);
+});
+
+test('panels return to their launcher or replace a direct visit with the root', () => {
+  for (const target of ['/settings?panel=fingerprint', '/settings?profiles=1', '/system?panel=info']) {
+    const app = open('/logs');
+    app.navigate(target, false, true);
+    app.closePanel();
+    assert.deepEqual(app.entries, ['/logs']);
+    assert.equal(app.returns[0].search, true);
+    const direct = open(target);
+    direct.closePanel();
+    assert.deepEqual(direct.entries, [target.split('?')[0]]);
+  }
+});
+
+test('localized stock search, info and navigation resolve to the intended menu', () => {
+  for (const group of deviceGroups) {
+    const href = '/system/device?group=' + group.id;
+    for (const labels of [stockKo, stockEn, stockZh]) {
+      assert.ok(searchMenus(labels[group.title]).some(item => item.href === href));
+    }
+    const route = open(href).initial;
+    assert.equal(route.href, href);
+    assert.equal(parentMenu(currentMenu(route)).href, '/system');
+  }
+  assert.equal(searchMenus('기기 정보')[0].href, '/system?panel=info');
+  assert.equal(searchMenus('프로필')[0].href, '/settings?profiles=1');
+  const system = open('/navigation?from=system');
+  assert.equal(parentMenu(currentMenu(system.initial)).href, '/system/diagnostics');
+  assert.equal(topMenu(system.initial).href, '/system');
+  assert.equal(system.saved[key], '/system');
+  assert.equal(parentMenu(currentMenu(open('/navigation').initial)).href, '/drive');
+});
+
+test('missing settings destinations expose a return instead of silently previewing another group', () => {
+  const group = { id: 'g', labels: { en: 'Group' }, count: 1, sections: [] };
+  const snapshot = { categories: [{ id: 'A', labels: { en: 'Category' }, groups: [group] }] };
+  for (const wide of [false, true]) {
+    for (const href of ['/settings?group=__favorites', '/settings/B', '/settings/A?group=missing']) {
+      const result = settingsPage(snapshot, href, 'en', wide);
+      assert.equal(result.back.href, '/settings');
+      assert.ok(result.unavailable && result.empty);
+    }
+    const child = settingsPage(snapshot, '/settings/A?group=g&item=gone', 'en', wide);
+    assert.equal(child.back.href, '/settings/A?group=g');
+  }
 });
 
 test('reject unknown paths and nested URLs, drop unrecognized and ambiguous selectors', () => {

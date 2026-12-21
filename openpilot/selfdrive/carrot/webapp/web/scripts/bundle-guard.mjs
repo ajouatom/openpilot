@@ -11,6 +11,8 @@ const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|share
 export function checkModule(mode, path) {
   if (mode === 'device') {
     if (shared.test(path) || deviceModules.test(path) || presentation.test(path)) return;
+    // Only pure menu definitions may cross the two entry points. The demo router stays out.
+    if (path === 'apps/web/src/shared/ui/shell-menu/index.ts' || path === 'apps/web/src/shared/navigation/paths.ts') return;
   } else if (mode === 'demo' && !deviceModules.test(path)) {
     return;
   }

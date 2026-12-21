@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
-import { Button, Dialog } from '@carrot/ui';
+import { Button, Dialog, type DialogProps } from '@carrot/ui';
 
 export interface DeviceInfoRow {
   id: string;
@@ -18,6 +18,7 @@ export interface DeviceInfoGroup {
 
 interface DeviceInfoDialogProps {
   open: boolean;
+  backBehavior?: DialogProps['backBehavior'];
   groups: readonly DeviceInfoGroup[];
   onClose: () => void;
   onCopyStart?: () => void;
@@ -83,6 +84,7 @@ export function DeviceInfoDialog(props: DeviceInfoDialogProps) {
   return (
     <Dialog
       open={props.open}
+      backBehavior={props.backBehavior}
       title={props.labels.title}
       closeLabel={props.labels.close}
       onClose={props.onClose}

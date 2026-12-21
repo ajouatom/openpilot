@@ -2,6 +2,8 @@ import type { SettingsSnapshot } from '@carrot/protocol';
 import { settingUnitsFor } from '../../shared/lib/setting-units/index.ts';
 import { LOCALES, type Locale } from '../../shared/lib/shell-copy/index.ts';
 import { copy } from './labels.ts';
+import { favoritesHref } from '../menus.ts';
+export { favoritesHref };
 
 type Item = SettingsSnapshot['items'][string];
 type Link = { title: string; href: string };
@@ -12,6 +14,7 @@ type Page = {
   group?: string;
   count?: number;
   empty?: string;
+  unavailable?: boolean;
   sections: { title: string; rows: Row[] }[];
   detail?: { name: string; description: string; current: string; default: string; range: string };
 };
@@ -19,7 +22,6 @@ type Page = {
 const lang = (locale: Locale) => locale === 'zh-Hans' ? 'zh' : locale;
 const groupHref = (category: string, group: string) => '/settings/' + category + '?group=' + group;
 const itemHref = (href: string, name: string) => href + '&item=' + name;
-export const favoritesHref = '/settings?group=__favorites';
 
 export function catalogLinks(snapshot: SettingsSnapshot) {
   const links = new Map<string, string>();
@@ -82,15 +84,17 @@ function selection(snapshot: SettingsSnapshot, href: string, locale: Locale) {
   const params = new URLSearchParams(query);
   const category = snapshot.categories.find(c => '/settings/' + c.id === path);
   const group = category?.groups.find(g => g.id === params.get('group'));
-  const favorites = path === '/settings' && params.get('group') === '__favorites' && !!snapshot.favorites;
+  const favorites = path + '?group=' + params.get('group') === favoritesHref;
   const requested = params.get('item');
   // Unstarring an item must not discard an in-progress edit.
-  const name = requested && (favorites ? catalogLinks(snapshot).has(requested)
+  const name = requested && (favorites ? snapshot.favorites && catalogLinks(snapshot).has(requested)
     : group?.sections.some(s => s.items.includes(requested)) && snapshot.items[requested]) ? requested : undefined;
+  const unavailable = (path !== '/settings' && !category) || (params.has('group') && !group && !favorites)
+    || (favorites && !snapshot.favorites) || (!!requested && !name);
   const title = name ? itemTitle(snapshot.items[name], name, locale)
     : favorites ? copy[locale].favorites
     : group?.labels[lang(locale)] || category?.labels[lang(locale)] || copy[locale].settings;
-  return { category, group, favorites, name, title };
+  return { category, group, favorites, name, title, unavailable };
 }
 
 export function settingsTitle(snapshot: SettingsSnapshot, href: string, locale: Locale) {
@@ -106,7 +110,14 @@ export function visibleSettingsCount(snapshot: SettingsSnapshot) {
 }
 
 export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale, wide = false): Page {
-  const { category, group, favorites, name, title } = selection(snapshot, href, locale);
+  const { category, group, favorites, name, title, unavailable } = selection(snapshot, href, locale);
+  const root = { title: copy[locale].settings, href: '/settings' };
+  const folder = { title: copy[locale].favorites, href: favoritesHref };
+  if (unavailable) {
+    const back = category && group ? { title, href: groupHref(category.id, group.id) }
+      : favorites && snapshot.favorites ? folder : root;
+    return { title, back, unavailable, sections: [], empty: copy[locale].targetUnavailable };
+  }
   // The wide layout previews the first group without adding a browser history entry.
   if (wide && !group && !favorites) {
     for (const c of category ? [category] : snapshot.categories) {
@@ -115,8 +126,6 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
     }
   }
   const key = lang(locale);
-  const root = { title: copy[locale].settings, href: '/settings' };
-  const folder = { title: copy[locale].favorites, href: favoritesHref };
   const base = category && group ? groupHref(category.id, group.id) : favoritesHref;
   const row = (id: string) => ({
     title: itemTitle(snapshot.items[id], id, locale), href: itemHref(base, id),

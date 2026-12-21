@@ -11,7 +11,7 @@ type Translate = (key: Menu['labelKey']) => string;
 export function MenuList(props: { entries: readonly Menu[]; t: Translate; updateDetail?: string }) {
   return <LinkList entries={props.entries.map(m => ({
     href: m.href, title: props.t(m.labelKey),
-    get detail() { return m.labelKey === 'update' ? props.updateDetail : undefined; },
+    get detail() { return m.detailKey ? props.t(m.detailKey) : m.labelKey === 'update' ? props.updateDetail : undefined; },
   }))} />;
 }
 

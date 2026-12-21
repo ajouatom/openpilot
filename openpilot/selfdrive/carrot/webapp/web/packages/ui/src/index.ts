@@ -1,5 +1,5 @@
 // Explicit public API (named exports only; no `export *`).
-export { observeDismissLayers } from './dismissLayer';
+export { observeDismissLayers, registerDismissLayer } from './dismissLayer';
 export { SkipLink, skipLinkMeta } from './SkipLink';
 export { Button, buttonMeta } from './Button';
 export type { ButtonProps, ButtonVariant } from './Button';

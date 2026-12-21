@@ -1,5 +1,5 @@
 export { hasListPosition, saveListPosition, useListPosition } from './listReturn';
-export const gitToolsPath = '/system/update/git';
+export { gitToolsPath } from './paths';
 export {
   classifyRouteTransition,
   finishRouteViewTransition,

@@ -62,7 +62,7 @@ export function createProfileTools(
   features: () => Capabilities | undefined, snapshot: () => SettingsSnapshot | undefined,
   sync: (signal: AbortSignal, options: typeof profileRequest) => Promise<SettingsSnapshot>,
 ) {
-  const [opened, setOpened] = createSignal(false);
+  let opened = false;
   const [busy, setBusy] = createSignal(false);
   const [index, setIndex] = createSignal<ProfileIndex>();
   const [detail, setDetail] = createSignal<ProfileDetail>();
@@ -82,14 +82,14 @@ export function createProfileTools(
     pending?.abort();
     pending = undefined;
     setBusy(false);
-    setOpened(false);
+    opened = false;
     setIndex(undefined);
     clear();
   }
   createEffect(enabled, available => { if (!available) close(); });
 
   async function run(task: (signal: AbortSignal) => Promise<void>, write = false) {
-    if (!opened() || pending) return false;
+    if (!opened || pending) return false;
     const controller = pending = new AbortController();
     // One budget covers the change and all the reads needed to verify it.
     const timer = setTimeout(() => controller.abort(new HttpError('timeout')), profileRequest.timeoutMs);
@@ -140,13 +140,12 @@ export function createProfileTools(
     });
   }
 
-  createEffect(opened, visible => { if (visible) void refresh(); });
-
   return {
-    enabled, opened, close, busy, error, result, index, detail, clear, refresh,
+    enabled, close, busy, error, result, index, detail, clear, refresh,
     show() {
-      if (!enabled() || opened()) return;
-      setOpened(true);
+      if (!enabled() || opened) return;
+      opened = true;
+      void refresh();
     },
     async preview(id: string) {
       const current = index();

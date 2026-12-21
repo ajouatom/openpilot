@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { Capabilities, SettingsSnapshot } from '@carrot/protocol';
-import { Button, IconChevronDown, IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
-import { auditHref } from '../navigation';
+import { Button, Dialog, IconChevronDown, IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
+import { auditHref, profilesHref } from '../navigation';
 import { LinkList } from '../LinkList';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { SettingFacts } from '@/shared/ui/setting-detail';
@@ -18,11 +18,14 @@ import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting;
-  features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
+  origin?: { href: string; title: string };
+  features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closePanel: () => void;
 }) {
   const compact = createCompactLayout();
-  // An audit opened from the sidebar overlays the current group and its draft.
-  const href = createMemo<string>(previous => props.href === auditHref ? previous ?? '/settings' : props.href);
+  // A panel opened from the sidebar overlays the current group and its draft.
+  const profiles = () => props.href === profilesHref;
+  const audit = () => props.href === auditHref;
+  const href = createMemo<string>(previous => profiles() || audit() ? previous ?? '/settings' : props.href);
   const route = createMemo(() => settingsPage(props.snapshot, href(), props.locale, !compact()));
   // Keep the departing group visible during a mobile slide back to the index.
   const page = createMemo<ReturnType<typeof settingsPage>>(previous =>
@@ -32,7 +35,7 @@ export function SettingsView(props: {
   const [suggestion, setSuggestion] = createSignal<{ version: string; value: number }>();
   const t = () => copy[props.locale];
   const [favoriteRequested, setFavoriteRequested] = createSignal(false);
-  createEffect(href, () => { setFavoriteRequested(false); setSuggestion(undefined); props.profiles.close(); });
+  createEffect(href, () => { setFavoriteRequested(false); setSuggestion(undefined); });
   const favorite = () => props.snapshot.favorites?.includes(page().detail?.name ?? '') ?? false;
   const toggle = () => {
     const name = page().detail?.name;
@@ -59,13 +62,13 @@ export function SettingsView(props: {
             </div>
             <Show when={props.profiles.enabled()}>
               <Button class="cw-page-head__control" variant="secondary" size="sm" aria-haspopup="dialog"
-                aria-expanded={props.profiles.opened()} onClick={() => props.profiles.show()}>
+                aria-expanded={profiles()} onClick={() => props.navigate(profilesHref)}>
                 {t().profile} <IconChevronDown class="cw-icon--sm" />
               </Button>
             </Show>
           </header>
         }>
-        <Show when={(compact() || page().detail) && page().back} fallback={
+        <Show when={(compact() || page().detail || page().unavailable) && page().back} fallback={
           <Show when={page().group}>
             <div class="cw-page-head__main">
               <h2 class="cw-section-title">{page().title}</h2>
@@ -73,7 +76,7 @@ export function SettingsView(props: {
             </div>
           </Show>
         }>{back =>
-          <DetailHeader title={page().title} back={back().href} backLabel={back().title}>
+          <DetailHeader title={page().title} back={props.origin?.href ?? back().href} backLabel={props.origin?.title ?? back().title}>
             <Show when={!props.snapshot.versions || (page().detail && !editor())}>
               <span class="cw-supporting-text detail-header__meta">{t().readOnly}</span>
             </Show>
@@ -112,11 +115,16 @@ export function SettingsView(props: {
           <p class="app-sheet-empty">{page().empty ?? t().empty}</p>
         </Show>
       </SettingsLayout>
-      <Show when={props.profiles.opened()}>
-        <ProfilesDialog tools={props.profiles} locale={props.locale} snapshot={props.snapshot} onClose={props.profiles.close} />
+      <Show when={profiles() && props.profiles.enabled()}>
+        <ProfilesDialog tools={props.profiles} locale={props.locale} snapshot={props.snapshot} onClose={props.closePanel} />
       </Show>
-      <Show when={props.tools.enabled() && props.href === auditHref}>
-        <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} onClose={props.closeAudit} />
+      <Show when={audit() && props.tools.enabled()}>
+        <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} onClose={props.closePanel} />
+      </Show>
+      <Show when={(profiles() && !props.profiles.enabled()) || (audit() && !props.tools.enabled())}>
+        <Dialog open backBehavior="route" title={profiles() ? t().profile : t().audit} closeLabel={t().close} onClose={props.closePanel}>
+          <p role="status">{t().unavailable}</p>
+        </Dialog>
       </Show>
     </>
   );

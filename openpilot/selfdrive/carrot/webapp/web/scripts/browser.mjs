@@ -12,6 +12,7 @@ import { stageStatic } from '../../deploy/static.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
+import { checkNavigation } from './navigation-browser.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
@@ -428,6 +429,7 @@ try {
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
     await checkUpdate(page, base, update, checkAccessibility);
+    await checkNavigation(page, base);
     await page.locator('.app-theme-toggle').click();
     await dialog.locator('.cw-segmented button').nth(theme === 'dark' ? 1 : 2).click();
     const lang = locale === 'en-US' ? 'ko' : 'en';

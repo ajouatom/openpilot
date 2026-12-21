@@ -1,6 +1,11 @@
-import { enShell, koShell, zhShell } from '@/shared/lib/shell-copy';
-import { NAV_ITEMS } from '@/shared/ui/shell';
-import type { DeviceRoute } from './navigation';
+import { enShell, koShell, zhShell, type Locale } from '../shared/lib/shell-copy/index.ts';
+import { primaryMenus } from '../shared/ui/shell-menu/index.ts';
+import { gitToolsPath } from '../shared/navigation/paths.ts';
+import { deviceGroups } from '../shared/lib/stock-copy/index.ts';
+import { copy } from './settings/labels.ts';
+import { labels as stock } from './stock/labels.ts';
+import type { DeviceRoute } from './routes';
+export { gitToolsPath };
 
 const ko = {
   ...koShell,
@@ -31,8 +36,19 @@ const zh: Labels = {
   settingsUnsupported: '此服务器不支持读取设置。',
   trip: '行程摘要', replay: '视频播放',
 };
-export const labels = { ko, en, 'zh-Hans': zh };
-export type Menu = { href: string; labelKey: keyof Labels; parent?: string };
+function localize(locale: Locale, shell: Labels) {
+  const { profile, audit, favorites } = copy[locale];
+  const { dvDevice, dvNetwork, dvToggles, dvSoftware, dvDeveloper } = stock[locale];
+  return { ...shell, profile, audit, favorites, dvDevice, dvNetwork, dvToggles, dvSoftware, dvDeveloper };
+}
+export const labels = { ko: localize('ko', ko), en: localize('en', en), 'zh-Hans': localize('zh-Hans', zh) };
+export type Menu = { href: string; labelKey: keyof typeof labels.ko; parent?: string; detailKey?: keyof Labels };
+
+export const auditHref = '/settings?panel=fingerprint';
+export const profilesHref = '/settings?profiles=1';
+export const favoritesHref = '/settings?group=__favorites';
+export const infoHref = '/system?panel=info';
+const systemNavi = '/navigation?from=system';
 
 const children = (parent: string, links: Record<string, keyof Labels>): Menu[] =>
   Object.entries(links).map(([suffix, labelKey]) => ({ href: parent + suffix, parent, labelKey }));
@@ -50,27 +66,43 @@ export const systemGroups = [
 ] as const;
 
 const menus: readonly Menu[] = [
-  ...NAV_ITEMS,
+  ...primaryMenus,
   { href: '/navigation', labelKey: 'driveNaviTitle', parent: '/drive' },
+  { href: systemNavi, labelKey: 'driveNaviTitle', parent: '/system/diagnostics' },
   ...children('/logs', { '?filter=dashcam': 'logsFilterDashcam', '?filter=screen': 'logsFilterScreen' }),
   ...systemGroups.flatMap(group => group.items),
-  ...children('/system/update', { '/git': 'git' }),
+  { href: gitToolsPath, labelKey: 'git', parent: '/system/update' },
   ...children('/system/diagnostics', { '/bluetooth': 'bluetooth', '/obd': 'obd', '/assistant': 'assistant' }),
 ];
 
+// These destinations already have a launcher or a tab in their parent screen.
+const shortcuts: Menu[] = [
+  { href: infoHref, labelKey: 'systemDeviceInfoTitle', detailKey: 'navSystem' },
+  { href: profilesHref, labelKey: 'profile', detailKey: 'navSettings' },
+  { href: auditHref, labelKey: 'audit', detailKey: 'navSettings' },
+  { href: favoritesHref, labelKey: 'favorites', detailKey: 'navSettings' },
+  ...deviceGroups.map(({ id, title }) => ({
+    href: '/system/device?group=' + id, labelKey: title, detailKey: 'setupDevice' as const,
+  })),
+];
+const byHref = new Map(menus.map(menu => [menu.href, menu]));
+const destinations = new Set([...menus, ...shortcuts].map(menu => menu.href));
+export const isMenuTarget = (href: string) => destinations.has(href);
+export const rememberedMenus = new Set<string>(primaryMenus.filter(item => item.href !== '/terminal').map(item => item.href));
+
 export function currentMenu(route: DeviceRoute): Menu {
-  const direct = menus.find(item => item.href === route.href);
+  const direct = byHref.get(route.href);
   if (direct) return direct;
   if (route.path.startsWith('/logs/trips/')) return { ...route, labelKey: 'trip', parent: '/logs' };
-  if (route.page === 'logs' && new URL(route.href, location.origin).searchParams.has('video')) {
+  if (route.page === 'logs' && new URLSearchParams(route.href.split('?')[1]).has('video')) {
     return { ...route, labelKey: 'replay', parent: '/logs' };
   }
-  return menus.find(item => item.href === route.path) ?? menus.find(item => item.href === '/' + route.page)!;
+  return byHref.get(route.path) ?? byHref.get('/' + route.page)!;
 }
 
 export function topMenu(route: DeviceRoute) {
-  const path = route.page === 'navigation' ? '/drive' : '/' + route.page;
-  return NAV_ITEMS.find(item => item.href === path)!;
+  const path = route.page === 'navigation' ? (route.href === systemNavi ? '/system' : '/drive') : '/' + route.page;
+  return primaryMenus.find(item => item.href === path)!;
 }
 
 export function submenu(menu: Menu) {
@@ -78,13 +110,13 @@ export function submenu(menu: Menu) {
 }
 
 export function parentMenu(menu: Menu) {
-  return menus.find(item => item.href === menu.parent);
+  return menu.parent ? byHref.get(menu.parent) : undefined;
 }
 
 const normalize = (value: string) => value.toLowerCase().replace(/[\s·]/g, '');
-const index = menus.map(item => ({
+const index = [...shortcuts, ...menus.filter(item => item.href !== systemNavi)].map(item => ({
   item,
-  names: [ko, en, zh].map(copy => normalize(copy[item.labelKey]
+  names: Object.values(labels).map(copy => normalize(copy[item.labelKey]
     + (item.labelKey === 'setupDevice' ? ' ' + copy.setupDeviceDetails : ''))),
 }));
 

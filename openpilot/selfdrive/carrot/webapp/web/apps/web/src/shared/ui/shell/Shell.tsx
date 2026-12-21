@@ -15,15 +15,11 @@ import {
   SkipLink,
   SlidingIndicator,
 } from '@carrot/ui';
+import { primaryMenus } from '@/shared/ui/shell-menu';
 import './app-shell.css';
 
-export const NAV_ITEMS = [
-  { href: '/drive', labelKey: 'navDrive', icon: IconDrive },
-  { href: '/logs', labelKey: 'navLogs', icon: IconLogs },
-  { href: '/settings', labelKey: 'navSettings', icon: IconSettings },
-  { href: '/system', labelKey: 'navSystem', icon: IconSystem },
-  { href: '/terminal', labelKey: 'navTerminal', icon: IconTerminal },
-] as const;
+const icons = { navDrive: IconDrive, navLogs: IconLogs, navSettings: IconSettings, navSystem: IconSystem, navTerminal: IconTerminal };
+export const NAV_ITEMS = primaryMenus.map(item => ({ ...item, icon: icons[item.labelKey] }));
 
 export type ShellNavKey = (typeof NAV_ITEMS)[number]['labelKey'];
 export type ShellLabelKey =

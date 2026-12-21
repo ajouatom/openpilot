@@ -8,8 +8,8 @@ import { createLayerHistory } from '@/shared/lib/layer-history';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { setThemeMode, themeMode } from '@/shared/theme';
 import { Shell } from '@/shared/ui/shell';
-import { auditHref, createDeviceNavigation } from './navigation';
-import { currentMenu, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
+import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute } from './navigation';
+import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
@@ -23,16 +23,22 @@ import { VehicleView } from './vehicle/VehicleView';
 function DeviceApp() {
   const [locale, setLocale] = createSignal<Locale>(deviceLocale());
   const [query, setQuery] = createSignal<string>();
-  const nav = createDeviceNavigation(createLayerHistory(), next => {
+  const nav = createDeviceNavigation(createLayerHistory(), (next, restore) => {
     setQuery(undefined);
     const settingsStep = next.page === 'settings' && route().page === 'settings';
     const stockGroup = next.path === '/system/device' && route().path === next.path;
+    const infoStep = next.path === '/system' && route().path === next.path;
     setRoute(next);
-    if (settingsStep || stockGroup) return;
+    if (!restore?.search && (settingsStep || stockGroup || infoStep)) return;
     requestAnimationFrame(() => {
-      if (route().href !== next.href) return;
-      document.getElementById('main-content')?.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      if (route().href !== next.href || document.querySelector('dialog[open]')) return;
+      const main = document.getElementById('main-content');
+      const launcher = restore?.search ? document.querySelector<HTMLElement>('.app-search')
+        : restore && main?.querySelector<HTMLElement>(`a[href="${CSS.escape(restore.link)}"]`);
+      (launcher ?? main)?.focus({ preventScroll: true });
+      window.scrollTo(0, restore?.scroll ?? 0);
+      // A late-loading section can shift the link under a sticky bar.
+      if (launcher && !restore?.search) launcher.scrollIntoView({ block: 'nearest' });
     });
   });
   const [route, setRoute] = createSignal(nav.initial);
@@ -40,7 +46,7 @@ function DeviceApp() {
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
   const system = () => menu().href === '/system';
-  const advanced = () => route().path === '/system/update/git';
+  const advanced = () => route().path === gitToolsPath;
   const update = () => route().path === '/system/update' || advanced();
   const vehicle = () => route().path === '/system/vehicle';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
@@ -48,9 +54,24 @@ function DeviceApp() {
   const updates = createUpdateSource(settings.capabilities);
   const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
-  const title = () => {
-    const data = currentSettings();
-    return data ? settingsTitle(data, route().href, locale()) : t(menu().labelKey);
+  const titleOf = (target: DeviceRoute) => {
+    const data = target.page === 'settings' && settings.snapshot();
+    if (target.href === auditHref) return t('audit');
+    if (target.href === profilesHref) return t('profile');
+    if (target.href === infoHref) return t('systemDeviceInfoTitle');
+    return data ? settingsTitle(data, target.href, locale()) : t(currentMenu(target).labelKey);
+  };
+  const title = () => titleOf(route());
+  const origin = () => {
+    const previous = route().previous;
+    return previous && { href: previous.href, title: titleOf(previous) };
+  };
+  const parent = () => {
+    const up = parentMenu(menu());
+    if (!up && !(inSettings() && route().href !== '/settings') && route().href !== infoHref) return;
+    if (fromIntro()) return { href: '/intro', title: t('setupFirst') };
+    const fallback = up ?? topMenu(route());
+    return origin() ?? { href: fallback.href, title: t(fallback.labelKey) };
   };
   const loading = () => inSettings() && settings.status() === 'settingsLoading';
   const connectionLabel = () => {
@@ -72,10 +93,20 @@ function DeviceApp() {
       if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href^="/"]');
       if (!link || link.target || link.rel === 'external' || link.origin !== location.origin || link.hasAttribute('download')) return;
-      if (link.pathname === '/intro' || link.pathname.startsWith('/intro/')) return;
+      const back = link.hasAttribute('data-route-back');
+      if (link.pathname === '/intro' || link.pathname.startsWith('/intro/')) {
+        if (back) {
+          event.preventDefault();
+          location.replace(link.href);
+        }
+        return;
+      }
       event.preventDefault();
+      const search = query() !== undefined;
       setQuery(undefined);
-      nav.navigate(link.pathname + link.search);
+      const href = link.pathname + link.search;
+      if (back) nav.back(href);
+      else nav.navigate(href, false, search);
     }
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
@@ -102,14 +133,14 @@ function DeviceApp() {
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <div class="cw-page">
           <Show when={currentSettings()} fallback={
-            <Show when={parentMenu(menu())} fallback={
+            <Show when={parent()} fallback={
               <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
             }>{parent =>
-              <DetailHeader title={title()} backLabel={t(fromIntro() ? 'setupFirst' : parent().labelKey)}
-                back={fromIntro() ? '/intro' : parent().href} />
+              <DetailHeader title={title()} backLabel={parent().title} back={parent().href} />
             }</Show>
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
-            features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
+            features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
+            origin={origin()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
@@ -128,7 +159,8 @@ function DeviceApp() {
             <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
           }>
             <Show when={settings.capabilities()}>
-              <SystemStatus locale={locale()} features={settings.capabilities()} />
+              <SystemStatus locale={locale()} features={settings.capabilities()} infoOpen={route().href === infoHref}
+                showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />
             </Show>
             <For each={systemGroups}>{group =>
               <section class="app-prefs-group">

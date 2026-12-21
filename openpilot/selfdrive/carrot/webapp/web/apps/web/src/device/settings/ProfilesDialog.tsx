@@ -1,6 +1,6 @@
-import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js';
 import type { ProfileInfo, SettingsSnapshot } from '@carrot/protocol';
-import { ActionMenu, type ActionMenuItem, Badge, Button, Dialog, Spinner } from '@carrot/ui';
+import { ActionMenu, type ActionMenuItem, Badge, Button, Dialog, registerDismissLayer, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copy } from './labels';
 import { profileLabels } from './profileLabels';
@@ -27,6 +27,12 @@ export function ProfilesDialog(props: {
   const t = () => profileLabels[props.locale];
   const common = () => copy[props.locale];
   const [panel, setPanel] = createSignal<Panel>({ action: 'list' });
+  createEffect(() => props.tools, tools => {
+    tools.show();
+    return tools.close;
+  });
+  // The list already owns a route. Only its local actions need a temporary Back entry.
+  createEffect(() => panel().action !== 'list', nested => nested ? registerDismissLayer(close) : undefined);
   const [name, setName] = createSignal('');
   const duplicateId = createUniqueId();
   let sheet!: HTMLDivElement;
@@ -119,7 +125,7 @@ export function ProfilesDialog(props: {
   }
 
   return (
-    <Dialog open title={title()} closeLabel={options() === 'edit' ? common().cancel : common().close}
+    <Dialog open backBehavior="route" title={title()} closeLabel={options() === 'edit' ? common().cancel : common().close}
       onClose={close} footer={options() && selection.actions()}
       headerActions={
         <Show when={panel().action === 'list' && index()?.can_manage}>

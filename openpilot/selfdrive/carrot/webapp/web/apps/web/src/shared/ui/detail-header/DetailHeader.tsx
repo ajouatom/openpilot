@@ -25,7 +25,7 @@ export function DetailBack(props: BackProps) {
         {content()}
       </button>
     }>
-      <a class={classes()} href={href()} aria-label={name()} title={props.backLabel}>{content()}</a>
+      <a class={classes()} data-route-back="" href={href()} aria-label={name()} title={props.backLabel}>{content()}</a>
     </Show>
   );
 }

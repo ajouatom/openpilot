@@ -1,6 +1,6 @@
-import { createMemo, createSignal, Show } from 'solid-js';
+import { createMemo, Show } from 'solid-js';
 import type { Capabilities, SystemSnapshot } from '@carrot/protocol';
-import { Button, Spinner } from '@carrot/ui';
+import { Button, Dialog, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DeviceInfoDialog, DeviceStatusBar, type DeviceInfoGroup, type DeviceInfoRow } from '@/shared/ui/device-info';
 import { labels } from './labels';
@@ -55,27 +55,17 @@ function describe(data: SystemSnapshot, locale: Locale) {
   return { summary, groups };
 }
 
-function DeviceStatus(props: { snapshot: SystemSnapshot; locale: Locale }) {
-  const [open, setOpen] = createSignal(false);
-  const data = createMemo(() => describe(props.snapshot, props.locale));
-  return (
-    <>
-      <DeviceStatusBar title={labels[props.locale].title} rows={data().summary} onOpen={() => setOpen(true)} />
-      <Show when={open()}>
-        <DeviceInfoDialog open groups={data().groups} labels={labels[props.locale]} onClose={() => setOpen(false)} />
-      </Show>
-    </>
-  );
-}
-
-export function SystemStatus(props: { locale: Locale; features: Capabilities | undefined }) {
+export function SystemStatus(props: {
+  locale: Locale; features: Capabilities | undefined;
+  infoOpen: boolean; showInfo: () => void; closeInfo: () => void;
+}) {
   const t = () => labels[props.locale];
   const { result, retry } = createSystemSource(() => props.features);
-  const snapshot = () => {
+  const snapshot = createMemo(() => {
     const data = result();
-    return typeof data === 'object' ? data : undefined;
-  };
-  return (
+    return typeof data === 'object' ? describe(data, props.locale) : undefined;
+  });
+  const status = () => (
     <>
       <Show when={result() === 'loading'}>
         <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t().loading}</p>
@@ -89,7 +79,22 @@ export function SystemStatus(props: { locale: Locale; features: Capabilities | u
           <Button size="sm" variant="secondary" onClick={retry}>{t().retry}</Button>
         </div>
       </Show>
-      <Show when={snapshot()}>{data => <DeviceStatus snapshot={data()} locale={props.locale} />}</Show>
     </>
+  );
+  return (
+    <Show when={snapshot()} fallback={
+      <Show when={props.infoOpen} fallback={status()}>
+        <Dialog open backBehavior="route" title={t().title} closeLabel={t().close} onClose={props.closeInfo}>
+          {status()}
+        </Dialog>
+      </Show>
+    }>{data =>
+      <>
+        <DeviceStatusBar title={t().title} rows={data().summary} onOpen={props.showInfo} />
+        <Show when={props.infoOpen}>
+          <DeviceInfoDialog open backBehavior="route" groups={data().groups} labels={t()} onClose={props.closeInfo} />
+        </Show>
+      </>
+    }</Show>
   );
 }
