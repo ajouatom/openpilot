@@ -28,6 +28,8 @@ pub(crate) struct Updates {
     checked: Arc<SyncMutex<Option<Snapshot>>>,
     lock: Option<PathBuf>,
     data: Option<PathBuf>,
+    write_policy: bool,
+    check_remote: bool,
     jobs: JobStore,
 }
 
@@ -43,6 +45,8 @@ impl Updates {
         root: PathBuf,
         lock: Option<PathBuf>,
         data: Option<PathBuf>,
+        write_policy: bool,
+        check_remote: bool,
         jobs: JobStore,
     ) -> Self {
         Self {
@@ -54,6 +58,8 @@ impl Updates {
             checked: Arc::default(),
             lock,
             data,
+            write_policy,
+            check_remote,
             jobs,
         }
     }
@@ -62,8 +68,12 @@ impl Updates {
         self.lock.is_some()
     }
 
-    pub(crate) fn has_policy(&self) -> bool {
-        self.writable() && self.data.is_some()
+    pub(crate) fn can_check(&self) -> bool {
+        self.check_remote
+    }
+
+    pub(crate) fn has_policy(&self, write: bool) -> bool {
+        self.data.is_some() && (!write || self.write_policy)
     }
 
     pub(crate) fn policy(&self, patch: Option<GitPolicy>) -> Result<GitPolicy, ErrorCode> {

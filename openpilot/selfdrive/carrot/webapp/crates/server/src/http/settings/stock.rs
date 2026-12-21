@@ -33,7 +33,7 @@ pub(in crate::http) async fn get_stock_settings(
     #[cfg(unix)]
     return execute(id, move || {
         let params = source.params()?;
-        let editable = matches!(source.root, Some(SettingsRoot::StockTrial(..)));
+        let editable = source.writer(Writer::Stock).is_some();
         let calibration = params
             .calibration_message()
             .ok()
@@ -75,15 +75,13 @@ pub(in crate::http) async fn update_stock_setting(
     };
     #[cfg(unix)]
     return execute(id, move || {
-        let Some(SettingsRoot::StockTrial(dir, prefix)) = &source.root else {
-            return Err(ErrorCode::Unavailable);
-        };
+        let root = source.writer(Writer::Stock).ok_or(ErrorCode::Unavailable)?;
         if patch.version.is_empty() {
             return Err(ErrorCode::InvalidRequest);
         }
         let saved = Params::update_stock(
-            dir,
-            prefix,
+            &root.dir,
+            &root.prefix,
             &patch.key,
             &patch.version,
             &patch.value,

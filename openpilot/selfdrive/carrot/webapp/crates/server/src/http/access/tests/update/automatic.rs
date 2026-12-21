@@ -21,9 +21,11 @@ async fn scheduled_install_rechecks_the_remote_and_only_emits_one_verified_decis
         access(),
         jobs.clone(),
         Some(f.root.clone()),
-        SettingsRoot::ReadOnly(f.root.clone(), "d".into()),
+        SettingsRoot::read_only(f.root.clone(), "d".into()),
         Default::default(),
         HostSources {
+            check_remote: true,
+            write_update_policy: true,
             repository: Some(f.repo.clone()),
             repository_lock: Some(f.root.join("git.lock")),
             ..Default::default()

@@ -56,7 +56,7 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
         access(),
         JobStore::memory(),
         None,
-        Some(crate::http::SettingsRoot::ReadOnly(
+        Some(crate::http::SettingsRoot::read_only(
             root.clone(),
             "d".into(),
         )),
@@ -93,10 +93,7 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
 #[cfg(unix)]
 #[tokio::test]
 async fn local_preferences_read_and_patch_without_login() {
-    use crate::{
-        http::{WEB_SETTINGS, router_with_services},
-        jobs::JobStore,
-    };
+    use crate::{http::WEB_SETTINGS, jobs::JobStore};
     use std::fs;
     let dir = std::env::temp_dir().join(format!("cw-http-{}", getrandom::u64().unwrap()));
     fs::create_dir(&dir).unwrap();
@@ -112,12 +109,16 @@ async fn local_preferences_read_and_patch_without_login() {
     };
     let valid = r#"{"web_language":"ko","web_sound_volume":"0.35"}"#;
     send(&router(access()), read(), StatusCode::SERVICE_UNAVAILABLE).await;
-    let app = router_with_services(
+    let app = crate::http::router_with_sources(
         access(),
         JobStore::memory(),
         Some(dir.clone()),
-        None,
+        crate::http::SettingsRoot::read_only(dir.clone(), "d".into()),
         Default::default(),
+        crate::http::HostSources {
+            write_preferences: true,
+            ..Default::default()
+        },
     );
     let fresh = send(&app, read(), StatusCode::OK).await;
     assert_eq!(fresh["web_language"], "");
@@ -228,9 +229,11 @@ async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fr
     fs::write(dir.join("IsMetric"), "1").unwrap();
     let server = |trial| {
         let source = if trial {
-            SettingsRoot::BrightnessTrial(root.clone(), "d".into())
+            SettingsRoot::read_only(root.clone(), "d".into())
+                .with_brightness()
+                .with_history()
         } else {
-            SettingsRoot::ReadOnly(root.clone(), "d".into())
+            SettingsRoot::read_only(root.clone(), "d".into())
         };
         router_with_services(
             access(),

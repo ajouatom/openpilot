@@ -40,11 +40,23 @@ async fn jobs(app: &Router) -> Value {
 async fn submission_requires_both_a_writable_checkout_and_durable_jobs() {
     let f = Fixture::writable();
     let body = apply::install(&f.local().await);
-    for app in [&f.app, &f.durable_router(false)] {
+    // Vary the sources on the same ledger. Restart recovery is exercised separately.
+    let dir = f.root.join("jobs");
+    fs::create_dir(&dir).unwrap();
+    let ledger = JobStore::open(&dir).unwrap();
+    let read_checkout = Fixture::router(&f.root, &f.repo, false, ledger.clone());
+    let read_jobs = Fixture::router(&f.root, &f.repo, true, JobStore::read_only(&dir).unwrap());
+    for app in [&f.app, &read_checkout, &read_jobs] {
         assert!(!supports_submit(app).await);
         send(app, submit(&body), StatusCode::SERVICE_UNAVAILABLE).await;
     }
-    let app = f.durable_router(true);
+    send(
+        &read_jobs,
+        apply::post(&body),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    let app = Fixture::router(&f.root, &f.repo, true, ledger);
     assert!(supports_submit(&app).await);
     send(
         &app,

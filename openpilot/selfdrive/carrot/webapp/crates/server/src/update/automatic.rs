@@ -36,7 +36,7 @@ pub struct AutomaticUpdates {
 
 impl AutomaticUpdates {
     pub(crate) fn new(updates: &Updates) -> Option<Self> {
-        updates.has_policy().then(|| Self {
+        (updates.writable() && updates.can_check() && updates.has_policy(true)).then(|| Self {
             updates: updates.clone(),
             pending: None,
         })

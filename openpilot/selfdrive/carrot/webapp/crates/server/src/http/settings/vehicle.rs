@@ -25,13 +25,14 @@ mod catalog {
         let models = MODELS.as_ref().map_err(|_| ErrorCode::Unavailable)?;
         let params = source.params()?;
         let selected = if let Some(patch) = patch {
-            let Some(SettingsRoot::VehicleTrial(dir, prefix)) = &source.root else {
-                return Err(ErrorCode::Unavailable);
-            };
+            let root = source
+                .writer(Writer::Vehicle)
+                .ok_or(ErrorCode::Unavailable)?;
             if !models.contains_key(&patch.name) || patch.version.is_empty() {
                 return Err(ErrorCode::InvalidRequest);
             }
-            Params::select_vehicle(dir, prefix, &patch.version, &patch.name).map_err(write_error)?
+            Params::select_vehicle(&root.dir, &root.prefix, &patch.version, &patch.name)
+                .map_err(write_error)?
         } else {
             params
                 .vehicle_selection()
@@ -52,7 +53,9 @@ mod catalog {
             selected: selected.selected,
             fingerprint: selected.fingerprint,
             restart_required,
-            version: matches!(source.root, Some(SettingsRoot::VehicleTrial(..)))
+            version: source
+                .writer(Writer::Vehicle)
+                .is_some()
                 .then_some(selected.version),
             vehicles: options
                 .into_iter()

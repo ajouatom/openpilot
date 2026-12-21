@@ -60,7 +60,7 @@ pub(super) async fn check_update(
     Extension(source): Extension<SettingsSource>,
 ) -> Response {
     #[cfg(unix)]
-    if let Some(service) = source.updates {
+    if let Some(service) = source.updates.filter(|u| u.can_check()) {
         return super::settings::respond(id, service.check().await);
     }
     #[cfg(not(unix))]
@@ -190,7 +190,7 @@ pub(super) async fn save_update_policy(
 
 async fn policy(id: RequestId, source: SettingsSource, patch: Option<GitPolicy>) -> Response {
     #[cfg(unix)]
-    if let Some(service) = source.updates.filter(|u| u.has_policy()) {
+    if let Some(service) = source.updates.filter(|u| u.has_policy(patch.is_some())) {
         return super::settings::execute(id, move || service.policy(patch)).await;
     }
     #[cfg(not(unix))]

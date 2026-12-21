@@ -319,6 +319,35 @@ mod disk {
     }
 
     #[test]
+    fn read_only_captures_active_and_finished_jobs_without_recovery_or_publication() {
+        let root = TempDir::new();
+        let writer = JobStore::open(&root.0).unwrap();
+        let active = writer.submit(submission(1)).unwrap().job;
+        let id = writer.submit(single(2)).unwrap().job.job_id;
+        let done = writer.finish(&id, 1, 0).unwrap();
+        let path = root.0.join("jobs-v1.json");
+        let before = fs::read(&path).unwrap();
+
+        let reader = JobStore::read_only(&root.0).unwrap();
+        assert!(!reader.writable());
+        assert!(!reader.durable());
+        let (initial, mut updates) = reader.subscribe().unwrap();
+        assert_eq!(initial.cursor, 0);
+        assert_eq!(initial.payload.jobs, [done, active.clone()]);
+        assert_eq!(reader.submit(submission(3)), Err(JobError::Unavailable));
+        assert_eq!(
+            reader.request_cancel(&active.job_id),
+            Err(JobError::Unavailable)
+        );
+        assert_eq!(reader.clear_finished(), Err(JobError::Unavailable));
+        assert_eq!(fs::read(path).unwrap(), before);
+
+        writer.finish(&active.job_id, 3, 0).unwrap();
+        assert_eq!(reader.snapshot().unwrap(), *initial.payload);
+        assert!(matches!(updates.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[test]
     fn bindings_survive_reopen_and_cannot_alias_legacy_keys() {
         let root = TempDir::new();
         let store = JobStore::open(&root.0).unwrap();
@@ -453,6 +482,10 @@ mod disk {
             b"{".to_vec(),
         ] {
             fs::write(&state, &bytes).unwrap();
+            assert!(matches!(
+                JobStore::read_only(&root.0),
+                Err(JobError::Unavailable)
+            ));
             assert!(matches!(
                 JobStore::open(&root.0),
                 Err(JobError::Unavailable)

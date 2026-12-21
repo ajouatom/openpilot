@@ -1,0 +1,191 @@
+// Run the real HTTP router, built assets and Git file transport in one disposable tree.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { stageStatic } from '../deploy/static.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
+const binary = join(dir, 'trial_host');
+const root = join(dir, 'fixture');
+const brightness = 'ShowCustomBrightness';
+const ev6 = 'Kia EV6 (with HDA II) 2022-24';
+const settings = join(root, 'data/state/web_settings.json');
+const policy = { auto_update_git_pull: false, auto_update_reboot: 'park' };
+
+function prepare() {
+  copyFileSync(process.argv[2], binary);
+  stageStatic(dir);
+  for (const path of ['jobs', 'params/d', 'data/state', 'remote/openpilot/common']) {
+    mkdirSync(join(root, path), { recursive: true });
+  }
+  for (const [name, value] of Object.entries({
+    [brightness]: '37', IsMetric: '1', CarName: 'HYUNDAI_SONATA', CarSelected3: 'MOCK', SupportedCars: ev6 + '\n',
+  })) writeFileSync(join(root, 'params/d', name), value);
+  writeFileSync(join(root, 'params/.lock'), '');
+  writeFileSync(settings, JSON.stringify({ web_language: '', keep: 'preserved' }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+    cwd: join(root, 'remote'),
+    env: { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
+  git('init', '-q', '-b', 'release');
+  for (const version of ['1.0', '1.1']) {
+    writeFileSync(join(root, 'remote/openpilot/common/version.h'), '#define COMMA_VERSION "' + version + '"\n');
+    git('add', 'openpilot/common/version.h');
+    git('commit', '-qm', version);
+    if (version === '1.0') git('clone', '-q', '--no-local', '.', '../checkout');
+  }
+  execFileSync(binary, ['seed']);
+}
+
+// Include file identity and timestamps to catch a rewrite of identical bytes.
+function snapshot() {
+  const entries = {};
+  for (const path of readdirSync(root, { recursive: true }).sort()) {
+    const file = join(root, path);
+    const meta = statSync(file, { bigint: true });
+    if (meta.isFile()) entries[path] = [meta.ino, meta.mtimeNs, readFileSync(file)];
+  }
+  return entries;
+}
+
+async function withHost(mode, run) {
+  const host = spawn(binary, [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const closed = once(host, 'close');
+  const output = createInterface({ input: host.stdout });
+  try {
+    const [url] = await once(output, 'line', { signal: AbortSignal.timeout(10000) });
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+    async function api(path, method = 'GET', payload, expected = 200) {
+      const response = await fetch(url + '/api/v1/' + path, {
+        method, headers: { Origin: url, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+      });
+      assert.equal(response.status, expected, mode + ' ' + method + ' ' + path + ' returned ' + response.status);
+      const result = await response.json();
+      if (expected === 503) assert.equal(result.code, 'UNAVAILABLE');
+      return result;
+    }
+    await run(api, url);
+  } finally {
+    output.close();
+    host.kill();
+    await closed;
+  }
+}
+
+function install(report) {
+  return { action: 'install', head: report.head, branch: report.branch, name: report.upstream,
+    target: report.target, key: '0123456789abcdef' };
+}
+
+async function limited(mode) {
+  const before = snapshot();
+  await withHost(mode, async api => {
+    const features = new Set((await api('capabilities')).supported_features);
+    const initial = await api('settings/snapshot');
+    const profiles = await api('settings/profiles');
+    const audit = await api('settings/audit');
+    const jobs = await api('jobs');
+    const update = await api('system/update');
+    const active = jobs.jobs.find(job => job.cancelable);
+    assert.equal(jobs.jobs.length, 2);
+    assert.ok(active);
+    assert.equal((await api('jobs/' + active.job_id)).status, active.status);
+    assert.equal((await api('system/update/history', 'POST', {
+      head: update.head, offset: 0, date: '', query: '',
+    })).commits.length, 1);
+    for (const path of ['device/settings', 'device/vehicle', 'system/status', 'web-settings', 'system/update/policy']) {
+      await api(path);
+    }
+    for (const name of ['settings_snapshot', 'setting_profiles', 'settings_audit', 'read_preferences',
+      'get_stock_settings', 'vehicle_selection', 'list_jobs', 'update_status', 'commit_history', 'update_policy']) {
+      assert.ok(features.has(name), name);
+    }
+    assert.equal(initial.can_customize, undefined);
+    assert.equal(profiles.can_manage, false);
+    const pending = install(update);
+    for (const [name, method, path, body] of [
+      ['update_preferences', 'PATCH', 'web-settings', { web_language: 'en' }],
+      ['save_settings_baseline', 'POST', 'settings/baseline', { expected_revision: audit.revision }],
+      ['set_setting_favorite', 'PATCH', 'settings/favorites', { name: brightness, favorite: true }],
+      ['manage_setting_profile', 'POST', 'settings/profiles', { expected_revision: profiles.revision, action: 'create', name: 'Test' }],
+      ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],
+      ['update_stock_setting', 'PATCH', 'device/settings', { key: 'IsMetric', version: 'old', value: '0', confirmed: false }],
+      ['select_vehicle', 'PATCH', 'device/vehicle', { name: ev6, version: 'old' }],
+      ['save_update_policy', 'PATCH', 'system/update/policy', policy],
+      ['check_update', 'POST', 'system/update/check'],
+      ['apply_update', 'POST', 'system/update/apply', pending],
+      ['submit_update', 'POST', 'system/update/jobs', pending],
+      ['cancel_job', 'POST', 'jobs/' + active.job_id + '/cancel'],
+      ['clear_finished_jobs', 'DELETE', 'jobs/finished'],
+      ['setting_popular_values', 'GET', 'settings/popular'],
+      ['refresh_setting_popular_values', 'POST', 'settings/popular/refresh'],
+    ]) {
+      assert.equal(features.has(name), false, name);
+      await api(path, method, body, 503);
+    }
+    const writable = mode === 'brightness';
+    assert.equal(features.has('update_setting'), writable);
+    assert.equal(initial.values[brightness], 37);
+    for (const value of writable ? [42, 37] : [42]) {
+      const current = await api('settings/snapshot');
+      await api('settings/value', 'PATCH', {
+        name: brightness, value, expected_version: current.versions?.[brightness] ?? 'old',
+      }, writable ? 200 : 503);
+      assert.equal((await api('settings/snapshot')).values[brightness], writable ? value : 37);
+    }
+    assert.deepEqual(await api('jobs'), jobs);
+    assert.deepEqual(await api('settings/audit'), audit);
+    assert.deepEqual(await api('settings/profiles'), profiles);
+  });
+  const after = snapshot();
+  if (mode === 'brightness') {
+    const key = 'params/d/' + brightness;
+    assert.equal(after[key][2].toString(), '37');
+    delete before[key];
+    delete after[key];
+  }
+  assert.deepEqual(after, before);
+  console.log(mode + ' host passed, file and job changes confined to the enabled stores');
+}
+
+try {
+  prepare();
+  await limited('read');
+  await limited('brightness');
+  let installed;
+  await withHost('full', async (api, url) => {
+    execFileSync(process.execPath, ['web/scripts/host-browser.mjs', url], { stdio: 'inherit', timeout: 90000 });
+    const checked = await api('system/update/check', 'POST');
+    assert.equal(checked.pending_count, 1);
+    const { job_id } = await api('system/update/jobs', 'POST', install(checked), 202);
+    installed = await api('system/update?after_change=true');
+    assert.equal(installed.head, checked.target);
+    assert.equal((await api('jobs/' + job_id)).status, 'succeeded');
+  });
+  const saved = snapshot();
+  await withHost('read', async api => {
+    assert.equal((await api('system/update')).head, installed.head);
+    const jobs = (await api('jobs')).jobs;
+    assert.equal(jobs.length, 3);
+    assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded']);
+    const data = await api('settings/snapshot');
+    assert.equal(data.values[brightness], 42);
+    assert.deepEqual(data.favorites, [brightness]);
+    assert.equal(data.is_metric, false);
+    assert.equal((await api('device/vehicle')).selected, ev6);
+    assert.equal((await api('settings/audit')).comparison, 'incompatible');
+    assert.equal((await api('settings/profiles')).profiles.length, 2);
+    assert.equal((await api('web-settings')).web_language, 'ko');
+    assert.deepEqual(await api('system/update/policy'), policy);
+    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).keep, 'preserved');
+  });
+  assert.deepEqual(snapshot(), saved);
+  console.log('Integrated host passed, Git job and settings persisted after restart');
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

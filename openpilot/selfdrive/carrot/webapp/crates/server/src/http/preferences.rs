@@ -12,11 +12,20 @@ use std::path::PathBuf;
 pub(super) const WEB_SETTINGS: &str = "/api/v1/web-settings";
 
 #[derive(Clone)]
-pub(super) struct PreferencesRoot(pub Option<PathBuf>);
+pub(super) struct PreferencesRoot {
+    dir: Option<PathBuf>,
+    writable: bool,
+}
 
 impl PreferencesRoot {
-    pub(super) fn available(&self) -> bool {
-        cfg!(unix) && self.0.is_some()
+    pub(super) fn new(dir: Option<PathBuf>, writable: bool) -> Self {
+        Self { dir, writable }
+    }
+
+    pub(super) fn directory(&self, write: bool) -> Option<&PathBuf> {
+        self.dir
+            .as_ref()
+            .filter(|_| cfg!(unix) && (!write || self.writable))
     }
 }
 
@@ -33,7 +42,7 @@ async fn respond(
     use axum::response::IntoResponse;
     use carrot_platform::{ReadError, WebSettings};
     use serde_json::{Value, from_value, to_value};
-    let Some(dir) = root.0 else {
+    let Some(dir) = root.directory(patch.is_some()).cloned() else {
         return unavailable(id);
     };
     let result = tokio::task::spawn_blocking(move || {

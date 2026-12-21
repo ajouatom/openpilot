@@ -12,9 +12,11 @@ use std::{fs, path::Path};
 
 fn host(root: &Path, trial: bool) -> Router {
     let params = if trial {
-        SettingsRoot::BrightnessTrial(root.into(), "d".into())
+        SettingsRoot::read_only(root.into(), "d".into())
+            .with_brightness()
+            .with_history()
     } else {
-        SettingsRoot::ReadOnly(root.into(), "d".into())
+        SettingsRoot::read_only(root.into(), "d".into())
     };
     router_with_services(
         access(),

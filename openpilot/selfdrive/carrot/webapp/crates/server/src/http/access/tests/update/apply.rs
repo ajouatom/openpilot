@@ -186,13 +186,14 @@ async fn switch_tracks_the_selected_remote_then_restore_and_resume_preserve_the_
 }
 
 #[tokio::test]
-async fn read_only_repository_denies_changes_and_policy_even_with_a_data_root() {
+async fn read_only_repository_can_read_policy_without_enabling_writes() {
     let f = Fixture::new();
     let report = f.local().await;
     let policy = json!({"auto_update_git_pull":true, "auto_update_reboot":"park"});
+    let current = send(&f.app, request(Method::GET, UPDATE_POLICY), StatusCode::OK).await;
+    assert_eq!(current["auto_update_git_pull"], false);
     for req in [
         post(&install(&report)),
-        request(Method::GET, UPDATE_POLICY),
         json_request(Method::PATCH, UPDATE_POLICY, &policy),
     ] {
         send(&f.app, req, StatusCode::SERVICE_UNAVAILABLE).await;

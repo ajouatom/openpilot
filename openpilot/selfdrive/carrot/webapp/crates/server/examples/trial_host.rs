@@ -1,0 +1,79 @@
+//! PC integration fixture. Only the test runner creates this layout beside the example.
+#[cfg(unix)]
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> std::io::Result<()> {
+    use carrot_protocol::jobs::JobKind;
+    use carrot_web::{
+        http::{Access, HostSources, SettingsRoot, router_with_maintenance},
+        jobs::{JobStore, Submission},
+    };
+    use std::{env, io};
+
+    let root = env::current_exe()?.with_file_name("fixture");
+    let ledger = root.join("jobs");
+    let mode = env::args().nth(1).unwrap_or_default();
+    let params = SettingsRoot::read_only(root.join("params"), "d".into());
+    let params = match mode.as_str() {
+        "seed" => {
+            // Simulate the last process leaving a job in progress before a read-only visit.
+            let jobs = JobStore::open(&ledger).unwrap();
+            for key in 1..=2 {
+                let entry = jobs
+                    .submit(Submission {
+                        request_id: key,
+                        key,
+                        kind: JobKind::Diagnostics,
+                        total: 1,
+                        cancelable: true,
+                    })
+                    .unwrap();
+                if key == 1 {
+                    jobs.finish(&entry.job.job_id, 1, 0).unwrap();
+                }
+            }
+            return Ok(());
+        }
+        "read" => params,
+        "brightness" => params.with_brightness(),
+        "full" => params
+            .with_brightness()
+            .with_history()
+            .with_profiles()
+            .with_stock()
+            .with_vehicle(),
+        _ => return Err(io::Error::other("expected seed, read, brightness or full")),
+    };
+    let full = mode == "full";
+    let jobs = if full {
+        JobStore::open(&ledger)
+    } else {
+        JobStore::read_only(&ledger)
+    }
+    .unwrap();
+    let sources = HostSources {
+        repository: Some(root.join("checkout")),
+        repository_lock: full.then(|| root.join("git.lock")),
+        check_remote: full,
+        write_update_policy: full,
+        write_preferences: full,
+        ..Default::default()
+    };
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let addr = listener.local_addr()?;
+    let (app, scheduler) = router_with_maintenance(
+        Access::new(addr),
+        jobs,
+        Some(root.join("data")),
+        params,
+        Default::default(),
+        sources,
+    );
+    assert_eq!(scheduler.is_some(), full);
+    println!("http://{addr}");
+    axum::serve(listener, app).await
+}
+
+#[cfg(not(unix))]
+fn main() {
+    panic!("trial_host requires Unix");
+}

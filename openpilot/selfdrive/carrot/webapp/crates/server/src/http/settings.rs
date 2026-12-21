@@ -25,7 +25,7 @@ use carrot_protocol::{
     ErrorCode,
     settings::{FavoritePatch, SaveBaseline, SettingPatch, SettingsSnapshot},
 };
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 pub(super) const SETTINGS_AUDIT: &str = "/api/v1/settings/audit";
 pub(super) const SETTINGS_BASELINE: &str = "/api/v1/settings/baseline";
@@ -33,15 +33,59 @@ pub(super) const SETTINGS_FAVORITES: &str = "/api/v1/settings/favorites";
 pub(super) const SETTINGS: &str = "/api/v1/settings/snapshot";
 pub(super) const SETTING_VALUE: &str = "/api/v1/settings/value";
 
-/// Supplying a readable Params root never implicitly enables writes.
-/// The host selects a writer for the trial. Standalone has none.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Writer {
+    Brightness,
+    Profiles,
+    Stock,
+    Vehicle,
+    History,
+}
+
+/// Each trial writer requires an explicit grant from the host.
 #[derive(Clone)]
-pub enum SettingsRoot {
-    ReadOnly(PathBuf, String),
-    BrightnessTrial(PathBuf, String),
-    ProfileTrial(PathBuf, String),
-    StockTrial(PathBuf, String),
-    VehicleTrial(PathBuf, String),
+#[must_use]
+pub struct SettingsRoot {
+    dir: PathBuf,
+    prefix: String,
+    writers: BTreeSet<Writer>,
+}
+
+impl SettingsRoot {
+    pub fn read_only(dir: PathBuf, prefix: String) -> Self {
+        Self {
+            dir,
+            prefix,
+            writers: BTreeSet::new(),
+        }
+    }
+
+    pub fn with_brightness(mut self) -> Self {
+        self.writers.insert(Writer::Brightness);
+        self
+    }
+
+    /// Save profiles and apply selected profile values to Params.
+    pub fn with_profiles(mut self) -> Self {
+        self.writers.insert(Writer::Profiles);
+        self
+    }
+
+    pub fn with_stock(mut self) -> Self {
+        self.writers.insert(Writer::Stock);
+        self
+    }
+
+    pub fn with_vehicle(mut self) -> Self {
+        self.writers.insert(Writer::Vehicle);
+        self
+    }
+
+    /// Observe changes and allow saving favorites and the comparison baseline.
+    pub fn with_history(mut self) -> Self {
+        self.writers.insert(Writer::History);
+        self
+    }
 }
 
 #[derive(Clone)]
@@ -56,14 +100,19 @@ pub(super) struct SettingsSource {
     pub(super) updates: Option<crate::update::Updates>,
     #[cfg(unix)]
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
-    root: Option<SettingsRoot>,
+    root: Option<Arc<SettingsRoot>>,
     pub(super) state_root: Option<PathBuf>,
     #[cfg(unix)]
-    observer: std::sync::Arc<settings::audit::Observer>,
+    observer: Option<Arc<settings::audit::Observer>>,
 }
 
 impl SettingsSource {
     pub(super) fn new(root: Option<SettingsRoot>, state_root: Option<PathBuf>) -> Self {
+        #[cfg(unix)]
+        let observer = root
+            .as_ref()
+            .filter(|root| state_root.is_some() && root.writers.contains(&Writer::History))
+            .map(|_| Arc::default());
         Self {
             #[cfg(unix)]
             popular: None,
@@ -75,33 +124,36 @@ impl SettingsSource {
             updates: None,
             #[cfg(unix)]
             guide: None,
-            root,
+            root: root.map(Arc::new),
             state_root,
             #[cfg(unix)]
-            observer: Default::default(),
+            observer,
         }
     }
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
             VEHICLE if operation == stringify!(select_vehicle) => {
-                cfg!(unix) && matches!(self.root, Some(SettingsRoot::VehicleTrial(..)))
+                self.writer(Writer::Vehicle).is_some()
             }
             VEHICLE => cfg!(unix) && self.root.is_some(),
             STOCK if operation == stringify!(update_stock_setting) => {
-                cfg!(unix) && matches!(self.root, Some(SettingsRoot::StockTrial(..)))
+                self.writer(Writer::Stock).is_some()
             }
             STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
-            super::UPDATE_STATUS | super::CHECK_UPDATE | super::COMMIT_HISTORY => {
-                self.updates.is_some()
-            }
+            super::UPDATE_STATUS | super::COMMIT_HISTORY => self.updates.is_some(),
+            #[cfg(unix)]
+            super::CHECK_UPDATE => self.updates.as_ref().is_some_and(|u| u.can_check()),
             #[cfg(unix)]
             super::APPLY_UPDATE => self.updates.as_ref().is_some_and(|u| u.writable()),
             #[cfg(unix)]
             super::SUBMIT_UPDATE => self.updates.as_ref().is_some_and(|u| u.accepts_jobs()),
             #[cfg(unix)]
-            super::UPDATE_POLICY => self.updates.as_ref().is_some_and(|u| u.has_policy()),
+            super::UPDATE_POLICY => self
+                .updates
+                .as_ref()
+                .is_some_and(|u| u.has_policy(operation == stringify!(save_update_policy))),
             #[cfg(not(unix))]
             super::UPDATE_STATUS
             | super::CHECK_UPDATE
@@ -119,52 +171,56 @@ impl SettingsSource {
             POPULAR | POPULAR_REFRESH => self.popular.is_some(),
             #[cfg(not(unix))]
             POPULAR | POPULAR_REFRESH => false,
-            PROFILES if operation == stringify!(manage_setting_profile) => self.profiles_enabled(),
+            PROFILES if operation == stringify!(manage_setting_profile) => {
+                self.writer(Writer::Profiles).is_some()
+            }
             PROFILES | PROFILE_DETAIL | SETTINGS_AUDIT => {
                 cfg!(unix) && self.root.is_some() && self.state_root.is_some()
             }
-            SETTINGS_BASELINE | SETTINGS_FAVORITES => {
-                self.trial_enabled() && self.state_root.is_some()
-            }
-            PROFILE_APPLY => self.profiles_enabled(),
-            SETTING_VALUE => self.trial_enabled(),
+            SETTINGS_BASELINE | SETTINGS_FAVORITES => self.writer(Writer::History).is_some(),
+            PROFILE_APPLY => self.writer(Writer::Profiles).is_some(),
+            SETTING_VALUE => self.writer(Writer::Brightness).is_some(),
             _ => true,
         }
     }
 
-    fn profiles_enabled(&self) -> bool {
-        cfg!(unix)
-            && self.state_root.is_some()
-            && matches!(self.root, Some(SettingsRoot::ProfileTrial(..)))
-    }
-
-    fn trial_enabled(&self) -> bool {
-        cfg!(unix)
-            && matches!(
-                self.root,
-                Some(SettingsRoot::BrightnessTrial(..) | SettingsRoot::ProfileTrial(..))
-            )
+    fn writer(&self, writer: Writer) -> Option<&SettingsRoot> {
+        if !cfg!(unix)
+            || (matches!(writer, Writer::Profiles | Writer::History) && self.state_root.is_none())
+        {
+            return None;
+        }
+        self.root
+            .as_deref()
+            .filter(|root| root.writers.contains(&writer))
     }
 
     #[cfg(unix)]
     pub(super) fn params(&self) -> Result<Params, ErrorCode> {
-        let Some(
-            SettingsRoot::ReadOnly(dir, prefix)
-            | SettingsRoot::StockTrial(dir, prefix)
-            | SettingsRoot::VehicleTrial(dir, prefix)
-            | SettingsRoot::BrightnessTrial(dir, prefix)
-            | SettingsRoot::ProfileTrial(dir, prefix),
-        ) = &self.root
-        else {
-            return Err(ErrorCode::Unavailable);
-        };
-        Params::open(dir, prefix).map_err(|_| ErrorCode::Unavailable)
+        let root = self.root.as_deref().ok_or(ErrorCode::Unavailable)?;
+        Params::open(&root.dir, &root.prefix).map_err(|_| ErrorCode::Unavailable)
     }
 
     #[cfg(unix)]
-    fn files(&self) -> Result<StateFiles, ErrorCode> {
+    fn read_files(&self) -> Result<StateFiles, ErrorCode> {
+        StateFiles::read_only(self.state_root.as_deref().ok_or(ErrorCode::Unavailable)?)
+            .map_err(|_| ErrorCode::Unavailable)
+    }
+
+    #[cfg(unix)]
+    fn write_files(&self, writer: Writer) -> Result<StateFiles, ErrorCode> {
+        self.writer(writer).ok_or(ErrorCode::Unavailable)?;
         StateFiles::open(self.state_root.as_deref().ok_or(ErrorCode::Unavailable)?)
             .map_err(|_| ErrorCode::Unavailable)
+    }
+
+    #[cfg(unix)]
+    fn snapshot_files(&self) -> Result<StateFiles, ErrorCode> {
+        if self.observer.is_some() {
+            self.write_files(Writer::History)
+        } else {
+            self.read_files()
+        }
     }
 
     #[cfg(unix)]
@@ -175,57 +231,51 @@ impl SettingsSource {
         data: &SettingsSnapshot,
         source: &str,
     ) -> bool {
-        !self.trial_enabled()
-            || self
-                .observer
-                .observe(files, scope, &data.values, source)
-                .is_ok()
+        self.observer
+            .as_ref()
+            .is_none_or(|observer| observer.observe(files, scope, &data.values, source).is_ok())
     }
 
     fn read(self) -> Option<SettingsSnapshot> {
         if self.root.is_none() {
             return settings::snapshot(String::new(), false, 4);
         }
-        let editable = self.trial_enabled();
         #[cfg(unix)]
         {
-            let files = self.files().ok();
+            let editable = self.writer(Writer::Brightness).is_some();
+            let files = self.snapshot_files().ok();
             let (mut data, scope) = settings::read(&self.params().ok()?, editable)?;
             if let Some(files) = files {
                 self.observe(&files, scope.as_deref(), &data, "device");
                 if let Ok(mut favorites) = files.favorites() {
                     favorites.retain(|key| data.items.contains_key(key));
                     data.favorites = Some(favorites);
-                    data.can_customize = editable;
+                    data.can_customize = self.observer.is_some();
                 }
             }
             Some(data)
         }
         #[cfg(not(unix))]
         {
-            let _ = editable;
             None
         }
     }
 
     #[cfg(unix)]
     fn audit(self, save: Option<SaveBaseline>) -> Result<SettingsAudit, ErrorCode> {
-        if save.is_some() && !self.trial_enabled() {
+        let editable = self.observer.is_some();
+        if save.is_some() && !editable {
             return Err(ErrorCode::Unavailable);
         }
-        let files = self.files()?;
+        let files = self.snapshot_files()?;
         let (data, scope) = settings::read(&self.params()?, false).ok_or(ErrorCode::Unavailable)?;
         let recorded = self.observe(&files, scope.as_deref(), &data, "device");
-        let editable = self.trial_enabled();
         settings::audit::inspect(&files, scope, data.values, editable, save, recorded)
     }
 
     #[cfg(unix)]
     fn favorite(self, patch: FavoritePatch) -> Result<SettingFavorites, ErrorCode> {
-        if !self.trial_enabled() {
-            return Err(ErrorCode::Unavailable);
-        }
-        let files = self.files()?;
+        let files = self.write_files(Writer::History)?;
         let car = self.params()?.vehicle_context();
         let data = settings::snapshot(car.brand, car.ray_pedal_control, car.max_gap_levels)
             .ok_or(ErrorCode::Unavailable)?;
@@ -246,16 +296,13 @@ impl SettingsSource {
     #[cfg(unix)]
     fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
         use carrot_platform::BRIGHTNESS_KEY;
-        let Some(
-            SettingsRoot::BrightnessTrial(dir, prefix) | SettingsRoot::ProfileTrial(dir, prefix),
-        ) = &self.root
-        else {
-            return Err(ErrorCode::Unavailable);
-        };
+        let root = self
+            .writer(Writer::Brightness)
+            .ok_or(ErrorCode::Unavailable)?;
         if patch.name != BRIGHTNESS_KEY || patch.expected_version.is_empty() {
             return Err(ErrorCode::InvalidRequest);
         }
-        let files = self.files().ok();
+        let files = self.write_files(Writer::History).ok();
         let params = self.params()?;
         let value =
             settings::brightness_value(&params, patch.value).ok_or(ErrorCode::InvalidRequest)?;
@@ -264,8 +311,9 @@ impl SettingsSource {
             self.observe(files, scope.as_deref(), &data, "device")
                 .then_some((data, scope))
         });
-        let saved = Params::update_brightness(dir, prefix, &patch.expected_version, value)
-            .map_err(write_error)?;
+        let saved =
+            Params::update_brightness(&root.dir, &root.prefix, &patch.expected_version, value)
+                .map_err(write_error)?;
         if let (Some(files), Some((mut data, scope))) = (files, before) {
             data.values.insert(
                 patch.name.clone(),

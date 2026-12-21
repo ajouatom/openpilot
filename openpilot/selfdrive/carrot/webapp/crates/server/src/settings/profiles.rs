@@ -204,7 +204,7 @@ impl<'a> Profiles<'a> {
         self,
         writer: &ProfileWriter,
         patch: ApplyProfile,
-        observer: &audit::Observer,
+        observer: Option<&audit::Observer>,
     ) -> Result<ApplyResult, ErrorCode> {
         self.check(&patch.expected_revision)?;
         let detail = self.preview(patch.id)?;
@@ -218,12 +218,14 @@ impl<'a> Profiles<'a> {
         {
             return Err(InvalidRequest);
         }
-        let _ = observer.observe(
-            self.files,
-            self.scope.as_deref(),
-            &self.data.values,
-            "device",
-        );
+        if let Some(observer) = observer {
+            let _ = observer.observe(
+                self.files,
+                self.scope.as_deref(),
+                &self.data.values,
+                "device",
+            );
+        }
         let mut outcome = ApplyResult {
             applied: Vec::new(),
             failed: Vec::new(),
@@ -241,7 +243,9 @@ impl<'a> Profiles<'a> {
         }
         // Even on error a rename may already have occurred. Never replay a batch.
         if let Some((after, scope)) = read(writer.params(), false) {
-            let _ = observer.observe(self.files, scope.as_deref(), &after.values, "profile");
+            if let Some(observer) = observer {
+                let _ = observer.observe(self.files, scope.as_deref(), &after.values, "profile");
+            }
             outcome.incomplete = scope != self.scope
                 || outcome
                     .applied

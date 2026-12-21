@@ -117,9 +117,11 @@ impl Fixture {
             access(),
             jobs,
             Some(root.into()),
-            SettingsRoot::ReadOnly(root.into(), "d".into()),
+            SettingsRoot::read_only(root.into(), "d".into()),
             Default::default(),
             HostSources {
+                check_remote: true,
+                write_update_policy: writable,
                 repository: Some(repo.into()),
                 repository_lock: writable.then(|| root.join("git.lock")),
                 ..Default::default()

@@ -1,0 +1,121 @@
+// Run only against the disposable, writable loopback host. No API interception.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { copy } from '../apps/web/src/device/settings/labels.ts';
+import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
+
+const baseURL = process.argv[2];
+assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
+const name = 'ShowCustomBrightness';
+const labels = copy.ko;
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const browser = await chromium.launch({ channel: 'chrome', executablePath: process.env.CARROT_TEST_CHROME });
+try {
+  const context = await browser.newContext({ baseURL, locale: 'ko-KR', viewport: { width: 390, height: 844 } });
+  context.setDefaultTimeout(8000);
+  const errors = [];
+  const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
+  await Promise.all([first, second].map(async page => {
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/system');
+    await page.locator('nav a[href="/settings"]:visible').click();
+    await page.locator('main a[href$="group=DISP_BRIGHT"]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
+  }));
+
+  async function api(path, method = 'GET', data) {
+    const result = await context.request.fetch('/api/v1/' + path, {
+      method, data, headers: { Origin: baseURL }, maxRedirects: 0,
+    });
+    assert.equal(result.status(), 200, method + ' ' + path);
+    return result.json();
+  }
+
+  // Save the same starting values as a profile and as an audit baseline.
+  const dialog = first.locator('dialog[open]');
+  await button(first, labels.profile).click();
+  await button(dialog, profileLabels.ko.add).click();
+  await dialog.getByRole('textbox').fill('출발 전');
+  await button(dialog, labels.save).click();
+  await dialog.getByText('출발 전', { exact: true }).waitFor();
+  await first.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await button(first, labels.audit).click();
+  await dialog.getByText(labels.missing).waitFor();
+  await button(dialog, labels.saveBaseline).click();
+  await dialog.getByText(labels.same).waitFor();
+  await first.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+
+  await Promise.all([first, second].map(async page => {
+    await page.locator('main a[href$="group=DISP_BRIGHT"]').click();
+    await page.locator('main a[href$="item=' + name + '"]').click();
+    await page.locator('main dd').first().filter({ hasText: '37%' }).waitFor();
+  }));
+  await button(first, labels.addFavorite).click();
+  await button(first, labels.removeFavorite).waitFor();
+  await button(first, labels.increase).click();
+  await button(second, labels.decrease).click();
+
+  async function save(page, value, status, feedback) {
+    const submit = button(page, labels.save);
+    const [write, read] = await Promise.all([
+      page.waitForResponse('/api/v1/settings/value'),
+      page.waitForResponse('/api/v1/settings/snapshot'),
+      submit.click(),
+    ]);
+    assert.equal(write.status(), status);
+    const patch = write.request().postDataJSON();
+    assert.equal(patch.name, name);
+    assert.equal(patch.value, value);
+    assert.equal(read.status(), 200);
+    const refreshed = await read.json();
+    assert.equal(refreshed.values[name], 42);
+    assert.deepEqual(refreshed.favorites, [name]);
+    await page.locator('main .app-prefs-group [role=status]').filter({ hasText: feedback }).waitFor();
+    assert.equal(await page.locator('main dd').first().innerText(), '42%');
+    assert.equal(await page.locator('main .cw-number-field__readout').innerText(), '42');
+    assert.ok(await submit.isDisabled());
+    return { before: patch.expected_version, after: refreshed.versions[name] };
+  }
+  const winner = await save(first, 42, 200, labels.saved);
+  assert.notEqual(winner.before, winner.after);
+  assert.deepEqual(await save(second, 32, 409, labels.conflict), winner);
+
+  const profile = (await api('settings/profiles')).profiles.find(row => row.name === '출발 전');
+  assert.ok(profile);
+  const detail = await api('settings/profiles/' + profile.id);
+  assert.equal(detail.values[name], 37);
+  assert.equal(detail.current[name], 42);
+  const audit = await api('settings/audit');
+  assert.equal(audit.comparison, 'different');
+  assert.deepEqual(audit.differences.map(({ name, prev, next }) => [name, prev, next]), [[name, 37, 42]]);
+  assert.deepEqual(audit.history.map(({ name, source }) => [name, source]), [[name, 'web_ui']]);
+
+  const metric = (await api('device/settings')).controls.find(item => item.key === 'IsMetric');
+  assert.equal(metric.value, '1');
+  await api('device/settings', 'PATCH', { key: metric.key, version: metric.version, value: '0', confirmed: false });
+  assert.equal((await api('settings/snapshot')).is_metric, false);
+  assert.equal((await api('settings/audit')).comparison, 'incompatible');
+  const vehicle = await api('device/vehicle');
+  const selected = 'Kia EV6 (with HDA II) 2022-24';
+  await api('device/vehicle', 'PATCH', { name: selected, version: vehicle.version });
+  const pending = await api('device/vehicle');
+  assert.equal(pending.selected, selected);
+  assert.equal(pending.fingerprint, vehicle.fingerprint);
+  assert.equal(pending.restart_required, true);
+
+  // These share a settings file. Neither write should change the Git checkout.
+  const { head } = await api('system/update');
+  assert.ok(head);
+  const policy = { auto_update_git_pull: false, auto_update_reboot: 'park' };
+  await api('web-settings', 'PATCH', { web_language: 'ko' });
+  await api('system/update/policy', 'PATCH', policy);
+  assert.equal((await api('web-settings')).web_language, 'ko');
+  assert.deepEqual(await api('system/update/policy'), policy);
+  assert.equal((await api('system/update')).head, head);
+  assert.deepEqual(errors, []);
+  console.log('Host browser passed: two tabs, conflict recovery, profiles, favorites, audit, stock, vehicle, preferences and update policy');
+} finally {
+  await browser.close();
+}

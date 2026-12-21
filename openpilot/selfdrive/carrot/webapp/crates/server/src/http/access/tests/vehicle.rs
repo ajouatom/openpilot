@@ -40,8 +40,8 @@ async fn vehicle_selection_requires_a_catalog_match_and_waits_for_the_new_finger
             Default::default(),
         )
     };
-    let trial = app(SettingsRoot::VehicleTrial(root.clone(), "d".into()));
-    let readonly = app(SettingsRoot::ReadOnly(root.clone(), "d".into()));
+    let trial = app(SettingsRoot::read_only(root.clone(), "d".into()).with_vehicle());
+    let readonly = app(SettingsRoot::read_only(root.clone(), "d".into()));
     let read = || request(Method::GET, VEHICLE);
     let initial = send(&trial, read(), StatusCode::OK).await;
     assert!(initial["selected"].is_null());

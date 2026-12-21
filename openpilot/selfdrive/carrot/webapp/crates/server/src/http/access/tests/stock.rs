@@ -32,9 +32,9 @@ impl Fixture {
 
     fn app(&self, trial: bool, sources: HostSources) -> Router {
         let params = if trial {
-            SettingsRoot::StockTrial(self.0.clone(), "d".into())
+            SettingsRoot::read_only(self.0.clone(), "d".into()).with_stock()
         } else {
-            SettingsRoot::ReadOnly(self.0.clone(), "d".into())
+            SettingsRoot::read_only(self.0.clone(), "d".into())
         };
         router_with_sources(
             access(),

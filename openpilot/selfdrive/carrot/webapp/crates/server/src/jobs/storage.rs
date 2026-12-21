@@ -15,19 +15,40 @@ use super::{History, JobStatus, MAX_ACTIVE, MAX_FINISHED, MAX_RETIRED, completed
 const STATE: &str = "jobs-v1.json";
 const TEMP: &str = ".jobs-v1.tmp";
 const LIMIT: u64 = 32 * 1024;
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK);
 
 /// Pin the dedicated state directory and exclude concurrent recovery by another
 /// server. No file names are taken from jobs or from the network.
 pub(super) struct Directory(File);
 
 impl Directory {
+    fn pin(root: &Path) -> io::Result<File> {
+        Ok(File::from(open(
+            root,
+            READ | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?))
+    }
+
     pub(super) fn load(root: &Path) -> io::Result<(Self, History)> {
-        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        let dir = File::from(open(root, flags | OFlags::DIRECTORY, Mode::empty())?);
+        let dir = Self::pin(root)?;
         flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
-        let file = match openat(&dir, STATE, flags | OFlags::NOCTTY, Mode::empty()) {
+        let history = Self::read(&dir)?;
+        Ok((Self(dir), history))
+    }
+
+    pub(super) fn snapshot(root: &Path) -> io::Result<History> {
+        // Writers publish by rename. The open file pins one committed version.
+        Self::read(&Self::pin(root)?)
+    }
+
+    fn read(dir: &File) -> io::Result<History> {
+        let file = match openat(dir, STATE, READ | OFlags::NOCTTY, Mode::empty()) {
             Ok(fd) => File::from(fd),
-            Err(Errno::NOENT) => return Ok((Self(dir), History::default())),
+            Err(Errno::NOENT) => return Ok(History::default()),
             Err(error) => return Err(error.into()),
         };
         let meta = file.metadata()?;
@@ -43,7 +64,7 @@ impl Directory {
         if !valid(&history) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok((Self(dir), history))
+        Ok(history)
     }
 
     pub(super) fn replace(&self, history: &History) -> io::Result<()> {

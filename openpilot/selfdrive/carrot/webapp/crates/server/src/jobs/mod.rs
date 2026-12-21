@@ -201,10 +201,17 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageMode {
+    Snapshot,
+    Memory,
+    Durable,
+}
+
 #[derive(Clone)]
 pub struct JobStore {
     state: Arc<Mutex<State>>,
-    durable: bool,
+    mode: StorageMode,
 }
 
 fn now_ms() -> Result<u64, JobError> {
@@ -228,13 +235,31 @@ impl JobStore {
     pub fn memory() -> Self {
         Self {
             state: Arc::default(),
-            durable: false,
+            mode: StorageMode::Memory,
         }
+    }
+
+    pub(crate) fn writable(&self) -> bool {
+        self.mode != StorageMode::Snapshot
     }
 
     pub(crate) fn durable(&self) -> bool {
         // Capability checks must not block the async runtime on a disk flush.
-        self.durable
+        self.mode == StorageMode::Durable
+    }
+
+    /// Capture the committed ledger once. Leave active jobs untouched and
+    /// retain no writer lock or directory handle.
+    #[cfg(unix)]
+    pub fn read_only(dir: &Path) -> Result<Self, JobError> {
+        let history = storage::Directory::snapshot(dir).map_err(|_| JobError::Unavailable)?;
+        Ok(Self {
+            state: Arc::new(Mutex::new(State {
+                history,
+                ..State::default()
+            })),
+            mode: StorageMode::Snapshot,
+        })
     }
 
     /// The caller supplies an existing, dedicated directory. Reopening an
@@ -267,7 +292,7 @@ impl JobStore {
         }
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
-            durable: true,
+            mode: StorageMode::Durable,
         })
     }
 
@@ -290,6 +315,9 @@ impl JobStore {
         &self,
         apply: impl FnOnce(&mut History) -> Result<T, JobError>,
     ) -> Result<T, JobError> {
+        if !self.writable() {
+            return Err(JobError::Unavailable);
+        }
         let mut state = self.lock()?;
         let mut next = state.history.clone();
         let result = apply(&mut next)?;

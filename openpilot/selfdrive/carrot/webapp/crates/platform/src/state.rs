@@ -37,11 +37,11 @@ impl StateFile {
     }
 }
 
-/// One exclusive read/modify/write session. Drop before waiting on other work.
 /// Pin the state directory on first use and create it only for a write.
 pub struct StateFiles {
     root: Directory,
     state: OnceCell<Directory>,
+    writer_locked: bool,
 }
 
 /// Allow brief contention, including descriptors held between fork and exec.
@@ -59,21 +59,33 @@ pub fn lock_exclusive(file: &File, timeout: Duration) -> Result<(), Errno> {
 }
 
 impl StateFiles {
+    /// One exclusive read/modify/write session. Drop before waiting on other work.
     pub fn open(root: &Path) -> Result<Self, ReadError> {
-        let root = Directory::open(root)?;
+        let mut files = Self::read_only(root)?;
         // The first writer may have to sync the new state directory, file and rename.
-        lock_exclusive(&root.0, Duration::from_secs(2))?;
+        lock_exclusive(&files.root.0, Duration::from_secs(2))?;
+        files.writer_locked = true;
+        Ok(files)
+    }
+
+    /// Read individual files without taking a lock or authorizing writes.
+    /// Multiple reads can observe different generations of the state.
+    pub fn read_only(root: &Path) -> Result<Self, ReadError> {
         Ok(Self {
-            root,
+            root: Directory::open(root)?,
             state: OnceCell::new(),
+            writer_locked: false,
         })
     }
 
-    fn directory(&self, create: bool) -> Result<&Directory, ReadError> {
+    fn directory(&self, for_write: bool) -> Result<&Directory, ReadError> {
+        if for_write && !self.writer_locked {
+            return Err(ReadError::PermissionDenied);
+        }
         if let Some(dir) = self.state.get() {
             return Ok(dir);
         }
-        if create {
+        if for_write {
             match mkdirat(&self.root.0, "state", Mode::RWXU) {
                 Ok(()) => self.root.0.sync_all()?,
                 Err(Errno::EXIST) => {}
@@ -266,4 +278,36 @@ impl StateFiles {
         json.end().map_err(|_| ReadError::Malformed)?;
         Ok(settings)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn read_only_skips_writer_lock_and_cannot_create_or_replace_state() {
+    use std::fs;
+
+    let root =
+        std::env::temp_dir().join(format!("carrot-reader-{:016x}", getrandom::u64().unwrap()));
+    fs::create_dir(&root).unwrap();
+    let writer = StateFiles::open(&root).unwrap();
+    let reader = StateFiles::read_only(&root).unwrap();
+    assert_eq!(reader.read(StateFile::History), Ok(None));
+    assert_eq!(
+        reader.record_git_install(1),
+        Err(ReadError::PermissionDenied)
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    writer.set_favorite("A", true).unwrap();
+    assert_eq!(reader.favorites().unwrap(), ["A"]);
+    assert_eq!(
+        reader.set_favorite("B", true),
+        Err(ReadError::PermissionDenied)
+    );
+    assert_eq!(
+        reader.publish("new.json", b"{}", false),
+        Err(ReadError::PermissionDenied)
+    );
+    assert_eq!(writer.favorites().unwrap(), ["A"]);
+    assert_eq!(fs::read_dir(root.join("state")).unwrap().count(), 1);
+    fs::remove_dir_all(root).unwrap();
 }

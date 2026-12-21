@@ -58,13 +58,20 @@ async fn health() -> Json<Health> {
 async fn capabilities(
     Extension(root): Extension<PreferencesRoot>,
     Extension(source): Extension<SettingsSource>,
+    Extension(jobs): Extension<JobStore>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
         server_build_id: BUILD_ID.into(),
         supported_features: OPERATIONS
             .iter()
-            .filter(|(path, _)| *path != WEB_SETTINGS || root.available())
+            .filter(|(path, name)| match *path {
+                WEB_SETTINGS => root
+                    .directory(*name == stringify!(update_preferences))
+                    .is_some(),
+                CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
+                _ => true,
+            })
             .filter(|(path, name)| source.supports(path, name))
             .map(|(_, name)| (*name).to_owned())
             .collect(),
@@ -238,13 +245,24 @@ pub fn router_with_services(
     telemetry: crate::telemetry::Telemetry,
 ) -> Router {
     let source = SettingsSource::new(params, data_root.clone());
-    assemble(access, jobs, data_root, source, telemetry)
+    assemble(
+        access,
+        jobs,
+        PreferencesRoot::new(data_root, false),
+        source,
+        telemetry,
+    )
 }
 
 /// The host selects independent data sources. None are opened by standalone preflight.
 #[cfg(unix)]
 #[derive(Default)]
 pub struct HostSources {
+    /// Sharing the data directory does not enable either writer.
+    pub write_preferences: bool,
+    pub write_update_policy: bool,
+    /// Allow comparison with the configured upstream.
+    pub check_remote: bool,
     pub popular: Option<PopularConfig>,
     pub network: Option<NetworkSource>,
     pub guide: Option<carrot_platform::TrainingGuide>,
@@ -289,15 +307,23 @@ pub fn router_with_maintenance(
     source.updates = sources.repository.map(|root| {
         crate::update::Updates::new(
             root,
-            sources.repository_lock,
+            sources.repository_lock.filter(|_| jobs.writable()),
             data_root.clone(),
+            sources.write_update_policy,
+            sources.check_remote,
             jobs.clone(),
         )
     });
     let automatic = source.updates.as_ref().and_then(AutomaticUpdates::new);
     source.guide = sources.guide.map(std::sync::Arc::new);
     (
-        assemble(access, jobs, data_root, source, telemetry),
+        assemble(
+            access,
+            jobs,
+            PreferencesRoot::new(data_root, sources.write_preferences),
+            source,
+            telemetry,
+        ),
         automatic,
     )
 }
@@ -305,14 +331,14 @@ pub fn router_with_maintenance(
 fn assemble(
     access: Access,
     jobs: JobStore,
-    data_root: Option<std::path::PathBuf>,
+    preferences: PreferencesRoot,
     source: SettingsSource,
     telemetry: crate::telemetry::Telemetry,
 ) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
-        .layer(Extension(PreferencesRoot(data_root)))
+        .layer(Extension(preferences))
         .layer(Extension(source))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))

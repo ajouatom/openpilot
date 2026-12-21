@@ -23,9 +23,9 @@ pub(in crate::http) async fn setting_profiles(
 ) -> Response {
     #[cfg(unix)]
     return execute(id, move || {
-        let files = source.files()?;
+        let files = source.read_files()?;
         let profiles = Profiles::load(&files, &source.params()?)?;
-        Ok(profiles.index(source.profiles_enabled()))
+        Ok(profiles.index(source.writer(Writer::Profiles).is_some()))
     })
     .await;
     #[cfg(not(unix))]
@@ -42,7 +42,7 @@ pub(in crate::http) async fn preview_setting_profile(
 ) -> Response {
     #[cfg(unix)]
     return execute(id, move || {
-        let files = source.files()?;
+        let files = source.read_files()?;
         Profiles::load(&files, &source.params()?)?.preview(key)
     })
     .await;
@@ -65,10 +65,7 @@ pub(in crate::http) async fn manage_setting_profile(
     };
     #[cfg(unix)]
     return execute(id, move || {
-        if !source.profiles_enabled() {
-            return Err(ErrorCode::Unavailable);
-        }
-        let files = source.files()?;
+        let files = source.write_files(Writer::Profiles)?;
         Profiles::load(&files, &source.params()?)?.change(patch)
     })
     .await;
@@ -93,14 +90,18 @@ pub(in crate::http) async fn apply_setting_profile(
     #[cfg(unix)]
     {
         let outcome = tokio::task::spawn_blocking(move || {
-            let Some(SettingsRoot::ProfileTrial(root, prefix)) = &source.root else {
-                return Err(ErrorCode::Unavailable);
-            };
+            let root = source
+                .writer(Writer::Profiles)
+                .ok_or(ErrorCode::Unavailable)?;
             // State first, then Params. Same ordering as a single brightness write.
-            let files = source.files()?;
-            let writer = carrot_platform::ProfileWriter::open(root, prefix)
+            let files = source.write_files(Writer::Profiles)?;
+            let writer = carrot_platform::ProfileWriter::open(&root.dir, &root.prefix)
                 .map_err(|_| ErrorCode::Unavailable)?;
-            Profiles::load(&files, writer.params())?.apply(&writer, patch, &source.observer)
+            Profiles::load(&files, writer.params())?.apply(
+                &writer,
+                patch,
+                source.observer.as_deref(),
+            )
         })
         .await
         .unwrap_or(Err(ErrorCode::Unavailable));

@@ -35,7 +35,7 @@ impl Fixture {
             access(),
             JobStore::memory(),
             Some(self.0.clone()),
-            SettingsRoot::ReadOnly(self.0.clone(), "d".into()),
+            SettingsRoot::read_only(self.0.clone(), "d".into()),
             telemetry,
             HostSources {
                 system: Some(SystemSource::new(

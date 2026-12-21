@@ -106,7 +106,7 @@ impl Fixture {
             access(),
             JobStore::memory(),
             Some(root.clone()),
-            SettingsRoot::ReadOnly(root.clone(), "d".into()),
+            SettingsRoot::read_only(root.clone(), "d".into()),
             Default::default(),
             HostSources {
                 popular: Some(PopularConfig {

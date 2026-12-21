@@ -41,7 +41,10 @@ fn host(root: &Path, params: SettingsRoot) -> Router {
 }
 
 fn trial(root: &Path) -> SettingsRoot {
-    SettingsRoot::ProfileTrial(root.into(), "d".into())
+    SettingsRoot::read_only(root.into(), "d".into())
+        .with_brightness()
+        .with_history()
+        .with_profiles()
 }
 
 async fn index(app: &Router) -> Value {
@@ -142,8 +145,10 @@ async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
 async fn default_application_requires_a_profile_trial_and_current_vehicle() {
     let root = fixture();
     for params in [
-        SettingsRoot::ReadOnly(root.clone(), "d".into()),
-        SettingsRoot::BrightnessTrial(root.clone(), "d".into()),
+        SettingsRoot::read_only(root.clone(), "d".into()),
+        SettingsRoot::read_only(root.clone(), "d".into())
+            .with_brightness()
+            .with_history(),
     ] {
         let app = host(&root, params);
         let data = index(&app).await;
@@ -229,7 +234,9 @@ fn a_missing_param_marks_the_batch_incomplete_and_preserves_confirmed_writes() {
     // Simulate a file disappearing after the revision was read, without a timing race.
     let light = root.join("d").join(LIGHT);
     fs::remove_file(&light).unwrap();
-    let result = profiles.apply(&writer, patch, &Default::default()).unwrap();
+    let result = profiles
+        .apply(&writer, patch, Some(&Default::default()))
+        .unwrap();
     assert_eq!(result.failed, [LIGHT]);
     assert_eq!(result.applied, [VOLUME]);
     assert!(result.incomplete);
