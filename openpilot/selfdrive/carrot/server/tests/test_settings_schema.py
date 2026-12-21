@@ -867,8 +867,10 @@ def test_carrot_cruise_mode(params):
   item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
   assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 3, 1)
   assert item['related'] == ['LfaButtonMode', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
-  assert '당크 레디' in item['descr'] and '부팅 시 꺼짐' in item['descr']
-  assert 'PX READY' in item['edescr'] and 'PX READY' in item['cdescr']
+  button = next(p for p in params if p['name'] == 'LfaButtonMode')
+  assert 'CarrotCruiseMode' in button['related']
+  assert '일반 크루즈는 별도' in item['descr'] and '일반 크루즈는 별도' in button['descr']
+  assert '부팅 시 꺼짐' in item['descr'] and '회색' in item['descr'] and '녹색' in item['descr']
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:5]] == ['0:', '1:', '2:', '3:']
-    assert 'Jetson' in item[key] and 'Parallax' in item[key]
+    assert 'Jetson' in item[key] and 'Parallax' in item[key] and 'Carrot' in item[key]

@@ -42,6 +42,56 @@ def methods(path, names, namespace):
   return namespace
 
 
+def test_carrot_label_tracks_applied_control_and_hold_priority(display):
+  from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+
+  _, rl, ui = display
+  sm = ui.sm
+  sm['carState'] = cs = NS(brakeHoldActive=False, softHoldActive=False, carrotCruise=0, parallaxAutoState=OFF)
+  sm['carControl'] = NS(actuators=NS(parallaxActive=False))
+  sm.valid = {'carState': True, 'carControl': True}
+  sm.alive = sm.valid.copy()
+  ns = methods(ROOT/'mici/onroad/hud_renderer.py', {'_get_driving_mode_text_and_color'},
+               dict(ui_state=ui, rl=rl, tr=str, OFF=OFF, READY=READY, REQUESTS=REQUESTS))
+
+  def label():
+    return ns['_get_driving_mode_text_and_color'](None)
+
+  gray = ('Carrot', (180, 180, 180, 230))
+  green = ('Carrot', (0, 255, 0, 230))
+  assert label()[0] == ''
+  cs.parallaxAutoState = READY
+  assert label() == gray
+  for section in REQUESTS:
+    cs.parallaxAutoState = section
+    sm['carControl'].actuators.parallaxActive = False
+    assert label() == gray
+    sm['carControl'].actuators.parallaxActive = True
+    assert label() == green
+    for status in (sm.valid, sm.alive):
+      status['carControl'] = False
+      assert label() == gray
+      status['carControl'] = True
+      status['carState'] = False
+      assert label()[0] == ''
+      status['carState'] = True
+  cs.parallaxAutoState = READY
+  assert label() == gray
+  cs.parallaxAutoState = OFF
+  cs.carrotCruise = 1
+  assert label()[0] == ''
+  cs.softHoldActive = True
+  assert label()[0] == 'soft hold'
+  cs.brakeHoldActive = True
+  assert label()[0] == 'brake hold'
+  cs.softHoldActive = cs.brakeHoldActive = False
+  cs.parallaxAutoState = 0
+  assert label() == green
+  cs.carrotCruise = 0
+  sm['longitudinalPlan'].myDrivingMode = 1
+  assert label()[0] == 'eco'
+
+
 def test_pause_is_gray_with_two_bars_and_requires_live_plan(display):
   module, rl, ui = display
   assert module.signal_detection_paused(ui.sm)

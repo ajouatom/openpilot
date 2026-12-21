@@ -17,8 +17,8 @@ from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
-from openpilot.system.ui.lib.multilang import multilang, tr
-from openpilot.selfdrive.car.parallax_auto import CROSSING, CURVE, OFF, READY, SECTION, STOPPED_LEAD
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
@@ -1110,23 +1110,23 @@ class HudRenderer(Widget):
     """
 
   def _get_driving_mode_text_and_color(self) -> tuple[str, rl.Color]:
-    carState = ui_state.sm["carState"]
+    sm = ui_state.sm
+    carState = sm["carState"]
     if carState.brakeHoldActive:
       return tr("brake hold"), rl.Color(255, 0, 0, 230)
     elif carState.softHoldActive:
       return tr("soft hold"), rl.Color(255, 165, 0, 230)
     section = getattr(carState, 'parallaxAutoState', 0)
-    korean = multilang.language == 'ko'
-    if section == OFF:
-      return ("당크 꺼짐" if korean else "PX OFF"), rl.Color(255, 165, 0, 230)
-    if section in (READY, SECTION, CROSSING, CURVE, STOPPED_LEAD):
-      if section != READY and ui_state.sm['carControl'].actuators.parallaxActive:
-        labels = {SECTION: ("당크 작동", "PX AUTO"), CROSSING: ("당크 통과", "PX CROSS"),
-                  CURVE: ("커브 감속", "PX CURVE"), STOPPED_LEAD: ("앞차 감속", "PX LEAD")}
-        return labels[section][0 if korean else 1], rl.Color(0, 255, 0, 230)
-      return ("당크 레디" if korean else "PX READY"), rl.Color(100, 220, 255, 230)
+    if section == OFF or not (sm.valid['carState'] and sm.alive['carState']):
+      return "", rl.BLANK
+    if section == READY or section in REQUESTS:
+      # A requested section alone does not mean the controller used the prediction.
+      if (section in REQUESTS and sm.valid['carControl'] and sm.alive['carControl']
+          and sm['carControl'].actuators.parallaxActive):
+        return "Carrot", rl.Color(0, 255, 0, 230)
+      return "Carrot", rl.Color(180, 180, 180, 230)
     if carState.carrotCruise:
-      return tr("carrot"), rl.Color(0, 255, 0, 230)
+      return "Carrot", rl.Color(0, 255, 0, 230)
 
     try:
       mode_val = int(ui_state.sm["longitudinalPlan"].myDrivingMode)
