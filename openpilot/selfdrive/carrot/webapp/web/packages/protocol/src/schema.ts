@@ -364,6 +364,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["update_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["check_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/web-settings": {
         parameters: {
             query?: never;
@@ -433,6 +465,16 @@ export interface components {
         FavoritePatch: {
             favorite: boolean;
             name: string;
+        };
+        GitBranch: {
+            hash: string;
+            name: string;
+        };
+        GitCommit: {
+            /** @description ISO 8601 with the committer's offset. Preserve the Git calendar date. */
+            committed_at: string;
+            hash: string;
+            message: string;
         };
         Health: {
             server_build_id: string;
@@ -817,6 +859,31 @@ export interface components {
             /** Format: float */
             temperatureC?: number | null;
         };
+        UpdateReport: {
+            branch?: string | null;
+            branches: components["schemas"]["GitBranch"][];
+            changes: components["schemas"]["GitCommit"][];
+            /**
+             * Format: int64
+             * @description Unix seconds of the last explicit check. Absent for local refs only.
+             */
+            checked_at?: number | null;
+            head: string;
+            history: components["schemas"]["GitCommit"][];
+            /**
+             * Format: int32
+             * @description Exact incoming count when known, independent of the preview length.
+             */
+            pending_count?: number | null;
+            shallow: boolean;
+            state: components["schemas"]["UpdateState"];
+            target?: string | null;
+            target_version?: string | null;
+            upstream?: string | null;
+            version?: string | null;
+        };
+        /** @enum {string} */
+        UpdateState: "current" | "available" | "ahead" | "diverged" | "detached" | "no_upstream" | "offline" | "incomplete";
         VehicleOption: {
             name: string;
             /** @description A native document name may be visible without a manual selection mapping. */
@@ -1646,6 +1713,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local history and last known upstream comparison */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateReport"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    check_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compare the configured upstream without installing or changing refs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateReport"];
                 };
             };
             /** @description Request failed */

@@ -9,7 +9,8 @@ test('only the device entry can import the protocol, only demos can import fixtu
     assert.throws(() => checkModule('demo', path));
     checkModule('device', path);
   }
-  for (const path of ['apps/web/src/shared/lib/mock.ts', 'apps/web/src/shared/i18n/messages.ts', 'apps/web/src/entities/system/mock.ts', 'apps/intro/src/main.tsx', 'apps/gallery/mount.tsx']) {
+  for (const path of ['apps/web/src/shared/lib/mock.ts', 'apps/web/src/shared/i18n/messages.ts', 'apps/web/src/entities/system/mock.ts',
+    'apps/web/src/shared/ui/update/mock.ts', 'apps/web/src/pages/system/ui/GitDetails.tsx', 'apps/intro/src/main.tsx', 'apps/gallery/mount.tsx']) {
     assert.throws(() => checkModule('device', path));
     checkModule('demo', path);
   }
@@ -20,6 +21,9 @@ test('reject leaked content even in copied assets and omit the value from diagno
     checkModule(mode, 'packages/ui/src/Button.tsx');
     checkModule(mode, 'apps/web/src/shared/ui/shell/Shell.tsx');
     checkModule(mode, 'apps/web/src/shared/ui/device-info/DeviceInfoDialog.tsx');
+    checkModule(mode, 'apps/web/src/shared/ui/update/index.ts');
+    checkModule(mode, 'apps/web/src/shared/ui/update/GitDetails.tsx');
+    checkModule(mode, 'apps/web/src/shared/ui/update/update.css');
     for (const value of ['https://upload.example.invalid', 'Bearer ' + 'x'.repeat(20), '192.168.9.100']) {
       assert.throws(() => inspectText(mode, 'example.js', value), error => !error.message.includes(value));
     }

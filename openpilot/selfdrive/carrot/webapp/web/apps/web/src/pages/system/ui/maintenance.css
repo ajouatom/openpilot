@@ -27,67 +27,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .maintenance-changes {
-    display: grid;
-    gap: var(--cw-space-1);
-    padding-block-start: var(--cw-space-2);
-    border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .maintenance-changes__head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: var(--cw-space-2);
-  }
-
-  .maintenance-changes__meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    column-gap: var(--cw-space-3);
-  }
-
-  .maintenance-changes__head .cw-btn { padding-inline: var(--cw-space-2); }
-
-  .maintenance-changes__body {
-    font-size: var(--cw-text-size-sm);
-    line-height: var(--cw-text-leading-normal);
-    max-block-size: calc(var(--_preview-lines) * 1lh);
-    overflow: clip;
-  }
-
-  .maintenance-changes__body[data-expanded] {
-    max-block-size: clamp(4lh, 40dvh, 12lh);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-
-  .maintenance-changes__body ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .maintenance-changes__body ul:has(> li + li) {
-    list-style: disc;
-    padding-inline-start: var(--cw-space-4);
-  }
-
-  .maintenance-changes__body li::marker,
-  .maintenance-changes__hash {
-    color: var(--cw-fg-muted);
-  }
-
-  .maintenance-changes__hash {
-    display: inline-block;
-    font-size: var(--cw-text-size-xs);
-    font-variant-numeric: tabular-nums;
-    margin-inline-start: var(--cw-space-2);
-  }
-
   .maintenance-release .cw-btn,
   .maintenance-git .cw-btn {
     max-width: 100%;
@@ -179,98 +118,11 @@
     min-width: 0;
   }
 
-  .maintenance-git--history .cw-dialog__body {
-    block-size: 100dvh;
-    max-height: none;
-    container-type: inline-size;
-    scrollbar-gutter: stable;
-  }
-
   .maintenance-git--branches .cw-dialog__body {
     block-size: min(100dvh, 17rem);
   }
 
   .maintenance-git .cw-dialog__body > .maintenance-stack {
     align-content: start;
-  }
-
-  .maintenance-history__search {
-    position: sticky;
-    top: 0;
-    z-index: var(--cw-z-sticky);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--cw-space-2);
-    padding-block: var(--cw-space-1) var(--cw-space-2);
-    background: var(--cw-dialog-bg);
-  }
-
-  .maintenance-history__fields {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 10rem);
-    gap: var(--cw-space-2);
-  }
-
-  .maintenance-history__fields > :only-child {
-    grid-column: 1 / -1;
-  }
-
-  .maintenance-commit {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .maintenance-commit h3 {
-    padding-block: var(--cw-space-3) var(--cw-space-1);
-  }
-
-  .maintenance-commit__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "message action" "metadata action";
-    align-items: center;
-    gap: var(--cw-space-1) var(--cw-space-2);
-    padding-block: var(--cw-space-3);
-  }
-
-  .maintenance-commit__row > p {
-    grid-area: message;
-    color: var(--cw-fg-default);
-    font-size: var(--cw-text-size-sm);
-    line-height: var(--cw-text-leading-normal);
-  }
-
-  .maintenance-commit__row > div {
-    grid-area: metadata;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .maintenance-commit__row > :last-child {
-    grid-area: action;
-  }
-
-  @container (max-width: 26rem) {
-    .maintenance-history__fields {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .maintenance-commit__row {
-      grid-template-areas: "message message" "metadata action";
-      padding-bottom: var(--cw-space-1);
-    }
-
-    .maintenance-commit__row > div {
-      min-height: var(--cw-control-height-sm);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      column-gap: var(--cw-space-1);
-    }
-  }
-
-  @media (max-height: 30rem) {
-    .maintenance-history__search {
-      position: static;
-    }
   }
 }

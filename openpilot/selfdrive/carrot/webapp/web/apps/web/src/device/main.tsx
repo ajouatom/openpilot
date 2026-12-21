@@ -15,6 +15,9 @@ import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 import { StockView } from './stock/StockView';
 import { SystemStatus } from './system/SystemStatus';
+import { labels as updateLabels } from './update/labels';
+import { createUpdateSource } from './update/source';
+import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 
 function DeviceApp() {
@@ -37,9 +40,12 @@ function DeviceApp() {
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
   const system = () => menu().href === '/system';
+  const update = () => route().path === '/system/update';
   const vehicle = () => route().path === '/system/vehicle';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
+  const updates = createUpdateSource(settings.capabilities);
+  const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const title = () => {
     const data = currentSettings();
@@ -91,6 +97,7 @@ function DeviceApp() {
       <Shell activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
         emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
+        systemCount={updates.count()} systemCountLabel={pendingLabel()}
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <div class="cw-page">
           <Show when={currentSettings()} fallback={
@@ -103,7 +110,10 @@ function DeviceApp() {
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || system() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+            hideConnected={!!currentSettings() || loading() || vehicle() || system() || update() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+          <Show when={update() && settings.capabilities()}>
+            <UpdateView source={updates} locale={locale()} />
+          </Show>
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
           </Show>
@@ -122,7 +132,7 @@ function DeviceApp() {
             <For each={systemGroups}>{group =>
               <section class="app-prefs-group">
                 <h2 class="cw-section-title">{t(group.title)}</h2>
-                <MenuList entries={group.items} t={t} />
+                <MenuList entries={group.items} t={t} updateDetail={pendingLabel()} />
               </section>
             }</For>
           </Show>

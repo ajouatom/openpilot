@@ -68,7 +68,7 @@ async function exercise(cwd, port, signal) {
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
       'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
-      'vehicle_selection', 'select_vehicle', 'system_status'];
+      'vehicle_selection', 'select_vehicle', 'system_status', 'update_status', 'check_update'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
     const snapshot = await request('/api/v1/settings/snapshot');
@@ -108,7 +108,7 @@ async function exercise(cwd, port, signal) {
     }
     assert.ok(!Object.hasOwn(spec.paths, '/api/v1/session'));
     assert.ok(!spec.components.securitySchemes);
-    for (const [path, method, status, code] of [
+    for (const [path, method, status, code, allowed = 'GET'] of [
       ['/api/v1/session', 'GET', 404, 'NOT_FOUND'],
       ['/api/v1/session', 'DELETE', 404, 'NOT_FOUND'],
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
@@ -116,13 +116,15 @@ async function exercise(cwd, port, signal) {
       ['/api/v1/settings/snapshot', 'PATCH', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/system/status', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'POST', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/system/update', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/system/update/check', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],
       ['/api/params_bulk?names=private', 'GET', 404, 'NOT_FOUND'],
     ]) {
       const res = await request(path, method);
       assert.equal(res.status, status);
       assert.equal(res.headers.get('cache-control'), 'no-store');
-      if (status === 405) assert.match(res.headers.get('allow'), /\bGET\b/);
+      if (status === 405) assert.ok(res.headers.get('allow').split(/,\s*/).includes(allowed));
       assert.equal(res.headers.get('content-type'), 'application/problem+json');
       assert.deepEqual(await res.json(), {
         type: 'about:blank', title: res.statusText, status, code, request_id: checkId(res),

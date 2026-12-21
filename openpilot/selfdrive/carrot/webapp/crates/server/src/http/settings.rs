@@ -53,6 +53,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) system: Option<crate::system::SystemSource>,
     #[cfg(unix)]
+    pub(super) updates: Option<crate::update::Reader>,
+    #[cfg(unix)]
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<SettingsRoot>,
     pub(super) state_root: Option<PathBuf>,
@@ -69,6 +71,8 @@ impl SettingsSource {
             network: None,
             #[cfg(unix)]
             system: None,
+            #[cfg(unix)]
+            updates: None,
             #[cfg(unix)]
             guide: None,
             root,
@@ -88,6 +92,10 @@ impl SettingsSource {
                 cfg!(unix) && matches!(self.root, Some(SettingsRoot::StockTrial(..)))
             }
             STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
+            #[cfg(unix)]
+            super::UPDATE_STATUS | super::CHECK_UPDATE => self.updates.is_some(),
+            #[cfg(not(unix))]
+            super::UPDATE_STATUS | super::CHECK_UPDATE => false,
             #[cfg(unix)]
             STOCK_NETWORK => self.network.is_some(),
             #[cfg(unix)]

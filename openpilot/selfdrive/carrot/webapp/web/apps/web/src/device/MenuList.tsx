@@ -8,8 +8,11 @@ import { searchMenus, type Menu } from './menus';
 
 type Translate = (key: Menu['labelKey']) => string;
 
-export function MenuList(props: { entries: readonly Menu[]; t: Translate }) {
-  return <LinkList entries={props.entries.map(m => ({ href: m.href, title: props.t(m.labelKey) }))} />;
+export function MenuList(props: { entries: readonly Menu[]; t: Translate; updateDetail?: string }) {
+  return <LinkList entries={props.entries.map(m => ({
+    href: m.href, title: props.t(m.labelKey),
+    get detail() { return m.labelKey === 'update' ? props.updateDetail : undefined; },
+  }))} />;
 }
 
 export function MenuSearch(props: {

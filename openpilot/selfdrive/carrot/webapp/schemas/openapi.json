@@ -856,6 +856,62 @@
         }
       }
     },
+    "/api/v1/system/update": {
+      "get": {
+        "tags": [],
+        "operationId": "update_status",
+        "responses": {
+          "200": {
+            "description": "Local history and last known upstream comparison",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/update/check": {
+      "post": {
+        "tags": [],
+        "operationId": "check_update",
+        "responses": {
+          "200": {
+            "description": "Compare the configured upstream without installing or changing refs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/web-settings": {
       "get": {
         "tags": [],
@@ -1126,6 +1182,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "GitBranch": {
+        "type": "object",
+        "required": [
+          "name",
+          "hash"
+        ],
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "GitCommit": {
+        "type": "object",
+        "required": [
+          "hash",
+          "message",
+          "committed_at"
+        ],
+        "properties": {
+          "committed_at": {
+            "type": "string",
+            "description": "ISO 8601 with the committer's offset. Preserve the Git calendar date."
+          },
+          "hash": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
       },
       "Health": {
         "type": "object",
@@ -2684,6 +2775,107 @@
             "format": "float"
           }
         }
+      },
+      "UpdateReport": {
+        "type": "object",
+        "required": [
+          "state",
+          "head",
+          "changes",
+          "branches",
+          "history",
+          "shallow"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitBranch"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitCommit"
+            }
+          },
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds of the last explicit check. Absent for local refs only.",
+            "minimum": 0
+          },
+          "head": {
+            "type": "string"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitCommit"
+            }
+          },
+          "pending_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Exact incoming count when known, independent of the preview length.",
+            "minimum": 0
+          },
+          "shallow": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateState"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upstream": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateState": {
+        "type": "string",
+        "enum": [
+          "current",
+          "available",
+          "ahead",
+          "diverged",
+          "detached",
+          "no_upstream",
+          "offline",
+          "incomplete"
+        ]
       },
       "VehicleOption": {
         "type": "object",

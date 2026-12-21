@@ -17,6 +17,7 @@ import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
 import { vehicleTrial, checkVehicle } from './vehicle-browser.mjs';
 import { systemTrial, checkSystem, checkUnsupportedSystem } from './system-browser.mjs';
+import { updateTrial, checkUpdate, checkUnsupportedUpdate } from './update-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -75,6 +76,7 @@ try {
     const stock = stockTrial();
     const vehicle = vehicleTrial();
     const system = systemTrial();
+    const update = updateTrial();
     let favorites = [];
     const audit = {
       count: 1, fingerprint: '17b03108', revision: 'initial', comparison: 'missing',
@@ -86,6 +88,10 @@ try {
       const { origin, pathname } = new URL(request.url());
       if (state === 'trial' && origin === base) {
         if (pathname === '/api/v1/system/status') return system.respond(route);
+        if (pathname.startsWith('/api/v1/system/update') ||
+          (request.method() !== 'GET' && new URL(request.frame().url()).pathname === '/system/update')) {
+          return update.respond(route, pathname);
+        }
         if (pathname === '/api/v1/device/vehicle') return vehicle.respond(route, pathname);
         if (pathname.startsWith('/api/v1/device/')) return stock.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
@@ -129,7 +135,7 @@ try {
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
             data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
-              ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features, ...system.features);
+              ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features, ...system.features, ...update.features);
             return route.fulfill({ json: data });
           }
           if (state === 'unsupported') {
@@ -213,11 +219,15 @@ try {
       const messages = new Set([await status.textContent()]);
       for (state of ['incompatible', 'real']) {
         await retry.click();
+        if (app === 'web' && state === 'real') {
+          messages.add(await checkUnsupportedUpdate(page));
+          continue;
+        }
         await retry.waitFor();
         messages.add(await status.textContent());
+        assert.equal(await page.locator('.device-connection').getAttribute('data-state'), state === 'real' ? 'connected' : state);
       }
       assert.equal(messages.size, 3);
-      assert.equal(await page.locator('.device-connection').getAttribute('data-state'), 'connected');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.locator('html').getAttribute('lang'), locale === 'zh-CN' ? 'zh-Hans' : locale.split('-')[0]);
       await checkAccessibility();
@@ -417,6 +427,7 @@ try {
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
+    await checkUpdate(page, base, update, checkAccessibility);
     await page.locator('.app-theme-toggle').click();
     await dialog.locator('.cw-segmented button').nth(theme === 'dark' ? 1 : 2).click();
     const lang = locale === 'en-US' ? 'ko' : 'en';
@@ -436,7 +447,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, update, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

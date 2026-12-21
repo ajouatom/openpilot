@@ -5,3 +5,5 @@ pub use settings::load_catalog;
 #[cfg(unix)]
 pub mod system;
 pub mod telemetry;
+#[cfg(unix)]
+mod update;
