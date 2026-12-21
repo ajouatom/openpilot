@@ -1,32 +1,62 @@
-import { createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { SettingsSnapshot } from '@carrot/protocol';
+import { IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
+import { auditHref } from '../navigation';
 import { LinkList } from '../LinkList';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DetailHeader } from '@/shared/ui/detail-header';
+import { AuditDialog } from './AuditDialog';
 import { copy } from './labels';
 import { editableNumber, NumberEditor, type SaveSetting } from './NumberEditor';
 import { settingsPage } from './queries';
+import type { SettingsTools } from './tools';
 
-export function SettingsView(props: { snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting }) {
+export function SettingsView(props: {
+  snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting;
+  tools: SettingsTools; navigate: (href: string) => void; closeAudit: () => void;
+}) {
   const page = createMemo(() => settingsPage(props.snapshot, props.href, props.locale));
   const editor = createMemo(() => editableNumber(props.snapshot, props.locale, page().detail?.name));
   const t = () => copy[props.locale];
+  const [favoriteRequested, setFavoriteRequested] = createSignal(false);
+  createEffect(() => props.href, () => { setFavoriteRequested(false); });
+  const favorite = () => props.snapshot.favorites?.includes(page().detail?.name ?? '') ?? false;
+  const toggle = () => {
+    const name = page().detail?.name;
+    if (!name || props.tools.busy()) return;
+    setFavoriteRequested(true);
+    void props.tools.setFavorite(name, !favorite());
+  };
   return (
     <>
       <Show when={page().back} fallback={
         <header class="cw-page-head">
-          <h1 class="cw-page-head__title">{page().title}</h1>
-          <Show when={!props.snapshot.versions}><span class="cw-page-head__meta">{t().readOnly}</span></Show>
+          <div class="cw-page-head__main">
+            <h1 class="cw-page-head__title">{page().title}</h1>
+            <Show when={!props.snapshot.versions}><span class="cw-page-head__meta">{t().readOnly}</span></Show>
+          </div>
+          <Show when={props.tools.enabled()}>
+            <IconButton label={t().audit} aria-haspopup="dialog" onClick={() => props.navigate(auditHref)}>
+              <IconInfo />
+            </IconButton>
+          </Show>
         </header>
       }>{back =>
         <DetailHeader title={page().title} back={back().href} backLabel={back().title}>
           <Show when={!props.snapshot.versions || (page().detail && !editor())}>
             <span class="cw-supporting-text detail-header__meta">{t().readOnly}</span>
           </Show>
+          <Show when={page().detail && props.snapshot.favorites && props.snapshot.can_customize}>
+            <IconButton label={favorite() ? t().removeFavorite : t().addFavorite} pressed={favorite()}
+              disabled={props.tools.busy()} onClick={toggle}>
+              <Show when={favorite()} fallback={<IconStar />}><IconStarFilled /></Show>
+            </IconButton>
+          </Show>
         </DetailHeader>
       }</Show>
       <Show when={page().detail}>{detail =>
         <>
+          <Show when={favoriteRequested() && props.tools.error()}>{error => <p role="alert">{t()[error()]}</p>}</Show>
           <dl class="app-sheet-list app-sheet-list--compact">
             <div class="app-sheet-pair">
               <dt class="cw-supporting-text">{t().current}</dt>
@@ -55,7 +85,10 @@ export function SettingsView(props: { snapshot: SettingsSnapshot; href: string; 
         </section>
       }</For>
       <Show when={!page().detail && !page().sections.length}>
-        <p class="app-sheet-empty">{t().empty}</p>
+        <p class="app-sheet-empty">{page().empty ?? t().empty}</p>
+      </Show>
+      <Show when={props.tools.enabled() && props.href === auditHref}>
+        <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} onClose={props.closeAudit} />
       </Show>
     </>
   );

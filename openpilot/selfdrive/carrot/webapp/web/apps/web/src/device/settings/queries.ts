@@ -9,6 +9,7 @@ type Row = Link & { detail: string };
 type Page = {
   title: string;
   back?: Link;
+  empty?: string;
   sections: { title: string; rows: Row[] }[];
   detail?: { name: string; description: string; current: string; default: string };
 };
@@ -16,8 +17,24 @@ type Page = {
 const lang = (locale: Locale) => locale === 'zh-Hans' ? 'zh' : locale;
 const groupHref = (category: string, group: string) => '/settings/' + category + '?group=' + group;
 const itemHref = (href: string, name: string) => href + '&item=' + name;
+const favoritesHref = '/settings?group=__favorites';
 
-function itemTitle(item: Item, name: string, locale: Locale) {
+export function catalogLinks(snapshot: SettingsSnapshot) {
+  const links = new Map<string, string>();
+  for (const category of snapshot.categories) {
+    for (const group of category.groups) {
+      for (const section of group.sections) {
+        for (const name of section.items) {
+          if (Object.hasOwn(snapshot.items, name) && !links.has(name))
+            links.set(name, itemHref(groupHref(category.id, group.id), name));
+        }
+      }
+    }
+  }
+  return links;
+}
+
+export function itemTitle(item: Item, name: string, locale: Locale) {
   const title = item.title[lang(locale)].trim() || name;
   // Some catalog titles still end in the raw default. Never present it as the device value.
   const suffix = '(' + item.default + (item.display_unit === 'percent' ? '%' : '') + ')';
@@ -61,12 +78,15 @@ function selection(snapshot: SettingsSnapshot, href: string, locale: Locale) {
   const params = new URLSearchParams(query);
   const category = snapshot.categories.find(c => '/settings/' + c.id === path);
   const group = category?.groups.find(g => g.id === params.get('group'));
+  const favorites = path === '/settings' && params.get('group') === '__favorites' && !!snapshot.favorites;
   const requested = params.get('item');
-  const name = requested && group?.sections.some(s => s.items.includes(requested)) && snapshot.items[requested]
-    ? requested : undefined;
+  // Unstarring an item must not discard an in-progress edit.
+  const name = requested && (favorites ? catalogLinks(snapshot).has(requested)
+    : group?.sections.some(s => s.items.includes(requested)) && snapshot.items[requested]) ? requested : undefined;
   const title = name ? itemTitle(snapshot.items[name], name, locale)
+    : favorites ? copy[locale].favorites
     : group?.labels[lang(locale)] || category?.labels[lang(locale)] || copy[locale].settings;
-  return { category, group, name, title };
+  return { category, group, favorites, name, title };
 }
 
 export function settingsTitle(snapshot: SettingsSnapshot, href: string, locale: Locale) {
@@ -78,34 +98,44 @@ function visible(item: Item, parent?: string) {
 }
 
 export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale): Page {
-  const { category, group, name, title } = selection(snapshot, href, locale);
+  const { category, group, favorites, name, title } = selection(snapshot, href, locale);
   const key = lang(locale);
   const root = { title: copy[locale].settings, href: '/settings' };
-  if (!category || !group) {
+  const folder = { title: copy[locale].favorites, href: favoritesHref };
+  const base = category && group ? groupHref(category.id, group.id) : favoritesHref;
+  const row = (id: string) => ({
+    title: itemTitle(snapshot.items[id], id, locale), href: itemHref(base, id),
+    detail: settingValue(snapshot, id, locale, snapshot.values[id]),
+  });
+  if (!name) {
+    if (group) {
+      const sections = group.sections.map(s => ({
+        title: s.labels?.[key] || '', rows: s.items.filter(id => visible(snapshot.items[id])).map(row),
+      }));
+      return { title, back: root, sections: sections.filter(s => s.rows.length) };
+    }
+    const known = !category && snapshot.favorites && catalogLinks(snapshot);
+    const ids = known ? [...new Set(snapshot.favorites)].filter(id => known.has(id)) : [];
+    if (favorites) {
+      return {
+        title, back: root, sections: ids.length ? [{ title: '', rows: ids.map(row) }] : [],
+        empty: snapshot.can_customize ? copy[locale].emptyFavorites : undefined,
+      };
+    }
     const sections = (category ? [category] : snapshot.categories).map(c => ({
       title: category ? '' : c.labels[key] || c.id,
       rows: c.groups.filter(g => g.count > 0).map(g => ({
         title: g.labels[key] || g.id, detail: String(g.count), href: groupHref(c.id, g.id),
       })),
     }));
+    if (known) sections.unshift({ title: '', rows: [{ ...folder, detail: String(ids.length) }] });
     return { title, back: category ? root : undefined, sections: sections.filter(s => s.rows.length) };
   }
 
-  const base = groupHref(category.id, group.id);
-  const row = (id: string) => ({
-    title: itemTitle(snapshot.items[id], id, locale), href: itemHref(base, id),
-    detail: settingValue(snapshot, id, locale, snapshot.values[id]),
-  });
-  if (!name) {
-    const sections = group.sections.map(s => ({
-      title: s.labels?.[key] || '', rows: s.items.filter(id => visible(snapshot.items[id])).map(row),
-    }));
-    return { title, back: root, sections: sections.filter(s => s.rows.length) };
-  }
   const item = snapshot.items[name];
-  const ids = group.sections.flatMap(s => s.items);
+  const ids = group?.sections.flatMap(s => s.items) ?? [];
   const parent = item.detail_parent;
-  const back = parent && ids.includes(parent) && snapshot.items[parent]
+  const back = !group ? folder : parent && ids.includes(parent) && snapshot.items[parent]
     ? row(parent) : { title: group.labels[key] || group.id, href: base };
   const children = ids.filter(id => visible(snapshot.items[id], name)).map(row);
   return {

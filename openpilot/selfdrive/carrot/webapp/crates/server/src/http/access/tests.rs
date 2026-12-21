@@ -8,6 +8,9 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt;
 
+#[cfg(unix)]
+mod audit;
+
 const HOST: &str = "127.0.0.1:31337";
 const ORIGIN: &str = "http://127.0.0.1:31337";
 const OTHER: &str = "http://127.0.0.1:31338";

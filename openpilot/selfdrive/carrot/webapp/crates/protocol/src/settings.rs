@@ -18,6 +18,73 @@ pub struct SettingsSnapshot {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(required = false))]
     pub versions: BTreeMap<String, String>,
+    /// Only catalog entries visible to this vehicle, in saved order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(required = false))]
+    pub can_customize: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingChange {
+    pub name: String,
+    pub prev: SettingValue,
+    pub next: SettingValue,
+    pub source: String,
+    /// Unix seconds. External changes use the time they were observed.
+    pub ts: u64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum Comparison {
+    Missing,
+    Incompatible,
+    Same,
+    Different,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingsAudit {
+    pub fingerprint: String,
+    pub count: usize,
+    /// Revision of the vehicle, current values and the saved baseline together.
+    pub revision: String,
+    pub comparison: Comparison,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub baseline_ts: Option<u64>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub baseline_code: Option<String>,
+    pub can_save: bool,
+    pub differences: Vec<SettingChange>,
+    pub history: Vec<SettingChange>,
+    pub history_available: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SaveBaseline {
+    pub expected_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FavoritePatch {
+    pub name: String,
+    pub favorite: bool,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingFavorites {
+    pub favorites: Vec<String>,
 }
 
 /// A single conditional update. The server selects the allowed keys.
@@ -72,7 +139,7 @@ pub struct SettingSection {
     pub items: Vec<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(untagged)]
 pub enum SettingValue {

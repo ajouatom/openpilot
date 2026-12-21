@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { createSettingsTools, validFavorites } from './tools';
 import type { SaveSetting } from './NumberEditor';
 
 const path = '/api/v1/settings/snapshot' satisfies keyof paths;
@@ -16,6 +17,7 @@ function validSnapshot(data: SettingsSnapshot) {
       && (!item.options || [item.options.ko, item.options.en, item.options.zh]
         .every(list => Array.isArray(list) && list.every(label => typeof label === 'string')));
   };
+  if (data.favorites !== undefined && !validFavorites(data.favorites)) return false;
   if (data.versions !== undefined && (!data.versions || typeof data.versions !== 'object' || Array.isArray(data.versions)
     || !Object.entries(data.versions).every(([name, version]) => validItem(name)
       && typeof version === 'string' && !!version && Number.isSafeInteger(data.values[name])))) return false;
@@ -36,11 +38,12 @@ async function readSettings(signal: AbortSignal): Promise<SettingsSnapshot> {
 }
 
 // One read per visit. Moving within settings or refining a search reuses that read.
-export function createSettingsSource(wanted: () => boolean) {
+export function createSettingsSource(wanted: () => boolean, auditOpen: () => boolean) {
   const [capabilities, setCapabilities] = createSignal<Capabilities>();
   const [snapshot, setSnapshot] = createSignal<SettingsSnapshot>();
   const [status, setStatus] = createSignal<Status>();
   const active = createMemo(wanted);
+  const [saving, setSaving] = createSignal(false);
   let visit: AbortController | undefined;
   let writing: ReturnType<typeof updateSetting> | undefined;
 
@@ -53,6 +56,7 @@ export function createSettingsSource(wanted: () => boolean) {
       const data = await readSettings(controller.signal);
       if (controller !== visit) return;
       if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
+      if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
       setSnapshot(data);
       setStatus(undefined);
       return data;
@@ -83,17 +87,22 @@ export function createSettingsSource(wanted: () => boolean) {
     };
   });
 
+  const tools = createSettingsTools(capabilities, snapshot, auditOpen, saving, favorites =>
+    setSnapshot(prev => prev && { ...prev, favorites }));
+
   const save: SaveSetting = async (name, value, version) => {
     const controller = visit;
-    if (!controller || writing || snapshot()?.versions?.[name] !== version) return 'failed';
+    if (!controller || writing || tools.busy() || snapshot()?.versions?.[name] !== version) return 'failed';
+    setSaving(true);
     writing = updateSetting({ name, value, expected_version: version });
     const result = await writing;
     writing = undefined;
     const data = await refresh(controller);
+    setSaving(false);
     if (!data) return 'unknown';
     if (typeof result === 'string') return result;
     if (!data.versions?.[name]) return 'unknown';
     return data.versions[name] === result.version && data.values[name] === value ? 'saved' : 'conflict';
   };
-  return { setCapabilities, snapshot, status, save };
+  return { setCapabilities, snapshot, status, save, tools };
 }

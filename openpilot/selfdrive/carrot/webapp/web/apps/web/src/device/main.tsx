@@ -8,7 +8,7 @@ import { createLayerHistory } from '@/shared/lib/layer-history';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { setThemeMode, themeMode } from '@/shared/theme';
 import { Shell } from '@/shared/ui/shell';
-import { createDeviceNavigation } from './navigation';
+import { auditHref, createDeviceNavigation } from './navigation';
 import { currentMenu, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
@@ -19,8 +19,11 @@ function DeviceApp() {
   const [query, setQuery] = createSignal<string>();
   const nav = createDeviceNavigation(createLayerHistory(), next => {
     setQuery(undefined);
+    const panel = next.href === auditHref || (route().href === auditHref && next.href === '/settings');
     setRoute(next);
+    if (panel) return;
     requestAnimationFrame(() => {
+      if (route().href !== next.href) return;
       document.getElementById('main-content')?.focus({ preventScroll: true });
       window.scrollTo(0, 0);
     });
@@ -29,7 +32,7 @@ function DeviceApp() {
   const t = (key: Menu['labelKey']) => labels[locale()][key];
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
-  const settings = createSettingsSource(() => inSettings() || !!query()?.trim());
+  const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const title = () => {
     const data = currentSettings();
@@ -88,7 +91,8 @@ function DeviceApp() {
             }>{parent =>
               <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
             }</Show>
-          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} />}</Show>
+          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
+            tools={settings.tools} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading()} connectedLabel={connectionLabel()} />
           <Show when={loading()}>

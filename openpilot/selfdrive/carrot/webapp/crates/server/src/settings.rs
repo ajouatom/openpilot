@@ -1,4 +1,9 @@
 //! Use the same catalog as the native UI. Cache only the vehicle-neutral source.
+#[cfg(unix)]
+pub(crate) mod audit;
+#[cfg(unix)]
+mod history;
+
 use carrot_protocol::settings::*;
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -176,12 +181,17 @@ pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsS
         items,
         values: BTreeMap::new(),
         versions: BTreeMap::new(),
+        favorites: None,
+        can_customize: false,
     })
 }
 
 #[cfg(unix)]
-pub(crate) fn read(params: &carrot_platform::Params, editable: bool) -> Option<SettingsSnapshot> {
-    let vehicle = params.vehicle_context();
+pub(crate) fn read(
+    params: &carrot_platform::Params,
+    editable: bool,
+) -> Option<(SettingsSnapshot, Option<String>)> {
+    let (vehicle, identity) = params.vehicle_profile();
     let mut result = snapshot(
         vehicle.brand,
         vehicle.ray_pedal_control,
@@ -223,7 +233,8 @@ pub(crate) fn read(params: &carrot_platform::Params, editable: bool) -> Option<S
             result.values.insert(name.clone(), value);
         }
     }
-    Some(result)
+    let scope = identity.map(|id| audit::scope(&result, id));
+    Some((result, scope))
 }
 
 #[cfg(unix)]

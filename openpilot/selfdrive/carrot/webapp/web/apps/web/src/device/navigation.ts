@@ -6,6 +6,7 @@ type LayerHistory = {
   navigate(write: () => void): void;
 };
 
+export const auditHref = '/settings?panel=fingerprint';
 const lastPageKey = 'cw-device-last-page-v1';
 const topMenus = new Set(['/drive', '/logs', '/settings', '/system']);
 const legacyMenus = new Map([['carrot', '/drive'], ['setting', '/settings'], ['tools', '/system'], ['logs', '/logs']]);
@@ -74,6 +75,7 @@ function resolveRoute(href: string, start: string): DeviceRoute | undefined {
     page = 'settings';
     keep('group', identifier);
     keep('item', identifier);
+    if (path === '/settings' && !selectors.size) keep('panel', /^fingerprint$/);
   } else if (systemPaths.has(path)) {
     page = 'system';
     if (path === '/system/device') keep('group', /^(device|network|toggles|software|developer)$/);
@@ -134,7 +136,7 @@ export function createDeviceNavigation(
     layers.navigate(() => {
       if (disposed || current.href === next.href) return;
       if (replace) history.replaceState(null, '', next.href);
-      else history.pushState(null, '', next.href);
+      else history.pushState(next.href === auditHref && current.href === '/settings' ? { audit: true } : null, '', next.href);
       change(next);
     });
   }
@@ -143,5 +145,10 @@ export function createDeviceNavigation(
     browser.removeEventListener('popstate', pop);
     stopLayers();
   }
-  return { initial, navigate, dispose };
+  function closeAudit() {
+    if (disposed || current.href !== auditHref) return;
+    if (history.state?.audit) history.back();
+    else navigate('/settings', true);
+  }
+  return { initial, navigate, closeAudit, dispose };
 }

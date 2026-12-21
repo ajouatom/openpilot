@@ -8,9 +8,11 @@ mod car_capnp {
 }
 
 mod params;
+mod state;
 mod web_settings;
 
 pub use params::{BRIGHTNESS_KEY, Brightness, Params, VehicleContext, WriteError};
+pub use state::{StateFile, StateFiles};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -80,6 +82,16 @@ impl Directory {
     }
 
     fn read_with_metadata(&self, name: &str, limit: u64) -> Result<(Vec<u8>, Metadata), ReadError> {
+        let (file, metadata) = self.open_regular(name)?;
+        let mut bytes = Vec::new();
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > limit {
+            return Err(ReadError::TooLarge);
+        }
+        Ok((bytes, metadata))
+    }
+
+    fn open_regular(&self, name: &str) -> Result<(File, Metadata), ReadError> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             return Err(ReadError::InvalidPath);
         }
@@ -88,11 +100,6 @@ impl Directory {
         if !metadata.is_file() {
             return Err(ReadError::InvalidPath);
         }
-        let mut bytes = Vec::new();
-        file.take(limit + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(ReadError::TooLarge);
-        }
-        Ok((bytes, metadata))
+        Ok((file, metadata))
     }
 }

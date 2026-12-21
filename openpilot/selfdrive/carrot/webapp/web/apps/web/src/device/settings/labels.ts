@@ -8,6 +8,16 @@ const ko = {
   cancel: '취소', close: koShell.close, apply: '확인', save: '저장', saving: '저장 중…',
   saved: '저장된 값을 확인했습니다.', conflict: '기기 값이 변경되었습니다. 현재 값을 확인해 주세요.',
   failed: '저장하지 못했습니다.', unknown: '저장 여부를 확인할 수 없습니다. 현재 값을 확인해 주세요.',
+  favorites: '즐겨찾기', addFavorite: '즐겨찾기에 추가', removeFavorite: '즐겨찾기에서 제거',
+  emptyFavorites: '설정 상세 화면에서 별표를 누르면 여기에 추가됩니다.',
+  audit: '설정 코드', count: '{count}개 항목', refresh: '기기 값 새로고침', loading: '불러오는 중…',
+  baseline: '기준', saveBaseline: '기준으로 저장', same: '기준과 같습니다.', different: '기준과 다른 설정',
+  missing: '저장된 기준이 없습니다.', incompatible: '이 차량과 설정에 맞는 기준을 다시 저장해 주세요.',
+  noComparison: '이 기기에서는 기준과 비교할 수 없습니다.', history: '최근 변경',
+  noHistory: '변경 기록을 확인할 수 없습니다.', emptyHistory: '기록된 변경이 없습니다.',
+  previous: '변경 전', next: '변경 후', device: '기기', web: '웹',
+  auditFailed: '설정 코드를 확인할 수 없습니다. 새로고침해 주세요.',
+  auditConflict: '설정이 변경되었습니다. 새로고침 후 다시 시도해 주세요.',
 };
 type Copy = Record<keyof typeof ko, string>;
 const en: Copy = {
@@ -18,6 +28,16 @@ const en: Copy = {
   cancel: 'Cancel', close: enShell.close, apply: 'OK', save: 'Save', saving: 'Saving…',
   saved: 'Saved and verified.', conflict: 'The value changed on the device. Check the current value.',
   failed: 'Could not save.', unknown: 'Could not confirm the save. Check the current value.',
+  favorites: 'Favorites', addFavorite: 'Add to favorites', removeFavorite: 'Remove from favorites',
+  emptyFavorites: 'Tap the star on a setting’s detail page to add it here.',
+  audit: 'Settings code', count: 'Settings · {count}', refresh: 'Refresh device values', loading: 'Loading…',
+  baseline: 'Reference', saveBaseline: 'Save as reference', same: 'Matches the reference.', different: 'Changes since reference',
+  missing: 'No reference saved yet.', incompatible: 'Save a new reference for this vehicle and its current settings.',
+  noComparison: 'Reference comparison is unavailable on this device.', history: 'Recent changes',
+  noHistory: 'History is unavailable.', emptyHistory: 'No changes recorded yet.',
+  previous: 'Before', next: 'After', device: 'Device', web: 'Web',
+  auditFailed: 'Could not verify the settings code. Refresh to try again.',
+  auditConflict: 'Settings changed. Refresh and try again.',
 };
 const zh: Copy = {
   settings: zhShell.navSettings, readOnly: '只读', current: '当前值', default: '默认值',
@@ -27,5 +47,15 @@ const zh: Copy = {
   cancel: '取消', close: zhShell.close, apply: '确定', save: '保存', saving: '正在保存…',
   saved: '已保存并验证。', conflict: '设备上的值已更改。请检查当前值。',
   failed: '保存失败。', unknown: '无法确认是否已保存。请检查当前值。',
+  favorites: '收藏', addFavorite: '添加到收藏', removeFavorite: '从收藏中移除',
+  emptyFavorites: '点击设置详情页上的星标即可添加到这里。',
+  audit: '设置识别码', count: '{count} 个设置项', refresh: '刷新设备值', loading: '正在加载…',
+  baseline: '基准', saveBaseline: '保存为基准', same: '与基准一致。', different: '与基准不同的设置',
+  missing: '尚未保存基准。', incompatible: '请为此车辆和当前设置重新保存基准。',
+  noComparison: '此设备无法与基准进行比较。', history: '最近更改',
+  noHistory: '无法获取更改记录。', emptyHistory: '暂无更改记录。',
+  previous: '更改前', next: '更改后', device: '设备', web: '网页',
+  auditFailed: '无法确认设置识别码，请刷新后重试。',
+  auditConflict: '设置已更改，请刷新后重试。',
 };
 export const copy = { ko, en, 'zh-Hans': zh };

@@ -194,6 +194,120 @@
         }
       }
     },
+    "/api/v1/settings/audit": {
+      "get": {
+        "tags": [],
+        "operationId": "settings_audit",
+        "responses": {
+          "200": {
+            "description": "Known values compared with the vehicle baseline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsAudit"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/baseline": {
+      "post": {
+        "tags": [],
+        "operationId": "save_settings_baseline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveBaseline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current settings saved as the comparison reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsAudit"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Values or reference changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/favorites": {
+      "patch": {
+        "tags": [],
+        "operationId": "set_setting_favorite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoritePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Visible favorites after changing one item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingFavorites"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/snapshot": {
       "get": {
         "tags": [],
@@ -471,6 +585,16 @@
           }
         }
       },
+      "Comparison": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "incompatible",
+          "same",
+          "different",
+          "unavailable"
+        ]
+      },
       "DisplayMode": {
         "type": "string",
         "enum": [
@@ -492,6 +616,22 @@
           "CONFLICT",
           "NOT_CANCELABLE"
         ]
+      },
+      "FavoritePatch": {
+        "type": "object",
+        "required": [
+          "name",
+          "favorite"
+        ],
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Health": {
         "type": "object",
@@ -731,6 +871,18 @@
         ],
         "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
       },
+      "SaveBaseline": {
+        "type": "object",
+        "required": [
+          "expected_revision"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "SavedSetting": {
         "type": "object",
         "required": [
@@ -770,6 +922,50 @@
           },
           "labels": {
             "$ref": "#/components/schemas/SettingText"
+          }
+        }
+      },
+      "SettingChange": {
+        "type": "object",
+        "required": [
+          "name",
+          "prev",
+          "next",
+          "source",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "next": {
+            "$ref": "#/components/schemas/SettingValue"
+          },
+          "prev": {
+            "$ref": "#/components/schemas/SettingValue"
+          },
+          "source": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds. External changes use the time they were observed.",
+            "minimum": 0
+          }
+        }
+      },
+      "SettingFavorites": {
+        "type": "object",
+        "required": [
+          "favorites"
+        ],
+        "properties": {
+          "favorites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -1036,6 +1232,69 @@
           }
         ]
       },
+      "SettingsAudit": {
+        "type": "object",
+        "required": [
+          "fingerprint",
+          "count",
+          "revision",
+          "comparison",
+          "baseline_ts",
+          "baseline_code",
+          "can_save",
+          "differences",
+          "history",
+          "history_available"
+        ],
+        "properties": {
+          "baseline_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseline_ts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "can_save": {
+            "type": "boolean"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingChange"
+            }
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingChange"
+            }
+          },
+          "history_available": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Revision of the vehicle, current values and the saved baseline together."
+          }
+        }
+      },
       "SettingsSnapshot": {
         "type": "object",
         "required": [
@@ -1048,11 +1307,24 @@
           "values"
         ],
         "properties": {
+          "can_customize": {
+            "type": "boolean"
+          },
           "categories": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SettingCategory"
             }
+          },
+          "favorites": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Only catalog entries visible to this vehicle, in saved order."
           },
           "is_metric": {
             "type": [

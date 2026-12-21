@@ -44,7 +44,8 @@ async function exercise(cwd, port, signal) {
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
     // Standalone preflight has no device storage configured.
-    const detached = ['read_preferences', 'update_preferences', 'update_setting'];
+    const detached = ['read_preferences', 'update_preferences', 'update_setting',
+      'settings_audit', 'save_settings_baseline', 'set_setting_favorite'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
     const snapshot = await request('/api/v1/settings/snapshot');
@@ -55,6 +56,8 @@ async function exercise(cwd, port, signal) {
     assert.equal(settings.is_metric, null);
     assert.deepEqual(settings.values, {});
     assert.ok(!Object.hasOwn(settings, 'versions'));
+    assert.ok(!Object.hasOwn(settings, 'favorites'));
+    assert.ok(!settings.can_customize);
     assert.ok(settings.items.NNFF.search_only);
     assert.ok(settings.categories.some(category => category.id === 'ATC'));
     const ids = new Set();

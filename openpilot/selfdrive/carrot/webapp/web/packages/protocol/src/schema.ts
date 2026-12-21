@@ -102,6 +102,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["settings_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/baseline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["save_settings_baseline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/favorites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["set_setting_favorite"];
+        trace?: never;
+    };
     "/api/v1/settings/snapshot": {
         parameters: {
             query?: never;
@@ -203,9 +251,15 @@ export interface components {
             supported_features: string[];
         };
         /** @enum {string} */
+        Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        /** @enum {string} */
         DisplayMode: "normal" | "fit" | "crop";
         /** @enum {string} */
         ErrorCode: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
+        FavoritePatch: {
+            favorite: boolean;
+            name: string;
+        };
         Health: {
             server_build_id: string;
         };
@@ -269,6 +323,9 @@ export interface components {
             packVoltage?: number | null;
             tires: components["schemas"]["Tire"][];
         };
+        SaveBaseline: {
+            expected_revision: string;
+        };
         SavedSetting: {
             name: string;
             /** Format: int64 */
@@ -279,6 +336,20 @@ export interface components {
             groups: components["schemas"]["SettingGroup"][];
             id: string;
             labels: components["schemas"]["SettingText"];
+        };
+        SettingChange: {
+            name: string;
+            next: components["schemas"]["SettingValue"];
+            prev: components["schemas"]["SettingValue"];
+            source: string;
+            /**
+             * Format: int64
+             * @description Unix seconds. External changes use the time they were observed.
+             */
+            ts: number;
+        };
+        SettingFavorites: {
+            favorites: string[];
         };
         SettingGroup: {
             count: number;
@@ -301,6 +372,20 @@ export interface components {
             name: string;
             /** Format: int64 */
             value: number;
+        };
+        SettingsAudit: {
+            baseline_code: string | null;
+            /** Format: int64 */
+            baseline_ts: number | null;
+            can_save: boolean;
+            comparison: components["schemas"]["Comparison"];
+            count: number;
+            differences: components["schemas"]["SettingChange"][];
+            fingerprint: string;
+            history: components["schemas"]["SettingChange"][];
+            history_available: boolean;
+            /** @description Revision of the vehicle, current values and the saved baseline together. */
+            revision: string;
         };
         SettingSection: {
             id: string;
@@ -327,7 +412,10 @@ export interface components {
             zero_label: components["schemas"]["SettingText"] | null;
         };
         SettingsSnapshot: {
+            can_customize?: boolean;
             categories: components["schemas"]["SettingCategory"][];
+            /** @description Only catalog entries visible to this vehicle, in saved order. */
+            favorites?: string[] | null;
             is_metric: boolean | null;
             items: {
                 [key: string]: components["schemas"]["SettingItem"];
@@ -607,6 +695,110 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    settings_audit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Known values compared with the vehicle baseline */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsAudit"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_settings_baseline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveBaseline"];
+            };
+        };
+        responses: {
+            /** @description Current settings saved as the comparison reference */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsAudit"];
+                };
+            };
+            /** @description Values or reference changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    set_setting_favorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoritePatch"];
+            };
+        };
+        responses: {
+            /** @description Visible favorites after changing one item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingFavorites"];
+                };
             };
             /** @description Request failed */
             default: {

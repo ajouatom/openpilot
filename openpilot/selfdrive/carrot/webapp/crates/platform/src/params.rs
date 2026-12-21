@@ -21,7 +21,7 @@ pub struct VehicleContext {
     pub max_gap_levels: u8,
 }
 
-fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool)> {
+fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool, String)> {
     let options = ReaderOptions {
         traversal_limit_in_words: Some(2 * MAX_CAR_PARAMS / 8),
         nesting_limit: 16,
@@ -37,11 +37,12 @@ fn vehicle_from_cp(mut bytes: &[u8]) -> Option<(String, bool)> {
         return None;
     }
     let required = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
+    let model = cp.get_car_fingerprint().ok()?.to_str().ok()?;
     let ray = brand == "hyundai"
         && cp.get_openpilot_longitudinal_control()
-        && cp.get_car_fingerprint().ok()?.to_str().ok()? == "KIA_RAY_EV"
+        && model == "KIA_RAY_EV"
         && cp.get_flags() & required == required;
-    Some((brand.trim().to_lowercase(), ray))
+    Some((brand.trim().to_lowercase(), ray, model.trim().to_owned()))
 }
 
 /// A single Params namespace. Reopen if the prefix is switched to a new directory.
@@ -114,28 +115,45 @@ impl Params {
     }
 
     pub fn vehicle_context(&self) -> VehicleContext {
-        let (brand, ray_pedal_control) = self
+        self.vehicle_profile().0
+    }
+
+    /// Keep the selected car and the detected model together, even within one brand.
+    pub fn vehicle_profile(&self) -> (VehicleContext, Option<(String, String)>) {
+        let name = self
+            .value("CarName", 256)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|s| s.trim().to_ascii_uppercase())
+            .unwrap_or_default();
+        let (brand, ray_pedal_control, model) = self
             .value("CarParamsPersistent", MAX_CAR_PARAMS as u64)
             .ok()
             .and_then(|bytes| vehicle_from_cp(&bytes))
             .unwrap_or_else(|| {
                 // CarName alone can identify the family, never the pedal capability.
-                let name = self.value("CarName", 256).unwrap_or_default();
-                let name = String::from_utf8_lossy(&name).trim().to_ascii_uppercase();
                 let hyundai = ["HYUNDAI", "KIA", "GENESIS"]
                     .iter()
                     .any(|prefix| name.starts_with(prefix));
-                (if hyundai { "hyundai" } else { "" }.to_owned(), false)
+                (
+                    if hyundai { "hyundai" } else { "" }.to_owned(),
+                    false,
+                    String::new(),
+                )
             });
-        VehicleContext {
-            brand,
-            ray_pedal_control,
-            max_gap_levels: if self.setting_int("LongitudinalPersonalityMax") == Ok(4) {
-                4
-            } else {
-                3
+        let identity = (!model.is_empty() || !name.is_empty()).then_some((model, name));
+        (
+            VehicleContext {
+                brand,
+                ray_pedal_control,
+                max_gap_levels: if self.setting_int("LongitudinalPersonalityMax") == Ok(4) {
+                    4
+                } else {
+                    3
+                },
             },
-        }
+            identity,
+        )
     }
 
     pub fn is_metric(&self) -> Result<bool, ReadError> {
@@ -167,7 +185,10 @@ mod tests {
         let ray = "KIA_RAY_EV";
         let flags = CC_ONLY_CAR | PEDAL_INTERCEPTOR;
         let mut bytes = car("hyundai", ray, true, flags | 1);
-        assert_eq!(vehicle_from_cp(&bytes), Some(("hyundai".into(), true)));
+        assert_eq!(
+            vehicle_from_cp(&bytes),
+            Some(("hyundai".into(), true, ray.into()))
+        );
         bytes.push(0);
         assert_eq!(vehicle_from_cp(&bytes), None);
         assert_eq!(vehicle_from_cp(&bytes[..bytes.len() - 2]), None);
@@ -181,7 +202,7 @@ mod tests {
         ] {
             assert_eq!(
                 vehicle_from_cp(&car(brand, model, long, bits)),
-                Some((brand.trim().to_lowercase(), false))
+                Some((brand.trim().to_lowercase(), false, model.into()))
             );
         }
     }

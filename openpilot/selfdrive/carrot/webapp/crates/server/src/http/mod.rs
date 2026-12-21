@@ -57,7 +57,7 @@ async fn capabilities(
         supported_features: OPERATIONS
             .iter()
             .filter(|(path, _)| *path != WEB_SETTINGS || root.available())
-            .filter(|(path, _)| *path != SETTING_VALUE || source.trial_enabled())
+            .filter(|(path, _)| source.supports(path))
             .map(|(_, name)| (*name).to_owned())
             .collect(),
     })
@@ -139,6 +139,9 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get SETTINGS_AUDIT => settings_audit: Read,
+    post SETTINGS_BASELINE => save_settings_baseline: Maintenance,
+    patch SETTINGS_FAVORITES => set_setting_favorite: Maintenance,
     patch SETTING_VALUE => update_setting: Maintenance,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
@@ -167,11 +170,8 @@ pub fn router_with_services(
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
-        .layer(Extension(PreferencesRoot(data_root)))
-        .layer(Extension(SettingsSource {
-            root: params,
-            access,
-        }))
+        .layer(Extension(PreferencesRoot(data_root.clone())))
+        .layer(Extension(SettingsSource::new(params, access, data_root)))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

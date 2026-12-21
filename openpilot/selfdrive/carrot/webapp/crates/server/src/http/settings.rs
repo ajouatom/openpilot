@@ -6,16 +6,21 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+#[cfg(unix)]
+use carrot_platform::{Params, StateFiles};
 #[cfg(feature = "openapi")]
 use carrot_protocol::ApiError;
 #[cfg(any(unix, feature = "openapi"))]
-use carrot_protocol::settings::SavedSetting;
+use carrot_protocol::settings::{SavedSetting, SettingFavorites, SettingsAudit};
 use carrot_protocol::{
     ErrorCode,
-    settings::{SettingPatch, SettingsSnapshot},
+    settings::{FavoritePatch, SaveBaseline, SettingPatch, SettingsSnapshot},
 };
 use std::path::PathBuf;
 
+pub(super) const SETTINGS_AUDIT: &str = "/api/v1/settings/audit";
+pub(super) const SETTINGS_BASELINE: &str = "/api/v1/settings/baseline";
+pub(super) const SETTINGS_FAVORITES: &str = "/api/v1/settings/favorites";
 pub(super) const SETTINGS: &str = "/api/v1/settings/snapshot";
 pub(super) const SETTING_VALUE: &str = "/api/v1/settings/value";
 
@@ -29,55 +34,171 @@ pub enum SettingsRoot {
 
 #[derive(Clone)]
 pub(super) struct SettingsSource {
-    pub root: Option<SettingsRoot>,
-    pub access: Access,
+    root: Option<SettingsRoot>,
+    state_root: Option<PathBuf>,
+    access: Access,
+    #[cfg(unix)]
+    observer: std::sync::Arc<settings::audit::Observer>,
 }
 
 impl SettingsSource {
-    pub(super) fn trial_enabled(&self) -> bool {
+    pub(super) fn new(
+        root: Option<SettingsRoot>,
+        access: Access,
+        state_root: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            root,
+            access,
+            state_root,
+            #[cfg(unix)]
+            observer: Default::default(),
+        }
+    }
+
+    pub(super) fn supports(&self, path: &str) -> bool {
+        match path {
+            SETTINGS_AUDIT => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
+            SETTINGS_BASELINE | SETTINGS_FAVORITES => {
+                self.trial_enabled() && self.state_root.is_some()
+            }
+            SETTING_VALUE => self.trial_enabled(),
+            _ => true,
+        }
+    }
+
+    fn trial_enabled(&self) -> bool {
         cfg!(unix) && matches!(self.root, Some(SettingsRoot::BrightnessTrial(..)))
     }
 
-    fn read(self) -> Option<SettingsSnapshot> {
-        let Some(root) = &self.root else {
-            return settings::snapshot(String::new(), false, 4);
+    #[cfg(unix)]
+    fn params(&self) -> Result<Params, ErrorCode> {
+        let Some(SettingsRoot::ReadOnly(dir, prefix) | SettingsRoot::BrightnessTrial(dir, prefix)) =
+            &self.root
+        else {
+            return Err(ErrorCode::Unavailable);
         };
+        Params::open(dir, prefix).map_err(|_| ErrorCode::Unavailable)
+    }
+
+    #[cfg(unix)]
+    fn files(&self) -> Result<StateFiles, ErrorCode> {
+        StateFiles::open(self.state_root.as_deref().ok_or(ErrorCode::Unavailable)?)
+            .map_err(|_| ErrorCode::Unavailable)
+    }
+
+    #[cfg(unix)]
+    fn observe(
+        &self,
+        files: &StateFiles,
+        scope: Option<&str>,
+        data: &SettingsSnapshot,
+        source: &str,
+    ) -> bool {
+        !self.trial_enabled()
+            || self
+                .observer
+                .observe(files, scope, &data.values, source)
+                .is_ok()
+    }
+
+    fn read(self) -> Option<SettingsSnapshot> {
+        if self.root.is_none() {
+            return settings::snapshot(String::new(), false, 4);
+        }
         let editable = self.trial_enabled() && self.access.parked();
         #[cfg(unix)]
         {
-            let (SettingsRoot::ReadOnly(dir, prefix) | SettingsRoot::BrightnessTrial(dir, prefix)) =
-                root;
-            let params = carrot_platform::Params::open(dir, prefix).ok()?;
-            settings::read(&params, editable)
+            let files = self.files().ok();
+            let (mut data, scope) = settings::read(&self.params().ok()?, editable)?;
+            if let Some(files) = files {
+                self.observe(&files, scope.as_deref(), &data, "device");
+                if let Ok(mut favorites) = files.favorites() {
+                    favorites.retain(|key| data.items.contains_key(key));
+                    data.favorites = Some(favorites);
+                    data.can_customize = editable;
+                }
+            }
+            Some(data)
         }
         #[cfg(not(unix))]
         {
-            let _ = (root, editable);
+            let _ = editable;
             None
         }
     }
 
     #[cfg(unix)]
+    fn audit(self, save: Option<SaveBaseline>) -> Result<SettingsAudit, ErrorCode> {
+        if save.is_some() && !self.trial_enabled() {
+            return Err(ErrorCode::Unavailable);
+        }
+        let files = self.files()?;
+        let (data, scope) = settings::read(&self.params()?, false).ok_or(ErrorCode::Unavailable)?;
+        let recorded = self.observe(&files, scope.as_deref(), &data, "device");
+        let editable = self.trial_enabled() && self.access.parked();
+        settings::audit::inspect(&files, scope, data.values, editable, save, recorded)
+    }
+
+    #[cfg(unix)]
+    fn favorite(self, patch: FavoritePatch) -> Result<SettingFavorites, ErrorCode> {
+        if !self.trial_enabled() {
+            return Err(ErrorCode::Unavailable);
+        }
+        let files = self.files()?;
+        let car = self.params()?.vehicle_context();
+        let data = settings::snapshot(car.brand, car.ray_pedal_control, car.max_gap_levels)
+            .ok_or(ErrorCode::Unavailable)?;
+        if !data.items.contains_key(&patch.name) {
+            return Err(ErrorCode::InvalidRequest);
+        }
+        if !self.access.parked() {
+            return Err(ErrorCode::Forbidden);
+        }
+        let mut favorites =
+            files
+                .set_favorite(&patch.name, patch.favorite)
+                .map_err(|e| match e {
+                    carrot_platform::ReadError::InvalidPatch => ErrorCode::InvalidRequest,
+                    _ => ErrorCode::Unavailable,
+                })?;
+        favorites.retain(|key| data.items.contains_key(key));
+        Ok(SettingFavorites { favorites })
+    }
+
+    #[cfg(unix)]
     fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
-        use carrot_platform::{BRIGHTNESS_KEY, Params, WriteError};
-        let Some(SettingsRoot::BrightnessTrial(dir, prefix)) = self.root else {
+        use carrot_platform::{BRIGHTNESS_KEY, WriteError};
+        let Some(SettingsRoot::BrightnessTrial(dir, prefix)) = &self.root else {
             return Err(ErrorCode::Unavailable);
         };
         if patch.name != BRIGHTNESS_KEY || patch.expected_version.is_empty() {
             return Err(ErrorCode::InvalidRequest);
         }
-        let params = Params::open(&dir, &prefix).map_err(|_| ErrorCode::Unavailable)?;
+        let files = self.files().ok();
+        let params = self.params()?;
         let value =
             settings::brightness_value(&params, patch.value).ok_or(ErrorCode::InvalidRequest)?;
-        let saved =
-            Params::update_brightness(&dir, &prefix, &patch.expected_version, value, || {
-                self.access.parked()
-            })
-            .map_err(|error| match error {
-                WriteError::Forbidden => ErrorCode::Forbidden,
-                WriteError::Conflict => ErrorCode::Conflict,
-                WriteError::Unavailable => ErrorCode::Unavailable,
-            })?;
+        let before = files.as_ref().and_then(|files| {
+            let (data, scope) = settings::read(&params, true)?;
+            self.observe(files, scope.as_deref(), &data, "device")
+                .then_some((data, scope))
+        });
+        let saved = Params::update_brightness(dir, prefix, &patch.expected_version, value, || {
+            self.access.parked()
+        })
+        .map_err(|error| match error {
+            WriteError::Forbidden => ErrorCode::Forbidden,
+            WriteError::Conflict => ErrorCode::Conflict,
+            WriteError::Unavailable => ErrorCode::Unavailable,
+        })?;
+        if let (Some(files), Some((mut data, scope))) = (files, before) {
+            data.values.insert(
+                patch.name.clone(),
+                carrot_protocol::settings::SettingValue::Number(saved.value.into()),
+            );
+            self.observe(&files, scope.as_deref(), &data, "web_ui");
+        }
         Ok(SavedSetting {
             name: patch.name,
             value: saved.value.into(),
@@ -120,23 +241,87 @@ pub(super) async fn update_setting(
         Err(error) => return super::invalid_json(id, error),
     };
     #[cfg(unix)]
-    {
-        let code = match tokio::task::spawn_blocking(move || source.save(patch)).await {
-            Ok(Ok(saved)) => return Json(saved).into_response(),
-            Ok(Err(code)) => code,
-            Err(_) => ErrorCode::Unavailable,
-        };
-        let status = match code {
-            ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-            ErrorCode::Forbidden => StatusCode::FORBIDDEN,
-            ErrorCode::Conflict => StatusCode::CONFLICT,
-            _ => StatusCode::SERVICE_UNAVAILABLE,
-        };
-        failure(id, status, code)
-    }
+    return execute(id, move || source.save(patch)).await;
     #[cfg(not(unix))]
-    {
-        let _ = (source, patch);
-        failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+    unsupported(id, (source, patch))
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = SETTINGS_AUDIT, responses(
+    (status = 200, description = "Known values compared with the vehicle baseline", body = SettingsAudit),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn settings_audit(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    return execute(id, move || source.audit(None)).await;
+    #[cfg(not(unix))]
+    unsupported(id, source)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = SETTINGS_BASELINE, request_body = SaveBaseline, responses(
+    (status = 200, description = "Current settings saved as the comparison reference", body = SettingsAudit),
+    (status = 409, description = "Values or reference changed", body = ApiError, content_type = "application/problem+json"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn save_settings_baseline(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    patch: Result<Json<SaveBaseline>, JsonRejection>,
+) -> Response {
+    let patch = match patch {
+        Ok(Json(data)) => data,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    if patch.expected_revision.is_empty() {
+        return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
     }
+    #[cfg(unix)]
+    return execute(id, move || source.audit(Some(patch))).await;
+    #[cfg(not(unix))]
+    unsupported(id, (source, patch))
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(patch, path = SETTINGS_FAVORITES, request_body = FavoritePatch, responses(
+    (status = 200, description = "Visible favorites after changing one item", body = SettingFavorites),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn set_setting_favorite(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    patch: Result<Json<FavoritePatch>, JsonRejection>,
+) -> Response {
+    let patch = match patch {
+        Ok(Json(data)) => data,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    return execute(id, move || source.favorite(patch)).await;
+    #[cfg(not(unix))]
+    unsupported(id, (source, patch))
+}
+
+#[cfg(not(unix))]
+fn unsupported(id: RequestId, _input: impl Sized) -> Response {
+    failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+}
+
+#[cfg(unix)]
+async fn execute<T: serde::Serialize + Send + 'static>(
+    id: RequestId,
+    task: impl FnOnce() -> Result<T, ErrorCode> + Send + 'static,
+) -> Response {
+    let code = match tokio::task::spawn_blocking(task).await {
+        Ok(Ok(data)) => return Json(data).into_response(),
+        Ok(Err(code)) => code,
+        Err(_) => ErrorCode::Unavailable,
+    };
+    let status = match code {
+        ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+        ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+        ErrorCode::Conflict => StatusCode::CONFLICT,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    failure(id, status, code)
 }
