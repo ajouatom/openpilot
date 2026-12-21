@@ -64,7 +64,7 @@ $classJar = Join-Path $buildRoot 'classes.jar'
 Assert-Exit 'Package classes'
 & (Join-Path $bin 'd8.bat') --lib $platformJar --min-api 26 --output $dex $classJar
 Assert-Exit 'Dex app'
-& $jarExe uf $unsigned -C $dex classes.dex
+& $jarExe uf $unsigned -C $dex classes.dex -C $sourceRoot assets
 Assert-Exit 'Add dex'
 $aligned = Join-Path $buildRoot 'aligned.apk'
 & (Join-Path $bin 'zipalign.exe') -f -p 4 $unsigned $aligned
