@@ -72,6 +72,10 @@ impl Access {
         ))
     }
 
+    pub(super) fn parked(&self) -> bool {
+        matches!((self.vehicle)(), VehicleState::Parked)
+    }
+
     fn check(&self, policy: Policy, request: &Request) -> Result<(), ErrorCode> {
         let headers = request.headers();
         let read = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -98,7 +102,7 @@ impl Access {
                 if matches!(
                     *request.method(),
                     Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-                ) && matches!((self.vehicle)(), VehicleState::Parked) =>
+                ) && self.parked() =>
             {
                 Ok(())
             }

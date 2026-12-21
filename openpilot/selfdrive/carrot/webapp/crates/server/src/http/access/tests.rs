@@ -41,7 +41,10 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
         access(),
         JobStore::memory(),
         None,
-        Some((root.clone(), "d".into())),
+        Some(crate::http::SettingsRoot::ReadOnly(
+            root.clone(),
+            "d".into(),
+        )),
         Default::default(),
     );
     let read = || request(Method::GET, SETTINGS);
@@ -201,6 +204,127 @@ async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
 
 fn access() -> Access {
     Access::new(HOST.parse().unwrap())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn brightness_trial_checks_the_version_and_restores_the_original_from_a_fresh_read() {
+    use crate::{
+        http::{CAPABILITIES, SETTING_VALUE, SETTINGS, SettingsRoot, router_with_services},
+        jobs::JobStore,
+    };
+    use carrot_platform::BRIGHTNESS_KEY as KEY;
+    use serde_json::json;
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cw-trial-{}", getrandom::u64().unwrap()));
+    let dir = root.join("d");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(KEY);
+    fs::write(&file, "37").unwrap();
+    fs::write(dir.join("IsMetric"), "1").unwrap();
+    let server = |state, trial| {
+        let source = if trial {
+            SettingsRoot::BrightnessTrial(root.clone(), "d".into())
+        } else {
+            SettingsRoot::ReadOnly(root.clone(), "d".into())
+        };
+        router_with_services(
+            access().with_vehicle_state(move || state),
+            JobStore::memory(),
+            None,
+            Some(source),
+            Default::default(),
+        )
+    };
+    let read = || request(Method::GET, SETTINGS);
+    let features = || request(Method::GET, CAPABILITIES);
+    let write = |body: Value| {
+        let mut req = request(Method::PATCH, SETTING_VALUE);
+        req.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        *req.body_mut() = Body::from(body.to_string());
+        req
+    };
+    let trial = server(VehicleState::Parked, true);
+    let initial = send(&trial, read(), StatusCode::OK).await;
+    assert_eq!(initial["versions"].as_object().unwrap().len(), 1);
+    let version = &initial["versions"][KEY];
+    let original = &initial["values"][KEY];
+    assert_eq!(original, 37);
+    let patch = |value: Value| json!({"name":KEY,"value":value,"expected_version":version});
+    let available = |data: &Value| {
+        data["supported_features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("update_setting"))
+    };
+    assert!(available(&send(&trial, features(), StatusCode::OK).await));
+    let readonly = server(VehicleState::Parked, false);
+    assert!(!available(
+        &send(&readonly, features(), StatusCode::OK).await
+    ));
+    assert!(
+        send(&readonly, read(), StatusCode::OK)
+            .await
+            .get("versions")
+            .is_none()
+    );
+    send(
+        &readonly,
+        write(patch(json!(0))),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    for state in [VehicleState::Moving, VehicleState::Unknown] {
+        let blocked = server(state, true);
+        assert!(
+            send(&blocked, read(), StatusCode::OK)
+                .await
+                .get("versions")
+                .is_none()
+        );
+        send(&blocked, write(patch(json!(0))), StatusCode::FORBIDDEN).await;
+    }
+    for body in [
+        patch(json!(-1)),
+        patch(json!(101)),
+        patch(json!(4.5)),
+        patch(json!("80")),
+        json!({"name":"IsMetric","value":0,"expected_version":version}),
+        json!({"name":KEY,"value":0}),
+        json!({"name":KEY,"value":0,"expected_version":version,"extra":true}),
+    ] {
+        send(&trial, write(body), StatusCode::BAD_REQUEST).await;
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "37");
+    assert!(!root.join(".lock").exists());
+    // A native writer holding .lock must not be bypassed.
+    let lock = fs::File::create(root.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    send(
+        &trial,
+        write(patch(json!(0))),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    drop(lock);
+    let saved = send(&trial, write(patch(json!(0))), StatusCode::OK).await;
+    assert_eq!(saved["value"], 0);
+    assert_ne!(saved["version"], *version);
+    send(&trial, write(patch(json!(80))), StatusCode::CONFLICT).await;
+    let after = send(&trial, read(), StatusCode::OK).await;
+    assert_eq!(after["values"][KEY], 0);
+    assert_eq!(after["versions"][KEY], saved["version"]);
+    let restore = json!({"name":KEY,"value":original,"expected_version":after["versions"][KEY]});
+    send(&trial, write(restore), StatusCode::OK).await;
+    let restored = send(&trial, read(), StatusCode::OK).await;
+    assert_eq!(restored["values"], initial["values"]);
+    assert_ne!(restored["versions"][KEY], *version);
+    assert_eq!(fs::read_to_string(file).unwrap(), "37");
+    assert_eq!(fs::read_to_string(dir.join("IsMetric")).unwrap(), "1");
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn request(method: Method, path: &str) -> Request {

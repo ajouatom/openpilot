@@ -87,14 +87,6 @@ pub(super) async fn update_preferences(
 ) -> Response {
     match changes {
         Ok(Json(patch)) => respond(id, root, Some(patch)).await,
-        Err(error) => failure(
-            id,
-            if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                StatusCode::PAYLOAD_TOO_LARGE
-            } else {
-                StatusCode::BAD_REQUEST
-            },
-            ErrorCode::InvalidRequest,
-        ),
+        Err(error) => super::invalid_json(id, error),
     }
 }

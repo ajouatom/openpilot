@@ -4,21 +4,25 @@ import { LinkList } from '../LinkList';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { copy } from './labels';
+import { editableNumber, NumberEditor, type SaveSetting } from './NumberEditor';
 import { settingsPage } from './queries';
 
-export function SettingsView(props: { snapshot: SettingsSnapshot; href: string; locale: Locale }) {
+export function SettingsView(props: { snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting }) {
   const page = createMemo(() => settingsPage(props.snapshot, props.href, props.locale));
+  const editor = createMemo(() => editableNumber(props.snapshot, props.locale, page().detail?.name));
   const t = () => copy[props.locale];
   return (
     <>
       <Show when={page().back} fallback={
         <header class="cw-page-head">
           <h1 class="cw-page-head__title">{page().title}</h1>
-          <span class="cw-page-head__meta">{t().readOnly}</span>
+          <Show when={!props.snapshot.versions}><span class="cw-page-head__meta">{t().readOnly}</span></Show>
         </header>
       }>{back =>
         <DetailHeader title={page().title} back={back().href} backLabel={back().title}>
-          <span class="cw-supporting-text detail-header__meta">{t().readOnly}</span>
+          <Show when={!props.snapshot.versions || (page().detail && !editor())}>
+            <span class="cw-supporting-text detail-header__meta">{t().readOnly}</span>
+          </Show>
         </DetailHeader>
       }</Show>
       <Show when={page().detail}>{detail =>
@@ -33,6 +37,9 @@ export function SettingsView(props: { snapshot: SettingsSnapshot; href: string; 
               <dd class="cw-section-label">{detail().default}</dd>
             </div>
           </dl>
+          <Show when={editor()}>{field =>
+            <NumberEditor field={field()} locale={props.locale} save={props.save} />
+          }</Show>
           <div class="app-prefs-group">
             <For each={detail().description.split('\n')}>{line =>
               <p>{line}</p>

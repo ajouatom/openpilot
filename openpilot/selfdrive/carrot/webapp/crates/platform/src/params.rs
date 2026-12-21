@@ -6,6 +6,9 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+mod brightness;
+pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
+
 const MAX_CAR_PARAMS: usize = 512 * 1024;
 // HyundaiFlags in opendbc/car/hyundai/values.py (not HyundaiSafetyFlags).
 const CC_ONLY_CAR: u32 = 1 << 31;
@@ -49,10 +52,13 @@ impl Params {
     /// params.cc creates an absolute link to a sibling .tmp_XXXXXX directory.
     /// Resolve only that one hop ourselves, then open the child without following links.
     pub fn open(root: &Path, prefix: &str) -> Result<Self, ReadError> {
+        Self::namespace(&Directory::open(root)?, root, prefix)
+    }
+
+    fn namespace(directory: &Directory, root: &Path, prefix: &str) -> Result<Self, ReadError> {
         if prefix.contains('\0') || Path::new(prefix).file_name() != Some(OsStr::new(prefix)) {
             return Err(ReadError::InvalidPath);
         }
-        let directory = Directory::open(root)?;
         let namespace = match readlinkat(&directory.0, prefix, Vec::new()) {
             Ok(link) => {
                 let target = Path::new(OsStr::from_bytes(link.as_bytes()));
@@ -64,17 +70,27 @@ impl Params {
         Ok(Self(namespace))
     }
 
-    fn value(&self, key: &str, limit: u64) -> Result<Vec<u8>, ReadError> {
+    fn value_with_metadata(
+        &self,
+        key: &str,
+        limit: u64,
+    ) -> Result<(Vec<u8>, std::fs::Metadata), ReadError> {
         if key.is_empty()
             || key.len() > 255
             || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
             return Err(ReadError::InvalidPath);
         }
-        self.0.read(key, limit).map_err(|error| match error {
-            ReadError::MissingFile => ReadError::MissingKey,
-            other => other,
-        })
+        self.0
+            .read_with_metadata(key, limit)
+            .map_err(|error| match error {
+                ReadError::MissingFile => ReadError::MissingKey,
+                other => other,
+            })
+    }
+
+    fn value(&self, key: &str, limit: u64) -> Result<Vec<u8>, ReadError> {
+        self.value_with_metadata(key, limit).map(|(bytes, _)| bytes)
     }
 
     /// Callers select keys from the settings catalog. Never substitute a catalog default.
@@ -128,15 +144,6 @@ impl Params {
             b"1" => Ok(true),
             _ => Err(ReadError::Malformed),
         }
-    }
-
-    pub fn show_custom_brightness(&self) -> Result<u8, ReadError> {
-        let bytes = self.value("ShowCustomBrightness", 32)?;
-        std::str::from_utf8(&bytes)
-            .ok()
-            .and_then(|text| text.parse::<u8>().ok())
-            .filter(|value| *value <= 100)
-            .ok_or(ReadError::Malformed)
     }
 }
 

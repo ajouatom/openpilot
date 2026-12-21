@@ -9,6 +9,7 @@ use access::Policy;
 pub use access::{Access, VehicleState};
 use job_routes::*;
 use preferences::*;
+pub use settings::SettingsRoot;
 use settings::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use stream::*;
@@ -46,13 +47,17 @@ async fn health() -> Json<Health> {
     (status = 200, description = "Server capabilities", body = Capabilities),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
-async fn capabilities(Extension(root): Extension<PreferencesRoot>) -> Json<Capabilities> {
+async fn capabilities(
+    Extension(root): Extension<PreferencesRoot>,
+    Extension(source): Extension<SettingsSource>,
+) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
         server_build_id: BUILD_ID.into(),
         supported_features: OPERATIONS
             .iter()
             .filter(|(path, _)| *path != WEB_SETTINGS || root.available())
+            .filter(|(path, _)| *path != SETTING_VALUE || source.trial_enabled())
             .map(|(_, name)| (*name).to_owned())
             .collect(),
     })
@@ -72,6 +77,14 @@ async fn response_headers(mut request: Request, next: Next) -> Response {
         .or_insert(HeaderValue::from_static("no-store"));
     response.headers_mut().insert("x-request-id", id.0.into());
     response
+}
+
+fn invalid_json(id: RequestId, error: axum::extract::rejection::JsonRejection) -> Response {
+    let status = match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    failure(id, status, ErrorCode::InvalidRequest)
 }
 
 fn failure(id: RequestId, status: StatusCode, code: ErrorCode) -> Response {
@@ -126,6 +139,7 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    patch SETTING_VALUE => update_setting: Maintenance,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
     get JOBS => list_jobs: Read,
@@ -147,14 +161,17 @@ pub fn router_with_services(
     access: Access,
     jobs: JobStore,
     data_root: Option<std::path::PathBuf>,
-    params: Option<(std::path::PathBuf, String)>,
+    params: Option<SettingsRoot>,
     telemetry: crate::telemetry::Telemetry,
 ) -> Router {
     api(access.clone())
         .layer(DefaultBodyLimit::max(4096))
         .merge(static_files::routes(&access))
         .layer(Extension(PreferencesRoot(data_root)))
-        .layer(Extension(SettingsSource(params)))
+        .layer(Extension(SettingsSource {
+            root: params,
+            access,
+        }))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

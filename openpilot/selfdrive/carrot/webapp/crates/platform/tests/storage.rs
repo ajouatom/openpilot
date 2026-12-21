@@ -1,6 +1,9 @@
 #![cfg(unix)]
 
-use carrot_platform::{Params, ReadError, UploadKey, VehicleContext, WebSettings};
+use carrot_platform::{
+    BRIGHTNESS_KEY, Params, ReadError, UploadKey, VehicleContext, WebSettings, WriteError,
+};
+use rustix::fs::{FlockOperation, flock};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -49,6 +52,121 @@ fn follows_the_native_params_directory_link_and_rereads_keys() {
         Ok(false)
     );
     assert!(!root.0.join(".lock").exists());
+}
+
+#[test]
+fn brightness_replaces_the_native_file_and_versions_same_value_replacements() {
+    let root = TempRoot::new();
+    let values = root.0.join(".tmp_ABC123");
+    fs::create_dir(&values).unwrap();
+    symlink(&values, root.0.join("d")).unwrap();
+    let file = values.join(BRIGHTNESS_KEY);
+    fs::write(&file, "37").unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    let previous = params.brightness().unwrap();
+    assert_eq!(previous.value, 37);
+    assert!(!root.0.join(".lock").exists());
+
+    // A native writer has committed the same bytes since the client's read.
+    let temp = root.0.join("native");
+    fs::write(&temp, "37").unwrap();
+    fs::rename(temp, &file).unwrap();
+    let current = params.brightness().unwrap();
+    assert_ne!(previous.version, current.version);
+    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65, || true);
+    assert_eq!(update(&previous.version), Err(WriteError::Conflict));
+    assert_eq!(params.brightness().unwrap(), current);
+
+    let original = fs::File::open(&file).unwrap();
+    let saved = update(&current.version).unwrap();
+    assert_ne!(
+        original.metadata().unwrap().ino(),
+        file.metadata().unwrap().ino()
+    );
+    assert_eq!(file.metadata().unwrap().mode() & 0o077, 0);
+    assert_eq!(fs::read_to_string(file).unwrap(), "65");
+    assert_eq!(saved.value, 65);
+    assert_eq!(params.brightness(), Ok(saved));
+    assert_eq!(fs::read_dir(values).unwrap().count(), 1);
+}
+
+#[test]
+fn brightness_rechecks_permission_at_commit_and_respects_native_lock() {
+    let root = TempRoot::new();
+    let values = root.0.join("d");
+    fs::create_dir(&values).unwrap();
+    fs::write(values.join(BRIGHTNESS_KEY), "60").unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    let before = params.brightness().unwrap();
+    let first = std::cell::Cell::new(true);
+    assert_eq!(
+        Params::update_brightness(&root.0, "d", &before.version, 80, || first.replace(false)),
+        Err(WriteError::Forbidden)
+    );
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 2); // d and .lock
+    let lock = fs::File::open(root.0.join(".lock")).unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+    assert_eq!(
+        Params::update_brightness(&root.0, "d", &before.version, 80, || true),
+        Err(WriteError::Unavailable)
+    );
+    assert_eq!(params.brightness(), Ok(before));
+}
+
+#[test]
+fn brightness_never_initializes_missing_or_replaces_invalid_or_linked_values() {
+    let root = TempRoot::new();
+    let values = root.0.join("d");
+    fs::create_dir(&values).unwrap();
+    let file = values.join(BRIGHTNESS_KEY);
+    let update = |version: &str| Params::update_brightness(&root.0, "d", version, 65, || true);
+    assert_eq!(update("missing"), Err(WriteError::Unavailable));
+    assert!(!file.exists());
+    fs::write(&file, "101").unwrap();
+    assert_eq!(update("invalid"), Err(WriteError::Unavailable));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "101");
+    let other = root.0.join("other");
+    fs::write(&other, "80").unwrap();
+    fs::remove_file(&file).unwrap();
+    symlink(&other, &file).unwrap();
+    assert_eq!(update("linked"), Err(WriteError::Unavailable));
+    assert!(file.is_symlink());
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, "20").unwrap();
+    let before = Params::open(&root.0, "d").unwrap().brightness().unwrap();
+    fs::remove_file(root.0.join(".lock")).unwrap();
+    symlink(&other, root.0.join(".lock")).unwrap();
+    assert_eq!(update(&before.version), Err(WriteError::Unavailable));
+    assert_eq!(fs::read_to_string(file).unwrap(), "20");
+    assert_eq!(fs::read_to_string(other).unwrap(), "80");
+}
+
+#[test]
+fn concurrent_brightness_updates_have_one_winner_per_version() {
+    let root = TempRoot::new();
+    fs::create_dir(root.0.join("d")).unwrap();
+    fs::write(root.0.join("d").join(BRIGHTNESS_KEY), "60").unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    let before = params.brightness().unwrap();
+    let start = std::sync::Barrier::new(2);
+    let update = |value| {
+        start.wait();
+        Params::update_brightness(&root.0, "d", &before.version, value, || true)
+    };
+    let (winner, loser) = std::thread::scope(|scope| {
+        let other = scope.spawn(|| update(0));
+        let local = update(100);
+        match (local, other.join().unwrap()) {
+            (Ok(saved), Err(error)) | (Err(error), Ok(saved)) => (saved, error),
+            results => panic!("expected one successful write, got {results:?}"),
+        }
+    });
+    assert!(matches!(
+        loser,
+        WriteError::Conflict | WriteError::Unavailable
+    ));
+    assert!(matches!(winner.value, 0 | 100));
+    assert_eq!(params.brightness(), Ok(winner));
 }
 
 #[test]
@@ -246,6 +364,15 @@ fn permission_errors_are_distinct_from_missing_data() {
     }
     let params = Params::open(&root.0, "d").unwrap();
     assert_eq!(params.is_metric(), Err(ReadError::PermissionDenied));
+    let values = root.0.join("d");
+    fs::write(values.join(BRIGHTNESS_KEY), "60").unwrap();
+    let before = params.brightness().unwrap();
+    fs::set_permissions(&values, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = Params::update_brightness(&root.0, "d", &before.version, 80, || true);
+    fs::set_permissions(&values, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(result, Err(WriteError::Unavailable));
+    assert_eq!(params.brightness(), Ok(before));
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 3); // d, state and .lock
     assert_eq!(
         WebSettings::read(&root.0).err(),
         Some(ReadError::PermissionDenied)

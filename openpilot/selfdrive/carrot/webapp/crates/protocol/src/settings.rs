@@ -14,6 +14,28 @@ pub struct SettingsSnapshot {
     pub categories: Vec<SettingCategory>,
     pub items: BTreeMap<String, SettingItem>,
     pub values: BTreeMap<String, SettingValue>,
+    /// Only editable values have a version. Omitted on a read-only host.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(required = false))]
+    pub versions: BTreeMap<String, String>,
+}
+
+/// A single conditional update. The server selects the allowed keys.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingPatch {
+    pub name: String,
+    pub expected_version: String,
+    pub value: i64,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SavedSetting {
+    pub name: String,
+    pub value: i64,
+    pub version: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

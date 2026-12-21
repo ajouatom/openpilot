@@ -2,6 +2,7 @@ import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
 export { updatePreferences } from './preferences.ts';
+export { updateSetting } from './settings.ts';
 export { connectStream, expireStream, reduceStream, type StreamState, type StreamTopic } from './stream.ts';
 export type { operations, paths } from './schema.ts';
 export type StreamFrame = components['schemas']['StreamFrame'];

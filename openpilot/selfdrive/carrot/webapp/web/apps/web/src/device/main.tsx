@@ -88,7 +88,7 @@ function DeviceApp() {
             }>{parent =>
               <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
             }</Show>
-          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} />}</Show>
+          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading()} connectedLabel={connectionLabel()} />
           <Show when={loading()}>

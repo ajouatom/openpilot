@@ -119,6 +119,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Replace one versioned display setting and return its verified stored value. */
+        patch: operations["update_setting"];
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -252,6 +269,12 @@ export interface components {
             packVoltage?: number | null;
             tires: components["schemas"]["Tire"][];
         };
+        SavedSetting: {
+            name: string;
+            /** Format: int64 */
+            value: number;
+            version: string;
+        };
         SettingCategory: {
             groups: components["schemas"]["SettingGroup"][];
             id: string;
@@ -271,6 +294,13 @@ export interface components {
             en: string[];
             ko: string[];
             zh: string[];
+        };
+        /** @description A single conditional update. The server selects the allowed keys. */
+        SettingPatch: {
+            expected_version: string;
+            name: string;
+            /** Format: int64 */
+            value: number;
         };
         SettingSection: {
             id: string;
@@ -309,6 +339,10 @@ export interface components {
                 [key: string]: components["schemas"]["SettingValue"];
             };
             vehicle_brand: string | null;
+            /** @description Only editable values have a version. Omitted on a read-only host. */
+            versions?: {
+                [key: string]: string;
+            };
         };
         SettingText: {
             en: string;
@@ -594,13 +628,55 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Read-only settings snapshot */
+            /** @description Settings and available edit versions */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_setting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingPatch"];
+            };
+        };
+        responses: {
+            /** @description Re-read setting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSetting"];
+                };
+            };
+            /** @description Stale version. Read the snapshot again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

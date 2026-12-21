@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
-import { supportsFeature, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import type { SaveSetting } from './NumberEditor';
 
 const path = '/api/v1/settings/snapshot' satisfies keyof paths;
 type Status = 'settingsLoading' | 'settingsFailed' | 'settingsUnsupported';
@@ -15,6 +16,9 @@ function validSnapshot(data: SettingsSnapshot) {
       && (!item.options || [item.options.ko, item.options.en, item.options.zh]
         .every(list => Array.isArray(list) && list.every(label => typeof label === 'string')));
   };
+  if (data.versions !== undefined && (!data.versions || typeof data.versions !== 'object' || Array.isArray(data.versions)
+    || !Object.entries(data.versions).every(([name, version]) => validItem(name)
+      && typeof version === 'string' && !!version && Number.isSafeInteger(data.values[name])))) return false;
   return (typeof data.is_metric === 'boolean' || data.is_metric === null)
     && Object.values(data.values).every(validValue)
     && data.categories.every(c => text(c.labels) && c.groups.every(g => text(g.labels)
@@ -37,6 +41,31 @@ export function createSettingsSource(wanted: () => boolean) {
   const [snapshot, setSnapshot] = createSignal<SettingsSnapshot>();
   const [status, setStatus] = createSignal<Status>();
   const active = createMemo(wanted);
+  let visit: AbortController | undefined;
+  let writing: ReturnType<typeof updateSetting> | undefined;
+
+  async function refresh(controller: AbortController) {
+    // A quick return to Settings must not race a write already sent on the previous visit.
+    if (writing) await writing;
+    if (controller !== visit) return;
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const data = await readSettings(controller.signal);
+      if (controller !== visit) return;
+      if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
+      setSnapshot(data);
+      setStatus(undefined);
+      return data;
+    } catch {
+      if (controller === visit) {
+        setSnapshot(undefined);
+        setStatus('settingsFailed');
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   createEffect(() => active() && capabilities(), features => {
     setSnapshot(undefined);
     setStatus(undefined);
@@ -45,22 +74,26 @@ export function createSettingsSource(wanted: () => boolean) {
       setStatus('settingsUnsupported');
       return;
     }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    let disposed = false;
+    const controller = visit = new AbortController();
     setStatus('settingsLoading');
-    void readSettings(controller.signal).then(data => {
-      if (disposed) return;
-      setSnapshot(data);
-      setStatus(undefined);
-    }, () => {
-      if (!disposed) setStatus('settingsFailed');
-    }).finally(() => clearTimeout(timeout));
+    void refresh(controller);
     return () => {
-      disposed = true;
-      clearTimeout(timeout);
+      visit = undefined;
       controller.abort();
     };
   });
-  return { setCapabilities, snapshot, status };
+
+  const save: SaveSetting = async (name, value, version) => {
+    const controller = visit;
+    if (!controller || writing || snapshot()?.versions?.[name] !== version) return 'failed';
+    writing = updateSetting({ name, value, expected_version: version });
+    const result = await writing;
+    writing = undefined;
+    const data = await refresh(controller);
+    if (!data) return 'unknown';
+    if (typeof result === 'string') return result;
+    if (!data.versions?.[name]) return 'unknown';
+    return data.versions[name] === result.version && data.values[name] === value ? 'saved' : 'conflict';
+  };
+  return { setCapabilities, snapshot, status, save };
 }

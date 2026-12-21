@@ -311,6 +311,17 @@
     gap: var(--cw-space-2);
   }
 
+  .app-prefs-group__actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cw-space-3);
+  }
+
+  .app-prefs-group__actions ~ [role="status"] {
+    min-block-size: 1lh;
+  }
+
   .app-prefs-group__label {
     color: var(--cw-fg-muted);
     font-size: var(--cw-text-size-xs);

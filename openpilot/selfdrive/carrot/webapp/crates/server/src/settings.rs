@@ -175,11 +175,12 @@ pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsS
         categories,
         items,
         values: BTreeMap::new(),
+        versions: BTreeMap::new(),
     })
 }
 
 #[cfg(unix)]
-pub(crate) fn read(params: &carrot_platform::Params) -> Option<SettingsSnapshot> {
+pub(crate) fn read(params: &carrot_platform::Params, editable: bool) -> Option<SettingsSnapshot> {
     let vehicle = params.vehicle_context();
     let mut result = snapshot(
         vehicle.brand,
@@ -189,6 +190,15 @@ pub(crate) fn read(params: &carrot_platform::Params) -> Option<SettingsSnapshot>
     result.is_metric = params.is_metric().ok();
     for (name, item) in &result.items {
         let spec = &item.spec;
+        if editable && name == carrot_platform::BRIGHTNESS_KEY {
+            if let Ok(current) = params.brightness() {
+                result
+                    .values
+                    .insert(name.clone(), SettingValue::Number(current.value.into()));
+                result.versions.insert(name.clone(), current.version);
+            }
+            continue;
+        }
         let value = match spec.default {
             SettingValue::Text(_) => params.setting_text(name).ok().map(SettingValue::Text),
             SettingValue::Number(default) => params.setting_int(name).ok().and_then(|raw| {
@@ -214,6 +224,28 @@ pub(crate) fn read(params: &carrot_platform::Params) -> Option<SettingsSnapshot>
         }
     }
     Some(result)
+}
+
+#[cfg(unix)]
+pub(crate) fn brightness_value(params: &carrot_platform::Params, value: i64) -> Option<u8> {
+    let def = CATALOG
+        .as_ref()
+        .ok()?
+        .params
+        .iter()
+        .find(|p| p.name == carrot_platform::BRIGHTNESS_KEY)?;
+    let vehicle = params.vehicle_context();
+    let spec = &def.spec;
+    let (min, max) = (spec.min?, spec.max?);
+    // The UI increments by unit. A value previously saved by another client
+    // may be anywhere in the integer range and must remain restorable.
+    if !def.visible(&vehicle.brand, vehicle.ray_pedal_control)
+        || !matches!(spec.default, SettingValue::Number(_))
+        || !(min..=max).contains(&value)
+    {
+        return None;
+    }
+    value.try_into().ok()
 }
 
 #[cfg(test)]

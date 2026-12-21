@@ -20,8 +20,13 @@ const itemHref = (href: string, name: string) => href + '&item=' + name;
 function itemTitle(item: Item, name: string, locale: Locale) {
   const title = item.title[lang(locale)].trim() || name;
   // Some catalog titles still end in the raw default. Never present it as the device value.
-  const suffix = '(' + item.default + ')';
+  const suffix = '(' + item.default + (item.display_unit === 'percent' ? '%' : '') + ')';
   return title.endsWith(suffix) ? title.slice(0, -suffix.length).trimEnd() || name : title;
+}
+
+export function zeroLabel(item: Item, name: string, locale: Locale) {
+  // Older catalogs only describe the brightness sensor's automatic mode in prose.
+  return item.zero_label?.[lang(locale)] || (name === 'ShowCustomBrightness' ? copy[locale].auto : undefined);
 }
 
 export function settingValue(
@@ -37,7 +42,8 @@ export function settingValue(
   }
   const item = snapshot.items[name];
   const key = lang(locale);
-  if (value === 0 && item.zero_label?.[key]) return item.zero_label[key];
+  const zero = value === 0 && zeroLabel(item, name, locale);
+  if (zero) return zero;
   const step = item.unit && item.unit > 0 ? item.unit : 1;
   if (item.options) return item.options[key][(value - (item.min ?? 0)) / step] || String(value);
   if (item.control === 'toggle' || (item.min === 0 && item.max === 1)) {

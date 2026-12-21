@@ -201,11 +201,60 @@
         "operationId": "settings_snapshot",
         "responses": {
           "200": {
-            "description": "Read-only settings snapshot",
+            "description": "Settings and available edit versions",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SettingsSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/value": {
+      "patch": {
+        "tags": [],
+        "summary": "Replace one versioned display setting and return its verified stored value.",
+        "operationId": "update_setting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Re-read setting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSetting"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version. Read the snapshot again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -682,6 +731,26 @@
         ],
         "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
       },
+      "SavedSetting": {
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "SettingCategory": {
         "type": "object",
         "required": [
@@ -780,6 +849,28 @@
             }
           }
         }
+      },
+      "SettingPatch": {
+        "type": "object",
+        "description": "A single conditional update. The server selects the allowed keys.",
+        "required": [
+          "name",
+          "expected_version",
+          "value"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "SettingSection": {
         "type": "object",
@@ -1000,6 +1091,16 @@
               "string",
               "null"
             ]
+          },
+          "versions": {
+            "type": "object",
+            "description": "Only editable values have a version. Omitted on a read-only host.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

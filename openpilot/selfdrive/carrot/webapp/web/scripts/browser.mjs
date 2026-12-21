@@ -1,5 +1,5 @@
 // Serve packaged device pages and the catalog directly from Rust. The harness
-// supplies demo files, failure responses and one synthetic device reading.
+// supplies demo files, failure responses and synthetic device settings.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -12,6 +12,7 @@ import { stageStatic } from '../../deploy/static.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
+import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
 const win = process.platform === 'win32';
@@ -62,9 +63,23 @@ try {
     let state = 'real';
     let checks = 0;
     let snapshots = 0;
+    const brightness = { name: 'ShowCustomBrightness', value: 37, writes: 0, response: 'ok' };
+    const version = () => brightness.writes.toString(16).padStart(16, '0');
     await page.route('**/*', async route => {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
+      if (state === 'trial' && origin === base && pathname === '/api/v1/settings/value' && request.method() === 'PATCH') {
+        const { value } = request.postDataJSON();
+        assert.deepEqual(request.postDataJSON(), { name: brightness.name, value, expected_version: version() });
+        brightness.writes++;
+        if (brightness.response === 'conflict') {
+          brightness.value = 50;
+          return route.fulfill({ status: 409 });
+        }
+        brightness.value = value;
+        if (brightness.response === 'lost') return route.abort();
+        return route.fulfill({ json: { name: brightness.name, value, version: version() } });
+      }
       if (origin === base && request.method() === 'GET') {
         if (files.has(pathname)) return route.fulfill({ path: files.get(pathname) });
         if (pathname === '/api/v1/capabilities' && !request.frame().url().includes('/dist/')) {
@@ -72,6 +87,11 @@ try {
           assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
           if (state === 'offline') return route.fulfill({ status: 503 });
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
+          if (state === 'trial') {
+            const data = await (await route.fetch()).json();
+            data.supported_features.push('update_setting');
+            return route.fulfill({ json: data });
+          }
           if (state === 'unsupported') {
             const data = await (await route.fetch()).json();
             return route.fulfill({ json: { ...data, supported_features: ['capabilities'] } });
@@ -81,6 +101,12 @@ try {
         if (pathname === '/api/v1/settings/snapshot' && !request.frame().url().includes('/dist/')) {
           snapshots++;
           if (state === 'missing') return route.fulfill({ status: 503 });
+          if (state === 'trial') {
+            const data = await (await route.fetch()).json();
+            data.values[brightness.name] = brightness.value;
+            data.versions = { [brightness.name]: version() };
+            return route.fulfill({ json: data });
+          }
           if (state !== 'imperial') return route.continue();
           const response = await route.fetch();
           const data = await response.json();
@@ -263,6 +289,44 @@ try {
     await retrySettings.click();
     await checkPage('main dd');
     assert.equal(await page.locator('main dd').first().innerText(), '49.71 mph');
+    assert.equal(await page.locator('main .cw-number-field').count(), 0);
+    state = 'trial';
+    await page.goto(base + '/settings/DISPLAY?group=DISP_BRIGHT&item=' + brightness.name);
+    const save = page.locator('main [role=group] > .cw-btn--primary');
+    const increment = page.locator('main .cw-number-field__btn').last();
+    const current = page.locator('main dd').first();
+    const labels = settingsCopy[await page.locator('html').getAttribute('lang')];
+    const saved = async (value, outcome = 'saved') => {
+      await current.filter({ hasText: value + '%' }).waitFor();
+      await page.locator('main .app-prefs-group [role=status]').filter({ hasText: labels[outcome] }).waitFor();
+      assert.ok(await save.isDisabled());
+    };
+    await checkPage('main .cw-number-field');
+    assert.ok(await save.isDisabled());
+    await increment.click();
+    assert.equal(await current.innerText(), '37%');
+    assert.equal(brightness.writes, 0);
+    await save.click();
+    await saved(42);
+    await checkAccessibility();
+    if (process.env.CARROT_SCREENSHOTS) {
+      await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'brightness-' + width + '.png') });
+    }
+    await page.locator('main .cw-number-field__value').click();
+    await dialog.locator('input').fill('37');
+    await dialog.locator('.cw-dialog__foot .cw-btn--primary').click();
+    await save.click();
+    await saved(37);
+    assert.equal(brightness.writes, 2);
+    if (width === 320) {
+      for (const [mode, expected] of [['conflict', 50], ['lost', 55]]) {
+        brightness.response = mode;
+        await increment.click();
+        await save.click();
+        await saved(expected, mode === 'lost' ? 'unknown' : 'conflict');
+      }
+      assert.equal(brightness.writes, 4);
+    }
     state = 'real';
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
@@ -284,7 +348,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, search, history, focus and axe passed');
   }
 } finally {
   lines.close();
