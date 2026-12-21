@@ -71,32 +71,14 @@ fn failure(error: &str) -> Value {
 }
 
 fn branches(config: &Config) -> Result<Value, Error> {
-    let fetched = match repo_update::capture(config, &["git", "fetch", "--all", "--prune"], 180) {
+    let (current, listed) = match repo_update::branch_refs(config) {
         Ok(result) => result,
         Err(repo_update::Failure::Busy(message)) => return Ok(failure(&format!("{message}\n"))),
+        Err(repo_update::Failure::Runtime(Error::Source(message))) => return Ok(failure(&message)),
         Err(repo_update::Failure::Runtime(error)) => return Err(error),
     };
-    if fetched.code != 0 {
-        return Ok(failure(&fetched.combined()));
-    }
-    let current = process::run(config, &["git", "branch", "--show-current"], 15, None)?.combined();
-    let listed = process::run(
-        config,
-        &[
-            "git",
-            "for-each-ref",
-            "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
-            "refs/heads/",
-            "refs/remotes/",
-        ],
-        30,
-        None,
-    )?;
-    if listed.code != 0 {
-        return Ok(failure(&listed.combined()));
-    }
     let mut branches = Vec::new();
-    for line in git_config::text::lines(&listed.combined()) {
+    for line in git_config::text::lines(&listed) {
         let parts: Vec<_> = line.split('\t').collect();
         let [name, full, ..] = parts.as_slice() else {
             continue;

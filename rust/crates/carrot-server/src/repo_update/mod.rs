@@ -1,4 +1,4 @@
-//! Conservative index.lock recovery from common/repo_update.py and async_process.py.
+//! Conservative recovery for abandoned Git locks.
 mod lookup;
 mod processes;
 
@@ -102,7 +102,15 @@ impl Recovery {
     }
 
     fn recover(&self, lock: &File) -> Result<bool, Failure> {
-        let path = lookup::index_path(&self.repository, lock)?;
+        let mut removed = false;
+        for name in ["index.lock", "shallow.lock"] {
+            removed |= self.recover_lock(lock, name)?;
+        }
+        Ok(removed)
+    }
+
+    fn recover_lock(&self, lock: &File, name: &str) -> Result<bool, Failure> {
+        let path = lookup::lock_path(&self.repository, lock, name)?;
         let inspect = || match fs::symlink_metadata(&path) {
             Ok(metadata) => Ok(Some(metadata)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -112,18 +120,18 @@ impl Recovery {
             return Ok(false);
         };
         if !before.file_type().is_file() {
-            return Err(Failure::Busy(
-                "Git index lock is not a regular file; manual inspection required.".into(),
-            ));
+            return Err(Failure::Busy(format!(
+                "Git {name} is not a regular file; manual inspection required."
+            )));
         }
         let mtime = before.mtime().to_f64().unwrap_or(f64::INFINITY)
             + before.mtime_nsec().to_f64().unwrap_or(0.) / 1_000_000_000.;
         if (self.inspection.now)() - mtime < 60.
             || processes::git_running(&self.inspection.proc_root)?
         {
-            return Err(Failure::Busy(
-                "Git index is in use; waiting before retrying.".into(),
-            ));
+            return Err(Failure::Busy(format!(
+                "Git {name} is in use; waiting before retrying."
+            )));
         }
         (self.inspection.pause)(Duration::from_millis(100))?;
         let Some(after) = inspect()? else {
@@ -132,12 +140,12 @@ impl Recovery {
         if identity(&before) != identity(&after)
             || processes::git_running(&self.inspection.proc_root)?
         {
-            return Err(Failure::Busy(
-                "Git index lock changed or Git is running; retry later.".into(),
-            ));
+            return Err(Failure::Busy(format!(
+                "Git {name} changed or Git is running; retry later."
+            )));
         }
         fs::remove_file(&path).map_err(|error| crate::state::io_error(error, &path))?;
-        println!("[repo_update] removed abandoned index.lock after checking Git processes");
+        println!("[repo_update] removed abandoned {name} after checking Git processes");
         Ok(true)
     }
 }

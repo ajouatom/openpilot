@@ -108,9 +108,22 @@ async def _read_status() -> dict[str, Any]:
 
   fetch_rc = 0
   fetch_out = ""
-  if remote and remote_branch:
-    refspec = f"+refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}"
-    fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, refspec], timeout=FETCH_TIMEOUT)
+  advertised = ""
+  if remote and remote != "." and remote_branch:
+    source = f"refs/heads/{remote_branch}"
+    if await _git_text(["rev-parse", "--is-shallow-repository"]) == "true":
+      fetch_rc, fetch_out = await _git(["ls-remote", "--exit-code", "--heads", "--", remote, source], timeout=FETCH_TIMEOUT)
+      if fetch_rc == 0:
+        for line in fetch_out.splitlines():
+          commit, sep, reference = line.partition("\t")
+          if sep and reference == source:
+            advertised = commit
+            break
+        if not advertised:
+          fetch_rc, fetch_out = 1, f"Remote branch {source} is unavailable"
+    else:
+      refspec = f"+{source}:refs/remotes/{remote}/{remote_branch}"
+      fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, refspec], timeout=FETCH_TIMEOUT)
 
   if not upstream:
     return {
@@ -129,14 +142,16 @@ async def _read_status() -> dict[str, Any]:
       "fetch_error": fetch_out if fetch_rc != 0 else "",
     }
 
-  rc, counts = await _git(["rev-list", "--left-right", "--count", f"HEAD...{upstream}"])
-  if rc != 0:
+  compare = f"refs/heads/{remote_branch}" if remote == "." else advertised or upstream
+  rc, counts = await _git(["rev-list", "--left-right", "--count", f"HEAD...{compare}"])
+  if rc != 0 and not advertised:
     return _error_state(counts or "failed to compare git refs", branch=branch, upstream=upstream)
 
-  parts = counts.split()
+  parts = counts.split() if rc == 0 else []
   ahead = int(parts[0]) if len(parts) > 0 and parts[0].isdigit() else 0
-  behind = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-  target_head = await _git_text(["rev-parse", upstream])
+  # A missing advertised tip is at least one incoming commit.
+  behind = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else int(bool(advertised and advertised != head))
+  target_head = advertised or await _git_text(["rev-parse", compare])
 
   return {
     "available": fetch_rc == 0,

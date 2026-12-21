@@ -421,6 +421,15 @@ mod tests {
 
     #[tokio::test]
     async fn preempt_cancels_inflight_git_fetch_and_releases_flock() {
+        preempt_inflight(false).await;
+    }
+
+    #[tokio::test]
+    async fn preempt_cancels_shallow_ls_remote_and_releases_flock() {
+        preempt_inflight(true).await;
+    }
+
+    async fn preempt_inflight(shallow: bool) {
         let launcher = process_child_binary();
         if !launcher.is_file() {
             return;
@@ -455,6 +464,10 @@ mod tests {
         let branch = branch.trim();
         run_git(&work, &["push", "-u", "origin", branch]);
 
+        if shallow {
+            run_git(&work, &["fetch", "--depth=1", "origin", branch]);
+            assert!(work.join(".git/shallow").is_file());
+        }
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(
             &upload_pack,

@@ -18,7 +18,8 @@ cd "$root"
 git cat-file -e "$target^{commit}" 2>/dev/null || git fetch origin "$target"
 # A branch picked by name follows the remote, as carrot's own branch change
 # does (checkout -B b origin/b); the local copy of a branch left earlier is old.
-if [[ -n $branch && $target != HEAD ]] &&
+# Fully qualified refs from recovery already identify the selected checkout.
+if [[ -n $branch && $target != HEAD && $target != refs/* ]] &&
   remote=$(git rev-parse -q --verify "refs/remotes/origin/$branch^{commit}") &&
   [[ $(git rev-parse "$target^{commit}") == $(git rev-parse -q --verify "refs/heads/$branch^{commit}") ]]; then
   target=$remote
@@ -28,5 +29,5 @@ if [[ -n $branch ]]; then
 elif [[ $mode == detach ]]; then
   git switch --detach "$target"
 else
-  git merge --ff-only "$target"
+  git --no-replace-objects merge --ff-only --no-autostash -- "$target"
 fi

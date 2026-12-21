@@ -94,8 +94,46 @@ impl Context<'_> {
             branch = self.text(&["rev-parse", "--short", "HEAD"]).await?;
         }
         let tracking = self.tracking(&branch).await?;
-        let (fetch_code, fetch_output) =
-            if !tracking.remote.is_empty() && !tracking.branch.is_empty() {
+        let shallow = self.text(&["rev-parse", "--is-shallow-repository"]).await? == "true";
+        let mut advertised = None;
+        let (fetch_code, fetch_output) = if tracking.remote == "." {
+            (0, String::new())
+        } else if !tracking.remote.is_empty() && !tracking.branch.is_empty() {
+            if shallow {
+                let source = format!("refs/heads/{}", tracking.branch);
+                let (code, output) = self
+                    .git(
+                        &[
+                            "ls-remote",
+                            "--exit-code",
+                            "--heads",
+                            "--",
+                            &tracking.remote,
+                            &source,
+                        ],
+                        FETCH_TIMEOUT,
+                    )
+                    .await?;
+                if code == 0 {
+                    advertised = output
+                        .lines()
+                        .filter_map(|line| line.split_once('\t'))
+                        .find(|(_, reference)| *reference == source)
+                        .map(|(commit, _)| commit.to_owned());
+                }
+                if advertised.is_some() {
+                    (0, String::new())
+                } else {
+                    (
+                        1,
+                        if output.is_empty() {
+                            format!("Remote branch {source} is unavailable")
+                        } else {
+                            output
+                        },
+                    )
+                }
+            } else {
                 let refspec = format!(
                     "+refs/heads/{}:refs/remotes/{}/{}",
                     tracking.branch, tracking.remote, tracking.branch
@@ -105,9 +143,10 @@ impl Context<'_> {
                     FETCH_TIMEOUT,
                 )
                 .await?
-            } else {
-                (0, String::new())
-            };
+            }
+        } else {
+            (0, String::new())
+        };
         if tracking.upstream.is_empty() {
             let mut status = Status::error("no upstream branch", (self.service.now)())?;
             status.state = State::NoUpstream;
@@ -124,14 +163,20 @@ impl Context<'_> {
             });
             return Ok(status);
         }
-        let range = format!("HEAD...{}", tracking.upstream);
+        let local_ref = format!("refs/heads/{}", tracking.branch);
+        let compare = if tracking.remote == "." {
+            &local_ref
+        } else {
+            advertised.as_ref().unwrap_or(&tracking.upstream)
+        };
+        let range = format!("HEAD...{compare}");
         let (code, counts) = self
             .git(
                 &["rev-list", "--left-right", "--count", &range],
                 GIT_TIMEOUT,
             )
             .await?;
-        if code != 0 {
+        if code != 0 && advertised.is_none() {
             let mut status = Status::error(
                 if counts.is_empty() {
                     "failed to compare git refs"
@@ -152,8 +197,15 @@ impl Context<'_> {
         let behind = counts
             .next()
             .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let target = self.text(&["rev-parse", &tracking.upstream]).await?;
+            // An advertised tip absent from the clone is at least one
+            // incoming commit. The pull resolves its actual ancestry.
+            .unwrap_or_else(|| {
+                u64::from(advertised.as_ref().is_some_and(|target| target != &head))
+            });
+        let target = match advertised {
+            Some(target) => target,
+            None => self.text(&["rev-parse", compare]).await?,
+        };
         let mut status = Status::error(
             if fetch_code != 0 {
                 fetch_output

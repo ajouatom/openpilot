@@ -98,6 +98,7 @@ def test_valid_differently_named_upstream_and_non_origin_remote_are_preserved(tm
   assert rc == 0, output
   assert git(device, "rev-parse", "--abbrev-ref", "@{upstream}") == "my-fork/carrot-wip"
   assert git(device, "branch", "--show-current") == "my-local-branch"
+  assert git(device, "config", "--get-all", "remote.my-fork.fetch") == "+refs/heads/carrot-wip:refs/remotes/my-fork/carrot-wip"
   before = (device / ".git/config").read_bytes()
   rc, output = repair_git_config(str(device))
   assert rc == 0, output
@@ -379,7 +380,7 @@ def test_pull_applies_only_selected_model_despite_multiple_fetch_heads(web_dispa
   assert git(device, "branch", "--show-current") == "carrot-wip"
   assert git(device, "config", "--get-all", "branch.carrot-wip.merge") == "refs/heads/carrot-wip"
   assert not (device / "other-model.txt").exists()
-  assert ["git", "merge", "--ff-only", expected] in commands
+  assert ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", expected] in commands
 
 
 def test_ambiguous_tracking_without_exact_branch_does_not_guess_model(tmp_path):
@@ -429,7 +430,7 @@ def test_auto_update_repairs_tracking_and_ignores_unrelated_fetch(web_dispatcher
   assert events == ["pulling", "updated"]
   assert git(device, "rev-parse", "HEAD") == expected
   assert not (device / "other-model.txt").exists()
-  assert ["git", "merge", "--ff-only", expected] in commands
+  assert ["git", "--no-replace-objects", "merge", "--ff-only", "--no-autostash", "--", expected] in commands
 
 
 def test_recovery_pull_uses_same_selected_branch_repair(tmp_path, monkeypatch):
@@ -484,4 +485,155 @@ def test_pull_refuses_divergence_without_merging_other_history(web_dispatcher, a
   before = git(device, "rev-parse", "HEAD")
   result = dispatch(dispatcher, api, "git_pull")
   assert not result["ok"], result
+  assert git(device, "rev-parse", "HEAD") == before
+
+
+def test_shallow_pull_deepens_only_tracked_fork_and_device_helper_fast_forwards(tmp_path):
+  seed, remote, device = checkout(tmp_path)
+  git(device, "remote", "rename", "origin", "tuna")
+  git(device, "branch", "-m", "my-local-branch")
+  git(device, "config", "remote.tuna.fetch", "+refs/heads/*:refs/remotes/tuna/*")
+  before = git(device, "rev-parse", "HEAD")
+  git(seed, "branch", "unrelated", before)
+  git(seed, "switch", "unrelated")
+  git(seed, "commit", "--allow-empty", "-qm", "unrelated")
+  unrelated = git(seed, "rev-parse", "HEAD")
+  git(seed, "push", str(remote), "unrelated")
+  git(seed, "switch", "-c", "merged-side", before)
+  git(seed, "commit", "--allow-empty", "-qm", "old side history")
+  old_side = git(seed, "rev-parse", "HEAD")
+  for n in range(25):
+    git(seed, "commit", "--allow-empty", "-qm", f"side commit {n}")
+  git(seed, "switch", "carrot-wip")
+  for n in range(5):
+    git(seed, "commit", "--allow-empty", "-qm", f"remote {n}")
+  git(seed, "merge", "--no-ff", "--no-edit", "merged-side")
+  git(seed, "push", str(remote), "carrot-wip")
+  config = (device / ".git/config").read_bytes()
+  (device / "local.txt").write_text("keep me\n")
+
+  rc, output, target = prepare_git_pull(str(device))
+
+  assert rc == 0, output
+  assert target == git(remote, "rev-parse", "carrot-wip")
+  assert git(device, "--no-replace-objects", "merge-base", "--is-ancestor", before, target) == ""
+  assert git(device, "rev-parse", "HEAD") == before
+  assert git(device, "cat-file", "-e", unrelated, check=False).returncode != 0
+  assert git(device, "cat-file", "-e", old_side, check=False).returncode != 0
+  assert (device / ".git/config").read_bytes() == config
+  helper = Path(__file__).resolve().parents[5] / "rust/tools/device_stage_update.sh"
+  result = subprocess.run(["bash", "-s", "--", "--stage-update", "--root", str(device), "--target", target, "--ff-only"],
+                          input=helper.read_text(), capture_output=True, text=True)
+  assert result.returncode == 0, result.stdout + result.stderr
+  assert git(device, "rev-parse", "HEAD") == target
+  assert git(device, "rev-parse", "--abbrev-ref", "@{upstream}") == "tuna/carrot-wip"
+  assert (device / "local.txt").read_text() == "keep me\n"
+
+
+def test_shallow_pull_rejects_rewritten_tip_even_if_remote_has_old_head(tmp_path):
+  seed, remote, device = checkout(tmp_path)
+  before = git(device, "rev-parse", "HEAD")
+  original_tracking = git(device, "rev-parse", "@{upstream}")
+  git(seed, "push", str(remote), "carrot-wip:refs/heads/retains-old-head")
+  tree = git(remote, "rev-parse", "HEAD^{tree}")
+  replacement = git(remote, "-c", "user.name=Git repair test", "-c", "user.email=test@example.invalid",
+                    "commit-tree", tree, "-m", "rewritten branch")
+  git(remote, "update-ref", "refs/heads/carrot-wip", replacement)
+  git(device, "branch", "local-work")
+  (device / "version.txt").write_text("keep local edit\n")
+
+  rc, output, target = prepare_git_pull(str(device))
+
+  assert rc != 0 and not target, output
+  assert "Cannot fast-forward" in output
+  assert git(device, "rev-parse", "HEAD") == before
+  assert git(device, "rev-parse", "local-work") == before
+  assert git(device, "rev-parse", "@{upstream}") == original_tracking
+  assert (device / "version.txt").read_text() == "keep local edit\n"
+
+
+def test_shallow_pull_stops_at_the_history_limit_across_retries(tmp_path):
+  seed, remote, device = checkout(tmp_path)
+  head = git(device, "rev-parse", "HEAD")
+  for n in range(70):
+    git(seed, "commit", "--allow-empty", "-qm", f"commit {n}")
+  git(seed, "push", str(remote), "carrot-wip")
+  tip = git(remote, "rev-parse", "carrot-wip")
+
+  for _ in range(2):
+    rc, output, target = prepare_git_pull(str(device))
+    assert rc != 0 and not target, output
+    assert "shallow history limit" in output
+    assert git(device, "rev-list", "--first-parent", "--count", tip) == "65"
+    assert git(device, "rev-parse", "HEAD") == head
+
+
+def test_shallow_status_reads_tracking_tip_without_downloading_it(tmp_path, monkeypatch):
+  from openpilot.selfdrive.carrot.server.services import git_status
+
+  _, remote, device = checkout(tmp_path)
+  git(device, "remote", "rename", "origin", "tuna")
+  monkeypatch.setattr(git_status, "REPO_DIR", str(device))
+  tip = git(remote, "rev-parse", "carrot-wip")
+  before = git(device, "rev-parse", "HEAD")
+
+  status = asyncio.run(git_status._read_status())
+
+  assert status["state"] == "ok"
+  assert status["upstream"] == "tuna/carrot-wip"
+  assert status["head"] == before and status["target_head"] == tip
+  assert status["behind"] == 1
+  assert git(device, "rev-parse", "@{upstream}") == before
+  assert git(device, "cat-file", "-e", tip, check=False).returncode != 0
+
+
+@pytest.mark.parametrize("api", ["job", "sync", "auto", "recovery", "device"])
+def test_pull_preserves_conflicting_index_and_worktree(web_dispatcher, api, monkeypatch):
+  from openpilot.selfdrive.carrot.server.services import auto_update, git_config
+
+  dispatcher, device, commands = web_dispatcher
+  before = git(device, "rev-parse", "HEAD")
+  git(device, "config", "merge.autoStash", "true")
+  (device / "version.txt").write_text("staged edit\n")
+  git(device, "add", "version.txt")
+  (device / "version.txt").write_text("unstaged edit\n")
+  (device / "private.txt").write_text("local file\n")
+
+  if api in ("job", "sync"):
+    assert not dispatch(dispatcher, api, "git_pull")["ok"]
+  elif api == "recovery":
+    monkeypatch.chdir(device)
+    assert git_config.main() != 0
+  else:
+    rc, output, target = prepare_git_pull(str(device))
+    assert rc == 0, output
+    if api == "auto":
+      monkeypatch.setattr(auto_update, "REPO_DIR", str(device))
+      monkeypatch.setattr(auto_update, "read_auto_update_state", dict)
+      monkeypatch.setattr(auto_update, "write_auto_update_event", lambda status, **fields: {"status": status})
+      errors = []
+      monkeypatch.setattr(auto_update, "_record_error", lambda code, *args, **kwargs: errors.append(code))
+      assert asyncio.run(auto_update._run_git_pull(target)) == (False, False, "")
+      assert errors == ["pull_failed"]
+    else:
+      helper = Path(__file__).resolve().parents[5] / "rust/tools/device_stage_update.sh"
+      result = subprocess.run(["bash", str(helper), "--root", str(device), "--target", target, "--ff-only"], capture_output=True)
+      assert result.returncode != 0
+
+  assert not any(cmd[:2] == ["git", "reset"] for cmd in commands)
+  assert git(device, "rev-parse", "HEAD") == before
+  assert git(device, "show", ":version.txt") == "staged edit"
+  assert (device / "version.txt").read_text() == "unstaged edit\n"
+  assert (device / "private.txt").read_text() == "local file\n"
+  assert git(device, "stash", "list") == ""
+
+
+def test_device_checkout_honors_explicit_local_ref(tmp_path):
+  _, remote, device = checkout(tmp_path)
+  before = git(device, "rev-parse", "HEAD")
+  git(device, "branch", "local-work")
+  git(device, "fetch", remote.as_uri(), "refs/heads/carrot-wip:refs/remotes/origin/local-work")
+  helper = Path(__file__).resolve().parents[5] / "rust/tools/device_stage_update.sh"
+  subprocess.run(["bash", str(helper), "--root", str(device), "--target", "refs/heads/local-work", "--branch", "local-work"], check=True)
+  assert git(device, "branch", "--show-current") == "local-work"
   assert git(device, "rev-parse", "HEAD") == before
