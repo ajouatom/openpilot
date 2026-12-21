@@ -1,4 +1,5 @@
 import errno
+import zlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -8,6 +9,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'third_party/jetlink'))
 from jetlink import protocol as P, request_chunks as C
 from jetlink.transport.base import LinkError, LinkTimeout, Message, StreamTransport
+
+
+def test_receiver_checksum_matches_zlib_for_all_tails_and_fallback(monkeypatch):
+  import ctypes
+  data = bytearray(range(256)) * 2048
+  def unavailable(*args):
+    raise OSError()
+
+  for force_fallback in (False, True):
+    if force_fallback:
+      monkeypatch.setattr(ctypes, 'CDLL', unavailable)
+    checksum = C.Receiver().checksum
+    for n in [*range(1, 65), C.DATA_BYTES, 427380, 492916]:
+      assert checksum(data[:n]) == zlib.crc32(data[:n])
 
 
 def envelopes(raw, seq=7, kind=P.Msg.INFER_REQ):
