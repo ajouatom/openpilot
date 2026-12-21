@@ -13,6 +13,8 @@ DT_MDL = 1. / ModelConstants.MODEL_RUN_FREQ
 LANE_X = np.asarray(ModelConstants.X_IDXS)
 
 ENABLED = True
+PARAM = "ParallaxLaneAssist"
+READ_PERIOD_S = 1.0
 
 MIN_SPEED, FULL_SPEED = 20., 22.      # m/s: off below MIN_SPEED, full weight above FULL_SPEED
 MIN_PROB, FULL_PROB = 0.5, 0.7        # probability of the better ego line: off below MIN_PROB, full weight above FULL_PROB
@@ -37,6 +39,20 @@ def lane_error(v_ego, x, left_y, right_y):
   return float(c0 + c1 * v_ego * LOOK_AHEAD_T), float(c0), width
 
 
+class Switch:
+  """The driver's on / off switch: the param PARAM, read at most once per READ_PERIOD_S (not every frame)."""
+  def __init__(self, params):
+    self.params = params
+    self.on = True
+    self.read_t = -np.inf
+
+  def update(self, t):
+    if t - self.read_t >= READ_PERIOD_S:
+      self.read_t = t
+      self.on = bool(self.params.get(PARAM, return_default=True))
+    return self.on
+
+
 class LaneAssist:
   def __init__(self):
     self.weight = 0.
@@ -48,7 +64,10 @@ class LaneAssist:
     self.weight = 0.
     self.correction = 0.
 
-  def apply(self, action, outputs, sm, frame_id, lane_change, now):
+  def apply(self, action, outputs, sm, frame_id, lane_change, now, *, enabled=True):
+    # Capture the Parallax candidate after NOO merging and before centering.
+    action.headCurvature = action.parallaxCurvature
+    action.laneAssistOn = enabled
     # Only the separately admitted Parallax steering channel. Keep stock and
     # NOO fallback, mode 1, and mode 3 deceleration-only sections untouched.
     cs = sm['carState']
@@ -70,7 +89,7 @@ class LaneAssist:
       self.reset()
       return
     left, right = lanes[0, 1:3, :, 0]
-    delta = self.update(cs.vEgo, LANE_X, left, right, probs[0, 3], probs[0, 5], blink, False, True)
+    delta = self.update(cs.vEgo, LANE_X, left, right, probs[0, 3], probs[0, 5], blink, False, enabled)
     if delta:
       action.parallaxCurvature = float(action.parallaxCurvature + delta)
 

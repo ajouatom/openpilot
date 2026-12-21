@@ -1211,6 +1211,8 @@ struct ModelDataV2 {
     parallaxCurvature @6 :Float32;
     parallaxShouldStop @7 :Bool;
     parallaxSection @8 :UInt8; # echo the selected mode 3 section to reject late replies
+    headCurvature @9 :Float32; # Parallax steering candidate before highway lane centering
+    laneAssistOn @10 :Bool; # driver preference, independent of eligibility or fade
   }
 
   deprecated :group {
