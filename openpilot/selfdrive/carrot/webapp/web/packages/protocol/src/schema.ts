@@ -66,6 +66,22 @@ export interface paths {
         patch: operations["update_stock_setting"];
         trace?: never;
     };
+    "/api/v1/device/vehicle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["vehicle_selection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["select_vehicle"];
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -736,6 +752,22 @@ export interface components {
             /** Format: float */
             temperatureC?: number | null;
         };
+        VehicleOption: {
+            name: string;
+            /** @description A native document name may be visible without a manual selection mapping. */
+            platform?: string | null;
+        };
+        VehiclePatch: {
+            name: string;
+            version: string;
+        };
+        VehicleSnapshot: {
+            fingerprint?: string | null;
+            restart_required?: boolean | null;
+            selected?: string | null;
+            vehicles: components["schemas"]["VehicleOption"][];
+            version?: string | null;
+        };
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
         WebPreferences: {
@@ -910,6 +942,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StockControl"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    vehicle_selection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Manual selection, active fingerprint and vehicle catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VehicleSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    select_vehicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VehiclePatch"];
+            };
+        };
+        responses: {
+            /** @description Saved vehicle and current fingerprint without restarting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VehicleSnapshot"];
                 };
             };
             /** @description Request failed */

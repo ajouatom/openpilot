@@ -1,0 +1,21 @@
+@layer cw.patterns {
+  .vehicle-panel {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .vehicle-panel .system-row__side {
+    flex-basis: 45%;
+  }
+
+  .vehicle-panel .app-sheet-option:disabled {
+    cursor: default;
+    transform: none;
+  }
+
+  .vehicle-panel .app-sheet-option:disabled[aria-pressed="false"] {
+    background: var(--cw-bg-surface);
+    color: var(--cw-fg-muted);
+    border-color: var(--cw-border-subtle);
+  }
+}

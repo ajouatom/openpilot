@@ -17,7 +17,9 @@
   }
 
   .device-intro main {
-    max-inline-size: 32ch;
+    max-inline-size: min(100%, 32ch);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     text-align: center;
     justify-items: center;
   }

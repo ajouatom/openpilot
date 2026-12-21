@@ -9,6 +9,8 @@ type Row = Link & { detail: string };
 type Page = {
   title: string;
   back?: Link;
+  group?: string;
+  count?: number;
   empty?: string;
   sections: { title: string; rows: Row[] }[];
   detail?: { name: string; description: string; current: string; default: string; range: string };
@@ -17,7 +19,7 @@ type Page = {
 const lang = (locale: Locale) => locale === 'zh-Hans' ? 'zh' : locale;
 const groupHref = (category: string, group: string) => '/settings/' + category + '?group=' + group;
 const itemHref = (href: string, name: string) => href + '&item=' + name;
-const favoritesHref = '/settings?group=__favorites';
+export const favoritesHref = '/settings?group=__favorites';
 
 export function catalogLinks(snapshot: SettingsSnapshot) {
   const links = new Map<string, string>();
@@ -99,8 +101,19 @@ function visible(item: Item, parent?: string) {
   return item && !item.search_only && (item.detail_parent ?? undefined) === parent;
 }
 
-export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale): Page {
+export function visibleSettingsCount(snapshot: SettingsSnapshot) {
+  return Object.values(snapshot.items).filter(item => visible(item)).length;
+}
+
+export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale, wide = false): Page {
   const { category, group, favorites, name, title } = selection(snapshot, href, locale);
+  // The wide layout previews the first group without adding a browser history entry.
+  if (wide && !group && !favorites) {
+    for (const c of category ? [category] : snapshot.categories) {
+      const first = c.groups.find(g => g.count > 0);
+      if (first) return settingsPage(snapshot, groupHref(c.id, first.id), locale);
+    }
+  }
   const key = lang(locale);
   const root = { title: copy[locale].settings, href: '/settings' };
   const folder = { title: copy[locale].favorites, href: favoritesHref };
@@ -114,13 +127,13 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
       const sections = group.sections.map(s => ({
         title: s.labels?.[key] || '', rows: s.items.filter(id => visible(snapshot.items[id])).map(row),
       }));
-      return { title, back: root, sections: sections.filter(s => s.rows.length) };
+      return { title, group: base, count: group.count, back: root, sections: sections.filter(s => s.rows.length) };
     }
     const known = !category && snapshot.favorites && catalogLinks(snapshot);
     const ids = known ? [...new Set(snapshot.favorites)].filter(id => known.has(id)) : [];
     if (favorites) {
       return {
-        title, back: root, sections: ids.length ? [{ title: '', rows: ids.map(row) }] : [],
+        title, group: base, count: ids.length, back: root, sections: ids.length ? [{ title: '', rows: ids.map(row) }] : [],
         empty: snapshot.can_customize ? copy[locale].emptyFavorites : undefined,
       };
     }
@@ -141,7 +154,7 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
     ? row(parent) : { title: group.labels[key] || group.id, href: base };
   const children = ids.filter(id => visible(snapshot.items[id], name)).map(row);
   return {
-    title, back, sections: children.length ? [{ title: copy[locale].children, rows: children }] : [],
+    title, group: base, back, sections: children.length ? [{ title: copy[locale].children, rows: children }] : [],
     detail: {
       name, description: item.description[key], current: settingValue(snapshot, name, locale, snapshot.values[name]),
       default: settingValue(snapshot, name, locale, item.default),

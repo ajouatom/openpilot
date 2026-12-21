@@ -1,4 +1,5 @@
-import makers from './makers.json';
+import vehicles from '../../../../../catalog/vehicles.json';
+import { vehicleMaker } from '../../../../../catalog/maker';
 
 /** Supported-vehicle catalog (mock for the playground template). */
 export interface CarModel {
@@ -16,23 +17,19 @@ export const HKG_MAKERS: ReadonlySet<string> = new Set(['Hyundai', 'Kia', 'Genes
 function displayName(fullName: string, maker: string): string {
   const prefix = `${maker} `;
   if (fullName.startsWith(prefix)) return fullName.slice(prefix.length).trim();
-  const parts = fullName.split(' ');
-  return parts.length > 1 ? parts.slice(1).join(' ').trim() : fullName.trim();
+  return fullName.trim();
 }
 
-function buildCatalog(raw: Readonly<Record<string, readonly string[]>>): CarCatalog {
+function buildCatalog(raw: typeof vehicles): CarCatalog {
   const makers: Record<string, CarModel[]> = {};
-  for (const maker of Object.keys(raw).sort((a, b) => a.localeCompare(b))) {
-    makers[maker] = (raw[maker] ?? []).map((fullName) => ({
-      fullName,
-      maker,
-      name: displayName(fullName, maker),
-    }));
+  for (const [fullName, [, platform]] of Object.entries(raw)) {
+    const maker = vehicleMaker(fullName, platform);
+    (makers[maker] ??= []).push({ fullName, maker, name: displayName(fullName, maker) });
   }
   return { makers };
 }
 
-export const CAR_CATALOG: CarCatalog = buildCatalog(makers);
+export const CAR_CATALOG: CarCatalog = buildCatalog(vehicles);
 
 export const ALL_MODELS: readonly CarModel[] = Object.values(CAR_CATALOG.makers).flat();
 

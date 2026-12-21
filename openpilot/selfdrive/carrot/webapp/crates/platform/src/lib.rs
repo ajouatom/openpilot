@@ -8,6 +8,7 @@ mod car_capnp {
 }
 
 mod params;
+pub use params::VehicleSelection;
 mod state;
 mod web_settings;
 

@@ -79,6 +79,7 @@ function resolveRoute(href: string, start: string): DeviceRoute | undefined {
   } else if (systemPaths.has(path)) {
     page = 'system';
     if (path === '/system/device') keep('group', /^(device|network|toggles|software|developer)$/);
+    if (path === '/system/vehicle') keep('from', /^intro$/);
     if (path === '/system/models') keep('panel', /^(library|onnx|gpu)$/);
     if (path === '/system/diagnostics') keep('focus', /^(upload|ssh-keys|mapbox-token|system-console|tmux-capture|tmux-send|time-sync)$/);
   } else if (path === '/drive') page = 'drive';
@@ -136,7 +137,7 @@ export function createDeviceNavigation(
     layers.navigate(() => {
       if (disposed || current.href === next.href) return;
       if (replace) history.replaceState(null, '', next.href);
-      else history.pushState(next.href === auditHref && current.href === '/settings' ? { audit: true } : null, '', next.href);
+      else history.pushState(next.href === auditHref && current.page === 'settings' ? { audit: true } : null, '', next.href);
       change(next);
     });
   }

@@ -1,6 +1,7 @@
 import { enShell, koShell, zhShell } from '../../shared/lib/shell-copy/index.ts';
 
 const ko = {
+  categories: '설정 카테고리', settingCount: '{count}개 항목',
   range: '범위', settings: koShell.navSettings, profile: '프로필', readOnly: '읽기 전용', current: '현재 값', default: '기본값',
   unavailable: '값을 확인할 수 없음', empty: '표시할 설정이 없습니다.', children: '세부 설정',
   on: '켬', off: '끔', auto: '자동',
@@ -21,6 +22,7 @@ const ko = {
 };
 type Copy = Record<keyof typeof ko, string>;
 const en: Copy = {
+  categories: 'Settings categories', settingCount: '{count} settings',
   range: 'Range', settings: enShell.navSettings, profile: 'Profile', readOnly: 'Read only', current: 'Current value', default: 'Default',
   unavailable: 'Unavailable', empty: 'No settings to display.', children: 'Additional settings',
   on: 'On', off: 'Off', auto: 'Automatic',
@@ -40,6 +42,7 @@ const en: Copy = {
   auditConflict: 'Settings changed. Refresh and try again.',
 };
 const zh: Copy = {
+  categories: '设置分类', settingCount: '{count} 个设置项',
   range: '范围', settings: zhShell.navSettings, profile: '配置文件', readOnly: '只读', current: '当前值', default: '默认值',
   unavailable: '无法获取', empty: '没有可显示的设置。', children: '详细设置',
   on: '开启', off: '关闭', auto: '自动',

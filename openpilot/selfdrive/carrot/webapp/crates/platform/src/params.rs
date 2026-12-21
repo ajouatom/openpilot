@@ -12,9 +12,11 @@ mod stock_info;
 pub use stock_info::TrainingGuide;
 mod profile;
 mod stock;
+mod vehicle;
 pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
 pub use profile::ProfileWriter;
 pub use stock::StockControl;
+pub use vehicle::VehicleSelection;
 
 const MAX_CAR_PARAMS: usize = 512 * 1024;
 const MAX_SETTING_INT: u64 = 32;

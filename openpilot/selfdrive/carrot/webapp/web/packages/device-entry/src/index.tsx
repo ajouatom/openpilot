@@ -10,10 +10,14 @@ import { render } from '@solidjs/web';
 import { createSignal, onSettled, Show } from 'solid-js';
 import type { Capabilities } from '@carrot/protocol';
 import { discover } from './discovery';
+import { createVehicleSource } from './vehicle';
+export { createVehicleSource };
 
 const messages = {
   ko: {
     intro: 'Carrot Pilot 첫 설정',
+    vehicle: '차량 선택', pending: '다음에 기기를 다시 시작하면 적용됩니다.',
+    vehicleError: '차량 정보를 불러올 수 없습니다.',
     web: 'Carrot Web으로 돌아가기',
     checking: '서버 연결을 확인하고 있습니다.',
     offline: '서버에 연결할 수 없습니다. 기기와 같은 네트워크에 있는지 확인하세요.',
@@ -23,6 +27,8 @@ const messages = {
   },
   en: {
     intro: 'Carrot Pilot setup',
+    vehicle: 'Select vehicle', pending: 'Applies after the next restart.',
+    vehicleError: 'Could not load vehicle information.',
     web: 'Back to Carrot Web',
     checking: 'Checking the server connection…',
     offline: 'Cannot reach the server. Check that you are on the same network as the device.',
@@ -32,6 +38,8 @@ const messages = {
   },
   'zh-Hans': {
     intro: 'Carrot Pilot 初始设置',
+    vehicle: '选择车辆', pending: '将在下次重启后生效。',
+    vehicleError: '无法加载车辆信息。',
     web: '返回 Carrot Web',
     checking: '正在检查服务器连接。',
     offline: '无法连接服务器。请检查是否与设备连接到同一网络。',
@@ -90,6 +98,27 @@ export function ConnectionStatus(props: {
   );
 }
 
+function IntroVehicle(props: { locale: DeviceLocale }) {
+  const [caps, setCaps] = createSignal<Capabilities>();
+  const source = createVehicleSource(caps);
+  const text = messages[props.locale];
+  return (
+    <>
+      <ConnectionStatus locale={props.locale} onCapabilities={setCaps} hideConnected={!!source.snapshot()} />
+      <Show when={source.status() === 'error'}>
+        <p role="alert">{text.vehicleError}</p>
+      </Show>
+      <Show when={source.snapshot()}>{data =>
+        <>
+          <p role="status">{data().selected || data().fingerprint}</p>
+          <Show when={data().restart_required}><p class="cw-supporting-text">{text.pending}</p></Show>
+          <a class="cw-btn cw-btn--secondary" href="/system/vehicle?from=intro">{text.vehicle}</a>
+        </>
+      }</Show>
+    </>
+  );
+}
+
 export function startIntro() {
   const root = document.getElementById('root');
   if (!root) throw new Error('Missing root');
@@ -116,7 +145,7 @@ export function startIntro() {
     <main class="cw-page">
       <img src={emblem} alt="" />
       <h1 class="cw-page-head__title">{text.intro}</h1>
-      <ConnectionStatus locale={locale} />
+      <IntroVehicle locale={locale} />
       <a class="cw-btn cw-btn--ghost" href="/">{text.web}</a>
     </main>
   ), root);

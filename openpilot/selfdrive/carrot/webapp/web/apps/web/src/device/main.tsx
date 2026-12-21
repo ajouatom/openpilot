@@ -14,16 +14,17 @@ import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 import { StockView } from './stock/StockView';
+import { VehicleView } from './vehicle/VehicleView';
 
 function DeviceApp() {
   const [locale, setLocale] = createSignal<Locale>(deviceLocale());
   const [query, setQuery] = createSignal<string>();
   const nav = createDeviceNavigation(createLayerHistory(), next => {
     setQuery(undefined);
-    const panel = next.href === auditHref || (route().href === auditHref && next.href === '/settings');
+    const settingsStep = next.page === 'settings' && route().page === 'settings';
     const stockGroup = next.path === '/system/device' && route().path === next.path;
     setRoute(next);
-    if (panel || stockGroup) return;
+    if (settingsStep || stockGroup) return;
     requestAnimationFrame(() => {
       if (route().href !== next.href) return;
       document.getElementById('main-content')?.focus({ preventScroll: true });
@@ -34,6 +35,8 @@ function DeviceApp() {
   const t = (key: Menu['labelKey']) => labels[locale()][key];
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
+  const vehicle = () => route().path === '/system/vehicle';
+  const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const title = () => {
@@ -60,6 +63,7 @@ function DeviceApp() {
       if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href^="/"]');
       if (!link || link.target || link.rel === 'external' || link.origin !== location.origin || link.hasAttribute('download')) return;
+      if (link.pathname === '/intro' || link.pathname.startsWith('/intro/')) return;
       event.preventDefault();
       setQuery(undefined);
       nav.navigate(link.pathname + link.search);
@@ -91,13 +95,17 @@ function DeviceApp() {
             <Show when={parentMenu(menu())} fallback={
               <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
             }>{parent =>
-              <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
+              <DetailHeader title={title()} backLabel={t(fromIntro() ? 'setupFirst' : parent().labelKey)}
+                back={fromIntro() ? '/intro' : parent().href} />
             }</Show>
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
-          <Show when={route().path === '/system/device'}>
+            hideConnected={!!currentSettings() || loading() || vehicle() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+          <Show when={vehicle() && settings.capabilities()}>
+            <VehicleView locale={locale()} features={settings.capabilities()} />
+          </Show>
+          <Show when={route().path === '/system/device' && settings.capabilities()}>
             <StockView href={route().href} locale={locale()} features={settings.capabilities()} navigate={nav.navigate} />
           </Show>
           <Show when={loading()}>

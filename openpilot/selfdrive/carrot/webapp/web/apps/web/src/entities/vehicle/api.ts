@@ -1,4 +1,5 @@
-import docs from './cars.json';
+import docs from '../../../../../catalog/vehicles.json';
+import { vehicleMaker } from '../../../../../catalog/maker';
 
 export interface Vehicle {
   id: string;
@@ -12,7 +13,7 @@ export interface Vehicle {
 const vehicles: readonly Vehicle[] = Object.entries(docs).map(([id, [brand, platform]]) => ({
   id,
   name: id.replace(/(\d{4})-(\d{2,4})/g, '$1–$2'),
-  maker: id.split(' ')[0],
+  maker: vehicleMaker(id, platform),
   brand,
   platform,
 }));

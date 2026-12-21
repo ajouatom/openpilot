@@ -159,6 +159,8 @@ routes!(
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
     get STOCK => get_stock_settings: Read,
+    get VEHICLE => vehicle_selection: Read,
+    patch VEHICLE => select_vehicle: Maintenance,
     patch STOCK => update_stock_setting: Maintenance,
     get STOCK_NETWORK => get_stock_network: Read,
     get GUIDE_PAGE => get_guide_page: Read,

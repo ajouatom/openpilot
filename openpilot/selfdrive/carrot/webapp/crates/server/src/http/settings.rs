@@ -3,7 +3,9 @@ pub(super) use popular::*;
 mod profiles;
 pub(super) use profiles::*;
 mod stock;
+mod vehicle;
 pub(super) use stock::*;
+pub(super) use vehicle::*;
 
 use super::{RequestId, failure};
 use crate::settings;
@@ -32,13 +34,14 @@ pub(super) const SETTINGS: &str = "/api/v1/settings/snapshot";
 pub(super) const SETTING_VALUE: &str = "/api/v1/settings/value";
 
 /// Supplying a readable Params root never implicitly enables writes.
-/// The host must explicitly choose a trial. Standalone has neither writer.
+/// The host selects a writer for the trial. Standalone has none.
 #[derive(Clone)]
 pub enum SettingsRoot {
     ReadOnly(PathBuf, String),
     BrightnessTrial(PathBuf, String),
     ProfileTrial(PathBuf, String),
     StockTrial(PathBuf, String),
+    VehicleTrial(PathBuf, String),
 }
 
 #[derive(Clone)]
@@ -73,6 +76,10 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            VEHICLE if operation == stringify!(select_vehicle) => {
+                cfg!(unix) && matches!(self.root, Some(SettingsRoot::VehicleTrial(..)))
+            }
+            VEHICLE => cfg!(unix) && self.root.is_some(),
             STOCK if operation == stringify!(update_stock_setting) => {
                 cfg!(unix) && matches!(self.root, Some(SettingsRoot::StockTrial(..)))
             }
@@ -119,6 +126,7 @@ impl SettingsSource {
         let Some(
             SettingsRoot::ReadOnly(dir, prefix)
             | SettingsRoot::StockTrial(dir, prefix)
+            | SettingsRoot::VehicleTrial(dir, prefix)
             | SettingsRoot::BrightnessTrial(dir, prefix)
             | SettingsRoot::ProfileTrial(dir, prefix),
         ) = &self.root
