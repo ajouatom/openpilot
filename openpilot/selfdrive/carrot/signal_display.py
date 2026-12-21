@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import time
 
+from openpilot.selfdrive.carrot.signal_camera import C3_SIZE, REFERENCE_SIZE, c3_camera_box
 from openpilot.selfdrive.carrot.signal_mode import flag_override
 
 DISPLAY_FLAG = Path('/data/signal-color-shadow/display_enabled')
@@ -13,7 +14,7 @@ MAX_BYTES = 8192
 MAX_AGE = .35
 MAX_CAMERA_SKEW = .25
 DISPLAY_HOLD = 2.0  # UI memory only; never extends the control observation lifetime.
-SIZE = (1344, 760)
+SIZE = REFERENCE_SIZE
 
 
 def display_requested(path=DISPLAY_FLAG):
@@ -27,9 +28,16 @@ def display_requested(path=DISPLAY_FLAG):
 
 
 def publish_display(record, *, path=DISPLAY_PATH):
+  size = tuple(record.get('source_size', SIZE))
+  if size not in (SIZE, C3_SIZE):
+    raise ValueError('unsupported signal display geometry')
   tracks = [dict(id=t['id'], box=t['box'], state=t['state'], age=t['age'], raw=t['evidence']['raw'])
             for t in record['tracks'][:20]]
-  payload = dict(version=1, stream='road', size=SIZE, frame_id=record['frame_id'],
+  if size == C3_SIZE:
+    for track in tracks:
+      track['box'] = c3_camera_box(track['box'])
+    tracks = [t for t in tracks if t['box'] is not None]
+  payload = dict(version=1, stream='road', size=size, frame_id=record['frame_id'],
                  timestamp=record['timestamp_eof'] / 1e9, session=record['session'],
                  engine=('neural_' + record['backend']) if record.get('neural') else
                         'trial' if record.get('revalidated') or record.get('daytime_comparison') else 'legacy',
@@ -48,8 +56,8 @@ def valid_record(record, now, camera_frame, *, hold=False):
     fid, timestamp, width, height, wide = camera_frame
     limit = DISPLAY_HOLD if hold else MAX_AGE
     skew = DISPLAY_HOLD if hold else MAX_CAMERA_SKEW
-    return (not wide and (width, height) == SIZE and record['version'] == 1
-            and record['stream'] == 'road' and record['size'] == list(SIZE)
+    return (not wide and (width, height) in (SIZE, C3_SIZE) and record['version'] == 1
+            and record['stream'] == 'road' and record['size'] == [width, height]
             and 0 <= now - timestamp <= MAX_AGE and 0 <= now - record['timestamp'] <= limit
             and abs(timestamp - record['timestamp']) <= skew
             and abs(fid - record['frame_id']) <= (40 if hold else 5)
@@ -155,11 +163,11 @@ class DisplayContinuity:
     return tuple(result)
 
 
-def project_box(box, video_rect):
+def project_box(box, video_rect, size=SIZE):
   """Same full-image-to-destination mapping used by LiveRoadCamera.draw()."""
   x, y, w, h = video_rect
   x1, y1, x2, y2 = box
-  return (x + x1 * w / SIZE[0], y + y1 * h / SIZE[1], (x2-x1) * w / SIZE[0], (y2-y1) * h / SIZE[1])
+  return (x + x1 * w / size[0], y + y1 * h / size[1], (x2-x1) * w / size[0], (y2-y1) * h / size[1])
 
 
 class SignalDisplayReader:
@@ -243,7 +251,8 @@ class SignalStatusReader:
           raise ValueError('oversize')
         record = json.loads(raw)
         stamp = record['timestamp']
-        camera = (record['frame_id'], now, *SIZE, False)
+        width, height = record['size']
+        camera = (record['frame_id'], now, width, height, False)
         if not valid_record(record, now, camera, hold=True):
           raise ValueError('invalid display packet')
         key = (record['session'], stamp, record['frame_id'])
