@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/server", "crates/cereal-bridge"]
-default-members = ["crates/server"]
+members = ["crates/server", "crates/protocol", "crates/cereal-bridge"]
+default-members = ["crates/server", "crates/protocol"]
 
 [workspace.package]
 edition = "2024"
@@ -12,8 +12,11 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 capnp = { version = "0.28", features = ["unaligned"] }
 capnpc = "0.28"
 cc = "1"
+carrot-protocol = { path = "crates/protocol" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "~1.54.2", features = ["macros", "net", "rt", "signal"] }
+utoipa = "6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

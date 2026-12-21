@@ -1,5 +1,4 @@
-mod http;
-
+use carrot_web::http;
 use std::{env, io, net::Ipv4Addr};
 use tokio::{net::TcpListener, signal};
 

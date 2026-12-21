@@ -66,8 +66,10 @@ jobs:
           cc --version
           ldd --version
           cargo fmt --all --check
-          cargo clippy -p carrot-web --locked --all-targets -- -D warnings
-          cargo test -p carrot-web --locked
+          cargo clippy --locked --all-targets --features openapi -- -D warnings
+          cargo test --locked --features openapi
+          cargo run --locked -p carrot-web --features openapi --bin export-openapi > "$RUNNER_TEMP/openapi.json"
+          diff -u schemas/openapi.json "$RUNNER_TEMP/openapi.json"
           cargo build -p carrot-web --locked --release
           readelf --dynamic --version-info target/release/carrot-web
           node --test integration-tests/loopback.test.mjs

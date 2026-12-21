@@ -40,10 +40,15 @@ for (const [name, input] of [
   files[name] = digest(dest);
 }
 
-const inputs = ['Cargo.lock', 'rust-toolchain.toml', 'web/pnpm-lock.yaml', 'web/package.json', 'web/.node-version'];
+const contract = 'schemas/openapi.json';
+const spec = JSON.parse(readFileSync(contract, 'utf8'));
+const inputs = ['Cargo.lock', 'rust-toolchain.toml', 'web/pnpm-lock.yaml', 'web/package.json', 'web/.node-version', contract];
 const manifest = {
   kind: 'preflight',
   build_id: buildId,
+  server_build_id: buildId,
+  protocol_version: Number(spec.info.version.split('.')[0]),
+  api_version: spec.info.version,
   openpilot_commit: commit,
   arch,
   token_rule: tokenManifest.ruleVersion,

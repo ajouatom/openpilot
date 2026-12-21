@@ -1,21 +1,112 @@
-use axum::{Json, Router, http::header, routing::get};
-use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Serialize)]
-struct Health {
-    server_build_id: &'static str,
+use axum::{
+    Extension, Json, Router,
+    extract::Request,
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use carrot_protocol::{ApiError, Capabilities, ErrorCode, Health, PROTOCOL_VERSION};
+
+const BUILD_ID: &str = match option_env!("CARROT_WEB_BUILD_ID") {
+    Some(id) => id,
+    None => "local",
+};
+const HEALTH: &str = "/api/v1/health";
+const CAPABILITIES: &str = "/api/v1/capabilities";
+
+/// Process liveness only. This does not indicate device readiness.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = HEALTH, responses(
+    (status = 200, description = "Running build", body = Health),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+async fn health() -> Json<Health> {
+    Json(Health {
+        server_build_id: BUILD_ID.into(),
+    })
 }
 
-// Process liveness only. No Params, device services or readiness claims.
-async fn health() -> impl axum::response::IntoResponse {
+/// Version and available operations. Clients must ignore unknown features.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = CAPABILITIES, responses(
+    (status = 200, description = "Server capabilities", body = Capabilities),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+async fn capabilities() -> Json<Capabilities> {
+    Json(Capabilities {
+        protocol_version: PROTOCOL_VERSION,
+        server_build_id: BUILD_ID.into(),
+        supported_features: OPERATIONS.iter().map(|name| (*name).to_owned()).collect(),
+    })
+}
+
+#[derive(Clone, Copy)]
+struct RequestId(u64);
+
+async fn response_headers(mut request: Request, next: Next) -> Response {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    let id = RequestId(SEQUENCE.fetch_add(1, Ordering::Relaxed));
+    request.extensions_mut().insert(id);
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert("x-request-id", id.0.into());
+    response
+}
+
+fn failure(id: RequestId, status: StatusCode, code: ErrorCode) -> Response {
+    let problem = ApiError {
+        problem_type: "about:blank".into(),
+        title: status.canonical_reason().unwrap_or("Unknown status").into(),
+        status: status.as_u16(),
+        detail: None,
+        code,
+        request_id: id.0.to_string(),
+        result: None,
+    };
     (
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(Health {
-            server_build_id: option_env!("CARROT_WEB_BUILD_ID").unwrap_or("local"),
-        }),
+        status,
+        [(header::CONTENT_TYPE, "application/problem+json")],
+        Json(problem),
+    )
+        .into_response()
+}
+
+async fn not_found(Extension(id): Extension<RequestId>) -> Response {
+    failure(id, StatusCode::NOT_FOUND, ErrorCode::NotFound)
+}
+
+async fn method_not_allowed(Extension(id): Extension<RequestId>) -> Response {
+    failure(
+        id,
+        StatusCode::METHOD_NOT_ALLOWED,
+        ErrorCode::MethodNotAllowed,
     )
 }
 
+// Keep discovery, routing and the build-only OpenAPI exporter in lockstep.
+macro_rules! routes {
+    ($($method:ident $path:ident => $handler:ident),+ $(,)?) => {
+        const OPERATIONS: &[&str] = &[$(stringify!($handler)),+];
+
+        #[cfg(feature = "openapi")]
+        #[derive(utoipa::OpenApi)]
+        #[openapi(info(title = "Carrot Web"), paths($($handler),+))]
+        pub struct ApiDoc;
+
+        fn api() -> Router {
+            Router::new()$(.route($path, $method($handler)))+
+        }
+    };
+}
+
+routes!(get HEALTH => health, get CAPABILITIES => capabilities);
+
 pub fn router() -> Router {
-    Router::new().route("/api/v1/health", get(health))
+    api()
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(not_found)
+        .layer(middleware::from_fn(response_headers))
 }

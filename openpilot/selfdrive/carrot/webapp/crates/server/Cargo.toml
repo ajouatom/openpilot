@@ -3,11 +3,21 @@ name = "carrot-web"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+default-run = "carrot-web"
+
+[[bin]]
+name = "export-openapi"
+path = "src/bin/export-openapi.rs"
+required-features = ["openapi"]
+
+[features]
+openapi = ["dep:utoipa", "carrot-protocol/openapi"]
 
 [dependencies]
 axum.workspace = true
-serde.workspace = true
+carrot-protocol.workspace = true
 tokio.workspace = true
+utoipa = { workspace = true, optional = true }
 
 [lints]
 workspace = true

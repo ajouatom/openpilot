@@ -1,0 +1,192 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Carrot Web",
+    "description": "",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/capabilities": {
+      "get": {
+        "tags": [],
+        "summary": "Version and available operations. Clients must ignore unknown features.",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "Server capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [],
+        "summary": "Process liveness only. This does not indicate device readiness.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Running build",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Server-generated correlation ID, scoped to this process."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApplyResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "ApplyResult": {
+        "type": "object",
+        "description": "Only confirmed keys. Re-read settings before retrying any unconfirmed key.",
+        "required": [
+          "applied",
+          "failed",
+          "incomplete"
+        ],
+        "properties": {
+          "applied": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "protocol_version",
+          "server_build_id",
+          "supported_features"
+        ],
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "server_build_id": {
+            "type": "string"
+          },
+          "supported_features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Available operations, independent of the caller's permissions."
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "INVALID_REQUEST",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "METHOD_NOT_ALLOWED",
+          "UNKNOWN_TOOL_ACTION",
+          "UNAVAILABLE",
+          "PARTIAL_FAILURE"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "server_build_id"
+        ],
+        "properties": {
+          "server_build_id": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

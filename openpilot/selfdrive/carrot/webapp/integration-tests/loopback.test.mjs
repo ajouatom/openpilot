@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,6 +11,8 @@ const windows = process.platform === 'win32';
 const binary = resolve('target/release', windows ? 'carrot-web.exe' : 'carrot-web');
 const buildId = process.env.CARROT_WEB_BUILD_ID ?? 'local';
 const timeout = 5_000;
+const spec = JSON.parse(readFileSync(new URL('../schemas/openapi.json', import.meta.url), 'utf8'));
+const operations = Object.values(spec.paths).flatMap(path => Object.values(path).map(op => op.operationId));
 
 function expectRejected(cwd, ...args) {
   const result = spawnSync(binary, args, { cwd, timeout, encoding: 'utf8' });
@@ -28,15 +30,45 @@ async function exercise(cwd, port, signal) {
     const base = new URL(line.slice('listening '.length));
     if (port) assert.equal(Number(base.port), port);
     const request = (path, method = 'GET') => fetch(new URL(path, base), {
-      method, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      method, redirect: 'error', headers: { 'x-request-id': 'untrusted' }, signal: AbortSignal.timeout(timeout),
     });
     const health = '/api/v1/health';
     const response = await request(health);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { server_build_id: buildId });
-    assert.equal((await request(health, 'POST')).status, 405);
-    assert.equal((await request('/api/v1/unknown')).status, 404);
+    const meta = await request('/api/v1/capabilities');
+    assert.equal(meta.status, 200);
+    assert.equal(meta.headers.get('cache-control'), 'no-store');
+    const { protocol_version, server_build_id, supported_features } = await meta.json();
+    assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
+    assert.equal(server_build_id, buildId);
+    assert.deepEqual([...supported_features].sort(), [...operations].sort());
+    const ids = new Set();
+    const checkId = res => {
+      const id = res.headers.get('x-request-id');
+      assert.match(id, /^\d+$/);
+      assert.ok(!ids.has(id));
+      ids.add(id);
+      return id;
+    };
+    checkId(response);
+    checkId(meta);
+    for (const [path, method, status, code] of [
+      [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],
+      ['/api/params_bulk?names=private', 'GET', 404, 'NOT_FOUND'],
+    ]) {
+      const res = await request(path, method);
+      assert.equal(res.status, status);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      if (status === 405) assert.match(res.headers.get('allow'), /\bGET\b/);
+      assert.equal(res.headers.get('content-type'), 'application/problem+json');
+      assert.deepEqual(await res.json(), {
+        type: 'about:blank', title: res.statusText, status, code, request_id: checkId(res),
+      });
+    }
     expectRejected(cwd, '--port', base.port);
 
     const exit = once(child, 'exit', { signal: AbortSignal.timeout(timeout) });
