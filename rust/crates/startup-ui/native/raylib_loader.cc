@@ -1,19 +1,44 @@
 #include "raylib.h"
 #include "rlgl.h"
+#include <cerrno>
 #include <cstdlib>
 #include <cstdint>
 #include <dlfcn.h>
+#include <fstream>
+#include <unistd.h>
 #include <stdexcept>
 #include <string>
 
 namespace {
+// The 20.8 C4 image ships Adreno's leprop client without its socket service.
+// Use the image's Android property defaults for Raylib's EGL/GLES dependencies.
+void *load_raylib(const char *path) {
+  constexpr int flags = RTLD_NOW | RTLD_LOCAL;
+  void *properties = nullptr;
+  if (access("/AGNOS", F_OK) == 0 &&
+      access("/dev/socket/leprop-service", F_OK) != 0 && errno == ENOENT) {
+    std::string version, model;
+    std::getline(std::ifstream("/VERSION"), version);
+    std::getline(std::ifstream("/sys/firmware/devicetree/base/model"), model, '\0');
+    if (version == "20.8-carrot-bt1" && model == "comma mici") {
+      properties = dlopen("/usr/lib/aarch64-linux-gnu/android/libcutils.so.0", flags);
+    }
+  }
+  void *loaded = dlopen(path, flags);
+  if (properties) {
+    // EGL retains its own reference. Retry the stock loader if linking failed.
+    dlclose(properties);
+    if (!loaded) loaded = dlopen(path, flags);
+  }
+  return loaded;
+}
+
 bool library_started = false;
 void *library() {
   static void *handle = [] {
     library_started = true;
     const char *path = std::getenv("STARTUP_UI_RAYLIB_LIBRARY");
-    void *loaded =
-        dlopen(path ? path : "libopenpilot-raylib.so", RTLD_NOW | RTLD_LOCAL);
+    void *loaded = load_raylib(path ? path : "libopenpilot-raylib.so");
     if (!loaded)
       throw std::runtime_error(std::string("native startup raylib plugin: ") +
                                dlerror());

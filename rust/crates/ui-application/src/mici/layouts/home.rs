@@ -101,6 +101,14 @@ pub struct Version {
     pub commit: String,
     pub date: String,
 }
+
+fn home_branch(branch: &str) -> &str {
+    match branch {
+        "joongyu01/carrot-wip-optimized" => "opt",
+        _ => branch,
+    }
+}
+
 pub struct Home {
     pub state: WidgetState,
     context: Context,
@@ -312,7 +320,7 @@ impl Widget for Home {
             self.branch.text = if release {
                 String::from("release").into()
             } else {
-                version.branch.clone().into()
+                home_branch(&version.branch).to_owned().into()
             };
             self.branch.set_position(x, y + 67.0);
             self.branch.render(frame, draw)?;
@@ -383,5 +391,22 @@ impl Widget for Home {
             )?;
         }
         Ok(RenderResult::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::home_branch;
+
+    #[test]
+    fn only_the_optimized_home_label_is_shortened() {
+        assert_eq!(home_branch("joongyu01/carrot-wip-optimized"), "opt");
+        for name in [
+            "joongyu01/carrot-wip-dev",
+            "other/carrot-wip-optimized",
+            "carrot-wip",
+        ] {
+            assert_eq!(home_branch(name), name);
+        }
     }
 }
