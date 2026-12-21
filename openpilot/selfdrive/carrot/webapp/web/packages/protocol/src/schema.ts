@@ -120,6 +120,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/web-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read only public web preferences. Never imports an older file. */
+        get: operations["read_preferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Apply a nonempty partial change as a parked administrator. */
+        patch: operations["update_preferences"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -149,10 +167,14 @@ export interface components {
             supported_features: string[];
         };
         /** @enum {string} */
+        DisplayMode: "normal" | "fit" | "crop";
+        /** @enum {string} */
         ErrorCode: "INVALID_REQUEST" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
         Health: {
             server_build_id: string;
         };
+        /** @enum {string} */
+        InsightsTab: "events" | "graphs" | "sensors" | "advanced";
         Job: {
             cancelable: boolean;
             /** Format: int64 */
@@ -189,6 +211,25 @@ export interface components {
             /** Format: int64 */
             expires_in_seconds: number;
             role: components["schemas"]["Role"];
+        };
+        /** @enum {string} */
+        WebLanguage: "" | "ko" | "en" | "zh";
+        WebPreferences: {
+            replay_hud_visible: boolean;
+            replay_insights_tab: components["schemas"]["InsightsTab"];
+            vision_display_mode: components["schemas"]["DisplayMode"];
+            web_language: components["schemas"]["WebLanguage"];
+            web_sound_enabled: boolean;
+            /** @description Decimal string from 0.00 through 1.00. */
+            web_sound_volume: string;
+        };
+        WebPreferencesPatch: {
+            replay_hud_visible?: boolean;
+            replay_insights_tab?: components["schemas"]["InsightsTab"];
+            vision_display_mode?: components["schemas"]["DisplayMode"];
+            web_language?: components["schemas"]["WebLanguage"];
+            web_sound_enabled?: boolean;
+            web_sound_volume?: string;
         };
     };
     responses: never;
@@ -421,6 +462,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Effective preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPreferences"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPreferencesPatch"];
+            };
+        };
+        responses: {
+            /** @description Stored preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPreferences"];
+                };
             };
             /** @description Request failed */
             default: {

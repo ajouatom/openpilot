@@ -1,5 +1,5 @@
-//! Unix read-only adapters for explicitly supplied storage roots.
-//! No ambient device paths, default values, or initialization on a missing read.
+//! Unix storage adapters for explicitly supplied roots.
+//! No ambient device paths or initialization on a missing read.
 #![cfg(unix)]
 
 mod params;
@@ -21,6 +21,7 @@ pub enum ReadError {
     MissingKey,
     PermissionDenied,
     Malformed,
+    InvalidPatch,
     TooLarge,
     InvalidPath,
     Io,

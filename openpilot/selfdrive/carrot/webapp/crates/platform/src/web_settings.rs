@@ -1,6 +1,7 @@
-use crate::{Directory, ReadError};
+mod storage;
+
+use crate::ReadError;
 use serde_json::{Map, Value};
-use std::path::Path;
 
 /// An immutable view. Unknown or private fields are never returned to a caller.
 pub struct WebSettings(Map<String, Value>);
@@ -18,14 +19,97 @@ pub struct UploadUrl<'a> {
 }
 
 impl WebSettings {
-    /// Supply CARROT_DATA_DIR. Do not run the legacy startup migration on read.
-    pub fn read(data_root: &Path) -> Result<Self, ReadError> {
-        let state = Directory::open(data_root)?.child(Path::new("state"))?;
-        let bytes = state.read("web_settings.json", 64 * 1024)?;
-        match serde_json::from_slice(&bytes) {
-            Ok(Value::Object(fields)) => Ok(Self(fields)),
-            _ => Err(ReadError::Malformed),
+    /// Only the six client-editable fields can cross the HTTP boundary. Missing
+    /// values use web_settings.py defaults. Refuse to hide a damaged value.
+    pub fn preferences(&self) -> Result<Map<String, Value>, ReadError> {
+        let language = match self.language() {
+            Err(ReadError::MissingKey) => "",
+            result => result?,
+        };
+        Ok(Map::from_iter([
+            ("web_language".into(), language.into()),
+            (
+                "web_sound_enabled".into(),
+                self.boolean("web_sound_enabled")?.into(),
+            ),
+            ("web_sound_volume".into(), self.volume()?.into()),
+            (
+                "vision_display_mode".into(),
+                self.choice("vision_display_mode", &["normal", "fit", "crop"])?
+                    .into(),
+            ),
+            (
+                "replay_hud_visible".into(),
+                self.boolean("replay_hud_visible")?.into(),
+            ),
+            (
+                "replay_insights_tab".into(),
+                self.choice(
+                    "replay_insights_tab",
+                    &["events", "graphs", "sensors", "advanced"],
+                )?
+                .into(),
+            ),
+        ]))
+    }
+
+    // Older files may contain noncanonical spellings. New writes must already
+    // be canonical, so coercion can never silently change a request.
+    fn validate_patch(patch: &Map<String, Value>) -> Result<(), ReadError> {
+        let normalized = Self(patch.clone())
+            .preferences()
+            .map_err(|_| ReadError::InvalidPatch)?;
+        if patch.is_empty()
+            || patch
+                .iter()
+                .any(|(key, value)| normalized.get(key) != Some(value))
+        {
+            return Err(ReadError::InvalidPatch);
         }
+        Ok(())
+    }
+
+    fn boolean(&self, key: &str) -> Result<bool, ReadError> {
+        match self.0.get(key) {
+            None => Ok(false),
+            Some(Value::Bool(value)) => Ok(*value),
+            Some(Value::String(value)) => match value.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Ok(true),
+                "" | "0" | "false" | "no" | "off" => Ok(false),
+                _ => Err(ReadError::Malformed),
+            },
+            Some(value) => match value.as_u64() {
+                Some(0) => Ok(false),
+                Some(1) => Ok(true),
+                _ => Err(ReadError::Malformed),
+            },
+        }
+    }
+
+    fn volume(&self) -> Result<String, ReadError> {
+        let volume = match self.0.get("web_sound_volume") {
+            None => Some(1.0),
+            Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
+            Some(number) => number.as_f64(),
+        }
+        .filter(|n| n.is_finite())
+        .ok_or(ReadError::Malformed)?;
+        Ok(format!("{:.2}", volume.clamp(0.0, 1.0).abs()))
+    }
+
+    fn choice(&self, key: &str, choices: &[&str]) -> Result<String, ReadError> {
+        let Some(value) = self.0.get(key) else {
+            return Ok(choices[0].into());
+        };
+        let value = value
+            .as_str()
+            .ok_or(ReadError::Malformed)?
+            .trim()
+            .to_ascii_lowercase();
+        choices
+            .contains(&value.as_str())
+            .then_some(value)
+            .ok_or(ReadError::Malformed)
     }
 
     /// Preserve the distinction between an absent field and the default empty language.

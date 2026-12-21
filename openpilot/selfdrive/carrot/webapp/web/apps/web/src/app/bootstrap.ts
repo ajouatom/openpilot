@@ -4,7 +4,6 @@ import './app.css';
 import '@carrot/ui/styles.css';
 
 import { faviconUrl } from '@/shared/brand';
-import { initLocale } from '@/shared/i18n';
 import { initTheme } from '@/shared/theme';
 
 function installFavicon(): void {
@@ -46,4 +45,3 @@ function installInputModality(): void {
 installFavicon();
 installInputModality();
 initTheme();
-initLocale();

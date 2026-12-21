@@ -43,7 +43,10 @@ async function exercise(cwd, port, signal) {
     const { protocol_version, server_build_id, supported_features } = await meta.json();
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
-    assert.deepEqual([...supported_features].sort(), [...operations].sort());
+    // Standalone preflight has no device storage configured.
+    const detached = ['read_preferences', 'update_preferences'];
+    for (const name of detached) assert.ok(operations.includes(name));
+    assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
     const ids = new Set();
     const checkId = res => {
       const id = res.headers.get('x-request-id');

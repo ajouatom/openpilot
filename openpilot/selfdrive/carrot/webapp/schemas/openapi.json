@@ -275,6 +275,83 @@
           }
         ]
       }
+    },
+    "/api/v1/web-settings": {
+      "get": {
+        "tags": [],
+        "summary": "Read only public web preferences. Never imports an older file.",
+        "operationId": "read_preferences",
+        "responses": {
+          "200": {
+            "description": "Effective preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebPreferences"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Apply a nonempty partial change as a parked administrator.",
+        "operationId": "update_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebPreferencesPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebPreferences"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [],
+            "csrf": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -376,6 +453,14 @@
           }
         }
       },
+      "DisplayMode": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "fit",
+          "crop"
+        ]
+      },
       "ErrorCode": {
         "type": "string",
         "enum": [
@@ -401,6 +486,15 @@
             "type": "string"
           }
         }
+      },
+      "InsightsTab": {
+        "type": "string",
+        "enum": [
+          "events",
+          "graphs",
+          "sensors",
+          "advanced"
+        ]
       },
       "Job": {
         "type": "object",
@@ -522,6 +616,72 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "WebLanguage": {
+        "type": "string",
+        "enum": [
+          "",
+          "ko",
+          "en",
+          "zh"
+        ]
+      },
+      "WebPreferences": {
+        "type": "object",
+        "required": [
+          "web_language",
+          "web_sound_enabled",
+          "web_sound_volume",
+          "vision_display_mode",
+          "replay_hud_visible",
+          "replay_insights_tab"
+        ],
+        "properties": {
+          "replay_hud_visible": {
+            "type": "boolean"
+          },
+          "replay_insights_tab": {
+            "$ref": "#/components/schemas/InsightsTab"
+          },
+          "vision_display_mode": {
+            "$ref": "#/components/schemas/DisplayMode"
+          },
+          "web_language": {
+            "$ref": "#/components/schemas/WebLanguage"
+          },
+          "web_sound_enabled": {
+            "type": "boolean"
+          },
+          "web_sound_volume": {
+            "type": "string",
+            "description": "Decimal string from 0.00 through 1.00."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebPreferencesPatch": {
+        "type": "object",
+        "properties": {
+          "replay_hud_visible": {
+            "type": "boolean"
+          },
+          "replay_insights_tab": {
+            "$ref": "#/components/schemas/InsightsTab"
+          },
+          "vision_display_mode": {
+            "$ref": "#/components/schemas/DisplayMode"
+          },
+          "web_language": {
+            "$ref": "#/components/schemas/WebLanguage"
+          },
+          "web_sound_enabled": {
+            "type": "boolean"
+          },
+          "web_sound_volume": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
   const device = mode === 'device';
   return {
     root: device ? here('./src/device/') : here('./'),
-    base: './',
+    base: device ? '/' : './',
     publicDir: device ? false : here('./public/'),
     plugins: [solidPlugin(), bundleGuard(mode)],
     resolve: {

@@ -1,0 +1,154 @@
+use super::*;
+use crate::http::{api, method_not_allowed, response_headers};
+use axum::{
+    body::{Body, to_bytes},
+    middleware,
+};
+use std::path::PathBuf;
+use tower::ServiceExt;
+
+const HOST: &str = "127.0.0.1:31337";
+const JS: &str = "/assets/index-Cbia0-hv.js";
+
+struct Bundle(PathBuf);
+
+impl Bundle {
+    fn new() -> Self {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("cw-static-{:032x}", u128::from_le_bytes(bytes)));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("assets")).unwrap();
+        fs::write(root.join("index.html"), "web").unwrap();
+        fs::write(root.join("intro.html"), "intro").unwrap();
+        fs::write(root.join(&JS[1..]), "module").unwrap();
+        fs::write(root.join("assets/debug.js"), "unpublished").unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for Bundle {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn request(method: &str, path: &str) -> Request {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, HOST)
+        .header("sec-fetch-site", "none")
+        .body(Body::empty())
+        .unwrap()
+}
+
+async fn send(app: &Router, req: Request, status: u16) -> (HeaderMap, Bytes) {
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), status);
+    let (parts, body) = res.into_parts();
+    if status >= 400 {
+        assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            parts.headers[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+    }
+    (parts.headers, to_bytes(body, 2048).await.unwrap())
+}
+
+#[tokio::test]
+async fn only_published_paths_serve_the_snapshot_and_revalidate() {
+    let fixture = Bundle::new();
+    let access = Access::new(HOST.parse().unwrap());
+    let app = api(access.clone())
+        .merge(bundle(&access, &fixture.0).unwrap())
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(not_found)
+        .layer(middleware::from_fn(response_headers));
+    drop(fixture);
+
+    let (headers, body) = send(&app, request("GET", "/logs/trips/car_1-2/?t=7"), 200).await;
+    assert_eq!(body, "web");
+    assert_eq!(headers[header::CONTENT_TYPE], HTML);
+    assert_eq!(headers[header::CACHE_CONTROL], REVALIDATE);
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("script-src 'self'") && !csp.contains("unsafe-inline"));
+    assert_eq!(
+        send(&app, request("GET", "/intro/review"), 200).await.1,
+        "intro"
+    );
+
+    let tag = &headers[header::ETAG];
+    let mut req = request("GET", "/");
+    req.headers_mut().insert(
+        header::IF_NONE_MATCH,
+        format!("\"old\", {}", &tag.to_str().unwrap()[2..])
+            .parse()
+            .unwrap(),
+    );
+    let (headers, body) = send(&app, req, 304).await;
+    assert!(body.is_empty());
+    assert_eq!(headers[header::ETAG], *tag);
+    let mut req = request("HEAD", JS);
+    req.headers_mut().insert(header::IF_NONE_MATCH, tag.clone());
+    let (headers, body) = send(&app, req, 200).await;
+    assert!(body.is_empty());
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(headers[header::CONTENT_LENGTH], "6");
+    assert_eq!(headers[header::CACHE_CONTROL], IMMUTABLE);
+
+    for path in [
+        "/api/v1/unknown",
+        "/api/params_bulk",
+        "/settings/intro.html",
+        "/settings/%2e%2e",
+        "/system/unknown",
+        "/assets/debug.js",
+        "/assets/missing.js",
+        "/assets/../index.html",
+        "/assets/%2e%2e/index.html",
+        "/manifest.json",
+    ] {
+        send(&app, request("GET", path), 404).await;
+    }
+    for path in ["/api/v1/health", "/", JS] {
+        send(&app, request("POST", path), 405).await;
+    }
+    for (key, value) in [("host", "untrusted"), ("sec-fetch-site", "cross-site")] {
+        let mut req = request("GET", JS);
+        req.headers_mut()
+            .insert(key, HeaderValue::from_static(value));
+        send(&app, req, 403).await;
+    }
+}
+
+#[test]
+fn rejects_oversize_and_linked_files() {
+    let fixture = Bundle::new();
+    let root = &fixture.0;
+    let access = Access::new(HOST.parse().unwrap());
+    let index = root.join("index.html");
+    File::create(&index)
+        .unwrap()
+        .set_len(MAX_BYTES as u64 + 1)
+        .unwrap();
+    assert!(bundle(&access, root).is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        fs::remove_file(&index).unwrap();
+        symlink(root.join("intro.html"), &index).unwrap();
+        assert!(bundle(&access, root).is_none());
+        fs::remove_file(&index).unwrap();
+        fs::write(&index, "web").unwrap();
+        fs::rename(root.join("assets"), root.join("other")).unwrap();
+        symlink(root.join("other"), root.join("assets")).unwrap();
+        assert!(bundle(&access, root).is_none());
+    }
+}

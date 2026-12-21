@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const deviceModules = /^(?:packages\/(?:device-entry|protocol)\/|apps\/(?:web|intro)\/src\/device\/)/;
 const shared = /^packages\/(?:brand|ui|tokens)\//;
+// Only presentation, translations and history may be shared with the demo app.
+const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header)\/|(?:brand|theme|lib\/(?:shell-copy|transition|layer-history))\/index\.ts$))/;
 
 // Examine resolved modules, even if the compiler would discard their exports.
 export function checkModule(mode, path) {
   if (mode === 'device') {
-    if (shared.test(path) || deviceModules.test(path)) return;
+    if (shared.test(path) || deviceModules.test(path) || presentation.test(path)) return;
   } else if (mode === 'demo' && !deviceModules.test(path)) {
     return;
   }

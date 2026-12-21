@@ -4,7 +4,7 @@ import { classifyRouteTransition, gitToolsPath, runRouteViewTransition } from '@
 import { systemPreferences } from '@/entities/system';
 import { AppFrame } from './AppFrame';
 import { resolveStartPage } from './start-page';
-import { createLayerHistory } from './layerHistory';
+import { createLayerHistory } from '@/shared/lib/layer-history';
 
 const AssistantPage = lazyPage(() => import('@/pages/assistant'), 'AssistantPage');
 const BluetoothPage = lazyPage(() => import('@/pages/bluetooth'), 'BluetoothPage');

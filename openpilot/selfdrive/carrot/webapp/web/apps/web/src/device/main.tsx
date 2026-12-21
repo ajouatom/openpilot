@@ -1,3 +1,97 @@
-import { start } from '@carrot/device-entry';
+import '../app/bootstrap';
+import { render } from '@solidjs/web';
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
+import { ConnectionStatus, deviceLocale, rememberLocale } from '@carrot/device-entry';
+import { DetailHeader } from '@/shared/ui/detail-header';
+import { emblemSquareUrl } from '@/shared/brand';
+import { createLayerHistory } from '@/shared/lib/layer-history';
+import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
+import { setThemeMode, themeMode } from '@/shared/theme';
+import { Shell } from '@/shared/ui/shell';
+import { createDeviceNavigation } from './navigation';
+import { currentMenu, labels, parentMenu, submenu, systemGroups, topMenu, type Menu } from './menus';
+import { MenuList, MenuSearch } from './MenuList';
 
-start('web');
+function DeviceApp() {
+  const [locale, setLocale] = createSignal<Locale>(deviceLocale());
+  const [query, setQuery] = createSignal<string>();
+  const nav = createDeviceNavigation(createLayerHistory(), next => {
+    setQuery(undefined);
+    setRoute(next);
+    requestAnimationFrame(() => {
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
+  });
+  const [route, setRoute] = createSignal(nav.initial);
+  const t = (key: Menu['labelKey']) => labels[locale()][key];
+  const menu = () => currentMenu(route());
+  const title = () => t(menu().labelKey);
+  const changeLocale = (value: Locale) => {
+    setLocale(value);
+    rememberLocale(value);
+  };
+
+  createEffect(() => ({ lang: locale(), title: title() }), value => {
+    document.documentElement.lang = value.lang;
+    document.title = value.title + ' · ' + t('appName');
+  });
+
+  onSettled(() => {
+    function click(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href^="/"]');
+      if (!link || link.target || link.rel === 'external' || link.origin !== location.origin || link.hasAttribute('download')) return;
+      event.preventDefault();
+      setQuery(undefined);
+      nav.navigate(link.pathname + link.search);
+    }
+    function key(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        setQuery('');
+      }
+    }
+    document.addEventListener('click', click);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('click', click);
+      document.removeEventListener('keydown', key);
+      nav.dispose();
+    };
+  });
+
+  return (
+    <>
+      <Shell activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
+        emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
+        onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
+        setupHref="/intro" onOpenSearch={() => setQuery('')}>
+        <div class="cw-page">
+          <Show when={parentMenu(menu())} fallback={
+            <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
+          }>{parent =>
+            <DetailHeader title={title()} backLabel={t(parent().labelKey)} back={parent().href} />
+          }</Show>
+          <ConnectionStatus locale={locale()} />
+          <Show when={menu().href === '/system'} fallback={
+            <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
+          }>
+            <For each={systemGroups}>{group =>
+              <section class="app-prefs-group">
+                <h2 class="cw-section-title">{t(group.title)}</h2>
+                <MenuList entries={group.items} t={t} />
+              </section>
+            }</For>
+          </Show>
+        </div>
+      </Shell>
+      <MenuSearch t={t} query={query()} change={setQuery} />
+    </>
+  );
+}
+
+const root = document.getElementById('root');
+if (!root) throw new Error('Missing root');
+render(DeviceApp, root);

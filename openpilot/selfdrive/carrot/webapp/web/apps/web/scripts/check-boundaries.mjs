@@ -45,9 +45,10 @@ function layerOf(specifier) {
 // 1) FSD import boundaries + explicit exports in app source.
 for (const file of appModules) {
   const text = modules.get(file);
-  const fileLayer = path.relative(SRC, file).split(path.sep)[0];
+  const directory = path.relative(SRC, file).split(path.sep)[0];
+  const fileLayer = directory === 'device' ? 'app' : directory;
   if (!layerRank.has(fileLayer)) {
-    if (['main.tsx', 'device/main.tsx'].includes(path.relative(SRC, file).replaceAll('\\', '/'))) continue; // bootstrap entry point
+    if (fileLayer === 'main.tsx') continue; // bootstrap entry point
     errors.push(`${rel(file)}: file is outside FSD layers`);
     continue;
   }

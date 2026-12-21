@@ -1,3 +1,3 @@
-import { start } from '@carrot/device-entry';
+import { startIntro } from '@carrot/device-entry';
 
-start('intro');
+startIntro();

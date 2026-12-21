@@ -449,6 +449,7 @@
 
   .app-sheet-option {
     display: flex;
+    text-decoration: none;
     align-items: center;
     justify-content: space-between;
     gap: var(--cw-space-3);

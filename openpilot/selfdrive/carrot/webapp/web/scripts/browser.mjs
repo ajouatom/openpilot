@@ -1,11 +1,14 @@
-// Smoke-test actual Vite outputs against the loopback server. Only the static
-// files are supplied by the test harness until the server owns them in B09.
+// Serve packaged device pages directly from the Rust binary. Only demo files
+// and the two intentional discovery failures are supplied by the test harness.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { stageStatic } from '../../deploy/static.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
@@ -13,21 +16,37 @@ import { deviceApps, inspectOutput } from './outputs.mjs';
 const win = process.platform === 'win32';
 const binary = fileURLToPath(new URL(win ? '../../target/x86_64-pc-windows-gnu/release/carrot-web.exe' : '../../target/release/carrot-web', import.meta.url));
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
-const server = spawn(resolve(binary), [], { stdio: ['ignore', 'pipe', 'inherit'] });
+const dir = mkdtempSync(join(tmpdir(), 'carrot-web-'));
+process.on('exit', () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+const executable = join(dir, basename(binary));
+copyFileSync(binary, executable);
+const packaged = stageStatic(dir);
+const server = spawn(executable, [], { stdio: ['ignore', 'pipe', 'inherit'] });
 const lines = createInterface({ input: server.stdout });
 let browser;
 try {
   const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(5000) });
   assert.match(line, /^listening http:\/\/127\.0\.0\.1:\d+$/);
   const base = line.slice('listening '.length);
+  for (const file of packaged) {
+    const url = base + file.slice('static'.length);
+    const response = await fetch(url);
+    assert.equal(response.status, 200, file);
+    const etag = response.headers.get('etag');
+    assert.ok(etag);
+    assert.equal(response.headers.get('cache-control'), url.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    assert.equal((await fetch(url, { headers: { 'If-None-Match': etag } })).status, 304);
+    await response.body.cancel();
+  }
+  const missing = await fetch(base + '/api/v1/unknown');
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).code, 'NOT_FOUND');
   const files = new Map();
   for (const app of [...deviceApps, 'gallery']) {
-    for (const mode of app === 'gallery' ? ['demo'] : ['demo', 'device']) {
-      const prefix = '/' + app + '/' + (mode === 'device' ? 'dist-device' : 'dist') + '/';
-      for (const [name, path] of inspectOutput(app, mode)) {
-        files.set(prefix + name, path);
-        if (name === 'index.html') files.set(prefix, path);
-      }
+    const prefix = '/' + app + '/dist/';
+    for (const [name, path] of inspectOutput(app, 'demo')) {
+      files.set(prefix + name, path);
+      if (name === 'index.html') files.set(prefix, path);
     }
   }
   browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -35,7 +54,7 @@ try {
   for (const [width, height, theme, locale] of [
     [320, 680, 'light', 'ko-KR'], [844, 390, 'dark', 'zh-CN'], [1280, 800, 'dark', 'en-US'],
   ]) {
-    const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale });
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale, hasTouch: width === 320 });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.name));
@@ -46,13 +65,14 @@ try {
       const { origin, pathname } = new URL(request.url());
       if (origin === base && request.method() === 'GET') {
         if (files.has(pathname)) return route.fulfill({ path: files.get(pathname) });
-        if (pathname === '/api/v1/capabilities' && request.frame().url().includes('/dist-device/')) {
+        if (pathname === '/api/v1/capabilities' && !request.frame().url().includes('/dist/')) {
           checks++;
           assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
           if (state === 'offline') return route.fulfill({ status: 503 });
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
           return route.continue();
         }
+        if (pathname.startsWith('/assets/') || request.isNavigationRequest()) return route.continue();
       }
       errors.push(origin === base ? 'Unexpected local request ' + pathname : 'External request');
       return route.abort();
@@ -61,6 +81,18 @@ try {
       await page.locator(selector).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, selector);
+    }
+    async function checkAccessibility() {
+      const issues = await page.evaluate(async () => {
+        // Inspect the settled foreground/background pair after pending controls
+        // re-enable. Ignore looping animations such as a spinner.
+        await document.fonts.ready;
+        await Promise.allSettled(document.getAnimations()
+          .filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
+        return (await window.axe.run()).violations.map(({ id, nodes }) =>
+          ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }));
+      });
+      assert.deepEqual(issues, []);
     }
     await page.goto(base + '/gallery/dist/');
     await checkPage('[data-live-demo="button"]');
@@ -88,34 +120,93 @@ try {
     await page.goto(base + '/intro/dist/#/intro?preview=1');
     await checkPage('.intro-lang-grid');
     assert.equal(checks, 0);
+    await page.addInitScript({ path: axe });
+    const retry = page.locator('.device-connection button:enabled');
     for (const app of deviceApps) {
       state = 'offline';
-      await page.goto(base + '/' + app + '/dist-device/');
-      await checkPage('main button:enabled');
-      const status = page.getByRole('status');
+      const entry = await page.goto(base + (app === 'web' ? '/system/update' : '/intro/restore'));
+      assert.match(entry.headers()['content-security-policy'], /script-src 'self'/);
+      await checkPage('.device-connection button:enabled');
+      const status = page.locator('.device-connection [role=status]');
       const messages = new Set([await status.textContent()]);
       for (state of ['incompatible', 'real']) {
-        await page.getByRole('button').click();
-        await page.locator('main button:enabled').waitFor();
+        await retry.click();
+        await retry.waitFor();
         messages.add(await status.textContent());
       }
       assert.equal(messages.size, 3);
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.locator('html').getAttribute('lang'), locale === 'zh-CN' ? 'zh-Hans' : locale.split('-')[0]);
-      await page.addScriptTag({ path: axe });
-      const issues = await page.evaluate(async () => (await window.axe.run()).violations.map(v => v.id));
-      assert.deepEqual(issues, []);
+      await checkAccessibility();
       if (process.env.CARROT_SCREENSHOTS) {
         await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, app + '-' + width + '.png') });
       }
     }
     assert.equal(checks, deviceApps.length * 3);
+    await page.locator('a[href="/"]').click();
+    await page.waitForURL(base + '/system');
+    await checkPage('main a[href="/system/update"]');
+    assert.equal(await page.locator('main section').count(), 3);
+    assert.equal(await page.locator('main section:last-of-type a[href="/system/device"]').count(), 1);
+    await retry.waitFor();
+    await checkAccessibility();
+    if (process.env.CARROT_SCREENSHOTS) {
+      await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'system-' + width + '.png') });
+    }
+    await page.locator('main a[href="/system/update"]').click();
+    await page.locator('.cw-page-back[href="/system"]').click();
+    await page.waitForURL(base + '/system');
+    for (const path of ['drive', 'logs', 'terminal', 'settings', 'system']) {
+      const link = page.locator('nav a[href="/' + path + '"]:visible');
+      if (width === 320) await link.tap();
+      else await link.click();
+      await page.waitForURL(base + '/' + path);
+      await checkPage('nav a[aria-current="page"][href="/' + path + '"]:visible');
+    }
+    const openSearch = page.locator('.app-search');
+    const dialog = page.locator('dialog[open]');
+    await openSearch.click();
+    await dialog.locator('input:focus').waitFor();
+    assert.equal(await dialog.locator('a').count(), 0);
+    await page.goBack();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.locator('.app-search:focus').waitFor();
+    assert.equal(page.url(), base + '/system');
+    await page.keyboard.press('Control+k');
+    await dialog.locator('input').fill('eGPU');
+    await page.keyboard.press('ArrowDown');
+    await dialog.locator('a[href="/system/models"]:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(base + '/system/models');
+    await page.locator('main:focus').waitFor();
+    await page.goBack();
+    await page.waitForURL(base + '/system');
+    await page.locator('.app-theme-toggle').click();
+    await dialog.locator('.cw-segmented button').nth(theme === 'dark' ? 1 : 2).click();
+    const lang = locale === 'en-US' ? 'ko' : 'en';
+    await dialog.locator('.app-sheet-option').nth(lang === 'ko' ? 0 : 1).click();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.goto(base + '/system/terminal');
+    await page.waitForURL(base + '/terminal');
+    await checkPage('main h1');
+    assert.equal(await page.locator('html').getAttribute('lang'), lang);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme === 'dark' ? 'light' : 'dark');
+    await page.goto(base + '/');
+    await page.waitForURL(base + '/system');
+    await page.goto(base + '/drive/replay/segment-1?analysis=1');
+    await page.waitForURL(base + '/logs?video=segment-1&analysis=1');
+    await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo navigation, device discovery and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, search, history, focus and axe passed');
   }
 } finally {
   lines.close();
-  if (server.exitCode === null) server.kill();
+  if (server.exitCode === null && server.signalCode === null) {
+    const closed = once(server, 'exit');
+    server.kill();
+    await closed;
+  }
   await browser?.close();
 }

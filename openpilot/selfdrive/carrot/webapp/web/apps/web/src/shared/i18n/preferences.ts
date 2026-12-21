@@ -1,5 +1,4 @@
 export const preferencesKo = {
-  prefNavigation: '내비 표시',
   prefAuto: '자동 업데이트',
   prefAutoHelp: '기기가 준비되고 다른 업데이트가 끝나면 새 버전을 받습니다.',
   prefReboot: '업데이트 후 자동 재부팅',
@@ -23,7 +22,6 @@ export const preferencesKo = {
 } as const;
 
 export const preferencesEn = {
-  prefNavigation: 'Navigation display',
   prefAuto: 'Automatic updates',
   prefAutoHelp: 'Download updates once the device is ready and other updates finish.',
   prefReboot: 'Restart after update',
@@ -47,7 +45,6 @@ export const preferencesEn = {
 } as const;
 
 export const preferencesZh = {
-  prefNavigation: '导航显示',
   prefAuto: '自动更新',
   prefAutoHelp: '设备就绪且其他更新完成后下载新版本。',
   prefReboot: '更新后自动重启',

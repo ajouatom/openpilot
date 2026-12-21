@@ -1,7 +1,7 @@
 import { observeDismissLayers } from '@carrot/ui';
 
 /**
- * Hash routes own their own history. Local overlays share one temporary entry
+ * Routes own their own history. Local overlays share one temporary entry
  * at the same URL, so Back dismisses only the top control and never reloads the
  * underlying page. No dialog contents or actions are serialized.
  */

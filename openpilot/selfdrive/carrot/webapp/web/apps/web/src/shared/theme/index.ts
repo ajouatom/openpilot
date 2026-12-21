@@ -1,13 +1,13 @@
 import { createSignal } from 'solid-js';
-import { beginViewTransition } from '../lib';
+import { beginViewTransition } from '../lib/transition';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
 // Theme mode ('system' | 'light' | 'dark') drives this app. `cw-theme` stores
 // the resolved value so the intro template's manual toggle carries over.
-const MODE_KEY = 'cw-theme-mode';
-const RESOLVED_KEY = 'cw-theme';
+const MODE_KEY = import.meta.env.MODE === 'device' ? 'cw-device-theme-mode' : 'cw-theme-mode';
+const RESOLVED_KEY = import.meta.env.MODE === 'device' ? 'cw-device-theme' : 'cw-theme';
 
 function isMode(value: unknown): value is ThemeMode {
   return value === 'system' || value === 'light' || value === 'dark';

@@ -1,5 +1,6 @@
 //! Browser-facing wire types. No device, HTTP framework or storage dependencies.
 pub mod jobs;
+pub mod preferences;
 use serde::{Deserialize, Serialize};
 
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use carrot_platform::{Params, ReadError, UploadKey, WebSettings};
+use serde_json::{Map, Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -167,4 +168,203 @@ fn permission_errors_are_distinct_from_missing_data() {
         WebSettings::read(&root.0).err(),
         Some(ReadError::PermissionDenied)
     );
+    let patch = json!({"web_language":"ko"});
+    assert_eq!(
+        WebSettings::update(&root.0, patch.as_object().unwrap()).err(),
+        Some(ReadError::PermissionDenied)
+    );
+    let state = root.0.join("state");
+    let file = state.join("web_settings.json");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&file, "{}").unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = WebSettings::update(&root.0, patch.as_object().unwrap());
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(result.err(), Some(ReadError::PermissionDenied));
+    assert_eq!(fs::read_to_string(file).unwrap(), "{}");
+}
+
+#[test]
+fn fresh_preferences_are_read_only_until_the_first_patch() {
+    let root = TempRoot::new();
+    assert_eq!(
+        WebSettings::read_preferences(&root.0.join("missing")),
+        Err(ReadError::MissingFile)
+    );
+    let defaults = WebSettings::read_preferences(&root.0).unwrap();
+    assert_eq!(
+        Value::Object(defaults),
+        json!({
+            "web_language":"", "web_sound_enabled":false, "web_sound_volume":"1.00",
+            "vision_display_mode":"normal", "replay_hud_visible":false, "replay_insights_tab":"events"
+        })
+    );
+    assert!(!root.0.join("state").exists());
+    let patch = json!({
+        "web_language":"ko", "web_sound_enabled":true, "web_sound_volume":"0.45",
+        "vision_display_mode":"crop", "replay_hud_visible":true, "replay_insights_tab":"graphs"
+    });
+    let updated = WebSettings::update(&root.0, patch.as_object().unwrap()).unwrap();
+    assert_eq!(Value::Object(updated.preferences().unwrap()), patch);
+    assert_eq!(
+        Value::Object(WebSettings::read_preferences(&root.0).unwrap()),
+        patch
+    );
+    let file = root.0.join("state/web_settings.json");
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["carrot_navi_horizontal_mode"], "area_1");
+    assert_eq!(saved["carrot_navi_vertical_mode"], "area_1");
+    assert_eq!(file.metadata().unwrap().mode() & 0o077, 0);
+    assert_eq!(fs::read_dir(root.0.join("state")).unwrap().count(), 1);
+}
+
+#[test]
+fn legacy_import_and_partial_update_keep_private_data_and_split_layout() {
+    let root = TempRoot::new();
+    let legacy = TempRoot::new();
+    let source = legacy.0.join("web_settings.json");
+    let file = root.0.join("state/web_settings.json");
+    let raw = r#"{
+        "web_language":"main_zh-CHS","toss_upload_url":" https://old.invalid/ ",
+        "web_sound_enabled":"yes","web_sound_volume":0.5,"replay_hud_visible":1,
+        "vision_display_mode":" FIT ","replay_insights_tab":"Advanced",
+        "future":{"id":12345678901234567890123456,"fraction":0.000000000123456789123},
+        "support_permission_mode":"approve_each"
+    }"#;
+    assert_eq!(WebSettings::import_legacy(&root.0, &legacy.0), Ok(false));
+    fs::write(&source, raw).unwrap();
+    assert_eq!(WebSettings::import_legacy(&root.0, &legacy.0), Ok(true));
+    assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+    assert_eq!(
+        Value::Object(WebSettings::read_preferences(&root.0).unwrap()),
+        json!({
+            "web_language":"zh", "web_sound_enabled":true, "web_sound_volume":"0.50",
+            "vision_display_mode":"fit", "replay_hud_visible":true, "replay_insights_tab":"advanced"
+        })
+    );
+    let patch = json!({"web_sound_enabled":false});
+    let original = fs::File::open(&file).unwrap();
+    let updated = WebSettings::update(&root.0, patch.as_object().unwrap()).unwrap();
+    assert_ne!(
+        original.metadata().unwrap().ino(),
+        file.metadata().unwrap().ino()
+    );
+    assert_eq!(updated.upload_url().unwrap().key, UploadKey::TossUploadUrl);
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains(r#"{"id":12345678901234567890123456,"fraction":0.000000000123456789123}"#)
+    );
+    let mut expected: Value = serde_json::from_str(raw).unwrap();
+    expected["web_sound_enabled"] = false.into();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), expected);
+    assert_eq!(fs::read_to_string(&source).unwrap(), raw);
+    assert_eq!(WebSettings::import_legacy(&root.0, &legacy.0), Ok(false));
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+}
+
+#[test]
+fn invalid_or_private_patch_never_changes_storage() {
+    let root = TempRoot::new();
+    for patch in [
+        json!({}),
+        json!({"web_language":"main_ko"}),
+        json!({"web_language":null}),
+        json!({"web_sound_enabled":1}),
+        json!({"web_sound_volume":0.5}),
+        json!({"web_sound_volume":"0.5"}),
+        json!({"web_sound_volume":"1.01"}),
+        json!({"web_sound_volume":"-0.00"}),
+        json!({"vision_display_mode":"other"}),
+        json!({"replay_hud_visible":"true"}),
+        json!({"replay_insights_tab":"secret"}),
+        json!({"web_language":"en","web_upload_url":"https://new.invalid"}),
+        json!({"toss_upload_url":"https://old.invalid"}),
+        json!({"auto_update_git_pull":true}),
+    ] {
+        assert_eq!(
+            WebSettings::update(&root.0, patch.as_object().unwrap()).err(),
+            Some(ReadError::InvalidPatch)
+        );
+    }
+    assert!(!root.0.join("state").exists());
+}
+
+#[test]
+fn damaged_files_and_links_are_never_replaced_or_imported() {
+    let root = TempRoot::new();
+    let legacy = TempRoot::new();
+    let source = legacy.0.join("web_settings.json");
+    let state = root.0.join("state");
+    let file = state.join("web_settings.json");
+    let patch = Map::from_iter([("web_language".into(), "en".into())]);
+    fs::create_dir(&state).unwrap();
+    for raw in [
+        "{",
+        "[]",
+        "{} false",
+        r#"{"k":1,"k":2}"#,
+        r#"{"web_sound_volume":null}"#,
+    ] {
+        fs::write(&source, raw).unwrap();
+        assert_eq!(
+            WebSettings::import_legacy(&root.0, &legacy.0),
+            Err(ReadError::Malformed)
+        );
+        assert!(!file.exists());
+        fs::write(&file, raw).unwrap();
+        assert_eq!(
+            WebSettings::update(&root.0, &patch).err(),
+            Some(ReadError::Malformed)
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+        fs::remove_file(&file).unwrap();
+    }
+    let full = format!(r#"{{"id":"{}"}}"#, "a".repeat(65527));
+    fs::write(&file, &full).unwrap();
+    assert_eq!(
+        WebSettings::update(&root.0, &patch).err(),
+        Some(ReadError::TooLarge)
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), full);
+    fs::remove_file(&file).unwrap();
+    fs::write(&source, "{}").unwrap();
+    symlink(&source, &file).unwrap();
+    assert_eq!(
+        WebSettings::update(&root.0, &patch).err(),
+        Some(ReadError::InvalidPath)
+    );
+    assert_eq!(
+        WebSettings::import_legacy(&root.0, &legacy.0),
+        Err(ReadError::InvalidPath)
+    );
+    assert!(file.is_symlink());
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir(&state).unwrap();
+    symlink(&legacy.0, &state).unwrap();
+    assert_eq!(
+        WebSettings::update(&root.0, &patch).err(),
+        Some(ReadError::InvalidPath)
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), "{}");
+}
+
+#[test]
+fn concurrent_updates_merge_disjoint_fields() {
+    let root = TempRoot::new();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for patch in [
+            json!({"web_language":"ko"}),
+            json!({"replay_hud_visible":true}),
+        ] {
+            let (start, root) = (&start, &root.0);
+            scope.spawn(move || {
+                start.wait();
+                WebSettings::update(root, patch.as_object().unwrap()).unwrap();
+            });
+        }
+    });
+    let saved = WebSettings::read_preferences(&root.0).unwrap();
+    assert_eq!(saved["web_language"], "ko");
+    assert_eq!(saved["replay_hud_visible"], true);
 }

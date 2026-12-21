@@ -8,7 +8,7 @@
     line-height: var(--cw-text-leading-normal);
   }
 
-  #root {
+  .device-intro {
     display: grid;
     min-block-size: 100dvh;
     place-items: center;
@@ -16,25 +16,43 @@
     padding: var(--cw-space-5);
   }
 
-  main {
+  .device-intro main {
     max-inline-size: 32ch;
     text-align: center;
     justify-items: center;
   }
 
-  img {
+  .device-intro img {
     inline-size: var(--cw-control-height-lg);
   }
 
-  p {
-    margin: 0 0 var(--cw-space-2);
+  .device-connection {
+    display: grid;
+    justify-items: start;
+    align-items: center;
+    gap: var(--cw-space-3);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .device-intro .device-connection {
+    justify-items: center;
+  }
+
+  .device-connection p {
+    margin: 0;
     color: var(--cw-fg-muted);
     word-break: keep-all;
     overflow-wrap: anywhere;
   }
 
-  .cw-spinner {
+  .device-connection .cw-spinner {
     margin-inline-end: var(--cw-space-2);
     vertical-align: middle;
+  }
+
+  @media (min-width: 640px) {
+    .app-main .device-connection {
+      grid-template-columns: 1fr auto;
+    }
   }
 }

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { deviceApps, inspectOutput } from '../web/scripts/outputs.mjs';
+import { stageStatic } from './static.mjs';
 
 const binary = process.argv[2] ?? 'target/release/carrot-web';
 const elf = readFileSync(binary);
@@ -26,16 +26,6 @@ const tokenManifest = JSON.parse(readFileSync(join(tokens, 'tokens.manifest.json
 const css = tokenManifest.outputs.find(item => item.file === 'dist/tokens.css');
 assert.equal(css.sha256, digest(join(tokens, 'tokens.css')), 'stale token stylesheet');
 
-// Both HTML files use relative URLs. Share identical hashed assets and reject
-// conflicting names instead of copying the demo trees or doubling font data.
-const assets = new Map();
-for (const app of deviceApps) {
-  for (const [name, path] of inspectOutput(app, 'device')) {
-    const dest = name === 'index.html' && app === 'intro' ? 'intro.html' : name;
-    if (assets.has(dest)) assert.equal(digest(assets.get(dest)), digest(path), dest);
-    assets.set(dest, path);
-  }
-}
 const base = process.env.RUNNER_TEMP ?? 'out';
 const out = join(base, `carrot-web-${arch}`);
 mkdirSync(base, { recursive: true });
@@ -45,14 +35,14 @@ for (const [name, input] of [
   ['carrot-web', binary],
   ['tokens.css', join(tokens, 'tokens.css')],
   ['tokens.manifest.json', join(tokens, 'tokens.manifest.json')],
-  ['static/licenses/Pretendard-OFL.txt', 'web/packages/brand/fonts/OFL.txt'],
-  ...Array.from(assets, ([name, path]) => ['static/' + name, path]),
 ]) {
   const dest = join(out, name);
   mkdirSync(dirname(dest), { recursive: true });
   copyFileSync(input, dest);
   files[name] = digest(dest);
 }
+
+for (const name of stageStatic(out)) files[name] = digest(join(out, name));
 
 const contract = 'schemas/openapi.json';
 const spec = JSON.parse(readFileSync(contract, 'utf8'));

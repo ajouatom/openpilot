@@ -1,9 +1,11 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { sessionFetch, type SessionCredentials } from './session.ts';
+export { sessionFetch, updatePreferences, type SessionCredentials } from './session.ts';
 export type { operations, paths } from './schema.ts';
 export type SessionInfo = components['schemas']['SessionInfo'];
+export type WebPreferences = components['schemas']['WebPreferences'];
+export type WebPreferencesPatch = components['schemas']['WebPreferencesPatch'];
 export type Job = components['schemas']['Job'];
 export type JobSnapshot = components['schemas']['JobSnapshot'];
 export type Health = components['schemas']['Health'];

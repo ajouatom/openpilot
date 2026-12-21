@@ -15,20 +15,11 @@ import { diagnosticDepthKo, diagnosticDepthEn, diagnosticDepthZh } from './diagn
 import { bluetoothEn, bluetoothKo, bluetoothZh } from './bluetooth';
 import { destinationsEn, destinationsKo, destinationsZh } from './destinations';
 
-export type Locale = 'ko' | 'en' | 'zh-Hans';
-
-export interface LocaleOption {
-  readonly id: Locale;
-  readonly name: string;
-}
-
-export const LOCALES: readonly LocaleOption[] = [
-  { id: 'ko', name: '한국어' },
-  { id: 'en', name: 'English' },
-  { id: 'zh-Hans', name: '简体中文' },
-];
+import { koShell, enShell, zhShell, type Locale } from '../lib/shell-copy';
+export { LOCALES, type Locale, type LocaleOption } from '../lib/shell-copy';
 
 const ko = {
+  ...koShell,
   ...bluetoothKo,
   ...destinationsKo,
   ...previewKo,
@@ -55,32 +46,16 @@ const ko = {
   systemMapboxNote: '예시 장소로 검색과 지도 표시를 시험합니다. 실제 키나 위치 정보는 사용하지 않습니다.',
   systemRouteAliases: '내비 네비 네비게이션 지도 검색 길찾기',
   systemRemoteAliases: '블루투스 리모컨 페어링 키 등록 매핑',
-  appName: 'Carrot Web',
-  skipToContent: '본문으로 건너뛰기',
-  navLabel: '주요 목적지',
-  navDrive: '주행',
-  navLogs: '로그',
-  navSettings: '설정',
-  navSystem: '시스템',
-  navTerminal: '터미널',
   termSupport: '지원',
   termDemo: '모의',
-  homeLabel: 'Carrot Web 설정으로 이동',
   search: '검색',
   numberInvalid: '숫자를 입력하세요.',
 
-  themeLabel: '테마',
-  themeSystem: '시스템',
-  themeLight: '라이트',
-  themeDark: '다크',
   themeToLight: '라이트 테마로 전환',
   themeToDark: '다크 테마로 전환',
-  localeLabel: '언어',
 
-  close: '닫기',
   cancel: '취소',
   save: '저장',
-  clear: '지우기',
   on: '켜짐',
   off: '꺼짐',
   favoriteAdd: '즐겨찾기에 추가',
@@ -174,7 +149,6 @@ const ko = {
   settingsProfilesApplyNow: '이 프로필 적용',
   settingsProfilesEditingHint: '이 화면에서 바꾼 값은 현재 기기 설정이 아니라 이 프로필에만 저장됩니다.',
 
-  appVehicle: '차량 선택',
   appVehicleTitle: '차량',
   appCurrentVehicle: '현재 차량',
   appVehicleSearchPlaceholder: '차량 이름 검색',
@@ -252,7 +226,6 @@ const ko = {
   driveAlertGap: '앞차와의 거리를 확인하세요',
   driveAlertSpeed: '속도 제한을 확인하세요',
   driveSceneLabel: '주행 도로 장면',
-  driveNaviTitle: 'Carrot Navi',
   driveNaviGuide: '경로 안내',
   driveNaviStraight: '직진',
   driveNaviLeft: '좌회전',
@@ -344,8 +317,6 @@ const ko = {
 
   logsTitle: '로그',
   logsFilterLabel: '기록 종류',
-  logsFilterDashcam: '대시캠',
-  logsFilterScreen: '녹화',
   logsCount: '{count}개 기록',
   logsClearSelection: '선택 해제',
   logsSegmentDetails: '구간 정보',
@@ -424,14 +395,11 @@ const ko = {
 
   systemTitle: '시스템',
   systemLead: '업데이트, 백업, 진단과 위험 작업을 한곳에서 관리합니다.',
-  systemGroupMaintain: '유지·관리',
-  systemGroupSupport: '진단·지원',
   systemGroupDanger: '위험 구역',
   systemDangerNote: '되돌리기 어려운 작업만 모았습니다. 실행 전 결과를 확인하고 한 번 더 승인합니다.',
   systemAsideLabel: '기기 요약',
   systemStatusTitle: '기기 상태',
   systemRecentTitle: '최근 작업',
-  systemDeviceInfoTitle: '기기 정보',
   systemDeviceInfoCopyAll: '전체 복사',
   systemDiagnosticPreview: '모의 진단입니다. 기기 설정을 바꾸거나 외부로 전송하지 않습니다.',
   systemReportTitle: '모의 진단 보고서',
@@ -469,13 +437,10 @@ const ko = {
   systemTerminalReconnectToast: '터미널 다시 연결 (시뮬레이션)',
   actionRun: '실행',
 
-  paletteTitle: '전체 검색',
-  paletteOpenLabel: '전체 검색 Ctrl K',
   paletteResultCount: '검색 결과 {count}개 표시',
   palettePlaceholder: '메뉴·설정·날짜·파일명 검색',
   paletteMenu: '메뉴',
   paletteRecords: '주행 기록·녹화',
-  paletteNoResults: '검색 결과가 없습니다.',
   paletteCategories: '설정 카테고리',
   paletteResults: '설정 항목',
   paletteLoading: '검색 목록을 불러오는 중…',
@@ -488,6 +453,7 @@ const ko = {
 export type MessageKey = keyof typeof ko;
 
 const en: Record<MessageKey, string> = {
+  ...enShell,
   ...bluetoothEn,
   ...destinationsEn,
   ...previewEn,
@@ -514,32 +480,16 @@ const en: Record<MessageKey, string> = {
   systemMapboxNote: 'Try place search and map display with sample data. No real token or location is used.',
   systemRouteAliases: 'navigation directions map search',
   systemRemoteAliases: 'Bluetooth remotes pairing key mapping',
-  appName: 'Carrot Web',
-  skipToContent: 'Skip to content',
-  navLabel: 'Primary destinations',
-  navDrive: 'Drive',
-  navLogs: 'Logs',
-  navSettings: 'Settings',
-  navSystem: 'System',
-  navTerminal: 'Terminal',
   termSupport: 'Support',
   termDemo: 'Demo',
-  homeLabel: 'Go to Carrot Web settings',
   search: 'Search',
   numberInvalid: 'Enter a number.',
 
-  themeLabel: 'Theme',
-  themeSystem: 'System',
-  themeLight: 'Light',
-  themeDark: 'Dark',
   themeToLight: 'Switch to light theme',
   themeToDark: 'Switch to dark theme',
-  localeLabel: 'Language',
 
-  close: 'Close',
   cancel: 'Cancel',
   save: 'Save',
-  clear: 'Clear',
   on: 'On',
   off: 'Off',
   favoriteAdd: 'Add to favorites',
@@ -633,7 +583,6 @@ const en: Record<MessageKey, string> = {
   settingsProfilesApplyNow: 'Apply profile',
   settingsProfilesEditingHint: 'Changes here are saved to this profile only until you apply it.',
 
-  appVehicle: 'Choose vehicle',
   appVehicleTitle: 'Vehicle',
   appCurrentVehicle: 'Current vehicle',
   appVehicleSearchPlaceholder: 'Search vehicles',
@@ -711,7 +660,6 @@ const en: Record<MessageKey, string> = {
   driveAlertGap: 'Check the distance to the lead vehicle',
   driveAlertSpeed: 'Check the speed limit',
   driveSceneLabel: 'Drive road scene',
-  driveNaviTitle: 'Carrot Navi',
   driveNaviGuide: 'Route guidance',
   driveNaviStraight: 'Straight',
   driveNaviLeft: 'Turn left',
@@ -803,8 +751,6 @@ const en: Record<MessageKey, string> = {
 
   logsTitle: 'Logs',
   logsFilterLabel: 'Record type',
-  logsFilterDashcam: 'Dashcam',
-  logsFilterScreen: 'Recording',
   logsCount: '{count} records',
   logsClearSelection: 'Clear selection',
   logsSegmentDetails: 'Segment',
@@ -883,14 +829,11 @@ const en: Record<MessageKey, string> = {
 
   systemTitle: 'System',
   systemLead: 'Manage updates, backups, diagnostics, and destructive tasks in one place.',
-  systemGroupMaintain: 'Maintenance',
-  systemGroupSupport: 'Diagnostics & support',
   systemGroupDanger: 'Danger zone',
   systemDangerNote: 'Only hard-to-reverse actions are collected here. Review the result and confirm once more before running.',
   systemAsideLabel: 'Device summary',
   systemStatusTitle: 'Device status',
   systemRecentTitle: 'Recent activity',
-  systemDeviceInfoTitle: 'Device info',
   systemDeviceInfoCopyAll: 'Copy all',
   systemDiagnosticPreview: 'Simulated diagnostics. No settings are changed and no data is sent.',
   systemReportTitle: 'Simulated diagnostic report',
@@ -928,13 +871,10 @@ const en: Record<MessageKey, string> = {
   systemTerminalReconnectToast: 'Terminal reconnected (simulated)',
   actionRun: 'Run',
 
-  paletteTitle: 'Search all',
-  paletteOpenLabel: 'Search all Ctrl K',
   paletteResultCount: 'Results shown: {count}',
   palettePlaceholder: 'Menu, setting, date or file',
   paletteMenu: 'Menu',
   paletteRecords: 'Trips and recordings',
-  paletteNoResults: 'No results found.',
   paletteCategories: 'Settings categories',
   paletteResults: 'Settings',
   paletteLoading: 'Loading search results…',
@@ -945,6 +885,7 @@ const en: Record<MessageKey, string> = {
 };
 
 const zh: Record<MessageKey, string> = {
+  ...zhShell,
   ...bluetoothZh,
   ...destinationsZh,
   ...previewZh,
@@ -971,32 +912,16 @@ const zh: Record<MessageKey, string> = {
   systemMapboxNote: '使用示例地点体验搜索与地图显示，不会使用真实密钥或位置。',
   systemRouteAliases: '导航 地图 搜索 路线',
   systemRemoteAliases: '蓝牙遥控器 配对 按键 映射',
-  appName: 'Carrot Web',
-  skipToContent: '跳到主要内容',
-  navLabel: '主要目的地',
-  navDrive: '驾驶',
-  navLogs: '日志',
-  navSettings: '设置',
-  navSystem: '系统',
-  navTerminal: '终端',
   termSupport: '支持',
   termDemo: '模拟',
-  homeLabel: '前往 Carrot Web 设置',
   search: '搜索',
   numberInvalid: '请输入数字。',
 
-  themeLabel: '主题',
-  themeSystem: '跟随系统',
-  themeLight: '浅色',
-  themeDark: '深色',
   themeToLight: '切换到浅色主题',
   themeToDark: '切换到深色主题',
-  localeLabel: '语言',
 
-  close: '关闭',
   cancel: '取消',
   save: '保存',
-  clear: '清除',
   on: '开启',
   off: '关闭',
   favoriteAdd: '添加到收藏',
@@ -1090,7 +1015,6 @@ const zh: Record<MessageKey, string> = {
   settingsProfilesApplyNow: '应用此配置',
   settingsProfilesEditingHint: '此处的修改仅保存到该配置文件，应用后才会生效。',
 
-  appVehicle: '选择车辆',
   appVehicleTitle: '车辆',
   appCurrentVehicle: '当前车辆',
   appVehicleSearchPlaceholder: '搜索车辆名称',
@@ -1168,7 +1092,6 @@ const zh: Record<MessageKey, string> = {
   driveAlertGap: '请检查与前车的距离',
   driveAlertSpeed: '请检查限速',
   driveSceneLabel: '驾驶道路场景',
-  driveNaviTitle: 'Carrot Navi',
   driveNaviGuide: '路线导航',
   driveNaviStraight: '直行',
   driveNaviLeft: '左转',
@@ -1260,8 +1183,6 @@ const zh: Record<MessageKey, string> = {
 
   logsTitle: '日志',
   logsFilterLabel: '记录类型',
-  logsFilterDashcam: '行车记录',
-  logsFilterScreen: '录制',
   logsCount: '{count} 条记录',
   logsClearSelection: '清除选择',
   logsSegmentDetails: '片段信息',
@@ -1340,14 +1261,11 @@ const zh: Record<MessageKey, string> = {
 
   systemTitle: '系统',
   systemLead: '集中管理更新、备份、诊断和危险操作。',
-  systemGroupMaintain: '维护与管理',
-  systemGroupSupport: '诊断与支持',
   systemGroupDanger: '危险区域',
   systemDangerNote: '仅收录难以撤销的操作。执行前请确认结果并再次批准。',
   systemAsideLabel: '设备摘要',
   systemStatusTitle: '设备状态',
   systemRecentTitle: '最近操作',
-  systemDeviceInfoTitle: '设备信息',
   systemDeviceInfoCopyAll: '全部复制',
   systemDiagnosticPreview: '模拟诊断。不会更改设备设置或向外发送数据。',
   systemReportTitle: '模拟诊断报告',
@@ -1385,13 +1303,10 @@ const zh: Record<MessageKey, string> = {
   systemTerminalReconnectToast: '终端已重新连接（模拟）',
   actionRun: '执行',
 
-  paletteTitle: '全局搜索',
-  paletteOpenLabel: '全局搜索 Ctrl K',
   paletteResultCount: '显示 {count} 条结果',
   palettePlaceholder: '搜索菜单、设置、日期或文件名',
   paletteMenu: '菜单',
   paletteRecords: '行程和录屏',
-  paletteNoResults: '没有搜索结果。',
   paletteCategories: '设置分类',
   paletteResults: '设置项',
   paletteLoading: '正在加载搜索结果…',
