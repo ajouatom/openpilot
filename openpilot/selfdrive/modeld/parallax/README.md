@@ -1,6 +1,6 @@
-# Parallax V4.2.1 for Carrot Cruise
+# Parallax V4.2.2 for Carrot Cruise
 
-[Upstream V4.2.1](https://github.com/commaai/openpilot/commit/d31a4c8641d1ff5f27a4e981f6891f11dba20bfa) retrained V4.2.0 using additional takeovers from December 20 and gradient clipping in both stages. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v421_bsd` and `carrot_springbock_noo_v8_px421_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+[Upstream V4.2.2](https://github.com/commaai/openpilot/commit/4b0e0822b965060efd34b51c6ee38e1c804adc31) keeps the V4.2.1 base stage and retrains the personal stage with additional driver takeovers through drive 7c, including the long highway drive 7a. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v422_bsd` and `carrot_springbock_noo_v8_px422_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
 
 ## Historical V4.0.4 implementation notes
 
