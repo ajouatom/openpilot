@@ -608,13 +608,10 @@
             "ShowDebugUI",
             "ShowTpms",
             "ShowDateTime",
-            "ShowPathEnd",
             "ShowDeviceState",
             "ShowLaneInfo",
             "ShowRadarInfo",
-            "ShowRouteInfo",
-            "ShowPlotMode",
-            "ShowNavMap"
+            "ShowPlotMode"
           ]
         },
         {
@@ -740,8 +737,7 @@
           "en": "Network & Map",
           "zh": "网络与地图",
           "params": [
-            "HotspotOnBoot",
-            "MapboxStyle"
+            "ShowNavMap"
           ]
         },
         {
@@ -2784,22 +2780,6 @@
     },
     {
       "group": "시작",
-      "name": "MapboxStyle",
-      "title": "맵박스 스타일",
-      "descr": "0: 기본 지도\n1: 어두운 지도\n2: 위성 지도",
-      "egroup": "START",
-      "etitle": "MapboxStyle",
-      "edescr": "0: Standard map\n1: Dark map\n2: Satellite map",
-      "cgroup": "启动设置",
-      "ctitle": "Mapbox 样式",
-      "cdescr": "0: 普通地图\n1: 深色地图\n2: 卫星地图",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
       "name": "DisableMinSteerSpeed",
       "title": "저속조향제한해제",
       "descr": "SMDPS 장착 차량의 저속 조향 제한을 해제함.",
@@ -3138,22 +3118,6 @@
     },
     {
       "group": "화면",
-      "name": "ShowPathEnd",
-      "title": "패스끝표시",
-      "descr": "주행 경로의 끝 지점 표시 여부를 정함.",
-      "egroup": "DISP",
-      "etitle": "Show Path End",
-      "edescr": "Show the end of the driving path.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路径终点",
-      "cdescr": "显示行驶路径终点。",
-      "min": 0,
-      "max": 1,
-      "default": 1,
-      "unit": 1
-    },
-    {
-      "group": "화면",
       "name": "ShowDeviceState",
       "title": "디바이스정보 표시",
       "descr": "주행 화면에 기기 상태를 표시함.",
@@ -3197,22 +3161,6 @@
       "cdescr": "0: 隐藏\n1: 雷达信息\n2: 相对位置\n3: 静止车辆",
       "min": 0,
       "max": 3,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "화면",
-      "name": "ShowRouteInfo",
-      "title": "경로AR표시(0)",
-      "descr": "APN 연결 시 주행 경로를 AR로 표시함.",
-      "egroup": "DISP",
-      "etitle": "Show Route Info",
-      "edescr": "Show the AR route when connected to APN.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路线信息",
-      "cdescr": "连接 APN 时显示 AR 路线。",
-      "min": 0,
-      "max": 1,
       "default": 0,
       "unit": 1
     },
@@ -4199,22 +4147,6 @@
       "cdescr": "0: 关闭\n1: 启用角雷达\n2: 检测加塞车辆",
       "min": 0,
       "max": 2,
-      "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
-      "name": "HotspotOnBoot",
-      "title": "부팅시 핫스팟켜기",
-      "descr": "USIM 장착 시 기기를 켜면 핫스팟을 자동으로 켬.",
-      "egroup": "START",
-      "etitle": "Enable HotSpot(0)",
-      "edescr": "Start the hotspot at boot when a SIM is installed.",
-      "cgroup": "启动设置",
-      "ctitle": "开启热点 (0)",
-      "cdescr": "插入 SIM 卡后，开机自动开启热点。",
-      "min": 0,
-      "max": 1,
       "default": 0,
       "unit": 1
     },
