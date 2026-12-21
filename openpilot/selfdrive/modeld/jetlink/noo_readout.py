@@ -8,6 +8,22 @@ from pathlib import Path
 import numpy as np
 
 
+def apply_readout(action, corrections, trace):
+  """Record exactly the pair applied to this frame, before lane centering."""
+  base, steering, actual = corrections
+  trace.present = True
+  trace.baseBefore = action.desiredCurvature
+  trace.parallaxBefore = action.parallaxCurvature
+  trace.baseActive = base is not None
+  trace.parallaxActive = steering is not None and actual == 2 and action.parallaxMode in (2, 3)
+  if trace.baseActive:
+    action.desiredCurvature = base
+  if trace.parallaxActive:
+    action.parallaxCurvature = steering
+  trace.baseAfter = action.desiredCurvature
+  trace.parallaxAfter = action.parallaxCurvature
+
+
 def features(direct, k, v, px):
   return np.stack([direct * v * v, k * v * v, (direct - k) * v * v, (px - direct) * v * v, direct * 30], axis=-1)
 

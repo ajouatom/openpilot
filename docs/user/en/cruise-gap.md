@@ -364,6 +364,8 @@ A zero SCC acceleration request does not guarantee zero regeneration or braking.
 
 While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off on each boot. Set **LFA Button Mode to 2**, then tap and release LFA to arm automatic selection. Tap again to disarm.
 
+In modes 2 and 3, standard steering takes over during an active lane change or detected driver input and for about 0.75 seconds afterward. It also takes over if Parallax requests another sharp correction into a recent turn while the normal path straightens or bends the other way. Small steering changes are smoothed on high-speed straights. A green label can indicate speed assistance alone.
+
 **Tapped LFA but nothing happened?** In mode 3, check the label above the speed on comma four.
 
 - **No label** — standby is off. Brake hold or soft hold can take priority. If the settings are correct, check whether the vehicle supports LFA button input.

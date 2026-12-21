@@ -32,7 +32,7 @@ def drive(monkeypatch):
     for _ in range(n):
       state.now += 0.05
       cs.laneLineInfoMonoTime = int((state.now - (1.0 if state.stale_line else 0.01)) * 1e9)
-      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid)
+      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid, indicator_valid=state.valid)
     return helper.lane_change_state
 
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.time.monotonic', lambda: state.now)
@@ -446,3 +446,58 @@ def test_driver_blinker_with_same_atc_route_keeps_manual_origin(drive, cancel_fi
   drive.step(10)
   assert drive.h.lane_change_state == LCS.laneChangeStarting
   assert not drive.h.atc_lane_change
+
+
+@pytest.mark.parametrize('block', ['none', 'bsd', 'front', 'rear', 'oem', 'stale'])
+def test_pending_atc_turn_does_not_lock_into_lane_change(drive, block):
+  drive.nav.atcType = 'turn right'
+  drive.nav.xDistToTurn = 31
+  drive.cs.vEgo = 16.8
+  drive.md.roadEdges[1].y = [4.7] * 33
+  drive.cs.rightLaneLine = 10
+  assert drive.step(6) == LCS.preLaneChange
+  assert drive.h.desire == log.Desire.none
+
+  drive.md.roadEdges[1].y = [6.2] * 33
+  drive.nav.xDistToTurn = 18
+  if block == 'bsd':
+    drive.cs.rightBlindspot = True
+  elif block == 'front':
+    drive.radar.leadsRight = [{'status': True, 'dRel': 3., 'vRel': -1.}]
+  elif block == 'rear':
+    drive.cs.tbtRightRearBlocked = True
+  elif block == 'oem':
+    drive.cs.rightBlindspotOem = True
+  elif block == 'stale':
+    drive.valid = False
+  if block == 'none':
+    assert drive.step() == LCS.off
+    assert drive.h.desire == log.Desire.turnRight
+  else:
+    assert drive.step(4) == LCS.preLaneChange
+    assert drive.h.desire == log.Desire.none
+
+
+def test_atc_turn_does_not_redirect_executing_fork(drive):
+  drive.cs.rightLaneLine = 10
+  assert drive.step(8) == LCS.laneChangeStarting
+  drive.nav.atcType = 'turn right'
+  drive.nav.xDistToTurn = 20
+  assert drive.step() == LCS.laneChangeStarting
+  assert drive.h.desire == log.Desire.laneChangeRight
+
+
+
+@pytest.mark.parametrize('manual', [False, True])
+def test_atc_wait_distinguishes_neutral_kick_lamp_from_driver_tap(drive, manual):
+  drive.h.kick_supported = True
+  drive.cs.turnSignalDriverValid = True
+  drive.cs.rightBlinker = True
+  drive.cs.turnSignalDriverDirection = 2 if manual else 0
+  drive.nav.atcType = 'turn right'
+  drive.nav.xDistToTurn = 33
+  drive.md.roadEdges[1].y = [4.7] * 33
+  assert drive.step() == LCS.preLaneChange
+  drive.cs.turnSignalDriverDirection = 0
+  drive.cs.rightLaneLine = 10
+  assert drive.step(5) == (LCS.laneChangeStarting if manual else LCS.preLaneChange)
