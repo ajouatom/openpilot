@@ -17,9 +17,9 @@ done
 cd "$root"
 shallow=$(git rev-parse --is-shallow-repository)
 # A shallow clone takes the commit alone: without --depth a merged line brings
-# its whole history.
+# its whole history, and each tag its own tree.
 depth=
-[[ $shallow == true ]] && depth=--depth=1
+[[ $shallow == true ]] && depth='--no-tags --depth=1'
 git cat-file -e "$target^{commit}" 2>/dev/null || git fetch $depth origin "$target"
 # A branch picked by name follows the remote, as carrot's own branch change
 # does (checkout -B b origin/b); the local copy of a branch left earlier is old.

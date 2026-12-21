@@ -76,7 +76,13 @@ impl Gate {
         self.waiting.extend(self.sequences.keys().cloned());
     }
     /// Whether this media message should reach the decoder.
-    pub fn admit(&mut self, key: &(String, String, String), message_type: u8, sequence: u64, keyframe: bool) -> bool {
+    pub fn admit(
+        &mut self,
+        key: &(String, String, String),
+        message_type: u8,
+        sequence: u64,
+        keyframe: bool,
+    ) -> bool {
         if !self.sequences.contains_key(key) && self.sequences.len() >= 64 {
             self.sequences.clear();
             self.waiting.clear();
@@ -118,7 +124,9 @@ mod tests {
 
     #[test]
     fn assembler_rebuilds_multi_piece_events_and_drops_holes() {
-        let raw: Vec<u8> = (0..CHUNK * 2 + 10).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        let raw: Vec<u8> = (0..CHUNK * 2 + 10)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
         let parts = pieces(&raw, 3, 9);
         let mut assembler = Assembler::default();
         assert!(assembler.feed(&parts[0], 0.0).is_none());
@@ -132,7 +140,10 @@ mod tests {
         assert!(assembler.feed(&parts[1], 2.1).is_none());
         assert!(assembler.feed(&parts[2], 4.5).is_none());
         let small = pieces(b"hello", 3, 10);
-        assert_eq!(assembler.feed(&small[0], 5.0), Some((3, 10, b"hello".to_vec())));
+        assert_eq!(
+            assembler.feed(&small[0], 5.0),
+            Some((3, 10, b"hello".to_vec()))
+        );
     }
 
     #[test]

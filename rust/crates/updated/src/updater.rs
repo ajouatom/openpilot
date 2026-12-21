@@ -302,7 +302,7 @@ pub fn fetch_command(
     };
     let mut command = args(&["timeout", "180", "git", "fetch"]);
     if shallow && !tip_here {
-        command.push("--depth=1".into());
+        command.extend(args(&["--no-tags", "--depth=1"]));
     }
     command.extend(args(&["origin", branch]));
     Ok(command)
@@ -361,7 +361,7 @@ mod tests {
                 .unwrap()
                 .join(" ")
         };
-        let new_tip = "timeout 180 git fetch --depth=1 origin carrot-wip";
+        let new_tip = "timeout 180 git fetch --no-tags --depth=1 origin carrot-wip";
         assert_eq!(fetch(true, false, "abc1234"), new_tip);
         // ls-remote did not list the tip, so there is none to look for.
         assert_eq!(fetch(true, true, ""), new_tip);

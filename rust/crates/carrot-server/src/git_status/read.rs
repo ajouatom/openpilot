@@ -107,7 +107,8 @@ impl Context<'_> {
                 let shallow = self.text(&["rev-parse", "--is-shallow-repository"]).await? == "true";
                 let mut fetch = vec!["fetch", "--quiet"];
                 if shallow {
-                    fetch.push("--depth=1");
+                    // Tags would each bring their own tree (git_config/shallow.rs).
+                    fetch.extend(["--no-tags", "--depth=1"]);
                 }
                 fetch.extend([tracking.remote.as_str(), refspec.as_str()]);
                 self.git(&fetch, FETCH_TIMEOUT).await?

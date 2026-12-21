@@ -65,7 +65,9 @@ impl Feed {
                 .and_then(|frame| u32::try_from(frame).ok())
                 .unwrap_or_default();
             let captured = number("capture_time")
-                .filter(|captured| captured.is_finite() && (0.0..=0.35).contains(&(sent - captured)))
+                .filter(|captured| {
+                    captured.is_finite() && (0.0..=0.35).contains(&(sent - captured))
+                })
                 .unwrap_or(time);
             if self.current(wide).is_some_and(|preview| {
                 preview.frame_id == frame_id && (preview.captured - (captured + shift)).abs() < 1e-6
@@ -80,7 +82,10 @@ impl Feed {
             let Some((width, height, nv12)) = decoded else {
                 slots.errors += 1;
                 if slots.errors.is_power_of_two() {
-                    eprintln!("cluster camera preview: {name} JPEG not decoded ({} so far)", slots.errors);
+                    eprintln!(
+                        "cluster camera preview: {name} JPEG not decoded ({} so far)",
+                        slots.errors
+                    );
                 }
                 continue;
             };
@@ -143,16 +148,27 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     (bytes.len() <= MAX_JPEG).then_some(bytes)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::many_single_char_names)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names
+)]
 /// Decodes a preview JPEG straight to NV12 (`BT.601` full range, as JPEG and
 /// the cluster's camera shader both use).
 fn nv12_from_jpeg(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    use zune_jpeg::zune_core::{
+        bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+    };
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
     let rgb = decoder.decode().ok()?;
     let (width, height) = decoder.dimensions()?;
-    if width < 2 || height < 2 || width > 2 * WIDTH || height > 2 * HEIGHT || rgb.len() < width * height * 3 {
+    if width < 2
+        || height < 2
+        || width > 2 * WIDTH
+        || height > 2 * HEIGHT
+        || rgb.len() < width * height * 3
+    {
         return None;
     }
     // Even sizes, so chroma covers every 2x2 block.
@@ -162,7 +178,11 @@ fn nv12_from_jpeg(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     let (luma, chroma) = out.split_at_mut(width * height);
     let pixel = |x: usize, y: usize| {
         let at = y * stride + x * 3;
-        (f32::from(rgb[at]), f32::from(rgb[at + 1]), f32::from(rgb[at + 2]))
+        (
+            f32::from(rgb[at]),
+            f32::from(rgb[at + 1]),
+            f32::from(rgb[at + 2]),
+        )
     };
     let clamp = |value: f32| value.round().clamp(0.0, 255.0) as u8;
     for y in 0..height {
@@ -196,7 +216,8 @@ mod tests {
 
     fn jpeg(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
         let pixels: Vec<u8> = (0..width * height).flat_map(|_| rgb).collect();
-        let layout = openpilot_jpeg::Layout::new(width, height, openpilot_jpeg::Color::Rgb).unwrap();
+        let layout =
+            openpilot_jpeg::Layout::new(width, height, openpilot_jpeg::Color::Rgb).unwrap();
         let options = openpilot_jpeg::Options::new(openpilot_jpeg::Quality::new(80).unwrap());
         openpilot_jpeg::encode_with(&pixels, layout, options).unwrap()
     }
@@ -210,13 +231,19 @@ mod tests {
         feed.publish(&cameras, 100.0, 5.0);
         let preview = feed.current(false).expect("road preview");
         assert!(feed.current(true).is_none());
-        assert_eq!((preview.width, preview.height, preview.frame_id), (384, 240, 7));
+        assert_eq!(
+            (preview.width, preview.height, preview.frame_id),
+            (384, 240, 7)
+        );
         assert!((preview.captured - 104.85).abs() < 1e-9);
         assert_eq!(preview.source_width, 1928);
         assert_eq!(preview.nv12.len(), 384 * 240 * 3 / 2);
         // Red: Y ~ 89, Cb below and Cr above neutral.
         let y = preview.nv12[384 * 120 + 192];
-        let (cb, cr) = (preview.nv12[384 * 240 + 384 * 60 + 192], preview.nv12[384 * 240 + 384 * 60 + 193]);
+        let (cb, cr) = (
+            preview.nv12[384 * 240 + 384 * 60 + 192],
+            preview.nv12[384 * 240 + 384 * 60 + 193],
+        );
         assert!((80..100).contains(&y), "{y}");
         assert!(cb < 120 && cr > 180, "{cb} {cr}");
     }
@@ -225,10 +252,18 @@ mod tests {
     fn stale_or_oversized_previews_are_skipped() {
         let feed = Feed::default();
         let data = STANDARD.encode(jpeg(384, 240, [0, 0, 0]));
-        feed.publish(&json!({"wide": {"time": 99.0, "frame": 1, "jpeg": data}}), 100.0, 0.0);
+        feed.publish(
+            &json!({"wide": {"time": 99.0, "frame": 1, "jpeg": data}}),
+            100.0,
+            0.0,
+        );
         assert!(feed.current(true).is_none());
         let big = "A".repeat(40 * 1024);
-        feed.publish(&json!({"wide": {"time": 99.9, "frame": 1, "jpeg": big}}), 100.0, 0.0);
+        feed.publish(
+            &json!({"wide": {"time": 99.9, "frame": 1, "jpeg": big}}),
+            100.0,
+            0.0,
+        );
         assert!(feed.current(true).is_none());
     }
 }

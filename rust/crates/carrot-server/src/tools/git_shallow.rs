@@ -1,7 +1,7 @@
-//! Shallow-clone fetches for the Git tools: joongyu01/carrot-wip-dev
-//! tools/dispatcher.py `_stream_git_steps` / `_run_git_steps` over
-//! git_config's fetch_all_commands, fetch_branch_commands and
-//! shallow_remote_refs.
+//! Fetches of the needed branches only, for the Git tools:
+//! joongyu01/carrot-wip-dev tools/dispatcher.py `_stream_git_steps` /
+//! `_run_git_steps` over git_config's fetch_all_commands,
+//! fetch_branch_commands and server_refs.
 use super::{
     context::Context,
     runner::{Completed, Failure},
@@ -67,9 +67,8 @@ impl Context {
         })
     }
 
-    /// `command`, a fetch of `--all` or of the named remotes. On a shallow
-    /// clone only the upstreams of the local branches are fetched instead, a
-    /// new tip at depth 1.
+    /// `command`, a fetch of `--all` or of the named remotes: only the upstreams
+    /// of the local branches are fetched, on a shallow clone a new tip at depth 1.
     pub async fn fetch_all(&self, command: &[&str], timeout: u64) -> Result<Completed, Failure> {
         let command: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
         let planned = self
@@ -81,9 +80,8 @@ impl Context {
         self.steps(planned, timeout).await
     }
 
-    /// Shallow clone: fetches `<remote>/<name>`, which `fetch_all` no longer
-    /// brings. `refresh` also when a local `<name>` exists (the caller stages
-    /// the remote's tip). Nothing to do on a full clone.
+    /// Fetches `<remote>/<name>`, which `fetch_all` no longer brings. `refresh`
+    /// also when a local `<name>` exists (the caller stages the remote's tip).
     pub async fn fetch_branch(
         &self,
         remote: &str,
@@ -99,15 +97,14 @@ impl Context {
         self.steps(planned, 180).await
     }
 
-    /// Shallow clone: every remote's branches as the server lists them
-    /// ("origin/<name>" lines), since foreign branches are not fetched. None
-    /// on a full clone.
-    pub async fn shallow_remote_refs(&self) -> Result<Option<Completed>, Failure> {
-        let listed = self.planned(git_config::shallow_remote_refs).await?;
-        Ok(listed.map(|(code, output)| Completed {
+    /// Every remote's branches as the server lists them ("origin/<name>" lines),
+    /// since foreign branches are not fetched.
+    pub async fn server_refs(&self) -> Result<Completed, Failure> {
+        let (code, output) = self.planned(git_config::server_refs).await?;
+        Ok(Completed {
             streams: None,
             code,
             output,
-        }))
+        })
     }
 }

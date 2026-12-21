@@ -182,8 +182,7 @@ impl ClusterUiRenderer {
     }
     fn draw_model_traffic_state(&mut self, state: i64) -> Result<()> {
         if openpilot_ui_core::signal_display::display_requested() {
-            let (color, held, _) =
-                openpilot_ui_core::signal_display::signal_display_status();
+            let (color, held, _) = openpilot_ui_core::signal_display::signal_display_status();
             let [r, g, b] = openpilot_ui_core::signal_display::ring_rgb(color, held);
             for offset in [2., 3., 4.] {
                 self.gfx.circle_lines(
