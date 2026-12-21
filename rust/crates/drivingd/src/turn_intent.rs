@@ -3,6 +3,11 @@
 //! the next frame's update takes it or says why not (`Take`). `turnIntent`
 //! log events show both, beside DesireHelper's own verdicts for that frame,
 //! when the latch, hold reason or candidate changes and on every take.
+//!
+//! On IONIQ 5 PE with native CD210 the separate turnIntentShadow event
+//! summarizes a latch after it ends. It never feeds a candidate to the helper.
+mod shadow;
+
 use crate::Error;
 use openpilot_cereal::{
     car_capnp::car_state,
@@ -10,7 +15,9 @@ use openpilot_cereal::{
 };
 use openpilot_desire::{
     helper::DesireHelper,
-    turn_intent::{Car, Control, Frame, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S},
+    turn_intent::{
+        Car, Control, Frame, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S, GAP_S,
+    },
 };
 use openpilot_logging::{log_site, producer::Logger, record::Record, Fields, Value};
 use openpilot_messaging::state::State as Topics;
@@ -18,11 +25,41 @@ use openpilot_messaging::state::State as Topics;
 #[derive(Default)]
 pub struct TurnIntentLog {
     detector: TurnIntent,
+    shadow: Option<shadow::Observer>,
     /// Direction, status and start of the last logged frame.
     last: Option<(u8, Status, u64)>,
 }
 
 impl TurnIntentLog {
+    /// The comparison was trained only on this vehicle's native camera data.
+    pub fn for_car(fingerprint: &str, model_id: &str) -> Self {
+        Self {
+            shadow: (fingerprint == "HYUNDAI_IONIQ_5_PE"
+                && model_id == crate::internal_model::CD210.id)
+                .then(shadow::Observer::default),
+            ..Self::default()
+        }
+    }
+
+    fn observe_shadow(
+        &mut self,
+        logger: &mut Logger,
+        sample: Option<shadow::Sample>,
+        embedding: Option<&[f32]>,
+    ) {
+        if let Some(report) = self
+            .shadow
+            .as_mut()
+            .and_then(|s| s.update(sample, embedding))
+        {
+            if let Ok(record) =
+                Record::event("turnIntentShadow", Vec::new(), shadow_fields(&report))
+            {
+                let _ = logger.emit(log_site!(), record);
+            }
+        }
+    }
+
     /// Steps the detector on the modelV2 just published and hands a candidate
     /// to `helper`. `read` is when this frame's carState and carControl were
     /// taken from the SubMaster. A failure is dropped: observability must not
@@ -34,10 +71,12 @@ impl TurnIntentLog {
         topics: &Topics,
         read: f64,
         helper: &mut DesireHelper,
+        embedding: Option<&[f32]>,
     ) {
         // What this frame's update did with the previous frame's candidate.
         let take = helper.turn_intent_take;
         let Ok((frame, car)) = frame(model, topics, read, helper) else {
+            self.observe_shadow(logger, None, None);
             return;
         };
         let step = self.detector.update(&frame);
@@ -46,15 +85,124 @@ impl TurnIntentLog {
         }
         let state = step.map(|step| (step.direction, step.status, step.start.to_bits()));
         // A candidate always turns the status to Emitted; a restart moves the start.
-        if state == self.last && take.is_none() {
-            return;
+        if state != self.last || take.is_some() {
+            self.last = state;
+            let fields = fields(&frame, step, helper, car, take);
+            if let Ok(record) = Record::event("turnIntent", Vec::new(), fields) {
+                let _ = logger.emit(log_site!(), record);
+            }
         }
-        self.last = state;
-        let fields = fields(&frame, step, helper, car, take);
-        if let Ok(record) = Record::event("turnIntent", Vec::new(), fields) {
-            let _ = logger.emit(log_site!(), record);
+        if self.shadow.is_some() {
+            // External inference never contributes vehicle-only votes either.
+            // Require a native inference independently of the jetlink source tag.
+            let sample = embedding
+                .and(step)
+                .and_then(|s| shadow_sample(model, &frame, s, car, helper));
+            self.observe_shadow(logger, sample, embedding);
         }
     }
+}
+
+/// The extra observer only receives copies. There is no mutable helper, vehicle
+/// command, parameter store, model input or control publisher on this path.
+fn shadow_sample(
+    model: event::Reader<'_>,
+    f: &Frame,
+    step: Step,
+    car: car_state::Reader<'_>,
+    helper: &DesireHelper,
+) -> Option<shadow::Sample> {
+    use openpilot_desire::types::State;
+    if !helper.config.lever_turn_intent
+        || car.get_can_timeout()
+        || car.get_vehicle_sensors_invalid()
+    {
+        return None;
+    }
+    let event::ModelV2(data) = model.which().ok()? else {
+        return None;
+    };
+    let data = data.ok()?;
+    let z = data.get_orientation().ok()?.get_z().ok()?;
+    let sign = if step.direction == 1 { 1. } else { -1. };
+
+    Some(shadow::Sample {
+        t: f.t,
+        step,
+        torque: sign * f64::from(car.get_steering_torque()),
+        pressed: car.get_steering_pressed(),
+        brake: car.get_brake_pressed(),
+        gas: car.get_gas_pressed(),
+        far: -sign * at(z, 20).to_degrees(),
+        active: f.control.is_some_and(|c| c.lat_active),
+        waiting: f.phase == State::PreLaneChange,
+        changing: matches!(f.phase, State::Starting | State::Finishing),
+        desire: f.desire,
+        ignored: helper.blinker_ignore,
+        allowed: helper.gates.turn_allowed,
+        limit_kph: 3.6 * helper.config.latched_turn,
+    })
+}
+
+/// One bounded summary per uninterrupted latch. The candidate times refer to
+/// model publication, not to execution of a maneuver or to log delivery.
+fn shadow_fields(r: &shadow::Report) -> Fields {
+    let optional = |t: Option<f64>| t.map_or(Value::Null, Value::Float);
+    let score = |m: shadow::Mark| optional(m.time.map(|_| m.score));
+    let reason = |m: shadow::Mark| m.time.map_or(Value::Null, |_| Value::Text(m.reason.into()));
+    [
+        ("schema", Value::Integer(1)),
+        ("revision", Value::Text(shadow::REVISION.into())),
+        (
+            "camera_revision",
+            Value::Text(shadow::VISION_REVISION.into()),
+        ),
+        (
+            "direction",
+            Value::Text(if r.direction == 1 { "left" } else { "right" }.into()),
+        ),
+        ("start", Value::Float(r.start)),
+        ("last", Value::Float(r.t)),
+        ("score_frames", Value::Integer(r.eligibility.into())),
+        ("original_at", optional(r.original)),
+        ("peak_at", optional(r.peak.time)),
+        ("peak_score", score(r.peak)),
+        ("peak_gate", reason(r.peak)),
+        ("signal_at", optional(r.signal.time)),
+        ("signal_score", score(r.signal)),
+        ("signal_gate", reason(r.signal)),
+        ("intent_at", optional(r.intent.time)),
+        ("intent_score", score(r.intent)),
+        ("intent_check", reason(r.intent)),
+        ("intent_checked_at", optional(r.intent.checked)),
+        ("peak_support", optional(r.max_support)),
+        ("support_at", optional(r.support.time)),
+        ("support_score", score(r.support)),
+        ("support_check", reason(r.support)),
+        ("support_checked_at", optional(r.support.checked)),
+        (
+            "support_branch",
+            r.support
+                .time
+                .map_or(Value::Null, |_| Value::Text(r.branch.into())),
+        ),
+        ("camera_frames", Value::Integer(r.camera_frames.into())),
+        ("camera_peak", optional(r.camera_peak)),
+        (
+            "camera_branch",
+            r.vision
+                .time
+                .map_or(Value::Null, |_| Value::Text(r.vision_branch.into())),
+        ),
+        ("camera_at", optional(r.vision.time)),
+        ("camera_score", score(r.vision)),
+        ("camera_check", reason(r.vision)),
+        ("camera_checked_at", optional(r.vision.checked)),
+        ("last_status", Value::Text(r.end.into())),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
 }
 
 /// rules.py's 60 ms carState/carControl merge, timed at drivingd's own read:
@@ -271,7 +419,7 @@ mod tests {
         let helper = DesireHelper::default();
         let reader = message.get_root_as_reader::<event::Reader<'_>>()?;
         let fresh_topics = topics(true)?;
-        let (current, _) = frame(reader, &fresh_topics, 10.03, &helper)?;
+        let (current, car_reader) = frame(reader, &fresh_topics, 10.03, &helper)?;
         assert!((current.t - 10.05).abs() < 1e-9);
         assert_eq!((current.lines, current.edges), ([-0.5, 0.5], [-4., 3.]));
         assert_eq!(current.outer_probs, [0.1_f32, 0.2].map(f64::from));
@@ -293,6 +441,27 @@ mod tests {
                 position: 2
             })
         );
+        // Shadow observation never writes a candidate into the real helper.
+        assert!(TurnIntentLog::default().shadow.is_none());
+        assert!(TurnIntentLog::for_car("other", "cd210").shadow.is_none());
+        assert!(TurnIntentLog::for_car("HYUNDAI_IONIQ_5_PE", "cd210")
+            .shadow
+            .is_some());
+        assert!(TurnIntentLog::for_car("HYUNDAI_IONIQ_5_PE", "cheddar")
+            .shadow
+            .is_none());
+        let mut comparison = DesireHelper::default();
+        let mut detector = TurnIntent::default();
+        let s = detector.update(&current).expect("latched physical lever");
+        comparison.config.lever_turn_intent = false;
+        assert!(shadow_sample(reader, &current, s, car_reader, &comparison).is_none());
+        comparison.config.lever_turn_intent = true;
+        let right = shadow_sample(reader, &current, s, car_reader, &comparison)
+            .expect("available for this sensor frame");
+        assert_eq!(right.far, f64::from(heading[20]).to_degrees());
+        assert_eq!(comparison.turn_intent, None);
+        assert_eq!(comparison.desire, 0);
+
         // carState 70 ms old when read: car, lever and the 65 ms carControl are missing.
         let (stale, _) = frame(reader, &fresh_topics, 10.07, &helper)?;
         assert_eq!((stale.car, stale.control, stale.lever), (None, None, None));

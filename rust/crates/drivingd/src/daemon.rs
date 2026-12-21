@@ -211,7 +211,10 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
-    let mut turn_intent = openpilot_driving_modeld::turn_intent::TurnIntentLog::default();
+    let mut turn_intent = openpilot_driving_modeld::turn_intent::TurnIntentLog::for_car(
+        &fingerprint,
+        runtime.model_id(),
+    );
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -592,6 +595,13 @@ pub fn run(
                     &subscribers.state,
                     inference_started,
                     &mut publication.desire,
+                    // Native CD210 stores the current vision vector after the
+                    // 12 scalar inputs. Never read the stale buffer on offload.
+                    if external_frame || runtime.uses_usb() {
+                        None
+                    } else {
+                        runtime.inputs.packed().get(12..)
+                    },
                 );
             }
             if usb_first_publication && runtime.uses_usb() {
