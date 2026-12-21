@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/common', 'openpilot/cereal',
          'openpilot/selfdrive/carrot/cluster', 'openpilot/selfdrive/carrot/carrot_navi.py',
          'openpilot/selfdrive/carrot/carrot_navi_cereal.py', 'openpilot/selfdrive/carrot/deceleration_source.py',
+         'openpilot/selfdrive/carrot/signal_camera.py',
          'openpilot/selfdrive/carrot/signal_display.py', 'openpilot/selfdrive/carrot/signal_mode.py',
          'openpilot/selfdrive/carrot/lead_brake_lights.py',
          'openpilot/selfdrive/carrot/cruise_display.py', 'openpilot/selfdrive/car/parallax_auto.py',

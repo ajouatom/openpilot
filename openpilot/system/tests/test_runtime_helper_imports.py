@@ -39,6 +39,10 @@ def test_helper_survives_checkout_change(tmp_path, replacement, source, cls, met
 
   helper_path = tmp_path.joinpath(*helper.split('.')).with_suffix('.py')
   helper_path.parent.mkdir(parents=True)
+  if method == 'display_requested':
+    # Load the full display module with its real camera geometry in the isolated tree.
+    camera = (ROOT / source).with_name('signal_camera.py')
+    (helper_path.parent / camera.name).write_bytes(camera.read_bytes())
   parent = helper_path.parent
   while parent != tmp_path:
     (parent / '__init__.py').touch()
