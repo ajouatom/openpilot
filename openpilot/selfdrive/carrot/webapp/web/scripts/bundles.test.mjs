@@ -19,6 +19,7 @@ test('reject leaked content even in copied assets and omit the value from diagno
   for (const mode of ['device', 'demo']) {
     checkModule(mode, 'packages/ui/src/Button.tsx');
     checkModule(mode, 'apps/web/src/shared/ui/shell/Shell.tsx');
+    checkModule(mode, 'apps/web/src/shared/ui/device-info/DeviceInfoDialog.tsx');
     for (const value of ['https://upload.example.invalid', 'Bearer ' + 'x'.repeat(20), '192.168.9.100']) {
       assert.throws(() => inspectText(mode, 'example.js', value), error => !error.message.includes(value));
     }

@@ -20,6 +20,7 @@ export type StockSnapshot = components['schemas']['StockSnapshot'];
 export type StockControl = components['schemas']['StockControl'];
 export type StockPatch = components['schemas']['StockPatch'];
 export type StockNetwork = components['schemas']['StockNetwork'];
+export type SystemSnapshot = components['schemas']['SystemSnapshot'];
 export type VehicleSnapshot = components['schemas']['VehicleSnapshot'];
 export type VehicleOption = components['schemas']['VehicleOption'];
 export type VehiclePatch = components['schemas']['VehiclePatch'];

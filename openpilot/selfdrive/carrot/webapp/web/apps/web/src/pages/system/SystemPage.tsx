@@ -20,6 +20,7 @@ import { createToast } from '@/shared/lib/toast';
 import { SystemLinkRow } from './ui/SystemLinkRow';
 import { locale, t } from '@/shared/i18n';
 import { useUptimeLabel } from '@/features/diagnostic-report';
+import { DeviceStatusBar } from '@/shared/ui/device-info';
 import { DeviceInfoDialog } from './ui/DeviceInfoDialog';
 import { SystemErrorState, SystemLoadingState } from './ui/SystemState';
 import './system.css';
@@ -90,32 +91,10 @@ export function SystemPage() {
         <Show when={systemCatalog()} fallback={<SystemLoadingState overview />}>
           {(catalog) => (
             <>
-              <button
-                type="button"
-                class="system-status-bar"
-                aria-labelledby="system-status-values system-info-label"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  clearToast();
-                  setInfoOpen(true);
-                }}
-              >
-                <span id="system-info-label" hidden>{t('systemDeviceInfoTitle')}</span>
-                <span id="system-status-values" class="system-status-strip">
-                  <For each={deviceStatus()}>
-                    {(row) => (
-                      <span class="system-status-cell">
-                        <span class="system-status-label">{row.label}</span>
-                        <span class="system-status-value">{row.value}</span>
-                      </span>
-                    )}
-                  </For>
-                </span>
-                <IconChevronRight
-                  class="cw-icon cw-icon--sm system-status-bar__chevron"
-                  aria-hidden="true"
-                />
-              </button>
+              <DeviceStatusBar rows={deviceStatus()} title={t('systemDeviceInfoTitle')} onOpen={() => {
+                clearToast();
+                setInfoOpen(true);
+              }} />
 
               <div class="system-grid">
                 <section class="system-card" aria-labelledby="system-maintain-title">

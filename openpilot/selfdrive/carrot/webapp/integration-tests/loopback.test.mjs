@@ -68,7 +68,7 @@ async function exercise(cwd, port, signal) {
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
       'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
-      'vehicle_selection', 'select_vehicle'];
+      'vehicle_selection', 'select_vehicle', 'system_status'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
     const snapshot = await request('/api/v1/settings/snapshot');
@@ -114,6 +114,8 @@ async function exercise(cwd, port, signal) {
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/settings/snapshot', 'PATCH', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/system/status', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/system/status', 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],
       ['/api/params_bulk?names=private', 'GET', 404, 'NOT_FOUND'],
     ]) {

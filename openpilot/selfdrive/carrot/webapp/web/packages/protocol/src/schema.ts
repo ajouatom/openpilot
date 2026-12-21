@@ -348,6 +348,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["system_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/web-settings": {
         parameters: {
             query?: never;
@@ -408,6 +424,8 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        /** @enum {string} */
+        DiagnosticState: "unavailable" | "stale" | "invalid" | "live";
         /** @enum {string} */
         DisplayMode: "normal" | "fit" | "crop";
         /** @enum {string} */
@@ -745,6 +763,53 @@ export interface components {
             /** @enum {string} */
             kind: "gap";
             stream_epoch: string;
+        };
+        SystemConnectivity: {
+            carrier?: string | null;
+            ipv4?: string | null;
+            modem_version?: string | null;
+            sim_state?: string | null;
+            state?: string | null;
+            technology?: string | null;
+        };
+        SystemIdentity: {
+            device_type?: string | null;
+            dongle_id?: string | null;
+            hardware_serial?: string | null;
+            imei?: string | null;
+            position?: string | null;
+        };
+        SystemRuntime: {
+            /**
+             * Format: float
+             * @description Maximum of available CPU sensor readings, in Celsius.
+             */
+            cpu_temp_c?: number | null;
+            /** Format: float */
+            free_space_percent?: number | null;
+            /** Format: int32 */
+            memory_usage_percent?: number | null;
+            state: components["schemas"]["DiagnosticState"];
+            /** Format: int64 */
+            uptime_seconds?: number | null;
+        };
+        SystemSnapshot: {
+            connectivity: components["schemas"]["SystemConnectivity"];
+            /** @description Leaf names only. A missing field without an error is not available on this device. */
+            failed_fields: string[];
+            identity: components["schemas"]["SystemIdentity"];
+            runtime: components["schemas"]["SystemRuntime"];
+            software: components["schemas"]["SystemSoftware"];
+        };
+        SystemSoftware: {
+            branch?: string | null;
+            commit?: string | null;
+            commit_date?: string | null;
+            /** @description Unix seconds from the last successful Git pull. */
+            last_update?: string | null;
+            /** @description External model selected for this boot, independent of worker readiness. */
+            model?: string | null;
+            version?: string | null;
         };
         Tire: {
             /** Format: float */
@@ -1555,6 +1620,35 @@ export interface operations {
                 content?: never;
             };
             /** @description Upgrade refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    system_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device information and current diagnostics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemSnapshot"];
+                };
+            };
+            /** @description Request failed */
             default: {
                 headers: {
                     [name: string]: unknown;

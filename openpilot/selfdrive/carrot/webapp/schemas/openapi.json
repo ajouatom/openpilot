@@ -828,6 +828,34 @@
         }
       }
     },
+    "/api/v1/system/status": {
+      "get": {
+        "tags": [],
+        "operationId": "system_status",
+        "responses": {
+          "200": {
+            "description": "Device information and current diagnostics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/web-settings": {
       "get": {
         "tags": [],
@@ -1050,6 +1078,15 @@
           "same",
           "different",
           "unavailable"
+        ]
+      },
+      "DiagnosticState": {
+        "type": "string",
+        "enum": [
+          "unavailable",
+          "stale",
+          "invalid",
+          "live"
         ]
       },
       "DisplayMode": {
@@ -2437,6 +2474,197 @@
             }
           }
         ]
+      },
+      "SystemConnectivity": {
+        "type": "object",
+        "properties": {
+          "carrier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modem_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sim_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "technology": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SystemIdentity": {
+        "type": "object",
+        "properties": {
+          "device_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dongle_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardware_serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imei": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SystemRuntime": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "cpu_temp_c": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Maximum of available CPU sensor readings, in Celsius."
+          },
+          "free_space_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "memory_usage_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DiagnosticState"
+          },
+          "uptime_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SystemSnapshot": {
+        "type": "object",
+        "required": [
+          "identity",
+          "software",
+          "connectivity",
+          "runtime",
+          "failed_fields"
+        ],
+        "properties": {
+          "connectivity": {
+            "$ref": "#/components/schemas/SystemConnectivity"
+          },
+          "failed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Leaf names only. A missing field without an error is not available on this device."
+          },
+          "identity": {
+            "$ref": "#/components/schemas/SystemIdentity"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/SystemRuntime"
+          },
+          "software": {
+            "$ref": "#/components/schemas/SystemSoftware"
+          }
+        }
+      },
+      "SystemSoftware": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_update": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unix seconds from the last successful Git pull."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "External model selected for this boot, independent of worker readiness."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Tire": {
         "type": "object",

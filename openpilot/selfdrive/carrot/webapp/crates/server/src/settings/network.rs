@@ -26,24 +26,34 @@ const WIFI: &[&str] = &[
 ];
 const ADDRESS: &[&str] = &["-f", "IP4.ADDRESS", "dev", "show", "wlan0"];
 
+type Cached<T> = Arc<dyn Fn() -> Option<T> + Send + Sync>;
+
 #[derive(Clone)]
-pub struct NetworkSource(Arc<dyn Fn() -> Option<StockNetwork> + Send + Sync>);
+pub struct NetworkSource {
+    station: Cached<StockNetwork>,
+    address: Cached<Option<String>>,
+}
 
 impl NetworkSource {
-    /// Constructing the source does no I/O. Only a network page read can refresh it.
+    /// The system overview only needs the address. Do not list nearby networks there.
     pub fn wlan0() -> Self {
-        Self::cached(|| {
+        let address = Self::cached(|| nmcli(ADDRESS, 4096).map(|s| ipv4(&s)));
+        let station_ip = address.clone();
+        let station = Self::cached(move || {
             let wifi = nmcli(WIFI, 64 * 1024)?;
             Some(StockNetwork {
                 networks: networks(&wifi),
-                ipv4: nmcli(ADDRESS, 4096).as_deref().and_then(ipv4),
+                ipv4: station_ip().flatten(),
             })
-        })
+        });
+        Self { station, address }
     }
 
-    fn cached(query: impl Fn() -> Option<StockNetwork> + Send + Sync + 'static) -> Self {
-        let cache = Mutex::new(None::<(Instant, Option<StockNetwork>)>);
-        Self(Arc::new(move || {
+    fn cached<T: Clone + Send + 'static>(
+        query: impl Fn() -> Option<T> + Send + Sync + 'static,
+    ) -> Cached<T> {
+        let cache = Mutex::new(None::<(Instant, Option<T>)>);
+        Arc::new(move || {
             // Don't queue blocking workers behind a slow NetworkManager. Back off on errors too.
             let mut guard = cache.try_lock().ok()?;
             if let Some((checked, data)) = &*guard
@@ -54,33 +64,49 @@ impl NetworkSource {
             let data = query();
             *guard = Some((Instant::now(), data.clone()));
             data
-        }))
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn fixture(data: StockNetwork) -> Self {
-        Self::cached(move || Some(data.clone()))
+        let ip = data.ipv4.clone();
+        Self {
+            address: Self::cached(move || Some(ip.clone())),
+            station: Self::cached(move || Some(data.clone())),
+        }
     }
 
     /// Call on a blocking worker. Failure and a successful empty list are distinct.
     pub(crate) fn read(&self) -> Option<StockNetwork> {
-        (self.0)()
+        (self.station)()
+    }
+
+    pub(crate) fn address(&self) -> Result<Option<String>, carrot_platform::ReadError> {
+        (self.address)().ok_or(carrot_platform::ReadError::Io)
     }
 }
 
 fn nmcli(args: &[&str], limit: usize) -> Option<String> {
+    read_cli(
+        Command::new("/usr/bin/nmcli")
+            .args(["-t", "--colors", "no", "--escape", "yes", "--wait", "1"])
+            .args(args),
+        limit,
+    )
+}
+
+/// Bounded stdout for fixed, read-only NetworkManager and ModemManager commands.
+pub(crate) fn read_cli(command: &mut Command, limit: usize) -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(2);
-    let mut child = Command::new("/usr/bin/nmcli")
+    let mut child = command
         .env_clear()
         .env("LC_ALL", "C.UTF-8")
-        .args(["-t", "--colors", "no", "--escape", "yes", "--wait", "1"])
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    // --wait is not a wall-clock deadline. Drain the pipe while polling so
+    // The CLI's own timeout is not a wall-clock deadline. Drain the pipe while polling so
     // even a full pipe or stalled D-Bus request cannot block a worker forever.
     let output = (|| {
         let stdout = child.stdout.take()?;
@@ -180,11 +206,11 @@ mod tests {
         let calls = count.clone();
         let source = NetworkSource::cached(move || {
             calls.fetch_add(1, Ordering::Relaxed);
-            None
+            None::<StockNetwork>
         });
         assert_eq!(count.load(Ordering::Relaxed), 0);
-        assert!(source.read().is_none());
-        assert!(source.clone().read().is_none());
+        assert!(source().is_none());
+        assert!(source.clone()().is_none());
         assert_eq!(count.load(Ordering::Relaxed), 1);
         let empty = NetworkSource::fixture(StockNetwork {
             ipv4: None,

@@ -3,6 +3,30 @@ use crate::{Directory, ReadError};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
 impl Params {
+    /// Only expose identity and version fields to the read-only support snapshot.
+    pub fn system_text(&self, key: &str) -> Result<Option<String>, ReadError> {
+        if !matches!(
+            key,
+            "DongleId"
+                | "HardwareSerial"
+                | "DevicePosition"
+                | "Version"
+                | "GitBranch"
+                | "GitCommit"
+                | "GitCommitDate"
+        ) {
+            return Err(ReadError::InvalidPath);
+        }
+        let raw = String::from_utf8(self.value(key, 512)?).map_err(|_| ReadError::Malformed)?;
+        let text = raw.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        valid_setting_text(text)
+            .then(|| Some(text.to_owned()))
+            .ok_or(ReadError::Malformed)
+    }
+
     fn stock_fields(&self, keys: &[&str]) -> BTreeMap<String, String> {
         keys.iter()
             .filter_map(|&key| {

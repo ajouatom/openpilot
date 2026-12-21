@@ -51,9 +51,11 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) network: Option<settings::network::NetworkSource>,
     #[cfg(unix)]
+    pub(super) system: Option<crate::system::SystemSource>,
+    #[cfg(unix)]
     pub(super) guide: Option<std::sync::Arc<carrot_platform::TrainingGuide>>,
     root: Option<SettingsRoot>,
-    state_root: Option<PathBuf>,
+    pub(super) state_root: Option<PathBuf>,
     #[cfg(unix)]
     observer: std::sync::Arc<settings::audit::Observer>,
 }
@@ -65,6 +67,8 @@ impl SettingsSource {
             popular: None,
             #[cfg(unix)]
             network: None,
+            #[cfg(unix)]
+            system: None,
             #[cfg(unix)]
             guide: None,
             root,
@@ -83,7 +87,7 @@ impl SettingsSource {
             STOCK if operation == stringify!(update_stock_setting) => {
                 cfg!(unix) && matches!(self.root, Some(SettingsRoot::StockTrial(..)))
             }
-            STOCK => cfg!(unix) && self.root.is_some(),
+            STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
             STOCK_NETWORK => self.network.is_some(),
             #[cfg(unix)]
@@ -122,7 +126,7 @@ impl SettingsSource {
     }
 
     #[cfg(unix)]
-    fn params(&self) -> Result<Params, ErrorCode> {
+    pub(super) fn params(&self) -> Result<Params, ErrorCode> {
         let Some(
             SettingsRoot::ReadOnly(dir, prefix)
             | SettingsRoot::StockTrial(dir, prefix)
@@ -357,7 +361,7 @@ fn unsupported(id: RequestId, _input: impl Sized) -> Response {
 }
 
 #[cfg(unix)]
-async fn execute<T: serde::Serialize + Send + 'static>(
+pub(super) async fn execute<T: serde::Serialize + Send + 'static>(
     id: RequestId,
     task: impl FnOnce() -> Result<T, ErrorCode> + Send + 'static,
 ) -> Response {

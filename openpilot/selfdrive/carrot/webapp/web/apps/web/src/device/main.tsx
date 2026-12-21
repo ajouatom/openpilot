@@ -14,6 +14,7 @@ import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 import { StockView } from './stock/StockView';
+import { SystemStatus } from './system/SystemStatus';
 import { VehicleView } from './vehicle/VehicleView';
 
 function DeviceApp() {
@@ -35,6 +36,7 @@ function DeviceApp() {
   const t = (key: Menu['labelKey']) => labels[locale()][key];
   const menu = () => currentMenu(route());
   const inSettings = () => route().page === 'settings';
+  const system = () => menu().href === '/system';
   const vehicle = () => route().path === '/system/vehicle';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
@@ -101,7 +103,7 @@ function DeviceApp() {
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate} closeAudit={nav.closeAudit} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+            hideConnected={!!currentSettings() || loading() || vehicle() || system() || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
           </Show>
@@ -111,9 +113,12 @@ function DeviceApp() {
           <Show when={loading()}>
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>
-          <Show when={menu().href === '/system'} fallback={
+          <Show when={system()} fallback={
             <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
           }>
+            <Show when={settings.capabilities()}>
+              <SystemStatus locale={locale()} features={settings.capabilities()} />
+            </Show>
             <For each={systemGroups}>{group =>
               <section class="app-prefs-group">
                 <h2 class="cw-section-title">{t(group.title)}</h2>

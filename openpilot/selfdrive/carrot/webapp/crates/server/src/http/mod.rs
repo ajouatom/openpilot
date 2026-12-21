@@ -4,6 +4,7 @@ mod preferences;
 mod settings;
 mod static_files;
 mod stream;
+mod system;
 use crate::jobs::JobStore;
 #[cfg(unix)]
 pub use crate::settings::network::NetworkSource;
@@ -17,6 +18,7 @@ pub use settings::SettingsRoot;
 use settings::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use stream::*;
+use system::*;
 
 use axum::{
     Extension, Json, Router,
@@ -158,6 +160,7 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get SYSTEM_STATUS => system_status: Read,
     get STOCK => get_stock_settings: Read,
     get VEHICLE => vehicle_selection: Read,
     patch VEHICLE => select_vehicle: Maintenance,
@@ -209,6 +212,7 @@ pub struct HostSources {
     pub popular: Option<PopularConfig>,
     pub network: Option<NetworkSource>,
     pub guide: Option<carrot_platform::TrainingGuide>,
+    pub system: Option<crate::system::SystemSource>,
 }
 
 #[cfg(unix)]
@@ -226,6 +230,7 @@ pub fn router_with_sources(
         std::sync::Arc::new(tokio::sync::Mutex::new(service))
     });
     source.network = sources.network;
+    source.system = sources.system;
     source.guide = sources.guide.map(std::sync::Arc::new);
     assemble(access, jobs, data_root, source, telemetry)
 }

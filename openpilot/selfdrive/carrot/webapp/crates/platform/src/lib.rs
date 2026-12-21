@@ -10,6 +10,8 @@ mod car_capnp {
 mod params;
 pub use params::VehicleSelection;
 mod state;
+mod system;
+pub use system::SystemFiles;
 mod web_settings;
 
 pub use params::{BRIGHTNESS_KEY, Brightness, Params, ProfileWriter, VehicleContext, WriteError};

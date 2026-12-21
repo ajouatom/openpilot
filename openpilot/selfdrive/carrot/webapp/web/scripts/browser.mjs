@@ -16,6 +16,7 @@ import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
 import { vehicleTrial, checkVehicle } from './vehicle-browser.mjs';
+import { systemTrial, checkSystem, checkUnsupportedSystem } from './system-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -73,6 +74,7 @@ try {
     const popular = popularTrial(brightness);
     const stock = stockTrial();
     const vehicle = vehicleTrial();
+    const system = systemTrial();
     let favorites = [];
     const audit = {
       count: 1, fingerprint: '17b03108', revision: 'initial', comparison: 'missing',
@@ -83,6 +85,7 @@ try {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
       if (state === 'trial' && origin === base) {
+        if (pathname === '/api/v1/system/status') return system.respond(route);
         if (pathname === '/api/v1/device/vehicle') return vehicle.respond(route, pathname);
         if (pathname.startsWith('/api/v1/device/')) return stock.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
@@ -126,7 +129,7 @@ try {
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
             data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
-              ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features);
+              ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features, ...system.features);
             return route.fulfill({ json: data });
           }
           if (state === 'unsupported') {
@@ -247,10 +250,10 @@ try {
     await checkPage('main a[href="/system/update"]');
     assert.equal(await page.locator('main section').count(), 3);
     assert.equal(await page.locator('main section:last-of-type a[href="/system/device"]').count(), 1);
-    await retry.waitFor();
+    await checkUnsupportedSystem(page);
     await checkAccessibility();
     if (process.env.CARROT_SCREENSHOTS) {
-      await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'system-' + width + '.png') });
+      await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'system-unsupported-' + width + '.png') });
     }
     await page.locator('main a[href="/system/update"]').click();
     await page.locator('.cw-page-back[href="/system"]').click();
@@ -411,7 +414,7 @@ try {
     await checkProfiles(page, profiles, labels, checkAccessibility);
     await checkStock(page, base, stock, checkAccessibility);
     await checkVehicle(page, base, vehicle, checkAccessibility);
-    state = 'real';
+    await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');
     await page.locator('.app-theme-toggle').click();
@@ -420,6 +423,7 @@ try {
     await dialog.locator('.app-sheet-option').nth(lang === 'ko' ? 0 : 1).click();
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
+    state = 'real';
     await page.goto(base + '/system/terminal');
     await page.waitForURL(base + '/terminal');
     await checkPage('main h1');
@@ -432,7 +436,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

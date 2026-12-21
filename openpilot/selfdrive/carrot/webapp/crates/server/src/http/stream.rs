@@ -44,7 +44,7 @@ const TOPICS: [(&str, StateTopic); 4] = [
 #[derive(Clone)]
 pub(super) struct Streams {
     epoch: Option<String>,
-    telemetry: Telemetry,
+    pub(super) telemetry: Telemetry,
     clients: Arc<Semaphore>,
 }
 
