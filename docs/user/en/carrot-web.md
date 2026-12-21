@@ -157,6 +157,24 @@ notice for physical validation limits of each installation path.
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 
+### Bluetooth connections and the OBD2 dongle
+
+In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device: a Bluetooth remote or the OBD2 dongle.
+
+- Plug a Bluetooth ELM327 dongle into the OBD port and close the phone app. The dongle accepts one device at a time.
+- Stationary with cruise off, scan and press `Use as OBD2 dongle`. A BLE dongle needs no pairing.
+  A dongle that asked your phone for a PIN uses `Use as OBD2 dongle (PIN pairing)`.
+- Choosing the dongle turns OBD logging on; there is no separate setting. `Not used` or `Delete` turns it off.
+- It connects only while driving. With the ignition off it releases the dongle so the phone app can connect again.
+- Values are logged as `obdData` and only displayed. They are never used for vehicle control.
+- C4 side column: on EVs pack voltage, power, BMS limit, battery temperature and the tires; on other cars the tires only.
+  While connected, the first tap names each value for 5 seconds.
+- The Carrot Web drive view tire badge prefers the dongle's values and falls back to the car's TPMS after 5 seconds without data.
+- **Tools → OBD diagnostics (beta)** only **reads**: live values, cell voltages, ECU data, OBD standard values, trouble codes
+  and module identification. It never clears trouble codes or sends write requests.
+
+The EV values were checked on an Ioniq 5 PE. Other cars read the OBD standard (Mode 01) only, not yet verified on a car.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.
@@ -254,18 +272,25 @@ If only video is missing, check whether another browser owns the stream, whether
 ### Driving model selection (`carrot-wip`)
 
 In Tools, open **Change model**. Internal and external choices save separately.
-Choose CD210 (default) or Scarab for use without external hardware or after a disconnect.
-Park and restart comma for an internal change. Scarab compiles on first use. If preparation fails, CD210 runs for that boot.
-The optional CD210 signal observer is unavailable on Scarab.
+Choose CD210 (default), Scarab or K-model Nav for use without external hardware or after a disconnect.
+Park and restart comma for an internal change. Scarab and K-model Nav compile on first use. If preparation fails, CD210 runs for that boot.
+The optional CD210 signal observer is unavailable on Scarab and K-model Nav.
 
-The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2 and Springbock.
+The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbock and Springbock NOO v8.
+
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.2 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
+
+A USB connection alone does not guarantee a compatible Jetson runtime. The internal model stays in use if the profiles do not match. The new v8 runtime can serve standard Springbock + Parallax at the same version without running v8 route corrections. Switching from the standard runtime to v8 requires its dedicated files. Park, switch off the ignition, connect to the internet and update and restart both devices.
+
+**⚠ Caution · Springbock NOO v8** is experimental. It requires a Jetson Orin Nano Super with Carrot boot updates, L4T 36.4.7 and TensorRT 10.3.0. Navigation inputs may change steering. Road performance is unverified. Cancel the warning to keep your previous choice. An eGPU runs standard Springbock with this selection.
+
 Saving does not switch a running model. With ignition off and internet available, reboot
 both comma and Jetson to download, verify, and apply the choice. A new Jetson model also
 needs engine preparation. The eGPU downloads the official precompiled PKL without
 recompiling the driving model itself.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
-only N16 Nav supports these inputs. This label does not establish current
+external N16 Nav, Springbock NOO v8 on Jetson and internal K-model Nav support these inputs. This label does not establish current
 route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 

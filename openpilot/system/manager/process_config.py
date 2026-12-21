@@ -108,6 +108,11 @@ def enable_ccnc_lane_type(started, params, CP: car.CarParams) -> bool:
   except (TypeError, ValueError):
     return False
 
+def enable_obd_ble(started, params, CP: car.CarParams) -> bool:
+  # OBD is on while a dongle is picked on the Carrot Web Bluetooth page (ObdBleAddress); "unused"/Delete clears it.
+  # Onroad only: offroad stops obdd, which releases the BLE dongle for the phone app.
+  return started and bool(params.get("ObdBleAddress"))
+
 def cluster_hud_active(params: Params) -> bool:
   try:
     return params.get_int("ClusterHud") == 1
@@ -126,10 +131,6 @@ def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
   return cluster_hud_active(params)
-
-def enable_obd_ble(started, params, CP: car.CarParams) -> bool:
-  # Onroad only: offroad (or param off) stops obdd, which releases the BLE dongle for the phone app.
-  return started and params.get_bool("ObdBleDongle")
 
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", enabled=comma_connect_enabled()),
@@ -183,7 +184,9 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.carrot.radar.radard_dpath", only_onroad),
   PythonProcess("radarcan", "openpilot.selfdrive.carrot.radar.radarcan", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
-  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run, enabled=TICI and HARDWARE.get_device_type() != "tici"),
+  # One PPP owner. AGNOS 20.8 runs the modem daemon as a system service.
+  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run,
+                enabled=TICI and HARDWARE.get_device_type() != "tici" and not os.path.isfile("/usr/lib/systemd/system/modem.service")),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", enable_updated, enabled=not PC),
   #PythonProcess("uploader", "openpilot.system.loggerd.uploader", enable_connect),

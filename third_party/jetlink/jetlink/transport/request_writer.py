@@ -6,6 +6,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
+
+
+def checksum(raw: bytes) -> int:
+  # FfsTransport loads the writer once at negotiation, before any deadline.
+  lib = library() if library.cache_info().currsize else None
+  if lib is not None and getattr(lib, 'fast_crc', None) is not None:
+    return lib.fast_crc(raw, len(raw))
+  return zlib.crc32(raw)
+
 
 @lru_cache(maxsize=1)
 def library():
@@ -29,6 +39,13 @@ def library():
     lib.jetlink_writer_poll.restype = ctypes.c_int
     lib.jetlink_writer_close.argtypes = (ctypes.c_void_p,)
     lib.jetlink_writer_close.restype = ctypes.c_int
+    if hasattr(lib, 'jetlink_has_crc32') and lib.jetlink_has_crc32():
+      crc = lib.jetlink_crc32
+      crc.argtypes = (ctypes.c_char_p, ctypes.c_size_t)
+      crc.restype = ctypes.c_uint32
+      probe = bytes(range(255))
+      if crc(probe, len(probe)) == zlib.crc32(probe):
+        lib.fast_crc = crc
     return lib
   except (OSError, subprocess.SubprocessError):
     return None

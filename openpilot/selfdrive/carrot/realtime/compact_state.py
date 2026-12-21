@@ -183,7 +183,7 @@ TPMS_SCHEMA = (
   ("rr", "f32"),
 )
 
-# ObdBleDongle (obdd) per-tire read, FL FR RL RR; obdd empties the list once the read is older than 40 s.
+# BLE OBD dongle (obdd) per-tire read, FL FR RL RR; obdd empties the list once the read is older than 40 s.
 OBD_TIRE_SCHEMA = (
   ("pressurePsi", "f32"),
   ("temperatureC", "f32"),
@@ -437,7 +437,7 @@ SERVICE_SCHEMAS: dict[str, tuple[int, tuple[tuple[Any, ...], ...]]] = {
     ("sensorsOK", "bool"),
     ("timestamp", "u64"),
   )),
-  # 1 Hz, drive HUD tire badge only (joongyu01). The native encoder has no id 22 and falls back to this schema.
+  # 1 Hz, drive HUD OBD badge only. The native encoder has no id 22 and falls back to this schema.
   "obdData": (22, (
     ("connected", "bool"),
     ("tires", ("struct_list", OBD_TIRE_SCHEMA)),

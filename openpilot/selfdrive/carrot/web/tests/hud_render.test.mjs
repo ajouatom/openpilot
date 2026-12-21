@@ -75,6 +75,43 @@ function findByClass(root, cls) {
 
 const isVisible = (node) => node != null && node.style.display !== "none" && !node.hasAttribute?.("hidden");
 
+test("speed panel clears completed maneuvers without changing camera history or the speed limit", () => {
+  const panel = createSpeedPanel(doc);
+  const label = findByClass(panel.el, "chud-t-override-label");
+  const value = findByClass(panel.el, "chud-t-override");
+  function render(desiredSource, fields = {}) {
+    const vehicle = deriveVehicleHudPayload({
+      carState: { vCruiseCluster: 90 },
+      carrotMan: { desiredSpeed: desiredSource ? 60 : 200, desiredSource, ...fields },
+    });
+    const data = mapPayload(withVehicleHudFields({ vSetKph: 90, speedLimitKph: 50 }, vehicle));
+    assert.equal(data.speedLimit, 50);
+    assert.equal(data.setSpeed, 90);
+    panel.update(data);
+  }
+  render("cam");
+  render(null);
+  assert.ok(isVisible(label));
+  assert.equal(label.style.fill, COLORS.muted);
+  for (const [source, fields, text, color] of [
+    ["stock_turn", {}, "TURN", COLORS.vehicleNavi],
+    ["vturn", { xTurnInfo: 1 }, "VTURN", COLORS.override],
+    ["hda_curve", { decelProvider: "hda" }, "CURVE", COLORS.vehicleNavi],
+    ["stock_ramp", {}, "RAMP", COLORS.vehicleNavi],
+    ["atc", { xTurnInfo: 7, decelProvider: "naver_v1" }, "UTURN", COLORS.amber],
+  ]) {
+    render(source, fields);
+    assert.ok(isVisible(label) && isVisible(value));
+    assert.equal(label.textContent, text);
+    assert.equal(label.style.fill, color);
+    assert.equal(value.textContent, "60");
+    render(null);
+    assert.ok(!isVisible(label) && !isVisible(value));
+    assert.equal(label.textContent, "");
+    assert.equal(value.textContent, "");
+  }
+});
+
 /* Mirrors the live/replay glue in js/realtime/vision_raw.js deriveCompactHudPayload:
  * the vehicle-derived fields (evActive/activeLaneLine/cruiseOverride) are spread
  * onto the flat payload, then normalized by mapPayload. Both live and replay feed

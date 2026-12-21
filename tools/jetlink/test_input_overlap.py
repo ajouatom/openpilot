@@ -169,3 +169,106 @@ def test_same_submission_copyout_uses_reserved_buffer_and_keeps_fence(monkeypatc
     assert warp(bufs, transforms, prepare=prepare, output_buffer=target) is target
   assert calls == ['submit', 'prepare', 'read']
   assert target.tobytes() == np.arange(16, dtype=np.uint8).tobytes()
+
+
+@pytest.mark.parametrize('dynamic,enabled', [(False, True), (True, True), (False, False)])
+def test_warp_binding_reuses_only_checked_ring_entries(monkeypatch, dynamic, enabled):
+  monkeypatch.setitem(sys.modules, 'tinygrad.helpers', NS(JIT=enabled))
+  calls = []
+
+  class Buffer:
+    def __init__(self, value):
+      self.base = self
+      self.realized = value
+
+  class Capture:
+    expected_names = ['big_frame', 'big_tfm', 'frame', 'tfm']
+    expected_input_info = [(None, ('dim',) if dynamic else (), None, None)] * 4
+
+    def __call__(self, bases, variables):
+      calls.append('cached')
+      assert variables == {}
+      return tuple(b.realized for b in bases)
+
+  class Checked:
+    captured = Capture()
+    cnt = 2
+
+    def __call__(self, **tensors):
+      calls.append('checked')
+      bases = [tensors[k].uop for k in sorted(tensors)]
+      if len(set(bases)) != 4 or any(b.realized is None for b in bases):
+        raise ValueError('invalid buffer')
+      self.cnt += 1
+      return tuple(b.realized for b in bases)
+
+  jit = Checked()
+  dispatch = model.WarpDispatch(jit)
+  inputs = dict(tfm=NS(uop=Buffer(4)), big_tfm=NS(uop=Buffer(2)))
+  frames = dict(frame=NS(uop=Buffer(3)), big_frame=NS(uop=Buffer(1)))
+  assert dispatch(inputs, frames) == (1, 2, 3, 4)
+  inputs['tfm'].uop.realized = 5
+  frames['big_frame'].uop.realized = 6
+  assert dispatch(inputs, frames) == (6, 2, 3, 5)
+  assert calls == ['checked', 'cached' if enabled and not dynamic else 'checked']
+  for i in range(75):
+    frames['frame'].uop = Buffer(100 + i)
+    assert dispatch(inputs, frames) == (6, 2, 100 + i, 5)
+    assert calls[-1] == 'checked' and len(dispatch.bindings) <= 64
+  assert jit.cnt == 79
+  frames['frame'].uop.realized = None
+  with pytest.raises(ValueError):
+    dispatch(inputs, frames)
+  frames['frame'] = frames['big_frame']
+  with pytest.raises(ValueError):
+    dispatch(inputs, frames)
+  assert calls[-2:] == ['checked', 'checked']
+
+
+def test_warp_output_needs_completion_and_invalidation_every_frame(monkeypatch):
+  calls = []
+  dev = NS(synchronize=lambda: calls.append('complete'), fd=42)
+  def sync(fd, *, id, op):
+    assert (fd, id, op) == (42, 27, 2)
+    calls.append('invalidate')
+
+  kgsl = NS(IOCTL_KGSL_GPUMEM_SYNC_CACHE=sync, KGSL_GPUMEM_CACHE_INV=2)
+  monkeypatch.setitem(sys.modules, 'tinygrad.runtime.ops_qcom', NS(kgsl=kgsl))
+  monkeypatch.setitem(sys.modules, 'tinygrad.engine.realize', NS(capturing=[]))
+  buf = NS(allocator=NS(dev=dev), _buf=NS(meta=(NS(id=27), True)))
+  uop = NS(base=NS(buffer=buf))
+  result = NS(uop=uop, shape=(16,))
+  warp = object.__new__(model.Warp)
+  warp.cached_output = (buf, uop)
+  dst = np.zeros(16, np.uint8)
+  def copy(dest):
+    calls.append('copy')
+    dest[:] = bytes([len(calls)]) * 16
+
+  buf.copyout = copy
+  for i in (3, 6):
+    assert warp._read_output(result, dst) is dst
+    assert np.all(dst == i)
+  assert calls == ['complete', 'invalidate', 'copy'] * 2
+  def fail(*args, **kwargs):
+    raise OSError('invalidate failed')
+  kgsl.IOCTL_KGSL_GPUMEM_SYNC_CACHE = fail
+  with pytest.raises(OSError, match='invalidate failed'):
+    warp._read_output(result, dst)
+  uop.base.buffer = object()
+  with pytest.raises(ValueError, match='allocation changed'):
+    warp._read_output(result, dst)
+  assert calls[-2:] == ['complete', 'complete']
+
+
+@pytest.mark.parametrize('audio', ['0', '1'])
+def test_sensor_warmup_uses_only_scratch_inputs(monkeypatch, audio):
+  monkeypatch.setenv('CARROT_PARALLAX_AUDIO', audio)
+  calls = []
+  monkeypatch.setattr(model.px, 'add_sensors', lambda sample, strips, features: calls.append((sample, strips, features)))
+  model._warm_sensors()
+  sample, strips, features = calls.pop()
+  assert not sample.any() and strips.shape == (2, 80, 80)
+  assert (features is None) == (audio == '0')
+  if features is not None:
+    assert np.isfinite(features[0]).all() and features[1].all()

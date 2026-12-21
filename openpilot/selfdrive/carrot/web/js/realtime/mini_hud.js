@@ -139,7 +139,7 @@
     setText(elements.distanceLabel, "DST");
     setText(elements.gapLabel, "GAP");
     const tempSource = model?.source === "stock" ? "TMP" : model?.temp?.label;
-    setText(elements.tempLabel, shortLabel(
+    setText(elements.tempLabel, model?.temp?.maneuver ? model.temp.label : shortLabel(
       tempSource,
       model?.alert?.name || model?.source || "SRC",
       maxLength,
@@ -213,7 +213,7 @@
     setText(elements.driveMode, localizedDriveMode(model));
     if (elements.driveModeFrame) elements.driveModeFrame.dataset.miniHudDriveKind = model.driveMode?.kind || "normal";
 
-    const tempVisible = !stock && Boolean(model.temp?.visible);
+    const tempVisible = Boolean(model.temp?.visible);
     setHidden(elements.alertZone, false);
     syncDetailLabels(model);
     setText(elements.countdown, model.alert?.countdown || "--");
@@ -383,6 +383,10 @@
     const labelUnit = Math.max(1, measure("GAP", 100) / 100);
     const labelFont = Math.max(1, Math.min(detailFont * 0.78, labelChipInner / labelUnit));
     style.setProperty("--runtime-mini-alert-label-font", `${labelFont.toFixed(1)}px`);
+    const maneuver = latestModel?.temp?.maneuver ? latestModel.temp.label : "";
+    const maneuverUnit = Math.max(1, measure(maneuver, 100) / 100);
+    const maneuverFont = Math.min(labelFont, labelChipInner / maneuverUnit);
+    elements.tempLabel?.style?.setProperty("--runtime-mini-alert-label-font", maneuver ? `${maneuverFont.toFixed(1)}px` : "");
     style.setProperty("--runtime-mini-alert-label-width", `${(detailFont * detailLabelUnit).toFixed(1)}px`);
     style.setProperty("--runtime-mini-mode-size", `${modeSize.toFixed(1)}px`);
     style.setProperty("--runtime-mini-mode-font", `${modeFont.toFixed(1)}px`);

@@ -182,6 +182,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowDateTime", {PERSISTENT, INT, "1"}},
     {"ShowLaneInfo", {PERSISTENT, INT, "1"}},
     {"ShowRadarInfo", {PERSISTENT, INT, "1"}},
+    {"ParallaxHorn", {PERSISTENT, BOOL, "0"}},  // Preserve the inactive V4.1.3 preference.
     {"ShowDeviceState", {PERSISTENT, INT, "1"}},
     {"ShowTpms", {PERSISTENT, INT, "1"}},
     {"ShowPathMode", {PERSISTENT, INT, "9"}},
@@ -230,6 +231,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SoftHoldOnCancel", {PERSISTENT, BOOL, "0"}},
     {"CruiseEcoControl", {PERSISTENT, INT, "2"}},
     {"CarrotCruiseMode", {PERSISTENT, INT, "0"}},
+    {"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}},
     {"CarrotCruiseDecel", {PERSISTENT, INT, "-1"}},
     {"CruiseCoastingPercent", {PERSISTENT, INT, "0"}},
     {"CarrotCruiseAtcDecel", {PERSISTENT, INT, "-1"}},
@@ -350,8 +352,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RadarLatFactor", {PERSISTENT, INT, "0"}},
     {"EnableCornerRadar", {PERSISTENT, INT, "0"}},
     {"RadarCutInLoadShed", {PERSISTENT, INT, "0"}},
-    {"ObdBleDongle", {PERSISTENT, BOOL, "0"}},
-    {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the Carrot Web Bluetooth page (obdd connects only to it); empty = none
+    {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the Carrot Web Bluetooth page; set = obdd runs onroad, empty = OBD off
     {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
     {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},  // learned GPS speed / vEgo (speed_calib.py), 0 = not learned
     {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},

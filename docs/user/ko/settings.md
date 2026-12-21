@@ -5,6 +5,8 @@
 
 [English](../en/settings.md)
 
+블루투스 OBD 동글은 [당근웹](carrot-web.md)의 블루투스 화면에서 선택합니다. 선택한 주소는 기기에 저장됩니다. 사용 안 함을 선택하거나 기기를 삭제하면 연결을 중단하고 저장된 선택을 지웁니다.
+
 CarrotAssist 0.2.8의 **폰 직접 음성**에서는 “가속도 설정을 찾아줘”로 관련 항목을 볼 수 있습니다. 기기에서 설정값 조회·변경을 한 번 허용하면 “가속도 설정 0을 240으로 바꿔줘”처럼 이름과 정수를 지정해 변경할 수 있습니다. ChatGPT 계정이나 MCP 등록은 필요 없습니다. 같은 음성 세션에서 “첫 번째 거 240으로 바꿔줘”라고 해도 됩니다. [폰 직접 음성 사용법](carrot-assist.md)
 
 Android [CarrotAssist](carrot-assist.md)에서는 ChatGPT로 설정을 찾고 설명을 듣거나 화면을 열 수 있습니다. 기기와 ChatGPT 양쪽에서 별도 허용하면 현재 값을 조회하고, 대상과 값·증감량이 명확한 명령은 범위 검사 후 재질문 없이 변경합니다(중계 서버0.7.3). 예를 들어 “가속도설정 0을 240으로 변경해”는 저장값을 확인한 뒤 결과만 안내합니다. 모호한 요청이나 AI 추천값은 확인하며, 범위 밖이면 변경하지 않습니다. 지원하는 주행 관련 설정도 같은 방식으로 변경할 수 있습니다. 최초 권한 허용만 정차·주행 보조 해제 상태에서 진행하며, 각 설정의 실제 반영 시점은 기존과 같습니다.
@@ -286,7 +288,11 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
 | [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
-| [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성 |
+| [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성. 모드 2·3의 차로 변경·조향 개입 시 기본 조향 복귀 |
+
+[당근크루즈모드](cruise-gap.md#carrot-cruise) 0은 기존 방식입니다. 모드 3에서는 [LFA버튼작동모드](buttons-presets.md#button-modes)를 2로 설정한 뒤 LFA를 짧게 눌렀다 떼세요. 콤마4의 회색 **Carrot**은 대기 중이라는 뜻입니다. 일반 크루즈는 별도로 켜야 하며, 당근파일럿이 가감속을 제어하고 신호 정지나 회전 안내 등 조건이 맞아 Parallax가 작동하면 녹색으로 바뀝니다.
+
+V4.2.2의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작동합니다. 모드 1과 감속 전용 구간에서는 적용되지 않습니다. [모델 변경 창](carrot-web.md)에서 버전과 주의 사항을 확인하세요.
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 
@@ -526,7 +532,7 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 
 Carrot Web의 **도구 → Nav Map / 내비 지도**에서 지도를 보고 목적지를 검색·선택하거나 취소합니다. **설정 → 네트워크 → Mapbox**에 Public 키를 먼저 등록하세요. Secret 키는 이 기능에 필요하지 않습니다. 목적지는 재시작 후에도 유지합니다. Waze 제한속도·단속 정보와 Mapbox 경로·회전 안내를 함께 사용할 수 있습니다. 당근내비가 연결되면 당근내비 속도·TBT·경로를 우선하며, 당근내비 경로가 비어 있어도 저장된 Mapbox 경로를 섞어 쓰지 않습니다.
 
-지도는 onroad에서 위치와 안내가 유효할 때 생성됩니다. USB 화면은 `ClusterHudScreenMode=7`로 주행 화면 오른쪽에 같은 이미지를 표시합니다. N16 Nav는 eGPU와 Jetson 모두에서 내비 경로 입력을 사용합니다. Flip Flop, Light speed, Light speed 2, Springbock은 NOO를 지원하지 않습니다. 내부 모델(CD210 또는 Scarab)은 외부 모델과 별도로 선택하며 운전자 감시 모델은 바뀌지 않습니다. Mapbox 검색·경로·타일은 네트워크와 사용 가능한 계정/키가 필요하며, 저장 가능한 검색 결과를 요청하므로 Permanent Geocoding 권한이 필요합니다. [설계·검증 범위](../../nav_model_integration_20261012.md)를 참고하세요.
+지도는 onroad에서 위치와 안내가 유효할 때 생성됩니다. USB 화면은 `ClusterHudScreenMode=7`로 주행 화면 오른쪽에 같은 이미지를 표시합니다. N16 Nav는 eGPU와 Jetson 모두에서 내비 경로 입력을 사용합니다. Flip Flop, Light speed, Light speed 2, 일반 Springbock은 NOO를 지원하지 않습니다. [외부 모델 변경](carrot-web.md) 창에서 두 Springbock 모델의 Jetson Parallax 버전과 주의 사항을 확인할 수 있습니다. 버전 줄을 누르면 이전 버전에서 달라진 점을 볼 수 있습니다. **⚠ 주의 · Springbock NOO v8**을 선택하고 확인하면 Jetson에서 경로 입력을 사용할 수 있습니다. eGPU에는 일반 Springbock이 적용됩니다. 실험 모델이므로 정차 후 시동을 끄고 콤마와 Jetson을 재부팅하세요. 내부 모델(CD210, Scarab, K-model Nav) 중 K-model Nav는 외부 장치 없이 NOO를 지원합니다. 내부 모델은 외부 모델과 별도로 선택하며 운전자 감시 모델은 바뀌지 않습니다. Mapbox 검색·경로·타일은 네트워크와 사용 가능한 계정/키가 필요하며, 저장 가능한 검색 결과를 요청하므로 Permanent Geocoding 권한이 필요합니다. [설계·검증 범위](../../nav_model_integration_20261012.md)를 참고하세요.
 # 앞차 브레이크등 관찰 (시험)
 
 신호감지 설정의 **앞차 브레이크등 관찰**(`LeadBrakeLights`)은 기본 OFF입니다.

@@ -7,23 +7,39 @@ import time
 
 CHECK_IMPORTS = '--check-imports' in sys.argv
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def prefetch(*, early):
+  if '--cache' not in sys.argv or sys.argv.index('--cache') + 1 >= len(sys.argv):
+    return False
+  from jetlink import plan_warmup
+  cache = Path(sys.argv[sys.argv.index('--cache') + 1])
+  if early and not plan_warmup.stock_sd_ready(cache):
+    return False
+  return plan_warmup.start(cache, ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json', early=early)
+
+
 if __name__ == '__main__' and not CHECK_IMPORTS:
-  if Path('/etc/nv_tegra_release').is_file():
+  on_jetson = Path('/etc/nv_tegra_release').is_file()
+  # Disk reads only. Keep all model loading, USB and CUDA behind boot approval.
+  reading_plan = on_jetson and prefetch(early=True)
+  if on_jetson:
     from install_updates import migrate_running_release
     migrate_running_release()
   from boot_update import wait_for_runtime
   print(f'jetlink_boot gate_wait_at={time.monotonic():.3f}', flush=True)
   wait_for_runtime()
   print(f'jetlink_boot approved_at={time.monotonic():.3f}', flush=True)
+  if on_jetson and not reading_plan:
+    prefetch(early=False)
+  if on_jetson and '--backend' in sys.argv and 'trt' in sys.argv:
+    from stock_boot import start
+    start()
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-if __name__ == '__main__' and not CHECK_IMPORTS and Path('/etc/nv_tegra_release').is_file():
-  from jetlink import plan_warmup
-  if '--cache' in sys.argv and sys.argv.index('--cache')+1 < len(sys.argv):
-    plan_warmup.start(sys.argv[sys.argv.index('--cache')+1], ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json')
 from hud_protocol import HUD_CAPABILITY, HUD_MESSAGE, MAX_HUD_BYTES, HUD_PACKET, HEADER
 from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, HostForwarder
 from hud_navi import PUMP_CAPABILITY

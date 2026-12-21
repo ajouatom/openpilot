@@ -34,6 +34,7 @@ jobs:
           python -m pytest -q -c /dev/null --confcutdir=openpilot/system/tests
           openpilot/system/tests/test_comma_connect.py
           openpilot/system/tests/test_c3_modem.py
+          openpilot/system/tests/test_hardwared_network_metered.py
           openpilot/system/tests/test_setup_download.py
           openpilot/system/tests/test_agnos_download_cache.py
           openpilot/common/tests/test_repo_update.py
@@ -175,6 +176,9 @@ jobs:
           openpilot/selfdrive/carrot/tests/test_route_geometry.py
           openpilot/selfdrive/carrot/tests/test_carrot_navi_route_bridge.py
           openpilot/selfdrive/carrot/server/tests/test_navigation_map.py
+          openpilot/selfdrive/carrot/server/tests/test_web_settings_navigation.py
+          openpilot/selfdrive/carrot/server/tests/test_dashcam_downloads.py
+          openpilot/selfdrive/carrot/tests/test_cluster_nav_map.py
           openpilot/selfdrive/navd/tests/test_instruction_serialization.py
       - name: Check passive camera SOF diagnostics
         run: openpilot/system/camerad/test/test_camera_event_timing

@@ -10,6 +10,7 @@ from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL, Command
 from openpilot.selfdrive.carrot.assistant_speed import AssistantSpeed
 from openpilot.selfdrive.car.toyota_pcm_speed import ToyotaPcmSetSpeedSync
 from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
+from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
 
 from opendbc.car import structs
 GearShifter = structs.CarState.GearShifter
@@ -167,6 +168,7 @@ class VCruiseCarrot:
   # Class defaults keep VCruiseCarrot.__new__ test helpers working; update_v_cruise sets them per instance.
   _cluster_limit_kph = 0
   _cluster_limit_hold_m = 0.
+  _road_limit_live = False
   _speed_up_limit = 0
 
   def __init__(self, CP):
@@ -201,8 +203,10 @@ class VCruiseCarrot:
     self._cruise_speed_unit_basic = 1
     self._cruise_button_mode = 2
     self._carrot_cruise_mode = 0
+    self.parallax_auto = ParallaxAuto()
     self._cancel_button_mode = 0
     self._lfa_button_mode = 0
+    self.parallax_curves = False
     self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
 
     self._gas_pressed_count = 0
@@ -310,9 +314,16 @@ class VCruiseCarrot:
       self._cruise_speed_unit_basic = self.params.get_int("CruiseSpeedUnitBasic")
       self._paddle_mode = self.params.get_int("PaddleMode")
       self._cruise_button_mode = self.params.get_int("CruiseButtonMode")
-      self._carrot_cruise_mode = self.params.get_int("CarrotCruiseMode")
+      mode = self.params.get_int("CarrotCruiseMode")
+      if mode != self._carrot_cruise_mode and 3 in (mode, self._carrot_cruise_mode):
+        self.parallax_auto = ParallaxAuto()
+        self.carrot_cruise_active = False
+      self._carrot_cruise_mode = mode
       self._cancel_button_mode = self.params.get_int("CancelButtonMode")
       self._lfa_button_mode = self.params.get_int("LfaButtonMode")
+      if mode == 3 and self._lfa_button_mode != 2 and not self.parallax_auto.paused:
+        self.parallax_auto = ParallaxAuto()
+      self.parallax_curves = mode == 3 and self.params.get_int("TurnSpeedControlMode") in (1, 2)
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       self.autoRoadSpeedLimitOffset = self.params.get_int("AutoRoadSpeedLimitOffset")
       self.autoRoadSpeedOnEngage = self.params.get_bool("AutoRoadSpeedOnEngage")
@@ -368,7 +379,7 @@ class VCruiseCarrot:
     self.assistant_speed_valid = bool(getattr(sm, 'valid', {}).get('carControl', False) and sm.alive['carControl'] and
                                      0 <= time.monotonic() - getattr(sm, 'recv_time', {}).get('carControl', 0) < .35)
     self._update_carrot_man(sm)
-    self._speed_up_limit = self._live_road_limit(CS)  # 0 = unknown: _auto_speed_up keeps carrot_serv's value as before
+    self._speed_up_limit = self._live_road_limit(CS)  # 0 = no live limit and no cluster sign: no model speed-up raise
     self._paddle_highway = signal_detection_suspended(sm, car_state=CS)  # card's sm has no carState: pass the HDA road class
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
@@ -652,16 +663,6 @@ class VCruiseCarrot:
     except (OSError, ValueError, TypeError):
       return None
 
-  def _live_road_limit(self, CS):
-    # The road limit only while a source is live: the car reports one this cycle, or the navigation app / KISA does.
-    # A stale value (boot 30, or the last highway limit after leaving it) once engaged SET- at 30 from 100 km/h.
-    live = getattr(CS, 'speedLimit', 0) > 0 or self._road_limit_live
-    if live and self.nRoadLimitSpeed > 0:
-      return self.nRoadLimitSpeed
-    # Fallback: the sign the cluster shows. On LinkClass 0/5 roads the car reports no road limit, only cameras
-    # (12-14 R37: nine engages at a stop gave 5-12 while the cluster had shown 50 until 40 m earlier).
-    return self._cluster_limit_kph
-
   def _update_cluster_limit(self, CS):
     # Distance-only hold: the sign blanks at pull-outs while the road is the same; a stop must not expire it.
     sign = getattr(CS, 'clusterSpeedLimit', 0.)
@@ -784,7 +785,7 @@ class VCruiseCarrot:
           # 11-05 §46). Off: the current speed, as carrot-wip (Palisade owner 11-14 wanted that back)
           road_limit = self._live_road_limit(CS) if self.autoRoadSpeedOnEngage else 0
           v_cruise_kph = road_limit if road_limit > 0 else max(self.v_ego_kph_set, self._cruise_speed_min)
-        elif keep_carrot:
+        elif keep_carrot or self._carrot_cruise_mode == 3:
           v_cruise_kph = button_kph
         elif self.v_ego_kph_set > v_cruise_kph + 2 and self._cruise_button_mode in [2, 3]:
           v_cruise_kph = max(self.v_ego_kph_set, self._cruise_speed_min)
@@ -823,7 +824,13 @@ class VCruiseCarrot:
           self._lat_enabled = not self._lat_enabled
           self._add_log("Lateral " + "enabled" if self._lat_enabled else "disabled")
         elif self._lfa_button_mode == 2:
-          self.carrot_cruise_active = True
+          # Let the driver deselect Parallax even while the model is unavailable.
+          if self._carrot_cruise_mode == 3:
+            self.parallax_auto.toggle_pause()
+          elif self._carrot_cruise_mode in (1, 2):
+            self.carrot_cruise_active = not self.carrot_cruise_active
+          else:
+            self.carrot_cruise_active = True
         else:
           if False: #CC.enabled and self._paddle_decel_active:  # 수정필요...
             self._paddle_decel_active = False
@@ -859,8 +866,7 @@ class VCruiseCarrot:
         self._add_log("Lateral " + "enabled" if self._lat_enabled else "disabled")
 
     if remote == 'carrotCruise':
-      # Same acceleration-limiting mode as LFA mode 2 / paddle mode 3.
-      # Repeated requests keep the mode on; RES/+ retains its existing exit path.
+      # The dedicated Bluetooth command always selects Carrot Cruise.
       self.carrot_cruise_active = True
     elif remote == 'paddleDecel':
       if self._paddle_highway:
@@ -883,6 +889,9 @@ class VCruiseCarrot:
       if not CC.enabled:
         self._cruise_control(1, -1, "Cruise on (paddle decel)")
 
+    if self._carrot_cruise_mode == 3:
+      # The legacy flag also selects fixed deceleration on some cars.
+      self.carrot_cruise_active = False
     updated_speed = self._update_cruise_state(CS, CC, v_cruise_kph)
     # Keep automatic engagement/disengagement checks, but let an explicit SET/RES
     # own the speed selected on this frame (e.g. simultaneous pedal release).
@@ -919,17 +928,31 @@ class VCruiseCarrot:
           break
     return v_cruise_kph
 
+  def _live_road_limit(self, CS):
+    # carrot_serv keeps its last limit (boot 30, or an old road's) when the stock navigation sends 0. Trust it only while
+    # a source is live: the car reports a limit this cycle (carrot_serv copies CS.speedLimit), or the navigation app / KISA.
+    if self.nRoadLimitSpeed > 0:
+      if self._road_limit_live:
+        return self.nRoadLimitSpeed
+      # The stock CAN limit can change before the next carrotMan publication.
+      stock = getattr(CS, 'speedLimit', 0)
+      if stock > 0:
+        return min(stock, self.nRoadLimitSpeed)
+    # joongyu01 fallback: the sign the cluster shows. On LinkClass 0/5 roads the car reports no road limit, only cameras
+    # (12-14 R37: nine engages at a stop gave 5-12 while the cluster had shown 50 until 40 m earlier).
+    return self._cluster_limit_kph
+
   def _auto_speed_up(self, v_cruise_kph):
     #if self._pause_auto_speed_up:
     #  return v_cruise_kph
     if not self._pause_auto_speed_up and self.applyModelSpeed != 0.0:
       model_kph = self.model_v_kph * abs(self.applyModelSpeed)
-      # Live navi/car limit, else the cluster sign; only when both are unknown carrot_serv's last value (may be stale).
-      apply_speed = min(model_kph, (self._speed_up_limit or self.nRoadLimitSpeed) * 1.1)
+      limit = self.nRoadLimitSpeed if self.applyModelSpeed < 0.0 else self._speed_up_limit
+      apply_speed = min(model_kph, limit * 1.1)
 
-      if self.applyModelSpeed < 0.0:
+      if self.applyModelSpeed < 0.0:  # model only lowers the cruise: unchanged
         v_cruise_kph = min(model_kph, apply_speed)
-      elif v_cruise_kph < apply_speed:
+      elif self._speed_up_limit and v_cruise_kph < apply_speed:  # raise only up to a live limit, never a stale one
         v_cruise_kph = apply_speed
 
     road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit

@@ -181,7 +181,7 @@ def badge():
     if label == 'jetSON' and link.get('state') == 'ready' and (not health['fresh'] or health['severity'] == 'unknown'):
       return f'{label} DATA?', 'loading'
   if model.get('active'):
-    return (f'{label} 사용 중' if label == 'jetSON' else label), 'active'
+    return label, 'active'
   progress = preparation_text(link, model)
   if progress:
     return f'{label} {progress}', 'loading'

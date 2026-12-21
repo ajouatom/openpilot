@@ -1,6 +1,6 @@
 // Tools > OBD 진단기(시험중). Talks only to /api/obd/* (server/features/obd_diag.py); obdd owns the BLE dongle.
-// shortcut: plain script outside web/src (no esbuild run here: node_modules absent, phone hotspot); move into
-// src/features/tools when the bundle is next rebuilt.
+// shortcut: plain script outside web/src (not in the esbuild bundles); move into src/features/tools when this page is
+// next reworked.
 (() => {
   const t = (key, ko) => (typeof getUIText === "function" ? getUIText(`obd_${key}`, ko) : ko);
   const TABS = [["live", "실시간"], ["cells", "셀"], ["ecu", "ECU 데이터"], ["obd", "OBD 표준"], ["dtc", "고장코드"], ["info", "모듈 정보"], ["link", "연결"]];
@@ -149,7 +149,7 @@
   function renderLink(s) {
     const live = s.live || {};
     body().replaceChildren(table([
-      [t("param", "ObdBleDongle"), s.enabled ? "ON" : "OFF"], [t("onroad", "시동"), s.onroad ? "ON" : "OFF"],
+      [t("picked", "OBD2 동글 선택"), s.enabled ? "ON" : "OFF"], [t("onroad", "시동"), s.onroad ? "ON" : "OFF"],
       [t("state", "obdd 상태"), live.state || s.message], [t("connected", "연결"), live.connected ? "예" : "아니오"],
       [t("dongle", "동글"), live.dongle || "-"], ["MAC", live.mac || "-"], [t("qps", "조회/초"), live.qps ?? "-"],
       [t("lastError", "마지막 오류"), live.lastError || "-"],
@@ -159,11 +159,10 @@
   function howTo() {  // same order as Tools > Bluetooth connections (features/tools/bluetooth.js obdSteps)
     const list = el("ol", null, "obd-note");
     [t("how1", "OBD 포트에 블루투스 ELM327 동글을 꽂고 폰 앱은 끕니다(동글은 한 기기에만 붙습니다)."),
-     t("how2", "Joongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다."),
      t("how3", "정차·크루즈 해제 상태에서 도구 > 블루투스 연결 > 장치 검색을 누릅니다."),
-     t("how4", "내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다."),
-     t("how5", "1분 안에 화면 오른쪽 검은 칸에 타이어 압력·온도가 나오고, 이 탭의 연결이 ‘예’가 됩니다."),
-     t("how6", "동글을 바꿀 때는 블루투스 연결에서 ‘삭제’를 누르고 새로 고릅니다.")].forEach((line) => list.append(el("li", line)));
+     t("how4", "내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다. 고르면 OBD 수집이 켜집니다."),
+     t("how5", "주행 중 1분 안에 이 탭의 연결이 ‘예’가 되고, C4 화면 오른쪽 검은 칸에 값이 나옵니다."),
+     t("how6", "OBD를 끄려면 ‘사용 안 함’, 동글을 바꾸려면 블루투스 연결에서 ‘삭제’를 누르고 새로 고릅니다.")].forEach((line) => list.append(el("li", line)));
     const box = el("div");
     box.append(el("p", t("howTitle", "OBD2 동글 연결 순서"), "obd-note"), list);
     return box;
@@ -209,13 +208,9 @@
     const head = el("div", null, "obd-row");
     head.append(el("strong", `${e.ecu} ${e.name}`), el("span", e.desc, "obd-note"));
     const read = btn(t("read", "읽기"), () => runSeq([() => readDtc(e)])); read.disabled = busy; head.append(read);
-    if (e.clear && r?.dtcs?.length) {
-      const c = btn(t("clear", "지우기"), () => clearDtc(e, r.dtcs), "btn obd-danger"); c.disabled = busy; head.append(c);
-    }
     box.append(head);
     if (r?.error) box.append(el("div", r.error, "obd-note"));
     else if (r?.dtcs) box.append(r.dtcs.length ? table(r.dtcs.map((d) => [`${d.code}-${d.ftb}`, d.status, d.flags.join(", ")])) : el("div", t("noDtc", "고장코드 없음")));
-    if (r?.cleared) box.append(el("div", r.cleared, "obd-note"));
     return box;
   }
 
@@ -224,19 +219,9 @@
     results.dtc[e.ecu] = r.ok ? { dtcs: r.decoded?.dtcs || [] } : { error: r.error };
   }
 
-  async function clearDtc(e, dtcs) {
-    if (busy) return;
-    if (!confirm(t("clearWarn1", "고장의 원인이 사라지는 게 아닙니다. 기록만 지웁니다.\nP단 정차 상태에서만 됩니다. 계속할까요?"))) return;
-    if (!confirm(`${e.ecu} ${e.name} (${e.desc})\n${t("clearWarn2", "아래 고장코드를 지웁니다. 지우기 전에 목록을 기기에 백업합니다.")}\n\n${dtcs.map((d) => `${d.code}-${d.ftb}`).join("\n")}`)) return;
-    await runSeq([async () => {
-      const r = await post("/api/obd/clear", { ecu: e.ecu });
-      results.dtc[e.ecu] = { ...results.dtc[e.ecu], cleared: `${t("response", "응답")}: ${r.response} ${r.raw || ""} · ${t("backup", "백업")}: ${r.backup}` };
-    }, () => readDtc(e)]);
-  }
-
   function renderDtc() {
     const all = btn(t("readAll", "전체 ECU 읽기"), () => runSeq(data.meta.ecus.map((e) => () => readDtc(e)))); all.disabled = busy;
-    body().replaceChildren(all, el("p", t("dtcNote", "UDS 19 02 FF. 지우기는 P단 정차에서만."), "obd-note"), ...data.meta.ecus.map(dtcBlock));
+    body().replaceChildren(all, el("p", t("dtcNote", "UDS 19 02 FF. 읽기 전용: 고장코드를 지우지 않습니다."), "obd-note"), ...data.meta.ecus.map(dtcBlock));
   }
 
   function renderInfo() {

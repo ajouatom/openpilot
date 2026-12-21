@@ -1,6 +1,5 @@
 # Carrot Web OBD tool: request policy, DTC decode and the obdd file queue with a fake ELM327 link.
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -19,28 +18,17 @@ def test_reads_allowed(ecu, req):
 
 
 @pytest.mark.parametrize('ecu,req', [(0x7E4, '2E0101AA'), (0x7E4, '2F010003'), (0x7E4, '31010203'), (0x7E4, '1101'),
-                                     (0x7E4, '2701'), (0x7E4, '1003'), (0x7E4, '14FFFF00'), (0x7E4, '22C00B\rATMA'),
+                                     (0x7E4, '2701'), (0x7E4, '1003'), (0x7E4, '14FFFF00'),
+                                     (0x7E4, '14FFFFFF'), (0x7D2, '14FFFFFF'), (0x7E4, '22C00B\rATMA'),
                                      (0x7E4, '0101FF'), (0x123, '220101'), ('7E4', '220101'), (0x7E4, None)])
 def test_everything_else_rejected(ecu, req):
   with pytest.raises(ValueError):
     diag.check(ecu, req)
 
 
-def test_clear_needs_park_airbag_included():
-  with pytest.raises(ValueError):
-    diag.check(0x7E4, diag.CLEAR)
-  diag.check(0x7E4, diag.CLEAR, parked=True)
-  with pytest.raises(ValueError):
-    diag.check(0x7D2, diag.CLEAR)
-  diag.check(0x7D2, diag.CLEAR, parked=True)
-  assert diag.is_parked(SimpleNamespace(gearShifter='park', standstill=True))
-  assert not diag.is_parked(SimpleNamespace(gearShifter='park', standstill=False))
-  assert not diag.is_parked(SimpleNamespace(gearShifter='drive', standstill=True))
-
-
 def test_elm_request_refuses_before_sending():
   link = FakeLink(Clock())
-  for req in ('2E0101AA', '1101', diag.CLEAR):
+  for req in ('2E0101AA', '1101', '14FFFFFF'):  # read-only: a DTC clear is refused like any write
     with pytest.raises(ValueError):
       Elm(link).request(0x7E4, req)
   assert link.sent == []
@@ -51,16 +39,15 @@ def test_dtc_decode_and_negative_reply():
   dtcs = diag.decode(0x7E4, '1902FF', data)['dtcs']
   assert ok and [(d['code'], d['ftb'], d['status']) for d in dtcs] == [('U0101', '00', '2F'), ('U118A', '01', '08')]
   assert dtcs[0]['flags'] == ['지금 고장', '이번 운행 중 고장', '대기(미확정)', '확정', '지운 뒤 고장 있었음']
-  assert diag.parse('7F1422', diag.CLEAR) == (False, '거부 22: 지금 조건에서는 안 됨')
-  assert diag.parse('54', diag.CLEAR) == (True, b'')
+  assert diag.parse('7F1922', '1902FF') == (False, '거부 22: 지금 조건에서는 안 됨')
   assert diag.decode(0x7E3, '0100', diag.parse('4100BE1FA813', '0100')[1])['supported'][:3] == [0x01, 0x03, 0x04]
   assert diag.decode(0x7E2, '22F18B', diag.parse('62F18B20241029', '22F18B')[1])['value'] == '2024-10-29'
 
 
-def queue(tmp_path, parked=False, replies=None):
+def queue(tmp_path, replies=None):
   clock = Clock()
   link = FakeLink(clock, **({'replies': replies} if replies is not None else {}))
-  d = Obdd(link, lambda s: None, clock=clock, sleep=clock.sleep, qdir=str(tmp_path), parked=lambda: parked)
+  d = Obdd(link, lambda s: None, clock=clock, sleep=clock.sleep, qdir=str(tmp_path))
   return d, link, clock
 
 
@@ -73,18 +60,14 @@ def ask(d, tmp_path, rid, ecu, req, steps=3):
   raise AssertionError('no result')
 
 
-def test_queue_round_trip_and_clear_gate(tmp_path):
-  replies = {(0x7E4, '1902FF'): DTC_REPLY, (0x7E4, diag.CLEAR): '54', (0x7E4, '220101'): 'NO DATA'}
+def test_queue_round_trip_and_read_only(tmp_path):
+  replies = {(0x7E4, '1902FF'): DTC_REPLY, (0x7E4, '14FFFFFF'): '54', (0x7E4, '220101'): 'NO DATA'}
   d, link, _ = queue(tmp_path, replies=replies)
   res = ask(d, tmp_path, '01', 0x7E4, '1902FF')
   assert res['ok'] and res['hex'].startswith('FFC10100') and not (tmp_path / 'req_01.json').exists()
-  res = ask(d, tmp_path, '02', 0x7E4, diag.CLEAR)
-  assert not res['ok'] and 'P단' in res['error'] and diag.CLEAR not in link.sent  # obdd re-checks park itself
-  res = ask(d, tmp_path, '03', 0x7E4, '2E0101AA')
-  assert not res['ok'] and '2E0101AA' not in link.sent
-  d.parked = lambda: True
-  res = ask(d, tmp_path, '04', 0x7E4, diag.CLEAR)
-  assert res['ok'] and link.sent.count(diag.CLEAR) == 1
+  for rid, req in (('02', '14FFFFFF'), ('03', '2E0101AA')):  # obdd re-checks: never sent, even with a queued file
+    res = ask(d, tmp_path, rid, 0x7E4, req)
+    assert not res['ok'] and req not in link.sent
   live = json.loads((tmp_path / 'live.json').read_text())
   assert live['state'] == 'polling' and 'time' in live and 'raw' not in live
 

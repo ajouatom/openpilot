@@ -19,18 +19,20 @@ jobs:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: python tools/modeld/check_cheddar_runtime.py
-      - name: Compile Scarab and exercise its worker on native CPU
+      - name: Compile internal models and exercise their workers on native CPU
         env:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: |
-          export CARROT_BIG_MODEL_DIR=$(mktemp -d)
-          python -c 'from openpilot.common import big_model_catalog as c; c.select_internal("scarab"); c.freeze_boot()'
-          python -m openpilot.selfdrive.modeld.internal_model
-          python -c 'from openpilot.common import big_model_catalog as c; assert c.internal_id() == "scarab"'
-          model=openpilot/selfdrive/modeld/models/scarab_tinygrad.pkl
-          python tools/modeld/check_cheddar_aliases.py "$model"
-          python tools/modeld/check_cheddar_model.py "$model"
+          for key in scarab k-model; do
+            export CARROT_BIG_MODEL_DIR=$(mktemp -d)
+            python -c 'import sys; from openpilot.common import big_model_catalog as c; c.select_internal(sys.argv[1]); c.freeze_boot()' "$key"
+            python -m openpilot.selfdrive.modeld.internal_model
+            python -c 'import sys; from openpilot.common import big_model_catalog as c; assert c.internal_id() == sys.argv[1]' "$key"
+            model=openpilot/selfdrive/modeld/models/${key}_tinygrad.pkl
+            python tools/modeld/check_cheddar_aliases.py "$model"
+            python tools/modeld/check_cheddar_model.py "$model" --key "$key"
+          done
       - name: Execute constant ONNX history selection on native CPU
         env:
           PYTHONPATH: tinygrad_repo:.
@@ -82,6 +84,7 @@ jobs:
           python -m pytest -c /dev/null --noconftest -q
           openpilot/selfdrive/navigation/tests/test_rendering.py
           openpilot/selfdrive/navigation/tests/test_inputs.py
+          openpilot/selfdrive/navigation/tests/test_k_navigation.py
           openpilot/selfdrive/navigation/tests/test_position.py
           openpilot/selfdrive/navigation/tests/test_route_position.py
           openpilot/selfdrive/navigation/tests/test_mapbox_tiles.py

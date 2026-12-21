@@ -56,7 +56,6 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	vehicleNaviJunctionDistance @41 : Int32; # meters to junction (0 while inside taper zone)
 	externalRouteActive @42 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 	vehicleNaviAtcActive @43 : Bool; # current ATC guidance comes from stock navigation
-	externalNavigationConnected @44 : Bool; # includes idle apps and speed-only providers, independent of junction display
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {
@@ -280,7 +279,7 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-# BLE ELM327 OBD dongle (selfdrive/carrot/obd/obdd.py, param ObdBleDongle). Display/logging only, never read by controls.
+# BLE ELM327 OBD dongle (selfdrive/carrot/obd/obdd.py, dongle picked on the Carrot Web Bluetooth page). Display/logging only, never read by controls.
 struct ObdTire {
   pressurePsi @0 :Float32;
   temperatureC @1 :Float32;

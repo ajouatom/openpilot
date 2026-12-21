@@ -62,6 +62,7 @@ jobs:
             openpilot/selfdrive/controls/tests/test_tesla_traffic_stop.py \
             openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py \
             openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py \
+            openpilot/selfdrive/controls/tests/test_parallax_steering.py \
             openpilot/selfdrive/selfdrived/tests/test_atc_lane_audio.py \
             openpilot/selfdrive/controls/tests/test_assistant_lane.py \
             openpilot/selfdrive/car/tests/test_assistant_speed.py \

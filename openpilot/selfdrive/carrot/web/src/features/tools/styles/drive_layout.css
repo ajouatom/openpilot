@@ -132,6 +132,11 @@
   outline-offset: 1px;
 }
 
+.drive-layout-content-swap:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .drive-layout-preview {
   display: grid;
   grid-template-columns:

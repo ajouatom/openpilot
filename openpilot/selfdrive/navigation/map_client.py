@@ -4,6 +4,7 @@ import time
 import numpy as np
 
 from openpilot.selfdrive.navigation.helpers import NavigationInputTracker, VALHALLA_COMMAND_COUNT
+from openpilot.selfdrive.navigation.odin import encode_nav_instruction
 
 
 class MapInput:
@@ -24,7 +25,11 @@ class MapInput:
     return self._commands_enabled
 
   def update(self, model, sm, speed):
-    if 'nav_map' not in getattr(model, 'views', {}):
+    # Jetlink can join or fall back inside run(), after this frame's inputs
+    # are collected. Keep the external linear and internal log vectors separate.
+    internal = getattr(model, 'small', model)
+    k_nav = getattr(internal, 'k_navigation', False)
+    if not k_nav and 'nav_map' not in getattr(model, 'views', {}):
       self.image = None
       self.nav_tracker.reset()
       return {}
@@ -58,6 +63,12 @@ class MapInput:
         and self.route_time != 0 and self.route_time == sm['navRoute'].carrotRouteId and sm.valid['navRoute']
       )
       if self._poll_commands_enabled(now):
+        if k_nav:
+          ni = sm['navInstructionCarrot']
+          result['k_navigation'] = encode_nav_instruction(
+            ni.maneuverType, ni.maneuverModifier, float(ni.maneuverDistance),
+            distance_mode='log1p', include_destination=True,
+          )
         result['navigation'] = self.nav_tracker.update(
           sm['navInstructionCarrot'].allManeuvers,
           max(0., speed) * (now - sm.recv_time['navInstructionCarrot']),

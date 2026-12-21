@@ -1,4 +1,4 @@
-# mici OBD tire summary (param ObdBleDongle -> obdData.tires): wiring, side column, averages, "--" on stale, low tire in red.
+# mici OBD side column (dongle picked on the Bluetooth page, ObdBleAddress -> obdData): wiring, rows, averages, low tire red.
 # hud_renderer needs pyray/msgq, so the pure helpers are compiled out of its AST (same trick as test_egl_shutdown).
 import ast
 import math
@@ -139,7 +139,7 @@ def test_ui_state_subscribes_and_refreshes_the_two_params():
   init = ast.unparse(_method(tree, "UIState", "_initialize"))
   assert "'obdData'" in init
   update = ast.unparse(_method(tree, "UIState", "update_params"))
-  assert "self.obd_ble_dongle = self.params.get_bool('ObdBleDongle')" in update
+  assert "self.obd_ble_dongle = bool(self.params.get('ObdBleAddress'))" in update
   assert "dm_enabled" not in update
 
 

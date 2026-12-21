@@ -1,5 +1,5 @@
-// joongyu01 12-12: drive HUD tire badge shows the OBD dongle's 4 tires (psi .1 + degC), CAN TPMS otherwise,
-// and every zone stays visible on small screens (the whole HUD scales down; the clock is off).
+// Drive HUD tire badge: the OBD dongle's 4 tires (psi .1 + degC) and EV battery lines, CAN TPMS otherwise (unchanged).
+// joongyu01 12-12: every HUD zone stays visible on small screens (the whole HUD scales down; the clock is off).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -7,7 +7,7 @@ import test from "node:test";
 import { deriveVehicleHudPayload } from "../src/features/drive/contents/vision/hud/data_bridge.js";
 import { createTpmsBadge } from "../src/features/drive/contents/vision/hud/widgets/tpms_badge.js";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 class FakeNode {
   constructor(name) { this.nodeName = name; this.attrs = {}; this.children = []; this.textContent = ""; this.style = {}; }
@@ -86,7 +86,7 @@ test("badge: OBD 2x2 grid psi + degC, CAN layout integers without temperatures",
   assert.equal(fl.getAttribute("x"), "10");
 });
 
-test("missing values are not drawn; no tire at all hides the badge", () => {
+test("OBD: missing values are not drawn and nothing at all hides the badge; CAN keeps --", () => {
   const badge = createTpmsBadge(doc);
   const [, fl, fr, rl, rr, tfl, tfr] = badge.el.children;
   badge.update({ tpms: { fl: 40.6, fr: null, rl: 40.6, rr: 39.8, temp: [16, null, 17, 16], obd: true } });
@@ -94,9 +94,13 @@ test("missing values are not drawn; no tire at all hides the badge", () => {
   assert.equal(tfr.textContent, "");  // no "--", and a null temp is not 0°
   assert.equal(tfl.textContent, "16°");
   assert.equal(badge.el.style.display, "");
-  badge.update({ tpms: null });
+  badge.update({ tpms: { obd: true } });
   assert.equal(badge.el.style.display, "none");
   assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["", "", "", ""]);
+  badge.update({ tpms: null });  // CAN TPMS path as before
+  assert.equal(badge.el.style.display, "");
+  assert.deepEqual([fl, fr, rl, rr].map((n) => n.textContent), ["--", "--", "--", "--"]);
+  assert.equal(fl.getAttribute("fill"), "#96a0ac");  // COLORS.muted
 });
 
 test("small screens scale the whole HUD instead of hiding zones; no clock", async () => {
@@ -130,7 +134,7 @@ test("obdData reaches the drive HUD stream and goes stale after 5 s", () => {
   const compact = read("../js/realtime/vision_compact.js");
   assert.match(compact, /"longitudinalPlan", "obdData",\n {2}\];/);
   assert.match(compact, /\[22, \["obdData", \[\n\s+\["connected", "bool"\],\n\s+\["tires", "structlist", \[\["pressurePsi", "f32"\], \["temperatureC", "f32"\]\]\],\n\s+\["battTempMax", "text"\],\n\s+\["packVoltage", "text"\],\n\s+\["packPower", "text"\],\n\s+\["availDischargePower", "text"\],\n\s+\["availChargePower", "text"\],/);
-  assert.match(read("../index.html"), /vision_compact\.js\?v=031/);
+  assert.match(read("../index.html"), /vision_compact\.js\?v=032/);
   const python = read("../../realtime/compact_state.py");
   assert.match(python, /"obdData": \(22, \(\n\s+\("connected", "bool"\),\n\s+\("tires", \("struct_list", OBD_TIRE_SCHEMA\)\),\n\s+\("battTempMax", "text"\),.*\n\s+\("packVoltage", "text"\),\n\s+\("packPower", "text"\),.*\n\s+\("availDischargePower", "text"\),.*\n\s+\("availChargePower", "text"\),/);
   assert.match(python, /OBD_TIRE_SCHEMA = \(\n\s+\("pressurePsi", "f32"\),\n\s+\("temperatureC", "f32"\),/);

@@ -2,8 +2,8 @@
 
 Ported from the owner's project/obd diag.py (ECU map, NRC, DTC decode, status bits, ident DIDs, Mode 01 formulas) and
 docs/ioniq5_diag_map.md (DIDs each ECU answered on the car). The web may only send what check() allows:
-0x22 one-DID reads, 0x19 ReadDTCInformation, OBD Mode 01 reads, and 0x14 FF FF FF (clear all DTCs) only while parked.
-Never 0x2E/0x2F/0x31/0x11/0x27/0x10. The server and obdd both call check() (defense in depth).
+0x22 one-DID reads, 0x19 ReadDTCInformation and OBD Mode 01 reads. Read-only: never 0x14 (clear DTCs) or
+0x2E/0x2F/0x31/0x11/0x27/0x10. The server and obdd both call check() (defense in depth).
 """
 import re
 
@@ -20,7 +20,6 @@ ECUS = {
   0x7D0: ('FR_RDR', '전방 레이더'), 0x7D1: ('ESC', 'ABS · 자세 제어'), 0x7D2: ('SRS', '에어백'),
   0x7D4: ('MDPS', '전동 조향'), 0x730: ('ADAS', '주행 보조 제어기'),
 }
-NO_CLEAR: set[int] = set()  # owner 12-08: airbag (7D2) clear allowed too; same park + double-confirm + backup gate as every ECU
 # 0x22 DIDs that answered on the car (ioniq5_diag_map.md §2, §4).
 DIDS = {
   0x7E4: (0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x010A, 0x010B, 0x010C, 0x0111, 0x0114,
@@ -46,7 +45,6 @@ IDENT_DIDS = {
   0xF19D: '장착 날짜', 0xF19E: 'ODX 파일',
 }
 QUICK_DIDS = (0xF187, 0xF189, 0xF18B, 0xF190, 0xF191)
-CLEAR = '14FFFFFF'
 READS = re.compile(r'22[0-9A-F]{4}|19[0-9A-F]{2}(?:[0-9A-F]{2}){0,5}|01[0-9A-F]{2}')
 
 NRC = {
@@ -61,24 +59,14 @@ STATUS_BITS = ((0x01, '지금 고장'), (0x02, '이번 운행 중 고장'), (0x0
                (0x80, '경고등 요청'))
 
 
-def check(ecu, req, parked=False):
-  """Raise ValueError unless the web may send req to ecu. parked: carState says P and standstill (clear only)."""
+def check(ecu, req):
+  """Raise ValueError unless the web may send req to ecu (reads only)."""
   if not isinstance(ecu, int) or ecu not in ECUS:
     raise ValueError(f'unknown ECU {ecu!r}')
   if not isinstance(req, str):
     raise ValueError('request must be hex text')
-  if req == CLEAR:
-    if ecu in NO_CLEAR:
-      raise ValueError(f'{ECUS[ecu][0]}: 고장코드 지우기 금지')
-    if not parked:
-      raise ValueError('P단 정차 상태에서만 지울 수 있습니다')
-    return
   if not READS.fullmatch(req):
     raise ValueError(f'허용되지 않는 요청 {req[:16]!r}')
-
-
-def is_parked(car_state):
-  return str(car_state.gearShifter).rsplit('.', 1)[-1].lower() == 'park' and bool(car_state.standstill)
 
 
 def parse(resp, req):

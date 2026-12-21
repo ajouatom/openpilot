@@ -222,8 +222,7 @@
           "zh": "设备",
           "params": [
             "ScreenOn",
-            "RadarCutInLoadShed",
-            "ObdBleDongle"
+            "RadarCutInLoadShed"
           ]
         }
       ]
@@ -662,6 +661,7 @@
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
                 "CarrotCruiseMode",
+                "ParallaxLaneAssist",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -1392,21 +1392,42 @@
       "group": "크루즈",
       "name": "CarrotCruiseMode",
       "title": "당근크루즈모드",
-      "descr": "당근크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\nSpringbock 선택 후 콤마와 Jetson 모두 재부팅 필요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
+      "descr": "Parallax가 도와주는 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\n3: 조건부 자동 전환. 부팅 시 꺼짐\n차로 변경 진행 중이나 운전자 조향이 감지되면 기본 조향을 사용합니다.\n모드 3은 LFA버튼작동모드 2로 설정 후 LFA를 짧게 눌렀다 떼면 대기. 다시 누르면 해제. 일반 크루즈는 별도로 켜야 함.\n콤마4의 Carrot 표시가 회색이면 대기, 녹색이면 작동 중. 당근파일럿이 가감속을 제어할 때 신호 정지·교차로 통과·회전 안내 등 조건에 따라 작동.\n모드 1~3은 Jetson Springbock 또는 NOO v8 필요. 처음 설정하면 인터넷 연결 후 두 기기 모두 재부팅. 마이크 소리 특징을 USB로 전송하며 소리 없이도 작동. 실험용.",
       "related": [
+        "LfaButtonMode",
+        "ParallaxLaneAssist",
         "CarrotCruiseDecel",
         "CarrotCruiseAtcDecel"
       ],
       "egroup": "CRUISE",
       "etitle": "Carrot Cruise Mode",
-      "edescr": "Parallax while Carrot Cruise is active\n0: Standard\n1: Acceleration and braking only\n2: Acceleration, braking and steering\nSelect Springbock and reboot both the comma and Jetson. Internet required for first setup. Standard control during warm-up or errors. Experimental.",
+      "edescr": "When to use Parallax\n0: Standard control\n1: Speed only\n2: Speed and steering\n3: Automatic selection, off at startup\nDuring a lane change or detected driver steering, standard steering takes over.\nFor mode 3, set LFA Button Mode to 2. Tap and release LFA to arm or disarm. Engage regular cruise separately.\nOn comma four, gray Carrot means standby and green means active. CarrotPilot must control speed and a condition such as a signal stop, intersection crossing or guided turn must apply.\nModes 1–3 require Jetson Springbock or NOO v8. Connect to the internet and restart both devices after setup. Microphone features travel over USB when available. Experimental.",
       "cgroup": "巡航设置",
       "ctitle": "胡萝卜巡航模式",
-      "cdescr": "胡萝卜巡航启用时应用 Parallax\n0: 原有方式\n1: 仅加减速\n2: 加减速和转向\n选择 Springbock 后重启 comma 和 Jetson。首次准备需联网。预热或出错时使用原有方式。实验功能。",
+      "cdescr": "Parallax 辅助范围\n0: 原有方式\n1: 仅加减速\n2: 加减速和转向\n3: 按条件自动切换，启动时关闭\n变道期间或检测到驾驶员转向时，使用原有转向控制。\n模式 3 需将 LFA 按钮模式设为 2。短按并松开 LFA 进入待命，再按一次取消。普通巡航需单独开启。\ncomma four 上的 Carrot 灰色表示待命，绿色表示工作中。需由 CarrotPilot 控制车速，并满足信号灯停车、通过路口或导航转弯等条件。\n模式 1–3 需使用 Jetson Springbock 或 NOO v8。首次设置后联网并重启两台设备。麦克风特征通过 USB 传输，无音频也可运行。实验功能。",
       "min": 0,
-      "max": 2,
+      "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "크루즈",
+      "name": "ParallaxLaneAssist",
+      "title": "Parallax 고속 차로 중앙 보정",
+      "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
+      "related": ["CarrotCruiseMode"],
+      "egroup": "CRUISE",
+      "etitle": "Parallax highway lane centering",
+      "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
+      "cgroup": "巡航设置",
+      "ctitle": "Parallax 高速车道居中修正",
+      "cdescr": "仅在高速且允许 Parallax 转向时根据车道线微调。关闭后修正逐渐消失，保留原有转向。约每秒读取一次设置。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "크루즈",
@@ -2171,13 +2192,16 @@
       "group": "버튼설정",
       "name": "LfaButtonMode",
       "title": "LFA버튼작동모드(0)",
-      "descr": "0: 일반\n1: 감속 정지 후 대기\n2: 당근크루즈",
+      "descr": "0: 조향 보조 켜기·끄기\n1: 감속 정지 후 대기\n2: 당근크루즈 버튼으로 사용\n짧게 눌렀다 떼면 당근크루즈모드 0은 켜기, 1·2는 켜기·끄기, 3은 Carrot 대기·해제. 모드 3에서 일반 크루즈는 별도로 켜야 함.\n길게 누르면 레인모드 속도 조건 전환.",
+      "related": [
+        "CarrotCruiseMode"
+      ],
       "egroup": "BUTN",
       "etitle": "LFA Button Mode(0)",
-      "edescr": "0: Standard\n1: Slow to a stop and wait\n2: Carrot Cruise",
+      "edescr": "0: Toggle steering assistance\n1: Slow to a stop and wait\n2: Use LFA for Carrot Cruise\nTap and release to enable Carrot Cruise in mode 0, toggle it in modes 1–2 or toggle Carrot standby in mode 3. Engage regular cruise separately in mode 3.\nA long press toggles the lane mode speed condition.",
       "cgroup": "按键设置",
       "ctitle": "LFA 按钮模式(0)",
-      "cdescr": "0: 普通\n1: 减速停车后待命\n2: Carrot 巡航",
+      "cdescr": "0: 开关转向辅助\n1: 减速停车后待命\n2: 使用 LFA 控制 Carrot 巡航\n短按并松开时，模式 0 开启 Carrot 巡航，模式 1、2 切换开关，模式 3 切换 Carrot 待命。模式 3 需单独开启普通巡航。\n长按切换车道模式速度条件。",
       "min": 0,
       "max": 2,
       "default": 0,
@@ -5440,23 +5464,6 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
-    },
-    {
-      "group": "Joongyu Lab",
-      "name": "ObdBleDongle",
-      "title": "OBD 동글(BLE) 수집·타이어 표시",
-      "descr": "OBD 포트에 BLE ELM327 동글을 꽂고 Carrot Web 블루투스 화면에서 ‘OBD2 동글로 사용’으로 고른 C4만 켤 것. 배터리·모터·타이어 값을 rlog에 남기고 C4 오른쪽 칸과 Carrot Web 주행 화면에 표시함.\n주의: 켜 있는 동안 폰 앱은 동글에 연결 못 함.",
-      "egroup": "Joongyu Lab",
-      "etitle": "OBD dongle (BLE) logging & tire display",
-      "edescr": "Turn on only on a C4 with a BLE ELM327 dongle in the OBD port, picked with ‘Use as OBD2 dongle’ on the Carrot Web Bluetooth connections page. When on, battery, motor and tire values are written to rlog, and the C4's black right column and the Carrot Web drive view show battery voltage, power, available power and temperature (EVs) plus tire pressure and temperature.\nCaution: while it is on, the phone app cannot connect to the dongle.",
-      "cgroup": "Joongyu Lab",
-      "ctitle": "OBD 适配器(BLE) 采集·轮胎显示",
-      "cdescr": "仅在 OBD 接口插有 BLE ELM327 适配器、并已在 Carrot Web 蓝牙连接页面点选“用作 OBD2 适配器”的 C4 上开启。开启后将电池·电机·轮胎数据记录到 rlog，并在 C4 右侧黑色栏和 Carrot Web 驾驶画面显示电池电压·功率·可用功率·温度(电动车)及胎压·胎温。\n注意: 开启期间手机 App 无法连接该适配器。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1,
-      "control": "toggle"
     },
     {
       "group": "Joongyu Lab",

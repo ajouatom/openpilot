@@ -119,6 +119,8 @@ class TrtEngine:
       self.graph_exec = None
       self._state_host_sources = {}
       self.device_state = None
+      self.state_taps = ()
+      self.gpu_inputs = frozenset()
       # 정상 반환 뒤의 소유권과 close 계약은 원형 그대로다.
       cleanup.pop_all()
 
@@ -159,7 +161,7 @@ class TrtEngine:
 
   def _enqueue(self, *, capturing=False) -> None:
     for b in self.inputs.values():
-      if self.device_state is not None and b.name in self.device_state.input_names:
+      if b.name in self.gpu_inputs or (self.device_state is not None and b.name in self.device_state.input_names):
         continue
       # All H2D copies complete in this stream before execution, and D2H
       # overwrites the host outputs only afterwards. Reuse the previous state
@@ -232,6 +234,8 @@ class TrtEngine:
     t0 = time.perf_counter()
     if self.device_state is not None:
       self.device_state.before_run()
+      for source, dest in self.state_taps:
+        cudart.memcpy_d2d_async(dest.device_ptr, source.device_ptr, source.nbytes, self.stream)
     if self.graph_exec is not None:
       cudart.graph_launch(self.graph_exec, self.stream)
     else:

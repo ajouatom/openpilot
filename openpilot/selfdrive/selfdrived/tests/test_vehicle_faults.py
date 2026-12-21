@@ -59,7 +59,7 @@ def test_invalid_stream_does_not_clear_confirmed_fault():
   assert m.update_pandas([panda(6000)], 101.0, valid=True)
 
 
-def test_short_fca_fault_is_not_accumulated_forever_but_recurring_fault_is():
+def test_short_scc_fault_is_not_accumulated_forever_but_recurring_fault_is():
   m = VehicleFaultMonitor()
   for i in range(150):
     assert not m.update_scc(i < 6, 1 + i * 0.01, valid=True)
@@ -133,18 +133,67 @@ def test_rolling_limit_includes_previously_recovered_time(recovered):
     assert confirmed == (i >= (68 if recovered else 20))
 
 
-def test_casper_fca_observation_does_not_start_or_release_a_confirmed_fault():
-  m = VehicleFaultMonitor()
-  assert not m.update_scc(False, 1.0, valid=True, fca_fault=True)
-  assert not m.update_scc(False, 1.0, valid=True, confirmed=True)  # duplicate
-  assert not m.update_scc(False, 1.01, valid=False, confirmed=True)
-  assert m.update_scc(False, 1.02, valid=True, confirmed=True)
-  for i in range(1, 251):
-    assert m.update_scc(False, 1.02 + i * .01, valid=True, fca_fault=i % 60 == 0)
-  assert m.update_scc(False, 3.6, valid=False)
-  for i in range(200):
-    assert m.update_scc(False, 3.61 + i * .01, valid=True)
-  assert not m.update_scc(False, 5.62, valid=True)
+def front_events(m, ms, *, valid=True, **signals):
+  cs = car.CarState.new_message(canValid=valid, **signals)
+  cs.radarInput.receiveMonoTime = 1_000_000_000 + ms * 1_000_000
+  events = set()
+  m.add_front_events(cs, events)
+  return events
+
+
+def test_casper_fca_recovery_is_independent_of_controller_fault():
+  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
+  assert not front_events(m, 0, stockFcaFault=True)
+  assert not front_events(m, 0, stockFcaFaultConfirmed=True)  # duplicate
+  assert not front_events(m, 10, valid=False, stockFcaFaultConfirmed=True)
+  fca = {log.OnroadEvent.EventName.stockFcaFault}
+  assert front_events(m, 20, stockFcaFaultConfirmed=True) == fca
+  for ms in range(30, 2540, 10):
+    assert front_events(m, ms, stockFcaFault=ms % 600 == 0) == fca
+  assert front_events(m, 2600, valid=False) == fca
+  for ms in range(2610, 4610, 10):
+    assert front_events(m, ms) == fca
+  assert not front_events(m, 4620)
+
+
+def test_casper_scc_and_fca_have_separate_confirmation_and_release():
+  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
+  scc, fca = log.OnroadEvent.EventName.stockSccFault, log.OnroadEvent.EventName.stockFcaFault
+  assert not front_events(m, 0)
+  for ms in range(10, 110, 10):
+    assert front_events(m, ms, stockSccFault=True, stockFcaFaultConfirmed=True) == ({fca, scc} if ms == 100 else {fca})
+  for ms in range(110, 2110, 10):
+    assert front_events(m, ms, stockFcaFault=True) == {fca, scc}
+  assert front_events(m, 2120, stockFcaFault=True) == {fca}
+
+
+@pytest.mark.parametrize('cause', ['stockSccLeadUnavailable', 'stockSccLeadFrozen'])
+def test_casper_lead_protection_does_not_require_scc_or_fca_failure(cause):
+  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
+  lead = getattr(log.OnroadEvent.EventName, cause)
+  assert front_events(m, 0, **{cause: True}) == {lead}
+  assert front_events(m, 10, stockFcaFaultConfirmed=True) == {lead, log.OnroadEvent.EventName.stockFcaFault}
+  assert front_events(m, 4000, valid=False) == {lead, log.OnroadEvent.EventName.stockFcaFault}
+  assert front_events(m, 4010) == {lead, log.OnroadEvent.EventName.stockFcaFault}
+
+
+@pytest.mark.parametrize('cause', ['stockSccLeadUnavailable', 'stockSccLeadFrozen'])
+def test_short_scc11_dropouts_only_block_recovery_from_a_confirmed_lead_fault(cause):
+  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
+  lead = getattr(log.OnroadEvent.EventName, cause)
+  assert not front_events(m, 0, stockSccLeadInvalid=True)
+  assert front_events(m, 10, **{cause: True}) == {lead}
+  for ms in range(20, 5010, 10):
+    assert front_events(m, ms, stockSccLeadInvalid=ms % 600 == 0) == {lead}
+  # Only brief FCA pulses now. Those cannot hold an unrelated SCC11 event.
+  for ms in range(5010, 6810, 10):
+    assert front_events(m, ms, stockFcaFault=ms % 600 == 0) == {lead}
+  assert not front_events(m, 6820, stockFcaFault=True)
+
+
+def test_casper_only_causes_are_not_inferred_for_another_platform():
+  m = VehicleFaultMonitor('HYUNDAI_CASPER')
+  assert not front_events(m, 10, stockFcaFaultConfirmed=True, stockSccLeadUnavailable=True, stockSccLeadFrozen=True)
 
 
 def test_explicit_controller_failure_keeps_normal_confirmation():
@@ -154,7 +203,7 @@ def test_explicit_controller_failure_keeps_normal_confirmation():
     assert m.update_scc(True, 1 + i * .01, valid=True) == (i == 10)
 
 
-@pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault'])
+@pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault', 'stockSccLeadFrozen', 'stockSccLeadUnavailable', 'stockFcaFault'])
 def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)
   events = Events([event])

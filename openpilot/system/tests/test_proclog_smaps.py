@@ -420,3 +420,132 @@ def test_main_keeps_new_cycles_collectible(proclog_module):
   assert os.waitstatus_to_exitcode(status) == 0
   assert gc.get_freeze_count() == parent_frozen
   assert gc.isenabled() == parent_enabled
+
+
+def test_idle_sampler_waits_until_next_due_and_wakes_for_new_or_reused_pid(tmp_path, clock, monkeypatch):
+  import math
+  make_process(tmp_path, 1, start=100)
+  make_process(tmp_path, 2, start=100)
+  make_process(tmp_path, 3, start=100)
+  make_process(tmp_path, 4, start=100)
+  sampler = smaps.SmapsSampler(tmp_path)
+
+  sampler.step()
+  assert math.isinf(sampler.next_step)
+
+  sampler.update({1: 100})
+  assert sampler.next_step == pytest.approx(clock.now + smaps.MIN_PAUSE_SECONDS)
+  advance(sampler, clock)
+  assert sampler.active == (1, 100)
+  advance(sampler, clock)
+  assert sampler.active is None
+
+  # Add pid 2 slightly later so due[1] < due[2].
+  clock.now += 1.0
+  sampler.update({1: 100, 2: 100})
+  sampler.step()
+  assert sampler.active == (2, 100)
+  advance(sampler, clock)
+  assert sampler.active is None
+  assert sampler.due[1] < sampler.due[2]
+
+  # Idle step sleeps until the earliest due PID, not MIN_PAUSE_SECONDS or due[2].
+  advance(sampler, clock)
+  assert sampler.active is None
+  assert sampler.next_step == pytest.approx(sampler.due[1])
+
+  # Unchanged and shrunk PID sets keep next_step pinned while idle.
+  pinned = sampler.next_step
+  clock.now += 0.5
+  sampler.update({1: 100, 2: 100})
+  assert sampler.next_step == pytest.approx(pinned)
+  sampler.update({1: 100})
+  assert sampler.next_step == pytest.approx(pinned)
+
+  # Re-adding a PID (and reusing one) while idle wakes immediately (respecting cooldown).
+  make_process(tmp_path, 2, start=200)
+  clock.now += 1.0
+  sampler.update({1: 100, 2: 200})
+  assert sampler.next_step <= clock.now
+  sampler.step()
+  assert sampler.active == (2, 200)
+  advance(sampler, clock)
+  advance(sampler, clock)
+  assert sampler.next_step == pytest.approx(sampler.due[1])
+
+  make_process(tmp_path, 2, start=300)
+  clock.now += 1.0
+  sampler.update({1: 100, 2: 300})
+  assert sampler.next_step <= clock.now
+  sampler.step()
+  assert sampler.active == (2, 300)
+  advance(sampler, clock)
+  advance(sampler, clock)
+  assert sampler.next_step == pytest.approx(sampler.due[1])
+
+  # New PID while idle wakes immediately and keeps active duty-cycle cooldown.
+  original_parse = sampler._parse
+
+  def costly_parse(*args, **kwargs):
+    clock.cpu += 0.02
+    original_parse(*args, **kwargs)
+
+  monkeypatch.setattr(sampler, '_parse', costly_parse)
+  clock.now += 1.0
+  sampler.update({1: 100, 2: 300, 3: 100})
+  sampler.step()
+  assert sampler.active == (3, 100)
+  cooldown = sampler.next_step
+  assert cooldown == pytest.approx(clock.now + 0.02 * 19)
+  clock.now += 0.1
+  sampler.update({1: 100, 2: 300, 3: 100, 4: 100})
+  assert sampler.next_step == pytest.approx(cooldown)
+
+  # Near-due floor: when remaining time is under MIN_PAUSE_SECONDS, keep MIN_PAUSE_SECONDS.
+  sampler.close()
+  sampler.due = {1: clock.now + 0.001}
+  sampler.next_step = clock.now
+  sampler.step()
+  assert sampler.next_step == pytest.approx(clock.now + smaps.MIN_PAUSE_SECONDS)
+
+
+def test_main_sleeps_until_next_publish_when_smaps_idle(tmp_path, clock, monkeypatch, proclog_module):
+  module = proclog_module
+  sampler = smaps.SmapsSampler(tmp_path)
+  sleeps = []
+  publishes = 0
+
+  class Finished(Exception):
+    pass
+
+  def publish(*_):
+    nonlocal publishes
+    publishes += 1
+    if publishes == 5:
+      raise Finished
+
+  def fake_sleep(duration):
+    sleeps.append(duration)
+    clock.now += duration
+
+  monkeypatch.setattr(module, 'SmapsSampler', lambda: sampler)
+  monkeypatch.setattr(module, 'build_proc_log_message', lambda *_: None)
+  monkeypatch.setattr(module, 'messaging', SimpleNamespace(
+    PubMaster=lambda *_: SimpleNamespace(send=publish), new_message=lambda *_a, **_kw: None))
+  monkeypatch.setattr(module.time, 'sleep', fake_sleep)
+  with pytest.raises(Finished):
+    module.main()
+  assert sleeps == pytest.approx([2.0, 2.0, 2.0, 2.0])
+
+  # With a tracked PID that finishes scanning inside the 40 s refresh window,
+  # repeated 2 s update() calls still sleep full 2.0 s publish intervals.
+  make_process(tmp_path, 1, start=100)
+  clock.now = 10.0
+  sampler = smaps.SmapsSampler(tmp_path)
+  sleeps.clear()
+  publishes = 0
+  monkeypatch.setattr(module, 'build_proc_log_message', lambda _msg, s: s.update({1: 100}))
+  with pytest.raises(Finished):
+    module.main()
+  # First interval: 5 ms to EOF, 5 ms to idle transition, 1.99 s to next publish; then three 2.0 s sleeps.
+  assert sleeps == pytest.approx([0.005, 0.005, 1.99, 2.0, 2.0, 2.0])

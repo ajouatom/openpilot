@@ -99,7 +99,17 @@ public final class FilesInstrumentation extends Instrumentation {
         ConnectionRecovery recovery=new ConnectionRecovery(getTargetContext());
         Method storage=ConnectionRecovery.class.getDeclaredMethod("storage",String.class,JSONObject.class);storage.setAccessible(true);
         JSONObject data=(JSONObject)storage.invoke(recovery,"http://192.168.99.99:7000",seed?new JSONObject().put(ConnectionRecovery.SESSION,"upgrade-fixture-session"):null);
-        if(!seed)check("upgrade-fixture-session".equals(data.optString(ConnectionRecovery.SESSION)),"WebView connection storage preserved through upgrade");
+        check("upgrade-fixture-session".equals(data.optString(ConnectionRecovery.SESSION)),
+          seed ? "WebView marker written" : "WebView connection storage preserved through upgrade");
+        // Chromium batches localStorage disk writes. Do not kill the seeding process
+        // until the disposable origin is visible on disk.
+        if (seed) {
+          File root=new File(getTargetContext().getApplicationInfo().dataDir,"app_webview");
+          long deadline=android.os.SystemClock.elapsedRealtime()+10000;
+          while (!LegacyOriginHints.read(root).contains("http://192.168.99.99:7000")
+              && android.os.SystemClock.elapsedRealtime()<deadline) Thread.sleep(100);
+          check(LegacyOriginHints.read(root).contains("http://192.168.99.99:7000"),"WebView marker persisted");
+        }
         runOnMainSync(recovery::cancel);
         report.putString("stream","Upgrade storage "+upgrade+" passed\n");finish(Activity.RESULT_OK,report);return;
       }

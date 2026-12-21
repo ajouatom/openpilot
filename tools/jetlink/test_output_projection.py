@@ -339,12 +339,19 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   packed[8:10] = [0., 1.]
   for i in range(32):
     packed[-px.MOTION:] = px.motion(2, 13., .001, False, True, i, 20_000_000_000 + i * 50_000_000)
+    strips = np.random.default_rng(i).integers(0, 256, (2, 80, 80), dtype=np.uint8)
+    px.add_sensors(packed[-px.MOTION:], strips, None)
     result = client.infer(image, packed, i, reset=(i in (0, 31)), want_state=True)
-    assert result.shape == (2070,) and (result[:px.PREFIX] == .125).all()
+    np.testing.assert_array_equal(loaded.policy.runner.context.strips[i], strips)
+    assert result.shape == (2214,) and (result[:px.PREFIX] == .125).all()
     assert client.last_state == {'temperature': 42}
     assert (client.last_request_bytes < spec.infer_req_nbytes) == client._lz4
     assert loaded.policy.runner.context.rhd
     assert result[px.PREFIX] == (2 if i == 30 else 0)
+    if i == 30:
+      assert np.all(np.diff(result[px.ACTION_END:px.ACTION_END + 5]) > 0)
+    else:
+      assert not result[px.ACTION_END:].any()
   session._parallax_negotiated = False
   with pytest.raises(LinkError, match='BAD_SHAPE'):
     client.infer(image, packed, 32)
@@ -352,3 +359,21 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
   client._parallax_negotiated = False
   with pytest.raises(LinkError, match='Parallax'):
     client.infer(image, packed, 33)
+
+
+@pytest.mark.parametrize('old_capability', ['carrot_parallax_v3102', 'carrot_parallax_v3104', 'carrot_parallax_v402', 'carrot_parallax_v404',
+                                                 'carrot_parallax_v407', 'carrot_springbock_noo_v8_px407_3',
+                                                 'carrot_parallax_v407_grid8', 'carrot_springbock_noo_v8_px407_grid8',
+                                                 'carrot_parallax_v410_bsd', 'carrot_springbock_noo_v8_px410_bsd',
+                                                 'carrot_parallax_v411_bsd', 'carrot_springbock_noo_v8_px411_bsd',
+                                                 'carrot_parallax_v412_bsd', 'carrot_springbock_noo_v8_px412_bsd',
+                                                 'carrot_parallax_v413_horn', 'carrot_springbock_noo_v8_px413_horn',
+                                                 'carrot_parallax_v420_bsd', 'carrot_springbock_noo_v8_px420_bsd',
+                                                 'carrot_parallax_v421_bsd', 'carrot_springbock_noo_v8_px421_bsd'])
+def test_mismatched_parallax_peer_cannot_negotiate_v422(old_capability):
+  from jetlink import parallax_wire as px
+
+  _, session, _, _ = pair()
+  legacy = json.dumps({'client': {old_capability: px.SPEC_SHA}}).encode()
+  session._greet(Message(P.Msg.HELLO_REQ, 1, 0, memoryview(legacy)))
+  assert not session._parallax_negotiated

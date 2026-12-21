@@ -21,6 +21,7 @@ class OverlayState:
       ui.started_frame, ui.status, camera, camera.is_connected(), stream, mode,
       ss.enabled, ss.experimentalMode, cs.vCruiseCluster, cs.gearShifter.raw,
       cs.brakePressed, cs.gasPressed, cs.brakeHoldActive, cs.softHoldActive, cs.carrotCruise,
+      cs.parallaxAutoState, sm.valid['carControl'] and sm.alive['carControl'] and sm['carControl'].actuators.parallaxActive,
       lp.xState, lp.trafficState, lp.allowThrottle, cm.trafficState,
       getattr(lp, 'signalDetectionSuspended', False),
       getattr(lp, 'signalObservationColor', 0), getattr(lp, 'signalAssistAction', 0),

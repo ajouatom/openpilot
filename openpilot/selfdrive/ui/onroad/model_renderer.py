@@ -198,6 +198,9 @@ class ModelRenderer(Widget):
 
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
+    if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2'):
+      from openpilot.selfdrive.ui.parallax_scene import apply_scene
+      apply_scene(self, model.parallaxScene)
     self._acceleration_x = np.array(model.acceleration.x, dtype=np.float32)
 
   def _update_leads(self, radar_state, path_x_array):
@@ -733,8 +736,9 @@ class ModelRenderer(Widget):
     y = float(line[idx, 1])
     z = float(line[idx, 2])
 
-    if len(model.leadsV3) > 0 and model.leadsV3[0].prob > 0.5:
-      self._carrot_vision_dist = model.leadsV3[0].x[0] - 1.52
+    leads = model.parallaxScene.leads if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2') and len(model.parallaxScene.leads) else model.leadsV3
+    if len(leads) > 0 and leads[0].prob > 0.5 and len(leads[0].x):
+      self._carrot_vision_dist = leads[0].x[0] - 1.52
     else:
       self._carrot_vision_dist = 0.0
 

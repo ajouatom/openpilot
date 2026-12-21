@@ -1,5 +1,6 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { renderLibrary } from '../src/features/tools/model_library.js';
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.events = {}; }
@@ -48,6 +49,17 @@ test('internal changes leave the shared selection alone and survive inventory re
   await saving;
   assert.deepEqual(selects().map(x => x.value), ['flip-flop', 'scarab']);
   assert.match(root.querySelector('p').textContent, /CD210 → Scarab/);
+});
+test('K-model Nav is an independent NOO internal choice', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  renderLibrary({ ...data, internal: 'CD210', internal_models: { cd210: 'CD210', 'k-model': 'K-model Nav' },
+    internal_selected: 'k-model', internal_noo: ['k-model'] });
+  const [external, local] = editor.children.filter(x => x.tag === 'label').map(x => x.querySelector('select'));
+  assert.equal(local.value, 'k-model');
+  assert.equal(external.value, 'flip-flop');
+  assert.deepEqual(local.children.map(x => x.textContent), ['CD210', 'K-model Nav · NOO supported']);
 });
 test('model choice distinguishes current/pending/NOO and preserves in-flight choice across polls', t => {
   const old = globalThis.document;
@@ -129,4 +141,58 @@ test('status updates preserve the open dialog and focused selection across inven
   assert.equal(elements.get('modelLibraryDialog').open, true);
   assert.equal(root.dataset.state, 'error');
   assert.equal(root.querySelector('p').textContent, 'eGPU unavailable');
+});
+
+test('warn before switching to v8, restore on cancel and mark the saved model', async t => {
+  const old = { document: globalThis.document, window: globalThis.window, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { root, editor } = setupDocument();
+  const model = { id: 'springbock-noo-v8', name: 'Springbock NOO v8', noo: true };
+  const library = { ...data, models: [...data.models, model] };
+  const calls = [];
+  let accept = false;
+  globalThis.window = { confirm(message) {
+    assert.match(message, /Caution.*Experimental Jetson.*parked/s);
+    return accept;
+  } };
+  globalThis.postJson = async (_, body) => {
+    calls.push(body);
+    return { library: { ...library, selected: model.id } };
+  };
+  renderLibrary(library);
+  const select = editor.querySelector('select');
+  assert.match(select.children.at(-1).textContent, /⚠ Caution/);
+  select.value = model.id;
+  await select.events.change();
+  assert.equal(select.value, data.selected);
+  assert.deepEqual(calls, []);
+  accept = true;
+  select.value = model.id;
+  await select.events.change();
+  assert.deepEqual(calls, [{ action: 'select', model: model.id }]);
+  assert.match(root.querySelector('strong').textContent, /⚠ Caution/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('Experimental Jetson')));
+  assertModelCard(editor);
+});
+
+function assertModelCard(editor) {
+  const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/heads/model_card.json', import.meta.url), 'utf8'));
+  const card = editor.querySelector('details');
+  assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
+  assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
+  assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
+  assert.match(card.querySelector('summary').textContent, /Changes from V4\.2\.1/);
+  assert.equal(card.children.length, 2);
+  assert.match(card.children[1].textContent, /driver takeovers from a long highway drive/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
+}
+
+test('show the card for standard Springbock only inside the model editor and clear it after switching', () => {
+  const { root, editor } = setupDocument();
+  const models = [...data.models, { id: 'springbock', name: 'Springbock', noo: false }];
+  renderLibrary({ ...data, models, selected: 'springbock' });
+  assertModelCard(editor);
+  assert.equal(root.querySelector('details'), undefined);
+  renderLibrary({ ...data, models });
+  assert.equal(editor.querySelector('details'), undefined);
 });

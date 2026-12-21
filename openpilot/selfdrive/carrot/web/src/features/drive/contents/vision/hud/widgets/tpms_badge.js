@@ -87,7 +87,8 @@ export function createTpmsBadge(doc) {
     if (showLimits) limitIn.setAttribute("y", limitOut.getAttribute("y"));
     const topLine = 18 * shown.length;
     root.setAttribute("viewBox", `0 ${-topLine} 80 ${68 + topLine}`);
-    // owner 12-12: a value that is not there is not drawn (no "--"); no tire at all hides the whole badge
+    // OBD (owner 12-12): a value that is not there is not drawn (no "--"); nothing at all hides the whole badge.
+    // CAN TPMS keeps its "--" and muted colour.
     let anyTire = false;
     Object.entries(values).forEach(([key, text], i) => {
       const [x, y] = obd ? OBD_CELLS[key] : positions[key];
@@ -98,14 +99,19 @@ export function createTpmsBadge(doc) {
       const pressure = raw == null ? NaN : Number(raw);
       const valid = Number.isFinite(pressure) && pressure >= 5 && pressure <= 100;
       anyTire ||= valid;
-      text.setAttribute("fill", pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);  // tire group white
-      setText(text, valid ? (obd ? pressure.toFixed(1) : Math.round(pressure)) : "");
+      if (obd) {
+        text.setAttribute("fill", pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);  // tire group white
+        setText(text, valid ? pressure.toFixed(1) : "");
+      } else {
+        text.setAttribute("fill", !valid ? COLORS.muted : pressure < LOW_PRESSURE_PSI ? COLORS.limit : COLORS.white);
+        setText(text, valid ? Math.round(pressure) : "--");
+      }
       const rawTemp = obd ? tpms.temp?.[i] : null;
       const temp = rawTemp == null ? NaN : Number(rawTemp);
       temps[key].style.display = obd ? "" : "none";
       setText(temps[key], valid && Number.isFinite(temp) ? `${Math.round(temp)}°` : "");
     });
-    root.style.display = anyTire || showBatt || topLine ? "" : "none";
+    root.style.display = !obd || anyTire || showBatt || topLine ? "" : "none";
   }
 
   return { el: root, update };

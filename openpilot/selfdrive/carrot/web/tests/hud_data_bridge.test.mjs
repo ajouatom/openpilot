@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
 
 import {
+  CarrotHudDataBridge,
   createCruiseOverrideHold,
   deriveVehicleHudPayload,
   deriveCruiseOverride,
@@ -172,7 +174,7 @@ test("decel override falls back to 'apply' and truncates unknown sources", () =>
   // Already-suffixed sources are normalized to the actual reason.
   assert.equal(
     deriveCruiseOverride({ carState: { vCruiseCluster: 88 }, carrotMan: { desiredSpeed: 70, desiredSource: "route:v" } }).label,
-    "route",
+    "ROUTE",
   );
 });
 
@@ -239,21 +241,76 @@ test("navigation deceleration sources distinguish external and vehicle CAN prese
     police: ["police", 4],
     waze: ["waze", 4],
     road: ["road", 4],
-    atc: ["turn", 4],
-    atc2: ["turn", 4],
     hda: ["cam", 3],
     hda_bump: ["bump", 3],
     school: ["school", 3],
-    route: ["route", 4],
     gas: ["gas", 2],
-    vturn: ["turn", 2],
-    model: ["turn", 2],
   };
   for (const [source, [label, mode]] of Object.entries(cases)) {
     assert.deepEqual(deriveCruiseOverride({
       carState: { vCruiseCluster: 88 },
       carrotMan: { desiredSpeed: 70, desiredSource: source },
     }), { kph: 70, label, mode }, source);
+  }
+});
+
+function reason(desiredSource, fields = {}) {
+  return deriveCruiseOverride({
+    carState: { vCruiseCluster: 80 },
+    carrotMan: { desiredSpeed: 45, desiredSource, ...fields },
+  });
+}
+
+test("the limiting source distinguishes vision, map curvature, stock turns and ramps", () => {
+  for (const [source, provider, label, mode] of [
+    ["vturn", "vision", "VTURN", 2],
+    [" VTURN:c ", "vision", "VTURN", 2],
+    ["model", "none", "MODEL", 2],
+    ["stock_turn", "stock_mapbox", "TURN", 3],
+    ["turn:v", "hda", "TURN", 3],
+    ["turn", "none", "TURN", 2],
+    ["stock_ramp", "stock_mapbox", "RAMP", 3],
+    ["hda_curve", "hda", "CURVE", 3],
+    ["hda_ramp", "hda", "RAMP", 3],
+    ["curve:v", "hda", "CURVE", 3],
+    ["ramp:v", "hda", "RAMP", 3],
+    ["route", "tmap_legacy", "ROUTE", 4],
+    ["route:n", "naver_v1", "ROUTE", 4],
+  ]) {
+    const actual = reason(source, { decelProvider: provider, xTurnInfo: 1, atcType: "turn left" });
+    assert.deepEqual(actual, { kph: 45, label, mode, currentOnly: true }, source);
+  }
+});
+
+test("ATC only calls left and right turns TURN and never borrows the current turn for atc2", () => {
+  for (const [xTurnInfo, label] of [[1, "TURN"], [2, "TURN"], [3, "FORK"], [4, "FORK"],
+    [5, "ATC"], [6, "ATC"], [7, "UTURN"], [8, "ATC"], [-1, "ATC"]]) {
+    assert.deepEqual(reason("atc", { xTurnInfo, atcType: "none", decelProvider: "naver_v1" }),
+      { kph: 45, label, mode: 4, currentOnly: true });
+  }
+  assert.deepEqual(reason("hda_atc", { xTurnInfo: 3 }), { kph: 45, label: "FORK", mode: 3, currentOnly: true });
+  assert.equal(reason("atc:n", { atcType: "turn left prepare" }).label, "TURN");
+  assert.equal(reason("atc", { atcType: "atc right" }).label, "TURN");
+  assert.equal(reason("atc", { atcType: "fork left canceled" }).label, "FORK");
+  assert.equal(reason("atc", { atcType: "uturn prepare" }).label, "UTURN");
+  assert.equal(reason("atc", { atcType: "merge left" }).label, "ATC");
+  assert.equal(reason("atc", { xTurnInfo: 3, atcType: "turn left" }).label, "FORK");
+  assert.equal(reason("atc2", { xTurnInfo: 1, atcType: "turn left" }).label, "ATC2");
+});
+
+test("live and replay replace same-speed maneuvers immediately and clear them on route loss", () => {
+  for (const clockKey of ["live", "replay:1"]) {
+    const hold = createCruiseOverrideHold();
+    let clockMs = 0;
+    let previous;
+    for (const source of ["cam", "stock_turn", "vturn", "hda_curve", "hda_ramp"]) {
+      const payload = withVehicleHudFields({}, { cruiseOverride: reason(source) });
+      const signature = vehicleHudSignature(payload);
+      assert.notEqual(signature, previous);
+      previous = signature;
+      assert.deepEqual(hold.update(payload.cruiseOverride, { clockMs: ++clockMs, clockKey }), reason(source));
+    }
+    assert.equal(hold.update(null, { clockMs: ++clockMs, clockKey }), null);
   }
 });
 
@@ -306,14 +363,126 @@ test("cluster-only changes produce distinct presentation signatures", () => {
   );
 });
 
+test("compact HUD expires only stale maneuvers on the live clock or the recorded sample clock", () => {
+  let live = 1000;
+  let replay = null;
+  let hud, mini;
+  const window = {
+    CarrotHudDataBridge,
+    CarrotVisionSetState() {},
+    CarrotVisionCompact: { HUD_SERVICES: ["carState", "carrotMan"], AR_SERVICES: ["carrotNavi"] },
+    CarrotVisionReplay: { status: () => replay },
+    performance: { now: () => live },
+    DriveVisionHudContent: { update(payload) { hud = payload; } },
+    CarrotMiniHud: { update(model) { mini = model; } },
+  };
+  const context = vm.createContext({ window });
+  vm.runInContext(readFileSync(new URL("../js/realtime/mini_hud_model.js", import.meta.url), "utf8"), context);
+  vm.runInContext(rawSource, context);
+  function tick(source, carrotManTimeMs) {
+    const frames = [{ service: "carState", decoded: { vCruiseCluster: 80 } }];
+    if (source) frames.push({ service: "carrotMan", decoded: {
+      desiredSpeed: 45, desiredSource: source, nRoadLimitSpeed: 50, activeCarrot: 3,
+    } });
+    window.CarrotVisionRaw.applyCompactFrames(frames, { flushHud: true, render: false, carrotManTimeMs });
+    assert.equal(hud.speedLimitKph, 50);
+    assert.equal(mini.roadLimit, "50");
+  }
+  tick("vturn");
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  assert.equal(mini.temp.label, "VTURN");
+  live += 999;
+  tick();
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  live += 1;
+  tick();
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+  tick("stock_turn");
+  assert.equal(hud.cruiseOverride.label, "TURN");
+  replay = { active: true, route: "a", segment: "1", currentTime: 1.001 };
+  tick("vturn", 1001);
+  assert.equal(mini.temp.label, "VTURN");
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  replay.currentTime = 8;
+  tick("stock_turn", 6000);
+  assert.equal(hud.cruiseOverride, null);
+  tick("hda_curve", 7900);
+  live += 30000;
+  tick();
+  assert.equal(hud.cruiseOverride.label, "CURVE");
+  replay.currentTime = 9;
+  tick();
+  assert.equal(hud.cruiseOverride, null);
+  tick("hda", 5000);
+  assert.equal(hud.cruiseOverride.label, "cam");
+  assert.equal(mini.temp.visible, true);
+
+  tick("stock_turn", 9000);
+  assert.equal(hud.cruiseOverride.label, "TURN");
+  replay.currentTime = 0;
+  window.CarrotVisionRaw.clearState({ render: false });
+  window.CarrotVisionRaw.applyCompactFrames([], { render: false, flushHud: true, resetHud: true });
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+});
+
 test("classic live and replay glue uses the shared fields and one lifecycle sink", () => {
   assert.match(rawSource, /CarrotHudDataBridge\?\.withVehicleHudFields\?\.\(basePayload,\s*j\)/);
   assert.match(rawSource, /CarrotHudDataBridge\?\.vehicleHudSignature\?\.\(payload\)/);
   assert.match(rawSource, /createCruiseOverrideHold\?\.\(\)/);
   assert.match(rawSource, /const trafficState = Number\(vehiclePayload\.trafficState\)/);
-  assert.match(rawSource, /payload\.cruiseOverride = stabilizedHudCruiseOverride\(payload\.cruiseOverride,\s*payload\)/);
+  assert.match(rawSource, /payload\.cruiseOverride = stabilizedHudCruiseOverride\(payload\.cruiseOverride,\s*payload,\s*clock\)/);
   assert.match(
     rawSource,
     /if \(window\.DriveVisionHudContent\?\.update\) window\.DriveVisionHudContent\.update\(payload\);[\s\S]*else window\.CarrotHudOverlay\?\.update\?\.\(payload\);/,
   );
+});
+
+test("maneuvers expire through live silence and replay gaps without another HUD sample", () => {
+  let live = 0;
+  let replay = null;
+  let timer, hud, mini;
+  const window = {
+    CarrotHudDataBridge,
+    CarrotVisionSetState() {},
+    CarrotVisionCompact: { HUD_SERVICES: ["carState", "carrotMan"] },
+    CarrotVisionReplay: { status: () => replay },
+    performance: { now: () => live },
+    setTimeout(fn, ms) { timer = { fn, ms }; return timer; },
+    clearTimeout(id) { if (timer === id) timer = null; },
+    DriveVisionHudContent: { update(payload) { hud = payload; } },
+    CarrotMiniHud: { update(model) { mini = model; } },
+    CarrotLiveRuntimeState: { services: { carrotMan: { desiredSource: "cam", desiredSpeed: 64 } } },
+  };
+  const context = vm.createContext({ window });
+  vm.runInContext(readFileSync(new URL("../js/realtime/mini_hud_model.js", import.meta.url), "utf8"), context);
+  vm.runInContext(rawSource, context);
+  const raw = window.CarrotVisionRaw;
+  const frames = [
+    { service: "carState", decoded: { vCruiseCluster: 80 } },
+    { service: "carrotMan", decoded: { desiredSpeed: 40, desiredSource: "vturn" } },
+  ];
+  raw.applyCompactFrames(frames, { flushHud: true, render: false });
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  assert.equal(timer?.ms, 1000);
+  live = timer.ms;
+  timer.fn();
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+
+  replay = { active: true, route: "a", segment: "1", currentTime: 5 };
+  raw.clearState({ render: false });
+  raw.applyCompactFrames(frames, { flushHud: true, render: false, carrotManTimeMs: 5000 });
+  live += 10000;
+  assert.equal(raw.expireReplayManeuver(5999), false);
+  assert.equal(hud.cruiseOverride.label, "VTURN");
+  assert.equal(raw.expireReplayManeuver(6000), true);
+  assert.equal(hud.cruiseOverride, null);
+  assert.equal(mini.temp.visible, false);
+  assert.equal(raw.expireReplayManeuver(7000), false);
+
+  raw.clearState({ render: false });
+  raw.applyCompactFrames([], { resetHud: true, flushHud: true, render: false });
+  assert.equal(mini.temp.visible, false, "an empty replay must not display a live camera limit");
 });

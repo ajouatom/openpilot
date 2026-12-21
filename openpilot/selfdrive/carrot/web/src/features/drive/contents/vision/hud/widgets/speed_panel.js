@@ -174,12 +174,16 @@ export function createSpeedPanel(doc) {
       setText(ev, "EV");
     }
 
-    // 오버라이드: 비활성/사라지는 조건에서도 숨기지 않고 "마지막 값을 회색"으로 유지(요청).
+    // 회전·커브가 끝나면 지난 경로의 문구와 속도를 지운다. 다른 사유는 회색으로 유지한다.
     const override = data.cruiseOverride;
     const overrideKph = override != null ? Number(override.kph) : null;
     const active = Number.isFinite(overrideKph) && overrideKph > 0;
     if (active) {
-      lastOverride = { kph: Math.round(overrideKph), label: override.label || "", mode: override.mode };
+      lastOverride = { ...override, kph: Math.round(overrideKph), label: override.label || "" };
+    } else if (lastOverride?.currentOnly) {
+      lastOverride = null;
+      setText(overrideLabel, "");
+      setText(overrideSpeed, "");
     }
     const show = lastOverride != null;
     overrideSpeed.style.display = show ? "" : "none";

@@ -33,6 +33,7 @@ class SmapsSampler:
     self.cache: dict[int, SmapsSample] = {}
     self.due: dict[int, float] = {}
     self.next_step = 0.0
+    self.cooldown_until = 0.0
     self.active: tuple[int, int] | None = None
     self.file: BinaryIO | None = None
     self.started = 0.0
@@ -53,7 +54,9 @@ class SmapsSampler:
       self.close()
     self.processes = processes.copy()
     for pid in processes:
-      self.due.setdefault(pid, 0.0)
+      if pid not in self.due:
+        self.due[pid] = 0.0
+        self.next_step = min(self.next_step, self.cooldown_until)
 
   def get(self, pid: int, starttime: int, now: float) -> SmapsSample:
     sample = self.cache.get(pid, SmapsSample())
@@ -89,10 +92,12 @@ class SmapsSampler:
     if now < self.next_step:
       return
     cpu_start = time.thread_time()
+    idle_until: float | None = None
     try:
       if self.active is None:
         pid = min(self.due, key=self.due.get) if self.due else None
         if pid is None or self.due[pid] > now:
+          idle_until = self.due[pid] if pid is not None else float('inf')
           return
         identity = self.processes[pid]
         self.due[pid] = now + REFRESH_SECONDS
@@ -130,4 +135,6 @@ class SmapsSampler:
     finally:
       cpu_used = max(0.0, time.thread_time() - cpu_start)
       pause = max(MIN_PAUSE_SECONDS, cpu_used * (1.0 / CPU_DUTY_FRACTION - 1.0))
-      self.next_step = time.monotonic() + pause
+      wake = time.monotonic() + pause
+      self.cooldown_until = wake
+      self.next_step = wake if idle_until is None else max(wake, idle_until)

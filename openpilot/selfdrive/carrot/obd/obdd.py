@@ -1,9 +1,10 @@
-"""obdd: BLE ELM327 OBD dongle -> cereal obdData (~1 Hz, logged). Runs onroad while ObdBleDongle is on (process_config).
+"""obdd: BLE ELM327 OBD dongle -> cereal obdData (~1 Hz, logged). Runs onroad while a dongle is picked (ObdBleAddress set,
+process_config).
 
 Display and logging only: no control path subscribes to obdData. It is a separate process, every link error is caught
 and retried with backoff, so a missing or busy dongle only shows up as obdData.state.
 The dongle takes one BLE central at a time: it is released (Disconnect, notify fd closed) whenever this process stops
-(offroad, param off: manager SIGINT -> KeyboardInterrupt -> finally) so the phone app can connect again.
+(offroad, dongle set back to unused: manager SIGINT -> KeyboardInterrupt -> finally) so the phone app can connect again.
 Measured 12-08 with this request mix: 1.9 queries/s, 105/113 ok; CPU 1.4 % (poller) + 2.6 % bluetoothd + 1.1 % dbus.
 
 Carrot Web OBD tool (server/features/obd_diag.py) talks to us through files in DIAG_DIR, served between polls:
@@ -18,7 +19,7 @@ import time
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.obd.decode import CELL_DIDS, DET_DIDS, ENGINE_ECU, NAN, PID_BASE, TIRES, decode_all, tires
-from openpilot.selfdrive.carrot.obd.diag import CLEAR, DIAG_DIR, DIDS, is_parked, parse
+from openpilot.selfdrive.carrot.obd.diag import DIAG_DIR, DIDS, parse
 from openpilot.selfdrive.carrot.obd.elm327 import Elm
 
 # (period s, ecu, did); 0 = every cycle (~1 s). Order keeps same-ECU requests together (an ELM header switch costs two
@@ -72,12 +73,12 @@ def stale_after(period):
 
 
 class Obdd:
-  def __init__(self, link, send, enabled=lambda: True, clock=time.monotonic, sleep=time.sleep, qdir=None, parked=lambda: False,
+  def __init__(self, link, send, enabled=lambda: True, clock=time.monotonic, sleep=time.sleep, qdir=None,
                profile=lambda: EV):
     self.link, self.send, self.enabled, self.clock, self.sleep = link, send, enabled, clock, sleep
     self.profile = profile  # () -> EV | ICE | None (car not identified yet); read at every connect
     self.kind, self.schedule = '', SCHEDULE
-    self.qdir, self.parked = qdir, parked
+    self.qdir = qdir
     self.extra_t = {}  # (ecu, did) -> last request mono, watched-tab DIDs
     self.nq, self.q_mark, self.qps, self.last_error = 0, (0, clock()), 0., ''
     self.elm = None
@@ -160,10 +161,10 @@ class Obdd:
       if self.elm is None:
         raise ConnectionError(f'동글 연결 안 됨 ({self.state})')
       ecu, cmd = req.get('ecu'), req.get('req')
-      raw = self.elm.request(ecu, cmd, parked=cmd == CLEAR and self.parked())
+      raw = self.elm.request(ecu, cmd)
       self.nq += 1
       ok, data = parse(raw, cmd)
-      if not ok and data.startswith('거부 78') and cmd != CLEAR:  # response pending: ask a read again, never a clear
+      if not ok and data.startswith('거부 78'):  # response pending: ask the read again
         raw = self.elm.request(ecu, cmd, 5.0)
         self.nq += 1
         ok, data = parse(raw, cmd)
@@ -303,16 +304,12 @@ def main():
   from openpilot.common.params import Params
   from openpilot.selfdrive.carrot.obd.elm327 import BleLink
 
-  params, pm, sm = Params(), messaging.PubMaster(['obdData']), messaging.SubMaster(['carState'])
+  params, pm = Params(), messaging.PubMaster(['obdData'])
 
   def send(snap):
     msg = messaging.new_message('obdData')
     fill(msg.obdData, snap)
     pm.send('obdData', msg)
-
-  def parked():
-    sm.update(0)
-    return sm.alive['carState'] and sm.valid['carState'] and is_parked(sm['carState'])
 
   os.makedirs(DIAG_DIR, exist_ok=True)
   def dongle():
@@ -323,8 +320,7 @@ def main():
     raw = params.get('CarParams')  # written by card at the start of the drive
     return profile_of(messaging.log_from_bytes(raw, car.CarParams)) if raw else None
 
-  d = Obdd(BleLink(target=dongle), send, enabled=lambda: params.get_bool('ObdBleDongle'), qdir=DIAG_DIR, parked=parked,
-           profile=profile)
+  d = Obdd(BleLink(target=dongle), send, enabled=lambda: bool(dongle()), qdir=DIAG_DIR, profile=profile)
   try:
     while True:
       try:

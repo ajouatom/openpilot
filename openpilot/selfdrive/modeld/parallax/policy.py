@@ -2,6 +2,7 @@
 import math
 import time
 
+from openpilot.selfdrive.car.parallax_auto import DECEL_ONLY, REQUESTS
 from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
 
 FRAME_BUDGET = .050
@@ -26,7 +27,7 @@ def motion_speed(cs):
 
 def valid_input(mode, sm, main, extra, calibrated, now):
   cs = sm['carState']
-  if (mode not in (1, 2) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
+  if (mode not in (1, 2, 3) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
       not sm.valid['liveCalibration'] or not sm.alive['liveCalibration'] or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.recv_time[k] < .15 for k in ('carState', 'controlsState')) or
       not 0 <= now - main.timestamp_eof * 1e-9 < .15 or abs(main.timestamp_sof - extra.timestamp_sof) > 10_000_000 or
@@ -35,12 +36,19 @@ def valid_input(mode, sm, main, extra, calibrated, now):
   return True
 
 
-def engaged(cs):
-  return cs.carrotCruise > 0 and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
+def wire_mode(cs, mode):
+  if mode == 3:
+    return 1 if cs.parallaxAutoState in DECEL_ONLY else 2
+  return mode
+
+
+def engaged(cs, mode):
+  selected = getattr(cs, 'parallaxAutoState', 0) in REQUESTS if mode == 3 else cs.carrotCruise > 0
+  return selected and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
 
 
 def eligible(mode, sm, main, extra, calibrated, now):
-  return engaged(sm['carState']) and valid_input(mode, sm, main, extra, calibrated, now)
+  return engaged(sm['carState'], mode) and valid_input(mode, sm, main, extra, calibrated, now)
 
 
 def request(mode, sm, main, extra, calibrated, now):
@@ -48,10 +56,13 @@ def request(mode, sm, main, extra, calibrated, now):
     return None
   from jetlink.parallax_wire import motion
   cs = sm['carState']
-  if not engaged(cs):
+  if not engaged(cs, mode):
     # Valid history only. A zeroed packet still resets the current stream.
     mode = 0
-  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
+  elif mode == 3:
+    mode = wire_mode(cs, mode)
+  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof,
+                left_blindspot=cs.leftBlindspot, right_blindspot=cs.rightBlindspot)
 
 
 def publish(outputs, action, mode, sm, main, extra, calibrated, started):
@@ -61,11 +72,14 @@ def publish(outputs, action, mode, sm, main, extra, calibrated, started):
       not eligible(mode, sm, main, extra, calibrated, now)):
     return
   actual, accel, curvature, stop = result
-  if (actual != mode or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
-      or (mode == 1 and curvature != 0.)):
+  cs = sm['carState']
+  if (actual != wire_mode(cs, mode) or not -3.5 <= accel <= 2. or not math.isfinite(curvature) or stop not in (0, 1)
+      or (actual == 1 and curvature != 0.)):
     return
   action.parallaxAcceleration = float(accel)
-  action.parallaxShouldStop = bool(stop)
-  if mode == 2:
+  if mode == 3:
+    action.parallaxSection = cs.parallaxAutoState
+  action.parallaxShouldStop = bool(stop) and not (mode == 3 and actual == 1)
+  if actual == 2:
     action.parallaxCurvature = float(curvature)
   action.parallaxMode = mode

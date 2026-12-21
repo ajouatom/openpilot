@@ -221,7 +221,7 @@ window.CarrotVisionCompact = (() => {
       ["inputsOK", "bool"], ["posenetOK", "bool"], ["sensorsOK", "bool"],
       ["timestamp", "u64"],
     ]]],
-    // ObdBleDongle per-tire read for the drive HUD tire badge (compact_state.py OBD_TIRE_SCHEMA)
+    // BLE OBD dongle (obdd) per-tire read for the drive HUD tire badge (compact_state.py OBD_TIRE_SCHEMA)
     [22, ["obdData", [
       ["connected", "bool"],
       ["tires", "structlist", [["pressurePsi", "f32"], ["temperatureC", "f32"]]],

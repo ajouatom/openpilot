@@ -16,7 +16,6 @@
 .carrot-obd-dialog .obd-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 3px; font-size: 11px; font-family: ui-monospace, monospace; }
 .carrot-obd-dialog .obd-cells div { padding: 4px 2px; text-align: center; border-radius: 4px; }
 .carrot-obd-dialog .obd-ecu { border: 1px solid #52647680; border-radius: 10px; margin: 10px 0; padding: 8px 12px; }
-.carrot-obd-dialog .obd-danger { color: #ffbf9c; border-color: #ffbf9c; }
 .carrot-obd-dialog select { padding: 8px; background: #1b2937; color: #edf4fa; border: 1px solid #526476; border-radius: 8px; }
 .carrot-obd-dialog button:disabled { opacity: .45; }
 .carrot-obd-dialog .obd-det-ok { color: #8fe3a1; }

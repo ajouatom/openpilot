@@ -6,7 +6,7 @@ Classic (PIN) dongles (user 12-10): a dongle paired on the Carrot Web Bluetooth 
 an RFCOMM socket instead (BleLink._classic); same cmd()/close(), so Elm and obdd do not change. Not tried on a car yet.
 Request invariant: Elm sends AT commands (to the dongle itself), UDS 0x22 ReadDataByIdentifier from read(), OBD Mode 01
 reads from read_pid() (engine ECU, non-EV Hyundai/Kia), and from
-request() only what diag.check() allows (0x22/0x19/Mode 01 reads, 0x14 FF FF FF while parked); anything else raises
+request() only what diag.check() allows (0x22/0x19/Mode 01 reads); anything else raises
 before it reaches the car.
 """
 from contextlib import suppress
@@ -21,7 +21,7 @@ from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
-from openpilot.selfdrive.carrot.obd.diag import CLEAR, check, parse
+from openpilot.selfdrive.carrot.obd.diag import check, parse
 
 WRITE_UUID = '0000fff2-0000-1000-8000-00805f9b34fb'
 NOTIFY_UUID = '0000fff1-0000-1000-8000-00805f9b34fb'
@@ -81,10 +81,10 @@ class Elm:
     ok, data = parse(self._send(ecu, req, wait, retry=True), req)
     return data if ok else b''
 
-  def request(self, ecu, req, wait=2.5, parked=False):
-    """Carrot Web diagnostic request -> raw reply text (diag.parse() reads it). A clear is never re-sent."""
-    check(ecu, req, parked)
-    return self._send(ecu, req, wait, retry=req != CLEAR)
+  def request(self, ecu, req, wait=2.5):
+    """Carrot Web diagnostic request (reads only) -> raw reply text (diag.parse() reads it)."""
+    check(ecu, req)
+    return self._send(ecu, req, wait, retry=True)
 
   def _send(self, ecu, req, wait, retry):
     if ecu != self.header:

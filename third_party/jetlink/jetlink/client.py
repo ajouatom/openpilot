@@ -367,7 +367,7 @@ class JetlinkClient:
     spec = self._engine_spec(sha256, frame_skip, expected_nbytes=nbytes if nbytes else None)
     if sha256 == px.MODEL_SHA:
       if not self._parallax_negotiated:
-        raise LinkError('Jetson Parallax v1 unavailable')
+        raise LinkError('Jetson Parallax profile mismatch. Update and restart both devices while parked.')
       px.validate(spec)
     self.spec = spec
     return spec
@@ -470,7 +470,7 @@ class JetlinkClient:
     if self.spec.stateful and version == 2 and not self._stateful_v2:
       raise LinkError("stateful models require protocol 3 or explicit stateful_v2 host support")
     if self.spec.sha256 == px.MODEL_SHA and (version != 2 or not self._parallax_negotiated):
-      raise LinkError('Jetson Parallax v1 unavailable')
+      raise LinkError('Jetson Parallax profile mismatch. Update and restart both devices while parked.')
     warped = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
     packed = _as_bytes(packed, self.spec.wire_packed_nbytes, 'packed')
     if version == 3:
@@ -504,7 +504,9 @@ class JetlinkClient:
         if compressed:
           flags |= FLAG
       parts = (warped, packed)
-      if version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
+      if px.V8 and self.spec.sha256 == px.MODEL_SHA:
+        parts = (warped, *px.compact_noo(packed, self.spec))
+      elif version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
         from jetlink.block_codec import encode as encode_block, FLAG as LZ4_FLAG
         block = encode_block(parts)
         if block is not None:

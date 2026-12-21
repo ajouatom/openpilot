@@ -19,6 +19,9 @@ CAMERA_CONFIGS = [
 Import('env', 'arch')
 chunker_file = File("#openpilot/common/file_chunker.py")
 lenv = env.Clone()
+strip_env = env.Clone()
+strip_env.Append(CCFLAGS=['-fno-fast-math', '-ffp-contract=off'])
+strip_env.SharedLibrary('parallax/vision/strips', ['parallax/vision/strips.c'])
 
 tinygrad_root = env.Dir("#").abspath
 tinygrad_files = ["#"+x for x in glob.glob(env.Dir("#tinygrad_repo").relpath + "/**", recursive=True, root_dir=tinygrad_root)

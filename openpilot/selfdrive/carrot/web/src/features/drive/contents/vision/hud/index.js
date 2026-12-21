@@ -73,7 +73,12 @@ export function mapPayload(p = {}) {
     laneModePlanned: laneMode.planned,
     laneModePresentation: laneMode.presentation,
     cruiseOverride: overrideKph != null && overrideKph > 0
-      ? { kph: toUnit(overrideKph), label: override.label == null ? "" : String(override.label), mode: num(override.mode) ?? 0 }
+      ? {
+          kph: toUnit(overrideKph),
+          label: override.label == null ? "" : String(override.label),
+          mode: num(override.mode) ?? 0,
+          currentOnly: override.currentOnly === true,
+        }
       : null,
     drivingMode: num(p.drivingMode),
     lfaActive: p.latActive ?? p.lfaActive,
