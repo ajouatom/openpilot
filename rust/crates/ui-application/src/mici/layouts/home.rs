@@ -104,7 +104,7 @@ pub struct Version {
 
 fn home_branch(branch: &str) -> &str {
     match branch {
-        "joongyu01/carrot-wip-optimized" => "opt",
+        "joongyu01/carrot-wip-optimized" => "joongyu01/carrot-wip-opt",
         _ => branch,
     }
 }
@@ -400,7 +400,10 @@ mod tests {
 
     #[test]
     fn only_the_optimized_home_label_is_shortened() {
-        assert_eq!(home_branch("joongyu01/carrot-wip-optimized"), "opt");
+        assert_eq!(
+            home_branch("joongyu01/carrot-wip-optimized"),
+            "joongyu01/carrot-wip-opt"
+        );
         for name in [
             "joongyu01/carrot-wip-dev",
             "other/carrot-wip-optimized",
