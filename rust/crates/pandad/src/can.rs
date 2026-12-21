@@ -77,6 +77,20 @@ pub struct Frame {
     pub data: Vec<u8>,
 }
 
+pub trait FrameSink {
+    fn append_frame(&mut self, address: u32, src: u64, data: &[u8]);
+}
+
+impl FrameSink for Vec<Frame> {
+    fn append_frame(&mut self, address: u32, src: u64, data: &[u8]) {
+        self.push(Frame {
+            address,
+            src,
+            data: data.to_vec(),
+        });
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("CAN receive buffer capacity exceeded")]
 pub struct ReceiveCapacity;
@@ -100,7 +114,11 @@ impl Decoder {
         &self.buffer[..self.used]
     }
 
-    pub fn push(&mut self, bytes: &[u8], frames: &mut Vec<Frame>) -> Result<bool, ReceiveCapacity> {
+    pub fn push(
+        &mut self,
+        bytes: &[u8],
+        frames: &mut impl FrameSink,
+    ) -> Result<bool, ReceiveCapacity> {
         if bytes.len() > RECEIVE_SIZE || bytes.len() > self.buffer.len() - self.used {
             return Err(ReceiveCapacity);
         }
@@ -131,11 +149,11 @@ impl Decoder {
             if flags & 2 != 0 {
                 source += 0x80;
             }
-            frames.push(Frame {
-                address: flags >> 3,
-                src: source,
-                data: self.buffer[position + HEADER_SIZE..end].to_vec(),
-            });
+            frames.append_frame(
+                flags >> 3,
+                source,
+                &self.buffer[position + HEADER_SIZE..end],
+            );
             position = end;
         }
         self.buffer.copy_within(position..self.used, 0);

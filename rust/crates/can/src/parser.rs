@@ -160,8 +160,11 @@ impl Parser {
     }
 
     pub fn update(&mut self, packets: &[Packet]) -> Result<BTreeSet<u32>, Error> {
-        self.successful_order.clear();
-        for state in self.states.values_mut() {
+        // Only accepted frames append to all_values.
+        for address in self.successful_order.drain(..) {
+            let Some(state) = self.states.get_mut(&address) else {
+                continue;
+            };
             for values in &mut state.all_values {
                 values.clear();
             }
@@ -196,7 +199,10 @@ impl Parser {
                     if updated.insert(frame.address) {
                         self.successful_order.push(frame.address);
                     }
-                    self.raw.insert(frame.address, frame.data.clone());
+                    self.raw
+                        .entry(frame.address)
+                        .or_default()
+                        .clone_from(&frame.data);
                 }
             }
             if !bus_empty {
@@ -205,5 +211,46 @@ impl Parser {
             self.last_update = packet.mono_time;
         }
         Ok(updated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Frame;
+
+    #[test]
+    fn only_valid_frames_reach_history_and_raw_cache() -> Result<(), Error> {
+        let text = "BO_ 5 SAMPLE: 2 ECU\n SG_ VALUE : 0|8@1+ (1,0) [0|255] \"\" ECU\n SG_ CHECKSUM : 8|8@1+ (1,0) [0|255] \"\" ECU";
+        let mut parser = Parser::new(Arc::new(Dbc::parse("toyota_check", text)?), 0, 0);
+        parser.add("SAMPLE", Some(100.), false, 0)?;
+        let frame = |v, c| Frame {
+            address: 5,
+            bus: 0,
+            data: vec![v, c],
+        };
+        parser.update(&[Packet {
+            mono_time: 1,
+            frames: vec![frame(1, 8), frame(2, 9), frame(3, 0)],
+        }])?;
+        assert_eq!(parser.states[&5].all_values[0], [1., 2.]);
+        assert_eq!(parser.successful_addresses(), [5]);
+        parser.update(&[Packet {
+            mono_time: 2,
+            frames: vec![frame(4, 0)],
+        }])?;
+        assert!(parser.states[&5].all_values[0].is_empty());
+        assert_eq!(parser.states[&5].values[0], 2.);
+        assert_eq!(parser.raw[&5], [2, 9]);
+        assert!(parser.successful_addresses().is_empty());
+        parser.update(&[Packet {
+            mono_time: 3,
+            frames: vec![frame(5, 12)],
+        }])?;
+        assert_eq!(parser.states[&5].all_values[0], [5.]);
+        parser.update(&[])?;
+        assert!(parser.states[&5].all_values[0].is_empty());
+        assert_eq!(parser.raw[&5], [5, 12]);
+        Ok(())
     }
 }

@@ -12,11 +12,10 @@ use openpilot_logging::{
     runtime::RuntimeDiagnostics,
 };
 use openpilot_messaging::{
-    runtime::PubMaster,
+    runtime::{PubMaster, SubMaster},
     services,
-    state::{Options, State},
 };
-use openpilot_msgq::{MultiSubscriber, Subscriber, Subscription};
+use openpilot_msgq::Subscriber;
 use openpilot_params::Params;
 use std::{
     io,
@@ -30,8 +29,7 @@ use std::{
 
 pub struct NativeIo {
     can: Subscriber,
-    subscriptions: MultiSubscriber,
-    state: State,
+    subscriptions: SubMaster,
     publisher: PubMaster,
     settings: Arc<Params>,
     writes: crate::async_params::AsyncParams,
@@ -79,41 +77,11 @@ impl NativeIo {
         };
         let carlog_level = super::carlog::level(logprint.as_deref())?;
         let settings = Arc::new(settings);
-        let simulation = match std::env::var("SIMULATION") {
-            Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => "0".into(),
-            Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(openpilot_messaging::state::Error::Configuration(
-                    "invalid SIMULATION value",
-                )
-                .into());
-            }
-        };
-        let simulation = simulation.trim().parse::<i64>().map_err(|_| {
-            openpilot_messaging::state::Error::Configuration("SIMULATION must be an integer")
-        })? != 0;
-        let state = State::new(
-            &SERVICES,
-            Options {
-                simulation,
-                ..Options::default()
-            },
-        )?;
-        let specs: Vec<_> = state
-            .topics()
-            .iter()
-            .map(|topic| Subscription {
-                endpoint: topic.service.name,
-                capacity: topic.service.queue_size,
-                polled: topic.polled,
-            })
-            .collect();
-        let subscriptions = MultiSubscriber::for_runtime(&specs)?;
+        let subscriptions = SubMaster::for_runtime(&SERVICES, Default::default())?;
         let service = services::lookup("can").ok_or(Error::Event("can service registry"))?;
         Ok(Self {
             can: Subscriber::for_runtime("can", false, service.queue_size)?,
             subscriptions,
-            state,
             writes: crate::async_params::AsyncParams::new(Arc::clone(&settings)),
             params_reader: None,
             settings,
@@ -154,7 +122,7 @@ impl NativeIo {
     pub fn wait_for_pandas(&mut self) -> Result<usize, Error> {
         loop {
             self.check_stop()?;
-            if let Some(bytes) = self.subscriptions.receive_one(0)? {
+            if let Some(bytes) = self.subscriptions.receive_initial("pandaStates")? {
                 let message = capnp::serialize::read_message(
                     std::io::Cursor::new(bytes),
                     capnp::message::ReaderOptions::new(),

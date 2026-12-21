@@ -18,6 +18,7 @@ pub struct Image {
     pub layout: VisionMetadata,
     address: usize,
     bytes: OnceCell<Vec<u8>>,
+    full: OnceCell<Vec<u8>>,
     spare: Rc<RefCell<Spare>>,
 }
 
@@ -38,30 +39,38 @@ impl Image {
 
     /// A CPU copy, made on first use.
     pub fn bytes(&self) -> &[u8] {
-        self.bytes.get_or_init(|| {
-            let mut bytes = {
-                let mut spare = self.spare.borrow_mut();
-                if spare.len != self.layout.len {
-                    spare.len = self.layout.len;
-                    spare.bytes = None;
-                }
-                spare
-                    .bytes
-                    .take()
-                    .unwrap_or_else(|| vec![0; self.layout.len])
-            };
-            // SAFETY: the VisionIPC mapping holds `layout.len` pixel bytes at
-            // `address` for the client's lifetime, which outlives this frame.
-            // Like the source API, the producer may recycle the buffer.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.address as *const u8,
-                    bytes.as_mut_ptr(),
-                    self.layout.len,
-                );
+        self.bytes_up_to(self.len())
+    }
+
+    /// Generic eGPU workers use NV12 planes only. Local workers may request
+    /// the entire padded allocation. The caller still rejects short frames.
+    pub(crate) fn bytes_up_to(&self, requested: usize) -> &[u8] {
+        let len = requested.min(self.len());
+        let image = self.bytes.get_or_init(|| self.snapshot(len));
+        if let Some(bytes) = image.get(..len) {
+            return bytes;
+        }
+        // A later full-frame consumer must never see a truncated cache.
+        &self.full.get_or_init(|| self.snapshot(self.len()))[..len]
+    }
+
+    fn snapshot(&self, len: usize) -> Vec<u8> {
+        let len = len.min(self.len());
+        let mut bytes = {
+            let mut spare = self.spare.borrow_mut();
+            if spare.len != len {
+                spare.len = len;
+                spare.bytes = None;
             }
-            bytes
-        })
+            spare.bytes.take().unwrap_or_else(|| vec![0; len])
+        };
+        // SAFETY: the VisionIPC mapping holds `layout.len` pixel bytes at
+        // `address` for the client's lifetime, which outlives this frame.
+        // Like the source API, the producer may recycle the buffer.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.address as *const u8, bytes.as_mut_ptr(), len);
+        }
+        bytes
     }
 }
 
@@ -76,7 +85,7 @@ impl Drop for Image {
         // A source may already have gone away or changed layouts while this snapshot was retained.
         // Keep at most one spare and never panic while releasing an image.
         if let Ok(mut spare) = self.spare.try_borrow_mut() {
-            if let Some(bytes) = self.bytes.take() {
+            if let Some(bytes) = self.full.take().or_else(|| self.bytes.take()) {
                 if bytes.len() == spare.len && spare.bytes.is_none() {
                     spare.bytes = Some(bytes);
                 }
@@ -130,8 +139,54 @@ impl CameraSource for Source {
                 layout,
                 address,
                 bytes: OnceCell::new(),
+                full: OnceCell::new(),
                 spare: Rc::clone(&self.spare),
             },
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_planes_reuse_storage_without_truncating_full_frame_requests() {
+        let spare = Rc::default();
+        let frame = |data: &'static [u8; 8]| Image {
+            layout: VisionMetadata {
+                width: 2,
+                height: 2,
+                stride: 2,
+                uv_offset: 4,
+                len: data.len(),
+                frame_id: 1,
+                timestamp_sof: 1,
+                timestamp_eof: 2,
+                valid: true,
+                received: true,
+                index: 0,
+                fd: -1,
+            },
+            address: data.as_ptr() as usize,
+            bytes: OnceCell::new(),
+            full: OnceCell::new(),
+            spare: Rc::clone(&spare),
+        };
+        let first = frame(b"ABCDUV--");
+        let planes = first.bytes_up_to(6);
+        assert_eq!(planes, b"ABCDUV");
+        let address = planes.as_ptr();
+        assert_eq!(first.bytes_up_to(6).as_ptr(), address);
+        drop(first);
+        let next = frame(b"EFGHXY++");
+        assert_eq!(next.bytes_up_to(6).as_ptr(), address);
+        assert_eq!(next.bytes_up_to(6), b"EFGHXY");
+        assert_eq!(next.bytes(), b"EFGHXY++");
+        assert_eq!(next.bytes_up_to(9).get(..9), None);
+        let full = frame(b"IJKLUV--");
+        assert_eq!(full.bytes(), b"IJKLUV--");
+        assert_eq!(full.bytes_up_to(6), b"IJKLUV");
+        assert!(full.full.get().is_none());
     }
 }

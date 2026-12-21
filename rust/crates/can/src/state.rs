@@ -14,6 +14,9 @@ pub struct MessageState {
     pub frequency: f64,
     pub timeout_threshold: f64,
     pub values: Vec<f64>,
+    // Do not change published values until all checks on this frame succeed.
+    #[serde(skip)]
+    pending: Vec<f64>,
     pub all_values: Vec<Vec<f64>>,
     pub timestamps: VecDeque<u64>,
     pub counter: BigInt,
@@ -33,6 +36,7 @@ impl MessageState {
             frequency: frequency.filter(|f| *f > 0.).unwrap_or(0.),
             timeout_threshold: (1e9 / frequency.filter(|f| *f > 0.).unwrap_or(1.)) * 10.,
             values: Vec::new(),
+            pending: Vec::with_capacity(message.signals.len()),
             all_values: Vec::new(),
             timestamps: VecDeque::with_capacity(500),
             counter: BigInt::from(0),
@@ -57,10 +61,14 @@ impl MessageState {
         if self.first_seen == 0 {
             self.first_seen = nanos;
         }
-        let mut values = Vec::with_capacity(message.signals.len());
+        self.pending.clear();
         let mut checksum_failed = false;
         let mut counter_failed = false;
         for signal in &message.signals {
+            if signal.kind == crate::checksum::Kind::Default {
+                self.pending.push(signal.decode(data)?);
+                continue;
+            }
             let raw = signal.raw(data)?;
             // Source checks checksum/counter against the signed raw value, not physical value.
             let mut signed = raw.clone();
@@ -87,12 +95,12 @@ impl MessageState {
             {
                 counter_failed = true;
             }
-            values.push(signal.physical(&raw)?);
+            self.pending.push(signal.physical(&raw)?);
         }
         if checksum_failed || counter_failed {
             return Ok(false);
         }
-        self.values = values;
+        std::mem::swap(&mut self.values, &mut self.pending);
         for (all, value) in self.all_values.iter_mut().zip(&self.values) {
             all.push(*value);
         }

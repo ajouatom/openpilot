@@ -71,8 +71,11 @@ impl UiState {
         &mut self,
         input: &Input,
         params: &impl Read,
-        models: ModelStatus,
+        model_status: impl FnOnce() -> Result<ModelStatus, Error>,
     ) -> Result<Vec<Transition>, Error> {
+        let models = (input.now - self.param_update_time > 5.0)
+            .then(model_status)
+            .transpose()?;
         if input.panda_updated {
             if let Some(first) = input.pandas.first() {
                 self.panda_type = first.panda_type;
@@ -123,10 +126,48 @@ impl UiState {
             transitions.push(Transition::Offroad);
             self.started_previous = self.started;
         }
-        if input.now - self.param_update_time > 5.0 {
+        if let Some(models) = models {
             self.slow.refresh(params, models)?;
             self.param_update_time = input.now;
         }
         Ok(transitions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Empty;
+    impl Read for Empty {
+        fn bytes(&self, _: &str) -> Result<Option<Vec<u8>>, Error> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn offroad_frames_reuse_badges_until_the_refresh_is_due() -> Result<(), Error> {
+        let mut ui = UiState::new(
+            &Empty,
+            0.,
+            ModelStatus {
+                jetlink_badge: Some(parameters::Badge {
+                    text: "jetSON".into(),
+                    style: "ready".into(),
+                }),
+                ..ModelStatus::default()
+            },
+        )?;
+        let mut input = Input::default();
+        for tick in 1..=100 {
+            input.now = f64::from(tick) / 20.;
+            ui.update(&input, &Empty, || panic!("early refresh"))?;
+        }
+        assert_eq!(ui.slow.jetlink_badge.as_ref().unwrap().text, "jetSON");
+        input.now = 5.05;
+        ui.update(&input, &Empty, || Ok(ModelStatus::default()))?;
+        assert!(ui.slow.jetlink_badge.is_none());
+        assert_eq!(ui.param_update_time, input.now);
+        Ok(())
     }
 }

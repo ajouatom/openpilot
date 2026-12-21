@@ -168,26 +168,11 @@ impl Runtime {
                         fps: canvas.renderer.fps(),
                     },
                 )?;
-                let models = {
-                    let ui = context.ui.borrow();
-                    if input.now - ui.param_update_time > 5.0 {
-                        (context.model_status)()?
-                    } else {
-                        state::ModelStatus {
-                            compiled: ui.slow.usbgpu_compiled,
-                            compile_pending: ui.slow.usbgpu_compile_pending,
-                            delivery_badge: ui.slow.delivery_badge.clone(),
-                            recovery_badge: ui.slow.recovery_badge.clone(),
-                            jetlink_badge: ui.slow.jetlink_badge.clone(),
-                            can_link: ui.slow.can_link,
-                        }
-                    }
-                };
-                let transitions =
-                    context
-                        .ui
-                        .borrow_mut()
-                        .update(&input, context.params.as_ref(), models)?;
+                let transitions = context.ui.borrow_mut().update(
+                    &input,
+                    context.params.as_ref(),
+                    context.model_status.as_ref(),
+                )?;
                 for transition in transitions {
                     context.transition(transition);
                 }

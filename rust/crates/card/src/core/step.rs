@@ -13,16 +13,13 @@ impl Card {
         let raw = io.receive_can_raw()?;
         let receive = io.monotonic_ns();
         self.diagnostics.receive(receive, raw.is_empty());
-        let packets = raw
-            .iter()
-            .map(|bytes| can_wire::decode(bytes))
-            .collect::<Result<Vec<_>, _>>()?;
+        let packets = can_wire::decode_batch(&raw, &mut self.can_packets)?;
         let decoded = io.monotonic_ns();
         vehicle.set_speedcam_context(
             input::control(io.subscribers())?.get_enabled(),
             tail.cruise_speed_kph(),
         );
-        let mut message = vehicle.update(&packets, decoded)?;
+        let mut message = vehicle.update(packets, decoded)?;
         vehicle.emit_diagnostics(io)?;
         let updated = io.monotonic_ns();
         io.update_subscribers()?;

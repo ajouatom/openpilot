@@ -1,5 +1,5 @@
 use crate::{
-    can::{Decoder, EncodeError, Encoder, Frame, ReceiveCapacity, RECEIVE_SIZE},
+    can::{Decoder, EncodeError, Encoder, FrameSink, ReceiveCapacity, RECEIVE_SIZE},
     device::{Control, Transport},
 };
 
@@ -67,7 +67,7 @@ impl CanIo {
     pub fn receive<T: BulkTransport>(
         &mut self,
         transport: &T,
-        frames: &mut Vec<Frame>,
+        frames: &mut impl FrameSink,
         mut checksum_failure: impl FnMut(),
     ) -> Result<bool, ReceiveError<T::Error>> {
         let count = transport

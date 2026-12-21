@@ -42,7 +42,6 @@ impl Effects {
     fn page(
         &mut self,
         page: Page,
-        context: &Context,
         root: &WidgetHandle,
         frame: &Frame<'_>,
         canvas: &mut Canvas,
@@ -51,6 +50,7 @@ impl Effects {
         if root.get_mut::<Main>()?.open(page, frame)? {
             return Ok(());
         }
+        let context = &self.context;
         match page {
             Page::CarrotWeb => Self::push(
                 frame,
@@ -158,11 +158,10 @@ impl Effects {
         stack: &mut openpilot_ui_framework::stack::NavigationStack,
         hardware: &mut dyn hardware::Hardware,
     ) -> Result<(), Error> {
-        let context = self.context.clone();
-        let context = &context;
-        while let Some(action) = context.actions.pop() {
+        while let Some(action) = self.context.actions.pop() {
+            let context = &self.context;
             match action {
-                Action::Open(page) => self.page(page, context, root, frame, canvas, stack)?,
+                Action::Open(page) => self.page(page, root, frame, canvas, stack)?,
                 Action::Select(selection) => {
                     let mut dialog = MultiOptionDialog::new(
                         &selection.title,
@@ -202,7 +201,7 @@ impl Effects {
                 Action::Failure(error) => return Err(error.into()),
                 Action::PairingCheck => {
                     if !context.prime.is_paired() {
-                        self.page(Page::Pairing, context, root, frame, canvas, stack)?;
+                        self.page(Page::Pairing, root, frame, canvas, stack)?;
                     }
                 }
                 Action::Updater(UpdaterAction::Reboot) => hardware.reboot()?,

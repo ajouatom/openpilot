@@ -230,34 +230,45 @@ impl CarCache {
 }
 pub struct Usage {
     previous: Vec<(f64, f64)>,
-    root: PathBuf,
+    stat: PathBuf,
+    meminfo: PathBuf,
+    text: String,
 }
 impl Usage {
     pub fn new(root: &Path) -> Result<Self, Error> {
         let mut value = Self {
             previous: Vec::new(),
-            root: root.into(),
+            stat: root.join("proc/stat"),
+            meminfo: root.join("proc/meminfo"),
+            text: String::new(),
         };
         value.cpu()?;
         Ok(value)
     }
+    fn read_proc(path: &Path, text: &mut String) -> Result<(), Error> {
+        use std::io::Read;
+        text.clear();
+        std::fs::File::open(path)?.read_to_string(text)?;
+        Ok(())
+    }
     pub fn cpu(&mut self) -> Result<Vec<f64>, Error> {
-        let text = std::fs::read_to_string(self.root.join("proc/stat"))?;
-        let mut current = Vec::new();
-        for line in text.lines().filter(|line| {
+        Self::read_proc(&self.stat, &mut self.text)?;
+        let mut current = Vec::with_capacity(self.previous.len());
+        for line in self.text.lines().filter(|line| {
             line.starts_with("cpu") && line.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
         }) {
-            let numbers: Vec<f64> = line
-                .split_whitespace()
-                .skip(1)
-                .map(|v| {
-                    v.parse::<f64>()
-                        .map_err(|_| Error::Contract("invalid proc/stat"))
-                })
-                .collect::<Result<_, _>>()?;
-            let total: f64 = numbers.iter().take(8).sum();
-            let idle =
-                numbers.get(3).copied().unwrap_or(0.) + numbers.get(4).copied().unwrap_or(0.);
+            let mut ticks = [0.; 8];
+            for (index, field) in line.split_whitespace().skip(1).enumerate() {
+                let value = field
+                    .parse::<f64>()
+                    .map_err(|_| Error::Contract("invalid proc/stat"))?;
+                // Guest time is already in user/nice. Validate all fields, count the first eight.
+                if let Some(tick) = ticks.get_mut(index) {
+                    *tick = value;
+                }
+            }
+            let total: f64 = ticks.iter().sum();
+            let idle = ticks[3] + ticks[4];
             current.push((total, idle));
         }
         let result = current
@@ -277,26 +288,22 @@ impl Usage {
         self.previous = current;
         Ok(result)
     }
-    pub fn memory(&self) -> Result<f64, Error> {
-        let text = std::fs::read_to_string(self.root.join("proc/meminfo"))?;
-        let values: BTreeMap<_, _> = text
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split_whitespace();
-                Some((
-                    parts.next()?.trim_end_matches(':'),
-                    parts.next()?.parse::<f64>().ok()?,
-                ))
-            })
-            .collect();
-        let total = values
-            .get("MemTotal")
-            .copied()
-            .ok_or(Error::Contract("MemTotal missing"))?;
-        let available = values
-            .get("MemAvailable")
-            .copied()
-            .ok_or(Error::Contract("MemAvailable missing"))?;
+    pub fn memory(&mut self) -> Result<f64, Error> {
+        Self::read_proc(&self.meminfo, &mut self.text)?;
+        let (mut total, mut available) = (None, None);
+        for line in self.text.lines() {
+            let mut parts = line.split_whitespace();
+            let slot = match parts.next().map(|key| key.trim_end_matches(':')) {
+                Some("MemTotal") => &mut total,
+                Some("MemAvailable") => &mut available,
+                _ => continue,
+            };
+            if let Some(value) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                *slot = Some(value);
+            }
+        }
+        let total = total.ok_or(Error::Contract("MemTotal missing"))?;
+        let available = available.ok_or(Error::Contract("MemAvailable missing"))?;
         Ok(((total - available.min(total)) / total * 1000.).round_ties_even() / 10.)
     }
 }
@@ -351,6 +358,24 @@ mod tests {
         assert!(!startup(&params, 100., true).unwrap()["up_to_date"]);
         params.put("MaxTimeOffroadMin", b"  +12minutes").unwrap();
         assert_eq!(integer(&params, "MaxTimeOffroadMin").unwrap(), 12);
+    }
+    #[test]
+    fn usage_refreshes_both_files_and_rejects_invalid_trailing_counters() {
+        let root = tempfile::tempdir().unwrap();
+        let proc = root.path().join("proc");
+        std::fs::create_dir(&proc).unwrap();
+        let stat = proc.join("stat");
+        let memory = proc.join("meminfo");
+        std::fs::write(&stat, "cpu0 10 0 0 5\n").unwrap();
+        let mut usage = Usage::new(root.path()).unwrap();
+        std::fs::write(&memory, "MemAvailable: 3 kB\nOther: 99\nMemTotal: 8 kB\n").unwrap();
+        assert_eq!(usage.memory().unwrap(), 62.5);
+        std::fs::write(&stat, "cpu0 15 0 0 5 0 0 0 0 invalid\n").unwrap();
+        assert!(usage.cpu().is_err());
+        std::fs::write(&memory, "MemTotal: 8 kB\n").unwrap();
+        assert!(usage.memory().is_err());
+        std::fs::write(&stat, "cpu0 15 0 0 10\ncpu1 12\n").unwrap();
+        assert_eq!(usage.cpu().unwrap(), [50., 0.]);
     }
     #[test]
     fn cpu_usage_subtracts_guest_and_iowait_like_psutil() {

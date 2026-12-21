@@ -89,6 +89,23 @@ impl SubMaster {
         })
     }
 
+    /// Read just one startup service without polling the others or advancing frame state.
+    pub fn receive_initial(&mut self, name: &str) -> Result<Option<Vec<u8>>, Error> {
+        let index = self
+            .state
+            .topics()
+            .iter()
+            .position(|topic| topic.service.name == name)
+            .ok_or_else(|| state::Error::UnknownService(name.to_owned()))?;
+        let subscriptions = self
+            .subscriptions
+            .as_mut()
+            .ok_or(state::Error::Configuration(
+                "detached subscriber has no queue",
+            ))?;
+        Ok(subscriptions.receive_one(index)?)
+    }
+
     pub fn update(&mut self, timeout: Duration) -> Result<(), Error> {
         let Some(subscriptions) = &mut self.subscriptions else {
             return Ok(());
@@ -180,5 +197,49 @@ mod tests {
         assert_eq!(received(&[], &packets).count(), 0);
         packets[2].push(4);
         assert_eq!(received(&[2], &packets).next(), Some(&[4][..]));
+    }
+
+    #[test]
+    fn startup_read_only_consumes_the_requested_queue() {
+        use super::{PubMaster, SubMaster};
+        use openpilot_cereal::log_capnp::event;
+        if std::env::var_os("MSGQ_STARTUP_TEST").is_none() {
+            let dir = tempfile::Builder::new()
+                .prefix("msgq_rust-probe-startup-")
+                .tempdir_in("/dev/shm")
+                .unwrap();
+            let name = dir.path().file_name().unwrap().to_str().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::tests::startup_read_only_consumes_the_requested_queue",
+                ])
+                .env("OPENPILOT_PREFIX", name.strip_prefix("msgq_").unwrap())
+                .env("MSGQ_STARTUP_TEST", "1")
+                .status()
+                .unwrap();
+            assert!(result.success());
+            return;
+        }
+        let names = ["selfdriveState", "pandaStates"];
+        let mut publisher = PubMaster::isolated(&names).unwrap();
+        let mut sub = SubMaster::isolated(&names, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        message.init_root::<event::Builder>().init_selfdrive_state();
+        publisher
+            .send(
+                names[0],
+                &capnp::serialize::write_message_to_words(&message),
+            )
+            .unwrap();
+        publisher.send(names[1], b"panda").unwrap();
+        let before = sub.state.frame();
+        assert!(sub.receive_initial("absent").is_err());
+        assert_eq!(sub.receive_initial(names[1]).unwrap().unwrap(), b"panda");
+        assert!(sub.receive_initial(names[1]).unwrap().is_none());
+        assert_eq!(sub.state.frame(), before);
+        sub.update(std::time::Duration::ZERO).unwrap();
+        assert!(sub.state.topic(names[0]).unwrap().updated);
+        assert!(!sub.state.topic(names[1]).unwrap().updated);
     }
 }

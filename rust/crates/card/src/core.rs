@@ -262,6 +262,7 @@ pub struct Card {
     pub initialized_previous: bool,
     lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
     pub can_timeouts: u64,
+    can_packets: Vec<Packet>,
     /// Last `CanParserResult` written (canError text2).
     can_parser_result: String,
     pub last_actuators: Message,
@@ -309,6 +310,7 @@ impl Card {
             initialized_previous: false,
             lateral_startup: Default::default(),
             can_timeouts: 0,
+            can_packets: Vec::new(),
             can_parser_result: String::new(),
             last_actuators,
             previous_state,

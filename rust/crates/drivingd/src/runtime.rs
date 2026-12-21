@@ -217,7 +217,12 @@ impl<'a> DrivingRuntime<'a> {
         prepare_only: bool,
     ) -> Result<Option<DrivingPrediction>, Error> {
         if let Some(usb) = &mut self.usb {
-            return usb.infer_with_prepare([main.bytes(), extra.bytes()], transforms, prepare_only);
+            let len = usb.client.info.frame_size;
+            return usb.infer_with_prepare(
+                [main.bytes_up_to(len), extra.bytes_up_to(len)],
+                transforms,
+                prepare_only,
+            );
         }
         self.backend.frame("frame", main)?;
         self.backend.frame("big_frame", extra)?;

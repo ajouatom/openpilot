@@ -1,4 +1,4 @@
-use super::{clock_ns, monotonic, monotonic_ns, NativeIo};
+use super::{clock_ns, monotonic_ns, NativeIo};
 use crate::core::{Error, StepIo};
 use openpilot_logging::{
     log_site,
@@ -32,16 +32,10 @@ impl StepIo for NativeIo {
         self.drain_can(true)
     }
     fn update_subscribers(&mut self) -> Result<(), Error> {
-        let messages: Vec<_> = self
-            .subscriptions
-            .receive(Duration::ZERO)?
-            .into_iter()
-            .map(|message| message.bytes)
-            .collect();
-        Ok(self.state.update_with_clock(&messages, monotonic)?)
+        Ok(self.subscriptions.update(Duration::ZERO)?)
     }
     fn subscribers(&self) -> &State {
-        &self.state
+        &self.subscriptions.state
     }
     fn monotonic_ns(&mut self) -> u64 {
         monotonic_ns()

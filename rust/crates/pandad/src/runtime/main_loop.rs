@@ -16,6 +16,8 @@ use std::{sync::atomic::Ordering, time::Duration};
 struct InputReader {
     subscriber: MultiSubscriber,
     state: Inputs,
+    ready: Vec<usize>,
+    messages: Vec<Vec<u8>>,
 }
 
 impl InputReader {
@@ -39,19 +41,25 @@ impl InputReader {
         Ok(Self {
             subscriber: MultiSubscriber::for_runtime(&specifications)?,
             state: Inputs::new(simulation, frequency),
+            ready: Vec::with_capacity(names.len()),
+            messages: vec![Vec::new(); names.len()],
         })
     }
 
     fn update(&mut self) -> Result<u64, Error> {
-        let ready = self.subscriber.poll_ready(Duration::ZERO)?;
+        self.subscriber
+            .poll_ready_into(Duration::ZERO, &mut self.ready)?;
         let now = platform::now_ns();
-        let mut messages = Vec::with_capacity(ready.len());
-        for index in ready {
-            if let Some(bytes) = self.subscriber.receive_one(index)? {
-                messages.push(bytes);
+        let mut received = 0;
+        for &index in &self.ready {
+            if self
+                .subscriber
+                .receive_one_into(index, &mut self.messages[received])?
+            {
+                received += 1;
             }
         }
-        self.state.update(now, &messages)?;
+        self.state.update(now, &self.messages[..received])?;
         Ok(now)
     }
 }
