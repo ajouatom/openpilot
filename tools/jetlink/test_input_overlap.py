@@ -223,3 +223,52 @@ def test_warp_binding_reuses_only_checked_ring_entries(monkeypatch, dynamic, ena
   with pytest.raises(ValueError):
     dispatch(inputs, frames)
   assert calls[-2:] == ['checked', 'checked']
+
+
+def test_warp_output_needs_completion_and_invalidation_every_frame(monkeypatch):
+  calls = []
+  dev = NS(synchronize=lambda: calls.append('complete'), fd=42)
+  def sync(fd, *, id, op):
+    assert (fd, id, op) == (42, 27, 2)
+    calls.append('invalidate')
+
+  kgsl = NS(IOCTL_KGSL_GPUMEM_SYNC_CACHE=sync, KGSL_GPUMEM_CACHE_INV=2)
+  monkeypatch.setitem(sys.modules, 'tinygrad.runtime.ops_qcom', NS(kgsl=kgsl))
+  monkeypatch.setitem(sys.modules, 'tinygrad.engine.realize', NS(capturing=[]))
+  buf = NS(allocator=NS(dev=dev), _buf=NS(meta=(NS(id=27), True)))
+  uop = NS(base=NS(buffer=buf))
+  result = NS(uop=uop, shape=(16,))
+  warp = object.__new__(model.Warp)
+  warp.cached_output = (buf, uop)
+  dst = np.zeros(16, np.uint8)
+  def copy(dest):
+    calls.append('copy')
+    dest[:] = bytes([len(calls)]) * 16
+
+  buf.copyout = copy
+  for i in (3, 6):
+    assert warp._read_output(result, dst) is dst
+    assert np.all(dst == i)
+  assert calls == ['complete', 'invalidate', 'copy'] * 2
+  def fail(*args, **kwargs):
+    raise OSError('invalidate failed')
+  kgsl.IOCTL_KGSL_GPUMEM_SYNC_CACHE = fail
+  with pytest.raises(OSError, match='invalidate failed'):
+    warp._read_output(result, dst)
+  uop.base.buffer = object()
+  with pytest.raises(ValueError, match='allocation changed'):
+    warp._read_output(result, dst)
+  assert calls[-2:] == ['complete', 'complete']
+
+
+@pytest.mark.parametrize('audio', ['0', '1'])
+def test_sensor_warmup_uses_only_scratch_inputs(monkeypatch, audio):
+  monkeypatch.setenv('CARROT_PARALLAX_AUDIO', audio)
+  calls = []
+  monkeypatch.setattr(model.px, 'add_sensors', lambda sample, strips, features: calls.append((sample, strips, features)))
+  model._warm_sensors()
+  sample, strips, features = calls.pop()
+  assert not sample.any() and strips.shape == (2, 80, 80)
+  assert (features is None) == (audio == '0')
+  if features is not None:
+    assert np.isfinite(features[0]).all() and features[1].all()

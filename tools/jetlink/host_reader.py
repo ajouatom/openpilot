@@ -46,10 +46,11 @@ class ReadAheadTransport:
           self.bulk_input.note_message(msg)
         # Keep the original two *logical* messages available while inference
         # runs. Counting small envelopes here would block the writer mid-HUD.
+        assembled = msg.msg_type == request_chunks.MESSAGE
         if msg.msg_type == P.Msg.HELLO_REQ:
           self.requests.clear()
           self.last_received_seq = 0
-        elif msg.msg_type == request_chunks.MESSAGE:
+        elif assembled:
           if self.protocol_version != 2:
             raise LinkError('chunked requests require protocol 2')
           msg = self.requests.accept(msg, self.last_received_seq)
@@ -62,7 +63,9 @@ class ReadAheadTransport:
         self.last_received_seq = max(self.last_received_seq, msg.seq)
         # The upstream receive view is valid only until its next recv. Own
         # queued data before reading again while the GPU uses the current input.
-        self._put(Message(msg.msg_type, msg.seq, msg.flags, memoryview(bytes(msg.payload))))
+        # Completed envelopes already own a detached bytearray. Only plain
+        # messages still borrow the transport's receive ring.
+        self._put(msg if assembled else Message(msg.msg_type, msg.seq, msg.flags, memoryview(bytes(msg.payload))))
     except Exception as exc:
       self._put(LinkError(f'host USB reader failed: {exc}'))
     finally:

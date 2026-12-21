@@ -7,6 +7,29 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+int jetlink_has_crc32(void) { return (getauxval(AT_HWCAP) & HWCAP_CRC32) != 0; }
+
+// IEEE CRC-32 over exactly the same bytes as zlib, including an unaligned tail.
+__attribute__((target("+crc")))
+uint32_t jetlink_crc32(const unsigned char *data, size_t size) {
+  uint32_t crc = UINT32_MAX;
+  while (size >= 8) {
+    uint64_t word;
+    memcpy(&word, data, sizeof(word));
+    __asm__("crc32x %w0, %w0, %1" : "+r"(crc) : "r"(word));
+    data += 8;
+    size -= 8;
+  }
+  while (size--) {
+    unsigned byte = *data++;
+    __asm__("crc32b %w0, %w0, %w1" : "+r"(crc) : "r"(byte));
+  }
+  return ~crc;
+}
+#endif
 #define DEPTH 128
 #define CHUNK 32768
 #define MAX_FRAMES 136

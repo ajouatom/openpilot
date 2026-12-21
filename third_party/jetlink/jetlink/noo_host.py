@@ -78,15 +78,37 @@ class Policy:
     for key in ('state_map_features_q', 'state_navigation_features_q'):
       self.turn.host_input(key).fill(0)
 
+  def _stage_turn(self, wire, inputs):
+    # Only independent CPU inputs. The two recurrent GPU taps are still
+    # captured on the stock stream before it advances its state.
+    if wire.shape != (px.WIRE,) or not np.isfinite(wire).all():
+      raise ValueError('Invalid NOO payload')
+    pixels, command = wire[px.PIXELS], wire[px.COMMAND]
+    if wire[px.SPEED] < 0 or pixels.min() < 0 or pixels.max() > 65535 or not np.array_equal(pixels, np.floor(pixels)):
+      raise ValueError('Invalid NOO map or speed')
+    for name in ('desire', 'traffic_convention', 'action_t'):
+      np.copyto(self.turn.host_input(name), inputs[name], casting='same_kind')
+    self.turn.host_input('nav_map').reshape(-1)[:] = pixels.astype('<u2').view(np.uint8)
+    self.turn.host_input('navigation')[:] = command
+    if (np.count_nonzero(command[:-1]) == 1 and max(command[10], command[15]) == 1
+        and 0 <= command[-1] <= 1 and pixels.any() and wire[px.ROUTE].any()):
+      return tuple(wire[px.ROUTE]), int(np.argmax(command[:-1]))
+    return None
+
+  def _prepare(self, wire, inputs):
+    side = self.px.prepare(wire[:px.MOTION], inputs['traffic_convention'])
+    if wire.size == px.MOTION:
+      return side  # Standard Springbock session, no turn state.
+    return side, self._stage_turn(wire, inputs)
+
   def run_stock(self, wire, inputs):
-    # expand_noo owns the request bytes for this frame. Snapshot the small
-    # engine binding before TensorRT starts and drain the job even on failure.
-    motion = wire[:px.MOTION]
-    traffic = inputs['traffic_convention'].copy()
-    if not motion.any():
-      self.px.prepare(motion, traffic)
+    # Snapshot the three small bindings. A single worker owns this frame's
+    # preparation, and must finish before reply, reset or buffer reuse.
+    if wire.size == px.MOTION and not wire.any():
+      self.px.prepare(wire, inputs['traffic_convention'].copy())
       return self.stock.run(), None
-    pending = self.executor.submit(self.px.prepare, motion, traffic)
+    names = ('traffic_convention',) if wire.size == px.MOTION else ('traffic_convention', 'desire', 'action_t')
+    pending = self.executor.submit(self._prepare, wire, {name: inputs[name].copy() for name in names})
     try:
       outputs = self.stock.run()
       return outputs, pending.result()
@@ -96,33 +118,21 @@ class Policy:
       raise
 
   def reply(self, row, wire, inputs, *, prepared=...):
-    if wire.shape != (px.WIRE,) or not np.isfinite(wire).all():
-      raise ValueError('Invalid NOO payload')
-    speed = float(wire[px.SPEED])
-    pixels, command = wire[px.PIXELS], wire[px.COMMAND]
-    if speed < 0 or pixels.min() < 0 or pixels.max() > 65535 or not np.array_equal(pixels, np.floor(pixels)):
-      raise ValueError('Invalid NOO map or speed')
-    # Parallax always reads the unmodified Springbock output.
     if prepared is ...:
-      # Standalone replay can still supply a precomputed stock row.
-      prepared = self.px.prepare(wire[:px.MOTION], inputs['traffic_convention'])
-    future = self.executor.submit(self.px.reply_prepared, row, prepared)
+      active = self._stage_turn(wire, inputs)
+      side = self.px.prepare(wire[:px.MOTION], inputs['traffic_convention'])
+    else:
+      side, active = prepared
+    speed, command = float(wire[px.SPEED]), wire[px.COMMAND]
+    future = self.executor.submit(self.px.reply_prepared, row, side)
     try:
-      for name in ('desire', 'traffic_convention', 'action_t'):
-        np.copyto(self.turn.host_input(name), inputs[name], casting='same_kind')
       self.turn.host_input('stock_outputs')[:] = row
       self.turn.host_input('view_39').reshape(-1)[:] = row[2066:18450]
-      self.turn.host_input('nav_map').reshape(-1)[:] = pixels.astype('<u2').view(np.uint8)
-      self.turn.host_input('navigation')[:] = command
       out = self.turn.run()
       if not all(np.isfinite(x).all() for x in out.values()):
         raise ValueError('Invalid NOO turn prediction')
       for key in ('state_map_features_q', 'state_navigation_features_q'):
         self.turn.host_input(key)[:] = out['next_' + key]
-      active = None
-      if (np.count_nonzero(command[:-1]) == 1 and max(command[10], command[15]) == 1
-          and 0 <= command[-1] <= 1 and pixels.any() and wire[px.ROUTE].any()):
-        active = (tuple(wire[px.ROUTE]), int(np.argmax(command[:-1])))
       if self.last_route != active:
         self.steer = 0.
         self.history.fill(0)

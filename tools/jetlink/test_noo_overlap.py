@@ -42,13 +42,17 @@ def pipeline(monkeypatch):
   wire = packed[spec.packed_nelem:]
   strips = np.random.default_rng(42).integers(256, size=(2, 80, 80), dtype=np.uint8)
 
-  def infer(i, mode=2, reset=False, bad=False):
+  def infer(i, mode=2, reset=False, bad=False, route=False):
     wire.fill(0)
     if mode is not None:
       wire[:px.MOTION] = px.motion(mode, 10., .001, False, True, i, 1_000_000_000 + 50_000_000*i)
       px.add_sensors(wire[:px.MOTION], strips, None)
       if bad:
         wire[px.HEADER] = 2
+    if route:
+      wire[px.ROUTE] = [1, 2, 3, 4]
+      wire[px.COMMAND][10] = 1
+      wire[px.PIXELS] = 0xAB12
     return client.infer(image, packed, i, reset=reset)
 
   with ThreadPoolExecutor(max_workers=1) as pool:
@@ -79,6 +83,43 @@ def test_prepare_concurrent_with_stock_and_reset_before_reuse(pipeline, monkeypa
   assert not infer(33, reset=True)[px.PREFIX:].any()
   assert not infer(34, mode=None)[px.PREFIX:].any()
   assert p.px.runner.context.last_frame_id is None
+
+
+def test_navigation_staged_during_stock_and_cleared_on_next_request(pipeline, monkeypatch):
+  p, outputs, infer = pipeline
+  staged = threading.Event()
+  original = p._stage_turn
+  monkeypatch.setattr(p, 'curb', None, raising=False)
+
+  def stage(*args):
+    active = original(*args)
+    staged.set()
+    return active
+
+  def stock():
+    assert staged.wait(2)
+    staged.clear()
+    return outputs
+
+  monkeypatch.setattr(p, '_stage_turn', stage)
+  monkeypatch.setattr(p.stock, 'run', stock)
+  infer(0, route=True)
+  assert p.last_route == ((1, 2, 3, 4), 10)
+  assert p.turn.host_input('navigation')[10] == 1
+  assert p.turn.host_input('nav_map').tobytes() == bytes([0x12, 0xAB]) * 32768
+  infer(1)
+  assert p.last_route is None
+  assert not p.turn.host_input('navigation').any()
+  assert not p.turn.host_input('nav_map').any()
+
+
+@pytest.mark.parametrize('value', [-1, .5, 65536, np.nan])
+def test_staged_map_validation(pipeline, value):
+  p, _, _ = pipeline
+  wire = np.zeros(px.WIRE, np.float32)
+  wire[px.PIXELS][-1] = value
+  with pytest.raises(ValueError, match='Invalid NOO'):
+    p._stage_turn(wire, {})
 
 
 def test_failed_stock_drains_preparation_before_reset(pipeline, monkeypatch):

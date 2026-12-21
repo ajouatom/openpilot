@@ -7,12 +7,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'third_party/jetlink'))
-from jetlink.transport.request_writer import Writer, library
+from jetlink.transport.request_writer import Writer, checksum, library
 
 pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux native AIO')
+
+
+def test_writer_crc_matches_protocol():
+  assert library() is not None
+  data = bytes(range(256)) * 2048
+  for n in [*range(1, 129), 32720, 427380, 492916]:
+    assert checksum(data[:n]) == zlib.crc32(data[:n])
 
 
 @pytest.mark.parametrize('deferred,quantum', [(False,32768), (True,32768), (True,8192)])
