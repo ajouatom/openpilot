@@ -1,8 +1,13 @@
 //! Source: openpilot/selfdrive/carrot/server/services/git_config.py and the native #225 repair helper.
 mod commands;
 mod repair;
+// carrot-server's own file: the 6999 fetches exactly what Carrot Web does.
+#[path = "../../../../carrot-server/src/git_config/shallow.rs"]
+mod shallow;
 pub(super) mod text;
 mod upstream;
+
+pub use shallow::{fetch_all_commands, fetch_branch_commands, server_refs};
 
 use crate::Error;
 use std::{os::fd::BorrowedFd, path::Path};

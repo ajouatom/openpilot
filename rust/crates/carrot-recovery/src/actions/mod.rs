@@ -71,13 +71,16 @@ fn failure(error: &str) -> Value {
 }
 
 fn branches(config: &Config) -> Result<Value, Error> {
-    let fetched = match repo_update::capture(config, &["git", "fetch", "--all", "--prune"], 180) {
-        Ok(result) => result,
-        Err(repo_update::Failure::Busy(message)) => return Ok(failure(&format!("{message}\n"))),
-        Err(repo_update::Failure::Runtime(error)) => return Err(error),
+    // The server's branch names (ls-remote) instead of a fetch of every
+    // branch, which downloaded GBs and timed out (12-15, 12-21).
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: None,
     };
-    if fetched.code != 0 {
-        return Ok(failure(&fetched.combined()));
+    let (code, server) = git_config::server_refs(&repository);
+    if code != 0 {
+        return Ok(failure(&server));
     }
     let current = process::run(config, &["git", "branch", "--show-current"], 15, None)?.combined();
     let listed = process::run(
@@ -87,7 +90,6 @@ fn branches(config: &Config) -> Result<Value, Error> {
             "for-each-ref",
             "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
             "refs/heads/",
-            "refs/remotes/",
         ],
         30,
         None,
@@ -95,8 +97,14 @@ fn branches(config: &Config) -> Result<Value, Error> {
     if listed.code != 0 {
         return Ok(failure(&listed.combined()));
     }
+    let mut lines = git_config::text::lines(&listed.combined());
+    lines.extend(
+        server
+            .lines()
+            .map(|name| format!("{name}\trefs/remotes/{name}\t")),
+    );
     let mut branches = Vec::new();
-    for line in git_config::text::lines(&listed.combined()) {
+    for line in lines {
         let parts: Vec<_> = line.split('\t').collect();
         let [name, full, ..] = parts.as_slice() else {
             continue;

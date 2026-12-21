@@ -1,8 +1,11 @@
 //! Source: openpilot/selfdrive/carrot/server/services/git_config.py (#225).
 mod commands;
 mod repair;
+mod shallow;
 mod text;
 mod upstream;
+
+pub use shallow::{fetch_all_commands, fetch_branch_commands, server_refs};
 
 use crate::Error;
 use std::{os::fd::BorrowedFd, path::Path};

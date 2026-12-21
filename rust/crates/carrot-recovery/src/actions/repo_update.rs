@@ -1,4 +1,6 @@
 pub(super) mod startup;
+#[cfg(test)]
+mod tests;
 use super::{git_config, process};
 use crate::{config::Config, Error};
 use num_traits::ToPrimitive;
@@ -73,6 +75,18 @@ fn git_running() -> bool {
     false
 }
 fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
+    let mut removed = false;
+    // A depth-1 fetch killed at its timeout leaves shallow.lock behind, and every later depth-1 fetch then fails.
+    for name in ["index.lock", "shallow.lock"] {
+        if recover_lock(config, lock, name)? {
+            println!("[repo_update] removed abandoned {name} after checking Git processes");
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+fn recover_lock(config: &Config, lock: &File, name: &str) -> Result<bool, Failure> {
+    let label = name.trim_end_matches(".lock");
     let request = process::request(
         config,
         &[
@@ -80,7 +94,7 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
             "rev-parse",
             "--path-format=absolute",
             "--git-path",
-            "index.lock",
+            name,
         ],
         &config.repository,
     );
@@ -88,7 +102,7 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
     if output.code != 0 {
         let error = output.stderr.trim_matches(git_config::text::whitespace);
         return Err(Error::Source(if error.is_empty() {
-            "Unable to locate Git index lock".into()
+            format!("Unable to locate Git {label} lock")
         } else {
             error.into()
         })
@@ -106,9 +120,9 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
         return Ok(false);
     };
     if !before.file_type().is_file() {
-        return Err(Failure::Busy(
-            "Git index lock is not a regular file; manual inspection required.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {label} lock is not a regular file; manual inspection required."
+        )));
     }
     let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(time) => time.as_secs_f64(),
@@ -117,18 +131,18 @@ fn recover(config: &Config, lock: &File) -> Result<bool, Failure> {
     let mtime = before.mtime().to_f64().unwrap_or(f64::INFINITY)
         + before.mtime_nsec().to_f64().unwrap_or(0.) / 1_000_000_000.;
     if now - mtime < 60. || git_running() {
-        return Err(Failure::Busy(
-            "Git index is in use; waiting before retrying.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {label} is in use; waiting before retrying."
+        )));
     }
     std::thread::sleep(Duration::from_millis(100));
     let Some(after) = inspect()? else {
         return Ok(false);
     };
     if identity(&before) != identity(&after) || git_running() {
-        return Err(Failure::Busy(
-            "Git index lock changed or Git is running; retry later.".into(),
-        ));
+        return Err(Failure::Busy(format!(
+            "Git {label} lock changed or Git is running; retry later."
+        )));
     }
     fs::remove_file(path)?;
     Ok(true)
@@ -152,22 +166,8 @@ fn acquire(config: &Config) -> Result<File, Failure> {
             ));
         }
     }
-    if recover(config, &lock)? {
-        println!("[repo_update] removed abandoned index.lock after checking Git processes");
-    }
+    recover(config, &lock)?;
     Ok(lock)
-}
-pub(super) fn capture(
-    config: &Config,
-    argv: &[&str],
-    timeout: u64,
-) -> Result<process::Completed, Failure> {
-    let lock = acquire(config)?;
-    Ok(process::capture(
-        &process::request(config, argv, &config.repository),
-        timeout,
-        Some(lock.as_fd()),
-    )?)
 }
 fn status(status: std::process::ExitStatus) -> i32 {
     status
@@ -253,17 +253,39 @@ fn pull(config: &Config, lock: &File) -> Result<i32, Error> {
     }
     stage(config, &target, None, true, lock)
 }
+/// Runs planned `git ...` commands under `lock`; the first failure stops them.
+fn steps(
+    config: &Config,
+    planned: Result<Vec<Vec<String>>, String>,
+    lock: &File,
+) -> Result<(), Error> {
+    for step in planned.map_err(Error::Source)? {
+        let args: Vec<&str> = step.iter().skip(1).map(String::as_str).collect();
+        checked_git(config, &args, lock)?;
+    }
+    Ok(())
+}
 fn native_action(
     config: &Config,
     action: &str,
     value: Option<&str>,
     lock: &File,
 ) -> Result<i32, Error> {
+    // Only what is staged is fetched, on a shallow clone a tip not here yet at
+    // depth 1: without depth a tip that merged another line brought its whole
+    // history and the fetch timed out (12-15).
+    let repository = git_config::Repository {
+        directory: &config.repository,
+        launcher: &config.launcher,
+        lock: Some(lock.as_fd()),
+    };
     if action == "__stage-reset-repo" {
         checked_git(config, &["remote", "set-branches", "origin", "*"], lock)?;
     }
     if action != "__stage-repair" {
-        checked_git(config, &["fetch", "origin", "--prune"], lock)?;
+        let command = ["git", "fetch", "origin", "--prune"];
+        let fetch = git_config::fetch_all_commands(&repository, &command);
+        steps(config, fetch, lock)?;
     }
     if action == "__fetch-native" {
         return Ok(0);
@@ -294,6 +316,10 @@ fn native_action(
     }
     let branch = value.strip_prefix("origin/").unwrap_or(value);
     checked_git(config, &["check-ref-format", "--branch", branch], lock)?;
+    // The fetch above brought no other branch. Origin's tip is
+    // what is staged, also over a local branch of that name.
+    let fetch = git_config::fetch_branch_commands(&repository, "origin", branch, true);
+    steps(config, fetch, lock)?;
     let reference = if action == "__stage-reset-repo" || value.starts_with("origin/") {
         format!("refs/remotes/origin/{branch}")
     } else {

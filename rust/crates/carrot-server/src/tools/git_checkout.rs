@@ -25,8 +25,15 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
             return context.result(configured, None);
         }
         let fetched = context
-            .git(&["fetch", "--prune", "--", remote], 300, true)
+            .fetch_all(&["git", "fetch", "--prune", "--", remote], 300)
             .await?;
+        if fetched.code != 0 {
+            return context.result(fetched, None);
+        }
+        // The fetch above does not bring foreign branches.
+        // Fetch the one to stage, also over a local branch of that name: the
+        // remote's tip is what is staged.
+        let fetched = context.fetch_branch(remote, local, true).await?;
         if fetched.code != 0 {
             return context.result(fetched, None);
         }
@@ -48,6 +55,10 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
             local.into()
         } else {
             let fetched = context.native_fetch().await?;
+            if fetched.code != 0 {
+                return context.result(fetched, None);
+            }
+            let fetched = context.fetch_branch("origin", local, false).await?;
             if fetched.code != 0 {
                 return context.result(fetched, None);
             }

@@ -15,7 +15,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $root && -n $target ]] || { echo 'update needs --root and --target' >&2; exit 2; }
 cd "$root"
-git cat-file -e "$target^{commit}" 2>/dev/null || git fetch origin "$target"
+# AGNOS 20.8 has no git-lfs, and the post-checkout hook it left in the clone
+# then makes a git switch that worked report a failure.
+git() { command git -c core.hooksPath=/dev/null "$@"; }
+shallow=$(git rev-parse --is-shallow-repository)
+# A shallow clone takes the commit alone: without --depth a merged line brings
+# its whole history, and each tag its own tree.
+depth=
+[[ $shallow == true ]] && depth='--no-tags --depth=1'
+git cat-file -e "$target^{commit}" 2>/dev/null || git fetch $depth origin "$target"
 # A branch picked by name follows the remote, as carrot's own branch change
 # does (checkout -B b origin/b); the local copy of a branch left earlier is old.
 if [[ -n $branch && $target != HEAD ]] &&
@@ -27,6 +35,17 @@ if [[ -n $branch ]]; then
   git switch -C "$branch" "$target"
 elif [[ $mode == detach ]]; then
   git switch --detach "$target"
+elif [[ $mode == ff && $shallow == true ]] && ! git merge-base --is-ancestor HEAD "$target" &&
+  current=$(git symbolic-ref -q --short HEAD) &&
+  remote=$(git config "branch.$current.remote" || echo origin) && [[ $remote != . ]] &&
+  git fetch -q --no-tags --depth=1 "$remote" "$(git rev-parse HEAD)"; then
+  # A pull on a shallow clone fetched the update at depth 1, so no history links
+  # it to HEAD and a fast-forward cannot be shown. A HEAD its server has (the
+  # fetch above, which also cuts HEAD's history here) carries no local commit:
+  # its branch moves onto the update, and local edits stay or stop it as they
+  # would a merge. A local commit is refused below, also one at the cut
+  # (device_cleanup.sh cuts at HEAD when a stash is kept).
+  git switch -C "$current" "$target"
 else
   git merge --ff-only "$target"
 fi

@@ -21,6 +21,7 @@ mod git_log;
 mod git_pull;
 mod git_remote;
 mod git_reset;
+mod git_shallow;
 mod git_summary;
 mod group;
 pub mod http;
