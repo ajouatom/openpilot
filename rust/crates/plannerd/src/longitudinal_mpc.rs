@@ -28,9 +28,6 @@ pub struct Reference {
 pub struct Input<'a> {
     pub carrot: &'a mut CarrotPlanner,
     pub radar: &'a Radar,
-    /// Model lead acceleration forecasts for lead one/two (`LongModelLeadTraj`, openpilot
-    /// longitudinal only); `None` keeps the radar-only lead trajectory.
-    pub model_lead_accel: [Option<&'a [f64]>; 2],
     pub reset: bool,
     pub cruise: f64,
     pub reference: Reference,

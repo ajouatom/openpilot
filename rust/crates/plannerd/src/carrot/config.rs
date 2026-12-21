@@ -18,8 +18,6 @@ pub struct Config {
     pub traffic_stop_adjust: f64,
     pub stop_go_assist: i32,
     pub stop_go_stop_strength: i32,
-    /// `LongModelLeadTraj`: lead trajectory from the model forecast + radar (comma #39445).
-    pub model_lead_traj: bool,
     pub stop_go_start_strength: i32,
     pub vehicle_navi_junction_assist: bool,
 }
@@ -41,7 +39,6 @@ impl Default for Config {
             traffic_stop_adjust: 2.5,
             stop_go_assist: 0,
             stop_go_stop_strength: 5,
-            model_lead_traj: true,
             stop_go_start_strength: 5,
             vehicle_navi_junction_assist: false,
         }
@@ -145,8 +142,6 @@ impl CarrotPlanner {
                     parameters.integer("StopGoStartStrength")?.clamp(0, 10);
                 self.config.vehicle_navi_junction_assist =
                     parameters.integer("VehicleNaviJunctionAssist").unwrap_or(0) > 0;
-                self.config.model_lead_traj =
-                    parameters.integer("LongModelLeadTraj").unwrap_or(1) > 0;
             }
             100.. => self.params_count = 0,
             _ => {}

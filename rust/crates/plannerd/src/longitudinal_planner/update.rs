@@ -198,18 +198,10 @@ impl LongitudinalPlanner {
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
-        let model_lead_accel = if self.vehicle.longitudinal_control && carrot.config.model_lead_traj
-        {
-            let leads = &input.carrot.model.leads_v3;
-            [0, 1].map(|i| leads.get(i).map(|lead| lead.a.as_slice()))
-        } else {
-            [None, None]
-        };
         let warning = self.mpc.update(
             longitudinal_mpc::Input {
                 carrot,
                 radar: input.carrot.radar,
-                model_lead_accel,
                 reset,
                 cruise,
                 reference,
