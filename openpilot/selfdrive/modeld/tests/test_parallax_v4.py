@@ -116,7 +116,7 @@ class TestV4Head(unittest.TestCase):
       np.testing.assert_allclose(plain, REFERENCE[case], atol=.0002, rtol=.0001)
 
   def test_past_grid_spacing(self):
-    # V4.2.10 was fitted with 16 grids at 0.4 s intervals on a 20 Hz timeline.
+    # V4.2.11 was fitted with 16 grids at 0.4 s intervals on a 20 Hz timeline.
     context = V4Context()
     context.source_frame = 200
     context.past = {frame: (frame, frame) for frame in range(72, 200) if frame != 184}
@@ -160,7 +160,7 @@ class TestV4Head(unittest.TestCase):
   def test_plan(self):
     self.model.predict(*inputs(0))
     plan = self.model.path(10.)
-    horizons = self.model.params["plan_horizons"]   # the package's own plan times (V4.2.10: 10 horizons to 10 s)
+    horizons = self.model.params["plan_horizons"]   # the package's own plan times (V4.2.11: 10 horizons to 10 s)
     self.assertEqual(plan.shape, (len(horizons), 6))
     self.assertTrue(np.isfinite(plan).all())
     np.testing.assert_allclose(plan[:, 0], horizons)
