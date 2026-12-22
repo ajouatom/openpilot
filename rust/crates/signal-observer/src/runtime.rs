@@ -110,6 +110,8 @@ fn run_classical_selected(
     let comparison_selection = flag(config, "daytime_comparison_enabled")?;
     let mut last_file = 0.;
     let mut tracker = Process::default();
+    let mut paused = false;
+    let mut camera_bytes = Vec::new();
     let mut brake_observer = crate::lead_brake::runtime::Runtime::default();
     let mut identity = session();
     let mut client = VisionClient::new("camerad", VisionStream::Road, true)?;
@@ -165,6 +167,49 @@ fn run_classical_selected(
             tracker = Process::default();
             identity = session();
         }
+        let mainline = (meta.width, meta.height) == (1344, 760) && brake_observer.mainline();
+        if transition(
+            &mut paused,
+            mainline,
+            &mut tracker,
+            &mut identity,
+            config,
+            meta.frame_id,
+            event,
+        )? {
+            last_file = 0.;
+        }
+        if paused {
+            brake_observer.update_crop(
+                crate::lead_brake::runtime::Frame {
+                    mode_enabled: mode().enabled(),
+                    rgb: |bounds| -> Result<_, Error> {
+                        camera_bytes.resize(meta.len, 0);
+                        frame.copy_into(&mut camera_bytes)?;
+                        if frame.descriptor()?.buffer_frame_id != u64::from(meta.frame_id) {
+                            return Err("brake camera buffer reused".into());
+                        }
+                        Ok(worker::brake_crop(
+                            &camera_bytes,
+                            meta.stride,
+                            meta.uv_offset,
+                            bounds,
+                        )?)
+                    },
+                    frame_id: meta.frame_id,
+                    stamp: meta.timestamp_eof as f64 / 1e9,
+                    session: &identity,
+                    work_start,
+                },
+                event,
+            );
+            count += 1;
+            thread::sleep(Duration::from_secs_f64(worker::next_delay(
+                now() - work_start,
+                cpu() - cpu_start,
+            )));
+            continue;
+        }
         let mut bytes = vec![0; meta.len];
         frame.copy_into(&mut bytes)?;
         let rgb = worker::copy_nv12_rgb(
@@ -216,6 +261,57 @@ fn run_classical_selected(
             now() - work_start,
             cpu() - cpu_start,
         )));
+    }
+    if paused {
+        event("signalMainlineResumed", json!({"reason":"worker_exit"}))?;
+    }
+    Ok(())
+}
+
+fn transition(
+    paused: &mut bool,
+    mainline: bool,
+    tracker: &mut Process,
+    identity: &mut String,
+    config: &Config,
+    frame_id: u32,
+    event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    if *paused == mainline {
+        return Ok(false);
+    }
+    *paused = mainline;
+    *tracker = Process::default();
+    *identity = session();
+    if mainline {
+        clear_signal_files(config, event)?;
+    }
+    let name = if mainline {
+        "signalMainlinePaused"
+    } else {
+        "signalMainlineResumed"
+    };
+    event(
+        name,
+        json!({"frame_id":frame_id,"monotonic_ns":monotonic_ns()}),
+    )?;
+    Ok(true)
+}
+
+fn clear_signal_files(
+    config: &Config,
+    event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let latest = config.directory.join("tracking_latest.json");
+    for path in [&config.start, &config.prepare, &config.display, &latest] {
+        if let Err(e) = fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                event(
+                    "signalMainlineCleanupFailed",
+                    json!({"path":path,"error":e.to_string()}),
+                )?;
+            }
+        }
     }
     Ok(())
 }
@@ -276,4 +372,74 @@ pub fn publish_classical(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod mainline_tests {
+    use super::*;
+    #[test]
+    fn once_per_transition_remove_stale_observations_and_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config {
+            directory: d.path().into(),
+            start: d.path().join("start"),
+            prepare: d.path().join("prepare"),
+            display: d.path().join("display"),
+            ..Default::default()
+        };
+        let paths = [
+            cfg.start.clone(),
+            cfg.prepare.clone(),
+            cfg.display.clone(),
+            cfg.directory.join("tracking_latest.json"),
+        ];
+        for p in &paths {
+            fs::write(p, b"old").unwrap();
+        }
+        let mut log = Vec::new();
+        let mut notify = |name: &str, _: Value| {
+            log.push(name.to_owned());
+            Ok(())
+        };
+        let mut process = Process::default();
+        let mut id = String::from("old");
+        let mut paused = false;
+        assert!(transition(
+            &mut paused,
+            true,
+            &mut process,
+            &mut id,
+            &cfg,
+            1,
+            &mut notify
+        )
+        .unwrap());
+        assert!(paused && paths.iter().all(|p| !p.exists()));
+        let paused_id = id.clone();
+        assert!(!transition(
+            &mut paused,
+            true,
+            &mut process,
+            &mut id,
+            &cfg,
+            2,
+            &mut notify
+        )
+        .unwrap());
+        assert_eq!(id, paused_id);
+        assert!(transition(
+            &mut paused,
+            false,
+            &mut process,
+            &mut id,
+            &cfg,
+            3,
+            &mut notify
+        )
+        .unwrap());
+        assert_ne!(id, paused_id);
+        assert!(!paused);
+        assert_eq!(process.snapshot(), Process::default().snapshot());
+        assert_eq!(log, ["signalMainlinePaused", "signalMainlineResumed"]);
+    }
 }
