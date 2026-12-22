@@ -32,16 +32,7 @@ impl ModelRenderer {
         let idx = index(line, distance);
         let mut y = f64::from(line[idx].0[1]);
         let mut z = f64::from(line[idx].0[2]);
-        let vision = input.model.get_leads_v3()?;
-        c.vision_distance = if !vision.is_empty() && vision.get(0).get_prob() > 0.5 {
-            let xs = vision.get(0).get_x()?;
-            if xs.is_empty() {
-                return Err(Error::Contract("vision lead position missing"));
-            }
-            f64::from(xs.get(0)) - 1.52
-        } else {
-            0.
-        };
+        c.vision_distance = super::scene::vision_distance(input.model)?;
         c.lead_status = false;
         c.track_id = -1;
         c.radar_distance = 0.;
