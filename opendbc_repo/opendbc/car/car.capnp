@@ -295,7 +295,7 @@ struct CarState {
   teslaTrafficControl @113 :TeslaTrafficControl;
   stockSccFault @114 :Bool; # Casper SCC12 controller fault (older logs used raw FCA11 here)
   cruiseCancelState @115 :Bool; # Carrot cruise CANCEL latch, cleared by SET/RES or +/-.
-  # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted; paddlePause was @120 (2026-11-16..merge), @133 (2026-12-07..merge), @141 (2026-12-08..12-09 merge), @142 (2026-12-09..12-16 merge); clusterSpeedLimit was @143 (2026-12-14..12-16 merge)
+  # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted; paddlePause was @120 (2026-11-16..merge), @133 (2026-12-07..merge), @141 (2026-12-08..12-09 merge), @142 (2026-12-09..12-16 merge); clusterSpeedLimit was @143 (2026-12-14..12-16 merge), @149 (2026-12-16..12-21 merge); paddlePause was @148 (2026-12-16..12-21 merge); autoBlinkerPaused/driverRecordingPaused were @150/@151 (2026-12-19..12-21 merge). Rust kept those until 2026-12-22, with standstillGasTapTime @152 and vehicleNaviLinkClass/LinkSpeed/TemporaryTarget @153..@155
   naviTunnel @116 :Bool; # 0x4A3 TunnelExist in a tunnel the stock navigation announced as no-lane-change (0x162 SIGNS 16; TunnelLaneChangeHold)
   naviRoundabout @117 :Bool; # stock cluster 0x162 SIGNS=24 rose in the last 20 s and below 60 km/h (RoundaboutLaneChangeHold): no Kick or auto lane change
   paddleStopActive @118 :Bool; # joongyu01: card still owns a paddle stop (slowing or handed to a light); the + paddle clears it
@@ -328,16 +328,18 @@ struct CarState {
   stockFcaFaultConfirmed @145 :Bool; # persistent FCA failure or explicit AEB failure
   stockSccLeadUnavailable @146 :Bool; # sustained or repeated loss of SCC11 data
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
-  paddlePause @148 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
-  clusterSpeedLimit @149 :Float32; # CCNC 0x162 road-limit sign, kph. 0 blank, stale or unknown. Independent of speedLimit.
-  autoBlinkerPaused @150 :Bool; # Automatic lamps only. Cruise cancellation remains independent.
-  driverRecordingPaused @151 :Bool; # Session only, independent of driver monitoring.
-  # test01 previously used @150 for this Float64; the two booleans use existing padding.
-  standstillGasTapTime @152 :Float64; # release of a short accelerator tap begun at standstill while engaged, monotonic seconds; 0 if absent
+  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
+  parallaxAutoState @149 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready. Does not engage cruise.
+  paddlePause @150 :Bool; # joongyu01: Hyundai CAN-FD camera SCC is sent ACCMode 0 under a held paddle (+0.3 s bridge), while moving; controlsd runs LoC off (planner resets)
+  clusterSpeedLimit @151 :Float32; # CCNC 0x162 road-limit sign, kph. 0 blank, stale or unknown. Independent of speedLimit.
+  autoBlinkerPaused @152 :Bool; # Automatic lamps only. Cruise cancellation remains independent.
+  driverRecordingPaused @153 :Bool; # Session only, independent of driver monitoring.
+  # Rust only from here. New Python fields go before these, which then move up.
+  standstillGasTapTime @154 :Float64; # release of a short accelerator tap begun at standstill while engaged, monotonic seconds; 0 if absent
 
-  vehicleNaviLinkClass @153 :UInt8 = 255; # Fresh HDA road class. 255 unavailable, 1 mainline, 2 IC, 3 JC.
-  vehicleNaviLinkSpeed @154 :Float32; # Current map link in km/h before camera/event overrides, 0 if unavailable.
-  vehicleNaviTemporaryTarget @155 :Float32; # Temporary approach target (km/h) for navigation arbitration only. 0 inactive.
+  vehicleNaviLinkClass @155 :UInt8 = 255; # Fresh HDA road class. 255 unavailable, 1 mainline, 2 IC, 3 JC.
+  vehicleNaviLinkSpeed @156 :Float32; # Current map link in km/h before camera/event overrides, 0 if unavailable.
+  vehicleNaviTemporaryTarget @157 :Float32; # Temporary approach target (km/h) for navigation arbitration only. 0 inactive.
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
@@ -563,6 +565,7 @@ struct CarControl {
 
     jerk @9: Float32;  # m/s^3
     aTarget @10: Float32;  # m/s^2
+    parallaxActive @12 :Bool; # this command already used the Carrot Cruise policy
     stopObjectActive @11 :Bool; # synthetic signal-stop object included in the generated SCC packet
 
     enum LongControlState @0xe40f3a917d908282{
