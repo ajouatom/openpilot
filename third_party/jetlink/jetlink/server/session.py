@@ -903,6 +903,7 @@ class Session:
           # execute NOO turn/curb inference or consume its route state.
           out32 = policy.px.reply_prepared(out32, prepared)
         elif px.V8:
+          study_row = out32
           out32 = policy.reply(out32, sample, loaded.host_inputs, prepared=prepared)
         else:
           sample = np.frombuffer(context, np.float32, px.WIRE, spec.packed_nbytes)
@@ -931,6 +932,16 @@ class Session:
       log.warning("slow frame %d: gpu %.1f queue %.1f total %.1f send %.1f ms", frame_id,
                   loaded.engine.last_gpu_us / 1e3, queue_us / 1e3, total_us / 1e3, send_us / 1e3)
     self.host.frame_stats.record(total_us, loaded.engine.last_gpu_us)
+    # The study cannot change the inference output or wait for the observer.
+    if px.V8 and policy is not None and not standard_on_noo:
+      try:
+        tap = getattr(policy, 'study', None)
+        self.telemetry.study = None
+        if (tap is not None and status == P.Status.OK and prepared[0] is not None and
+            loaded.host_inputs['traffic_convention'].reshape(-1).tolist() == [1., 0.]):
+          self.telemetry.study = tap.submit(study_row, sample, total_us, send_us)
+      except Exception:
+        pass
 
   def on_shutdown(self, msg: Message) -> None:
     from jetlink.server.power import request_poweroff

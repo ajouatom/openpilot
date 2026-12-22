@@ -22,8 +22,8 @@ from ..heads import v4 as v4_module
 CTX_KEYS = ("center", "scale", "diffmean", "diffstd", "grid_mean", "grid_std", "mean", "std", "proj", "mass_mean", "mass_std")
 
 
-def v4_statistics():
-  w = v4_module.weights()
+def v4_statistics(parameters=None):
+  w = v4_module.weights() if parameters is None else parameters
   return {k: np.asarray(w["ctx."+k], dtype=np.float64) for k in CTX_KEYS}
 
 
@@ -43,11 +43,11 @@ class V4Context(runtime.Context):
   # the V4 head reads no output of the current frame's Big run, so modeld can run it during the Big wait (begin / finish)
   EARLY = True
 
-  def __init__(self, max_bridge=0):
-    self.v4 = v4_statistics()
+  def __init__(self, max_bridge=0, *, parameters=None):
+    w = v4_module.weights() if parameters is None else parameters
+    self.v4 = v4_statistics(w)
     # the grid normalisation in float32 (the head reads it as float32): 3x faster than in float64, a difference of at most 1 ulp
     self.grid_norm = (self.v4["grid_mean"].astype(np.float32), self.v4["grid_std"].astype(np.float32))
-    w = v4_module.weights()
     self.past_count = int(w["ctx.past_count"][0]) if "ctx.past_count" in w else 0
     self.past_stride = int(w["ctx.past_stride"][0]) if "ctx.past_stride" in w else 1
     self.past_table = v4_module.PastTable(w) if self.past_count else None

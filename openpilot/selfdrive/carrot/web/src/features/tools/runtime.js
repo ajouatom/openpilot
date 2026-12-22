@@ -1399,6 +1399,32 @@ function initToolsPage() {
     }
   });
 
+  bindOnce("btnSteeringSummary", async () => {
+    const title = getUIText("steering_summary", "Steering summary");
+    if (!await appConfirm(getUIText("steering_save", "Save counts and error totals to this browser? No upload."), { title })) return;
+    try {
+      const response = await fetch("/api/steering_summary", {
+        method: "POST", mode: "same-origin", cache: "no-store", redirect: "error",
+        headers: { "X-Carrot-Study": "download" },
+      });
+      if (!response.ok) {
+        const key = { 403: "steering_permission", 404: "steering_empty", 409: "steering_offroad" }[response.status];
+        return appAlert(getUIText(key || "steering_failed", "Summary unavailable"), { title });
+      }
+      const data = await response.json();
+      const file = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = "carrot-steering.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      appAlert(getUIText("steering_failed", "Summary unavailable"), { title });
+    }
+  });
+
   bindOnce("btnBackupSettings", async () => {
     try {
       const j = await runTool("backup_settings");
@@ -1481,7 +1507,7 @@ function initToolsPage() {
     if (!SETTINGS || !SETTINGS.items_by_group) {
       return { text: "", count: 0 };
     }
-    const allNames = getAllSettingNames(SETTINGS);
+    const allNames = getAllSettingNames(SETTINGS).filter((name) => name !== "CarrotResearchMode");
     const values = await bulkGet(allNames);
     const orderedValues = {};
     allNames.forEach((name) => {

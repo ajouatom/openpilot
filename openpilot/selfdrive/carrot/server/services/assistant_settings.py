@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Supported catalog settings may be edited onroad after explicit confirmation.
 # Initial authorization still requires stationary/disengaged state.
-DENIED_SETTINGS = frozenset({'DriverMonitoringEnabled', 'DriverMonitoringSessionDisabled', 'JetsonLegacyUpdatePending'})
+DENIED_SETTINGS = frozenset({'DriverMonitoringEnabled', 'DriverMonitoringSessionDisabled', 'JetsonLegacyUpdatePending', 'CarrotResearchMode'})
 
 
 def number(value):
