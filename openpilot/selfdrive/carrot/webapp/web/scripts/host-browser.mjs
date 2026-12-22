@@ -34,19 +34,21 @@ try {
     return result.json();
   }
 
-  if (phase === 'check') {
+  if (phase === 'settings') {
     await guide(first);
     await vision(first);
     await backup(first, api);
     await chooseModel(first, api);
     await settings(first, await context.newPage(), api);
+  } else if (phase === 'check') {
+    await preferences(first, await context.newPage(), api);
     await checkUpdate(first, api);
   } else {
     assert.ok(phase === 'switch' || phase === 'restart');
     await verifyBranch(first, api);
   }
   assert.deepEqual(errors, []);
-  console.log('Host browser passed: update ' + phase);
+  console.log('Host browser passed: ' + phase);
 } finally {
   await browser.close();
 }
@@ -284,6 +286,10 @@ async function settings(first, second, api) {
   assert.equal(pending.fingerprint, vehicle.fingerprint);
   assert.equal(pending.restart_required, true);
 
+  console.log('Host browser passed: two tabs, shared reads, settings recovery, profiles, favorites, audit, stock, vehicle');
+}
+
+async function preferences(first, second, api) {
   // Each page starts from the same policy. Changing one field must preserve
   // another tab's work, and a stale edit to that same field must conflict.
   const { head } = await api('system/update');
@@ -322,7 +328,7 @@ async function settings(first, second, api) {
   assert.deepEqual(await api('web-settings/upload'), { stored: false });
   assert.deepEqual(await api('system/update/policy'), policy);
   assert.equal((await api('system/update')).head, head);
-  console.log('Host browser passed: two tabs, shared reads, settings recovery, profiles, favorites, audit, stock, vehicle, six preferences, upload reset and policy merge/conflict');
+  console.log('Host browser passed: six preferences, upload reset and policy merge/conflict');
 }
 
 async function version(page, field, hash, name, number) {

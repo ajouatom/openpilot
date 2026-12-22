@@ -31,7 +31,12 @@ uv export --frozen --no-dev --extra tools --no-editable --no-emit-project --no-e
     /^[^ ]/ { name = $1; sub(/==.*/, "", name); keep = name in wanted }
     keep { print }
   ' > .venv/bridge-requirements.txt
-uv pip install --no-deps -r .venv/bridge-requirements.txt
+requirements=(--no-deps -r .venv/bridge-requirements.txt)
+if ! uv pip install "${requirements[@]}"; then
+  # Several locked revisions share one Git remote. Retry once with a fresh
+  # cache and one download at a time, keeping every revision and hash pinned.
+  UV_CONCURRENT_DOWNLOADS=1 uv pip install --no-cache "${requirements[@]}"
+fi
 uv pip check
 
 scons -j"$(nproc)" --minimal msgq_repo/libmsgq.a openpilot/cereal/libcereal.a \

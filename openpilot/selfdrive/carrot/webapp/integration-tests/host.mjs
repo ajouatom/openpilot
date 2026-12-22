@@ -226,6 +226,8 @@ try {
   await withHost('full', async (api, url) => {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
+    // Keep one host and ledger, but give each browser suite its own process deadline.
+    await browser(url, 'settings');
     await browser(url, 'check');
     await verifyModels(root, api);
     assert.deepEqual(snapshot(checkout), before);
