@@ -4,6 +4,7 @@ mod detector;
 
 use super::{car_frame::CarFrame, effects::Effects, views::Views, Controller, Error};
 use crate::alerts::Alert;
+pub(super) use detector::LIMIT_DEG;
 use detector::{predicts_limit, Detector, Sample, Stage, MAX_GAP_S};
 use openpilot_cereal::{
     car_capnp::{
@@ -14,6 +15,7 @@ use openpilot_cereal::{
         controls_state::lateral_control_state,
         event,
         selfdrive_state::{self, AlertSize, AlertStatus},
+        Desire,
     },
 };
 use openpilot_messaging::state::State;
@@ -69,7 +71,7 @@ impl Controller {
         }
         // AlwaysLateral can be active with cruise off. Read actual lateral
         // activation, independent of navigation, blinkers and cruise CANCEL.
-        match notice.read_sample(state, cs.get_steering_angle_deg(), self.mode.replay) {
+        match notice.read_sample(state, cs, self.mode.replay) {
             Ok(Some(sample)) => notice.detector.update(sample),
             Ok(None) => (),
             Err(_) => notice.detector.clear(), // Optional data must never fail selfdrived.
@@ -90,7 +92,7 @@ impl Notice {
     fn read_sample(
         &mut self,
         state: &State,
-        wheel: f32,
+        cs: car_state::Reader<'_>,
         replay: bool,
     ) -> Result<Option<Sample>, Error> {
         let now = self.now;
@@ -149,13 +151,22 @@ impl Notice {
         if yaw.len() <= 16 || speed.len() <= 16 {
             return Err(Error::Contract("incomplete steering forecast"));
         }
+        // The turn the model was asked for. Lane changes are not turns.
+        let turn = match model.get_meta()?.get_desire() {
+            Ok(Desire::TurnLeft) => 1.0,
+            Ok(Desire::TurnRight) => -1.0,
+            _ => 0.0,
+        };
         let points = [10, 12, 14, 16].map(|i| (yaw.get(i), speed.get(i)));
         Ok(Some(Sample {
             stamp: model_topic.log_mono_time as f64 * 1e-9,
             request,
             output,
-            wheel,
+            wheel: cs.get_steering_angle_deg(),
             forecast: predicts_limit(request, points),
+            turn,
+            kph: cs.get_v_ego() * 3.6,
+            pressed: cs.get_steering_pressed(),
         }))
     }
 
@@ -243,6 +254,7 @@ mod tests {
                 output: -84.,
                 wheel: -80.,
                 forecast: true,
+                ..Sample::default()
             });
         }
         n
@@ -311,6 +323,7 @@ mod tests {
                 output: -175.,
                 wheel: -160.,
                 forecast: false,
+                ..Sample::default()
             });
             let mut out = msg.init_root::<selfdrive_state::Builder<'_>>();
             n.publish(&mut out, &Alert::default(), &language);

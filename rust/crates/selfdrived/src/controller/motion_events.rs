@@ -1,4 +1,4 @@
-use super::{effects::Effects, views::Views, Controller, Error};
+use super::{effects::Effects, steering_notice::LIMIT_DEG, views::Views, Controller, Error};
 use openpilot_cereal::{
     car_capnp::car_state,
     log_capnp::{self, onroad_event::EventName as E},
@@ -41,6 +41,43 @@ pub(super) fn lateral_flags(
     })
 }
 impl Controller {
+    /// IONIQ 5 PE only: is the car really failing to follow? `saturated` starts
+    /// at a 3 deg lag, which every ordinary turn has (at most 11.1 deg in the
+    /// four "Take Control" warnings of drives 68 and 6b, all of them false).
+    /// 20 deg alone would stay silent at 80 km/h with 1.5 m/s² missing, hence
+    /// the lateral acceleration. Call it on every tick; it counts the 0.5 s.
+    fn steering_falls_short(
+        &mut self,
+        wheel: f32,
+        accel_gap: f64,
+        state: &State,
+    ) -> Result<bool, Error> {
+        if !self.config.ioniq5_pe_angle {
+            return Ok(true);
+        }
+        let (control, output) = (state.topic("carControl")?, state.topic("carOutput")?);
+        // Unknown angles must not silence the warning.
+        if !control.valid || !output.valid {
+            return Ok(true);
+        }
+        let request = Views { state }
+            .control()?
+            .get_actuators()?
+            .get_steering_angle_deg();
+        let log_capnp::event::Which::CarOutput(output) = output.event()?.which()? else {
+            return Err(Error::Contract("topic/event union mismatch"));
+        };
+        let sent = output?.get_actuators_output()?.get_steering_angle_deg();
+        let apart = (sent - wheel).abs() >= 20.0 || accel_gap >= 1.0;
+        self.steering_apart = if apart {
+            self.steering_apart.saturating_add(1)
+        } else {
+            0
+        };
+        let capped = request.abs() > LIMIT_DEG + 0.5 && request.signum() * sent >= LIMIT_DEG - 0.01;
+        Ok(capped || self.steering_apart >= 50)
+    }
+
     pub(super) fn motion_events(
         &mut self,
         cs: car_state::Reader<'_>,
@@ -98,6 +135,10 @@ impl Controller {
         let recent = (state.frame() - self.last_steering_pressed_frame) as f64 * 0.01 < 2.0;
         let controls = views.controls()?;
         let (active, saturated) = lateral_flags(controls)?;
+        let accel_gap = f64::from(controls.get_desired_curvature() - controls.get_curvature())
+            .abs()
+            * f64::from(cs.get_v_ego()).powi(2);
+        let short = self.steering_falls_short(cs.get_steering_angle_deg(), accel_gap, state)?;
         if active && !recent && !self.config.not_car {
             let speed = if cs.get_v_ego() < 0.3 {
                 0.3
@@ -113,7 +154,7 @@ impl Controller {
             }
             let undershooting = desired.abs() / denominator > 1.2;
             let turning = desired.abs() > 1.0;
-            if undershooting && turning && saturated {
+            if undershooting && turning && saturated && short {
                 self.events.add(E::SteerSaturated, false);
             }
         }

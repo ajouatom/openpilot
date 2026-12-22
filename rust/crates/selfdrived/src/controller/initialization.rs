@@ -94,6 +94,7 @@ impl Controller {
             impact_detector: crate::impact_detector::ImpactDetector::default(),
             radar_warning: crate::radar_only_warning::Warning::default(),
             steering_notice: Default::default(),
+            steering_apart: 0,
             initialized: false,
             enabled: false,
             active: false,

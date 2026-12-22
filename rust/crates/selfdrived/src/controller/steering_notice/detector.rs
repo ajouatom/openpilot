@@ -1,8 +1,18 @@
 //! Display-only IONIQ 5 PE advisory. Times are monotonic seconds. Advance
 //! dwell timers on distinct model messages, not 100 Hz repeats of one forecast.
 
-const LIMIT_DEG: f32 = 175.0;
-const REARM_S: f64 = 6.0;
+use std::collections::VecDeque;
+
+pub(in crate::controller) const LIMIT_DEG: f32 = 175.0;
+// Quiet period of each cue, indexed by `Cue`. The two reversals of 12-21 E06
+// were 2.75 s apart and the driver needed both, so that cue has a short one.
+const REARM_S: [f64; 3] = [6.0, 6.0, 2.0];
+// A turn request that swings to the other side: >= 10 deg each way within
+// 1.5 s at <= 25 km/h. Drives 68 and 6b: the four real reversals only. At 30
+// km/h a normal turn end (68 756.59) would sound too.
+const REVERSAL_DEG: f32 = 10.0;
+const REVERSAL_S: f64 = 1.5;
+const REVERSAL_KPH: f32 = 25.0;
 pub(super) const MAX_GAP_S: f64 = 0.105;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,12 +23,26 @@ pub(super) enum Stage {
 }
 
 #[derive(Clone, Copy)]
+enum Cue {
+    /// The limit is coming.
+    Early,
+    /// Held at the limit, short of the request.
+    Needed,
+    /// The request swung away from the turn the driver asked for.
+    Reversal,
+}
+
+#[derive(Clone, Copy, Default)]
 pub(super) struct Sample {
     pub stamp: f64,
     pub request: f32,
     pub output: f32,
     pub wheel: f32,
     pub forecast: bool,
+    /// The turn asked of the model: 1 left, -1 right, 0 none.
+    pub turn: f32,
+    pub kph: f32,
+    pub pressed: bool,
 }
 
 #[derive(Default)]
@@ -46,7 +70,9 @@ struct Turn {
     limited_until: f64,
     wheel: Option<(f64, f32)>,
     settled: Dwell,
-    prompt_due: bool,
+    reversal: Dwell,
+    reversed_until: f64,
+    prompt_due: Option<Cue>,
     sound_until: f64,
 }
 
@@ -54,8 +80,14 @@ struct Turn {
 pub(super) struct Detector {
     previous: Option<f64>,
     last_pressed: Option<f64>,
-    last_prompt: [Option<f64>; 2],
+    /// Last published prompt by cue, then by request direction.
+    last_prompt: [[Option<f64>; 2]; 3],
     turn: Turn,
+    /// Wheel angles of the last 0.2 s, left positive.
+    wheels: VecDeque<(f64, f32)>,
+    /// The turn side the request last reached, and when. Both this and the
+    /// quiet periods outlive a dropped frame; 1.5 s bounds it.
+    toward: Option<(f32, f64)>,
     pub stage: Option<Stage>,
 }
 
@@ -88,15 +120,19 @@ impl Detector {
     }
 
     pub fn mute(&mut self) {
-        self.turn.prompt_due = false;
+        self.turn.prompt_due = None;
         self.turn.sound_until = 0.0;
     }
 
     // Only called after the current alert has yielded the output slot.
     pub fn publish_prompt(&mut self, now: f64) -> bool {
-        if self.turn.prompt_due {
-            self.turn.prompt_due = false;
-            self.last_prompt[usize::from(self.turn.direction > 0.0)] = Some(now);
+        if let Some(cue) = self.turn.prompt_due.take() {
+            let side = usize::from(self.turn.direction > 0.0);
+            self.last_prompt[cue as usize][side] = Some(now);
+            if matches!(cue, Cue::Needed) {
+                // "Steer manually" also stands for the milder pre-chime.
+                self.last_prompt[Cue::Early as usize][side] = Some(now);
+            }
             // Let 20 Hz soundd sample even a one-frame cue without holding the red text.
             self.turn.sound_until = now + 0.20;
         }
@@ -110,6 +146,9 @@ impl Detector {
             output,
             wheel,
             forecast,
+            turn: asked,
+            kph,
+            pressed,
         } = sample;
         if ![request, output, wheel].iter().all(|x| x.is_finite()) || !t.is_finite() || t <= 0.0 {
             self.clear();
@@ -131,6 +170,29 @@ impl Detector {
                 ..Turn::default()
             };
         }
+        self.wheels.push_back((t, wheel));
+        while self
+            .wheels
+            .front()
+            .is_some_and(|&(past, _)| past > t || t - past > 0.202)
+        {
+            self.wheels.pop_front();
+        }
+        // A wheel swinging back out of a turn cannot be nearing its limit.
+        let approaching = self
+            .wheels
+            .front()
+            .is_none_or(|&(_, past)| sign * (wheel - past) >= 0.0);
+        if asked != 0.0 && request * asked >= REVERSAL_DEG {
+            self.toward = Some((asked, t));
+        }
+        let reversing = asked != 0.0
+            && request * asked <= -REVERSAL_DEG
+            && kph <= REVERSAL_KPH
+            && !pressed
+            && self
+                .toward
+                .is_some_and(|(side, past)| side == asked && t - past <= REVERSAL_S);
         let turn = &mut self.turn;
         let demand = request.abs();
         let actual = sign * wheel;
@@ -139,7 +201,12 @@ impl Detector {
         let quiet = self.last_pressed.is_none_or(|last| t - last >= 0.5);
         let early = turn.early.held(
             t,
-            forecast && demand > 60.0 && sign * output > 0.0 && in_warning_range && quiet,
+            forecast
+                && demand > 60.0
+                && sign * output > 0.0
+                && in_warning_range
+                && quiet
+                && approaching,
             0.20,
         );
         // Some cars report zero steeringRateDeg even while the wheel is moving.
@@ -156,18 +223,41 @@ impl Detector {
         if turn.limited.held(t, capped, 0.20) {
             turn.limited_until = t + 0.20;
         }
-        // Extend the quiet period only for a cue that was actually published.
-        turn.prompt_due = early || needed;
-        if turn.prompt_due {
-            let last = &mut self.last_prompt[usize::from(sign > 0.0)];
-            if last.is_some_and(|past| t - past <= REARM_S) {
-                *last = Some(t);
-                turn.prompt_due = false;
+        let reversal = turn.reversal.held(t, reversing, 0.10);
+        if reversal {
+            turn.reversed_until = t + 0.20;
+        }
+        let reversed = t < turn.reversed_until;
+        turn.prompt_due = if reversal {
+            Some(Cue::Reversal)
+        } else if needed {
+            Some(Cue::Needed)
+        } else if early {
+            Some(Cue::Early)
+        } else {
+            None
+        };
+        if let Some(cue) = turn.prompt_due {
+            let quiet_since = |last: Option<f64>, cue: Cue| {
+                last.is_some_and(|past| t - past <= REARM_S[cue as usize])
+            };
+            let side = usize::from(sign > 0.0);
+            if quiet_since(self.last_prompt[cue as usize][side], cue) {
+                turn.prompt_due = None;
+                // While a limit cue lasts, its quiet period starts over. A
+                // reversal lasts under 1.5 s and the next one must be heard.
+                if !matches!(cue, Cue::Reversal) {
+                    self.last_prompt[cue as usize][side] = Some(t);
+                }
             }
-        } else if !in_warning_range {
+            let early = &mut self.last_prompt[Cue::Early as usize][side];
+            if matches!(cue, Cue::Needed) && quiet_since(*early, Cue::Early) {
+                *early = Some(t);
+            }
+        } else if !in_warning_range && !reversed {
             turn.sound_until = 0.0;
         }
-        self.stage = if needed {
+        self.stage = if needed || reversed {
             Some(Stage::Needed)
         } else if t < turn.limited_until {
             Some(Stage::Reached)
@@ -190,6 +280,7 @@ mod tests {
             output,
             wheel,
             forecast,
+            ..Sample::default()
         }
     }
 
@@ -205,7 +296,8 @@ mod tests {
     }
 
     #[test]
-    fn right_turn_early_chime_then_text_only_when_shortfall_persists() {
+    fn right_turn_early_chime_then_one_manual_prompt_while_shortfall_persists() {
+        // Drive 6b 163.27 then 165.17: the chime used to mute the prompt.
         let mut d = Detector::default();
         for i in 0..=4 {
             let p = frame(i, -85., -75., -62., true);
@@ -213,11 +305,12 @@ mod tests {
             assert_eq!(d.publish_prompt(p.stamp), i == 4);
             assert_eq!(d.stage, (i >= 3).then_some(Stage::Expected));
         }
-        for i in 5..=60 {
+        for i in 5..=200 {
             let p = frame(i, -270., -175., -175., true);
             d.update(p);
-            if i >= 9 {
-                assert!(!d.publish_prompt(p.stamp));
+            let playing = d.publish_prompt(p.stamp);
+            if i >= 9 && i != 17 {
+                assert_eq!(playing, (13..17).contains(&i));
             }
             if i == 9 {
                 assert_eq!(d.stage, Some(Stage::Reached));
@@ -372,5 +465,105 @@ mod tests {
         assert_eq!(d.stage, Some(Stage::Reached));
         assert!(d.publish_prompt(10.5));
         assert!(!d.publish_prompt(10.61));
+    }
+
+    #[test]
+    fn a_reversed_turn_request_prompts_each_time() {
+        // Drive 68 713.22 and 715.96 (E06), mirrored for a left turn.
+        for side in [-1., 1.] {
+            let mut d = Detector::default();
+            let mut heard = Vec::new();
+            for i in 0..=90 {
+                let request = match i {
+                    0..=9 | 50..=59 => 29.,
+                    10..=30 | 60..=90 => -20.,
+                    _ => 0.,
+                } * side;
+                let p = Sample {
+                    turn: side,
+                    kph: 15.,
+                    ..frame(i, request, request, 7.6 * side, false)
+                };
+                d.update(p);
+                let was = d.turn.prompt_due.is_some();
+                if d.publish_prompt(p.stamp) && was {
+                    heard.push(i);
+                    assert_eq!(d.stage, Some(Stage::Needed));
+                }
+            }
+            assert_eq!(heard, [12, 62]);
+            // Older than 1.5 s, the first side no longer counts.
+            assert_eq!(d.stage, Some(Stage::Needed));
+            for i in 91..=95 {
+                d.update(Sample {
+                    turn: side,
+                    kph: 15.,
+                    ..frame(i, -20. * side, -20. * side, 0., false)
+                });
+            }
+            assert_eq!(d.stage, None);
+        }
+    }
+
+    #[test]
+    fn reversal_needs_the_turn_low_speed_free_hands_and_ten_degrees() {
+        let stage = |turn: f32, kph: f32, pressed: bool, first: f32, then: f32| {
+            let mut d = Detector::default();
+            for i in 0..=12 {
+                let request = if i < 5 { first } else { then };
+                d.update(Sample {
+                    turn,
+                    kph,
+                    pressed,
+                    ..frame(i, request, request, 0., false)
+                });
+            }
+            d.stage
+        };
+        assert_eq!(stage(-1., 25., false, -10., 10.), Some(Stage::Needed));
+        for (turn, kph, pressed, first, then) in [
+            (0., 25., false, -10., 10.),   // no turn: a lane change or a bend
+            (1., 25., false, -10., 10.),   // straightening toward the turn
+            (-1., 25.1, false, -10., 10.), // 68 756.59 at 25 to 30 km/h
+            (-1., 25., true, -10., 10.),
+            (-1., 25., false, -9.9, 10.),
+            (-1., 25., false, -10., 9.9),
+        ] {
+            assert_eq!(stage(turn, kph, pressed, first, then), None);
+        }
+    }
+
+    #[test]
+    fn a_reversal_hidden_by_another_alert_sounds_once_the_slot_is_free() {
+        // Drive 68 2441.80: the signal slow-down alert owned the slot.
+        let mut d = Detector::default();
+        for i in 0..=14 {
+            let request = if i < 5 { -14. } else { 12. };
+            let p = Sample {
+                turn: -1.,
+                kph: 22.,
+                ..frame(i, request, request, -3.7, false)
+            };
+            d.update(p);
+            if i < 10 {
+                d.mute();
+            } else {
+                assert_eq!(d.publish_prompt(p.stamp), i < 14);
+            }
+        }
+    }
+
+    #[test]
+    fn no_pre_chime_while_the_wheel_returns_from_the_turn() {
+        // Drive 68 729.48: forecast at the limit, wheel falling 88 deg/s.
+        for step in [-4.4, -0.1] {
+            let mut d = Detector::default();
+            for i in 0..=20 {
+                let p = frame(i, 85., 75., 150. + step * i as f32, true);
+                d.update(p);
+                assert!(!d.publish_prompt(p.stamp));
+            }
+            assert_eq!(d.stage, Some(Stage::Expected));
+        }
     }
 }

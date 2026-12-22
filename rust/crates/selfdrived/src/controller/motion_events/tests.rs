@@ -334,3 +334,100 @@ fn system_ready_is_suppressed_in_replay_simulation_passive_and_no_entry() {
         assert!(!c.system_ready_alerted, "gate {gate}");
     }
 }
+
+fn following_state(request: f32, output: f32, wanted: f32, actual: f32) -> State {
+    let names = [
+        "modelV2",
+        "longitudinalPlan",
+        "controlsState",
+        "carControl",
+        "carOutput",
+        "livePose",
+        "liveParameters",
+    ];
+    let packets = [0, 1, 2, 3, 4].map(|index| {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<log_capnp::event::Builder<'_>>();
+        event.set_valid(true);
+        event.set_log_mono_time(1);
+        match index {
+            0 => event
+                .init_model_v2()
+                .init_action()
+                .set_desired_curvature(wanted),
+            1 => event.init_longitudinal_plan().set_fcw(false),
+            2 => {
+                let mut controls = event.init_controls_state();
+                controls.set_curvature(actual);
+                controls.set_desired_curvature(wanted);
+                let mut angle = controls.init_lateral_control_state().init_angle_state();
+                angle.set_active(true);
+                angle.set_saturated(true);
+            }
+            3 => event
+                .init_car_control()
+                .init_actuators()
+                .set_steering_angle_deg(request),
+            _ => event
+                .init_car_output()
+                .init_actuators_output()
+                .set_steering_angle_deg(output),
+        }
+        capnp::serialize::write_message_to_words(&message)
+    });
+    let mut state = State::new(&names, Options::default()).unwrap();
+    state.update(0.0, &packets).unwrap();
+    advance(&mut state, 300);
+    state
+}
+
+/// Ticks until the first "Take Control" warning, over one second.
+fn warned_after(pe: bool, kph: f32, wheel: f32, state: &State) -> Option<usize> {
+    let (mut c, mut p, _, mut car) = fixture();
+    c.config.ioniq5_pe_angle = pe;
+    c.mode.simulation = true;
+    let mut cs = car.get_root::<car_state::Builder<'_>>().unwrap();
+    cs.set_v_ego(kph / 3.6);
+    cs.set_steering_angle_deg(wheel);
+    (1..=100).find(|_| {
+        c.events.clear();
+        c.motion_events(car.get_root_as_reader().unwrap(), state, &mut p)
+            .unwrap();
+        c.events.names().contains(&E::SteerSaturated)
+    })
+}
+
+#[test]
+fn take_control_needs_a_car_that_really_fails_to_follow() {
+    // Drive 68 299.23: 3 deg over the threshold, 11 deg of lag in a normal turn.
+    let lag = following_state(-111., -110., 0.018, 0.0145);
+    assert_eq!(warned_after(true, 30., -99., &lag), None);
+    // Other cars keep their warning.
+    assert_eq!(warned_after(false, 30., -99., &lag), Some(1));
+    // At the 175 deg cap on either side the car cannot give more.
+    for side in [-1., 1.] {
+        let cap = following_state(side * 178., side * 175., -side * 0.06, -side * 0.045);
+        assert_eq!(warned_after(true, 20., side * 165., &cap), Some(1));
+    }
+    // The wheel is stuck 20 deg away for 0.5 s.
+    let stuck = following_state(60., 60., -0.02, -0.013);
+    assert_eq!(warned_after(true, 30., 40., &stuck), Some(50));
+    assert_eq!(warned_after(true, 30., 40.1, &stuck), None);
+    // 100 km/h: 10 deg of wheel is already 1.2 m/s² of missing turn.
+    let fast = following_state(16., 16., -0.0026, -0.001);
+    assert_eq!(warned_after(true, 100., 6., &fast), Some(50));
+}
+
+#[test]
+fn unknown_steering_angles_keep_the_take_control_warning() {
+    let mut state = following_state(-111., -110., 0.018, 0.0145);
+    let mut message = capnp::message::Builder::new_default();
+    let mut event = message.init_root::<log_capnp::event::Builder<'_>>();
+    event.set_valid(false);
+    event.set_log_mono_time(2);
+    event.init_car_output();
+    state
+        .update(3.01, &[capnp::serialize::write_message_to_words(&message)])
+        .unwrap();
+    assert_eq!(warned_after(true, 30., -99., &state), Some(1));
+}
