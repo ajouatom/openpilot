@@ -63,7 +63,7 @@ async function exercise(cwd, port, signal) {
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
     // Standalone preflight has no device storage configured.
-    const detached = ['create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
+    const detached = ['navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
       'update_setting', 'update_setting_unit',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
@@ -75,6 +75,14 @@ async function exercise(cwd, port, signal) {
       'commit_history', 'apply_update', 'submit_update', 'update_policy', 'save_update_policy'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
+    // The Android probe detects the product even before a source is attached.
+    const navi = await request('/api/carrot_navi/capabilities');
+    assert.equal(navi.status, 200);
+    const capabilities = await navi.text();
+    assert.ok(Buffer.byteLength(capabilities) <= 16 * 1024);
+    assert.equal(JSON.parse(capabilities).feature, 'carrotNavi');
+    assert.equal(JSON.parse(capabilities).ok, true);
+    assert.equal((await request('/api/v1/navi/status')).status, 503);
     const snapshot = await request('/api/v1/settings/snapshot');
     assert.equal(snapshot.status, 200);
     assert.equal(snapshot.headers.get('cache-control'), 'no-store');
@@ -105,6 +113,10 @@ async function exercise(cwd, port, signal) {
     assert.deepEqual((await jobs.json()).jobs, []);
     checkId(jobs);
     if (bundle) {
+      const entry = await (await request('/')).text();
+      assert.ok(Buffer.byteLength(entry) <= 64 * 1024);
+      assert.match(entry, /<title>CarrotPilot<\/title>/);
+      assert.ok(entry.includes('carrotAssetManifest'));
       for (const [path, file] of [['/settings', 'index.html'], ['/intro', 'intro.html']]) {
         const res = await request(path);
         assert.equal(res.status, 200);

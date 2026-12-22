@@ -35,7 +35,7 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["process", "thread", "time"] }
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "io-util"] }
 
 [dev-dependencies]
 futures-util = { version = "0.3", features = ["sink"] }

@@ -72,15 +72,14 @@ impl Params {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Directory;
     use std::fs;
 
     #[test]
     fn backup_uses_defaults_without_writing_or_exporting_exclusions() {
-        let root =
-            std::env::temp_dir().join(format!("carrot-backup-{:016x}", getrandom::u64().unwrap()));
+        let prefix = format!("carrot-backup-{:016x}", getrandom::u64().unwrap());
+        let root = std::env::temp_dir().join(&prefix);
         fs::create_dir(&root).unwrap();
-        let params = Params(Directory::open(&root).unwrap());
+        let params = Params::open(&std::env::temp_dir(), &prefix).unwrap();
         assert!(
             BACKUP_FIELDS
                 .windows(2)

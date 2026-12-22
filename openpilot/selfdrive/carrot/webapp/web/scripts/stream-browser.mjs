@@ -2,16 +2,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { verifyNavi } from './navi-browser.mjs';
 import { startRoad } from './road-browser.mjs';
 import { chromium } from 'playwright-core';
 import { stageStatic } from '../../deploy/static.mjs';
 import { labels } from '../apps/web/src/device/system/labels.ts';
 
-const [publisher, collector, host] = process.argv.slice(2).map(path => resolve(path));
+const [publisher, collector, host, naviPublisher, naviCollector] = process.argv.slice(2).map(path => resolve(path));
 const prefix = process.env.OPENPILOT_PREFIX;
 assert.match(prefix, /^cw-test-[A-Za-z0-9]+$/);
 delete process.env.OPENPILOT_PREFIX;
@@ -32,9 +33,9 @@ function launch(file, args = [], env = process.env) {
   return { child, read };
 }
 
-async function attach() {
+async function attach(binary = collector) {
   // The receiver alone ignores late notifications during queue detach.
-  const reader = launch('bash', ['-c', 'trap "" USR2; exec "$1"', 'collector', collector], queueEnv);
+  const reader = launch('bash', ['-c', 'trap "" USR2; exec "$1"', 'collector', binary], queueEnv);
   assert.equal(await reader.read(), 'ready');
   return async (crash = false) => {
     const done = once(reader.child, 'exit', { signal: AbortSignal.timeout(5000) });
@@ -49,6 +50,7 @@ const road = await startRoad();
 let browser;
 try {
   mkdirSync(join(cwd, 'params/d'), { recursive: true });
+  mkdirSync(join(cwd, 'data/state'), { recursive: true });
   stageStatic(cwd);
   const server = join(cwd, 'stream_host');
   copyFileSync(host, server);
@@ -181,6 +183,16 @@ try {
   await road.verify(browser, base, publishing);
   await detach();
   assert.equal(await send('slots'), '0 0 0 0 0');
+  writeFileSync(join(cwd, 'data/state/web_settings.json'), JSON.stringify({
+    carrot_navi_horizontal_mode: 'split', carrot_navi_vertical_mode: 'split',
+  }));
+  const { read: sendNavi } = launch(naviPublisher, [], queueEnv);
+  assert.equal(await sendNavi(), 'ready');
+  const detachNavi = await attach(naviCollector);
+  await verifyNavi(browser, base, sendNavi, active => {
+    writeFileSync(join(cwd, 'params/d/ClusterHud'), active ? '1' : '0');
+  });
+  await detachNavi();
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
   console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 5 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');

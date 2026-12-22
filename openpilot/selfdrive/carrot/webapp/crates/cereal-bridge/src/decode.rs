@@ -265,13 +265,20 @@ fn calibration_value(calibration: live_calibration_data::Reader<'_>) -> Result<V
     })
 }
 
-pub(super) fn read_frame(mut bytes: &[u8]) -> Result<Reader<impl ReaderSegments>, DecodeError> {
-    if bytes.len() > MAX_FRAME_BYTES {
+pub(super) fn read_frame(bytes: &[u8]) -> Result<Reader<impl ReaderSegments>, DecodeError> {
+    read_bounded_frame(bytes, MAX_FRAME_BYTES)
+}
+
+pub(super) fn read_bounded_frame(
+    mut bytes: &[u8],
+    limit: usize,
+) -> Result<Reader<impl ReaderSegments>, DecodeError> {
+    if bytes.len() > limit {
         return Err(DecodeError::TooLarge);
     }
     let options = ReaderOptions {
         // Validate the entire tree once before visiting the selected payload.
-        traversal_limit_in_words: Some(2 * MAX_FRAME_BYTES / 8),
+        traversal_limit_in_words: Some(2 * limit / 8),
         nesting_limit: 16,
     };
     let message = read_message_from_flat_slice(&mut bytes, options)?;

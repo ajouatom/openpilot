@@ -3,6 +3,7 @@ mod backup;
 mod drive;
 mod job_routes;
 mod models;
+mod navi;
 mod preferences;
 mod settings;
 mod static_files;
@@ -22,6 +23,8 @@ pub use drive::DriveRelay;
 use drive::*;
 use job_routes::*;
 use models::*;
+pub use navi::NaviHub;
+use navi::*;
 use preferences::*;
 pub use settings::SettingsRoot;
 use settings::*;
@@ -69,6 +72,7 @@ async fn capabilities(
     Extension(source): Extension<SettingsSource>,
     Extension(jobs): Extension<JobStore>,
     Extension(drive): Extension<Option<DriveRelay>>,
+    Extension(navi): Extension<Option<NaviHub>>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
@@ -84,6 +88,7 @@ async fn capabilities(
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
+                NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
                 _ => true,
             })
             .filter(|(path, name)| source.supports(path, name))
@@ -199,6 +204,8 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if $path == NAVI_DIAGNOSTIC {
+                    route.layer(DefaultBodyLimit::max(navi::DIAGNOSTIC_LIMIT))
                 } else if $path == DRIVE_STREAM {
                     route.layer(DefaultBodyLimit::max(drive::MAX_SIGNAL))
                 } else if matches!($path, BACKUP_PREVIEW | BACKUP_RESTORE | INTRO_COMPLETE) {
@@ -215,6 +222,10 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
+    get NAVI_STATE => navi_state: Stream,
+    get NAVI_MEDIA => navi_media: Stream,
+    get NAVI_STATUS => navi_status: Read,
+    post NAVI_DIAGNOSTIC => navi_diagnostic: Maintenance,
     get SETTINGS => settings_snapshot: Read,
     get INTRO_STATE => intro_state: Read,
     post INTRO_COMPLETE => complete_intro: Maintenance,
@@ -284,8 +295,7 @@ pub fn router_with_services(
         PreferencesRoot::new(data_root, false),
         source,
         telemetry,
-        None,
-        None,
+        VideoSources::default(),
     )
 }
 
@@ -305,6 +315,7 @@ pub struct HostSources {
     pub vision: Option<VisionRelay>,
     /// SDP negotiation with the separately managed road-camera service.
     pub drive: Option<DriveRelay>,
+    pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
     pub models: Option<carrot_platform::models::ModelFiles>,
     pub write_models: bool,
@@ -370,11 +381,21 @@ pub fn router_with_maintenance(
             PreferencesRoot::new(data_root, sources.write_preferences),
             source,
             telemetry,
-            sources.vision,
-            sources.drive,
+            VideoSources {
+                vision: sources.vision,
+                drive: sources.drive,
+                navi: sources.navi,
+            },
         ),
         automatic,
     )
+}
+
+#[derive(Default)]
+struct VideoSources {
+    vision: Option<VisionRelay>,
+    drive: Option<DriveRelay>,
+    navi: Option<NaviHub>,
 }
 
 fn assemble(
@@ -383,8 +404,7 @@ fn assemble(
     preferences: PreferencesRoot,
     source: SettingsSource,
     telemetry: crate::telemetry::Telemetry,
-    vision: Option<VisionRelay>,
-    drive: Option<DriveRelay>,
+    video: VideoSources,
 ) -> Router {
     api(access.clone())
         // Android WebFiles recognizes this exact, query-free attachment path.
@@ -393,11 +413,13 @@ fn assemble(
             access.guard(Policy::Read, get(download_backup)),
         )
         .layer(DefaultBodyLimit::max(4096))
-        .merge(vision::routes(&access, vision))
+        .merge(vision::routes(&access, video.vision))
+        .merge(navi::legacy_routes(&access))
         .merge(static_files::routes(&access))
         .layer(Extension(preferences))
         .layer(Extension(source))
-        .layer(Extension(drive))
+        .layer(Extension(video.drive))
+        .layer(Extension(video.navi))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

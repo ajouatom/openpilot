@@ -8,6 +8,7 @@ use std::path::Path;
 
 mod backup;
 mod brightness;
+mod navi;
 mod popular;
 mod stock_info;
 pub use stock_info::TrainingGuide;
@@ -80,8 +81,9 @@ fn vehicle_from_cp(bytes: &[u8]) -> Option<(String, bool, String)> {
     })
 }
 
-/// A single Params namespace. Reopen if the prefix is switched to a new directory.
-pub struct Params(Directory);
+/// A pinned Params namespace and its root (for native locking and staging).
+/// Reopen if the prefix is switched to a new directory.
+pub struct Params(Directory, Directory);
 
 impl Params {
     /// Supply the Params root and OPENPILOT_PREFIX (normally "d").
@@ -103,7 +105,7 @@ impl Params {
             Err(Errno::INVAL) => directory.child(Path::new(prefix))?,
             Err(error) => return Err(error.into()),
         };
-        Ok(Self(namespace))
+        Ok(Self(namespace, Directory(directory.0.try_clone()?)))
     }
 
     fn value_with_metadata(

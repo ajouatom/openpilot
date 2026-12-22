@@ -25,7 +25,7 @@ const MAX_ASSETS: usize = 128;
 const HTML: &str = "text/html; charset=utf-8";
 const REVALIDATE: &str = "no-cache";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-const CSP: &str = "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CSP: &str = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 // Keep these entry points aligned with the device router. Never use a global
 // SPA fallback: unsupported APIs, files and menu paths must stay JSON errors.

@@ -13,17 +13,24 @@ schema!(deprecated_capnp);
 schema!(log_capnp);
 
 pub const MAX_FRAME_BYTES: usize = 512 * 1024;
+// Carrot Navi wire limits. Ordinary sensor snapshots keep the smaller bound.
+pub const MAX_NAVI_MEDIA_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_NAVI_IMAGE_BYTES: usize = 1024 * 1024;
 
 mod calibration;
 mod decode;
 #[cfg(feature = "native")]
 #[allow(unsafe_code)]
 mod native;
+#[cfg(feature = "native")]
+mod navi;
 
 pub use calibration::{Calibration, parse_calibration};
 pub use decode::{DecodeError, Sample, Service, Value, decode};
 #[cfg(feature = "native")]
 pub use native::{Poll, ReadError, Subscription};
+#[cfg(feature = "native")]
+pub use navi::{NaviMetadata, NaviService, NaviSubscription};
 
 /// One decoded observation per private datagram. Neither handles nor raw cereal
 /// frames cross into the HTTP process. The receiver checks the boot timestamps.

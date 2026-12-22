@@ -13,6 +13,7 @@ import type { DeviceStream } from '../stream';
 import { driveLabels } from './labels';
 import type { createLayout } from './layout';
 import { createRoad } from './road';
+import { createNavi } from './navi/session';
 import { Pane } from './Pane';
 import '../../pages/drive/drive-page.css';
 import './drive.css';
@@ -31,12 +32,14 @@ export function DriveView(props: {
   const prefs = () => preferenceLabels[props.locale];
   const [orientation, setOrientation] = createSignal(orientationForSize(window.innerWidth, window.innerHeight));
   const canWatch = () => supportsFeature(props.features, 'create_drive_stream');
-  const road = createRoad(props.stream, () => {
-    if (!canWatch()) return false;
+  const canNavigate = () => supportsFeature(props.features, 'navi_state') && supportsFeature(props.features, 'navi_media');
+  function shows(content: 'vision' | 'navigation') {
     const view = layout.settings().layouts[orientation()];
-    return (view.mode !== 'area_2' && view.area1 === 'vision')
-      || (view.mode !== 'area_1' && view.area2 === 'vision');
-  });
+    return (view.mode !== 'area_2' && view.area1 === content)
+      || (view.mode !== 'area_1' && view.area2 === content);
+  }
+  const road = createRoad(props.stream, () => canWatch() && shows('vision'));
+  const navi = createNavi(() => canNavigate() && shows('navigation'));
   const [panel, setPanel] = createSignal<'layout' | 'sound'>();
   const close = () => setPanel(undefined);
   const [fullscreen, setFullscreen] = createSignal(false);
@@ -57,11 +60,13 @@ export function DriveView(props: {
       <DriveSurface layouts={layout.settings().layouts} onRatio={layout.resize} ratioDisabled={layout.disabled()}
         onOrientationChange={setOrientation} dividerLabel={t().driveDividerLabel}
         expandLabel={t().liveExpandDrive} restoreLabel={t().liveRestoreDrive}
-        ambientActive={view => road.status() !== 'live' || view.mode === 'split'}
+        ambientActive={view => view.mode === 'split'
+          ? !navi.playing() || road.status() !== 'live' : !navi.playing() && road.status() !== 'live'}
         fullscreen={fullscreen()} onFullscreenChange={setFullscreen}
         renderPane={content =>
           <Pane content={content()} stream={props.stream} locale={props.locale} hud={layout.settings().hudVisible}
-            road={canWatch() ? road : undefined} display={source.data()?.vision_display_mode} />
+            road={canWatch() ? road : undefined} navi={canNavigate() ? navi : undefined}
+            display={source.data()?.vision_display_mode} />
         }>
         <Show when={!panel() && failed()}>
           <div class="device-drive__feedback" role="alert">

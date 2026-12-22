@@ -6,6 +6,8 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
 import type { DeviceStream } from '../stream';
 import { fresh } from './frame-sync';
+import type { Navi } from './navi/session';
+import { NaviPane } from './navi/NaviPane';
 import type { Road } from './road';
 import { RoadVideo } from './RoadVideo';
 import { Insights } from './Insights';
@@ -33,6 +35,7 @@ export function Pane(props: {
   stream: DeviceStream;
   hud: boolean;
   road?: Road;
+  navi?: Navi;
   display?: WebPreferences['vision_display_mode'];
 }) {
   const vision = () => props.content === 'vision';
@@ -64,30 +67,32 @@ export function Pane(props: {
     <Show when={props.content !== 'drive_insights'} fallback={
       <Insights sample={props.stream()?.states.carState} locale={props.locale} />
     }>
-      <section class="drive-pane drive-stage device-pane" aria-label={title()}
-        data-phase={live() ? 'live' : 'idle'} data-display-mode={props.display ?? 'normal'}>
-        <Show when={vision() && props.road} fallback={
-          <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
-            : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
-        }>{road => <RoadVideo road={road()} name={title()} locale={props.locale} />}</Show>
-        <Show when={vision() && props.hud && available()}>
-          <section class="drive-hud__cluster" aria-label={t().driveHudLabel}>
-            <Show when={speed() != null}>
-              <div class="drive-hud__speed-row" aria-label={t().liveSpeed} role="group">
-                <span class="drive-hud__speed-value" data-reading="speed">{speed()}</span>
-                <span class="drive-hud__speed-unit">{t().driveSpeedUnit}</span>
-              </div>
-            </Show>
-            <dl class="drive-hud__stats">
-              <Stat name="gear" label={copy().gear} value={gear()} />
-              <Stat name="cruise" label={copy().cruise} value={cruise()} unit={t().driveSpeedUnit} />
-              <Stat name="steering" label={t().liveSteering} value={reading(steering())} unit="°" />
-              <Stat name="acceleration" label={t().liveAcceleration} value={reading(acceleration())} unit="m/s²" />
-              <Stat name="curvature" label={copy().curvature} value={curvature() == null ? undefined : precise()(curvature()!)} unit="m⁻¹" />
-            </dl>
-          </section>
-        </Show>
-      </section>
+      <Show when={props.content === 'navigation' && props.navi} fallback={
+        <section class="drive-pane drive-stage device-pane" aria-label={title()}
+          data-phase={live() ? 'live' : 'idle'} data-display-mode={props.display ?? 'normal'}>
+          <Show when={vision() && props.road} fallback={
+            <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
+              : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
+          }>{road => <RoadVideo road={road()} name={title()} locale={props.locale} />}</Show>
+          <Show when={vision() && props.hud && available()}>
+            <section class="drive-hud__cluster" aria-label={t().driveHudLabel}>
+              <Show when={speed() != null}>
+                <div class="drive-hud__speed-row" aria-label={t().liveSpeed} role="group">
+                  <span class="drive-hud__speed-value" data-reading="speed">{speed()}</span>
+                  <span class="drive-hud__speed-unit">{t().driveSpeedUnit}</span>
+                </div>
+              </Show>
+              <dl class="drive-hud__stats">
+                <Stat name="gear" label={copy().gear} value={gear()} />
+                <Stat name="cruise" label={copy().cruise} value={cruise()} unit={t().driveSpeedUnit} />
+                <Stat name="steering" label={t().liveSteering} value={reading(steering())} unit="°" />
+                <Stat name="acceleration" label={t().liveAcceleration} value={reading(acceleration())} unit="m/s²" />
+                <Stat name="curvature" label={copy().curvature} value={curvature() == null ? undefined : precise()(curvature()!)} unit="m⁻¹" />
+              </dl>
+            </section>
+          </Show>
+        </section>
+      }>{navi => <NaviPane name={title()} locale={props.locale} navi={navi()} />}</Show>
     </Show>
   );
 }

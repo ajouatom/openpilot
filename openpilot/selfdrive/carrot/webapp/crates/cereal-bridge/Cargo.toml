@@ -16,6 +16,10 @@ required-features = ["native"]
 name = "collector"
 required-features = ["native"]
 
+[[example]]
+name = "navi_collector"
+required-features = ["native"]
+
 [dependencies]
 capnp.workspace = true
 serde.workspace = true

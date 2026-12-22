@@ -123,6 +123,42 @@ fn incomplete_or_cancelled_bodies_leave_no_temporary_files_or_overwrites() {
 }
 
 #[test]
+fn navi_reads_cluster_mode_and_publishes_transient_requests() {
+    let root = TempRoot::new();
+    let values = root.0.join(".tmp_ABC123");
+    fs::create_dir(&values).unwrap();
+    symlink(&values, root.0.join("d")).unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    let cluster = values.join("ClusterHud");
+    assert!(params.navi_stream_allowed());
+    assert!(!cluster.exists());
+    for (raw, allowed) in [("1", false), ("0", true), ("2", true), ("bad", false)] {
+        fs::write(&cluster, raw).unwrap();
+        assert_eq!(params.navi_stream_allowed(), allowed);
+    }
+    fs::remove_file(&cluster).unwrap();
+    symlink("missing", &cluster).unwrap();
+    assert!(!params.navi_stream_allowed());
+
+    let bootstrap = values.join("CarrotNaviWebBootstrapRequest");
+    params.request_navi_bootstrap().unwrap();
+    let first = fs::read_to_string(&bootstrap).unwrap();
+    params.request_navi_bootstrap().unwrap();
+    let second = fs::read_to_string(&bootstrap).unwrap();
+    assert!(!first.is_empty() && !second.is_empty());
+    assert_ne!(first, second);
+    for active in [false, true, false] {
+        params.set_navi_hud_profile(active).unwrap();
+        assert_eq!(
+            params.setting_int("CarrotNaviHudMapProfile"),
+            Ok(i64::from(active))
+        );
+    }
+    assert!(root.0.join(".lock").is_file());
+    assert_eq!(fs::read_dir(&values).unwrap().count(), 3);
+}
+
+#[test]
 fn follows_the_native_params_directory_link_and_rereads_keys() {
     let root = TempRoot::new();
     let values = root.0.join(".tmp_ABC123");

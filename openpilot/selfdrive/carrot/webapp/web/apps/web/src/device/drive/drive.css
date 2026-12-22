@@ -75,5 +75,11 @@
 
   .device-pane .drive-empty-state {
     position: static;
+    max-width: 100%;
+  }
+
+  /* A split pane can be both short and narrow. Keep the action reachable. */
+  .device-pane .drive-empty-state__row {
+    flex-wrap: wrap;
   }
 }

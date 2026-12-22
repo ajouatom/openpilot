@@ -76,6 +76,7 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("img-src 'self' blob:;"));
+    assert!(csp.contains("media-src 'self' blob:;"));
     assert!(csp.contains("script-src 'self';") && !csp.contains("unsafe-inline"));
     for method in ["GET", "HEAD"] {
         let (headers, _) = send(&app, request(method, "/xiaoge?lang=ko&v=1"), 302).await;

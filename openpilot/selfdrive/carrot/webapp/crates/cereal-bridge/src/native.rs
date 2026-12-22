@@ -35,11 +35,21 @@ pub struct Poll {
     pub update: Option<Sample>,
 }
 
-// NonNull keeps the handle !Send + !Sync. msgq targets the opening thread.
 pub struct Subscription {
-    raw: NonNull<c_void>,
     service: Service,
+    queue: Queue,
+}
+
+// NonNull keeps the handle !Send + !Sync. msgq targets the opening thread.
+pub(super) struct Queue {
+    raw: NonNull<c_void>,
     buffer: Vec<u8>,
+}
+
+pub(super) struct Frame<'a> {
+    pub received_ns: u64,
+    pub alive: bool,
+    pub bytes: Option<&'a [u8]>,
 }
 
 impl Service {
@@ -60,27 +70,52 @@ impl Subscription {
     pub fn open(service: Service) -> Result<Self, ReadError> {
         // SAFETY: only static, NUL-terminated service names reach the native library.
         let raw = unsafe { cw_open(service.name().as_ptr(), EVENT_ID) };
-        Self::from_raw(service, raw)
+        Ok(Self {
+            service,
+            queue: Queue::from_raw(raw, MAX_FRAME_BYTES)?,
+        })
     }
 
     /// Join an existing publisher in a private cw-test- namespace on Linux x86_64.
     /// The isolated collector must handle or ignore SIGUSR2 for its whole lifetime.
     /// Only frames published after attachment are delivered, in queue order.
     pub fn attach(service: Service) -> Result<Self, ReadError> {
-        // SAFETY: the service supplies a static C string and the shim checks the schema.
-        let raw = unsafe { cw_attach(service.name().as_ptr(), EVENT_ID) };
-        Self::from_raw(service, raw)
-    }
-
-    fn from_raw(service: Service, raw: *mut c_void) -> Result<Self, ReadError> {
         Ok(Self {
-            raw: NonNull::new(raw).ok_or(ReadError::Unavailable)?,
             service,
-            buffer: vec![0; MAX_FRAME_BYTES],
+            queue: Queue::attach(service.name(), MAX_FRAME_BYTES)?,
         })
     }
 
     pub fn poll(&mut self, timeout: Duration) -> Result<Poll, ReadError> {
+        let frame = self.queue.read(timeout)?;
+        let update = frame
+            .bytes
+            .map(|bytes| decode(self.service, bytes))
+            .transpose()
+            .map_err(ReadError::Decode)?;
+        Ok(Poll {
+            received_ns: frame.received_ns,
+            alive: frame.alive,
+            update,
+        })
+    }
+}
+
+impl Queue {
+    pub(super) fn attach(name: &'static CStr, capacity: usize) -> Result<Self, ReadError> {
+        // SAFETY: the service supplies a static C string and the shim checks the schema.
+        let raw = unsafe { cw_attach(name.as_ptr(), EVENT_ID) };
+        Self::from_raw(raw, capacity)
+    }
+
+    fn from_raw(raw: *mut c_void, capacity: usize) -> Result<Self, ReadError> {
+        Ok(Self {
+            raw: NonNull::new(raw).ok_or(ReadError::Unavailable)?,
+            buffer: vec![0; capacity],
+        })
+    }
+
+    pub(super) fn read(&mut self, timeout: Duration) -> Result<Frame<'_>, ReadError> {
         if timeout > Duration::from_secs(1) {
             return Err(ReadError::TimeoutOutOfRange);
         }
@@ -98,24 +133,21 @@ impl Subscription {
                 &mut alive,
             )
         };
-        let update = match count {
+        let bytes = match count {
             0 => None,
             -2 => return Err(ReadError::Decode(DecodeError::TooLarge)),
-            n if n > 0 => {
-                let frame = self.buffer.get(..n as usize).ok_or(ReadError::Transport)?;
-                Some(decode(self.service, frame).map_err(ReadError::Decode)?)
-            }
+            n if n > 0 => Some(self.buffer.get(..n as usize).ok_or(ReadError::Transport)?),
             _ => return Err(ReadError::Transport),
         };
-        Ok(Poll {
+        Ok(Frame {
             received_ns,
             alive,
-            update,
+            bytes,
         })
     }
 }
 
-impl Drop for Subscription {
+impl Drop for Queue {
     fn drop(&mut self) {
         // SAFETY: open and attach transfer ownership to this non-cloneable guard.
         unsafe { cw_close(self.raw.as_ptr()) };

@@ -10,7 +10,7 @@ queue=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
 route=2026-01-01--00-00-00
 segment="$work/$route--0"
 mkdir "$segment"
-trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration} "$work"/{reader,replay,publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
+trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration,carrotNavi,carrotNaviMedia} "$work"/{reader,replay,publisher,navi_publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
 capnp_include=$(python3 -c 'import capnproto; print(capnproto.INCLUDE_DIR)')
 capnp_lib=$(python3 -c 'import capnproto; print(capnproto.LIB_DIR)')
 cereal="$root/openpilot/cereal"
@@ -53,9 +53,11 @@ ldd "$probe"
 if [[ ${1:-} == --with-browser ]]; then
   rm -f -- "$queue"/{carState,controlsState,deviceState}
   build_writer publisher
-  cargo build --locked -p cereal-bridge --example collector
+  build_writer navi_publisher
+  cargo build --locked -p cereal-bridge --example collector --example navi_collector
   # Build the server separately. Its dependency only includes the Rust decoder.
   cargo build --locked -p carrot-web --example stream_host
   examples="${CARGO_TARGET_DIR:-target}/debug/examples"
-  timeout 60s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/collector" "$examples/stream_host"
+  timeout 100s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/collector" "$examples/stream_host" \
+    "$work/navi_publisher" "$examples/navi_collector"
 fi
