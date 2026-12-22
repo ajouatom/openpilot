@@ -71,6 +71,8 @@ pub struct DrivingRuntime<'a> {
     recurrent: bool,
     usb: Option<UsbModel>,
     internal_dirty: bool,
+    turn: crate::turn_memory::TurnMemory,
+    cd210_queue: bool,
 }
 
 /// The internal model a bundle runs, for logs and the web status.
@@ -148,6 +150,15 @@ impl<'a> DrivingRuntime<'a> {
             recurrent: is_recurrent(bundle),
             usb: None,
             internal_dirty: false,
+            turn: Default::default(),
+            cd210_queue: crate::internal_model::identify(bundle).id
+                == crate::internal_model::CD210.id
+                && !is_recurrent(bundle)
+                && bundle.descriptor.inputs.iter().any(|i| {
+                    i.name == "desire_q"
+                        && i.shape == [100, 1, 8]
+                        && matches!(i.dtype, openpilot_model_runtime::catalog::Dtype::Float32)
+                }),
         })
     }
 
@@ -165,6 +176,7 @@ impl<'a> DrivingRuntime<'a> {
         self.input_bytes.fill(0);
         self.output_bytes.fill(0);
         self.output_values.fill(0.);
+        self.turn = Default::default();
         self.internal_dirty = false;
         Ok(())
     }
@@ -314,6 +326,45 @@ impl<'a> DrivingRuntime<'a> {
             .as_ref()
             .map_or(&self.output_bytes, |usb| usb.client.raw_output())
     }
+
+    /// Only run immediately before a native policy call. The graph shifts the
+    /// queue once, then max-pools four entries into each of its 25 input bins.
+    /// `runs`: that call reaches the policy. Returns a log event when a hold
+    /// starts or ends.
+    pub fn prepare_turn_memory(
+        &mut self,
+        inputs: &crate::bus::Inputs<'_>,
+        topics: &openpilot_messaging::state::State,
+        helper: &openpilot_desire::helper::DesireHelper,
+        now: f64,
+        runs: bool,
+        fresh: bool,
+    ) -> Result<Option<openpilot_logging::Fields>, Error> {
+        if !self.cd210_queue || self.uses_usb() {
+            return Ok(None);
+        }
+        let side = helper.desire;
+        let edge = (1..=2).contains(&side) && self.inputs.packed()[usize::from(side)] > 0.99;
+        let frame = crate::turn_memory::frame(inputs, topics, helper, now, edge, runs, fresh);
+        let held = self.turn.holding();
+        let ended = self.turn.fields(false);
+        if let Some(queue) = self.turn.before(&frame).queue() {
+            self.backend.write("desire_q", &queue)?;
+        }
+        Ok(match (held, self.turn.holding()) {
+            (false, true) => Some(self.turn.fields(true)),
+            (true, false) => Some(ended),
+            _ => None,
+        })
+    }
+
+    pub fn observe_turn_memory(
+        &mut self,
+        model: Option<openpilot_cereal::log_capnp::event::Reader<'_>>,
+    ) {
+        self.turn.observe(model);
+    }
+
     pub fn update_inputs(&mut self, controls: Controls) {
         match &mut self.usb {
             Some(usb) => usb.update(controls),

@@ -1,0 +1,518 @@
+//! Keeps a physical turn request in native CD210's memory until the car has
+//! turned. The model sees a request only as one pulse, which leaves its
+//! memory after 100 policy runs (5 s); right turns that had only just begun
+//! by then were steered back to the left (12-21 evening drive, three times).
+//! No new desire edge is sent to DesireHelper, the indicators or remote models.
+use crate::{bus::Inputs, indicator::yaw_rate};
+use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
+use openpilot_desire::{helper::DesireHelper, types::State};
+use openpilot_logging::{Fields, Value};
+use openpilot_messaging::state::State as Topics;
+
+const WINDOW: usize = 100;
+const CHANNELS: usize = 8;
+pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
+/// Place in the queue before the graph shifts it by one: it lands in the oldest
+/// of the 25 bins, where the model saw the pulse on the last run before it left.
+const HOLD_AT: usize = 4;
+/// The turn has begun: this much wheel, or this much planned heading 3.9 s
+/// ahead, toward it for `START_RUNS` runs. Of the eight requests longer than
+/// 5 s on 12-21 and 12-22 only the three that reversed had it.
+const START_WHEEL_DEG: f64 = 10.;
+const START_HEADING_DEG: f64 = 20.;
+const START_RUNS: u8 = 5;
+/// Faster than this a latched lever is more likely a lane change.
+const MAX_SPEED: f64 = 25. / 3.6;
+/// Heading change since the request after which the model keeps turning without
+/// it. Closed-loop replay of the three reversals: let go with the wheel at
+/// 49 deg or less it always turned back, after 20 deg of heading never.
+const TURNED_DEG: f64 = 20.;
+/// A lever left latched where there is no turn lets go here. Distance, not
+/// time: slowing down for people crossing must not end the hold.
+const MAX_HOLD_M: f64 = 25.;
+/// Runs in a row (0.3 s) with stale or invalid inputs that a hold outlives.
+const MAX_MISSED: u8 = 6;
+const MAX_GAP: f64 = 0.35;
+/// Runs in a row with torque against the turn; a hand resting on the turning
+/// wheel shows single ones.
+const AGAINST_RUNS: u8 = 5;
+
+#[derive(Default)]
+pub(super) struct TurnMemory {
+    direction: u8,
+    /// Policy runs since the pulse, that is its age in the queue plus one.
+    ticks: usize,
+    /// Planned heading 3.9 s ahead in the last published model, toward the turn.
+    heading: f64,
+    begun: u8,
+    last_time: Option<f64>,
+    holding: bool,
+    turned: f64,
+    held_m: f64,
+    against: u8,
+    missed: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Change {
+    Unchanged,
+    Retain(u8),
+    Release,
+}
+
+impl Change {
+    pub fn queue(self) -> Option<[u8; BYTES]> {
+        // Nothing else can be in the queue: any other desire within the last
+        // 100 runs would have ended this turn. Release before the normal graph
+        // shift, so a new real edge is preserved.
+        let mut bytes = [0; BYTES];
+        match self {
+            Self::Unchanged => return None,
+            Self::Retain(side) => {
+                let start = (HOLD_AT * CHANNELS + usize::from(side)) * 4;
+                bytes[start..start + 4].copy_from_slice(&1_f32.to_ne_bytes());
+            }
+            Self::Release => (),
+        }
+        Some(bytes)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Intent {
+    Turn,
+    /// Stale or invalid inputs start no hold; a running one outlives a few.
+    Unknown,
+    Ended,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Frame {
+    pub now: f64,
+    pub desire: u8,
+    /// This run feeds the pulse.
+    pub edge: bool,
+    /// The policy runs, so the graph shifts its queue.
+    pub runs: bool,
+    pub intent: Intent,
+    pub against: bool,
+    pub speed: f64,
+    /// Degrees toward the turn.
+    pub wheel: f64,
+    /// rad/s, right positive.
+    pub yaw_rate: Option<f64>,
+}
+
+impl TurnMemory {
+    fn cancel(&mut self) -> Change {
+        let was_holding = self.holding;
+        *self = Self::default();
+        if was_holding {
+            Change::Release
+        } else {
+            Change::Unchanged
+        }
+    }
+
+    fn sign(&self) -> f64 {
+        if self.direction == 2 {
+            1.
+        } else {
+            -1.
+        }
+    }
+
+    pub fn holding(&self) -> bool {
+        self.holding
+    }
+
+    pub fn before(&mut self, f: &Frame) -> Change {
+        if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
+            return self.cancel();
+        }
+        if f.edge {
+            let cleanup = self.cancel();
+            // A pulse on a dropped camera frame never reaches the model.
+            if f.runs {
+                self.direction = f.desire;
+                self.last_time = Some(f.now);
+                self.ticks = 1;
+            }
+            return cleanup;
+        }
+        let dt = self.last_time.map_or(f64::NAN, |t| f.now - t);
+        if self.direction != f.desire || !(dt > 0. && dt <= MAX_GAP) {
+            return self.cancel();
+        }
+        self.last_time = Some(f.now);
+        self.turned += self.sign() * f.yaw_rate.unwrap_or(0.).to_degrees() * dt;
+        if self.holding {
+            self.held_m += f.speed.max(0.) * dt;
+        }
+        self.against = if f.against { self.against + 1 } else { 0 };
+        if self.against >= AGAINST_RUNS {
+            return self.cancel();
+        }
+        if !f.runs {
+            return Change::Unchanged;
+        }
+        self.ticks += 1;
+        if f.intent == Intent::Unknown {
+            self.missed += 1;
+        } else {
+            self.missed = 0;
+            self.begun = if f.wheel >= START_WHEEL_DEG || self.heading >= START_HEADING_DEG {
+                self.begun.saturating_add(1)
+            } else {
+                0
+            };
+        }
+        if self.ticks <= WINDOW {
+            return Change::Unchanged;
+        }
+        // Only enter on the run that would lose the pulse. Never re-arm on the
+        // same latch.
+        let entry = self.missed == 0 && self.begun >= START_RUNS;
+        if self.turned >= TURNED_DEG
+            || self.held_m >= MAX_HOLD_M
+            || f.speed > MAX_SPEED
+            || self.missed > MAX_MISSED
+            || !(self.holding || entry)
+        {
+            return self.cancel();
+        }
+        self.holding = true;
+        Change::Retain(f.desire)
+    }
+
+    /// The published model, or None when it was not valid.
+    pub fn observe(&mut self, model: Option<event::Reader<'_>>) {
+        let heading = model.filter(|m| m.get_valid()).and_then(|m| {
+            let event::ModelV2(data) = m.which().ok()? else {
+                return None;
+            };
+            let z = data.ok()?.get_orientation().ok()?.get_z().ok()?;
+            Some(f64::from(z.try_get(20)?).to_degrees())
+        });
+        self.heading = heading.filter(|h| h.is_finite()).unwrap_or(0.) * self.sign();
+    }
+
+    /// `turnMemory` log event, written when a hold starts or ends.
+    pub fn fields(&self, holding: bool) -> Fields {
+        [
+            ("holding", Value::Bool(holding)),
+            ("direction", Value::Integer(self.direction.into())),
+            ("runs", Value::Integer(self.ticks as i128)),
+            ("turned_deg", Value::Float(self.turned)),
+            ("held_m", Value::Float(self.held_m)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+    }
+}
+
+/// `fresh`: the camera frame is recent and calibrated.
+pub(super) fn frame(
+    inputs: &Inputs<'_>,
+    topics: &Topics,
+    helper: &DesireHelper,
+    now: f64,
+    edge: bool,
+    runs: bool,
+    fresh: bool,
+) -> Frame {
+    let car = inputs.car;
+    let side = helper.desire;
+    let torque = car.get_steering_torque();
+    let wheel = f64::from(car.get_steering_angle_deg());
+    let speed = f64::from(car.get_v_ego());
+    let known = fresh
+        && car.get_can_valid()
+        && !car.get_can_timeout()
+        && speed.is_finite()
+        && torque.is_finite()
+        && wheel.is_finite()
+        && ["carState", "carControl"].iter().all(|name| {
+            topics.topic(name).is_ok_and(|t| {
+                t.valid && t.alive && (0.0..=0.060).contains(&(now - t.log_mono_time as f64 * 1e-9))
+            })
+        });
+    let turn = helper.lever_turn
+        && helper.gates.turn_allowed
+        && !helper.blinker_ignore
+        && helper.lane_change_state == State::Off
+        && car.get_turn_signal_driver_valid()
+        && car.get_turn_signal_driver_direction() == side
+        && car.get_blinker_lever() == 2
+        && car.get_gear_shifter() == Ok(GearShifter::Drive)
+        && !car.get_vehicle_sensors_invalid()
+        && !car.get_steer_fault_temporary()
+        && !car.get_steer_fault_permanent()
+        && car.get_lat_enabled()
+        && inputs.control.get_lat_active()
+        && !car.get_trailer_connected();
+    Frame {
+        now,
+        desire: side,
+        edge,
+        runs,
+        intent: match (known, turn) {
+            (false, _) => Intent::Unknown,
+            (true, true) => Intent::Turn,
+            (true, false) => Intent::Ended,
+        },
+        against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
+        speed,
+        wheel: if side == 1 { wheel } else { -wheel },
+        yaw_rate: yaw_rate(topics, now).ok().flatten(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RIGHT: Frame = Frame {
+        now: 0.,
+        desire: 2,
+        edge: false,
+        runs: true,
+        intent: Intent::Turn,
+        against: false,
+        speed: 2.,
+        wheel: 14.,
+        yaw_rate: Some(0.),
+    };
+
+    /// Steps `n` frames of 50 ms from the memory's own clock.
+    fn run(m: &mut TurnMemory, n: usize, f: Frame) -> Change {
+        let mut change = Change::Unchanged;
+        for _ in 0..n {
+            let now = m.last_time.map_or(1., |t| t + 0.05);
+            change = m.before(&Frame { now, ..f });
+        }
+        change
+    }
+
+    /// The request and the 100 runs it stays in the model's memory by itself.
+    fn waited(f: Frame) -> TurnMemory {
+        let mut m = TurnMemory::default();
+        assert_eq!(run(&mut m, 1, Frame { edge: true, ..f }), Change::Unchanged);
+        assert_eq!(run(&mut m, WINDOW - 1, f), Change::Unchanged);
+        m
+    }
+
+    #[test]
+    fn the_pulse_stays_in_the_oldest_bin_of_its_own_channel() {
+        for side in [1, 2] {
+            let f = Frame {
+                desire: side,
+                ..RIGHT
+            };
+            let q = run(&mut waited(f), 1, f).queue().unwrap();
+            let cells: Vec<f32> = q
+                .chunks_exact(4)
+                .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+                .collect();
+            assert_eq!(cells.iter().sum::<f32>(), 1.);
+            assert_eq!(cells[HOLD_AT * CHANNELS + usize::from(side)], 1.);
+            assert_eq!((HOLD_AT - 1) / 4, 0);
+        }
+        // No request, no hold.
+        assert_eq!(
+            run(&mut TurnMemory::default(), 200, RIGHT),
+            Change::Unchanged
+        );
+    }
+
+    /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at
+    /// 10 deg. The first version let go there and the car steered left.
+    #[test]
+    fn neither_time_nor_a_crawl_nor_a_straight_wheel_ends_the_hold_before_the_turn() {
+        let mut m = waited(RIGHT);
+        assert_eq!(run(&mut m, 73, RIGHT), Change::Retain(2));
+        let crawl = Frame {
+            speed: 1.2,
+            wheel: 3.,
+            ..RIGHT
+        };
+        assert_eq!(run(&mut m, 100, crawl), Change::Retain(2));
+        // About 10 deg/s to the right: gone once 20 deg are done, not before.
+        let turning = Frame {
+            yaw_rate: Some(10.1_f64.to_radians()),
+            ..RIGHT
+        };
+        assert_eq!(run(&mut m, 39, turning), Change::Retain(2));
+        assert_eq!(run(&mut m, 1, turning), Change::Release);
+        assert_eq!(run(&mut m, 50, RIGHT), Change::Unchanged);
+    }
+
+    #[test]
+    fn a_lever_left_latched_without_a_turn_lets_go_by_distance_or_speed() {
+        let f = Frame {
+            desire: 1,
+            speed: 5.05,
+            ..RIGHT
+        };
+        let mut m = waited(f);
+        // 0.2525 m a run, counted from the second held run on.
+        assert_eq!(run(&mut m, 100, f), Change::Retain(1));
+        assert_eq!(run(&mut m, 1, f), Change::Release);
+        let mut m = waited(f);
+        assert_eq!(run(&mut m, 1, f), Change::Retain(1));
+        assert_eq!(run(&mut m, 1, Frame { speed: 7., ..f }), Change::Release);
+    }
+
+    #[test]
+    fn a_hold_needs_a_turn_that_has_begun() {
+        let held = |mut m: TurnMemory, f| run(&mut m, 1, f) == Change::Retain(2);
+        assert!(held(waited(RIGHT), RIGHT));
+        // 12-22 08:10: 7 deg of wheel and a straight plan. No hold.
+        let straight = Frame { wheel: 7., ..RIGHT };
+        assert!(!held(waited(straight), straight));
+        // The planned heading alone is enough, but not on its last runs only.
+        for (runs, expected) in [(START_RUNS - 1, false), (START_RUNS, true)] {
+            let mut m = TurnMemory::default();
+            run(
+                &mut m,
+                1,
+                Frame {
+                    edge: true,
+                    ..straight
+                },
+            );
+            run(&mut m, WINDOW - usize::from(runs), straight);
+            m.heading = 21.;
+            run(&mut m, usize::from(runs) - 1, straight);
+            assert_eq!(held(m, straight), expected);
+        }
+        let mut done = waited(RIGHT);
+        done.turned = 25.;
+        assert!(!held(done, RIGHT));
+        assert!(!held(waited(RIGHT), Frame { speed: 7., ..RIGHT }));
+        assert!(!held(
+            waited(RIGHT),
+            Frame {
+                intent: Intent::Unknown,
+                ..RIGHT
+            }
+        ));
+    }
+
+    #[test]
+    fn short_faults_do_not_drop_a_running_hold() {
+        let mut m = waited(RIGHT);
+        let unknown = Frame {
+            intent: Intent::Unknown,
+            ..RIGHT
+        };
+        for f in [
+            RIGHT,
+            Frame {
+                against: true,
+                ..RIGHT
+            },
+            unknown,
+        ] {
+            assert_eq!(run(&mut m, 4, f), Change::Retain(2));
+            assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+        }
+        // A dropped camera frame: no policy run, no shift, no write.
+        assert_eq!(
+            run(
+                &mut m,
+                1,
+                Frame {
+                    runs: false,
+                    ..RIGHT
+                }
+            ),
+            Change::Unchanged
+        );
+        m.observe(None);
+        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+        assert_eq!(run(&mut m, 6, unknown), Change::Retain(2));
+        assert_eq!(run(&mut m, 1, unknown), Change::Release);
+    }
+
+    #[test]
+    fn the_driver_ends_the_hold() {
+        for (runs, f) in [
+            (
+                5,
+                Frame {
+                    against: true,
+                    ..RIGHT
+                },
+            ),
+            (
+                1,
+                Frame {
+                    intent: Intent::Ended,
+                    ..RIGHT
+                },
+            ),
+            (1, Frame { desire: 0, ..RIGHT }),
+        ] {
+            let mut m = waited(RIGHT);
+            assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+            assert_eq!(run(&mut m, runs, f), Change::Release);
+        }
+        let mut m = waited(RIGHT);
+        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+        let late = m.last_time.unwrap() + 0.4;
+        assert_eq!(m.before(&Frame { now: late, ..RIGHT }), Change::Release);
+    }
+
+    #[test]
+    fn a_dropped_frame_is_not_counted_and_a_pulse_on_it_is_lost() {
+        let mut m = TurnMemory::default();
+        run(
+            &mut m,
+            1,
+            Frame {
+                edge: true,
+                runs: false,
+                ..RIGHT
+            },
+        );
+        assert_eq!(m.ticks, 0);
+        run(
+            &mut m,
+            1,
+            Frame {
+                edge: true,
+                ..RIGHT
+            },
+        );
+        run(&mut m, 10, RIGHT);
+        run(
+            &mut m,
+            1,
+            Frame {
+                runs: false,
+                ..RIGHT
+            },
+        );
+        assert_eq!(m.ticks, 11);
+    }
+
+    #[test]
+    fn a_new_request_the_other_way_starts_its_own_five_seconds() {
+        let mut m = waited(RIGHT);
+        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+        let left = Frame {
+            desire: 1,
+            edge: true,
+            ..RIGHT
+        };
+        assert_eq!(run(&mut m, 1, left), Change::Release);
+        assert_eq!((m.direction, m.ticks), (1, 1));
+        assert_eq!(
+            run(&mut m, 1, Frame { desire: 3, ..RIGHT }),
+            Change::Unchanged
+        );
+        assert_eq!(m.direction, 0);
+    }
+}
