@@ -2,8 +2,6 @@
 use super::*;
 #[cfg(unix)]
 use crate::settings::backup;
-#[cfg(unix)]
-use carrot_platform::SettingsWriter;
 #[cfg(any(unix, feature = "openapi"))]
 use carrot_protocol::ApplyResult;
 use carrot_protocol::backup::BackupRestore;
@@ -32,7 +30,7 @@ impl SettingsSource {
         grant: Writer,
         apply: impl FnOnce(
             &StateFiles,
-            &SettingsWriter,
+            &SettingsRoot,
             Option<&settings::audit::Observer>,
         ) -> Result<ApplyResult, ErrorCode>
         + Send
@@ -42,9 +40,7 @@ impl SettingsSource {
             let root = self.writer(grant).ok_or(ErrorCode::Unavailable)?;
             // State first, then Params. Same ordering as a single setting write.
             let files = self.write_files(grant)?;
-            let writer = SettingsWriter::open(&root.dir, &root.prefix)
-                .map_err(|_| ErrorCode::Unavailable)?;
-            apply(&files, &writer, self.observer.as_deref())
+            apply(&files, root, self.observer.as_deref())
         })
         .await
         .unwrap_or(Err(ErrorCode::Unavailable));
@@ -99,8 +95,8 @@ pub(in crate::http) async fn restore_backup(
     };
     #[cfg(unix)]
     return source
-        .apply_batch(id, Writer::Restore, move |files, writer, observer| {
-            backup::restore::apply(files, writer, patch, observer)
+        .apply_batch(id, Writer::Restore, move |files, root, observer| {
+            backup::restore::apply(files, &root.dir, &root.prefix, patch, observer)
         })
         .await;
     #[cfg(not(unix))]

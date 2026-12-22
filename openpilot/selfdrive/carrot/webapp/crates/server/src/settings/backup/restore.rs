@@ -1,6 +1,6 @@
 //! Conditional, selected restore. A copy is durable before the first Params put.
 use crate::settings::{audit, edit, read};
-use carrot_platform::{Params, SettingsWriter, StateFile, StateFiles};
+use carrot_platform::{Params, SettingsBatch, StateFile, StateFiles};
 use carrot_protocol::{
     ApplyResult,
     ErrorCode::{self, Conflict, InvalidRequest, Unavailable},
@@ -126,31 +126,21 @@ pub(crate) fn preview(
     Ok(compare(files, params, payload)?.preview)
 }
 
-pub(crate) fn apply(
-    files: &StateFiles,
-    writer: &SettingsWriter,
-    patch: BackupRestore,
-    observer: Option<&audit::Observer>,
-) -> Result<ApplyResult, ErrorCode> {
-    apply_with(files, writer.params(), patch, observer, |key, value| {
-        // A failed sync may follow a successful rename. Only the final read decides.
-        let _ = writer.put_setting(key, value);
-    })
+struct Selection {
+    targets: Vec<(String, String)>,
+    before: RestoreCopy,
 }
 
-fn apply_with(
+fn select(
     files: &StateFiles,
     params: &Params,
-    patch: BackupRestore,
-    observer: Option<&audit::Observer>,
-    mut put: impl FnMut(&str, &str),
-) -> Result<ApplyResult, ErrorCode> {
+    patch: &BackupRestore,
+) -> Result<Selection, ErrorCode> {
     let Comparison {
         preview,
-        previous,
         data,
-        scope,
         source,
+        ..
     } = compare(files, params, &patch.payload)?;
     if patch.keys.is_empty() || patch.expected_revision.is_empty() {
         return Err(InvalidRequest);
@@ -165,19 +155,61 @@ fn apply_with(
         .collect();
     let mut targets = Vec::with_capacity(patch.keys.len().min(changes.len()));
     let mut originals = BTreeMap::new();
-    for key in patch.keys {
+    for key in &patch.keys {
         // Removing each selection rejects duplicates as well as skipped and unchanged keys.
-        let change = changes.remove(&key).ok_or(InvalidRequest)?;
+        let change = changes.remove(key).ok_or(InvalidRequest)?;
         originals.insert(
             key.clone(),
             Original {
                 value: change.current,
-                version: data.versions[&key].clone(),
+                version: data.versions[key].clone(),
             },
         );
-        targets.push((key, change.value));
+        targets.push((key.clone(), change.value));
     }
-    RestoreCopy { source, originals }.save(files, previous.as_ref())?;
+    Ok(Selection {
+        targets,
+        before: RestoreCopy { source, originals },
+    })
+}
+
+pub(crate) fn apply(
+    files: &StateFiles,
+    root: &std::path::Path,
+    prefix: &str,
+    patch: BackupRestore,
+    observer: Option<&audit::Observer>,
+) -> Result<ApplyResult, ErrorCode> {
+    let params = Params::open(root, prefix).map_err(|_| Unavailable)?;
+    let selection = select(files, &params, &patch)?;
+    let batch = SettingsBatch::open(root, prefix).map_err(|_| Unavailable)?;
+    let (writer, prepared) = batch.prepare(&selection.targets).map_err(|_| Unavailable)?;
+    apply_with(files, writer.params(), &patch, &selection, observer, || {
+        prepared.publish(&writer).is_ok()
+    })
+}
+
+fn apply_with(
+    files: &StateFiles,
+    params: &Params,
+    patch: &BackupRestore,
+    selection: &Selection,
+    observer: Option<&audit::Observer>,
+    publish: impl FnOnce() -> bool,
+) -> Result<ApplyResult, ErrorCode> {
+    // Preparation did not hold the native lock. Recheck the full comparison
+    // under lock before publishing either the pre-restore copy or any value.
+    let Comparison {
+        preview,
+        previous,
+        data,
+        scope,
+        ..
+    } = compare(files, params, &patch.payload)?;
+    if preview.revision.as_ref() != Some(&patch.expected_revision) {
+        return Err(Conflict);
+    }
+    selection.before.save(files, previous.as_ref())?;
     let mut result = ApplyResult {
         applied: vec![],
         failed: vec![],
@@ -189,12 +221,10 @@ fn apply_with(
             .observe(files, scope.as_deref(), &data.values, "device")
             .is_err();
     }
-    for (key, value) in &targets {
-        put(key, value);
-    }
+    result.incomplete = !publish();
     let after = read(params, true);
     if let Some((snapshot, next_scope)) = &after {
-        result.incomplete = edit::context(snapshot, next_scope.as_deref())
+        result.incomplete |= edit::context(snapshot, next_scope.as_deref())
             != edit::context(&data, scope.as_deref());
         if let Some(observer) = observer {
             result.history_failed |= observer
@@ -204,17 +234,17 @@ fn apply_with(
     } else {
         result.incomplete = true;
     }
-    for (key, target) in targets {
-        let current = params.setting_with_version(&key);
-        if current.as_ref().is_ok_and(|(raw, _)| raw == &target) {
-            result.applied.push(key);
+    for (key, target) in &selection.targets {
+        let current = params.setting_with_version(key);
+        if current.as_ref().is_ok_and(|(raw, _)| raw == target) {
+            result.applied.push(key.clone());
         } else {
             // A third value or a missing file needs review, not a blind retry.
             result.incomplete |= current.is_err()
                 || after.as_ref().is_none_or(|(snapshot, _)| {
-                    snapshot.versions.get(&key) != data.versions.get(&key)
+                    snapshot.versions.get(key) != data.versions.get(key)
                 });
-            result.failed.push(key);
+            result.failed.push(key.clone());
         }
     }
     Ok(result)

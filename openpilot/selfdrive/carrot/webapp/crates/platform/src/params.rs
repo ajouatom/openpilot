@@ -20,7 +20,7 @@ pub use brightness::{BRIGHTNESS_KEY, Brightness};
 pub use stock::StockControl;
 pub use storage::WriteError;
 pub use vehicle::VehicleSelection;
-pub use writer::SettingsWriter;
+pub use writer::{SettingsBatch, SettingsWriter};
 
 const MAX_CAR_PARAMS: usize = 512 * 1024;
 const MAX_SETTING_INT: u64 = 32;

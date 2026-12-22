@@ -78,7 +78,7 @@ export async function previousPayload(signal: AbortSignal) {
 export async function restore(body: BackupRestore, signal: AbortSignal) {
   let result: ApplyResult;
   try {
-    result = await apiJson('post', restorePath, { body, signal });
+    result = await apiJson('post', restorePath, { body, signal, timeoutMs: 30_000 });
   } catch (error) {
     if (!(error instanceof HttpError && error.status === 500 && error.problem?.code === 'PARTIAL_FAILURE'
       && error.problem.result)) throw error;

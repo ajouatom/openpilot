@@ -89,8 +89,10 @@ pub(in crate::http) async fn apply_setting_profile(
     };
     #[cfg(unix)]
     return source
-        .apply_batch(id, Writer::Profiles, move |files, writer, observer| {
-            Profiles::load(files, writer.params())?.apply(writer, patch, observer)
+        .apply_batch(id, Writer::Profiles, move |files, root, observer| {
+            let writer = carrot_platform::SettingsWriter::open(&root.dir, &root.prefix)
+                .map_err(|_| ErrorCode::Unavailable)?;
+            Profiles::load(files, writer.params())?.apply(&writer, patch, observer)
         })
         .await;
     #[cfg(not(unix))]

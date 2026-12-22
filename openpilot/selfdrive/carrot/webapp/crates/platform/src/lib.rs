@@ -16,7 +16,9 @@ pub mod transfer;
 pub use system::SystemFiles;
 mod web_settings;
 
-pub use params::{BRIGHTNESS_KEY, Brightness, Params, SettingsWriter, VehicleContext, WriteError};
+pub use params::{
+    BRIGHTNESS_KEY, Brightness, Params, SettingsBatch, SettingsWriter, VehicleContext, WriteError,
+};
 pub use params::{StockControl, TrainingGuide};
 pub use state::{StateFile, StateFiles, lock_exclusive};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};

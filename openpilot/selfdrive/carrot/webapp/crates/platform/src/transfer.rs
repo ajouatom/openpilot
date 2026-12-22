@@ -185,8 +185,9 @@ impl<R: Read> Transfer<R> {
 /// Only the exclusively created temporary name belongs to this write.
 pub(crate) struct Staged<'a> {
     directory: &'a Directory,
-    name: &'a str,
+    pub(crate) name: &'a str,
     temp: Option<String>,
+    sync_cleanup: bool,
     pub(crate) file: File,
 }
 
@@ -204,8 +205,26 @@ impl<'a> Staged<'a> {
             directory,
             name,
             temp: Some(temp),
+            sync_cleanup: true,
             file: file.into(),
         })
+    }
+
+    /// Disposable Params staging is outside the namespace. On a stale batch
+    /// there is no visible state to commit and no reason to sync each unlink.
+    pub(crate) fn for_batch(directory: &'a Directory, name: &'a str) -> io::Result<Self> {
+        let mut staged = Self::new(directory, name)?;
+        staged.sync_cleanup = false;
+        Ok(staged)
+    }
+
+    /// Move a synced file to a pinned Params namespace. The batch syncs the
+    /// destination once after all independent replacements.
+    pub(crate) fn move_to(mut self, destination: &Directory) -> io::Result<()> {
+        let temp = self.temp.as_deref().expect("staged file is unpublished");
+        renameat(&self.directory.0, temp, &destination.0, self.name)?;
+        self.temp = None;
+        Ok(())
     }
 
     /// Call after syncing and validating the staged contents.
@@ -234,6 +253,7 @@ impl Drop for Staged<'_> {
     fn drop(&mut self) {
         if let Some(temp) = &self.temp
             && unlinkat(&self.directory.0, temp, AtFlags::empty()).is_ok()
+            && self.sync_cleanup
         {
             let _ = self.directory.0.sync_all();
         }
