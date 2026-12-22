@@ -635,6 +635,48 @@ pub(super) mod tests {
         assert_eq!(tick(&mut cs, 10.14, true, false), 0.);
     }
 
+    /// VirtualShiftTest: the set speed may be far above the car when the engine
+    /// mode ends, and that must not speed it up.
+    #[test]
+    fn the_engine_mode_ends_into_the_present_speed() {
+        use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
+        use openpilot_messaging::state::State;
+
+        for (kph, after) in [(62., 62.), (0., 30.)] {
+            let mut c = cruise();
+            c.s._cruise_speed_min = 30.;
+            c.s.v_cruise_kph = Number::float(100.);
+            c.s.cruise_state_available_last = true;
+            let mut sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.reborrow().init_cruise_state().set_available(true);
+            cs.set_v_ego(kph / 3.6);
+            cs.set_v_ego_cluster(kph / 3.6);
+            for (index, (gear, expected)) in
+                [(0, 100.), (3, 100.), (2, 100.), (0, after), (0, after)]
+                    .into_iter()
+                    .enumerate()
+            {
+                let now = 10. + index as f64 * 0.01;
+                let mut control = capnp::message::Builder::new_default();
+                let mut event = control.init_root::<event::Builder<'_>>();
+                event.set_valid(true);
+                let mut cc = event.init_car_control();
+                cc.set_enabled(true);
+                cc.set_long_active(true);
+                sm.update(now, &[capnp::serialize::write_message_to_words(&control)])
+                    .unwrap();
+                cs.set_virtual_gear(gear);
+                c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                    .unwrap();
+                assert_eq!(c.s.v_cruise_kph.value, expected, "{kph} {index}");
+            }
+        }
+    }
+
     #[test]
     fn a_standstill_tap_cannot_survive_a_cancel_or_use_a_consumed_or_long_press() {
         use openpilot_cereal::car_capnp::car_state;

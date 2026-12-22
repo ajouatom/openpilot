@@ -1,4 +1,5 @@
 //! Active compact HUD composition from mici/onroad/hud_renderer.py (MIT).
+mod engine;
 mod obd_side;
 mod panel;
 mod side;
@@ -106,6 +107,7 @@ pub struct Hud {
     /// (obd_side.rs).
     side_labels_until: f64,
     side_entry: obd_side::Entry,
+    engine: engine::Engine,
     torque: Filter,
     wheel_alpha: Filter,
     wheel_y: Filter,
@@ -146,6 +148,7 @@ impl Hud {
             badges_left: f64::INFINITY,
             side_labels_until: 0.0,
             side_entry: obd_side::Entry::default(),
+            engine: engine::Engine::new(canvas, fps)?,
             torque: Filter::new(0.0, 0.1, fps),
             wheel_alpha: Filter::new(0.0, 0.05, fps),
             wheel_y: Filter::new(0.0, 0.1, fps),
@@ -199,6 +202,47 @@ impl Hud {
             animation_time: self.animation_time,
             turn: self.turn.snapshot(),
         }
+    }
+    /// The running engine mode (VirtualShiftTest). None without a live carState,
+    /// so that its screen never outlives the car.
+    fn engine_mode(&self) -> Result<Option<engine::Reading>, Error> {
+        let messages = self.context.messages.borrow();
+        let topic = messages
+            .state
+            .topic("carState")
+            .map_err(crate::Error::from)?;
+        if !topic.alive || topic.receive_frame < self.context.ui.borrow().started_frame {
+            return Ok(None);
+        }
+        let car = messages::car_state(&messages.state)?;
+        let gear = car.get_virtual_gear();
+        Ok((gear > 0).then(|| engine::Reading {
+            gear,
+            rpm: car.get_virtual_rpm(),
+            trial: car.get_virtual_shift_trial(),
+            // Lane notices have a solid box of their own.
+            alert: !self.top_icons && !self.lane_notice,
+        }))
+    }
+    /// The automatic request, its reason and the actual lamps are separate
+    /// from navigation instructions. Reserve the left corner for VISION.
+    fn indicator(&self, draw: &mut dyn Draw, right: f64) -> Result<(), Error> {
+        let rect = self.state.rect;
+        let now = (self.context.now_monotonic)();
+        crate::indicator_display::draw_road_link(draw, now, rect)?;
+        let left = if self.context.ui.borrow().slow.share_data {
+            216.
+        } else {
+            127.
+        };
+        crate::indicator_display::draw(
+            draw,
+            now,
+            f64::from(rect.x) + left,
+            f64::from(rect.y + rect.height) - 42.,
+            right - left,
+            14.,
+        )
     }
     fn animate(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
         use openpilot_ui_framework::geometry::Point;
@@ -300,6 +344,18 @@ impl Widget for Hud {
         Ok(())
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
+        if let Some(reading) = self.engine_mode()? {
+            let speed = (
+                self.speed,
+                self.context.ui.borrow().realtime.value.is_metric,
+            );
+            self.engine
+                .paint(draw, self.state.rect, frame.monotonic, speed, reading)?;
+            // Clear of the gears.
+            self.indicator(draw, 300.)?;
+            return Ok(RenderResult::None);
+        }
+        self.engine.reset();
         self.noo.refresh(&self.context);
         let state = self
             .overlay_state
@@ -402,24 +458,7 @@ impl Widget for Hud {
             frame.monotonic,
             |from, to, thick, ink| draw.line(from, to, thick, ink),
         )?;
-        // The automatic request, its reason and the actual lamps are separate
-        // from navigation instructions. Reserve the left corner for VISION.
-        let rect = self.state.rect;
-        let now = (self.context.now_monotonic)();
-        crate::indicator_display::draw_road_link(draw, now, rect)?;
-        let left = if self.context.ui.borrow().slow.share_data {
-            216.
-        } else {
-            127.
-        };
-        crate::indicator_display::draw(
-            draw,
-            now,
-            f64::from(rect.x) + left,
-            f64::from(rect.y + rect.height) - 42.,
-            397. - left,
-            14.,
-        )?;
+        self.indicator(draw, 397.)?;
         Ok(RenderResult::None)
     }
 }

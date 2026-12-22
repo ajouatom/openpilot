@@ -56,6 +56,9 @@ pub(super) struct CruiseState {
     /// (0 = none) and frames without a stop request since (carrot PR580).
     pub _paddle_resume_kph: f64,
     pub _paddle_resume_cnt: u32,
+    /// VirtualShiftTest: the engine mode was on in the last cycle.
+    #[serde(skip)]
+    pub engine_mode: bool,
     pub carrot_cruise_active: bool,
     #[serde(skip)]
     pub parallax: super::parallax_auto::CarrotMode,
@@ -204,6 +207,7 @@ impl CruiseState {
             _paddle_decel_active: false,
             _paddle_resume_kph: 0.,
             _paddle_resume_cnt: 0,
+            engine_mode: false,
             carrot_cruise_active: false,
             parallax: Default::default(),
             x_state: 0,

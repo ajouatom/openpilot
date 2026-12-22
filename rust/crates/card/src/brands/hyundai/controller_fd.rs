@@ -268,10 +268,10 @@ pub fn messages(
                 drive: cs.get_gear_shifter()? == car_state::GearShifter::Drive,
                 available: cruise.get_available(),
                 standstill: cs.get_standstill(),
-                paddle: if state.paddle_hold > 0 {
+                paddle: if state.paddle_gap() || c.virtual_shift.cut {
                     state.paddle.max(1)
                 } else {
-                    state.paddle
+                    0
                 },
                 soft_hold: state.soft_hold != 0,
                 scc_hold: state.scc_hold,
@@ -294,6 +294,7 @@ pub fn messages(
                 signal_stop_object: cc.get_hud_control()?.get_signal_stop_object(),
                 has_lead: model.leads.iter().any(|lead| lead.status),
                 engaging: c.scc_released,
+                pedal_request: c.virtual_shift.request,
             };
             if camera {
                 // Restart hand-over (stock_adopt): send nothing, so panda

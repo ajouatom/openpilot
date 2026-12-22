@@ -56,6 +56,10 @@ pub struct CruiseInput {
     pub target_accel: f64,
     pub accel: f64,
     pub measured_accel: f64,
+    /// VirtualShiftTest: `decel` is the virtual engine's. Only this share is eased
+    /// in, faster than in Carrot cruise and never from the push of a foot just
+    /// lifted. A planner that wants more braking gets it at once.
+    pub engine_brake: bool,
 }
 
 impl HyundaiJerk {
@@ -138,7 +142,12 @@ impl HyundaiJerk {
                 }
             } else {
                 self.carrot_cruise = 2;
-                self.carrot_accel = i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01);
+                self.carrot_accel = if i.engine_brake {
+                    let eased = (-decel * 0.01).max(self.carrot_accel.min(0.) - 0.03);
+                    i.accel.min(eased)
+                } else {
+                    i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
+                };
             }
         }
         if self.carrot_cruise == 0 {
@@ -188,8 +197,71 @@ mod tests {
                 target_accel: 0.,
                 accel: 0.3,
                 measured_accel: 0.1,
+                engine_brake: false,
             });
             assert_eq!(jerk.carrot_cruise, expected);
         }
+    }
+
+    /// The accelerations sent for a planner's, 10 ms each, from `start` on.
+    fn sent(engine_brake: bool, start: f64, planner: &[f64]) -> Vec<f64> {
+        let mut jerk = HyundaiJerk {
+            carrot_accel: start,
+            ..HyundaiJerk::default()
+        };
+        let run = |&accel: &f64| {
+            jerk.check_cruise(CruiseInput {
+                decel: 50.,
+                atc_decel: -1.,
+                atc_distance: 0.,
+                carrot_cruise: 1,
+                override_active: false,
+                parallax: false,
+                soft_hold: false,
+                stopping: false,
+                speed: 15.,
+                target_accel: accel,
+                accel,
+                measured_accel: 0.,
+                engine_brake,
+            });
+            assert_eq!(jerk.carrot_cruise, 2);
+            jerk.carrot_accel
+        };
+        planner.iter().map(run).collect()
+    }
+    fn near(sent: &[f64], expected: &[f64]) -> bool {
+        sent.len() == expected.len() && sent.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-9)
+    }
+
+    #[test]
+    fn the_engine_brake_eases_in_but_never_holds_the_planner_back() {
+        // Foot just lifted at +0.8 m/s2, the planner would speed up: 3 m/s3.
+        let eased = sent(true, 0.8, &[1.; 20]);
+        assert!(near(&eased[..3], &[-0.03, -0.06, -0.09]), "{eased:?}");
+        assert!(near(&eased[16..], &[-0.5; 4]), "{eased:?}");
+        // More than the engine: in the first cycle, whatever went before.
+        for start in [0.8, 0., -0.5] {
+            let hard = sent(true, start, &[-3., -3., 0., 0.]);
+            assert!(near(&hard, &[-3., -3., -0.5, -0.5]), "{start} {hard:?}");
+        }
+        // Less than the engine but more than it has reached yet.
+        let light = sent(true, 0., &[-0.3; 10]);
+        assert!(near(&light[..2], &[-0.3, -0.33]) && near(&light[8..], &[-0.5; 2]));
+    }
+
+    /// The two lines this formula had before the engine mode.
+    #[test]
+    fn carrot_cruise_itself_is_as_it_was() {
+        let planner = [1., -0.2, -3., -3., 0., 0.4, -0.7];
+        let mut last = 0.8_f64;
+        let expected: Vec<_> = planner
+            .iter()
+            .map(|accel: &f64| {
+                last = accel.min(-50. * 0.01).max(last - 0.01);
+                last
+            })
+            .collect();
+        assert_eq!(sent(false, 0.8, &planner), expected);
     }
 }
