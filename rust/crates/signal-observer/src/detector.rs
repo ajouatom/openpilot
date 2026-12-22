@@ -22,6 +22,8 @@ pub struct Detection {
     pub red_motion_verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub green_rejected: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horizon_rejected: Option<bool>,
 }
 impl Detection {
     pub fn new(bounds: [i32; 4], evidence: Evidence, source: &'static str) -> Self {
@@ -35,6 +37,7 @@ impl Detection {
             continuity_id: None,
             red_motion_verified: None,
             green_rejected: None,
+            horizon_rejected: None,
         }
     }
     pub fn bounds_f64(&self) -> [f64; 4] {

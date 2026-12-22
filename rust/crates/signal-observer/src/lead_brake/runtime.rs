@@ -7,11 +7,12 @@ use crate::{
 use openpilot_cereal::log_capnp::{event, live_calibration_data};
 use openpilot_messaging::{runtime::SubMaster, state::Options};
 use openpilot_params::Params;
+use openpilot_plannerd::signal::start::departed_signal_stop;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 pub const PATH: &str = "/dev/shm/carrot_lead_brake_lights.json";
 const TOPICS: [&str; 4] = ["radarState", "modelV2", "carState", "liveCalibration"];
-const ROAD: [&str; 2] = ["carState", "longitudinalPlan"];
+const ROAD: [&str; 3] = ["carState", "longitudinalPlan", "liveCalibration"];
 const SHARED: [&str; 5] = [TOPICS[0], TOPICS[1], TOPICS[2], TOPICS[3], ROAD[1]];
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,16 @@ impl RoadSample {
 fn mainline_at(now: f64, car: Option<RoadSample>, plan: Option<RoadSample>) -> bool {
     // On a JC the planner can report suspension while probing for signals.
     car.is_some_and(|x| x.asserted(now, 0.10)) && plan.is_some_and(|x| x.asserted(now, 0.25))
+}
+
+/// The road's down vector in camera axes, from a finished calibration only.
+fn road_down(calibrated: bool, rpy: &[f64]) -> Option<[f64; 3]> {
+    let [roll, pitch, yaw] = *rpy else {
+        return None;
+    };
+    let r = openpilot_calibrationd::orientation::rotation([roll, pitch, yaw]);
+    let down = [r[0][2], r[1][2], r[2][2]];
+    (calibrated && down.iter().all(|v| v.is_finite())).then_some(down)
 }
 
 fn on_mainline(state: &openpilot_messaging::state::State, current: f64) -> Result<bool, Error> {
@@ -120,6 +131,41 @@ impl Runtime {
             on_mainline(&sub.state, now())
         })();
         result.unwrap_or(false)
+    }
+
+    /// The horizon to judge lamps by, read after mainline(), which refreshes
+    /// the subscription every frame. None judges every lamp, as before:
+    /// - while calibrating, or without a fresh valid liveCalibration/carState;
+    /// - over 5 km/h, where the start guard no longer holds a stop. Down a
+    ///   grade a real signal far ahead hangs under the calibrated horizon: on
+    ///   the 12-17 drive (route 52, segment 9) two stayed red under 0.5 deg for
+    ///   3 s at 42 km/h. In 21 h of logs the lowest at 5 km/h or less was 0.81.
+    pub fn horizon(&self) -> Option<[f64; 3]> {
+        let state = &self.subscriber.as_ref()?.state;
+        let current = now();
+        let car = state.topic("carState").ok()?;
+        let calibration = state.topic("liveCalibration").ok()?;
+        if !car.fresh(current, 0.25) || !calibration.fresh(current, 2.) {
+            return None;
+        }
+        let event::CarState(value) = car.event().ok()?.which().ok()? else {
+            return None;
+        };
+        let speed = f64::from(value.ok()?.get_v_ego());
+        if !speed.is_finite() || departed_signal_stop(speed) {
+            return None;
+        }
+        match calibration.event().ok()?.which().ok()? {
+            event::LiveCalibration(value) => {
+                let c = value.ok()?;
+                let rpy: Vec<f64> = c.get_rpy_calib().ok()?.iter().map(f64::from).collect();
+                road_down(
+                    c.get_cal_status().ok()? == live_calibration_data::Status::Calibrated,
+                    &rpy,
+                )
+            }
+            _ => None,
+        }
     }
 
     pub fn update(
@@ -336,6 +382,17 @@ mod tests {
             }),
             Some(yes)
         ));
+    }
+
+    #[test]
+    fn only_a_finished_calibration_gives_a_horizon() {
+        // Positive pitch: the road ahead appears above the image centre.
+        let v = road_down(true, &[0., 0.02, 0.]).unwrap();
+        assert!((v[0] - 0.02_f64.sin()).abs() < 1e-9 && v[1] == 0. && v[2] > 0.999);
+        assert_eq!(road_down(false, &[0., 0.02, 0.]), None);
+        assert_eq!(road_down(true, &[0., 0.02]), None);
+        assert_eq!(road_down(true, &[0., f64::NAN, 0.]), None);
+        assert_eq!(Runtime::default().horizon(), None);
     }
 
     #[test]

@@ -147,6 +147,13 @@ fn run_classical_selected(
         let work_start = now();
         let cpu_start = cpu();
         let input_now = monotonic_ns();
+        // C4 only. A paused frame carries no signal work, so it may come sooner.
+        if !paused
+            && (meta.width, meta.height) == (1344, 760)
+            && capture.early(meta.frame_id, meta.timestamp_eof)
+        {
+            continue;
+        }
         let (gap, reset) = match capture.receive(meta.frame_id, meta.timestamp_eof, input_now) {
             Capture::Duplicate => {
                 thread::sleep(Duration::from_millis(5));
@@ -229,8 +236,14 @@ fn run_classical_selected(
         let result = if (meta.width, meta.height) == (1344, 760) {
             let pixels = road_pixels.get_or_insert_with(crate::process::RoadPixels::default);
             full = None;
-            let result =
-                tracker.process_road(pixels, &camera_bytes, meta.stride, meta.uv_offset, stamp)?;
+            let result = tracker.process_road(
+                pixels,
+                &camera_bytes,
+                meta.stride,
+                meta.uv_offset,
+                stamp,
+                brake_observer.horizon(),
+            )?;
             road = Some(pixels);
             result
         } else {
