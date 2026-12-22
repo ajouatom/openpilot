@@ -1,0 +1,22 @@
+@layer cw.patterns {
+  .device-mapbox {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    align-items: start;
+    gap: var(--cw-system-stack-gap);
+    overflow-wrap: anywhere;
+  }
+
+  .device-mapbox .app-prefs-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-mapbox .app-prefs-group__actions {
+    gap: var(--cw-space-2);
+  }
+
+  .device-mapbox .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

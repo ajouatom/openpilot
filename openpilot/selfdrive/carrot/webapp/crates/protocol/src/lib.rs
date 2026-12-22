@@ -3,6 +3,7 @@ pub mod backup;
 pub mod drive;
 pub mod intro;
 pub mod jobs;
+pub mod mapbox;
 pub mod models;
 pub mod popular;
 pub mod preferences;

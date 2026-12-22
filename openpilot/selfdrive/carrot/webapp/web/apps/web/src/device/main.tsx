@@ -4,6 +4,8 @@ import { render } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { ConnectionStatus, createPreferences, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
 import { Languages, PlaybackPreferences, UploadPreference } from './preferences';
+import { NavigationDisplay } from './preferences/NavigationDisplay';
+import { MapboxView } from './mapbox';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
 import { createLayerHistory } from '@/shared/lib/layer-history';
@@ -17,7 +19,7 @@ import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
 import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
-import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
+import { currentMenu, gitToolsPath, labels, mapboxHref, navigationDisplayPath, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
@@ -103,7 +105,10 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const models = () => route().path === '/system/models';
   const backup = () => route().path === '/system/backup';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
-  const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
+  const mapbox = () => route().href === mapboxHref;
+  const navigationDisplay = () => route().path === navigationDisplayPath;
+  const needsSettings = () => inSettings() || navigationDisplay();
+  const settings = createSettingsSource(() => needsSettings() || !!query()?.trim(), () => route().href === auditHref);
   const preferences = createPreferences(settings.capabilities);
   const locale = createMemo(() => {
     const lang = vision() && new URLSearchParams(route().href.split('?')[1]).get('lang');
@@ -150,10 +155,10 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     const fallback = up ?? topMenu(route());
     return origin() ?? { href: fallback.href, title: t(fallback.labelKey) };
   };
-  const loading = () => inSettings() && settings.status() === 'settingsLoading';
+  const loading = () => needsSettings() && settings.status() === 'settingsLoading';
   const connectionLabel = () => {
     const status = settings.status();
-    return inSettings() && status ? t(status) : undefined;
+    return needsSettings() && status ? t(status) : undefined;
   };
   const changeLocale = (value?: Locale) => {
     if (vision() && route().href !== visionPath) nav.navigate(visionPath, true);
@@ -236,11 +241,18 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences} layout={layout} stream={stream} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || !!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()
+            hideConnected={driving() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+              || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
+          <Show when={mapbox() && settings.capabilities()}>{features =>
+            <MapboxView locale={locale()} features={features()} />
+          }</Show>
+          <Show when={navigationDisplay() && settings.snapshot()}>{data =>
+            <NavigationDisplay locale={locale()} snapshot={data()} save={settings.save} />
+          }</Show>
           <Show when={vehicle() && settings.capabilities()}>
             <VehicleView locale={locale()} features={settings.capabilities()} />
           </Show>

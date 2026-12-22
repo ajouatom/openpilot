@@ -216,6 +216,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mapbox/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_mapbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["save_mapbox"];
+        trace?: never;
+    };
+    "/api/v1/mapbox/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["check_mapbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/navi/client-diagnostic": {
         parameters: {
             query?: never;
@@ -1000,6 +1032,33 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        /** @enum {string} */
+        MapboxCheck: "valid" | "format_only" | "missing" | "invalid" | "rejected" | "rate_limited" | "offline" | "unavailable";
+        MapboxCheckResult: {
+            result: components["schemas"]["MapboxCheck"];
+        };
+        /** @enum {string} */
+        MapboxKey: "public" | "secret";
+        MapboxKeys: {
+            public: components["schemas"]["MapboxStatus"];
+            secret: components["schemas"]["MapboxStatus"];
+        };
+        MapboxPatch: {
+            expected: string;
+            key: components["schemas"]["MapboxKey"];
+            /** @description A clear requires explicit null. Omitting the field is an invalid request. */
+            token: string | null;
+        };
+        MapboxStatus: {
+            configured: boolean;
+            masked: string;
+            revision: string;
+        };
+        MapboxValidation: {
+            key: components["schemas"]["MapboxKey"];
+            /** @description Omit to check the stored value without exposing it to the browser. */
+            token?: string | null;
+        };
         ModelChoice: {
             /** @description Full-sized local file only. Validation and loading belong to modeld. */
             downloaded: boolean;
@@ -2033,6 +2092,101 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_mapbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Masked public and secret key status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapboxKeys"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_mapbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapboxPatch"];
+            };
+        };
+        responses: {
+            /** @description Status of the changed key after read-back */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapboxStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    check_mapbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapboxValidation"];
+            };
+        };
+        responses: {
+            /** @description Directions check for a public key or local secret format check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapboxCheckResult"];
+                };
             };
             /** @description Request failed */
             default: {

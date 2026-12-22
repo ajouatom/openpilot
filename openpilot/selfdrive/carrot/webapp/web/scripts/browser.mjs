@@ -1,3 +1,4 @@
+import { checkAccessibility as inspectPage } from './accessibility.mjs';
 // Serve packaged device pages and the catalog directly from Rust. The harness
 // supplies demo files, failure responses and synthetic device settings.
 import assert from 'node:assert/strict';
@@ -174,18 +175,7 @@ try {
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, selector);
     }
-    async function checkAccessibility() {
-      const issues = await page.evaluate(async () => {
-        // Inspect the settled foreground/background pair after pending controls
-        // re-enable. Ignore looping animations such as a spinner.
-        await document.fonts.ready;
-        await Promise.allSettled(document.getAnimations()
-          .filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
-        return (await window.axe.run()).violations.map(({ id, nodes }) =>
-          ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }));
-      });
-      assert.deepEqual(issues, []);
-    }
+    const checkAccessibility = () => inspectPage(page);
     await page.goto(base + '/gallery/dist/');
     await checkPage('[data-live-demo="button"]');
     await page.locator('[data-theme-toggle]').click();

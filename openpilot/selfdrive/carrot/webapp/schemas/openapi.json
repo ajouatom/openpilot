@@ -546,6 +546,108 @@
         }
       }
     },
+    "/api/v1/mapbox/tokens": {
+      "get": {
+        "tags": [],
+        "operationId": "read_mapbox",
+        "responses": {
+          "200": {
+            "description": "Masked public and secret key status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapboxKeys"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "save_mapbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MapboxPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Status of the changed key after read-back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapboxStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mapbox/validate": {
+      "post": {
+        "tags": [],
+        "operationId": "check_mapbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MapboxValidation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Directions check for a public key or local secret format check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapboxCheckResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/navi/client-diagnostic": {
       "post": {
         "tags": [],
@@ -2861,6 +2963,114 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "MapboxCheck": {
+        "type": "string",
+        "enum": [
+          "valid",
+          "format_only",
+          "missing",
+          "invalid",
+          "rejected",
+          "rate_limited",
+          "offline",
+          "unavailable"
+        ]
+      },
+      "MapboxCheckResult": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/MapboxCheck"
+          }
+        }
+      },
+      "MapboxKey": {
+        "type": "string",
+        "enum": [
+          "public",
+          "secret"
+        ]
+      },
+      "MapboxKeys": {
+        "type": "object",
+        "required": [
+          "public",
+          "secret"
+        ],
+        "properties": {
+          "public": {
+            "$ref": "#/components/schemas/MapboxStatus"
+          },
+          "secret": {
+            "$ref": "#/components/schemas/MapboxStatus"
+          }
+        }
+      },
+      "MapboxPatch": {
+        "type": "object",
+        "required": [
+          "key",
+          "expected",
+          "token"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/MapboxKey"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A clear requires explicit null. Omitting the field is an invalid request."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MapboxStatus": {
+        "type": "object",
+        "required": [
+          "configured",
+          "masked",
+          "revision"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "masked": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        }
+      },
+      "MapboxValidation": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/MapboxKey"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to check the stored value without exposing it to the browser."
+          }
+        },
+        "additionalProperties": false
       },
       "ModelChoice": {
         "type": "object",

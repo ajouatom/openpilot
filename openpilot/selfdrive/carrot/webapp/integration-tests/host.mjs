@@ -13,6 +13,7 @@ import { verifyBackup } from './backup.mjs';
 import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
+import { verifyMapbox } from './mapbox.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -230,6 +231,14 @@ try {
   await withHost('full', api => verifySettings(fixture, api), { directory });
   const introDir = mkdtempSync(join(dir, 'intro-'));
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
+  const mapboxDir = mkdtempSync(join(dir, 'mapbox-'));
+  const mapboxFixture = prepareHost(mapboxDir);
+  await verifyMapbox(mapboxFixture, (mode, run) => withHost(mode, run, { directory: mapboxDir }));
+  stageStatic(mapboxDir);
+  writeFileSync(join(mapboxFixture, 'params/d/CarName'), 'MOCK');
+  writeFileSync(join(mapboxFixture, 'params/d/ClusterNaviMapType'), '0');
+  writeFileSync(join(mapboxFixture, 'params/d/ClusterNaviMapTheme'), '1');
+  await withHost('full', (_, url) => browser(url, 'maps'), { directory: mapboxDir });
   await withHost('full', async (api, url) => {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);

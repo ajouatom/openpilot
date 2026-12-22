@@ -4,6 +4,8 @@ mod edit;
 pub(super) use edit::*;
 mod intro;
 pub(super) use intro::*;
+mod mapbox;
+pub(super) use mapbox::*;
 mod popular;
 pub(super) use popular::*;
 mod profiles;
@@ -48,6 +50,7 @@ enum Writer {
     Intro,
     Stock,
     Vehicle,
+    Mapbox,
     History,
 }
 
@@ -67,6 +70,12 @@ impl SettingsRoot {
             prefix,
             writers: BTreeSet::new(),
         }
+    }
+
+    /// Allow changes to navigation credentials and explicit Directions checks.
+    pub fn with_mapbox(mut self) -> Self {
+        self.writers.insert(Writer::Mapbox);
+        self
     }
 
     pub fn with_brightness(mut self) -> Self {
@@ -174,6 +183,10 @@ impl SettingsSource {
         match path {
             INTRO_STATE => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
             INTRO_COMPLETE => self.writer(Writer::Intro).is_some(),
+            MAPBOX_TOKENS if operation == stringify!(read_mapbox) => {
+                cfg!(unix) && self.root.is_some()
+            }
+            MAPBOX_TOKENS | MAPBOX_VALIDATE => self.writer(Writer::Mapbox).is_some(),
             VEHICLE if operation == stringify!(select_vehicle) => {
                 self.writer(Writer::Vehicle).is_some()
             }

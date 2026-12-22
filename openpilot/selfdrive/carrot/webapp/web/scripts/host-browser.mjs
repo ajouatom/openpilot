@@ -34,7 +34,10 @@ try {
     return result.json();
   }
 
-  if (phase === 'settings') {
+  if (phase === 'maps') {
+    const { verifyMaps } = await import('./mapbox-browser.mjs');
+    await verifyMaps(first, api);
+  } else if (phase === 'settings') {
     await guide(first);
     await vision(first);
     await backup(first, api);
