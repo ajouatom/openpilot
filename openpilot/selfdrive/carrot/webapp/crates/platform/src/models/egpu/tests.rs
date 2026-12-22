@@ -1,0 +1,178 @@
+use super::*;
+use std::{fs, os::unix::fs::MetadataExt};
+
+const BOOT: &str = "proc/sys/kernel/random/boot_id";
+const PAYLOAD: &str = "model-aaaaaaaaaaaaaaaa.pkl";
+
+fn fixture(check: impl FnOnce(&ModelFiles, &Path, &str)) {
+    let root = std::env::temp_dir().join(format!("egpu-{:016x}", getrandom::u64().unwrap()));
+    let files = ModelFiles::new(&root, &root.join("models"), &root.join("catalog"));
+    let sha = "a".repeat(64);
+    let dir = files.models.join("precompiled").join(&sha);
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(&files.catalog).unwrap();
+    fs::create_dir_all(root.join(BOOT).parent().unwrap()).unwrap();
+    fs::write(root.join(BOOT), "one\n").unwrap();
+    let model = json!({
+        "model_id": "test", "sha256": sha, "filename": "model.pkl", "size": 3,
+        "url": "https://example.org/model.pkl"
+    });
+    let mut other = model.clone();
+    other["sha256"] = json!("b".repeat(64));
+    let catalog = json!({
+        (super::super::DEFAULT_EXTERNAL):{"name":"Payload","egpu":model,"jetson_spec":"test.json"},
+        "variant":{"name":"Variant","egpu":model,"jetson_spec":"variant.json"},
+        "other":{"name":"Other","egpu":other,"jetson_spec":"test.json"}
+    });
+    fs::write(files.catalog.join("catalog.json"), catalog.to_string()).unwrap();
+    fs::write(
+        files.models.join("boot-selection.json"),
+        br#"{"boot":"one","selected":"other"}"#,
+    )
+    .unwrap();
+    fs::write(
+        files.models.join("state.json"),
+        json!({"active":model}).to_string(),
+    )
+    .unwrap();
+    fs::write(files.models.join(PAYLOAD), b"abc").unwrap();
+    fs::write(
+        dir.join("installed.json"),
+        json!({"pickle":{"sha256":sha},"runtime":{"sha256":"c".repeat(64)}}).to_string(),
+    )
+    .unwrap();
+    fs::write(dir.join("rejected"), &sha).unwrap();
+    fs::write(dir.join("validated"), "keep").unwrap();
+    let failure = json!({
+        "pickle_sha256": sha, "rejected": true, "phase": "inference",
+        "error": "/secret", "boot_id": "old"
+    });
+    fs::write(dir.join("last_failure.json"), failure.to_string()).unwrap();
+    check(&files, &dir, &sha);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn retry_targets_the_pending_payload_even_when_the_selection_changes() {
+    fixture(|files, dir, _| {
+        let key = files.egpu().unwrap().retry_key.unwrap();
+        let path = files.models.join("selection.json");
+        fs::write(&path, br#"{"selected":"other"}"#).unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        assert!(!dir.join(REQUEST).exists());
+        fs::write(path, br#"{"selected":"variant"}"#).unwrap();
+        files.request_retry(&key).unwrap();
+        assert!(files.egpu().unwrap().retry_pending);
+        let path = files.models.join("state.json");
+        let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        state["previous"] = json!({"filename":"missing"});
+        fs::write(path, state.to_string()).unwrap();
+        assert!(files.egpu().unwrap().retry_key.is_none());
+    });
+}
+
+#[test]
+fn delivery_does_not_borrow_previous_diagnostics_or_promote_a_partial() {
+    fixture(|files, dir, sha| {
+        let key = files.egpu().unwrap().retry_key.unwrap();
+        let path = files.models.join("status.json");
+        let mut delivery = json!({
+            "schema_version": 1, "sha256": "b".repeat(64), "state": "downloading",
+            "downloaded_bytes": 2, "total_bytes": 3
+        });
+        fs::write(&path, delivery.to_string()).unwrap();
+        let status = files.egpu().unwrap();
+        assert_eq!(status.model.as_deref(), Some("Other"));
+        assert_eq!(status.downloaded_bytes, Some(2));
+        assert!(!status.blocked && status.failure_phase.is_none());
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        delivery["sha256"] = json!(sha);
+        fs::write(&path, delivery.to_string()).unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        let partial = files.models.join(format!("{PAYLOAD}.part"));
+        fs::rename(files.models.join(PAYLOAD), &partial).unwrap();
+        delivery["state"] = json!("waiting_for_network");
+        fs::write(&path, delivery.to_string()).unwrap();
+        let waiting = files.egpu().unwrap();
+        assert_eq!(waiting.phase.as_deref(), Some("waiting_for_network"));
+        assert_eq!(waiting.downloaded_bytes, Some(2));
+        // A fresh host only reads the existing downloader's resumed progress.
+        let resumed = ModelFiles::new(&files.root, &files.models, &files.catalog);
+        delivery["state"] = json!("downloading");
+        delivery["downloaded_bytes"] = json!(3);
+        fs::write(&path, delivery.to_string()).unwrap();
+        assert_eq!(resumed.egpu().unwrap().downloaded_bytes, Some(3));
+        delivery["state"] = json!("installed");
+        fs::write(path, delivery.to_string()).unwrap();
+        let status = files.egpu().unwrap();
+        assert!(status.phase.is_none() && status.retry_key.is_none());
+        assert_eq!(fs::read(partial).unwrap(), b"abc");
+        assert!(!dir.join(REQUEST).exists());
+    });
+}
+
+#[test]
+fn retry_binds_raw_failure_and_boot_and_keeps_the_pending_request() {
+    fixture(|files, dir, sha| {
+        let first = files.egpu().unwrap();
+        assert_eq!(first.model.as_deref(), Some("Payload"));
+        assert_eq!(first.failure_phase.as_deref(), Some("inference"));
+        assert!(!format!("{first:?}").contains("/secret"));
+        let key = first.retry_key.unwrap();
+        let path = dir.join("last_failure.json");
+        let raw = fs::read_to_string(&path).unwrap() + "\n";
+        fs::write(&path, &raw).unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        let key = files.egpu().unwrap().retry_key.unwrap();
+        fs::write(files.root.join(BOOT), "two").unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        let request = dir.join(REQUEST);
+        assert!(!request.exists());
+        let key = files.egpu().unwrap().retry_key.unwrap();
+        files.request_retry(&key).unwrap();
+        let before = fs::metadata(&request).unwrap().ino();
+        files.request_retry(&key).unwrap();
+        fs::write(files.root.join(BOOT), "three").unwrap();
+        assert!(files.egpu().unwrap().retry_pending);
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        assert_eq!(before, fs::metadata(&request).unwrap().ino());
+        let saved: Value = serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            json!({"boot_id":"two","binding":{
+                "pickle_sha256":sha,"runtime_sha256":"c".repeat(64),
+                "failure_sha256":format!("{:x}", Sha256::digest(raw.as_bytes()))
+            }})
+        );
+        assert_eq!(fs::read_to_string(dir.join("rejected")).unwrap(), sha);
+        assert_eq!(fs::read_to_string(dir.join("validated")).unwrap(), "keep");
+        let wrong = json!({
+            "pickle_sha256": "b".repeat(64), "rejected": true,
+            "phase": "load", "boot_id": "three"
+        });
+        fs::write(path, wrong.to_string()).unwrap();
+        let unrelated = files.egpu().unwrap();
+        assert!(unrelated.blocked && !unrelated.retry_pending);
+        assert!(unrelated.retry_key.is_none() && unrelated.failure_phase.is_none());
+    });
+}
+
+#[test]
+fn retry_rechecks_recovery_and_installed_runtime() {
+    fixture(|files, dir, sha| {
+        let key = files.egpu().unwrap().retry_key.unwrap();
+        let shm = files.root.join("dev/shm");
+        fs::create_dir_all(&shm).unwrap();
+        let recovery = shm.join("carrot-egpu-recovery.json");
+        let mut record = json!({"state": "recovering", "updated": monotonic()});
+        fs::write(&recovery, record.to_string()).unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        record["updated"] = json!(monotonic() - 4.0);
+        fs::write(recovery, record.to_string()).unwrap();
+        assert_eq!(files.egpu().unwrap().retry_key.as_ref(), Some(&key));
+        let changed = json!({"pickle": {"sha256": sha}, "runtime": {"sha256":"d".repeat(64)}});
+        fs::write(dir.join("installed.json"), changed.to_string()).unwrap();
+        assert_eq!(files.request_retry(&key), Err(ModelError::Conflict));
+        assert!(!dir.join(REQUEST).exists());
+    });
+}

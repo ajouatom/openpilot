@@ -1,5 +1,6 @@
 mod access;
 mod job_routes;
+mod models;
 mod preferences;
 mod settings;
 mod static_files;
@@ -15,6 +16,7 @@ pub use crate::settings::popular::PopularConfig;
 pub use access::Access;
 use access::Policy;
 use job_routes::*;
+use models::*;
 use preferences::*;
 pub use settings::SettingsRoot;
 use settings::*;
@@ -202,6 +204,9 @@ routes!(
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
     get SYSTEM_STATUS => system_status: Read,
+    get MODELS => get_models: Read,
+    patch MODELS => select_model: Maintenance,
+    post MODEL_RETRY => retry_model: Maintenance,
     get UPDATE_STATUS => update_status: Read,
     post CHECK_UPDATE => check_update: Maintenance,
     post COMMIT_HISTORY => commit_history: Maintenance,
@@ -277,6 +282,8 @@ pub struct HostSources {
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
     pub system: Option<crate::system::SystemSource>,
+    pub models: Option<carrot_platform::models::ModelFiles>,
+    pub write_models: bool,
     /// Without the shared lock path, the checkout is read-only.
     pub repository: Option<std::path::PathBuf>,
     pub repository_lock: Option<std::path::PathBuf>,
@@ -314,6 +321,8 @@ pub fn router_with_maintenance(
     });
     source.network = sources.network;
     source.system = sources.system;
+    source.models = sources.models.map(std::sync::Arc::new);
+    source.write_models = sources.write_models;
     source.write_update_policy = sources.write_update_policy;
     source.updates = sources.repository.map(|root| {
         crate::update::Updates::new(

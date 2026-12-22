@@ -7,7 +7,8 @@ publish.workspace = true
 [target.'cfg(unix)'.dependencies]
 capnp.workspace = true
 getrandom.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["time"] }
+sha2 = "0.10"
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 

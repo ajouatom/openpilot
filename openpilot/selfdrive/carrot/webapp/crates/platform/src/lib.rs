@@ -7,6 +7,7 @@ mod car_capnp {
     include!(concat!(env!("OUT_DIR"), "/car_capnp.rs"));
 }
 
+pub mod models;
 mod params;
 pub use params::VehicleSelection;
 mod state;

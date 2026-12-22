@@ -9,6 +9,7 @@ import { labels as updateLabels } from '../apps/web/src/device/update/labels.ts'
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 import { visionConfigFixture, visionStatusFixture } from '../packages/protocol/test/vision-fixture.mjs';
 import { exercisePreferences } from './preferences-browser.mjs';
+import { labels as models } from '../apps/web/src/device/models/labels.ts';
 
 const [baseURL, phase = 'check'] = process.argv.slice(2);
 assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -34,6 +35,7 @@ try {
   if (phase === 'check') {
     await guide(first);
     await vision(first);
+    await chooseModel(first, api);
     await settings(first, await context.newPage(), api);
     await checkUpdate(first, api);
   } else {
@@ -44,6 +46,27 @@ try {
   console.log('Host browser passed: update ' + phase);
 } finally {
   await browser.close();
+}
+
+async function chooseModel(page, api) {
+  const { internal } = await api('system/models');
+  const [other, newer] = internal.options.filter(item => item.id !== internal.pending);
+  await page.goto('/system/models');
+  const group = page.locator('[data-kind=internal]');
+  await group.locator('[data-model="' + other.id + '"]').click();
+  // A separate client changes this group while the confirmation is open.
+  await api('system/models', 'PATCH', { kind: 'internal', id: newer.id, expected: internal.pending });
+  const approve = button(page.locator('dialog[open]'), models.ko.confirm);
+  await approve.click();
+  await page.getByText(models.ko.conflict).waitFor();
+  await group.locator('[data-boot=pending]').filter({ hasText: newer.name }).waitFor();
+  await group.locator('[data-model="' + other.id + '"]').click();
+  await approve.click();
+  await group.locator('[data-boot=pending]').filter({ hasText: other.name }).waitFor();
+  const saved = (await api('system/models')).internal;
+  assert.equal(saved.current, internal.current);
+  assert.equal(saved.pending, other.id);
+  console.log('Host browser passed: concurrent model selection, refresh and next-boot readback');
 }
 
 async function guide(page) {

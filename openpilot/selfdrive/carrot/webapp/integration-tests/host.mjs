@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { stageStatic } from '../deploy/static.mjs';
 import { startVision } from './vision.mjs';
+import { prepareModels, verifyModels } from './models.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -41,6 +42,7 @@ function prepare() {
     mkdirSync(join(root, path), { recursive: true });
   }
   copyFileSync(new URL('../../../assets/training/step0.png', import.meta.url), join(root, 'training/step0.png'));
+  prepareModels(root);
   for (const [name, value] of Object.entries({
     [brightness]: '37', IsMetric: '1', CarName: 'HYUNDAI_SONATA', CarSelected3: 'MOCK', SupportedCars: ev6 + '\n',
   })) writeFileSync(join(root, 'params/d', name), value);
@@ -116,6 +118,11 @@ async function limited(mode) {
     assert.equal(unavailable.status, 503);
     assert.equal((await unavailable.json()).code, 'vision_unavailable');
     const features = new Set((await api('capabilities')).supported_features);
+    assert.ok(features.has('get_models'));
+    const models = await api('system/models');
+    assert.equal(models.gpu.retry_key, null);
+    assert.equal(models.gpu.active, false);
+    assert.equal(models.gpu.loading, true);
     const initial = await api('settings/snapshot');
     const profiles = await api('settings/profiles');
     const audit = await api('settings/audit');
@@ -147,6 +154,8 @@ async function limited(mode) {
       ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],
       ['update_stock_setting', 'PATCH', 'device/settings', { key: 'IsMetric', version: 'old', value: '0', confirmed: false }],
       ['select_vehicle', 'PATCH', 'device/vehicle', { name: ev6, version: 'old' }],
+      ['select_model', 'PATCH', 'system/models', { kind: 'internal', expected: 'old', id: 'new' }],
+      ['retry_model', 'POST', 'system/models/retry', { key: 'old' }],
       ['save_update_policy', 'PATCH', 'system/update/policy', { auto_update_reboot: { expected: 'off', value: 'park' } }],
       ['check_update', 'POST', 'system/update/check'],
       ['apply_update', 'POST', 'system/update/apply', pending],
@@ -192,6 +201,7 @@ try {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
     await browser(url, 'check');
+    await verifyModels(root, api);
     assert.deepEqual(snapshot(checkout), before);
     const checked = await api('system/update');
     assert.equal(checked.pending_count, 1);
@@ -207,6 +217,10 @@ try {
   const saved = snapshot();
   await withHost('read', async (api, url) => {
     await browser(url, 'restart');
+    const library = await api('system/models');
+    assert.equal(library.gpu.retry_pending, true);
+    assert.notEqual(library.internal.pending, library.internal.current);
+    assert.equal(library.internal.pending, JSON.parse(readFileSync(join(root, 'models/internal-selection.json'))).selected);
     assert.equal((await api('system/update')).head, git('rev-parse', 'preview'));
     const jobs = (await api('jobs')).jobs;
     assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded', 'succeeded']);

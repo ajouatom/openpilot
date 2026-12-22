@@ -58,6 +58,12 @@ async fn main() -> std::io::Result<()> {
     .unwrap();
     let sources = HostSources {
         vision,
+        models: Some(carrot_platform::models::ModelFiles::new(
+            &root,
+            &root.join("models"),
+            &root.join("catalog"),
+        )),
+        write_models: full,
         guide: Some(carrot_platform::TrainingGuide::open(&root.join("training")).unwrap()),
         repository: Some(root.join("checkout")),
         repository_lock: full.then(|| root.join("git.lock")),

@@ -824,6 +824,108 @@
         }
       }
     },
+    "/api/v1/system/models": {
+      "get": {
+        "tags": [],
+        "operationId": "get_models",
+        "responses": {
+          "200": {
+            "description": "Boot selections, pending preferences and eGPU evidence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "select_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Next boot selection verified on disk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/models/retry": {
+      "post": {
+        "tags": [],
+        "operationId": "retry_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verification queued for the existing installer on a subsequent boot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [],
@@ -1644,6 +1746,80 @@
           }
         }
       },
+      "GpuStatus": {
+        "type": "object",
+        "required": [
+          "blocked",
+          "retry_pending"
+        ],
+        "properties": {
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "downloaded_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "failure_phase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "loading": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retry_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present only for a matching failure that can be queued for next boot."
+          },
+          "retry_pending": {
+            "type": "boolean"
+          },
+          "seen": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -1827,6 +2003,154 @@
           "canceled",
           "interrupted"
         ]
+      },
+      "ModelChoice": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "noo",
+          "jetson_only",
+          "downloaded",
+          "partial_bytes"
+        ],
+        "properties": {
+          "downloaded": {
+            "type": "boolean",
+            "description": "Full-sized local file only. Validation and loading belong to modeld."
+          },
+          "id": {
+            "type": "string"
+          },
+          "jetson_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "jetson_only": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "noo": {
+            "type": "boolean"
+          },
+          "partial_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelGroup": {
+        "type": "object",
+        "required": [
+          "pending",
+          "options"
+        ],
+        "properties": {
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Selection frozen for this boot. This does not attest runtime readiness."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelChoice"
+            }
+          },
+          "pending": {
+            "type": "string"
+          }
+        }
+      },
+      "ModelKind": {
+        "type": "string",
+        "enum": [
+          "internal",
+          "external"
+        ]
+      },
+      "ModelRetry": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelSelection": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "expected"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string",
+            "description": "Previously displayed pending ID for this group."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModelKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelSnapshot": {
+        "type": "object",
+        "required": [
+          "external",
+          "internal",
+          "internal_failed",
+          "jetson_fresh"
+        ],
+        "properties": {
+          "external": {
+            "$ref": "#/components/schemas/ModelGroup"
+          },
+          "gpu": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GpuStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "internal": {
+            "$ref": "#/components/schemas/ModelGroup"
+          },
+          "internal_failed": {
+            "type": "boolean"
+          },
+          "jetson_fresh": {
+            "type": "boolean"
+          }
+        }
       },
       "PopularBucket": {
         "type": "object",

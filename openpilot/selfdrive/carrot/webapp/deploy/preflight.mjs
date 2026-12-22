@@ -60,6 +60,8 @@ const manifest = {
     ...Object.fromEntries(inputs.map(path => [path, digest(path)])),
     'carrot_settings.json': digest('../../carrot_settings.json'),
     'car.capnp': digest('../../../../opendbc_repo/opendbc/car/car.capnp'),
+    'big_model_catalog.py': digest('../../../common/big_model_catalog.py'),
+    'model_library.py': digest('../../modeld/model_library.py'),
   },
   files_sha256: files,
 };

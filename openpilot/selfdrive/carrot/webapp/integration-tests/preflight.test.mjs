@@ -39,6 +39,8 @@ test('preflight package admission rehearsal', async t => {
   const inputs = {
     'schemas/openapi.json': 'schemas/openapi.json',
     'car.capnp': '../../../../opendbc_repo/opendbc/car/car.capnp',
+    'big_model_catalog.py': '../../../common/big_model_catalog.py',
+    'model_library.py': '../../modeld/model_library.py',
     'carrot_settings.json': '../../carrot_settings.json',
   };
   const required = ['carrot-web', 'tokens.css', 'tokens.manifest.json', 'static/index.html', 'static/intro.html'];

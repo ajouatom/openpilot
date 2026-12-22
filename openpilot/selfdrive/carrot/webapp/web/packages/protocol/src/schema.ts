@@ -350,6 +350,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_models"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["select_model"];
+        trace?: never;
+    };
+    "/api/v1/system/models/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retry_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -610,6 +642,22 @@ export interface components {
             /** @description Checkout result, independent of subsequent writes. */
             outcome: components["schemas"]["GitOutcome"];
         };
+        GpuStatus: {
+            active?: boolean | null;
+            blocked: boolean;
+            /** Format: int64 */
+            downloaded_bytes?: number | null;
+            failure_phase?: string | null;
+            loading?: boolean | null;
+            model?: string | null;
+            phase?: string | null;
+            /** @description Present only for a matching failure that can be queued for next boot. */
+            retry_key?: string | null;
+            retry_pending: boolean;
+            seen?: boolean | null;
+            /** Format: int64 */
+            total_bytes?: number | null;
+        };
         Health: {
             server_build_id: string;
         };
@@ -661,6 +709,44 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        ModelChoice: {
+            /** @description Full-sized local file only. Validation and loading belong to modeld. */
+            downloaded: boolean;
+            id: string;
+            /** Format: int64 */
+            jetson_bytes?: number | null;
+            jetson_only: boolean;
+            name: string;
+            noo: boolean;
+            /** Format: int64 */
+            partial_bytes: number;
+            /** Format: int64 */
+            size?: number | null;
+        };
+        ModelGroup: {
+            /** @description Selection frozen for this boot. This does not attest runtime readiness. */
+            current?: string | null;
+            options: components["schemas"]["ModelChoice"][];
+            pending: string;
+        };
+        /** @enum {string} */
+        ModelKind: "internal" | "external";
+        ModelRetry: {
+            key: string;
+        };
+        ModelSelection: {
+            /** @description Previously displayed pending ID for this group. */
+            expected: string;
+            id: string;
+            kind: components["schemas"]["ModelKind"];
+        };
+        ModelSnapshot: {
+            external: components["schemas"]["ModelGroup"];
+            gpu?: components["schemas"]["GpuStatus"] | null;
+            internal: components["schemas"]["ModelGroup"];
+            internal_failed: boolean;
+            jetson_fresh: boolean;
+        };
         PopularBucket: {
             /** Format: int32 */
             count: number;
@@ -1846,6 +1932,101 @@ export interface operations {
                 content?: never;
             };
             /** @description Upgrade refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Boot selections, pending preferences and eGPU evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    select_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelSelection"];
+            };
+        };
+        responses: {
+            /** @description Next boot selection verified on disk */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    retry_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelRetry"];
+            };
+        };
+        responses: {
+            /** @description Verification queued for the existing installer on a subsequent boot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSnapshot"];
+                };
+            };
+            /** @description Request failed */
             default: {
                 headers: {
                     [name: string]: unknown;

@@ -1,0 +1,64 @@
+@layer cw.patterns {
+  .device-models,
+  .device-models__library {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-system-stack-gap);
+    overflow-wrap: anywhere;
+  }
+
+  .device-models__nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--cw-space-2);
+  }
+
+  .device-models__nav .cw-tabs__tab {
+    text-decoration: none;
+    padding-inline: var(--cw-space-1);
+  }
+
+  .device-models__nav .cw-tabs__tab[aria-current] {
+    background: var(--cw-tabs-tab-bg-selected);
+    color: var(--cw-tabs-tab-fg-selected);
+    box-shadow: var(--cw-tabs-tab-shadow-selected);
+  }
+
+  .device-models__library {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    align-items: start;
+  }
+
+  .device-models .app-sheet-option:disabled {
+    cursor: default;
+    transform: none;
+  }
+
+  .device-models .app-sheet-option__copy {
+    display: grid;
+    gap: var(--cw-space-1);
+  }
+
+  .device-models .app-sheet-option[aria-pressed="false"] .app-sheet-option__meta {
+    color: var(--cw-fg-muted);
+  }
+
+  .device-models__facts {
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
+    gap: var(--cw-space-1) var(--cw-space-3);
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+    margin: 0;
+  }
+
+  .device-models__facts dt {
+    color: var(--cw-fg-muted);
+    word-break: keep-all;
+  }
+
+  .device-models__facts dd {
+    margin: 0;
+  }
+}

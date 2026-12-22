@@ -26,6 +26,7 @@ import { createUpdateSource } from './update/source';
 import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
+import { ModelsView } from './models';
 
 function DeviceApp() {
   const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
@@ -93,6 +94,7 @@ function DeviceApp() {
   const update = () => route().path === '/system/update' || advanced();
   const vehicle = () => route().path === '/system/vehicle';
   const vision = () => route().path === visionPath;
+  const models = () => route().path === '/system/models';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const settings = createSettingsSource(() => inSettings() || !!query()?.trim(), () => route().href === auditHref);
   const preferences = createPreferences(settings.capabilities);
@@ -221,7 +223,7 @@ function DeviceApp() {
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
             origin={origin()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || vision() || system() || update() || playback()
+            hideConnected={!!currentSettings() || loading() || vehicle() || models() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
@@ -232,6 +234,10 @@ function DeviceApp() {
           <Show when={vision()}>
             <VisionView locale={locale()} />
           </Show>
+          <Show when={models()}>
+            <ModelsView locale={locale()} features={settings.capabilities()}
+              panel={route().href === '/system/models?panel=gpu' ? 'gpu' : 'library'} />
+          </Show>
           <Show when={route().path === '/system/device' && settings.capabilities()}>
             <StockView href={route().href} locale={locale()} features={settings.capabilities()} navigate={nav.navigate} />
           </Show>
@@ -239,7 +245,7 @@ function DeviceApp() {
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>
           <Show when={system()} fallback={<>
-            <Show when={submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
+            <Show when={!models() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
             <Show when={playback()}>
               <PlaybackPreferences source={preferences} locale={locale()} drive={preferenceArea() === 'drive'} />
             </Show>

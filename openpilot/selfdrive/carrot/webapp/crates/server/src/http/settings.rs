@@ -97,6 +97,10 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) system: Option<crate::system::SystemSource>,
     #[cfg(unix)]
+    pub(super) models: Option<Arc<carrot_platform::models::ModelFiles>>,
+    #[cfg(unix)]
+    pub(super) write_models: bool,
+    #[cfg(unix)]
     pub(super) updates: Option<crate::update::Updates>,
     #[cfg(unix)]
     pub(super) write_update_policy: bool,
@@ -123,6 +127,10 @@ impl SettingsSource {
             #[cfg(unix)]
             system: None,
             #[cfg(unix)]
+            models: None,
+            #[cfg(unix)]
+            write_models: false,
+            #[cfg(unix)]
             updates: None,
             #[cfg(unix)]
             write_update_policy: false,
@@ -145,6 +153,12 @@ impl SettingsSource {
                 self.writer(Writer::Stock).is_some()
             }
             STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
+            #[cfg(unix)]
+            super::MODELS | super::MODEL_RETRY => {
+                self.models.is_some() && (operation == stringify!(get_models) || self.write_models)
+            }
+            #[cfg(not(unix))]
+            super::MODELS | super::MODEL_RETRY => false,
             #[cfg(unix)]
             super::UPDATE_STATUS | super::COMMIT_HISTORY => self.updates.is_some(),
             #[cfg(unix)]

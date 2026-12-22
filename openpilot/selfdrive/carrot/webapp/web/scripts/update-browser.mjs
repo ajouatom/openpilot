@@ -503,6 +503,8 @@ async function checkActions(page, trial, t, activate, layout) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await activate(page.locator('main a[href="/system/update/git"]'));
+    // Both pages have a history button. Wait for the Git page before pressing Enter.
+    await page.locator('.cw-page-back[href="/system/update"]').waitFor();
     await activate(panel.locator('.device-update__history'));
   }
   await query.fill('dashboard');
