@@ -1,4 +1,4 @@
-import type { Locale } from '@/shared/lib/shell-copy';
+import type { Locale } from '../../shared/lib/shell-copy';
 
 const ko = {
   unsupported: '이 기기에서는 설정 백업과 미리보기를 지원하지 않습니다.',
@@ -80,3 +80,27 @@ const zh: Labels = {
 };
 
 export const labels: Record<Locale, Labels> = { ko, en, 'zh-Hans': zh };
+
+// During setup, confirming a comparison only saves a draft for the review step.
+const setupKo = {
+  formats: 'JSON 백업 파일 또는 QR 이미지(PNG, JPG, WebP)',
+  confirm: '선택 확정', confirmSame: '현재 설정 유지', confirmed: '복원할 항목 {n}개를 선택했습니다.', retry: '다시 비교',
+  noValues: '복원할 수 있는 설정이 없습니다. 다른 백업을 선택하세요.',
+  readOnly: '현재 설정과 비교만 할 수 있습니다.',
+};
+
+export const setupLabels: Record<Locale, typeof setupKo> = {
+  ko: setupKo,
+  en: {
+    formats: 'JSON backup or QR image (PNG, JPG, WebP)',
+    confirm: 'Confirm selection', confirmSame: 'Keep current settings', confirmed: 'Settings selected for restore ({n})', retry: 'Compare again',
+    noValues: 'No settings can be restored. Choose another backup.',
+    readOnly: 'Only comparison is available on this device.',
+  },
+  'zh-Hans': {
+    formats: 'JSON 备份文件或二维码图片（PNG、JPG、WebP）',
+    confirm: '确认选择', confirmSame: '保留当前设置', confirmed: '已选择 {n} 项要恢复的设置。', retry: '重新比较',
+    noValues: '没有可恢复的设置。请选择其他备份。',
+    readOnly: '此设备仅支持比较设置。',
+  },
+};

@@ -8,11 +8,15 @@ pub(crate) mod edit;
 #[cfg(unix)]
 mod history;
 #[cfg(unix)]
+pub(crate) mod intro;
+#[cfg(unix)]
 pub(crate) mod network;
 #[cfg(unix)]
 pub(crate) mod popular;
 #[cfg(unix)]
 pub(crate) mod profiles;
+#[cfg(unix)]
+pub(crate) mod vehicle;
 
 use carrot_protocol::settings::*;
 use serde::Deserialize;

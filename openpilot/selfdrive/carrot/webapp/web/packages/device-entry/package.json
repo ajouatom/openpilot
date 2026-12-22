@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.tsx" },
+  "exports": { ".": "./src/index.tsx", "./intro": "./src/intro.ts" },
   "dependencies": {
     "@carrot/brand": "workspace:*",
     "@carrot/protocol": "workspace:*",

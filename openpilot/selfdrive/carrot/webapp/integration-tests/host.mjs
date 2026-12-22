@@ -12,6 +12,7 @@ import { prepareModels, verifyModels } from './models.mjs';
 import { verifyBackup } from './backup.mjs';
 import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
+import { verifyIntro } from './intro.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -129,6 +130,9 @@ async function limited(mode) {
     assert.equal((await unavailable.json()).code, 'vision_unavailable');
     const features = new Set((await api('capabilities')).supported_features);
     if (mode === 'read') await verifyBackup(api, url);
+    assert.ok(features.has('intro_state'));
+    const intro = await api('intro/state');
+    assert.equal(intro.should_show, false);
     assert.ok(features.has('get_models'));
     const models = await api('system/models');
     assert.equal(models.gpu.retry_key, null);
@@ -157,6 +161,7 @@ async function limited(mode) {
     assert.equal(profiles.can_manage, false);
     const pending = install(update);
     for (const [name, method, path, body] of [
+      ['complete_intro', 'POST', 'intro/complete', { expected_revision: intro.revision, setup: { kind: 'skip' } }],
       ['reset_upload_preference', 'DELETE', 'web-settings/upload'],
       ['update_preferences', 'PATCH', 'web-settings', { web_language: 'en' }],
       ['save_settings_baseline', 'POST', 'settings/baseline', { expected_revision: audit.revision }],
@@ -223,6 +228,8 @@ try {
   const fixture = prepareHost(directory);
   prepareSettings(fixture);
   await withHost('full', api => verifySettings(fixture, api), { directory });
+  const introDir = mkdtempSync(join(dir, 'intro-'));
+  await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   await withHost('full', async (api, url) => {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);

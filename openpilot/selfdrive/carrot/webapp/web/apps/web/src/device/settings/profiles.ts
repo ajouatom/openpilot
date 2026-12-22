@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  apiJson, HttpError, supportsFeature, type ApplyProfile, type ApplyResult, type Capabilities, type paths,
+  apiJson, HttpError, supportsFeature, validApplyResult, type ApplyProfile, type ApplyResult, type Capabilities, type paths,
   type ProfileDetail, type ProfileIndex, type ProfileMutation, type SettingsSnapshot,
 } from '@carrot/protocol';
 
@@ -24,14 +24,6 @@ function validDetail(data: ProfileDetail, id: string) {
   return data.id === id && typeof data.name === 'string' && typeof data.revision === 'string'
     && Number.isSafeInteger(data.skipped) && Object.entries(data.values)
       .every(([key, value]) => valid(value) && valid(data.current[key]));
-}
-
-function validResult(result: ApplyResult, keys: string[]) {
-  if (!Array.isArray(result.applied) || !Array.isArray(result.failed)
-    || typeof result.incomplete !== 'boolean') return false;
-  const reported = [...result.applied, ...result.failed];
-  return new Set(reported).size === reported.length && reported.every(key => keys.includes(key))
-    && (result.incomplete || reported.length === keys.length);
 }
 
 class RevisionConflict extends Error {}
@@ -173,7 +165,7 @@ export function createProfileTools(
         } finally {
           await sync(signal, profileRequest);
         }
-        if (!validResult(outcome, keys)) throw new Error('Invalid profile receipt');
+        if (!validApplyResult(outcome, keys, true)) throw new Error('Invalid profile receipt');
         const current = await list(signal);
         const after = await readDetail(signal, before.id, current.revision);
         if (outcome.applied.some(key => after.current[key] !== before.values[key])) outcome.incomplete = true;

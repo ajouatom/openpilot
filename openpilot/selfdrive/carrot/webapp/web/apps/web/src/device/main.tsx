@@ -1,4 +1,5 @@
 import '../app/bootstrap';
+import { homeEntry } from '@carrot/device-entry/intro';
 import { render } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { ConnectionStatus, createPreferences, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
@@ -29,7 +30,7 @@ import { VisionView } from './vision';
 import { ModelsView } from './models';
 import { BackupView } from './backup';
 
-function DeviceApp() {
+function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof homeEntry>>> }) {
   const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
   const [query, setQuery] = createSignal<string>();
   const [notice, setNotice] = createSignal<string | null>();
@@ -226,7 +227,7 @@ function DeviceApp() {
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
             origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
-          <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
+          <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
@@ -284,4 +285,8 @@ function DeviceApp() {
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing root');
-render(DeviceApp, root);
+if (['/', '/index.html'].includes(location.pathname) && !location.search && !location.hash) {
+  void homeEntry().then(initial => {
+    if (initial !== null) render(() => <DeviceApp initial={initial} />, root);
+  });
+} else render(() => <DeviceApp />, root);

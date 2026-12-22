@@ -42,21 +42,29 @@ fn failed_copy_stops_before_put_and_retry_keeps_the_original_batch() {
         let plan = select(&files, params, &stale).unwrap();
         let batch = SettingsBatch::open(root, "d").unwrap();
         let (writer, prepared) = batch.prepare(&plan.targets).unwrap();
-        let result = apply_with(&files, writer.params(), &stale, &plan, None, || {
-            assert_eq!(previous(&files).unwrap().values.len(), 2);
-            // Lose exactly one prepared file after saving the original values.
-            let pending = fs::read_dir(root)
-                .unwrap()
-                .flatten()
-                .find(|file| {
-                    file.file_name()
-                        .to_string_lossy()
-                        .starts_with(&format!(".{VOICE}."))
-                })
-                .unwrap();
-            fs::remove_file(pending.path()).unwrap();
-            prepared.publish(&writer).is_ok()
-        })
+        let result = apply_with(
+            &files,
+            writer.params(),
+            &stale,
+            &plan,
+            None,
+            |_| Ok(()),
+            || {
+                assert_eq!(previous(&files).unwrap().values.len(), 2);
+                // Lose exactly one prepared file after saving the original values.
+                let pending = fs::read_dir(root)
+                    .unwrap()
+                    .flatten()
+                    .find(|file| {
+                        file.file_name()
+                            .to_string_lossy()
+                            .starts_with(&format!(".{VOICE}."))
+                    })
+                    .unwrap();
+                fs::remove_file(pending.path()).unwrap();
+                prepared.publish(&writer).is_ok()
+            },
+        )
         .unwrap();
         drop(writer);
         assert_eq!(result.applied, [LIGHT]);
@@ -95,10 +103,18 @@ fn distinguish_unconfirmed_values_from_unchanged_failures() {
         let plan = select(&files, params, &patch).unwrap();
         let batch = SettingsBatch::open(root, "d").unwrap();
         let (writer, prepared) = batch.prepare(&plan.targets).unwrap();
-        let result = apply_with(&files, writer.params(), &patch, &plan, None, || {
-            fs::remove_file(root.join("d").join(LIGHT)).unwrap();
-            prepared.publish(&writer).is_ok()
-        })
+        let result = apply_with(
+            &files,
+            writer.params(),
+            &patch,
+            &plan,
+            None,
+            |_| Ok(()),
+            || {
+                fs::remove_file(root.join("d").join(LIGHT)).unwrap();
+                prepared.publish(&writer).is_ok()
+            },
+        )
         .unwrap();
         assert!(result.incomplete);
         assert_eq!(result.applied, [VOICE]);
@@ -130,9 +146,15 @@ fn native_change_during_preparation_discards_the_batch_before_saving_a_copy() {
         let batch = SettingsBatch::open(root, "d").unwrap();
         fs::write(root.join("d").join(LIGHT), "41").unwrap();
         let (writer, prepared) = batch.prepare(&plan.targets).unwrap();
-        let outcome = apply_with(&files, writer.params(), &patch, &plan, None, || {
-            prepared.publish(&writer).is_ok()
-        });
+        let outcome = apply_with(
+            &files,
+            writer.params(),
+            &patch,
+            &plan,
+            None,
+            |_| Ok(()),
+            || prepared.publish(&writer).is_ok(),
+        );
         assert!(matches!(outcome, Err(Conflict)));
         assert!(previous(&files).unwrap().values.is_empty());
         assert_eq!(params.setting_int(LIGHT).unwrap(), 41);

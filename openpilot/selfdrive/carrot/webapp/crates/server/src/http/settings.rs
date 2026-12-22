@@ -2,6 +2,8 @@ mod batch;
 pub(super) use batch::*;
 mod edit;
 pub(super) use edit::*;
+mod intro;
+pub(super) use intro::*;
 mod popular;
 pub(super) use popular::*;
 mod profiles;
@@ -43,6 +45,7 @@ enum Writer {
     Settings,
     Profiles,
     Restore,
+    Intro,
     Stock,
     Vehicle,
     History,
@@ -86,6 +89,12 @@ impl SettingsRoot {
     /// Allow selected restore with one persistent pre-restore copy.
     pub fn with_restore(mut self) -> Self {
         self.writers.insert(Writer::Restore);
+        self
+    }
+
+    /// Setup combines its own completion record with the existing writers.
+    pub fn with_intro(mut self) -> Self {
+        self.writers.insert(Writer::Intro);
         self
     }
 
@@ -163,6 +172,8 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            INTRO_STATE => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
+            INTRO_COMPLETE => self.writer(Writer::Intro).is_some(),
             VEHICLE if operation == stringify!(select_vehicle) => {
                 self.writer(Writer::Vehicle).is_some()
             }
@@ -239,14 +250,22 @@ impl SettingsSource {
 
     fn writer(&self, writer: Writer) -> Option<&SettingsRoot> {
         if !cfg!(unix)
-            || (matches!(writer, Writer::Profiles | Writer::History | Writer::Restore)
-                && self.state_root.is_none())
+            || (matches!(
+                writer,
+                Writer::Profiles | Writer::History | Writer::Restore | Writer::Intro
+            ) && self.state_root.is_none())
         {
             return None;
         }
         self.root
             .as_deref()
             .filter(|root| root.writers.contains(&writer))
+            .filter(|root| {
+                writer != Writer::Intro
+                    || [Writer::Settings, Writer::Vehicle, Writer::Restore]
+                        .iter()
+                        .all(|grant| root.writers.contains(grant))
+            })
     }
 
     #[cfg(unix)]

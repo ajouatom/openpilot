@@ -180,13 +180,37 @@ pub(crate) fn apply(
     patch: BackupRestore,
     observer: Option<&audit::Observer>,
 ) -> Result<ApplyResult, ErrorCode> {
+    apply_guarded(files, root, prefix, patch, observer, |_| Ok(()), || Ok(()))
+}
+
+/// A caller can bind a larger operation to this comparison and its readback.
+/// Both callbacks run with the same Params lock as the selected restore.
+pub(in crate::settings) fn apply_guarded(
+    files: &StateFiles,
+    root: &std::path::Path,
+    prefix: &str,
+    patch: BackupRestore,
+    observer: Option<&audit::Observer>,
+    before: impl FnOnce(&Params) -> Result<(), ErrorCode>,
+    after: impl FnOnce() -> Result<(), ErrorCode>,
+) -> Result<ApplyResult, ErrorCode> {
     let params = Params::open(root, prefix).map_err(|_| Unavailable)?;
     let selection = select(files, &params, &patch)?;
     let batch = SettingsBatch::open(root, prefix).map_err(|_| Unavailable)?;
     let (writer, prepared) = batch.prepare(&selection.targets).map_err(|_| Unavailable)?;
-    apply_with(files, writer.params(), &patch, &selection, observer, || {
-        prepared.publish(&writer).is_ok()
-    })
+    let mut result = apply_with(
+        files,
+        writer.params(),
+        &patch,
+        &selection,
+        observer,
+        before,
+        || prepared.publish(&writer).is_ok(),
+    )?;
+    if !result.incomplete && result.failed.is_empty() {
+        result.incomplete = after().is_err();
+    }
+    Ok(result)
 }
 
 fn apply_with(
@@ -195,6 +219,7 @@ fn apply_with(
     patch: &BackupRestore,
     selection: &Selection,
     observer: Option<&audit::Observer>,
+    before: impl FnOnce(&Params) -> Result<(), ErrorCode>,
     publish: impl FnOnce() -> bool,
 ) -> Result<ApplyResult, ErrorCode> {
     // Preparation did not hold the native lock. Recheck the full comparison
@@ -209,6 +234,7 @@ fn apply_with(
     if preview.revision.as_ref() != Some(&patch.expected_revision) {
         return Err(Conflict);
     }
+    before(params)?;
     selection.before.save(files, previous.as_ref())?;
     let mut result = ApplyResult {
         applied: vec![],

@@ -1,10 +1,12 @@
 use super::{
-    MAX_CAR_PARAMS, Params, WriteError,
-    storage::{lock, replace, version},
+    MAX_CAR_PARAMS, Params, SettingsWriter, WriteError,
+    storage::{replace, version},
     valid_setting_text, vehicle_from_cp,
 };
-use crate::{Directory, ReadError};
+use crate::ReadError;
 use std::{collections::BTreeSet, path::Path};
+#[cfg(test)]
+use {super::storage::lock, crate::Directory};
 
 const SELECTED: &str = "CarSelected3";
 const MAX_NAME: u64 = 256;
@@ -39,6 +41,21 @@ fn document_name(text: &str) -> bool {
 }
 
 impl Params {
+    /// The existing-install check needs CarName itself, even if it isn't a
+    /// recognized platform. Never fall back to a cached fingerprint here.
+    pub fn intro_car_name(&self) -> Result<Option<String>, ReadError> {
+        let bytes = match self.value("CarName", MAX_NAME) {
+            Ok(bytes) => bytes,
+            Err(ReadError::MissingKey) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let name = String::from_utf8(bytes).map_err(|_| ReadError::Malformed)?;
+        if name.contains(char::is_control) {
+            return Err(ReadError::Malformed);
+        }
+        Ok(Some(name))
+    }
+
     fn selected_car(&self) -> Result<(Option<String>, String), ReadError> {
         let (bytes, meta) = match self.value_with_metadata(SELECTED, MAX_NAME) {
             Ok(value) => value,
@@ -107,13 +124,25 @@ impl Params {
         if !document_name(name) {
             return Err(WriteError::Forbidden);
         }
-        let directory = Directory::open(root)?;
-        let _lock = lock(&directory)?;
-        let params = Self::namespace(&directory, root, prefix)?;
+        SettingsWriter::open(root, prefix)?.select_vehicle(expected_version, name)
+    }
+}
+
+impl SettingsWriter {
+    /// Reuse the existing native lock when selection is part of first setup.
+    pub fn select_vehicle(
+        &self,
+        expected_version: &str,
+        name: &str,
+    ) -> Result<VehicleSelection, WriteError> {
+        if !document_name(name) {
+            return Err(WriteError::Forbidden);
+        }
+        let params = self.params();
         if params.selected_car()?.1 != expected_version {
             return Err(WriteError::Conflict);
         }
-        replace(&directory, &params.0, SELECTED, name)?;
+        replace(&self.root, &params.0, SELECTED, name)?;
         let saved = params.vehicle_selection()?;
         if saved.selected.as_deref() != Some(name) {
             return Err(WriteError::Unavailable);

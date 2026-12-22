@@ -101,6 +101,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intro/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["complete_intro"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intro/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["intro_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs": {
         parameters: {
             query?: never;
@@ -807,6 +839,34 @@ export interface components {
         };
         /** @enum {string} */
         InsightsTab: "events" | "graphs" | "sensors" | "advanced";
+        /** @enum {string} */
+        IntroPreset: "radar_long" | "camera_long" | "stock";
+        IntroRequest: {
+            expected_revision: string;
+            setup: components["schemas"]["IntroSetup"];
+        };
+        IntroSetup: {
+            hda?: boolean | null;
+            /** @enum {string} */
+            kind: "new";
+            preset: components["schemas"]["IntroPreset"];
+            vehicle: components["schemas"]["VehiclePatch"];
+        } | {
+            backup: components["schemas"]["BackupRestore"];
+            /** @enum {string} */
+            kind: "restore";
+        } | {
+            /** @enum {string} */
+            kind: "skip";
+        };
+        IntroState: {
+            completed: boolean;
+            /** Format: int64 */
+            completed_at: number;
+            reason: string;
+            revision: string;
+            should_show: boolean;
+        };
         Job: {
             cancelable: boolean;
             /** Format: int64 */
@@ -1559,6 +1619,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    complete_intro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntroRequest"];
+            };
+        };
+        responses: {
+            /** @description Verified device setup and recorded completion */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResult"];
+                };
+            };
+            /** @description Incomplete setup. Read state before retrying. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    intro_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read setup eligibility without changing the device */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntroState"];
                 };
             };
             /** @description Request failed */

@@ -6,7 +6,7 @@ import './styles.css';
 import emblem from '@carrot/brand/assets/mark/carrot-emblem-square.svg?url';
 import favicon from '@carrot/brand/assets/icons/favicon.svg?url';
 import { Button, Spinner } from '@carrot/ui';
-import { render } from '@solidjs/web';
+import { render, type JSX } from '@solidjs/web';
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
 import type { Capabilities, WebPreferences } from '@carrot/protocol';
 import { createPreferences } from './preferences';
@@ -78,20 +78,21 @@ export function rememberLocale(locale?: DeviceLocale) {
 }
 
 export function ConnectionStatus(props: {
+  initial?: Awaited<ReturnType<typeof discover>>;
   locale: DeviceLocale;
   onCapabilities?: (value: Capabilities | undefined) => void;
   hideConnected?: boolean;
   connectedLabel?: string;
 }) {
   const [state, setState] = createSignal<State>('checking');
-  const check = async () => {
+  const check = async (initial?: typeof props.initial) => {
     setState('checking');
     props.onCapabilities?.(undefined);
-    const result = await discover();
+    const result = initial ?? await discover();
     setState(typeof result === 'string' ? result : 'connected');
     if (typeof result !== 'string') props.onCapabilities?.(result);
   };
-  onSettled(() => { void check(); });
+  onSettled(() => { void check(props.initial); });
   return (
     <Show when={!props.hideConnected || state() !== 'connected'}>
       <div class="device-connection" data-state={state()}>
@@ -107,54 +108,95 @@ export function ConnectionStatus(props: {
   );
 }
 
-function IntroPage() {
+export interface IntroContext {
+  features: Capabilities;
+  locale: DeviceLocale;
+  source: ReturnType<typeof createVehicleSource>;
+  vehicleSummary: JSX.Element;
+  changeLanguage: (value: DeviceLocale) => void;
+  saveLanguage: () => void;
+  dark: boolean;
+  toggleTheme: () => void;
+}
+
+interface IntroFlow {
+  enabled: (caps: Capabilities) => boolean;
+  Page: (props: IntroContext) => JSX.Element;
+}
+
+function IntroPage(props: { flow?: IntroFlow }) {
   const [caps, setCaps] = createSignal<Capabilities>();
   const source = createVehicleSource(caps);
   const selected = savedLocale();
   const defaults = createPreferences(() => selected ? undefined : caps());
-  const locale = () => selected ?? defaultLocale(defaults.data()?.web_language);
+  const [language, changeLanguage] = createSignal<DeviceLocale>();
+  const scheme = matchMedia('(prefers-color-scheme: light)');
+  let mode: string | null = null;
+  try { mode = localStorage.getItem('cw-device-theme-mode'); } catch { /* Use OS theme. */ }
+  const [dark, setDark] = createSignal(mode === 'dark' || (mode !== 'light' && !scheme.matches));
+  // Keep display changes local to this setup, including preview mode.
+  const toggleTheme = () => { mode = dark() ? 'light' : 'dark'; setDark(mode === 'dark'); };
+  createEffect(dark, value => { document.documentElement.dataset.theme = value ? 'dark' : 'light'; });
+  onSettled(() => {
+    const followSystem = () => { if (mode !== 'light' && mode !== 'dark') setDark(!scheme.matches); };
+    scheme.addEventListener('change', followSystem);
+    return () => scheme.removeEventListener('change', followSystem);
+  });
+  const locale = () => language() ?? selected ?? defaultLocale(defaults.data()?.web_language);
+  const saveLanguage = () => { if (language()) rememberLocale(language()); };
+  const available = () => {
+    const value = caps();
+    return value && props.flow?.enabled(value) ? value : undefined;
+  };
   const text = () => messages[locale()];
   createEffect(locale, value => {
     document.documentElement.lang = value;
-    document.title = messages[value].intro;
+    if (!available()) document.title = messages[value].intro;
   });
-  return (
-    <main class="cw-page">
-      <img src={emblem} alt="" />
-      <h1 class="cw-page-head__title">{text().intro}</h1>
-      <ConnectionStatus locale={locale()} onCapabilities={setCaps} hideConnected={!!source.snapshot()} />
+  const VehicleSummary = () => (
+    <>
       <Show when={source.status() === 'error'}>
         <p role="alert">{text().vehicleError}</p>
       </Show>
       <Show when={source.snapshot()}>{data =>
         <>
-          <p role="status">{data().selected || data().fingerprint}</p>
+          <Show when={data().selected || data().fingerprint}>{name => <p role="status">{name()}</p>}</Show>
           <Show when={data().restart_required}><p class="cw-supporting-text">{text().pending}</p></Show>
           <a class="cw-btn cw-btn--secondary" href="/system/vehicle?from=intro">{text().vehicle}</a>
         </>
       }</Show>
-      <a class="cw-btn cw-btn--ghost" href="/">{text().web}</a>
-    </main>
+    </>
+  );
+  return (
+    <div class={available() ? '' : 'device-intro'}>
+      <main class={available() ? '' : 'cw-page'}>
+        <Show when={!available()}>
+          <img src={emblem} alt="" />
+          <h1 class="cw-page-head__title">{text().intro}</h1>
+        </Show>
+        <ConnectionStatus locale={locale()} onCapabilities={setCaps} hideConnected={!!source.snapshot() || !!available()} />
+        <Show when={available()} fallback={
+          <>
+            <VehicleSummary />
+            <a class="cw-btn cw-btn--ghost" href="/">{text().web}</a>
+          </>
+        }>{features => {
+          const Page = props.flow!.Page;
+          return <Page features={features()} locale={locale()} source={source} dark={dark()} toggleTheme={toggleTheme}
+            vehicleSummary={<VehicleSummary />} changeLanguage={changeLanguage} saveLanguage={saveLanguage} />;
+        }}</Show>
+      </main>
+    </div>
   );
 }
 
-export function startIntro() {
+export function startIntro(flow?: IntroFlow) {
   const root = document.getElementById('root');
   if (!root) throw new Error('Missing root');
-  root.classList.add('device-intro');
-  const scheme = matchMedia('(prefers-color-scheme: light)');
-  const applyTheme = () => {
-    let mode: string | null = null;
-    try { mode = localStorage.getItem('cw-device-theme-mode'); } catch { /* Use OS theme. */ }
-    document.documentElement.dataset.theme = mode === 'light' || mode === 'dark'
-      ? mode : scheme.matches ? 'light' : 'dark';
-  };
-  applyTheme();
-  scheme.addEventListener('change', applyTheme);
   const icon = document.createElement('link');
   icon.rel = 'icon';
   icon.href = favicon;
   document.head.append(icon);
 
-  render(() => <IntroPage />, root);
+  render(() => <IntroPage flow={flow} />, root);
 }

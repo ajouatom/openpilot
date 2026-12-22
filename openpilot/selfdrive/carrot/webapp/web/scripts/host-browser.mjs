@@ -295,6 +295,22 @@ async function preferences(first, second, api) {
   const { head } = await api('system/update');
   assert.ok(head);
   await exercisePreferences(first, baseURL);
+  await first.getByRole('heading', { name: '어서 오세요.' }).waitFor();
+  // A retry with no differences can finish setup without rewriting Params.
+  const current = (await api('settings/snapshot')).values[name];
+  const previous = await api('system/backup/previous');
+  await first.locator('button.intro-restore').click();
+  await first.locator('[data-backup=text]').fill(JSON.stringify({ [name]: String(current) }));
+  await first.locator('[data-backup=preview] button').click();
+  await first.locator('[data-backup=confirm] button').click();
+  await first.locator('button.intro-next').click();
+  await first.locator('[data-step=legal] button.intro-next').click();
+  await first.locator('[data-step=review] button.intro-apply').click();
+  await first.locator('[data-step=done]').waitFor();
+  assert.equal((await api('intro/state')).reason, 'restored_file');
+  assert.equal((await api('settings/snapshot')).values[name], current);
+  assert.deepEqual(await api('system/backup/previous'), previous);
+  console.log('Host browser passed: setup confirmation with unchanged backup and intact rollback copy');
   const panel = page => page.locator('.device-update__policy');
   await Promise.all([first, second].map(async page => {
     await page.goto('/system/update');

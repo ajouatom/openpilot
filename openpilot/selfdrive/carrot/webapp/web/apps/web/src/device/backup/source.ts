@@ -1,8 +1,8 @@
 import {
-  apiJson, HttpError, type ApplyResult, type BackupPreview, type BackupQr, type BackupRestore,
+  apiJson, HttpError, validApplyResult, type ApplyResult, type BackupPreview, type BackupQr, type BackupRestore,
   type PreviousBackup, type paths,
 } from '@carrot/protocol';
-import { maxBackupSize, readQr, renderQrBlob } from '@/shared/lib/backup-image';
+import { maxBackupSize, readQr, renderQrBlob } from '../../shared/lib/backup-image';
 
 // Android's download handler matches this compatibility path without a query.
 export const downloadPath = '/download/params_backup.json';
@@ -84,13 +84,7 @@ export async function restore(body: BackupRestore, signal: AbortSignal) {
       && error.problem.result)) throw error;
     result = error.problem.result;
   }
-  if (!Array.isArray(result?.applied) || !Array.isArray(result.failed) || typeof result.incomplete !== 'boolean'
-    || (result.history_failed !== undefined && typeof result.history_failed !== 'boolean'))
-    throw new Error('Invalid restore result');
-  const reported = [...result.applied, ...result.failed];
-  const names = new Set(reported);
-  if (reported.length !== body.keys.length || names.size !== reported.length || !body.keys.every(name => names.has(name)))
-    throw new Error('Invalid restore keys');
+  if (!validApplyResult(result, body.keys)) throw new Error('Invalid restore result');
   return result;
 }
 

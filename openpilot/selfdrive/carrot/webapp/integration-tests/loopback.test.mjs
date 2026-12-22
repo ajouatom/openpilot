@@ -69,7 +69,7 @@ async function exercise(cwd, port, signal) {
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
       'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
-      'vehicle_selection', 'select_vehicle', 'system_status', 'get_models', 'select_model', 'retry_model',
+      'intro_state', 'complete_intro', 'vehicle_selection', 'select_vehicle', 'system_status', 'get_models', 'select_model', 'retry_model',
       'download_backup', 'get_backup_qr', 'preview_backup', 'previous_backup', 'restore_backup',
       'update_status', 'check_update',
       'commit_history', 'apply_update', 'submit_update', 'update_policy', 'save_update_policy'];

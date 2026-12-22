@@ -21,6 +21,10 @@ export type Job = components['schemas']['Job'];
 export type JobSnapshot = components['schemas']['JobSnapshot'];
 export type Health = components['schemas']['Health'];
 export type Capabilities = components['schemas']['Capabilities'];
+export type IntroState = components['schemas']['IntroState'];
+export type IntroRequest = components['schemas']['IntroRequest'];
+export type IntroPreset = components['schemas']['IntroPreset'];
+export type IntroSetup = components['schemas']['IntroSetup'];
 export type BackupQr = components['schemas']['BackupQr'];
 export type BackupPreview = components['schemas']['BackupPreview'];
 export type BackupChange = components['schemas']['BackupChange'];
@@ -68,6 +72,21 @@ export type SettingChange = components['schemas']['SettingChange'];
 export type ApiError = components['schemas']['ApiError'];
 export type ApplyResult = components['schemas']['ApplyResult'];
 export type ErrorCode = components['schemas']['ErrorCode'];
+
+// An incomplete profile can report a subset. A selected restore must account
+// for every requested key, even if a write or its readback was interrupted.
+export function validApplyResult(value: ApplyResult | null | undefined,
+  expected?: readonly string[], allowSubset = false): value is ApplyResult {
+  if (!value || !Array.isArray(value.applied) || !Array.isArray(value.failed)
+    || typeof value.incomplete !== 'boolean'
+    || (value.history_failed !== undefined && typeof value.history_failed !== 'boolean')) return false;
+  const reported = [...value.applied, ...value.failed];
+  if (new Set(reported).size !== reported.length || reported.some(key => typeof key !== 'string' || !key)) return false;
+  if (!expected) return true;
+  const keys = new Set(expected);
+  return keys.size === expected.length && reported.every(key => keys.has(key))
+    && ((allowSubset && value.incomplete) || reported.length === keys.size);
+}
 
 // Untrusted or incompatible discovery data must not enable controls.
 export function supportsFeature(input: unknown, feature: keyof operations): boolean {

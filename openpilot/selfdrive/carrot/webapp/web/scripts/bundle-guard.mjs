@@ -10,6 +10,8 @@ const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|share
 // Examine resolved modules, even if the compiler would discard their exports.
 export function checkModule(mode, path) {
   if (mode === 'device') {
+    // The setup wizard shares only the visual template, never the mock state or router.
+    if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;
     if (shared.test(path) || deviceModules.test(path) || presentation.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.
     if (path === 'apps/web/src/shared/lib/backup-image/index.ts') return;

@@ -25,6 +25,7 @@ pub enum StateFile {
     History,
     Profiles,
     BeforeRestore,
+    Intro,
     Git,
 }
 
@@ -37,6 +38,7 @@ impl StateFile {
             Self::History => ("param_changes.jsonl", 2 * 1024 * 1024),
             Self::Profiles => ("setting_profiles.json", 2 * 1024 * 1024),
             Self::BeforeRestore => ("params_before_restore.json", 256 * 1024),
+            Self::Intro => ("intro.json", 64 * 1024),
             Self::Git => ("git.json", 512 * 1024),
         }
     }
@@ -104,6 +106,23 @@ impl StateFiles {
     pub fn read(&self, file: StateFile) -> Result<Option<Vec<u8>>, ReadError> {
         let (name, limit) = file.spec();
         self.read_named(name, limit)
+    }
+
+    fn present(&self, name: &str) -> Result<bool, ReadError> {
+        match self.directory(false).and_then(|dir| dir.open_regular(name)) {
+            Ok(_) => Ok(true),
+            Err(ReadError::MissingFile) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn exists(&self, file: StateFile) -> Result<bool, ReadError> {
+        self.present(file.spec().0)
+    }
+
+    /// Inspect legacy web usage without reading private fields or running migration.
+    pub fn has_web_settings(&self) -> Result<bool, ReadError> {
+        self.present("web_settings.json")
     }
 
     pub(super) fn read_named(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>, ReadError> {

@@ -63,7 +63,6 @@ export async function exercisePreferences(page, base, check) {
   assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
   await page.goto(base + '/intro');
   await page.locator('html[lang=ko]').waitFor();
-  await page.getByRole('heading', { name: 'Carrot Pilot 첫 설정' }).waitFor();
 }
 
 export async function checkPreferences(page, base, checkAccessibility) {
@@ -109,6 +108,7 @@ export async function checkPreferences(page, base, checkAccessibility) {
         path: resolve(process.env.CARROT_SCREENSHOTS, 'preferences-' + name + '-' + width + '.png'),
       });
     });
+    await page.getByRole('heading', { name: 'Carrot Pilot 첫 설정' }).waitFor();
     assert.deepEqual(writes, [
       { vision_display_mode: 'crop' }, { web_sound_enabled: true }, { web_sound_volume: '0.65' },
       { web_language: 'ko' }, { replay_hud_visible: true }, { replay_insights_tab: 'graphs' },

@@ -9,20 +9,13 @@ pub(in crate::http) const VEHICLE: &str = "/api/v1/device/vehicle";
 mod catalog {
     use super::*;
     use carrot_protocol::vehicle::VehicleOption;
-    use std::{collections::BTreeMap, sync::LazyLock};
-
-    // Exact document names recognized by opendbc.car.selected_car.get_selected_car_platform.
-    // SupportedCars* can also include dashcam-only models. Do not force a fingerprint for them.
-    type Models = BTreeMap<String, (String, String)>;
-    static MODELS: LazyLock<Result<Models, serde_json::Error>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../../web/catalog/vehicles.json"))
-    });
+    use std::collections::BTreeMap;
 
     pub(super) fn selection(
         source: SettingsSource,
         patch: Option<VehiclePatch>,
     ) -> Result<VehicleSnapshot, ErrorCode> {
-        let models = MODELS.as_ref().map_err(|_| ErrorCode::Unavailable)?;
+        let models = settings::vehicle::models()?;
         let params = source.params()?;
         let selected = if let Some(patch) = patch {
             let root = source

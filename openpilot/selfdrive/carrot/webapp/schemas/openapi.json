@@ -262,6 +262,82 @@
         }
       }
     },
+    "/api/v1/intro/complete": {
+      "post": {
+        "tags": [],
+        "operationId": "complete_intro",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntroRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified device setup and recorded completion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Incomplete setup. Read state before retrying.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intro/state": {
+      "get": {
+        "tags": [],
+        "operationId": "intro_state",
+        "responses": {
+          "200": {
+            "description": "Read setup eligibility without changing the device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntroState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs": {
       "get": {
         "tags": [],
@@ -2267,6 +2343,123 @@
           "sensors",
           "advanced"
         ]
+      },
+      "IntroPreset": {
+        "type": "string",
+        "enum": [
+          "radar_long",
+          "camera_long",
+          "stock"
+        ]
+      },
+      "IntroRequest": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "setup"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "string"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/IntroSetup"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IntroSetup": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "vehicle",
+              "preset",
+              "kind"
+            ],
+            "properties": {
+              "hda": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "new"
+                ]
+              },
+              "preset": {
+                "$ref": "#/components/schemas/IntroPreset"
+              },
+              "vehicle": {
+                "$ref": "#/components/schemas/VehiclePatch"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "backup",
+              "kind"
+            ],
+            "properties": {
+              "backup": {
+                "$ref": "#/components/schemas/BackupRestore"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "restore"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "skip"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "IntroState": {
+        "type": "object",
+        "required": [
+          "completed",
+          "completed_at",
+          "should_show",
+          "reason",
+          "revision"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          },
+          "completed_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "should_show": {
+            "type": "boolean"
+          }
+        }
       },
       "Job": {
         "type": "object",

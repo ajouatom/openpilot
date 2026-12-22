@@ -194,7 +194,7 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
-                } else if matches!($path, BACKUP_PREVIEW | BACKUP_RESTORE) {
+                } else if matches!($path, BACKUP_PREVIEW | BACKUP_RESTORE | INTRO_COMPLETE) {
                     // Allow escaping a 1 MiB backup inside the JSON request.
                     route.layer(DefaultBodyLimit::max(2 * 1024 * 1024))
                 } else { route }
@@ -208,6 +208,8 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
+    get INTRO_STATE => intro_state: Read,
+    post INTRO_COMPLETE => complete_intro: Maintenance,
     get SYSTEM_STATUS => system_status: Read,
     get BACKUP => download_backup: Read,
     get BACKUP_QR => get_backup_qr: Read,

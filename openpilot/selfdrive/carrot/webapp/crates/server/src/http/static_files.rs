@@ -72,6 +72,8 @@ const INTRO: &[&str] = &[
     "/intro/control",
     "/intro/legal",
     "/intro/review",
+    "/intro/skip",
+    "/intro/done",
 ];
 
 pub(super) fn routes(access: &Access) -> Router {

@@ -11,7 +11,7 @@ use std::path::Path;
 /// Hold the native Params lock across the caller's
 /// revision check, each independent replacement and the final snapshot.
 pub struct SettingsWriter {
-    root: Directory,
+    pub(super) root: Directory,
     params: Params,
     _lock: File,
 }
