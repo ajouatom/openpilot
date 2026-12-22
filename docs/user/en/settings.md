@@ -275,7 +275,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 
 `VehicleNaviRouteDrive` is the **vNAVI Route Driving** switch and defaults to off. It enables stock-navigation and CarPlay turn guidance for the route map and ATC. Camera, section-limit and speed-bump control follow their own settings. With `VehicleNaviAtcSeparateSettings` off, stock ATC reuses the Carrot navigation ATC settings (`AutoTurnControl*`); with it on, the dedicated `VehicleNaviAtc*` settings apply. `VehicleNaviAtcHighwaySpeed` sets the ATC turn/fork target on confirmed motorways and expressways (`0` keeps adaptive speed). `UseHiPass` defaults to off; enabling it disables forced ATC deceleration at tollgates (`TG`) so speed is left to lead following, curve control, and the driver.
 
-### Cruise and following gap — 30 settings overall, 27 on Hyundai/Kia/Genesis
+### Cruise and following gap
 
 | Section | Parameters | Purpose |
 |---|---|---|
@@ -291,7 +291,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 
 V4.2.6 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
 
-**Steering research (Jetson)** is off by default. It supports left-hand-drive vehicles with comma four, a USB-connected Jetson running Springbock NOO v8, Carrot Cruise Mode 1–3 and logging enabled. While parked, open Carrot Web on the same trusted network, go to **Cruise → Carrot Cruise**, enable the option and restart both devices with internet access.
+**Steering research (Jetson)** is off by default. It supports left-hand-drive vehicles with comma four, a USB-connected Jetson running Springbock NOO v8, Carrot Cruise Mode 1–3 and logging enabled. While parked, open Carrot Web on the same trusted network, go to **Driving → Cruise & Gap → Carrot Cruise**, enable the option and restart both devices with internet access.
 
 During manual steering at 3.6–36 km/h, the study compares steering predictions without sending control commands or uploading results. While parked with ignition off and comma four still powered, use **Tools → Settings → Save steering summary** to download `carrot-steering.json`. It pools up to eight recent summaries. The study file contains counts and error totals, with no footage, audio, location or device ID. Turning the option off stops collection and retains prior summaries. Restart both devices to return to the standard package.
 
