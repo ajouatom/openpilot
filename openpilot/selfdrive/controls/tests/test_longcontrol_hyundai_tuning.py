@@ -285,3 +285,77 @@ def test_parallax_respects_planner_and_pid_bounds(monkeypatch, px_accel, expecte
   assert target == expected
   assert -1. <= output <= 1.
   assert control.update(True, cs, plan, (-1., 1.), 0., radar)[1] == .2
+
+@pytest.mark.parametrize("closing, target, expected", [(True, .4, 0.), (True, -.4, -.4), (False, .4, .4)])
+def test_pedal_reentry_near_lead(monkeypatch, closing, target, expected):
+  monkeypatch.setattr(longcontrol_module, "Params", RejectingParams)
+  control = LongControl(make_cp())
+  cs, plan, radar = stop_inputs()
+  cs.vEgo = plan.vTargetNow = 1.8
+  plan.shouldStop, plan.aTarget = False, target
+  radar.leadOne = SimpleNamespace(status=True, radar=True, dRel=5.5, vRel=-1. if closing else .3)
+  cs.gasPressed = True
+  control.update(False, cs, plan, (-3.5, 2.), 0., radar)
+  cs.gasPressed = False
+  for _ in range(35):
+    control.update(False, cs, plan, (-3.5, 2.), 0., radar)
+  assert control.update(True, cs, plan, (-3.5, 2.), 0., radar)[0] == pytest.approx(expected)
+  for _ in range(101):
+    output = control.update(True, cs, plan, (-3.5, 2.), 0., radar)[0]
+  assert output == pytest.approx(target)
+
+
+@pytest.mark.parametrize("active, target, preview, age, expected", [
+  (False, .4, -.2, 0., 0.), (True, .4, -.2, 0., -.2), (True, -1.5, -.2, 0., -1.5),
+  (True, .4, -.2, .5, .4), (True, .4, float('nan'), 0., .4), (True, .4, -.5, 0., .4),
+])
+def test_preview_never_commands_off_or_weakens_braking(monkeypatch, active, target, preview, age, expected):
+  monkeypatch.setattr(longcontrol_module, "Params", RejectingParams)
+  control = LongControl(make_cp())
+  cs, plan, radar = stop_inputs()
+  cs.vEgo = plan.vTargetNow = 1.8
+  cs.gasPressed = plan.shouldStop = False
+  plan.aTarget = target
+  out = control.update(active, cs, plan, (-3.5, 2.), age, radar, entry_accel=preview)
+  assert out[0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("brand", ["hyundai", "toyota", "gm", "honda", "volkswagen"])
+@pytest.mark.parametrize("speed", [11., 22.22, 33.33])
+def test_moving_lead_preview_pid_handover(monkeypatch, brand, speed):
+  from openpilot.selfdrive.carrot.lead_entry import LeadEntryPreview
+  from openpilot.cereal import car, log
+  monkeypatch.setattr(longcontrol_module, "Params", lambda: DictParams({"LongTuningKpV": 100, "LongTuningKf": 100}))
+  control = LongControl(make_cp(brand))
+  observer = LeadEntryPreview(controller=True)
+  cs = car.CarState(gearShifter='drive', vEgo=speed, aEgo=.2, canValid=True, gasPressed=True)
+  cs.cruiseState.available = True
+  plan = log.LongitudinalPlan(xState=0, longitudinalPlanSource='cruise', desiredDistance=1.5 * speed,
+                              aTarget=.46, vTargetNow=speed, shouldStop=False)
+  radar = log.RadarState()
+  lead = radar.leadOne
+  lead.status, lead.radar, lead.radarTrackId, lead.modelProb = True, True, 22, .99
+  lead.dRel, lead.vLead, lead.vRel, lead.aLeadK = plan.desiredDistance, speed - 3., -3., -.8
+
+  class Messages(dict):
+    pass
+
+  sm = Messages(radarState=radar, longitudinalPlan=plan)
+  sm.alive = sm.valid = dict.fromkeys(sm, True)
+  for i in range(15):
+    now = 1. + i * .01
+    sm.recv_time = dict.fromkeys(sm, now)
+    sm.logMonoTime = dict.fromkeys(sm, round(now * 1e9) - 1_000_000)
+    lead.dRel -= .03
+    active = i >= 12
+    cs.gasPressed = not active
+    if i == 14:
+      plan.aTarget = -1.5
+    entry = observer.update(sm, cs, now, True, active)
+    output = control.update(active, cs, plan, (-3.5, 2.), 0., radar, entry_accel=entry)[0]
+    if not active:
+      assert output == 0. and entry is None
+    elif i < 14:
+      assert output == pytest.approx(-.02 * (i - 11))
+    else:
+      assert output == pytest.approx(-1.5)

@@ -418,7 +418,8 @@ class LongitudinalMpc:
              lead_track_frames=(0, 0),
              measured_a_ego=0.0,
              cutout_relief_enabled=False,
-             tesla_stop_distance=None):
+             tesla_stop_distance=None,
+             rolling_relief=0.0):
     tesla_stop_active = (tesla_stop_distance is not None and not reset_state
                          and math.isfinite(tesla_stop_distance) and 0 <= tesla_stop_distance < 255)
     if tesla_stop_active:
@@ -579,6 +580,7 @@ class LongitudinalMpc:
     gap_safe_distance = get_safe_obstacle_distance(gap_v, t_follow, comfort_brake, stop_distance)
     self.lead_gap_margins[:] = 0.0
     comfort_reliefs = np.zeros_like(self.lead_gap_margins)
+    queue_trial = False
     for lead_index, (lead, lead_xv) in enumerate(((radarstate.leadOne, lead_xv_0), (radarstate.leadTwo, lead_xv_1))):
       eligible = (
         mode == 'acc' and lead_gap_enabled and not reset_state
@@ -605,6 +607,16 @@ class LongitudinalMpc:
                                      base_tf=t_follow, ego_speeds=gap_v, lead_speeds=lead_xv[:,1],
                                      lead_accel=lead.aLeadK if eligible else 0.0, physical_gaps=physical_gaps,
                                      danger_margins=danger, times=T_IDXS, stop_distance=stop_distance)
+      if (lead_index == 0 and eligible and 0. < rolling_relief <= .5 and not tesla_stop_active
+          and .1 < v_ego < 2.3 and .1 < lead.vLead <= 2.5 and lead.vRel >= -.45 and stop_distance >= 4.5 + rolling_relief
+          and self.source in ('lead0', 'cruise') and carrot.leadAccelResponse == 5
+          and not np.any(relief) and not radarstate.leadTwo.status and np.all(lead_0_follow_obstacle == lead_0_obstacle)):
+        # Only shift the soft distance residual, never the obstacle or danger constraint.
+        # Spend no more than the predicted reserve and fade out within three seconds.
+        reserve = np.minimum(physical_gaps - stop_distance, danger - .5)
+        if np.all(np.isfinite(reserve)) and np.min(reserve[T_IDXS <= 3.]) >= 0.:
+          relief = np.minimum(rolling_relief, np.maximum(0., reserve)) * np.clip(3. - T_IDXS, 0., 1.)
+          queue_trial = bool(np.any(relief))
       self.lead_gap_margins[:,lead_index] -= relief
       comfort_reliefs[:,lead_index] = relief
     # Display the current following reference, including comfort headroom and
@@ -633,16 +645,23 @@ class LongitudinalMpc:
     self.t_follow = t_follow
 
     self.run()
-    if np.any(comfort_reliefs) and self.solution_status == 0 and any(state.relief > 0.0 for state in self.lead_comfort_states):
+    if np.any(comfort_reliefs) and self.solution_status == 0:
       # The previous trajectory only admits a trial. Validate the resulting
       # trajectory too, and resolve once without slack if it spends the reserve.
       safe = get_safe_obstacle_distance(self.x_sol[:,1], t_follow, comfort_brake, stop_distance)
-      reserve_ok = all(
-        not np.any(comfort_reliefs[:, i]) or comfort_path_has_reserve(
-          self.x_sol[:,1], lead_xv[:,0] - self.x_sol[:,0],
-          obstacle - self.x_sol[:,0] - self.params[:,5] * safe, T_IDXS, stop_distance)
-        for i, (lead_xv, obstacle) in enumerate(((lead_xv_0, lead_0_obstacle), (lead_xv_1, lead_1_obstacle)))
-      )
+      if queue_trial:
+        near = T_IDXS <= 3.
+        gap = lead_xv_0[:,0] - self.x_sol[:,0]
+        margin = lead_0_obstacle - self.x_sol[:,0] - self.params[:,5] * safe
+        reserve_ok = (np.all(np.isfinite(gap)) and np.all(np.isfinite(margin))
+                      and np.min(gap[near]) >= stop_distance and np.min(margin[near]) >= .5)
+      else:
+        reserve_ok = all(
+          not np.any(comfort_reliefs[:, i]) or comfort_path_has_reserve(
+            self.x_sol[:,1], lead_xv[:,0] - self.x_sol[:,0],
+            obstacle - self.x_sol[:,0] - self.params[:,5] * safe, T_IDXS, stop_distance)
+          for i, (lead_xv, obstacle) in enumerate(((lead_xv_0, lead_0_obstacle), (lead_xv_1, lead_1_obstacle)))
+        )
       if not reserve_ok:
         self.lead_gap_margins += comfort_reliefs
         for state in self.lead_comfort_states:
