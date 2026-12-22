@@ -147,6 +147,13 @@ fn run_classical_selected(
         let work_start = now();
         let cpu_start = cpu();
         let input_now = monotonic_ns();
+        // C4 only. A paused frame carries no signal work, so it may come sooner.
+        if !paused
+            && (meta.width, meta.height) == (1344, 760)
+            && capture.early(meta.frame_id, meta.timestamp_eof)
+        {
+            continue;
+        }
         let (gap, reset) = match capture.receive(meta.frame_id, meta.timestamp_eof, input_now) {
             Capture::Duplicate => {
                 thread::sleep(Duration::from_millis(5));
