@@ -57,6 +57,8 @@ pub(super) struct CruiseState {
     pub _paddle_resume_kph: f64,
     pub _paddle_resume_cnt: u32,
     pub carrot_cruise_active: bool,
+    #[serde(skip)]
+    pub parallax: super::parallax_auto::CarrotMode,
     #[serde(rename = "xState")]
     pub x_state: i32,
     #[serde(rename = "trafficState")]
@@ -197,6 +199,7 @@ impl CruiseState {
             _paddle_resume_kph: 0.,
             _paddle_resume_cnt: 0,
             carrot_cruise_active: false,
+            parallax: Default::default(),
             x_state: 0,
             traffic_state: 0,
             a_target: 0.,

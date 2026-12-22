@@ -6,6 +6,7 @@ mod integer;
 mod lead_preview_tests;
 mod number;
 mod paddle;
+mod parallax_auto;
 mod pedals;
 mod road_limit;
 mod state;
@@ -134,6 +135,7 @@ impl CruiseCarrot {
         self.s._cruise_button_mode = self.int("CruiseButtonMode")?;
         self.s._cancel_button_mode = self.int("CancelButtonMode")?;
         self.s._lfa_button_mode = self.int("LfaButtonMode")?;
+        self.update_carrot_mode()?;
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
         self.s.auto_road_speed_limit_offset = self.int("AutoRoadSpeedLimitOffset")?;
         self.s.auto_navi_speed_safety_factor = self.float("AutoNaviSpeedSafetyFactor")? * 0.01;
@@ -310,7 +312,7 @@ impl CruiseCarrot {
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);
-        Ok(())
+        self.update_parallax_state(cs, sm, now)
     }
     /// Keep the navigation planner's target independent of the remembered
     /// cruise setting. External road metadata still has priority on roads.
@@ -455,6 +457,7 @@ impl CruiseCarrot {
                 .ok_or(Error::Numeric)?,
         );
         cs.set_carrot_cruise(i16::from(self.s.carrot_cruise_active));
+        cs.set_parallax_auto_state(self.s.parallax.state);
         // joongyu01 card.py: the planner keeps its paddle-stop latch
         // (PaddleSignalPriority) only while card still owns the stop.
         cs.set_paddle_stop_active(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.);

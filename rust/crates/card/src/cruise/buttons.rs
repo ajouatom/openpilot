@@ -401,13 +401,14 @@ impl CruiseCarrot {
                 self.s._cruise_cancel_state = false;
             }
         }
+        let keep_carrot = self.keep_carrot(enabled);
         if !long {
             match button {
                 Button::SetCruise | Button::ResumeCruise => {
                     self.s._lat_enabled = true;
                     self.s._soft_hold_active = 0;
                     self.s._cruise_ready = false;
-                    self.s.carrot_cruise_active = false;
+                    self.s.carrot_cruise_active = keep_carrot;
                     self.s._pause_auto_speed_up = button == Button::SetCruise;
                     if button == Button::SetCruise {
                         speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
@@ -424,7 +425,11 @@ impl CruiseCarrot {
                     self.s._pause_auto_speed_up = false;
                     if self.s._soft_hold_active > 0 {
                         self.s._soft_hold_active = 0;
-                    } else if self.s.carrot_cruise_active {
+                    } else if self.s.carrot_cruise_active
+                        && (!keep_carrot
+                            || self.s._cruise_ready
+                            || cs.get_cruise_state()?.get_standstill())
+                    {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
                     } else if !enabled && self.s.last_engaged_kph.value > 0. {
                         // joongyu01 `_last_engaged_kph`: a RES+ engage
@@ -461,7 +466,7 @@ impl CruiseCarrot {
                         };
                     }
                     self.s._cruise_speed_initialized = true;
-                    self.s.carrot_cruise_active = false;
+                    self.s.carrot_cruise_active = keep_carrot;
                 }
                 Button::DecelCruise => {
                     self.s._lat_enabled = true;
@@ -476,6 +481,8 @@ impl CruiseCarrot {
                         );
                     } else if self.s._cruise_ready {
                         self.s._paddle_decel_active = true;
+                    } else if enabled && (keep_carrot || self.s.parallax.mode == 3) {
+                        speed = button_speed;
                     } else if !enabled
                         || (self.s.v_ego_kph_set > speed.value + 2.
                             && [2, 3].contains(&self.s._cruise_button_mode))
@@ -545,7 +552,7 @@ impl CruiseCarrot {
                                 "disabled"
                             });
                         }
-                        2 => self.s.carrot_cruise_active = true,
+                        2 => self.lfa_carrot(),
                         _ => self.s._paddle_decel_active = true,
                     };
                     self.prints.push("lfaButton".to_owned());
@@ -653,6 +660,10 @@ impl CruiseCarrot {
                 false,
                 false,
             );
+        }
+        if self.s.parallax.mode == 3 {
+            // The legacy flag also selects fixed deceleration on some cars.
+            self.s.carrot_cruise_active = false;
         }
         let updated = self.update_cruise_state(cs, enabled, speed)?;
         if ![Button::SetCruise, Button::ResumeCruise].contains(&button) {
