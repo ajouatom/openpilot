@@ -15,6 +15,8 @@ pub const SOFT_SPEED: f64 = 2.0;
 pub const SOFT_END_SPEED: f64 = 0.5;
 pub const SOFT_END_ACCEL: f64 = -0.5;
 pub const SOFT_MIN_GAP: f64 = 2.5;
+/// How far the guard's stop point may slide past the stop distance.
+pub const STOP_SLIDE: f64 = 0.5;
 
 pub const DEPART_WINDOW: f64 = 3.0;
 pub const DEPART_ACCEL: f64 = 1.2;
@@ -49,8 +51,20 @@ fn stopped_lead(a_target: f64, v_ego: f64, lead: &Lead, top_speed: f64) -> bool 
         && lead.v_lead.abs() < STOP_GUARD_LEAD_SPEED
 }
 
-fn stop_accel(v_ego: f64, lead: &Lead, stop_distance: f64) -> f64 {
-    -(v_ego * v_ego) / (2.0 * (lead.d_rel - stop_distance).max(STOP_GUARD_MIN_GAP))
+fn stop_accel(v_ego: f64, room: f64) -> f64 {
+    -(v_ego * v_ego) / (2.0 * room.max(STOP_GUARD_MIN_GAP))
+}
+
+/// Room to the guard's stop point: the stop distance. Where that is no longer
+/// reachable, the point slides on toward the soft stop's minimum gap, by a
+/// third of what is left and at most `STOP_SLIDE`. The guard used to keep
+/// aiming at a point behind the car there and asked for its full braking,
+/// against the soft stop, which plans to end between the two (IONIQ 5 PE
+/// route 00000068 25:49: the lead settles 3.7 m ahead at 0.6 m/s and the
+/// target steps -0.30 -> -0.57).
+fn guard_room(lead: &Lead, stop_distance: f64) -> f64 {
+    let slide = ((lead.d_rel - SOFT_MIN_GAP) / 3.0).min(STOP_SLIDE);
+    (lead.d_rel - stop_distance).max(slide)
 }
 
 pub fn stop_guard(a_target: f64, v_ego: f64, lead: &Lead, stop_distance: f64) -> f64 {
@@ -68,7 +82,7 @@ pub fn stop_guard_scaled(
         return a_target;
     }
     let min_accel = stop_guard_min_accel(level);
-    a_target.min(min_accel.max(stop_accel(v_ego, lead, stop_distance)))
+    a_target.min(min_accel.max(stop_accel(v_ego, guard_room(lead, stop_distance))))
 }
 
 pub fn soft_stop(a_target: f64, v_ego: f64, lead: &Lead) -> f64 {
@@ -79,7 +93,7 @@ pub fn soft_stop(a_target: f64, v_ego: f64, lead: &Lead) -> f64 {
     }
     let frac = ((v_ego - SOFT_END_SPEED) / (SOFT_SPEED - SOFT_END_SPEED)).clamp(0.0, 1.0);
     let floor = SOFT_END_ACCEL + (STOP_GUARD_MIN_ACCEL - SOFT_END_ACCEL) * frac;
-    a_target.max(floor.min(stop_accel(v_ego, lead, SOFT_MIN_GAP)))
+    a_target.max(floor.min(stop_accel(v_ego, lead.d_rel - SOFT_MIN_GAP)))
 }
 
 pub fn departure_go(v_ego: f64, lead: &Lead, since_standstill: f64, track_stable: bool) -> bool {
@@ -265,6 +279,41 @@ mod tests {
             stop_guard(-0.3, 0.9, &stopped(STOP + 0.58), STOP),
             -0.9 * 0.9 / (2.0 * 0.58),
         );
+    }
+
+    /// One stop point for the guard: the stop distance, sliding on by at most
+    /// `STOP_SLIDE`, and never past the soft stop's minimum gap.
+    #[test]
+    fn guard_stop_point_slides_without_a_step() {
+        for stop in [4.0, STOP, 5.5] {
+            let mut previous = guard_room(&stopped(12.0), stop);
+            for cm in (270..1200).rev() {
+                let gap = f64::from(cm) / 100.0;
+                let room = guard_room(&stopped(gap), stop);
+                assert!((0.0..=0.0101).contains(&(previous - room)), "{gap}");
+                assert!(room <= gap - MIN + 1e-9, "{gap}: past the minimum gap");
+                assert!(room <= (gap - stop).max(0.0) + STOP_SLIDE + 1e-9, "{gap}");
+                if gap >= stop + STOP_SLIDE {
+                    near(room, gap - stop);
+                }
+                previous = room;
+            }
+        }
+    }
+
+    /// IONIQ 5 PE route 00000068 25:49: the lead settles 3.7 m ahead of a
+    /// 0.6 m/s crawl. The correction stops short of the soft stop's floor
+    /// (-0.57, where the two used to meet) and still ends over 2.5 m.
+    #[test]
+    fn guard_and_soft_stop_agree_inside_the_stop_distance() {
+        let ahead = stopped(3.7);
+        let guarded = stop_guard(-0.3, 0.6, &ahead, 4.0);
+        near(guarded, -0.45);
+        near(soft_stop(guarded, 0.6, &ahead), guarded);
+        // Too fast for the slid stop point: the soft floor still decides.
+        let fast = stop_guard(-0.3, 1.0, &ahead, 4.0);
+        near(fast, -1.25);
+        near(soft_stop(fast, 1.0, &ahead), -0.5 - 0.5 / 1.5);
     }
 
     #[test]
