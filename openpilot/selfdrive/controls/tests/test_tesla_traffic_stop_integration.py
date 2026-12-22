@@ -117,6 +117,7 @@ def planner_factory(native, monkeypatch):
 
     def update(t, *, light="red", distance=30.):
       clock[0] = N + round(t * 1e9)
+      sm.logMonoTime = {"carState": clock[0], "radarState": clock[0]}
       sm['carState'].teslaTrafficControl.sampleMonoTime = clock[0]
       sm['carState'].teslaTrafficControl.light = light
       sm['carState'].teslaTrafficControl.stopLineDistance = distance

@@ -271,6 +271,7 @@ function renderUIText() {
   setText("btnQrRestoreSettings", getUIText("qr_restore", "QR Restore"));
   setText("btnCopySettings", getUIText("copy", "Copy"));
   setText("btnViewSettings", getUIText("view", "View"));
+  setText("btnSteeringSummary", getUIText("steering_summary", "Steering summary"));
   setText("sysCmdTitle", getUIText("section_sys_cmd", "System Command"));
   setText("sysCmdHelp", getUIText("sys_cmd_help", "Allowed: pull, status, branch, log, git ..., df, free, uptime"));
   setText("outputTitle", getUIText("section_output", "Output"));

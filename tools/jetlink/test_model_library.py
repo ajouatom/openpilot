@@ -51,7 +51,7 @@ def test_official_inputs_and_retired_legacy_alias():
   for key in C.catalog():
     spec = ModelSpec.from_dict(C.model_spec(key))
     assert validate_model_spec(spec) is spec
-    names = {'springbock-noo-v8': 'Springbock + Parallax V4.2.5', 'n16': 'N16 Nav (96244b1f)', 'springbock': 'Springbock (96459b27)',
+    names = {'springbock-noo-v8': 'Springbock + Parallax V4.2.8', 'n16': 'N16 Nav (96244b1f)', 'springbock': 'Springbock (96459b27)',
              'light-speed-2': 'Light speed 2 (ea2f516f)', 'light-speed': 'Light speed (f22b8b34)',
              'flip-flop': 'Flip Flop (1365126a)', 'md-v3': 'Flip Flop (1365126a)'}
     assert model_name(spec) == names[key]
@@ -290,7 +290,7 @@ def test_parallax_signed_boot_selection(store, monkeypatch, mode, legacy_v4):
   assert pin == C.read_json(C.DIRECTORY / expected)
   if mode in (1, 2, 3):
     from openpilot.selfdrive.modeld.jetlink.contracts import model_name
-    assert model_name(SimpleNamespace(sha256=pin['model']['sha256'])).endswith('V4.2.5')
+    assert model_name(SimpleNamespace(sha256=pin['model']['sha256'])).endswith('V4.2.8')
   monkeypatch.setattr(C, 'boot_id', lambda: 'next')
   C.freeze_boot()
   assert C.parallax_profile() == (C.signed_parallax() if setting[0] == 2 else None)
@@ -362,3 +362,59 @@ def test_v8_map_exact_usb_roundtrip():
   for bad in (empty + b'x', packed[:-65536], packed[:-1], packed + b'0'):
     with pytest.raises(ValueError):
       px.expand_noo(bad, spec)
+
+
+def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
+  from pathlib import Path
+  from openpilot.common import jetson_model as jet
+  from update_host import validate_manifest, verify_signature
+
+  real_file, read = Path.is_file, Path.read_text
+  monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or real_file(path))
+  device = '/sys/firmware/devicetree/base/model'
+  state = {'CarrotCruiseMode': 3, 'CarrotResearchMode': False, 'DisableLogging': False, 'device': 'mici'}
+  monkeypatch.setattr(Path, 'read_text', lambda path, *a, **kw: 'comma ' + state['device'] + '\x00'
+                      if path.as_posix() == device else read(path, *a, **kw))
+  params = SimpleNamespace(get_bool=state.__getitem__, get_int=state.__getitem__)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', SimpleNamespace(Params=lambda: params))
+  C.select('springbock-noo-v8')
+  normal = C.signed_parallax(noo=True)
+  assert not C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  state['CarrotResearchMode'] = True
+  assert C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  for key, bad in [('DisableLogging', True), ('CarrotCruiseMode', 0), ('device', 'tici')]:
+    old, state[key] = state[key], bad
+    assert not C.study_requested()
+    state[key] = old
+  trial = C.signed_parallax(noo=True, study=True)
+  assert trial is not None
+  validate_manifest(trial)
+  verify_signature(trial)
+  assert trial['model'] == normal['model'] and trial['source_commit'] != normal['source_commit']
+  monkeypatch.setattr(C, 'boot_id', lambda: 'opt-in')
+  C.freeze_boot()
+  assert jet.selected_release(store / 'host_release.json', required=True) == trial
+  assert C.study_active()
+  state['CarrotResearchMode'] = False
+  assert not C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == trial
+  monkeypatch.setattr(C, 'boot_id', lambda: 'opt-out')
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  state['CarrotResearchMode'] = True
+  C.select('springbock')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'regular')
+  C.freeze_boot()
+  assert C.parallax_profile() == C.signed_parallax() and not C.study_active()
+
+  C.select('springbock-noo-v8')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'no-study-manifest')
+  reader = C.read_json
+  monkeypatch.setattr(C, 'read_json', lambda path: {} if path.name == 'noo-study-release.json' else reader(path))
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()

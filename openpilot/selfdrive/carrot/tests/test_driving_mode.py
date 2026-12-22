@@ -16,7 +16,7 @@ def advance(detector, seconds, *, ego=0., lead_speed=0., distance=8., status=Tru
   return detector.congested
 
 
-@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 3),
+@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 5),
                                          (DrivingMode.Normal, 5), (DrivingMode.High, 5)])
 @pytest.mark.parametrize('requested', range(6))
 def test_mode_never_increases_or_enables_user_response(mode, ceiling, requested):

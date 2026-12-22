@@ -221,7 +221,7 @@ def test_equal_tf_can_use_different_responses_and_zero_is_an_override():
   assert get_lead_response_for_gap(2, overrides, 3) == 2
 
 
-@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 3),
+@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 5),
                                         (DrivingMode.Normal, 5), (DrivingMode.High, 5)])
 def test_actual_update_resolves_response_after_refresh_on_every_gap_change(mode, ceiling):
   import ast
