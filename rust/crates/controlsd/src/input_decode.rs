@@ -3,6 +3,7 @@ use openpilot_cereal::{
     car_capnp::car_state::GearShifter,
     log_capnp::{self, event},
 };
+use openpilot_control_policy::lead_entry;
 use openpilot_messaging::{
     driving_gear,
     state::{State, Topic},
@@ -109,6 +110,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let car = service!(state, "carState", CarState);
     let cruise = car.get_cruise_state()?;
     let gear = car.get_gear_shifter();
+    let entry = lead_entry::Sample::read(state, car, now).unwrap_or_default();
     let car = CarState {
         speed: f64::from(car.get_v_ego()),
         accel: f64::from(car.get_a_ego()),
@@ -132,6 +134,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
         carrot_cruise: car.get_carrot_cruise() != 0,
+        cancelled: car.get_cruise_cancel_state(),
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),
@@ -301,6 +304,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             && current_motion(plan_topic, state.frame(), now)
             && current_motion(radar_topic, state.frame(), now)
             && state.all_checks(&["longitudinalPlan", "radarState"])?,
+        entry,
+        car_current: lead_entry::current(state.topic("carState")?, now),
         frame: state.frame(),
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,

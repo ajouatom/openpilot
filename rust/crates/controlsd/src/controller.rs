@@ -11,6 +11,7 @@ use crate::{
 };
 use openpilot_control_policy::{
     drive::{self, Plan},
+    lead_entry::{LeadEntry, CRAWL_LIMIT},
     math::{interp, maximum, smooth},
     pid::{Gain, Gains, Multiplicative, Pid, Step},
     vehicle::VehicleModel,
@@ -52,6 +53,18 @@ fn geometry_ratio(input: &Inputs, lateral_ready: bool) -> f64 {
 // clears enabled with latActive and longActive (so cruise is cancelled too).
 fn enabled(input: &Inputs, reboot: bool) -> bool {
     input.selfdrive.enabled && !input.vehicle_fault && !reboot
+}
+
+// A moving pedal override can supply measurements, never a command.
+fn observe_lead(input: &Inputs, pcm_cruise: bool, on: [bool; 3], recent_gas: f64) -> bool {
+    let [enabled, lateral, longitudinal] = on;
+    let cs = &input.car;
+    let moving = cs.speed >= CRAWL_LIMIT;
+    (moving || (lateral && !pcm_cruise))
+        && (!enabled || longitudinal || (moving && (cs.gas || recent_gas > 0.9)))
+        && !cs.cancelled
+        && input.entry.activate >= 0
+        && input.car_current
 }
 
 fn current_model(input: &Inputs) -> bool {
@@ -136,6 +149,7 @@ pub struct Controls {
     pub interface: ControlInterface,
     pub vm: VehicleModel,
     pub longitudinal: Longitudinal,
+    pub lead_entry: Option<LeadEntry>,
     pub lateral: Lateral,
     pub suspend: Suspend,
     pub meb: Option<Pid>,
@@ -197,11 +211,13 @@ impl Controls {
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
         let physical_hold = crate::physical_hold::HoldReader::new(&config);
+        let lead_entry = config.openpilot_long.then(LeadEntry::controller);
         Ok(Self {
             config,
             interface,
             vm,
             longitudinal,
+            lead_entry,
             lateral,
             suspend: Suspend::default(),
             meb,
@@ -294,6 +310,16 @@ impl Controls {
         if !loc_active {
             self.longitudinal.reset();
         }
+        let entry = self.lead_entry.as_mut().and_then(|entry| {
+            let on = [enabled(input, impact_reboot), lateral, longitudinal];
+            let allowed = observe_lead(
+                input,
+                self.config.pcm_cruise,
+                on,
+                self.longitudinal.recent_gas,
+            );
+            entry.update(&input.entry, allowed, longitudinal)
+        });
         let limits = self.interface.identity.accel_limits(
             self.config.flags,
             cs.speed,
@@ -301,7 +327,7 @@ impl Controls {
         )?;
         let [accel, target, jerk] =
             self.longitudinal
-                .update(&self.config, params, loc_active, input, limits)?;
+                .update(&self.config, params, loc_active, input, limits, entry)?;
         let finite_target = input.model.desired_curvature.is_finite();
         let model_current = current_model(input);
         let service = input.startup.services.lane;
@@ -497,6 +523,39 @@ mod tests {
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
         }
+    }
+
+    #[test]
+    fn a_lead_is_observed_only_while_off_active_or_under_the_gas_on_the_move() {
+        use super::observe_lead;
+
+        let mut input = Inputs {
+            car_current: true,
+            ..Inputs::default()
+        };
+        input.car.speed = 2.;
+        // [enabled, lateral, longitudinal]
+        let (off, lateral) = ([false; 3], [false, true, false]);
+        let (active, overridden) = ([true; 3], [true, true, false]);
+        assert!(!observe_lead(&input, false, off, 0.));
+        assert!(observe_lead(&input, false, lateral, 0.));
+        assert!(!observe_lead(&input, true, lateral, 0.));
+        assert!(observe_lead(&input, false, active, 0.));
+        assert!(!observe_lead(&input, false, overridden, 1.));
+        input.car.speed = 3.;
+        assert!(observe_lead(&input, true, off, 0.));
+        assert!(!observe_lead(&input, false, overridden, 0.9));
+        assert!(observe_lead(&input, false, overridden, 0.95));
+        input.car.gas = true;
+        assert!(observe_lead(&input, false, overridden, 0.));
+        input.car.cancelled = true;
+        assert!(!observe_lead(&input, false, active, 0.));
+        input.car.cancelled = false;
+        input.entry.activate = -1;
+        assert!(!observe_lead(&input, false, active, 0.));
+        input.entry.activate = 0;
+        input.car_current = false;
+        assert!(!observe_lead(&input, false, active, 0.));
     }
 
     #[test]

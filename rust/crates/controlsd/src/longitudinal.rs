@@ -1,6 +1,7 @@
 use crate::{config::Config, inputs::Inputs, parameters::Parameters, Error};
 use openpilot_control_policy::{
-    math::{clip, minimum},
+    lead_entry::MAX_ENTRY_BRAKE,
+    math::{clip, maximum, minimum},
     pid::{Gains, Pid, Step},
 };
 
@@ -17,6 +18,8 @@ pub struct Longitudinal {
     pub last: f64,
     pub correction: f64,
     pub stopping_accel: f64,
+    /// Seconds left of the second after the driver released the gas.
+    pub recent_gas: f64,
     pub reads: u8,
 }
 /// carrot `is_ray_pedal_control`: the Ray EV Comma Pedal keeps adjustable
@@ -71,6 +74,7 @@ impl Longitudinal {
             last: 0.,
             correction: 0.,
             stopping_accel: 0.,
+            recent_gas: 0.,
             reads: 0,
         };
         out.refresh_stop(params)?;
@@ -130,7 +134,13 @@ impl Longitudinal {
         active: bool,
         input: &Inputs,
         limits: [f64; 2],
+        entry: Option<f64>,
     ) -> Result<[f64; 3], Error> {
+        self.recent_gas = if input.car.gas {
+            1.
+        } else {
+            maximum(0., self.recent_gas - 0.01)
+        };
         self.reads += 1;
         if self.reads >= 100 {
             self.reads = 0;
@@ -189,6 +199,12 @@ impl Longitudinal {
                 output
             }
         };
+        let output = if self.state == State::Pid {
+            let fixed = config.brand == "hyundai" && !ray_pedal_control(config);
+            reentry(input, output, fixed && self.recent_gas > 0., entry)
+        } else {
+            output
+        };
         let accel = limit_accel(output, limits, &mut self.last);
         Ok([accel, plan.acceleration, plan.jerk])
     }
@@ -201,6 +217,38 @@ impl Longitudinal {
 /// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
 pub fn active(long_active: bool, car: &crate::inputs::CarState) -> bool {
     long_active && !car.paddle_pause
+}
+
+/// carrot-wip bb2e1232b. On re-entry the reset plan can still contain the
+/// driver's positive aEgo: never add propulsion toward a close, slowing lead
+/// then. The preview may replace stale propulsion, never soften braking.
+fn reentry(input: &Inputs, mut output: f64, after_gas: bool, entry: Option<f64>) -> f64 {
+    let (cs, lead) = (&input.car, &input.radar.lead);
+    if after_gas
+        && output > 0.
+        && !cs.gas
+        && 0.3 < cs.speed
+        && cs.speed < 3.
+        && lead.status
+        && lead.radar
+        && 0. < lead.distance
+        && lead.distance < 8.
+        && lead.relative_speed < -0.2
+    {
+        output = 0.;
+    }
+    match entry {
+        Some(entry)
+            if !input.longitudinal.stop
+                && !cs.gas
+                && !cs.brake
+                && (0. ..=0.12).contains(&input.plan_age)
+                && (-MAX_ENTRY_BRAKE..=0.).contains(&entry) =>
+        {
+            minimum(output, entry)
+        }
+        _ => output,
+    }
 }
 
 fn limit_accel(output: f64, limits: [f64; 2], last: &mut f64) -> f64 {
@@ -314,7 +362,7 @@ mod tests {
             if !on {
                 loc.reset();
             }
-            loc.update(&config, &mut params, on, input, [-3.5, 2.])
+            loc.update(&config, &mut params, on, input, [-3.5, 2.], None)
                 .unwrap()[0]
         };
         assert!(frame(&mut loc, &input) > 0.);
@@ -326,6 +374,119 @@ mod tests {
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
         assert!(!active(false, &input.car), "never on without longActive");
+    }
+
+    fn near_lead(speed: f64, target: f64, closing: f64) -> Inputs {
+        let mut input = Inputs::default();
+        input.car.speed = speed;
+        input.longitudinal.speed = speed;
+        input.longitudinal.acceleration = target;
+        input.radar.lead.status = true;
+        input.radar.lead.radar = true;
+        input.radar.lead.distance = 5.5;
+        input.radar.lead.relative_speed = -closing;
+        input
+    }
+
+    #[test]
+    fn a_gas_release_behind_a_close_slowing_lead_adds_no_propulsion() {
+        let config = hyundai();
+        for (closing, target, expected) in [(1., 0.4, 0.), (1., -0.4, -0.4), (-0.3, 0.4, 0.4)] {
+            let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
+            let mut input = near_lead(1.8, target, closing);
+            let mut frame = |input: &Inputs, active: bool| {
+                loc.update(&config, &mut NoParams, active, input, [-3.5, 2.], None)
+                    .unwrap()[0]
+            };
+            input.car.gas = true;
+            frame(&input, false);
+            input.car.gas = false;
+            for _ in 0..35 {
+                frame(&input, false);
+            }
+            assert_eq!(frame(&input, true), expected);
+            for _ in 0..100 {
+                frame(&input, true);
+            }
+            assert_eq!(frame(&input, true), target, "one second later");
+        }
+    }
+
+    #[test]
+    fn a_preview_never_commands_while_off_or_weakens_braking() {
+        let config = hyundai();
+        for (active, target, preview, age, expected) in [
+            (false, 0.4, -0.2, 0., 0.),
+            (true, 0.4, -0.2, 0., -0.2),
+            (true, -1.5, -0.2, 0., -1.5),
+            (true, 0.4, -0.2, 0.5, 0.4),
+            (true, 0.4, f64::NAN, 0., 0.4),
+            (true, 0.4, -0.5, 0., 0.4),
+        ] {
+            let mut input = near_lead(1.8, target, 1.);
+            input.plan_age = age;
+            let frame = |input: &Inputs| {
+                let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
+                let entry = Some(preview);
+                loc.update(&config, &mut NoParams, active, input, [-3.5, 2.], entry)
+                    .unwrap()[0]
+            };
+            assert_eq!(frame(&input), expected);
+            input.car.brake = true;
+            assert!(frame(&input) <= 0., "stopping");
+        }
+    }
+
+    #[test]
+    fn a_moving_preview_hands_over_to_the_planner() {
+        use openpilot_control_policy::lead_entry::{Lead, LeadEntry, Sample, Source};
+
+        let config = hyundai();
+        for speed in [11., 22.22, 33.33] {
+            let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
+            let mut observer = LeadEntry::controller();
+            let mut input = near_lead(speed, 0.46, 3.);
+            input.entry = Sample {
+                current: true,
+                speed,
+                accel: 0.2,
+                ready: true,
+                source: Source::Cruise,
+                desired_distance: 1.5 * speed,
+                lead: Lead {
+                    tracked: true,
+                    track: 22,
+                    distance: 1.5 * speed,
+                    relative_speed: -3.,
+                    speed: speed - 3.,
+                    accel: -0.8,
+                    probability: 0.99,
+                    ..Lead::default()
+                },
+                ..Sample::default()
+            };
+            for i in 0..15 {
+                let active = i >= 12;
+                input.entry.now = 1. + f64::from(i) * 0.01;
+                input.entry.radar_time = (input.entry.now * 1e9) as u64 - 1_000_000;
+                input.entry.lead.distance -= 0.03;
+                input.entry.gas = !active;
+                input.car.gas = !active;
+                if i == 14 {
+                    input.longitudinal.acceleration = -1.5;
+                }
+                let entry = observer.update(&input.entry, true, active);
+                let output = loc
+                    .update(&config, &mut NoParams, active, &input, [-3.5, 2.], entry)
+                    .unwrap()[0];
+                let expected = match i {
+                    0..12 => 0.,
+                    14 => -1.5,
+                    _ => -0.02 * f64::from(i - 11),
+                };
+                assert!((output - expected).abs() < 1e-9, "{speed} {i} {output}");
+            }
+        }
     }
 
     #[test]

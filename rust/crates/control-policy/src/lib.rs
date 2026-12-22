@@ -4,6 +4,7 @@ pub mod flux;
 pub mod geometry;
 pub mod identity;
 pub mod lateral_readiness;
+pub mod lead_entry;
 pub mod math;
 #[cfg(feature = "numerics")]
 pub mod nano;

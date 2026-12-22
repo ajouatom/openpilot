@@ -2633,7 +2633,10 @@ dependencies = [
 name = "openpilot-control-policy"
 version = "0.1.0"
 dependencies = [
+ "capnp",
  "libloading",
+ "openpilot-cereal",
+ "openpilot-messaging",
  "serde",
  "serde_json",
  "sha2",

@@ -24,6 +24,8 @@ pub struct CarState {
     pub gas: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
+    /// carState.cruiseCancelState
+    pub cancelled: bool,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,
@@ -169,6 +171,9 @@ pub struct Inputs {
     pub driver_monitoring_alert: u8,
     pub center_to_front_ratio: f64,
     pub plan_age: f64,
+    /// For the lead entry preview, with the age of carState.
+    pub entry: openpilot_control_policy::lead_entry::Sample,
+    pub car_current: bool,
     pub frame: i64,
     pub long_time: u64,
     pub model_time: u64,
