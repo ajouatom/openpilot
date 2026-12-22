@@ -233,6 +233,84 @@
         }
       }
     },
+    "/api/v1/drive/stream": {
+      "post": {
+        "tags": [],
+        "operationId": "create_drive_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveStreamOffer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Road video answer for this attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveStreamAnswer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another device owns the stream",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Invalid service response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Negotiation timed out",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [],
@@ -924,7 +1002,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Comma-separated carState, controlsState, deviceState, obdData, jobs. Omit for all.",
+            "description": "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, jobs. Omit for all.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1954,6 +2032,62 @@
           "area_2",
           "split"
         ]
+      },
+      "DriveStreamAnswer": {
+        "type": "object",
+        "required": [
+          "sdp",
+          "type",
+          "attempt_id"
+        ],
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "sdp": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DriveStreamAnswerType"
+          }
+        }
+      },
+      "DriveStreamAnswerType": {
+        "type": "string",
+        "enum": [
+          "answer"
+        ]
+      },
+      "DriveStreamOffer": {
+        "type": "object",
+        "required": [
+          "sdp",
+          "device_id",
+          "tab_id",
+          "attempt_id",
+          "takeover"
+        ],
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Shared by tabs on one browser. Identifiers are 1–128 ASCII letters, digits\nor . _ : - with no leading or trailing hyphen."
+          },
+          "sdp": {
+            "type": "string",
+            "description": "A receive-only video transceiver and the frame mapping data channel."
+          },
+          "tab_id": {
+            "type": "string"
+          },
+          "takeover": {
+            "type": "boolean",
+            "description": "Only an explicit handoff may replace another device's stream."
+          }
+        },
+        "additionalProperties": false
       },
       "ErrorCode": {
         "type": "string",
@@ -3128,6 +3262,52 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "frameId",
+              "timestampSof",
+              "timestampEof"
+            ],
+            "properties": {
+              "frameId": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "timestampEof": {
+                "type": "string",
+                "description": "End of frame on the boot clock, in decimal nanoseconds."
+              },
+              "timestampSof": {
+                "type": "string",
+                "description": "Start of frame on the boot clock, in decimal nanoseconds."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "calibrated",
+              "rpyCalib"
+            ],
+            "properties": {
+              "calibrated": {
+                "type": "boolean",
+                "description": "True only for LiveCalibrationData.Status.calibrated."
+              },
+              "rpyCalib": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "description": "Roll, pitch and yaw in radians.",
+                "maxItems": 3,
+                "minItems": 3
+              }
+            }
           }
         ],
         "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
@@ -3774,7 +3954,9 @@
           "carState",
           "controlsState",
           "deviceState",
-          "obdData"
+          "obdData",
+          "roadCameraState",
+          "liveCalibration"
         ]
       },
       "StockControl": {

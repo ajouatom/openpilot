@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node
 import { constants, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { startRoad } from './road-browser.mjs';
 import { chromium } from 'playwright-core';
 import { stageStatic } from '../../deploy/static.mjs';
 import { labels } from '../apps/web/src/device/system/labels.ts';
@@ -44,13 +45,14 @@ async function attach() {
   };
 }
 
+const road = await startRoad();
 let browser;
 try {
   mkdirSync(join(cwd, 'params/d'), { recursive: true });
   stageStatic(cwd);
   const server = join(cwd, 'stream_host');
   copyFileSync(host, server);
-  const http = launch(server);
+  const http = launch(server, [String(road.port)]);
   const base = await http.read();
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   // Linux may install its own thread signals lazily. Check exactly msgq's SIGUSR2.
@@ -65,9 +67,12 @@ try {
   const { read: send } = launch(publisher, [], queueEnv);
   assert.equal(await send(), 'ready');
   let detach = await attach();
-  assert.equal(await send('slots'), '1 1 1');
+  assert.equal(await send('slots'), '1 1 1 1 1');
 
-  browser = await chromium.launch({ channel: 'chrome', executablePath: process.env.CARROT_TEST_CHROME });
+  browser = await chromium.launch({
+    channel: 'chrome', executablePath: process.env.CARROT_TEST_CHROME,
+    args: ['--disable-features=WebRtcHideLocalIpsWithMdns'],
+  });
   const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 409, height: 805 } });
   page.setDefaultTimeout(8500);
   const errors = [];
@@ -82,7 +87,7 @@ try {
   await field('state', t.unavailable);
   // Observe all topics from a second client without changing the app's own subscription.
   await page.evaluate(() => new Promise((resolve, reject) => {
-    const stream = new WebSocket('/api/v1/stream?topics=carState,controlsState,deviceState');
+    const stream = new WebSocket('/api/v1/stream?topics=carState,controlsState,deviceState,roadCameraState,liveCalibration');
     window.samples = [];
     stream.onerror = () => reject(Error('stream connection failed'));
     stream.onmessage = ({ data }) => {
@@ -110,19 +115,27 @@ try {
   assert.equal(live.find(s => s.topic === 'carState')?.payload.vEgo, 12.5);
   assert.equal(live.find(s => s.topic === 'controlsState')?.payload.curvature, -0.125);
   assert.equal(live.find(s => s.topic === 'deviceState')?.payload.memoryUsagePercent, 68);
+  const frame = live.find(s => s.topic === 'roadCameraState')?.payload;
+  assert.equal(frame?.frameId, 42);
+  assert.equal(BigInt(frame.timestampEof) - BigInt(frame.timestampSof), 10_000_000n);
+  assert.deepEqual(live.find(s => s.topic === 'liveCalibration')?.payload,
+    { calibrated: true, rpyCalib: [0.01, -0.02, 0.03] });
   assert.ok(frames.every(s => BigInt(s.source_monotonic_time) <= BigInt(stamp)));
   assert.ok(frames.every(s => s.valid && !s.stale || s.payload === null));
   const runtime = async () => (await (await page.request.get(base + '/api/v1/system/status')).json()).runtime;
   assert.equal((await runtime()).memory_usage_percent, 68);
+  const uncalibrated = await send('uncalibrated');
+  await page.waitForFunction(stamp => window.samples.some(s => s.source_monotonic_time === stamp
+    && s.topic === 'liveCalibration' && s.payload?.calibrated === false), uncalibrated);
   const killed = await detach(true);
   assert.equal(await send('reap ' + killed), 'reclaimed');
-  assert.equal(await send('slots'), '0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0');
   await field('state', t.stale);
   await field('cpu_temp_c', t.missing);
   assert.equal((await runtime()).state, 'stale');
 
   detach = await attach();
-  assert.equal(await send('slots'), '1 1 1');
+  assert.equal(await send('slots'), '1 1 1 1 1');
   await send('zero');
   await field('memory_usage_percent', '0%');
   assert.equal((await runtime()).memory_usage_percent, 0);
@@ -130,12 +143,12 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.equal(socket.isClosed(), false);
-  const drive = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs,carState,controlsState'));
+  const drive = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs,carState,controlsState,roadCameraState,liveCalibration'));
   await page.locator('nav a[href="/drive"]:visible').click();
   const [, active] = await Promise.all([closed, drive]);
   const speed = page.locator('[data-reading=speed]');
   // Keep publishing until the browser observes the short-lived signals together.
-  async function observe(command, expected) {
+  async function publishing(command, check) {
     let running = true;
     const publish = (async () => {
       while (running) {
@@ -144,12 +157,15 @@ try {
       }
     })();
     try {
-      await page.waitForFunction(values => Object.entries(values).every(([key, value]) =>
-        (document.querySelector('[data-reading=' + key + ']')?.textContent ?? null) === value), expected);
+      await check();
     } finally {
       running = false;
       await publish;
     }
+  }
+  function observe(command, expected) {
+    return publishing(command, () => page.waitForFunction(values => Object.entries(values).every(([key, value]) =>
+      (document.querySelector('[data-reading=' + key + ']')?.textContent ?? null) === value), expected));
   }
   await observe('live', { speed: '45', gear: 'D', cruise: '72 km/h', steering: '15.5 °', acceleration: '-1.25 m/s²' });
   await speed.waitFor({ state: 'hidden' });
@@ -158,15 +174,18 @@ try {
   const left = active.waitForEvent('close');
   await page.locator('nav a[href="/logs"]:visible').click();
   await Promise.all([left, jobs]);
-  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState', 'jobs,carState,controlsState', 'jobs']);
+  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState,roadCameraState,liveCalibration', 'jobs,carState,controlsState,roadCameraState,liveCalibration', 'jobs']);
   await page.goto(base + '/system?panel=info');
   await field('memory_usage_percent', '0%');
+  await page.close();
+  await road.verify(browser, base, publishing);
   await detach();
-  assert.equal(await send('slots'), '0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0');
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
-  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 3 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 5 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
 } finally {
+  road.close();
   await browser?.close();
   await Promise.all([...children].map(child => {
     const done = once(child, 'exit');

@@ -60,6 +60,7 @@ async fn main() -> std::io::Result<()> {
     .unwrap();
     let sources = HostSources {
         vision,
+        drive: None,
         models: Some(carrot_platform::models::ModelFiles::new(
             &root,
             &root.join("models"),

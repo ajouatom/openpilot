@@ -10,6 +10,8 @@ pub enum StateTopic {
     ControlsState,
     DeviceState,
     ObdData,
+    RoadCameraState,
+    LiveCalibration,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +60,22 @@ pub enum Reading {
         avail_discharge_power: Option<f32>,
         avail_charge_power: Option<f32>,
     },
+    #[serde(rename_all = "camelCase")]
+    RoadCamera {
+        frame_id: u32,
+        /// Start of frame on the boot clock, in decimal nanoseconds.
+        timestamp_sof: String,
+        /// End of frame on the boot clock, in decimal nanoseconds.
+        timestamp_eof: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    LiveCalibration {
+        /// True only for LiveCalibrationData.Status.calibrated.
+        calibrated: bool,
+        /// Roll, pitch and yaw in radians.
+        #[cfg_attr(feature = "openapi", schema(min_items = 3, max_items = 3))]
+        rpy_calib: [f32; 3],
+    },
 }
 
 impl Reading {
@@ -78,6 +96,8 @@ impl Reading {
             Self::Controls { .. } => StateTopic::ControlsState,
             Self::Device { .. } => StateTopic::DeviceState,
             Self::Obd { .. } => StateTopic::ObdData,
+            Self::RoadCamera { .. } => StateTopic::RoadCameraState,
+            Self::LiveCalibration { .. } => StateTopic::LiveCalibration,
         }
     }
 }

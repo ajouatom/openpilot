@@ -92,6 +92,56 @@ async fn upgrade_requires_origin_and_known_topics_and_never_invents_readings() {
 }
 
 #[tokio::test]
+async fn frame_subscription_keeps_nanoseconds_and_reports_calibration_status() {
+    let source = Telemetry::new(&[
+        StateTopic::CarState,
+        StateTopic::RoadCameraState,
+        StateTopic::LiveCalibration,
+    ]);
+    let ns = 9_007_199_254_740_995;
+    let camera = |sof: u64, eof: u64| Reading::RoadCamera {
+        frame_id: 0,
+        timestamp_sof: sof.to_string(),
+        timestamp_eof: eof.to_string(),
+    };
+    assert!(!source.publish(ns, ns, true, camera(0, ns)));
+    assert!(!source.publish(ns, ns, true, camera(ns, ns - 1)));
+    assert!(!source.publish(ns, ns, true, camera(ns, ns + 1)));
+    assert!(source.publish(ns, ns, true, camera(ns - 2, ns - 1)));
+    let calibration = |pitch| Reading::LiveCalibration {
+        calibrated: false,
+        rpy_calib: [0., pitch, 0.],
+    };
+    assert!(!source.publish(ns, ns, true, calibration(f32::INFINITY)));
+    assert!(source.publish(ns, ns, true, calibration(-0.02)));
+    assert!(source.publish(ns, ns, true, Reading::speed_only(5.)));
+    let addr = start(source, JobStore::memory()).await;
+    let (_, hello, snapshot) = join(
+        addr,
+        "?topics=roadCameraState,liveCalibration,roadCameraState",
+    )
+    .await;
+    assert_eq!(
+        hello["supported_features"],
+        json!(["jobs", "carState", "roadCameraState", "liveCalibration"])
+    );
+    let states = snapshot["states"].as_array().unwrap();
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0]["ttl_ms"], 500);
+    assert_eq!(
+        states[0]["payload"],
+        json!({
+            "frameId": 0, "timestampSof": "9007199254740993", "timestampEof": "9007199254740994"
+        })
+    );
+    assert_eq!(states[1]["ttl_ms"], 2500);
+    assert_eq!(
+        states[1]["payload"],
+        json!({"calibrated": false, "rpyCalib": [0., -0.02, 0.]})
+    );
+}
+
+#[tokio::test]
 async fn projected_samples_match_compact_fields_and_preserve_zero() {
     let source = Telemetry::new(&[StateTopic::DeviceState, StateTopic::ObdData]);
     let ns = 9_007_199_254_740_993;

@@ -3,7 +3,7 @@
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     use carrot_web::{
-        http::{Access, SettingsRoot, router_with_services},
+        http::{Access, DriveRelay, HostSources, SettingsRoot, router_with_sources},
         jobs::JobStore,
         telemetry::Telemetry,
     };
@@ -13,15 +13,17 @@ async fn main() -> std::io::Result<()> {
     let addr = listener.local_addr()?;
     let socket = UnixDatagram::bind("capture.sock")?;
     let (readings, receive) = Telemetry::from_collector(socket);
-    let app = router_with_services(
+    let port = std::env::args().nth(1).expect("WebRTC fixture port");
+    let app = router_with_sources(
         Access::new(addr),
         JobStore::memory(),
         None,
-        Some(SettingsRoot::read_only(
-            std::env::current_dir()?.join("params"),
-            "d".into(),
-        )),
+        SettingsRoot::read_only(std::env::current_dir()?.join("params"), "d".into()),
         readings,
+        HostSources {
+            drive: Some(DriveRelay::loopback(port.parse().unwrap())),
+            ..HostSources::default()
+        },
     );
     println!("http://{addr}");
     tokio::select! {

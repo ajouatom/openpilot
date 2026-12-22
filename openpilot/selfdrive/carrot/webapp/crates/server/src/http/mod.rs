@@ -1,5 +1,6 @@
 mod access;
 mod backup;
+mod drive;
 mod job_routes;
 mod models;
 mod preferences;
@@ -17,6 +18,8 @@ pub use crate::settings::popular::PopularConfig;
 pub use access::Access;
 use access::Policy;
 use backup::*;
+pub use drive::DriveRelay;
+use drive::*;
 use job_routes::*;
 use models::*;
 use preferences::*;
@@ -65,6 +68,7 @@ async fn capabilities(
     Extension(root): Extension<PreferencesRoot>,
     Extension(source): Extension<SettingsSource>,
     Extension(jobs): Extension<JobStore>,
+    Extension(drive): Extension<Option<DriveRelay>>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
@@ -79,6 +83,7 @@ async fn capabilities(
                     ))
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
+                DRIVE_STREAM => drive.is_some(),
                 _ => true,
             })
             .filter(|(path, name)| source.supports(path, name))
@@ -194,6 +199,8 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if $path == DRIVE_STREAM {
+                    route.layer(DefaultBodyLimit::max(drive::MAX_SIGNAL))
                 } else if matches!($path, BACKUP_PREVIEW | BACKUP_RESTORE | INTRO_COMPLETE) {
                     // Allow escaping a 1 MiB backup inside the JSON request.
                     route.layer(DefaultBodyLimit::max(2 * 1024 * 1024))
@@ -207,6 +214,7 @@ routes!(
     get HEALTH => health: Read,
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
+    post DRIVE_STREAM => create_drive_stream: Maintenance,
     get SETTINGS => settings_snapshot: Read,
     get INTRO_STATE => intro_state: Read,
     post INTRO_COMPLETE => complete_intro: Maintenance,
@@ -277,6 +285,7 @@ pub fn router_with_services(
         source,
         telemetry,
         None,
+        None,
     )
 }
 
@@ -294,6 +303,8 @@ pub struct HostSources {
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
+    /// SDP negotiation with the separately managed road-camera service.
+    pub drive: Option<DriveRelay>,
     pub system: Option<crate::system::SystemSource>,
     pub models: Option<carrot_platform::models::ModelFiles>,
     pub write_models: bool,
@@ -360,6 +371,7 @@ pub fn router_with_maintenance(
             source,
             telemetry,
             sources.vision,
+            sources.drive,
         ),
         automatic,
     )
@@ -372,6 +384,7 @@ fn assemble(
     source: SettingsSource,
     telemetry: crate::telemetry::Telemetry,
     vision: Option<VisionRelay>,
+    drive: Option<DriveRelay>,
 ) -> Router {
     api(access.clone())
         // Android WebFiles recognizes this exact, query-free attachment path.
@@ -384,6 +397,7 @@ fn assemble(
         .merge(static_files::routes(&access))
         .layer(Extension(preferences))
         .layer(Extension(source))
+        .layer(Extension(drive))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

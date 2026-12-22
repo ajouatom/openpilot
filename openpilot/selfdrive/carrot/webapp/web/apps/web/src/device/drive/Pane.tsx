@@ -1,10 +1,13 @@
 import { Show, createMemo } from 'solid-js';
-import type { StateSample } from '@carrot/protocol';
+import type { WebPreferences } from '@carrot/protocol';
 import type { DriveContentId } from '@/entities/web-settings/layout';
 import { driveLayoutCopy } from '@/shared/lib/drive-copy';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
 import type { DeviceStream } from '../stream';
+import { fresh } from './frame-sync';
+import type { Road } from './road';
+import { RoadVideo } from './RoadVideo';
 import { Insights } from './Insights';
 import { driveLabels } from './labels';
 
@@ -12,10 +15,6 @@ const gears: Record<string, string> = {
   park: 'P', drive: 'D', neutral: 'N', reverse: 'R', sport: 'S', low: 'L', brake: 'B', eco: 'E', manumatic: 'M',
 };
 const kmh = (value?: number | null) => value == null ? undefined : Math.round(value * 3.6);
-
-function current(sample?: StateSample) {
-  if (sample?.valid && !sample.stale && sample.age_ms < sample.ttl_ms) return sample.payload;
-}
 
 function Stat(props: { name: string; label: string; value?: number | string | null; unit?: string }) {
   return (
@@ -28,15 +27,25 @@ function Stat(props: { name: string; label: string; value?: number | string | nu
   );
 }
 
-export function Pane(props: { content: DriveContentId; locale: Locale; stream: DeviceStream; hud: boolean }) {
+export function Pane(props: {
+  content: DriveContentId;
+  locale: Locale;
+  stream: DeviceStream;
+  hud: boolean;
+  road?: Road;
+  display?: WebPreferences['vision_display_mode'];
+}) {
+  const vision = () => props.content === 'vision';
+  const live = () => vision() && props.road?.status() === 'live';
+  const readings = () => live() ? props.road?.hud() : props.stream()?.states;
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
   const car = createMemo(() => {
-    const payload = current(props.stream()?.states.carState);
+    const payload = fresh(readings()?.carState);
     return payload && 'vEgo' in payload ? payload : undefined;
   });
   const curvature = createMemo(() => {
-    const payload = current(props.stream()?.states.controlsState);
+    const payload = fresh(readings()?.controlsState);
     return payload && 'curvature' in payload ? payload.curvature : undefined;
   });
   const speed = () => kmh(car()?.vEgo);
@@ -48,7 +57,6 @@ export function Pane(props: { content: DriveContentId; locale: Locale; stream: D
   const format = createMemo(() => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 2 }).format);
   const precise = createMemo(() => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 5 }).format);
   const reading = (value?: number | null) => value == null ? undefined : format()(value);
-  const vision = () => props.content === 'vision';
   const title = () => vision() ? t().driveContentVision
     : props.content === 'mapbox' ? t().liveMapbox : t().driveContentNavigation;
 
@@ -56,9 +64,12 @@ export function Pane(props: { content: DriveContentId; locale: Locale; stream: D
     <Show when={props.content !== 'drive_insights'} fallback={
       <Insights sample={props.stream()?.states.carState} locale={props.locale} />
     }>
-      <section class="drive-pane drive-pane--empty device-pane" aria-label={title()}>
-        <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
-          : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
+      <section class="drive-pane drive-stage device-pane" aria-label={title()}
+        data-phase={live() ? 'live' : 'idle'} data-display-mode={props.display ?? 'normal'}>
+        <Show when={vision() && props.road} fallback={
+          <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
+            : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
+        }>{road => <RoadVideo road={road()} name={title()} locale={props.locale} />}</Show>
         <Show when={vision() && props.hud && available()}>
           <section class="drive-hud__cluster" aria-label={t().driveHudLabel}>
             <Show when={speed() != null}>

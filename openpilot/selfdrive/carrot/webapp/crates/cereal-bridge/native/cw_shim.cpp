@@ -25,7 +25,8 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
   auto sub = std::make_unique<cw_subscription>();
   if (existing) {
     const std::string_view service(name);
-    if (service != "carState" && service != "controlsState" && service != "deviceState") return nullptr;
+    if (service != "carState" && service != "controlsState" && service != "deviceState" &&
+        service != "roadCameraState" && service != "liveCalibration") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
     if (!sub->attached->attach(name, found->second.queue_size)) return nullptr;
   } else {

@@ -11,13 +11,19 @@ impl Telemetry {
     pub fn from_collector(
         socket: UnixDatagram,
     ) -> (Self, impl Future<Output = std::io::Result<()>>) {
-        use StateTopic::{CarState, ControlsState, DeviceState};
+        use StateTopic::{CarState, ControlsState, DeviceState, LiveCalibration, RoadCameraState};
         let stream = Self {
             boot_ns: Some(|| {
                 let now = clock_gettime(ClockId::Boottime);
                 now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64
             }),
-            ..Self::new(&[CarState, ControlsState, DeviceState])
+            ..Self::new(&[
+                CarState,
+                ControlsState,
+                DeviceState,
+                RoadCameraState,
+                LiveCalibration,
+            ])
         };
         (stream.clone(), stream.receive(socket))
     }
@@ -62,6 +68,22 @@ impl Telemetry {
             Value::Curvature(value) => Reading::Controls {
                 curvature: Some(value),
             },
+            Value::RoadCamera {
+                frame_id,
+                timestamp_sof,
+                timestamp_eof,
+            } => Reading::RoadCamera {
+                frame_id,
+                timestamp_sof: timestamp_sof.to_string(),
+                timestamp_eof: timestamp_eof.to_string(),
+            },
+            Value::LiveCalibration {
+                calibrated,
+                rpy_calib,
+            } => Reading::LiveCalibration {
+                calibrated,
+                rpy_calib,
+            },
             Value::Device {
                 memory_usage_percent,
                 free_space_percent,
@@ -85,6 +107,64 @@ mod tests {
     use super::*;
     use cereal_bridge::Sample;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    #[tokio::test(start_paused = true)]
+    async fn frame_capture_honors_event_validity_and_separate_source_periods() {
+        let (mut stream, _receiver) = Telemetry::from_collector(UnixDatagram::unbound().unwrap());
+        static CLOCK: AtomicU64 = AtomicU64::new(100);
+        stream.boot_ns = Some(|| CLOCK.load(Relaxed));
+        let topics = [StateTopic::RoadCameraState, StateTopic::LiveCalibration];
+        let capture = |time, valid, value| {
+            serde_json::to_vec(&Capture {
+                received_ns: time,
+                sample: Sample {
+                    log_mono_time: time,
+                    valid,
+                    value,
+                },
+            })
+            .unwrap()
+        };
+        let camera = || Value::RoadCamera {
+            frame_id: u32::MAX,
+            timestamp_sof: 10,
+            timestamp_eof: 20,
+        };
+        assert!(stream.ingest(&capture(99, false, camera())));
+        let mut view = Default::default();
+        let invalid = stream.snapshot(&topics, &mut view, false).unwrap();
+        assert!(!invalid[0].valid && invalid[0].payload.is_none());
+        assert!(stream.ingest(&capture(100, true, camera())));
+        assert!(stream.ingest(&capture(
+            100,
+            true,
+            Value::LiveCalibration {
+                calibrated: true,
+                rpy_calib: [0.; 3],
+            }
+        )));
+        let live = stream.snapshot(&topics, &mut view, false).unwrap();
+        assert_eq!(
+            live[0].payload,
+            Some(Reading::RoadCamera {
+                frame_id: u32::MAX,
+                timestamp_sof: "10".into(),
+                timestamp_eof: "20".into(),
+            })
+        );
+        CLOCK.store(500_000_100, Relaxed);
+        let delayed = stream.snapshot(&topics, &mut view, false).unwrap();
+        assert!(delayed[0].stale && delayed[0].payload.is_none());
+        assert_eq!(
+            delayed[1].payload,
+            Some(Reading::LiveCalibration {
+                calibrated: true,
+                rpy_calib: [0.; 3],
+            })
+        );
+        CLOCK.store(2_500_000_100, Relaxed);
+        assert!(stream.snapshot(&topics, &mut view, false).unwrap()[1].stale);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn delayed_delivery_does_not_restart_the_source_clock() {

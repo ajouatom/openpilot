@@ -233,7 +233,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
           <Show when={driving()}>
-            <DriveView title={title()} locale={locale()} source={preferences} layout={layout} stream={stream} />
+            <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences} layout={layout} stream={stream} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={driving() || !!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()

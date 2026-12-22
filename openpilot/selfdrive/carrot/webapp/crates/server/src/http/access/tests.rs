@@ -10,6 +10,7 @@ use tower::ServiceExt;
 
 #[cfg(unix)]
 mod audit;
+mod drive;
 #[cfg(unix)]
 mod popular;
 #[cfg(unix)]

@@ -84,6 +84,22 @@ export interface paths {
         patch: operations["select_vehicle"];
         trace?: never;
     };
+    "/api/v1/drive/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_drive_stream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -740,6 +756,26 @@ export interface components {
         DriveContent: "vision" | "navigation" | "drive_insights" | "mapbox";
         /** @enum {string} */
         DriveLayoutMode: "area_1" | "area_2" | "split";
+        DriveStreamAnswer: {
+            attempt_id: string;
+            sdp: string;
+            type: components["schemas"]["DriveStreamAnswerType"];
+        };
+        /** @enum {string} */
+        DriveStreamAnswerType: "answer";
+        DriveStreamOffer: {
+            attempt_id: string;
+            /**
+             * @description Shared by tabs on one browser. Identifiers are 1–128 ASCII letters, digits
+             *     or . _ : - with no leading or trailing hyphen.
+             */
+            device_id: string;
+            /** @description A receive-only video transceiver and the frame mapping data channel. */
+            sdp: string;
+            tab_id: string;
+            /** @description Only an explicit handoff may replace another device's stream. */
+            takeover: boolean;
+        };
         /** @enum {string} */
         ErrorCode: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
         FavoritePatch: {
@@ -1054,6 +1090,18 @@ export interface components {
             /** Format: float */
             packVoltage?: number | null;
             tires: components["schemas"]["Tire"][];
+        } | {
+            /** Format: int32 */
+            frameId: number;
+            /** @description End of frame on the boot clock, in decimal nanoseconds. */
+            timestampEof: string;
+            /** @description Start of frame on the boot clock, in decimal nanoseconds. */
+            timestampSof: string;
+        } | {
+            /** @description True only for LiveCalibrationData.Status.calibrated. */
+            calibrated: boolean;
+            /** @description Roll, pitch and yaw in radians. */
+            rpyCalib: number[];
         };
         /** @enum {string} */
         RebootMode: "off" | "park" | "disengaged";
@@ -1204,7 +1252,7 @@ export interface components {
             valid: boolean;
         };
         /** @enum {string} */
-        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData";
+        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration";
         StockControl: {
             confirm: boolean;
             key: string;
@@ -1631,6 +1679,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VehicleSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_drive_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DriveStreamOffer"];
+            };
+        };
+        responses: {
+            /** @description Road video answer for this attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStreamAnswer"];
+                };
+            };
+            /** @description Another device owns the stream */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Invalid service response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Negotiation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */
@@ -2278,7 +2395,7 @@ export interface operations {
     stream: {
         parameters: {
             query?: {
-                /** @description Comma-separated carState, controlsState, deviceState, obdData, jobs. Omit for all. */
+                /** @description Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, jobs. Omit for all. */
                 topics?: string;
             };
             header?: never;

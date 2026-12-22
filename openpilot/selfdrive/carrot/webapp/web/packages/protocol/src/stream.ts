@@ -4,7 +4,9 @@ import { protocolVersion } from './schema.ts';
 import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.ts';
 
 export type StreamTopic = StateTopic | 'jobs';
-const allTopics: readonly StreamTopic[] = ['carState', 'controlsState', 'deviceState', 'obdData', 'jobs'];
+const allTopics: readonly StreamTopic[] = [
+  'carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration', 'jobs',
+];
 const maxBytes = 32 * 1024;
 const silenceMs = 45_000; // Three missed 15 s heartbeats.
 type Hello = Extract<StreamFrame, { kind: 'hello' }>;
@@ -28,7 +30,10 @@ function hello(frame: Record<string, unknown>): frame is Hello {
 const sensor = (value: unknown) => value === null || Number.isFinite(value);
 const gears = new Set(['park', 'drive', 'neutral', 'reverse', 'sport', 'low', 'brake', 'eco', 'manumatic']);
 
-function reading(topic: string, p: unknown): boolean {
+const frameTime = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
+const angle = (value: unknown) => typeof value === 'number' && Number.isFinite(Math.fround(value));
+
+function reading(topic: string, p: unknown, sourceNs: string): boolean {
   if (!object(p)) return false;
   switch (topic) {
     case 'carState':
@@ -39,6 +44,13 @@ function reading(topic: string, p: unknown): boolean {
         && (p.cruiseSpeedMps == null || (typeof p.cruiseSpeedMps === 'number'
           && Number.isFinite(p.cruiseSpeedMps) && p.cruiseSpeedMps >= 0));
     case 'controlsState': return sensor(p.curvature);
+    case 'roadCameraState':
+      return count(p.frameId) && p.frameId <= 0xffff_ffff
+        && frameTime(p.timestampSof) && frameTime(p.timestampEof)
+        && BigInt(p.timestampSof) <= BigInt(p.timestampEof) && BigInt(p.timestampEof) <= BigInt(sourceNs);
+    case 'liveCalibration':
+      return typeof p.calibrated === 'boolean' && Array.isArray(p.rpyCalib) && p.rpyCalib.length === 3
+        && p.rpyCalib.every(angle);
     case 'deviceState':
       return sensor(p.memoryUsagePercent) && sensor(p.freeSpacePercent) && Array.isArray(p.cpuTempC)
         && p.cpuTempC.every(sensor) && typeof p.deviceType === 'string' && typeof p.started === 'boolean';
@@ -55,7 +67,8 @@ function sample(value: unknown): value is StateSample {
     && typeof value.source_monotonic_time === 'string' && /^\d{1,20}$/.test(value.source_monotonic_time)
     && count(value.received_monotonic_ms) && count(value.age_ms) && count(value.ttl_ms) && value.ttl_ms > 0
     && typeof value.valid === 'boolean' && typeof value.stale === 'boolean'
-    && (value.valid && !value.stale ? reading(value.topic, value.payload) : value.payload === null);
+    && (value.valid && !value.stale
+      ? reading(value.topic, value.payload, value.source_monotonic_time) : value.payload === null);
 }
 
 // Server clock origins are unrelated to performance.now(). Only advance the reported age by local elapsed time.

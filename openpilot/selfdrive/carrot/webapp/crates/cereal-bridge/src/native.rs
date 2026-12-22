@@ -48,6 +48,8 @@ impl Service {
             Self::CarState => c"carState",
             Self::ControlsState => c"controlsState",
             Self::DeviceState => c"deviceState",
+            Self::RoadCameraState => c"roadCameraState",
+            Self::LiveCalibration => c"liveCalibration",
         }
     }
 }

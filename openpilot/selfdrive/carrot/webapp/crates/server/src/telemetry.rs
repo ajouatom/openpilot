@@ -78,6 +78,24 @@ impl Telemetry {
                 *avail_charge_power = None;
             }
             Reading::Obd { tires, .. } if tires.len() > 4 => return false,
+            Reading::RoadCamera {
+                timestamp_sof,
+                timestamp_eof,
+                ..
+            } => {
+                let (Some(sof), Some(eof)) = (frame_time(timestamp_sof), frame_time(timestamp_eof))
+                else {
+                    return false;
+                };
+                if sof > eof || eof > source_ns {
+                    return false;
+                }
+            }
+            Reading::LiveCalibration { rpy_calib, .. }
+                if !rpy_calib.iter().all(|v| v.is_finite()) =>
+            {
+                return false;
+            }
             _ => {}
         }
         let mut slots = self.slots.lock().unwrap();
@@ -120,9 +138,11 @@ impl Telemetry {
                     }
                 };
                 let age_ms = age.as_millis() as u64;
-                // Ten source periods for the three cereal services. OBD has its own 5s window.
+                // Ten source periods per cereal service. OBD has its own 5s window.
                 let ttl_ms = match topic {
                     StateTopic::CarState | StateTopic::ControlsState => 100,
+                    StateTopic::RoadCameraState => 500,
+                    StateTopic::LiveCalibration => 2500,
                     StateTopic::DeviceState | StateTopic::ObdData => 5000,
                 };
                 Some((topic, entry, age_ms, ttl_ms))
@@ -152,4 +172,11 @@ impl Telemetry {
                 .collect(),
         )
     }
+}
+
+fn frame_time(value: &str) -> Option<u64> {
+    if value.len() > 20 || value.starts_with(['0', '+']) {
+        return None;
+    }
+    value.parse().ok()
 }

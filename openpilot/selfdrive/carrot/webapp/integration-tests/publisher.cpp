@@ -9,7 +9,7 @@
 #include "../crates/cereal-bridge/native/probe.hpp"
 
 int main() {
-  constexpr std::array names{"carState", "controlsState", "deviceState"};
+  constexpr std::array names{"carState", "controlsState", "deviceState", "roadCameraState", "liveCalibration"};
   std::array<msgq_queue_t, names.size()> queues{};
   for (auto name : names) {
     if (!cw::fresh_endpoint(name)) return 1;
@@ -61,7 +61,7 @@ int main() {
         cruise.setSpeed(20.0f);
       } else if (i == 1) {
         event.initControlsState().setCurvature(stopped ? 0.0f : -0.125f);
-      } else {
+      } else if (i == 2) {
         auto device = event.initDeviceState();
         device.setDeviceType(cereal::InitData::DeviceType::PC);
         device.setStarted(true);
@@ -70,6 +70,19 @@ int main() {
         auto temperatures = device.initCpuTempC(2);
         temperatures.set(0, 46.0f);
         temperatures.set(1, 51.5f);
+      } else if (i == 3) {
+        auto camera = event.initRoadCameraState();
+        camera.setFrameId(stopped ? 0 : 42);
+        camera.setTimestampSof(stamp - 20'000'000ULL);
+        camera.setTimestampEof(stamp - 10'000'000ULL);
+      } else {
+        auto calibration = event.initLiveCalibration();
+        using Status = cereal::LiveCalibrationData::Status;
+        calibration.setCalStatus(command == "uncalibrated" ? Status::UNCALIBRATED : Status::CALIBRATED);
+        auto rpy = calibration.initRpyCalib(3);
+        rpy.set(0, stopped ? 0.0f : 0.01f);
+        rpy.set(1, stopped ? 0.0f : -0.02f);
+        rpy.set(2, stopped ? 0.0f : 0.03f);
       }
       auto bytes = message.toBytes();
       msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};

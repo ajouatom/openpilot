@@ -33,6 +33,46 @@
     padding-block-start: var(--cw-space-4);
   }
 
+  .device-pane .drive-road__media {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .device-pane:not([data-phase="live"]) .drive-road__media {
+    opacity: 0;
+  }
+
+  .device-pane[data-phase="live"] {
+    overflow: hidden;
+    padding-inline-end: calc(var(--cw-size-touch) + var(--cw-space-6));
+    padding-block-end: var(--cw-drive-empty-state-inset);
+  }
+
+  .device-pane .drive-road__stop {
+    position: absolute;
+    inset-block-start: var(--cw-drive-empty-state-inset);
+    inset-inline-end: var(--cw-drive-empty-state-inset);
+    color: var(--cw-hud-text);
+    background: var(--cw-hud-scrim);
+  }
+
+  .device-pane .drive-hud__cluster {
+    position: relative;
+    overflow: auto;
+    flex-shrink: 0;
+  }
+
+  .device-pane[data-phase="live"] .drive-hud__cluster {
+    max-height: 100%;
+  }
+
+  .device-pane .drive-empty-state__state:lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   .device-pane .drive-empty-state {
     position: static;
   }

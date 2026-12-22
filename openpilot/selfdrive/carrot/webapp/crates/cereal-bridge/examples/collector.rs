@@ -1,5 +1,5 @@
 //! Isolated PC receiver. Only this child touches msgq and its signal policy.
-//! The trial supervisor closes stdin to release all three subscriptions.
+//! The trial supervisor closes stdin to release all subscriptions.
 use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, ReadError, Service, Subscription};
 use std::{
     io::{self, Read},
@@ -67,6 +67,8 @@ fn main() -> io::Result<()> {
         Service::CarState,
         Service::ControlsState,
         Service::DeviceState,
+        Service::RoadCameraState,
+        Service::LiveCalibration,
     ]
     .into_iter()
     .map(|service| Subscription::attach(service).map(|reader| (reader, Latest::default())))

@@ -11,13 +11,16 @@ use serde::{Deserialize, Serialize};
 use crate::MAX_FRAME_BYTES;
 use crate::car_capnp::car_state;
 use crate::car_capnp::car_state::{GearShifter, cruise_state};
-use crate::log_capnp::{controls_state, device_state, event};
+use crate::log_capnp::live_calibration_data::Status;
+use crate::log_capnp::{controls_state, device_state, event, frame_data, live_calibration_data};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     CarState,
     ControlsState,
     DeviceState,
+    RoadCameraState,
+    LiveCalibration,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -47,6 +50,16 @@ pub enum Value {
         cpu_temp_c: Vec<Option<f32>>,
         device_type: String,
         started: bool,
+    },
+    RoadCamera {
+        frame_id: u32,
+        timestamp_sof: u64,
+        timestamp_eof: u64,
+    },
+    LiveCalibration {
+        calibrated: bool,
+        /// Roll, pitch and yaw in radians, without display rounding.
+        rpy_calib: [f32; 3],
     },
 }
 
@@ -88,6 +101,8 @@ impl Service {
         static SPEED: OnceLock<Option<usize>> = OnceLock::new();
         static CURVATURE: OnceLock<Option<usize>> = OnceLock::new();
         static FREE_SPACE: OnceLock<Option<usize>> = OnceLock::new();
+        static CAMERA: OnceLock<Option<usize>> = OnceLock::new();
+        static STATUS: OnceLock<Option<usize>> = OnceLock::new();
         match self {
             Self::CarState => SPEED.get_or_init(|| scalar_end::<car_state::Owned, f32>("vEgo")),
             Self::ControlsState => {
@@ -95,8 +110,24 @@ impl Service {
             }
             Self::DeviceState => FREE_SPACE
                 .get_or_init(|| scalar_end::<device_state::Owned, f32>("freeSpacePercent")),
+            Self::RoadCameraState => CAMERA.get_or_init(|| {
+                Some(
+                    scalar_end::<frame_data::Owned, u32>("frameId")?
+                        .max(scalar_end::<frame_data::Owned, u64>("timestampSof")?)
+                        .max(scalar_end::<frame_data::Owned, u64>("timestampEof")?),
+                )
+            }),
+            Self::LiveCalibration => STATUS
+                .get_or_init(|| scalar_end::<live_calibration_data::Owned, Status>("calStatus")),
         }
         .ok_or(DecodeError::SchemaMismatch)
+    }
+
+    fn check_data<'a>(self, payload: impl IntoInternalStructReader<'a>) -> Result<(), DecodeError> {
+        if get_struct_data_section(payload).len() < self.required_bytes()? {
+            return Err(DecodeError::SchemaMismatch);
+        }
+        Ok(())
     }
 }
 
@@ -105,9 +136,7 @@ fn measurement<'a, T: IntoInternalStructReader<'a> + Copy>(
     service: Service,
     read: impl FnOnce(T) -> f32,
 ) -> Result<f32, DecodeError> {
-    if get_struct_data_section(payload).len() < service.required_bytes()? {
-        return Err(DecodeError::SchemaMismatch);
-    }
+    service.check_data(payload)?;
     let value = read(payload);
     if !value.is_finite() {
         return Err(DecodeError::NonFinite);
@@ -203,6 +232,39 @@ fn device_value(device: device_state::Reader<'_>) -> Result<Value, DecodeError> 
     })
 }
 
+fn camera_value(camera: frame_data::Reader<'_>, log_mono_time: u64) -> Result<Value, DecodeError> {
+    Service::RoadCameraState.check_data(camera)?;
+    let timestamp_sof = camera.get_timestamp_sof();
+    let timestamp_eof = camera.get_timestamp_eof();
+    if timestamp_sof == 0 || timestamp_sof > timestamp_eof || timestamp_eof > log_mono_time {
+        return Err(DecodeError::Malformed);
+    }
+    Ok(Value::RoadCamera {
+        frame_id: camera.get_frame_id(),
+        timestamp_sof,
+        timestamp_eof,
+    })
+}
+
+fn calibration_value(calibration: live_calibration_data::Reader<'_>) -> Result<Value, DecodeError> {
+    Service::LiveCalibration.check_data(calibration)?;
+    let status = calibration
+        .get_cal_status()
+        .map_err(|_| DecodeError::SchemaMismatch)?;
+    let angles = calibration.get_rpy_calib()?;
+    if angles.len() != 3 {
+        return Err(DecodeError::SchemaMismatch);
+    }
+    let rpy_calib = [angles.get(0), angles.get(1), angles.get(2)];
+    if !rpy_calib.into_iter().all(f32::is_finite) {
+        return Err(DecodeError::NonFinite);
+    }
+    Ok(Value::LiveCalibration {
+        calibrated: status == Status::Calibrated,
+        rpy_calib,
+    })
+}
+
 pub(super) fn read_frame(mut bytes: &[u8]) -> Result<Reader<impl ReaderSegments>, DecodeError> {
     if bytes.len() > MAX_FRAME_BYTES {
         return Err(DecodeError::TooLarge);
@@ -234,6 +296,12 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
             Value::Curvature(measurement(controls?, service, |c| c.get_curvature())?)
         }
         (Service::DeviceState, event::DeviceState(device)) => device_value(device?)?,
+        (Service::RoadCameraState, event::RoadCameraState(camera)) => {
+            camera_value(camera?, log_mono_time)?
+        }
+        (Service::LiveCalibration, event::LiveCalibration(calibration)) => {
+            calibration_value(calibration?)?
+        }
         _ => return Err(DecodeError::WrongService),
     };
     Ok(Sample {
@@ -263,6 +331,17 @@ mod tests {
             Service::CarState => root.init_car_state().set_v_ego(value),
             Service::ControlsState => root.init_controls_state().set_curvature(value),
             Service::DeviceState => root.init_device_state().set_free_space_percent(value),
+            Service::RoadCameraState => {
+                let mut camera = root.init_road_camera_state();
+                camera.set_frame_id(0);
+                camera.set_timestamp_sof(TIME - 2);
+                camera.set_timestamp_eof(TIME - 1);
+            }
+            Service::LiveCalibration => {
+                let mut calibration = root.init_live_calibration();
+                calibration.set_cal_status(Status::Calibrated);
+                calibration.set_rpy_calib(&[value, 0., -0.03][..]).unwrap();
+            }
         }
         write_message_to_words(&message)
     }
@@ -341,6 +420,23 @@ mod tests {
             ),
             (Service::ControlsState, -0.125, Value::Curvature(-0.125)),
             (Service::DeviceState, 34.5, basic_device(34.5, Some(0))),
+            (
+                Service::RoadCameraState,
+                0.,
+                Value::RoadCamera {
+                    frame_id: 0,
+                    timestamp_sof: TIME - 2,
+                    timestamp_eof: TIME - 1,
+                },
+            ),
+            (
+                Service::LiveCalibration,
+                0.01,
+                Value::LiveCalibration {
+                    calibrated: true,
+                    rpy_calib: [0.01, 0., -0.03],
+                },
+            ),
         ] {
             for valid in [false, true] {
                 let mut bytes = vec![0];
@@ -351,6 +447,68 @@ mod tests {
                 assert_eq!(sample.value, expected);
             }
         }
+    }
+
+    #[test]
+    fn rejects_incomplete_or_inconsistent_camera_times() {
+        let service = Service::RoadCameraState;
+        for (sof, eof) in [(0, TIME), (TIME, TIME - 1), (TIME, TIME + 1)] {
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(TIME);
+            let mut camera = root.init_road_camera_state();
+            camera.set_timestamp_sof(sof);
+            camera.set_timestamp_eof(eof);
+            assert_eq!(
+                decode(service, &write_message_to_words(&message)),
+                Err(DecodeError::Malformed)
+            );
+        }
+        let mut bytes = frame(service, 0., true);
+        bytes[PAYLOAD..PAYLOAD + 8].fill(0);
+        assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
+    }
+
+    #[test]
+    fn live_calibration_requires_a_known_status_and_three_finite_radians() {
+        let service = Service::LiveCalibration;
+        let read = |status, angles: &[f32]| {
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(TIME);
+            let mut calibration = root.init_live_calibration();
+            calibration.set_cal_status(status);
+            calibration.set_rpy_calib(angles).unwrap();
+            decode(service, &write_message_to_words(&message))
+        };
+        for status in [Status::Uncalibrated, Status::Invalid, Status::Recalibrating] {
+            assert_eq!(
+                read(status, &[0.; 3]).unwrap().value,
+                Value::LiveCalibration {
+                    calibrated: false,
+                    rpy_calib: [0.; 3],
+                }
+            );
+        }
+        for angles in [&[][..], &[0.; 2], &[0.; 4]] {
+            assert_eq!(
+                read(Status::Calibrated, angles),
+                Err(DecodeError::SchemaMismatch)
+            );
+        }
+        for index in 0..3 {
+            let mut angles = [0.; 3];
+            angles[index] = f32::NAN;
+            assert_eq!(
+                read(Status::Calibrated, &angles),
+                Err(DecodeError::NonFinite)
+            );
+        }
+        let mut bytes = frame(service, 0., true);
+        let data = PAYLOAD + event::Builder::STRUCT_SIZE.pointers as usize * 8;
+        let end = data + service.required_bytes().unwrap();
+        bytes[end - 2..end].fill(0xff);
+        assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
     }
 
     #[test]
@@ -462,6 +620,14 @@ mod tests {
                 frame(Service::ControlsState, -0.125, true),
             ),
             (Service::DeviceState, device_frame(64, 41., &[0., 50., 42.])),
+            (
+                Service::RoadCameraState,
+                frame(Service::RoadCameraState, 0., true),
+            ),
+            (
+                Service::LiveCalibration,
+                frame(Service::LiveCalibration, 0.01, true),
+            ),
         ] {
             for bit in 0..bytes.len() * 8 {
                 bytes[bit / 8] ^= 1 << (bit % 8);
@@ -495,6 +661,17 @@ mod tests {
                         assert!(free_space_percent.is_none_or(|v| (0.0..=100.0).contains(&v)));
                         assert!(cpu_temp_c.len() <= 32 && device_type.len() <= 32);
                         assert!(cpu_temp_c.into_iter().flatten().all(f32::is_finite));
+                    }
+                    Value::RoadCamera {
+                        timestamp_sof,
+                        timestamp_eof,
+                        ..
+                    } => {
+                        assert!(timestamp_sof > 0 && timestamp_sof <= timestamp_eof);
+                        assert!(timestamp_eof <= sample.log_mono_time);
+                    }
+                    Value::LiveCalibration { rpy_calib, .. } => {
+                        assert!(rpy_calib.into_iter().all(f32::is_finite));
                     }
                 }
             }

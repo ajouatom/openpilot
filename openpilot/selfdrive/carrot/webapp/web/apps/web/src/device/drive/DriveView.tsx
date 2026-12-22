@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal } from 'solid-js';
 import { Button, Dialog, IconLayout, IconNavigation, IconSound, IconSoundOff, registerDismissLayer } from '@carrot/ui';
+import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { PreferencesSource } from '@carrot/device-entry';
 import { orientationForSize } from '@/entities/web-settings/layout';
 import { DriveLayoutDialog, driveLayoutCopy } from '@/features/configure-drive-layout/presentation';
@@ -11,6 +12,7 @@ import { preferenceLabels } from '../preferences/labels';
 import type { DeviceStream } from '../stream';
 import { driveLabels } from './labels';
 import type { createLayout } from './layout';
+import { createRoad } from './road';
 import { Pane } from './Pane';
 import '../../pages/drive/drive-page.css';
 import './drive.css';
@@ -21,12 +23,20 @@ export function DriveView(props: {
   source: PreferencesSource;
   layout: ReturnType<typeof createLayout>;
   stream: DeviceStream;
+  features?: Capabilities;
 }) {
   const { source, layout } = props;
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
   const prefs = () => preferenceLabels[props.locale];
   const [orientation, setOrientation] = createSignal(orientationForSize(window.innerWidth, window.innerHeight));
+  const canWatch = () => supportsFeature(props.features, 'create_drive_stream');
+  const road = createRoad(props.stream, () => {
+    if (!canWatch()) return false;
+    const view = layout.settings().layouts[orientation()];
+    return (view.mode !== 'area_2' && view.area1 === 'vision')
+      || (view.mode !== 'area_1' && view.area2 === 'vision');
+  });
   const [panel, setPanel] = createSignal<'layout' | 'sound'>();
   const close = () => setPanel(undefined);
   const [fullscreen, setFullscreen] = createSignal(false);
@@ -47,9 +57,11 @@ export function DriveView(props: {
       <DriveSurface layouts={layout.settings().layouts} onRatio={layout.resize} ratioDisabled={layout.disabled()}
         onOrientationChange={setOrientation} dividerLabel={t().driveDividerLabel}
         expandLabel={t().liveExpandDrive} restoreLabel={t().liveRestoreDrive}
+        ambientActive={view => road.status() !== 'live' || view.mode === 'split'}
         fullscreen={fullscreen()} onFullscreenChange={setFullscreen}
         renderPane={content =>
-          <Pane content={content()} stream={props.stream} locale={props.locale} hud={layout.settings().hudVisible} />
+          <Pane content={content()} stream={props.stream} locale={props.locale} hud={layout.settings().hudVisible}
+            road={canWatch() ? road : undefined} display={source.data()?.vision_display_mode} />
         }>
         <Show when={!panel() && failed()}>
           <div class="device-drive__feedback" role="alert">

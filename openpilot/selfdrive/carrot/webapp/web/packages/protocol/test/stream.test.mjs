@@ -6,7 +6,7 @@ import { jobKinds, jobStatuses } from '../src/schema.ts';
 
 const hello = {
   kind: 'hello', protocol_version: protocolVersion, stream_epoch: 'A', server_build_id: 'test',
-  supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'jobs', 'future'],
+  supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration', 'jobs', 'future'],
 };
 const car = {
   topic: 'carState', valid: true, stale: false, payload: { vEgo: 12.5 },
@@ -23,6 +23,34 @@ const event = {
 };
 const pending = reduceStream(null, hello, 0);
 const live = reduceStream(pending, snapshot, 5);
+const camera = {
+  ...car, topic: 'roadCameraState', ttl_ms: 500,
+  payload: { frameId: 0, timestampSof: '9007199254740992', timestampEof: '9007199254740993' },
+};
+const calibration = {
+  ...car, topic: 'liveCalibration', ttl_ms: 2500, payload: { calibrated: false, rpyCalib: [0, -0.02, 0.03] },
+};
+
+test('camera and calibration preserve exact timestamps, status and independent expiry', () => {
+  const read = (...states) => reduceStream(pending, { ...snapshot, states }, 0);
+  const initial = read(camera, calibration);
+  assert.deepEqual(initial.states.roadCameraState.payload, camera.payload);
+  const expired = expireStream(initial, 430);
+  assert.equal(expired.states.roadCameraState.payload, null);
+  assert.deepEqual(expired.states.liveCalibration.payload, calibration.payload);
+  assert.equal(expireStream(expired, 2430).states.liveCalibration.payload, null);
+  assert.equal(read({ ...camera, valid: false, payload: null }).states.roadCameraState.valid, false);
+  for (const bad of [
+    { frameId: -1 }, { frameId: 1.5 }, { frameId: 2 ** 32 }, { timestampSof: 1 }, { timestampSof: '0' },
+    { timestampSof: '9007199254740993', timestampEof: '9007199254740992' },
+    { timestampEof: '18446744073709551616' }, { timestampEof: '1e18' },
+  ]) assert.equal(read({ ...camera, payload: { ...camera.payload, ...bad } }), null);
+  assert.equal(read({ ...camera, source_monotonic_time: camera.payload.timestampSof }), null);
+  for (const bad of [
+    { calibrated: 1 }, { rpyCalib: [0, 1] }, { rpyCalib: [0, 1, 2, 3] }, { rpyCalib: [0, NaN, 0] },
+    { rpyCalib: [0, null, 0] }, { rpyCalib: [0, 1e100, 0] },
+  ]) assert.equal(read({ ...calibration, payload: { ...calibration.payload, ...bad } }), null);
+});
 
 test('car projections preserve valid zeros, units and legacy speed-only frames', () => {
   const read = payload => reduceStream(pending, { ...snapshot, states: [{ ...car, payload }] }, 5);
@@ -83,6 +111,7 @@ test('nullable telemetry survives validation, invalid values remain unavailable'
   const states = [
     { ...car, valid: false, payload: null }, { ...car, topic: 'controlsState', payload: { curvature: null } },
     { ...car, topic: 'deviceState', payload: device }, { ...car, topic: 'obdData', payload: obd },
+    camera, calibration,
   ];
   assert.deepEqual(Object.values(reduceStream(pending, { ...snapshot, states }, 8).states), states);
   for (const bad of [
