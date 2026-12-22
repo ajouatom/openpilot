@@ -434,6 +434,26 @@ fn foot_off_it_slows_with_the_engine_and_never_pushes() {
 }
 
 #[test]
+fn a_planner_that_brakes_harder_than_the_engine_is_not_slowed_down() {
+    let mut car = Rig::driving();
+    let engine = -engine::brake(60., 4);
+    car.accel = 1.;
+    car.run(100);
+    assert!(sent(car.last().accel, engine));
+    for (planner, expected) in [(-3., -3.), (0., engine), (-1.2, -1.2), (1., engine)] {
+        car.accel = planner;
+        car.clear();
+        car.run(2);
+        assert_eq!(car.scc.len(), 1);
+        assert!(
+            sent(car.last().accel, expected),
+            "{planner}: {:?}",
+            car.last()
+        );
+    }
+}
+
+#[test]
 fn lifting_the_foot_starts_no_push_and_brakes_within_a_quarter_second() {
     let mut car = Rig::driving();
     car.accel = 1.5;
