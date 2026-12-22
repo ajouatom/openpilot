@@ -343,7 +343,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
             Python {
                 module: "openpilot.selfdrive.ui.soundd",
             },
-            DriverView,
+            Any(&[DriverView, CommaPreview]),
             true,
             false,
         ),
@@ -953,6 +953,96 @@ mod tests {
             openpilot_params::metadata("ObdBleDongle").and_then(|key| key.default),
             Some("0")
         );
+    }
+
+    /// Settings as text, like the files on the device.
+    struct Stored(&'static [(&'static str, &'static str)]);
+    impl crate::Parameters for Stored {
+        fn get_bool(&mut self, key: &str) -> Result<bool, crate::Error> {
+            Ok(self.text(key) == "1")
+        }
+        fn get_int(&mut self, key: &str) -> Result<i32, crate::Error> {
+            crate::integer_value(key, self.text(key).as_bytes())
+        }
+        fn get_bool_default(&mut self, key: &str) -> Result<bool, crate::Error> {
+            self.get_bool(key)
+        }
+        fn put_bool(&mut self, _key: &str, _value: bool) -> Result<(), crate::Error> {
+            Ok(())
+        }
+        fn is_set(&mut self, key: &str) -> bool {
+            !self.text(key).is_empty()
+        }
+    }
+    impl Stored {
+        fn text(&self, key: &str) -> &'static str {
+            let mut settings = self.0.iter();
+            settings
+                .find(|(name, _)| *name == key)
+                .map_or("", |(_, value)| value)
+        }
+    }
+
+    fn runs(name: &str, started: bool, settings: &'static [(&'static str, &'static str)]) -> bool {
+        struct NoPaths;
+        impl crate::GpsPaths for NoPaths {
+            fn exists(&mut self, _path: &str) -> bool {
+                false
+            }
+        }
+        let entry = device_entry(name, true);
+        assert!(entry.enabled);
+        let state = crate::State {
+            started,
+            not_car: false,
+        };
+        entry
+            .predicate
+            .evaluate(state, &mut Stored(settings), &mut NoPaths)
+            .unwrap()
+    }
+
+    fn device_entry(name: &str, tici: bool) -> Descriptor {
+        catalog(ImportConfig {
+            pc: !tici,
+            tici,
+            webcam: false,
+            carrot_web_external: false,
+            darwin: false,
+            bodyteleop_available: false,
+            comma_connect: false,
+        })
+        .into_iter()
+        .find(|descriptor| descriptor.name == name)
+        .expect("registered")
+    }
+
+    const CAR: (&str, &str) = ("CarAudioAddress", "AA:BB:CC:DD:EE:FF");
+    const ON: (&str, &str) = ("VirtualShiftTest", "1");
+    const TO_CAR: (&str, &str) = ("VirtualShiftOutput", "1");
+    const LISTEN: (&str, &str) = ("EngineSoundPreview", "3");
+
+    #[test]
+    fn soundd_also_runs_for_the_listen_button_and_is_otherwise_as_before() {
+        for started in [false, true] {
+            for view in [false, true] {
+                let with = |settings: [(&'static str, &'static str); 5]| {
+                    let view = ("IsDriverViewEnabled", if view { "1" } else { "0" });
+                    let mut settings = settings.to_vec();
+                    settings.push(view);
+                    runs("soundd", started, settings.leak())
+                };
+                let none = ("", "");
+                let before = started || view;
+                assert_eq!(with([none; 5]), before);
+                assert_eq!(with([CAR, ON, TO_CAR, none, none]), before);
+                assert_eq!(with([CAR, ON, TO_CAR, LISTEN, none]), before); // car_audio plays it
+                let bad = ("EngineSoundPreview", "x");
+                assert_eq!(with([bad, none, none, none, none]), before);
+                assert!(with([LISTEN, none, none, none, none]));
+                assert!(with([LISTEN, TO_CAR, none, none, none])); // no car picked
+            }
+        }
     }
 
     #[test]

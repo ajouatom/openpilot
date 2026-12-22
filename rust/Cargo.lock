@@ -3855,6 +3855,7 @@ dependencies = [
  "num-traits",
  "openpilot-beepd",
  "openpilot-cereal",
+ "openpilot-engine-sound",
  "openpilot-hardware-info",
  "openpilot-logging",
  "openpilot-managed-entry",
@@ -3866,6 +3867,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

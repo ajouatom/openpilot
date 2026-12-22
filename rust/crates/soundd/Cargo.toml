@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-beepd = { path = "../beepd" }
+openpilot-engine-sound = { path = "../engine-sound" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-hardware-info = { path = "../hardware-info" }
 openpilot-logging = { path = "../logging" }
@@ -24,3 +25,5 @@ thiserror = "2"
 signal-hook = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+[dev-dependencies]
+tempfile = "3"

@@ -134,6 +134,7 @@ pub enum Predicate {
     C3xLite,
     ClusterHud,
     ObdBle,
+    CommaPreview,
     All(&'static [Predicate]),
     Any(&'static [Predicate]),
 }
@@ -207,6 +208,8 @@ impl Predicate {
             // Onroad only: offroad (or param off) stops obdd, which releases the BLE
             // dongle for the phone app.
             ObdBle => started && params.get_bool("ObdBleDongle")?,
+            // soundd runs onroad anyway; this starts it for the listen button of a parked car.
+            CommaPreview => listening(params) && !car_output(params),
             All(predicates) => {
                 for predicate in predicates {
                     if !predicate.evaluate(state, params, paths)? {
