@@ -33,6 +33,8 @@ mod candidate;
 mod startup;
 #[cfg(all(target_os = "linux", feature = "candidate"))]
 mod trial;
+#[cfg(unix)]
+mod vision_cli;
 #[cfg(target_os = "linux")]
 mod watchdog;
 
@@ -62,6 +64,16 @@ async fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     startup::prepare()?;
     let args = env::args().skip(1);
+    #[cfg(unix)]
+    let args = {
+        let mut args = args.peekable();
+        if let Some(name) =
+            args.next_if(|a| matches!(a.as_str(), "vision" | "vision_on" | "vision_off"))
+        {
+            return vision_cli::run(&name, args);
+        }
+        args
+    };
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
         let mut args = args.peekable();

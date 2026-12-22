@@ -15,6 +15,10 @@ pub struct DriveRelay {
 }
 
 impl DriveRelay {
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
     pub fn local() -> Self {
         Self::loopback(5001)
     }

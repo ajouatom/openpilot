@@ -28,6 +28,7 @@ import { checkVision } from './vision-browser.mjs';
 import { checkModels } from './models-browser.mjs';
 import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
+import { checkCamera } from './camera-browser.mjs';
 import { checkDriveTools } from './drive-tools-browser.mjs';
 import { checkDrive } from './drive-browser.mjs';
 import { checkIntro } from './intro-browser.mjs';
@@ -428,6 +429,7 @@ try {
     await checkVehicle(page, base, vehicle, checkAccessibility);
     await checkDestination(page, base, checkAccessibility);
     await checkDriveTools(page, base);
+    await checkCamera(page, base);
     await checkDrive(page, base, checkAccessibility);
     await checkIntro(page, base, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);

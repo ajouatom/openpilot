@@ -84,6 +84,54 @@ export interface paths {
         patch: operations["select_vehicle"];
         trace?: never;
     };
+    "/api/v1/drive/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_camera_status"];
+        put?: never;
+        post: operations["control_camera_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drive/diagnostics/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_camera_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drive/diagnostics/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_camera_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drive/recording": {
         parameters: {
             query?: never;
@@ -930,6 +978,57 @@ export interface components {
             status: string;
             /** Format: float */
             yaw?: number | null;
+        };
+        /** @enum {string} */
+        CameraControl: "start" | "stop";
+        CameraEvent: {
+            camera: components["schemas"]["CameraSignal"];
+            /** Format: int32 */
+            elapsed_s: number;
+            phase: components["schemas"]["CameraPhase"];
+            signaling: boolean;
+        };
+        CameraMetrics: {
+            /** Format: int32 */
+            dropped: number;
+            /** Format: int32 */
+            frames: number;
+            /** Format: int32 */
+            height: number;
+            /** Format: int32 */
+            width: number;
+        };
+        /** @enum {string} */
+        CameraPhase: "idle" | "running" | "stopped" | "expired";
+        CameraReceipt: {
+            sent: boolean;
+        };
+        CameraReport: {
+            id: string;
+            report: components["schemas"]["CameraSnapshot"];
+        };
+        CameraRequest: {
+            action: components["schemas"]["CameraControl"];
+        };
+        CameraSend: {
+            id: string;
+        };
+        /** @enum {string} */
+        CameraSignal: "unavailable" | "waiting" | "invalid" | "stale" | "fresh";
+        CameraSnapshot: {
+            browser: components["schemas"]["CameraMetrics"];
+            /** Format: int64 */
+            captured_at_ms: number;
+            status: components["schemas"]["CameraStatus"];
+        };
+        CameraStatus: {
+            camera: components["schemas"]["CameraSignal"];
+            /** Format: int32 */
+            elapsed_s: number;
+            events: components["schemas"]["CameraEvent"][];
+            phase: components["schemas"]["CameraPhase"];
+            /** @description TCP reachability of the local signaling service. Video decoding is measured separately. */
+            signaling: boolean;
         };
         Capabilities: {
             /** Format: int32 */
@@ -1974,6 +2073,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VehicleSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_camera_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Camera and signaling observations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    control_camera_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CameraRequest"];
+            };
+        };
+        responses: {
+            /** @description Start or stop the shared observation window */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_camera_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CameraMetrics"];
+            };
+        };
+        responses: {
+            /** @description Preview the exact snapshot before downloading or sending */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraReport"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    send_camera_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CameraSend"];
+            };
+        };
+        responses: {
+            /** @description Receiver acknowledged the attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraReceipt"];
+                };
+            };
+            /** @description Preview expired or consumed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A delivery is in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing receipt or failed delivery */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Delivery not confirmed before deadline */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

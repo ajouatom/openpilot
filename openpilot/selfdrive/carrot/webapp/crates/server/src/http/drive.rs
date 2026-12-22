@@ -18,6 +18,12 @@ pub use upstream::DriveRelay;
 #[cfg(not(unix))]
 #[derive(Clone)]
 pub enum DriveRelay {}
+#[cfg(not(unix))]
+impl DriveRelay {
+    pub(crate) fn port(&self) -> u16 {
+        match *self {}
+    }
+}
 
 pub(super) const DRIVE_STREAM: &str = "/api/v1/drive/stream";
 pub(super) const MAX_SIGNAL: usize = 64 * 1024;

@@ -13,6 +13,7 @@ import { verifyBackup } from './backup.mjs';
 import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
+import { verifyCamera } from './camera.mjs';
 import { verifyDriveTools } from './drive-tools.mjs';
 import { verifyDestination } from './destination.mjs';
 import { verifyMapbox } from './mapbox.mjs';
@@ -233,6 +234,8 @@ try {
   await withHost('full', api => verifySettings(fixture, api), { directory });
   const introDir = mkdtempSync(join(dir, 'intro-'));
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
+  const cameraDir = mkdtempSync(join(dir, 'camera-'));
+  await verifyCamera(prepareHost(cameraDir), (mode, run) => withHost(mode, run, { directory: cameraDir }));
   const driveDir = mkdtempSync(join(dir, 'drive-tools-'));
   await verifyDriveTools(prepareHost(driveDir), (mode, run) => withHost(mode, run, { directory: driveDir }));
   const destinationDir = mkdtempSync(join(dir, 'destination-'));

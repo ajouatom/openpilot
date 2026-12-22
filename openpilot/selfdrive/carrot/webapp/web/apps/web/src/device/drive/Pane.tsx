@@ -1,4 +1,5 @@
 import { Show, createMemo } from 'solid-js';
+import { Button, IconButton, IconInfo } from '@carrot/ui';
 import type { WebPreferences } from '@carrot/protocol';
 import type { DriveContentId } from '@/entities/web-settings/layout';
 import { driveLayoutCopy } from '@/shared/lib/drive-copy';
@@ -12,6 +13,7 @@ import type { Road } from './road';
 import { RoadVideo } from './RoadVideo';
 import { Insights } from './Insights';
 import { driveLabels } from './labels';
+import { cameraLabels } from './camera-labels';
 
 const gears: Record<string, string> = {
   park: 'P', drive: 'D', neutral: 'N', reverse: 'R', sport: 'S', low: 'L', brake: 'B', eco: 'E', manumatic: 'M',
@@ -35,6 +37,7 @@ export function Pane(props: {
   stream: DeviceStream;
   hud: boolean;
   road?: Road;
+  diagnose?: () => void;
   navi?: Navi;
   display?: WebPreferences['vision_display_mode'];
 }) {
@@ -43,6 +46,19 @@ export function Pane(props: {
   const readings = () => live() ? props.road?.hud() : props.stream()?.states;
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
+  const camera = () => cameraLabels[props.locale];
+  const diagnostics = () => (
+    <Show when={vision() && props.diagnose}>
+      <Show when={live()} fallback={
+        <Button class="drive-camera__open" size="sm" aria-label={camera().title} aria-haspopup="dialog"
+          onClick={props.diagnose}>{camera().open}</Button>
+      }>
+        <IconButton class="drive-camera__open" label={camera().title} aria-haspopup="dialog" onClick={props.diagnose}>
+          <IconInfo class="cw-icon" />
+        </IconButton>
+      </Show>
+    </Show>
+  );
   const car = createMemo(() => {
     const payload = fresh(readings()?.carState);
     return payload && 'vEgo' in payload ? payload : undefined;
@@ -71,9 +87,9 @@ export function Pane(props: {
         <section class="drive-pane drive-stage device-pane" aria-label={title()}
           data-phase={live() ? 'live' : 'idle'} data-display-mode={props.display ?? 'normal'}>
           <Show when={vision() && props.road} fallback={
-            <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
+            <DriveBlank variant="pane" name={title()} action={diagnostics()} state={!vision() ? copy().noRoute
               : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
-          }>{road => <RoadVideo road={road()} name={title()} locale={props.locale} />}</Show>
+          }>{road => <RoadVideo road={road()} name={title()} locale={props.locale} diagnostics={diagnostics} />}</Show>
           <Show when={vision() && props.hud && available()}>
             <section class="drive-hud__cluster" aria-label={t().driveHudLabel}>
               <Show when={speed() != null}>

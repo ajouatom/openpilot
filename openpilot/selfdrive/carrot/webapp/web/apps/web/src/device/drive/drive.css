@@ -60,12 +60,47 @@
     padding-block-end: var(--cw-drive-empty-state-inset);
   }
 
-  .device-pane .drive-road__stop {
+  .device-pane .drive-road__controls {
     position: absolute;
     inset-block-start: var(--cw-drive-empty-state-inset);
     inset-inline-end: var(--cw-drive-empty-state-inset);
+    display: flex;
+    flex-direction: column;
+    gap: var(--cw-space-1);
+  }
+
+  .device-pane .drive-road__controls .cw-icon-btn {
     color: var(--cw-hud-text);
     background: var(--cw-hud-scrim);
+  }
+
+  .device-pane .drive-camera__open {
+    pointer-events: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep live controls on one row in short panes and outside the divider hit area. */
+  .drive-workspace__slot:has(.drive-road__controls) {
+    container: live-road / size;
+  }
+
+  .drive-workspace__slots--split.drive-workspace__slots--horizontal [data-slot="area1"] .drive-road__controls {
+    inset-inline-end: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+  }
+
+  .drive-workspace__slots--split.drive-workspace__slots--vertical [data-slot="area2"] .drive-road__controls {
+    inset-block-start: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+  }
+
+  @container live-road (max-height: 12rem) {
+    .device-pane .drive-road__controls {
+      flex-direction: row-reverse;
+    }
+
+    .device-pane[data-phase="live"]:has(.drive-camera__open) {
+      padding-inline-end: calc(2 * var(--cw-size-touch) + var(--cw-space-9));
+    }
   }
 
   .device-pane .drive-hud__cluster {

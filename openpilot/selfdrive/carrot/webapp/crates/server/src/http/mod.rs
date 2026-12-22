@@ -1,5 +1,6 @@
 mod access;
 mod backup;
+mod camera;
 mod drive;
 mod job_routes;
 mod models;
@@ -11,6 +12,8 @@ mod stream;
 mod system;
 mod update;
 mod vision;
+use crate::camera::Camera;
+pub use crate::camera::ReportTarget;
 use crate::jobs::JobStore;
 #[cfg(unix)]
 pub use crate::settings::network::NetworkSource;
@@ -19,6 +22,8 @@ pub use crate::settings::popular::PopularConfig;
 pub use access::Access;
 use access::Policy;
 use backup::*;
+pub use camera::CAMERA_TEST;
+use camera::*;
 pub use drive::DriveRelay;
 use drive::*;
 use job_routes::*;
@@ -72,6 +77,7 @@ async fn capabilities(
     Extension(source): Extension<SettingsSource>,
     Extension(jobs): Extension<JobStore>,
     Extension(drive): Extension<Option<DriveRelay>>,
+    Extension(camera): Extension<Option<Camera>>,
     Extension(navi): Extension<Option<NaviHub>>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
@@ -88,6 +94,8 @@ async fn capabilities(
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
+                CAMERA_TEST | CAMERA_REPORT => camera.is_some(),
+                CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
                 _ => true,
             })
@@ -222,6 +230,10 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
+    get CAMERA_TEST => read_camera_status: Read,
+    post CAMERA_TEST => control_camera_test: Maintenance,
+    post CAMERA_REPORT => create_camera_report: Maintenance,
+    post CAMERA_SEND => send_camera_report: Maintenance,
     patch RECORDING => request_recording: Maintenance,
     get SOUND_CONFIG => read_sound_config: Read,
     get SOUND_ASSET => read_sound_asset: Read,
@@ -325,6 +337,8 @@ pub struct HostSources {
     pub vision: Option<VisionRelay>,
     /// SDP negotiation with the separately managed road-camera service.
     pub drive: Option<DriveRelay>,
+    /// Optional host-owned Vision report destination.
+    pub reports: Option<ReportTarget>,
     pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
     pub models: Option<carrot_platform::models::ModelFiles>,
@@ -394,6 +408,7 @@ pub fn router_with_maintenance(
             VideoSources {
                 vision: sources.vision,
                 drive: sources.drive,
+                reports: sources.reports,
                 navi: sources.navi,
             },
         ),
@@ -405,6 +420,7 @@ pub fn router_with_maintenance(
 struct VideoSources {
     vision: Option<VisionRelay>,
     drive: Option<DriveRelay>,
+    reports: Option<ReportTarget>,
     navi: Option<NaviHub>,
 }
 
@@ -416,6 +432,10 @@ fn assemble(
     telemetry: crate::telemetry::Telemetry,
     video: VideoSources,
 ) -> Router {
+    let camera = video
+        .drive
+        .as_ref()
+        .map(|relay| Camera::new(telemetry.clone(), relay.port(), video.reports));
     api(access.clone())
         // Android WebFiles recognizes this exact, query-free attachment path.
         .route(
@@ -429,6 +449,7 @@ fn assemble(
         .layer(Extension(preferences))
         .layer(Extension(source))
         .layer(Extension(video.drive))
+        .layer(Extension(camera))
         .layer(Extension(video.navi))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))

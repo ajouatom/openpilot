@@ -1,11 +1,12 @@
 import { Show, createEffect } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { Button, IconButton, IconCamera, IconClose } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
 import { roadCopy } from './road-copy';
 import type { Road } from './road';
 
-export function RoadVideo(props: { road: Road; name: string; locale: Locale }) {
+export function RoadVideo(props: { road: Road; name: string; locale: Locale; diagnostics: () => JSX.Element }) {
   const { road } = props;
   const t = () => roadCopy[props.locale];
   const live = () => road.status() === 'live';
@@ -18,9 +19,12 @@ export function RoadVideo(props: { road: Road; name: string; locale: Locale }) {
     <>
       <div class="drive-road__media" ref={element => element.appendChild(road.video)} />
       <Show when={!live()} fallback={
-        <IconButton label={t().stop} class="drive-road__stop" onClick={road.stop}>
-          <IconClose class="cw-icon" />
-        </IconButton>
+        <div class="drive-road__controls">
+          <IconButton label={t().stop} class="drive-road__stop" onClick={road.stop}>
+            <IconClose class="cw-icon" />
+          </IconButton>
+          {props.diagnostics()}
+        </div>
       }>
         <DriveBlank variant="stage" name={props.name} state={t()[road.status()]}
           tone={road.active() ? 'connecting' : idle() ? 'idle' : 'unavailable'}
@@ -33,7 +37,9 @@ export function RoadVideo(props: { road: Road; name: string; locale: Locale }) {
                 {action()}
               </Button>
             </Show>
-          } />
+          }>
+          {props.diagnostics()}
+        </DriveBlank>
       </Show>
     </>
   );

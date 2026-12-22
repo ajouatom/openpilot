@@ -19,6 +19,7 @@ import type { createLayout } from './layout';
 import { createRoad } from './road';
 import { createNavi } from './navi/session';
 import { Pane } from './Pane';
+import { CameraDialog } from './CameraDialog';
 import '../../pages/drive/drive-page.css';
 import './drive.css';
 
@@ -50,7 +51,8 @@ export function DriveView(props: {
   }
   const road = createRoad(props.stream, () => canWatch() && shows('vision'));
   const navi = createNavi(() => canNavigate() && shows('navigation'));
-  const [panel, setPanel] = createSignal<'layout' | 'sound' | 'destination'>();
+  const canDiagnose = () => supportsFeature(props.features, 'read_camera_status');
+  const [panel, setPanel] = createSignal<'layout' | 'sound' | 'destination' | 'camera'>();
   const close = () => setPanel(undefined);
   const [fullscreen, setFullscreen] = createSignal(false);
   createEffect(fullscreen, active => active ? registerDismissLayer(() => setFullscreen(false)) : undefined);
@@ -76,6 +78,7 @@ export function DriveView(props: {
         renderPane={content =>
           <Pane content={content()} stream={props.stream} locale={props.locale} hud={layout.settings().hudVisible}
             road={canWatch() ? road : undefined} navi={canNavigate() ? navi : undefined}
+            diagnose={canDiagnose() ? () => setPanel('camera') : undefined}
             display={source.data()?.vision_display_mode} />
         }>
         <Show when={!panel() && (failed() || recording.message())}>
@@ -138,6 +141,9 @@ export function DriveView(props: {
         status={<Show when={status()}><div class="app-prefs-group__actions" role="status">{status()}
           <Show when={failed()}><Button size="sm" onClick={source.refresh}>{prefs().retry}</Button></Show>
         </div></Show>} />
+      <Show when={panel() === 'camera' && canDiagnose()}>
+        <CameraDialog locale={props.locale} features={props.features} road={road} close={close} />
+      </Show>
       <Show when={panel() === 'destination'}>
         <Dialog open wide title={copy().destination} closeLabel={prefs().close} onClose={close}>
           <DestinationView locale={props.locale} features={props.features} />

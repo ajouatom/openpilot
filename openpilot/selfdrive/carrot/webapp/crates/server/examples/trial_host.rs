@@ -4,7 +4,10 @@
 async fn main() -> std::io::Result<()> {
     use carrot_protocol::jobs::JobKind;
     use carrot_web::{
-        http::{Access, HostSources, SettingsRoot, VisionRelay, router_with_maintenance},
+        http::{
+            Access, DriveRelay, HostSources, ReportTarget, SettingsRoot, VisionRelay,
+            router_with_maintenance,
+        },
         jobs::{JobStore, Submission},
     };
     use std::{env, io};
@@ -62,9 +65,20 @@ async fn main() -> std::io::Result<()> {
         JobStore::read_only(&ledger)
     }
     .unwrap();
+    let port = |name: &str| {
+        if !full {
+            return None;
+        }
+        std::fs::read_to_string(root.join(name))
+            .ok()?
+            .trim()
+            .parse::<u16>()
+            .ok()
+    };
     let sources = HostSources {
         vision,
-        drive: None,
+        drive: port("camera-port").map(DriveRelay::loopback),
+        reports: port("report-port").map(ReportTarget::loopback),
         models: Some(carrot_platform::models::ModelFiles::new(
             &root,
             &root.join("models"),
