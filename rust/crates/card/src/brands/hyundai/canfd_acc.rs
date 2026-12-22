@@ -27,6 +27,9 @@ pub struct AccInput {
     pub signal_stop_object: bool,
     #[serde(default)]
     pub has_lead: bool,
+    /// The packet before this one was `released`.
+    #[serde(default)]
+    pub engaging: bool,
 }
 
 pub struct SccState<'a> {
@@ -55,6 +58,33 @@ pub fn jerk_limit(accel: f64, previous: f64, limits: [f64; 2]) -> f64 {
         previous - limits[1].max(0.) * 0.02,
         previous + limits[0].max(0.) * 0.02,
     )
+}
+
+fn control_enabled(state: &SccState<'_>, input: &AccInput) -> bool {
+    (input.enabled || state.soft_hold)
+        && state.available
+        && state.paddle == 0
+        && !(state.brake_hold || state.parking_brake)
+}
+
+/// The driver, not aReqValue, sets the acceleration of the car in this packet.
+pub fn released(state: &SccState<'_>, input: &AccInput) -> bool {
+    !control_enabled(state, input) || input.gas_override || state.gas || state.brake
+}
+
+/// The aReqValue to go on from when the last packet was `released` (sent 0).
+///
+/// The car follows aReqValue, so a ramp from 0 lets go of the braking that is
+/// already there: route 54 2:56, regen at -1.7 m/s2 behind a lead 12 m ahead,
+/// faded to -0.4 in 0.8 s while the request stayed at -1.45. Going on from
+/// the measured deceleration keeps it. Never above 0, and never more braking
+/// than the controller asks for now (which bounds it by the accel limits too).
+fn engage_value(a_ego: f64, accel: f64) -> f64 {
+    if a_ego.is_finite() && accel.is_finite() {
+        a_ego.max(accel).min(0.)
+    } else {
+        0.
+    }
 }
 
 /// A low-speed signal-stop CAN object, never a radar/planner observation.
@@ -114,8 +144,7 @@ pub fn camera_acc(
     let has_controller = controller.is_some();
     let interlock = state.brake_hold || state.parking_brake;
     let soft_hold = state.soft_hold && state.available;
-    let control_enabled =
-        (input.enabled || soft_hold) && state.available && state.paddle == 0 && !interlock;
+    let control_enabled = control_enabled(state, input);
     let mut enabled = control_enabled;
     let mut mode = if !enabled {
         0.
@@ -125,7 +154,12 @@ pub fn camera_acc(
         1.
     };
     let mut accel = input.accel;
-    let mut previous = input.value_last;
+    let last = if input.engaging {
+        engage_value(state.a_ego, input.accel)
+    } else {
+        input.value_last
+    };
+    let mut previous = last;
     match input.carrot_cruise {
         1 => {
             mode = if enabled { 4. } else { 0. };
@@ -199,7 +233,11 @@ pub fn camera_acc(
             },
         );
     }
-    let stopping_input = AccInput { accel, ..*input };
+    let stopping_input = AccInput {
+        accel,
+        value_last: last,
+        ..*input
+    };
     apply_stopping(
         &mut data,
         state,
