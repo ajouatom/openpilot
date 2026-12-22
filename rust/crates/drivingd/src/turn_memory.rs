@@ -17,7 +17,8 @@ pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
 const HOLD_AT: usize = 4;
 /// The turn has begun: this much wheel, or this much planned heading 3.9 s
 /// ahead, toward it for `START_RUNS` runs. Of the eight requests longer than
-/// 5 s on 12-21 and 12-22 only the three that reversed had it.
+/// 5 s on the drives of 12-21 18:10 and 12-22 08:01 only the three that
+/// reversed had it. Creeping with the wheel already turned also meets it.
 const START_WHEEL_DEG: f64 = 10.;
 const START_HEADING_DEG: f64 = 20.;
 const START_RUNS: u8 = 5;
@@ -272,6 +273,8 @@ pub(super) fn frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Error;
+    use capnp::message::Builder;
 
     const RIGHT: Frame = Frame {
         now: 0.,
@@ -285,21 +288,30 @@ mod tests {
         yaw_rate: Some(0.),
     };
 
-    /// Steps `n` frames of 50 ms from the memory's own clock.
-    fn run(m: &mut TurnMemory, n: usize, f: Frame) -> Change {
-        let mut change = Change::Unchanged;
-        for _ in 0..n {
-            let now = m.last_time.map_or(1., |t| t + 0.05);
-            change = m.before(&Frame { now, ..f });
+    /// A memory on a 20 Hz clock of its own.
+    #[derive(Default)]
+    struct Drive {
+        m: TurnMemory,
+        now: f64,
+    }
+
+    impl Drive {
+        fn run(&mut self, n: usize, f: Frame) -> Change {
+            let mut change = Change::Unchanged;
+            for _ in 0..n {
+                self.now += 0.05;
+                let now = self.now;
+                change = self.m.before(&Frame { now, ..f });
+            }
+            change
         }
-        change
     }
 
     /// The request and the 100 runs it stays in the model's memory by itself.
-    fn waited(f: Frame) -> TurnMemory {
-        let mut m = TurnMemory::default();
-        assert_eq!(run(&mut m, 1, Frame { edge: true, ..f }), Change::Unchanged);
-        assert_eq!(run(&mut m, WINDOW - 1, f), Change::Unchanged);
+    fn waited(f: Frame) -> Drive {
+        let mut m = Drive::default();
+        assert_eq!(m.run(1, Frame { edge: true, ..f }), Change::Unchanged);
+        assert_eq!(m.run(WINDOW - 1, f), Change::Unchanged);
         m
     }
 
@@ -310,7 +322,7 @@ mod tests {
                 desire: side,
                 ..RIGHT
             };
-            let q = run(&mut waited(f), 1, f).queue().unwrap();
+            let q = waited(f).run(1, f).queue().unwrap();
             let cells: Vec<f32> = q
                 .chunks_exact(4)
                 .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
@@ -320,10 +332,7 @@ mod tests {
             assert_eq!((HOLD_AT - 1) / 4, 0);
         }
         // No request, no hold.
-        assert_eq!(
-            run(&mut TurnMemory::default(), 200, RIGHT),
-            Change::Unchanged
-        );
+        assert_eq!(Drive::default().run(200, RIGHT), Change::Unchanged);
     }
 
     /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at
@@ -331,21 +340,21 @@ mod tests {
     #[test]
     fn neither_time_nor_a_crawl_nor_a_straight_wheel_ends_the_hold_before_the_turn() {
         let mut m = waited(RIGHT);
-        assert_eq!(run(&mut m, 73, RIGHT), Change::Retain(2));
+        assert_eq!(m.run(73, RIGHT), Change::Retain(2));
         let crawl = Frame {
             speed: 1.2,
             wheel: 3.,
             ..RIGHT
         };
-        assert_eq!(run(&mut m, 100, crawl), Change::Retain(2));
+        assert_eq!(m.run(100, crawl), Change::Retain(2));
         // About 10 deg/s to the right: gone once 20 deg are done, not before.
         let turning = Frame {
             yaw_rate: Some(10.1_f64.to_radians()),
             ..RIGHT
         };
-        assert_eq!(run(&mut m, 39, turning), Change::Retain(2));
-        assert_eq!(run(&mut m, 1, turning), Change::Release);
-        assert_eq!(run(&mut m, 50, RIGHT), Change::Unchanged);
+        assert_eq!(m.run(39, turning), Change::Retain(2));
+        assert_eq!(m.run(1, turning), Change::Release);
+        assert_eq!(m.run(50, RIGHT), Change::Unchanged);
     }
 
     #[test]
@@ -357,38 +366,49 @@ mod tests {
         };
         let mut m = waited(f);
         // 0.2525 m a run, counted from the second held run on.
-        assert_eq!(run(&mut m, 100, f), Change::Retain(1));
-        assert_eq!(run(&mut m, 1, f), Change::Release);
+        assert_eq!(m.run(100, f), Change::Retain(1));
+        assert_eq!(m.run(1, f), Change::Release);
         let mut m = waited(f);
-        assert_eq!(run(&mut m, 1, f), Change::Retain(1));
-        assert_eq!(run(&mut m, 1, Frame { speed: 7., ..f }), Change::Release);
+        assert_eq!(m.run(1, f), Change::Retain(1));
+        assert_eq!(m.run(1, Frame { speed: 7., ..f }), Change::Release);
     }
 
     #[test]
     fn a_hold_needs_a_turn_that_has_begun() {
-        let held = |mut m: TurnMemory, f| run(&mut m, 1, f) == Change::Retain(2);
+        let held = |mut m: Drive, f| m.run(1, f) == Change::Retain(2);
         assert!(held(waited(RIGHT), RIGHT));
         // 12-22 08:10: 7 deg of wheel and a straight plan. No hold.
         let straight = Frame { wheel: 7., ..RIGHT };
         assert!(!held(waited(straight), straight));
         // The planned heading alone is enough, but not on its last runs only.
         for (runs, expected) in [(START_RUNS - 1, false), (START_RUNS, true)] {
-            let mut m = TurnMemory::default();
-            run(
-                &mut m,
+            let mut m = Drive::default();
+            m.run(
                 1,
                 Frame {
                     edge: true,
                     ..straight
                 },
             );
-            run(&mut m, WINDOW - usize::from(runs), straight);
-            m.heading = 21.;
-            run(&mut m, usize::from(runs) - 1, straight);
+            m.run(WINDOW - usize::from(runs), straight);
+            m.m.heading = 21.;
+            m.run(usize::from(runs) - 1, straight);
             assert_eq!(held(m, straight), expected);
         }
+        // Turned early in the request and straight again since: not begun.
+        let mut m = Drive::default();
+        m.run(
+            1,
+            Frame {
+                edge: true,
+                ..RIGHT
+            },
+        );
+        m.run(50, RIGHT);
+        m.run(WINDOW - 51, straight);
+        assert!(!held(m, straight));
         let mut done = waited(RIGHT);
-        done.turned = 25.;
+        done.m.turned = 25.;
         assert!(!held(done, RIGHT));
         assert!(!held(waited(RIGHT), Frame { speed: 7., ..RIGHT }));
         assert!(!held(
@@ -398,6 +418,104 @@ mod tests {
                 ..RIGHT
             }
         ));
+    }
+
+    #[test]
+    fn a_left_turn_is_done_after_twenty_degrees_to_the_left() {
+        let yaw = |right_deg: f64| Frame {
+            desire: 1,
+            yaw_rate: Some(right_deg.to_radians()),
+            ..RIGHT
+        };
+        let mut m = waited(yaw(0.));
+        assert_eq!(m.run(1, yaw(0.)), Change::Retain(1));
+        assert_eq!(m.run(20, yaw(10.1)), Change::Retain(1));
+        assert_eq!(m.run(59, yaw(-10.1)), Change::Retain(1));
+        assert_eq!(m.run(1, yaw(-10.1)), Change::Release);
+    }
+
+    fn message(build: impl FnOnce(event::Builder<'_>)) -> Vec<u8> {
+        let mut message = Builder::new_default();
+        let mut root = message.init_root::<event::Builder<'_>>();
+        root.set_log_mono_time(10_000_000_000);
+        root.set_valid(true);
+        build(root);
+        capnp::serialize::write_message_to_words(&message)
+    }
+
+    /// The car publishes wheel and torque left positive, locationd the yaw
+    /// rate right positive.
+    #[test]
+    fn published_signs_point_toward_the_turn() -> Result<(), Error> {
+        for (side, left) in [(1, 1_f32), (2, -1.)] {
+            for against in [false, true] {
+                let car = message(|root| {
+                    let mut car = root.init_car_state();
+                    car.set_can_valid(true);
+                    car.set_gear_shifter(GearShifter::Drive);
+                    car.set_v_ego(2.);
+                    car.set_lat_enabled(true);
+                    car.set_blinker_lever(2);
+                    car.set_turn_signal_driver_valid(true);
+                    car.set_turn_signal_driver_direction(side);
+                    car.set_steering_angle_deg(left * 30.);
+                    car.set_steering_pressed(true);
+                    car.set_steering_torque(if against { -300. } else { 300. } * left);
+                });
+                let control = message(|root| root.init_car_control().set_lat_active(true));
+                let pose = message(|root| {
+                    let mut pose = root.init_live_pose();
+                    pose.set_inputs_o_k(true);
+                    pose.set_sensors_o_k(true);
+                    pose.set_posenet_o_k(true);
+                    let mut angular = pose.init_angular_velocity_device();
+                    angular.set_valid(true);
+                    angular.set_z(left * -0.25);
+                });
+                let mut topics = Topics::new(crate::bus::TOPICS, Default::default())?;
+                topics.update(10.01, &[car, control, pose])?;
+                let inputs = Inputs::read(&topics)?;
+                let mut helper = DesireHelper::default();
+                helper.desire = side;
+                helper.lever_turn = true;
+                helper.gates.turn_allowed = true;
+                let at = |helper: &DesireHelper, now| {
+                    frame(&inputs, &topics, helper, now, false, true, true)
+                };
+                let f = at(&helper, 10.02);
+                assert_eq!((f.intent, f.against, f.wheel), (Intent::Turn, against, 30.));
+                assert_eq!(f.yaw_rate, Some(if side == 2 { 0.25 } else { -0.25 }));
+                assert_eq!(at(&helper, 10.07).intent, Intent::Unknown);
+                helper.lever_turn = false;
+                assert_eq!(at(&helper, 10.02).intent, Intent::Ended);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_planned_heading_is_read_3_9_s_ahead_and_toward_the_turn() -> Result<(), Error> {
+        for (side, right) in [(1, -1_f32), (2, 1.)] {
+            let mut z = [0_f32; 33];
+            z[20] = right * 21_f32.to_radians();
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder<'_>>();
+            root.set_valid(true);
+            root.init_model_v2().init_orientation().set_z(&z[..])?;
+            let mut m = TurnMemory {
+                direction: side,
+                ..Default::default()
+            };
+            m.observe(Some(message.get_root_as_reader()?));
+            assert!((m.heading - 21.).abs() < 0.01);
+            m.direction = 3 - side;
+            m.observe(Some(message.get_root_as_reader()?));
+            assert!((m.heading + 21.).abs() < 0.01);
+            message.get_root::<event::Builder<'_>>()?.set_valid(false);
+            m.observe(Some(message.get_root_as_reader()?));
+            assert_eq!(m.heading.abs(), 0.);
+        }
+        Ok(())
     }
 
     #[test]
@@ -415,13 +533,12 @@ mod tests {
             },
             unknown,
         ] {
-            assert_eq!(run(&mut m, 4, f), Change::Retain(2));
-            assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+            assert_eq!(m.run(4, f), Change::Retain(2));
+            assert_eq!(m.run(1, RIGHT), Change::Retain(2));
         }
         // A dropped camera frame: no policy run, no shift, no write.
         assert_eq!(
-            run(
-                &mut m,
+            m.run(
                 1,
                 Frame {
                     runs: false,
@@ -430,10 +547,10 @@ mod tests {
             ),
             Change::Unchanged
         );
-        m.observe(None);
-        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
-        assert_eq!(run(&mut m, 6, unknown), Change::Retain(2));
-        assert_eq!(run(&mut m, 1, unknown), Change::Release);
+        m.m.observe(None);
+        assert_eq!(m.run(1, RIGHT), Change::Retain(2));
+        assert_eq!(m.run(6, unknown), Change::Retain(2));
+        assert_eq!(m.run(1, unknown), Change::Release);
     }
 
     #[test]
@@ -456,20 +573,19 @@ mod tests {
             (1, Frame { desire: 0, ..RIGHT }),
         ] {
             let mut m = waited(RIGHT);
-            assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
-            assert_eq!(run(&mut m, runs, f), Change::Release);
+            assert_eq!(m.run(1, RIGHT), Change::Retain(2));
+            assert_eq!(m.run(runs, f), Change::Release);
         }
         let mut m = waited(RIGHT);
-        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
-        let late = m.last_time.unwrap() + 0.4;
-        assert_eq!(m.before(&Frame { now: late, ..RIGHT }), Change::Release);
+        assert_eq!(m.run(1, RIGHT), Change::Retain(2));
+        let late = m.now + 0.4;
+        assert_eq!(m.m.before(&Frame { now: late, ..RIGHT }), Change::Release);
     }
 
     #[test]
     fn a_dropped_frame_is_not_counted_and_a_pulse_on_it_is_lost() {
-        let mut m = TurnMemory::default();
-        run(
-            &mut m,
+        let mut m = Drive::default();
+        m.run(
             1,
             Frame {
                 edge: true,
@@ -477,42 +593,37 @@ mod tests {
                 ..RIGHT
             },
         );
-        assert_eq!(m.ticks, 0);
-        run(
-            &mut m,
+        assert_eq!(m.m.ticks, 0);
+        m.run(
             1,
             Frame {
                 edge: true,
                 ..RIGHT
             },
         );
-        run(&mut m, 10, RIGHT);
-        run(
-            &mut m,
+        m.run(10, RIGHT);
+        m.run(
             1,
             Frame {
                 runs: false,
                 ..RIGHT
             },
         );
-        assert_eq!(m.ticks, 11);
+        assert_eq!(m.m.ticks, 11);
     }
 
     #[test]
     fn a_new_request_the_other_way_starts_its_own_five_seconds() {
         let mut m = waited(RIGHT);
-        assert_eq!(run(&mut m, 1, RIGHT), Change::Retain(2));
+        assert_eq!(m.run(1, RIGHT), Change::Retain(2));
         let left = Frame {
             desire: 1,
             edge: true,
             ..RIGHT
         };
-        assert_eq!(run(&mut m, 1, left), Change::Release);
-        assert_eq!((m.direction, m.ticks), (1, 1));
-        assert_eq!(
-            run(&mut m, 1, Frame { desire: 3, ..RIGHT }),
-            Change::Unchanged
-        );
-        assert_eq!(m.direction, 0);
+        assert_eq!(m.run(1, left), Change::Release);
+        assert_eq!((m.m.direction, m.m.ticks), (1, 1));
+        assert_eq!(m.run(1, Frame { desire: 3, ..RIGHT }), Change::Unchanged);
+        assert_eq!(m.m.direction, 0);
     }
 }
